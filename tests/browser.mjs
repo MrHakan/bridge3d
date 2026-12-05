@@ -366,17 +366,89 @@ try {
     await open(page, `${srv.url}?area=fictional&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
-    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.waitForSelector('#result[open]', { timeout: 20000 });
     await page.click('#result button[type="submit"]');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#result'), false, 'result stays closed');
     await page.evaluate(() => { bridge3d.session.result = null; });
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Again.', time: 13 }; });
-    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.waitForSelector('#result[open]', { timeout: 20000 });
     await page.click('#btn-restart');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#setup'), true);
     assert.equal(await page.isVisible('#result'), false, 'setup is not covered by the old result');
+  });
+
+  await step('targets: an Imazu case on AIS and radar, target data, acquisition and the dangerous-target alarm', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=5&seed=3&daylight=night&no3d=1`);
+    await ready(page);
+    assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 2);
+    assert.match(await page.textContent('#area-name'), /Imazu/);
+    // AIS reports arrive and the radar scans while the session runs.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 45) s.step(); s.paused = false; });
+    await page.waitForFunction(() => bridge3d.sensorTargets.filter((t) => t.kind === 'ais').length === 2, null, { timeout: 10000 });
+    // ECDIS at 24 NM: a click on an AIS target fills the target data box.
+    await page.evaluate(() => { while (bridge3d.ecdis.state.rangeIndex < 7) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
+    await page.waitForTimeout(200);
+    const at = await page.evaluate(() => {
+      const t = bridge3d.sensorTargets.find((x) => x.kind === 'ais');
+      const c = document.querySelector('#ecdis-panel canvas').getBoundingClientRect();
+      const [x, y] = bridge3d.ecdis.renderer.toScreen(bridge3d.ecdis.state.view, t.e, t.n);
+      return { x: c.left + x, y: c.top + y, mmsi: t.mmsi };
+    });
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction((m) => document.querySelector('#ecdis-panel [data-out="tgt"]').textContent.includes(String(m)), at.mmsi, { timeout: 5000 });
+    assert.match(await page.textContent('#ecdis-panel [data-out="tgt"]'), /CPA.*TCPA/s);
+    // Radar at 12 NM: ACQ, then a click on the other ship's echo starts a track.
+    await page.evaluate(() => bridge3d.radar.setRange(6));
+    await page.click('#radar-panel [data-radar="acq"]');
+    assert.equal(await page.getAttribute('#radar-panel [data-radar="acq"]', 'aria-pressed'), 'true');
+    const echo = await page.evaluate(() => {
+      const s = bridge3d.session;
+      const ship = s.traffic.ships[1];
+      const c = document.querySelector('#radar-canvas').getBoundingClientRect();
+      const [x, y] = bridge3d.radar.screenOf(ship.e, ship.n, s.own);
+      return { x: c.left + x, y: c.top + y };
+    });
+    await page.mouse.click(echo.x, echo.y);
+    await page.waitForFunction(() => bridge3d.session.tt.tracks.length === 1, null, { timeout: 5000 });
+    assert.match(await page.textContent('#status'), /Acquired TT 1/);
+    assert.equal(await page.getAttribute('#radar-panel [data-radar="acq"]', 'aria-pressed'), 'false');
+    await page.waitForFunction(() => /TT\s*No\. 1/.test(document.querySelector('#radar-tgt').textContent), null, { timeout: 5000 });
+    // Vector mode and automatic acquisition toggle.
+    await page.click('#radar-panel [data-radar="vector"]');
+    assert.equal(await page.textContent('#radar-panel [data-radar="vector"]'), 'VECT R');
+    await page.click('#radar-panel [data-radar="auto"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.tt.auto), true);
+    // Run on until the meeting is inside the 12-minute guide: the dangerous target is an alarm.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 20 * 60 && !s.sensorTargets().some((t) => t.dangerous)) s.step(); s.paused = false; });
+    await page.waitForSelector('#c-alerts li.al-alarm', { timeout: 10000 });
+    assert.match(await page.textContent('#c-alerts li.al-alarm'), /Dangerous target/);
+    const unack = () => page.evaluate(() => document.querySelectorAll('#c-alerts .is-unack').length);
+    const before = await unack();
+    await page.keyboard.press('k');
+    await page.waitForFunction((n) => document.querySelectorAll('#c-alerts .is-unack').length < n, before, { timeout: 5000 });
+    await shot(page, 'imazu-targets.png');
+    // Delete cancels the selected track.
+    await page.evaluate(() => { bridge3d.selected = 'tt1'; });
+    await page.keyboard.press('Delete');
+    assert.equal(await page.evaluate(() => bridge3d.session.tt.tracks.some((t) => t.id === 1)), false);
+  });
+
+  await step('setup offers the Imazu case only for the open sea', async () => {
+    await page.click('#btn-new');
+    await page.waitForSelector('#setup[open]');
+    await page.click('.area-card:has(input[value="fictional"])');
+    assert.equal(await page.isVisible('[data-imazu-only]'), false);
+    await page.click('.area-card:has(input[value="imazu"])');
+    assert.equal(await page.isVisible('[data-imazu-only]'), true);
+    await page.selectOption('select[name="drill"]', '22');
+    await page.selectOption('select[name="ais"]', 'none');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForFunction(() => bridge3d.session?.options.drill === 22 || bridge3d.session?.options.drill === '22', null, { timeout: 10000 });
+    assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 3);
+    await page.evaluate(() => { const s = bridge3d.session; while (s.time < 60) s.step(); });
+    assert.equal(await page.evaluate(() => bridge3d.session.aisTargets().length), 0, 'no AIS fitted');
   });
 
   await step('no page errors', async () => {

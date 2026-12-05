@@ -5,7 +5,7 @@
    in two or four shades about the safety contour, depth contours, the safety
    contour, land and coastline, soundings, traffic separation, anchorages,
    bridges, aids to navigation and lights; then own ship, her vectors and
-   past track, AIS targets, VRM, EBL, the cursor, scale bar and north arrow.
+   past track, AIS and tracked targets, VRM, EBL, the cursor, scale bar and north arrow.
 
    The symbols are drawn for this simulator after the S-52 / IEC 62288
    conventions (shape, colour token, size); no symbol artwork is copied.
@@ -17,6 +17,7 @@
 import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
 import { chartLights, chartLabel, describeLight } from './lights.js';
+import { drawTargetSymbol } from '../target-symbols.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -516,7 +517,15 @@ export function createChartRenderer(canvas) {
     // Route, targets, own ship, track and tools.
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
-    if (st.targets) for (const t of st.targets) drawTarget(t, P, ws, view);
+    if (st.targets) {
+      // AIS and tracked radar targets with true vectors (target-symbols.js).
+      const opts = { toScreen: ws, up: view.rot, pxPerM: 1 / view.scale, vectorMin: st.vectorMin ?? 6, colours: { normal: P.ARPAT, danger: P.DNGHL } };
+      for (const t of st.targets) {
+        const p = ws(t.e, t.n);
+        if (p[0] < -60 || p[1] < -60 || p[0] > w + 60 || p[1] > h + 60) continue;
+        drawTargetSymbol(ctx, t, { ...opts, selected: t.id === st.selected, blink: st.blink?.has(t.id), label: t.kind === 'tt' });
+      }
+    }
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
       const c = ws(st.own.e, st.own.n);
@@ -559,69 +568,542 @@ export function createChartRenderer(canvas) {
     ctx.stroke(); ctx.setLineDash([]);
   }
 
+  const ROUTE_DASH_XTD = [4, 4];
+  const ROUTE_DASH_PLAN = [9, 5];
+  const ROUTE_DASH_NEXT = [8, 4];
+  const ROUTE_DASH_TANGENT = [2, 3];
+  const ROUTE_DASH_NONE = [];
+  const routeLabelBoxes = new Float32Array(256); // up to 64 labels: [x0, y0, x1, y1]
+  let routeLabelCount = 0;
+
+  /** Draws a route label if it fits on screen and does not collide with an earlier label. */
+  function routeTryLabel(str, x, y, align, base, size, bold, colour, halo) {
+    const bw = str.length * size * 0.62;
+    const bh = size * 1.15;
+    const x0 = align === 'center' ? x - bw * 0.5 : align === 'right' ? x - bw : x;
+    const y0 = base === 'middle' ? y - bh * 0.5 : base === 'bottom' ? y - bh : y;
+    const x1 = x0 + bw, y1 = y0 + bh;
+    if (x1 < 2 || x0 > w - 2 || y1 < 2 || y0 > h - 2) return false;
+    const px0 = x0 - 3, py0 = y0 - 2, px1 = x1 + 3, py1 = y1 + 2;
+    for (let k = 0; k < routeLabelCount; k++) {
+      const o = k * 4;
+      if (px0 < routeLabelBoxes[o + 2] && px1 > routeLabelBoxes[o] && py0 < routeLabelBoxes[o + 3] && py1 > routeLabelBoxes[o + 1]) return false;
+    }
+    if (routeLabelCount < 64) {
+      const o = routeLabelCount * 4;
+      routeLabelBoxes[o] = px0; routeLabelBoxes[o + 1] = py0; routeLabelBoxes[o + 2] = px1; routeLabelBoxes[o + 3] = py1;
+      routeLabelCount++;
+    }
+    ctx.font = `${bold ? '700' : '600'} ${size}px "Arial Narrow", Arial, Helvetica, sans-serif`;
+    ctx.textAlign = align;
+    ctx.textBaseline = base;
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = 2.8;
+    ctx.lineJoin = 'round';
+    ctx.strokeText(str, x, y);
+    ctx.fillStyle = colour;
+    ctx.fillText(str, x, y);
+    return true;
+  }
+
+  /** Draws a single waypoint label offset to the convex exterior of its legs. */
+  function routeWpLabel(i, bold, waypoints, legs, editing, selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh) {
+    const wp = waypoints[i];
+    const x = hw + ((wp.e - ce) * cRot - (wp.n - cn) * sRot) * invS;
+    const y = hh - ((wp.e - ce) * sRot + (wp.n - cn) * cRot) * invS;
+    if (x < -40 || x > w + 40 || y < -40 || y > h + 40) return;
+    let ox = 1, oy = -0.6;
+    const hasIn = i > 0 && i - 1 < legs.length;
+    const hasOut = i < legs.length;
+    if (hasIn && hasOut) {
+      const L0 = legs[i - 1], L1 = legs[i];
+      const inDx = L0.ue * cRot - L0.un * sRot, inDy = -(L0.ue * sRot + L0.un * cRot);
+      const outDx = L1.ue * cRot - L1.un * sRot, outDy = -(L1.ue * sRot + L1.un * cRot);
+      // Point toward the convex exterior of the turn so the label clears both legs and arc.
+      ox = inDx - outDx; oy = inDy - outDy;
+      if (Math.hypot(ox, oy) < 0.28) { ox = -outDy; oy = outDx; }
+    } else if (hasOut) {
+      const L1 = legs[i];
+      const outDx = L1.ue * cRot - L1.un * sRot, outDy = -(L1.ue * sRot + L1.un * cRot);
+      ox = -outDy; oy = outDx;
+    } else if (hasIn) {
+      const L0 = legs[i - 1];
+      const inDx = L0.ue * cRot - L0.un * sRot, inDy = -(L0.ue * sRot + L0.un * cRot);
+      ox = -inDy; oy = inDx;
+    }
+    const ol = Math.hypot(ox, oy) || 1;
+    ox /= ol; oy /= ol;
+    const dist = bold ? 14 : 11;
+    const align = ox > 0.28 ? 'left' : ox < -0.28 ? 'right' : 'center';
+    const base = oy > 0.28 ? 'top' : oy < -0.28 ? 'bottom' : 'middle';
+    const col = editing && i === selected ? selCol : colour;
+    routeTryLabel(wp.name, x + ox * dist, y + oy * dist, align, base, bold ? 11 : 10, bold, col, halo);
+  }
+
+  /** Mid-leg directional arrowhead along screen unit vector (dx, dy). */
+  function routeArrow(mx, my, dx, dy, mode, size) {
+    const px = -dy, py = dx;
+    const tipX = mx + dx * size * 0.62, tipY = my + dy * size * 0.62;
+    const backX = mx - dx * size * 0.52, backY = my - dy * size * 0.52;
+    const hw = size * 0.48;
+    ctx.beginPath();
+    if (mode === 2) {
+      // Filled dart for the active monitored leg.
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(backX + px * hw, backY + py * hw);
+      ctx.lineTo(mx - dx * size * 0.22, my - dy * size * 0.22);
+      ctx.lineTo(backX - px * hw, backY - py * hw);
+      ctx.closePath();
+      ctx.fill();
+    } else if (mode === 1) {
+      // S-52 double open chevron for upcoming monitored legs.
+      ctx.moveTo(backX + px * hw, backY + py * hw);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(backX - px * hw, backY - py * hw);
+      const off = size * 0.44;
+      ctx.moveTo(backX - dx * off + px * hw * 0.88, backY - dy * off + py * hw * 0.88);
+      ctx.lineTo(tipX - dx * off, tipY - dy * off);
+      ctx.lineTo(backX - dx * off - px * hw * 0.88, backY - dy * off - py * hw * 0.88);
+      ctx.stroke();
+    } else {
+      // Single open chevron for planned / editing legs.
+      ctx.moveTo(backX + px * hw, backY + py * hw);
+      ctx.lineTo(tipX, tipY);
+      ctx.lineTo(backX - px * hw, backY - py * hw);
+      ctx.stroke();
+    }
+  }
+
   /**
-   * Planned route (IEC 62288 look): XTD corridor as thin dashed lines, the
-   * track solid when monitored and dashed while edited, waypoints as circles
-   * with names, wheel-over marks across the track, leg courses at mid-leg and
-   * route-check findings ringed.
+   * Planned & monitored route (S-52 / IEC 62288 style): distinct planned
+   * (APLRT dashed) vs monitored (PLRTE solid active leg, dashed upcoming),
+   * faint active-leg XTD corridor fill, dashed XTD boundaries, true circular
+   * turn arcs with radius guides, mid-leg direction arrows, wheel-over lines
+   * with an active-leg time-to-WOP tick, editing drag handles, non-overlapping
+   * collision-culled labels, and route-check finding markers.
    * @param {{route:object, samples:object[], active?:number, selected?:number, editing?:boolean, checks?:object[]}} r
    */
   function drawRoute(r, P, ws, view) {
+    void ws;
     const { route, samples } = r;
-    const colour = P.PLRTE;
-    const rot = view.rot * RAD;
-    // Corridor.
-    ctx.strokeStyle = colour; ctx.lineWidth = 0.8; ctx.setLineDash([4, 4]); ctx.globalAlpha = 0.75;
-    for (const side of [-1, 1]) {
+    const waypoints = route.waypoints;
+    const legs = route.legs;
+    const turns = route.turns;
+    const elements = route.elements;
+    const monitored = !r.editing && r.active >= 0;
+    const activeLeg = monitored && r.active > 0 ? r.active - 1 : -1;
+    const colour = monitored ? (P.PLRTE ?? '#dc4025') : (P.APLRT ?? P.PLRTE ?? '#eb7d36');
+    const halo = P.DEPDW;
+    const ce = view.ce, cn = view.cn, invS = 1 / view.scale;
+    const cRot = Math.cos(view.rot * RAD), sRot = Math.sin(view.rot * RAD);
+    const hw = w * 0.5, hh = h * 0.5;
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+
+    // 1. Very faint XTD corridor fill on the leg own ship is currently on.
+    if (monitored && activeLeg >= 0 && elements) {
+      ctx.fillStyle = colour;
+      ctx.globalAlpha = 0.085;
+      for (let k = 0; k < elements.length; k++) {
+        const el = elements[k];
+        if (el.leg !== activeLeg) continue;
+        if (el.type === 'leg') {
+          const nx = el.un * el.xtdM, ny = -el.ue * el.xtdM;
+          const e0 = el.a.e - nx, n0 = el.a.n - ny;
+          const e1 = el.b.e - nx, n1 = el.b.n - ny;
+          const e2 = el.b.e + nx, n2 = el.b.n + ny;
+          const e3 = el.a.e + nx, n3 = el.a.n + ny;
+          ctx.beginPath();
+          ctx.moveTo(hw + ((e0 - ce) * cRot - (n0 - cn) * sRot) * invS, hh - ((e0 - ce) * sRot + (n0 - cn) * cRot) * invS);
+          ctx.lineTo(hw + ((e1 - ce) * cRot - (n1 - cn) * sRot) * invS, hh - ((e1 - ce) * sRot + (n1 - cn) * cRot) * invS);
+          ctx.lineTo(hw + ((e2 - ce) * cRot - (n2 - cn) * sRot) * invS, hh - ((e2 - ce) * sRot + (n2 - cn) * cRot) * invS);
+          ctx.lineTo(hw + ((e3 - ce) * cRot - (n3 - cn) * sRot) * invS, hh - ((e3 - ce) * sRot + (n3 - cn) * cRot) * invS);
+          ctx.closePath();
+          ctx.fill();
+        } else if (el.type === 'arc' && el.turn.r > 0) {
+          const t = el.turn;
+          const cx = hw + ((t.centre.e - ce) * cRot - (t.centre.n - cn) * sRot) * invS;
+          const cy = hh - ((t.centre.e - ce) * sRot + (t.centre.n - cn) * cRot) * invS;
+          const sx0 = hw + ((t.start.e - ce) * cRot - (t.start.n - cn) * sRot) * invS;
+          const sy0 = hh - ((t.start.e - ce) * sRot + (t.start.n - cn) * cRot) * invS;
+          const sx1 = hw + ((t.end.e - ce) * cRot - (t.end.n - cn) * sRot) * invS;
+          const sy1 = hh - ((t.end.e - ce) * sRot + (t.end.n - cn) * cRot) * invS;
+          const a0 = Math.atan2(sy0 - cy, sx0 - cx);
+          const a1 = Math.atan2(sy1 - cy, sx1 - cx);
+          const rOut = (t.r + el.xtdM) * invS;
+          const rIn = Math.max(0, t.r - el.xtdM) * invS;
+          const ccw = t.dir < 0;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rOut, a0, a1, ccw);
+          ctx.arc(cx, cy, rIn, a1, a0, !ccw);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. XTD corridor boundary lines (thin dashed along port & starboard limits).
+    if (samples.length > 1) {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash(ROUTE_DASH_XTD);
+      ctx.globalAlpha = monitored ? 0.65 : 0.55;
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.beginPath();
+        for (let i = 0; i < samples.length; i++) {
+          const p = samples[i];
+          const c = p.c * RAD, o = side * p.xtd;
+          const pe = p.e + Math.cos(c) * o, pn = p.n - Math.sin(c) * o;
+          const x = hw + ((pe - ce) * cRot - (pn - cn) * sRot) * invS;
+          const y = hh - ((pe - ce) * sRot + (pn - cn) * cRot) * invS;
+          if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+        ctx.stroke();
+      }
+      // Subtle corridor end-caps at start and end of route.
       ctx.beginPath();
-      samples.forEach((p, i) => {
-        const c = p.c * RAD, o = side * p.xtd;
-        const [x, y] = ws(p.e + Math.cos(c) * o, p.n - Math.sin(c) * o);
-        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      });
+      for (let end = 0; end < 2; end++) {
+        const p = samples[end === 0 ? 0 : samples.length - 1];
+        const c = p.c * RAD, ox = Math.cos(c) * p.xtd, oy = -Math.sin(c) * p.xtd;
+        const e0 = p.e - ox, n0 = p.n - oy, e1 = p.e + ox, n1 = p.n + oy;
+        ctx.moveTo(hw + ((e0 - ce) * cRot - (n0 - cn) * sRot) * invS, hh - ((e0 - ce) * sRot + (n0 - cn) * cRot) * invS);
+        ctx.lineTo(hw + ((e1 - ce) * cRot - (n1 - cn) * sRot) * invS, hh - ((e1 - ce) * sRot + (n1 - cn) * cRot) * invS);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash(ROUTE_DASH_NONE);
+    }
+
+    // 3. Turn tangent construction lines (WOP -> WP -> arc end) and radius guides.
+    ctx.strokeStyle = colour;
+    for (let i = 0; i < turns.length; i++) {
+      const t = turns[i];
+      if (!(t.r > 0)) continue;
+      const wp = waypoints[t.at];
+      const wx = hw + ((wp.e - ce) * cRot - (wp.n - cn) * sRot) * invS;
+      const wy = hh - ((wp.e - ce) * sRot + (wp.n - cn) * cRot) * invS;
+      const sx0 = hw + ((t.start.e - ce) * cRot - (t.start.n - cn) * sRot) * invS;
+      const sy0 = hh - ((t.start.e - ce) * sRot + (t.start.n - cn) * cRot) * invS;
+      const sx1 = hw + ((t.end.e - ce) * cRot - (t.end.n - cn) * sRot) * invS;
+      const sy1 = hh - ((t.end.e - ce) * sRot + (t.end.n - cn) * cRot) * invS;
+      const radPx = t.r * invS;
+      const woPx = t.wo * invS;
+      if (woPx > 7) {
+        ctx.lineWidth = 0.8;
+        ctx.globalAlpha = 0.36;
+        ctx.setLineDash(ROUTE_DASH_TANGENT);
+        ctx.beginPath();
+        ctx.moveTo(sx0, sy0); ctx.lineTo(wx, wy); ctx.lineTo(sx1, sy1);
+        ctx.stroke();
+      }
+      if (radPx >= 18) {
+        const cx = hw + ((t.centre.e - ce) * cRot - (t.centre.n - cn) * sRot) * invS;
+        const cy = hh - ((t.centre.e - ce) * sRot + (t.centre.n - cn) * cRot) * invS;
+        if (cx > -radPx - 20 && cx < w + radPx + 20 && cy > -radPx - 20 && cy < h + radPx + 20) {
+          ctx.globalAlpha = 0.42;
+          ctx.lineWidth = 0.9;
+          ctx.setLineDash(ROUTE_DASH_NONE);
+          ctx.beginPath();
+          ctx.moveTo(cx - 3.5, cy); ctx.lineTo(cx + 3.5, cy);
+          ctx.moveTo(cx, cy - 3.5); ctx.lineTo(cx, cy + 3.5);
+          ctx.stroke();
+          if (radPx >= 24) {
+            const a0 = Math.atan2(sy0 - cy, sx0 - cx);
+            const midAngle = a0 + t.dir * Math.abs(t.delta) * RAD * 0.5;
+            const amx = cx + Math.cos(midAngle) * radPx;
+            const amy = cy + Math.sin(midAngle) * radPx;
+            ctx.globalAlpha = 0.32;
+            ctx.setLineDash(ROUTE_DASH_TANGENT);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy); ctx.lineTo(amx, amy);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash(ROUTE_DASH_NONE);
+
+    // 4. Route track: straight legs joined by exact circular turn arcs.
+    if (elements && elements.length) {
+      ctx.strokeStyle = colour;
+      for (let k = 0; k < elements.length; k++) {
+        const el = elements[k];
+        const isActiveEl = monitored && el.leg === activeLeg;
+        const isPassedEl = monitored && activeLeg >= 0 && el.leg < activeLeg;
+        if (!monitored) {
+          ctx.lineWidth = 1.9;
+          ctx.setLineDash(ROUTE_DASH_PLAN);
+          ctx.globalAlpha = 0.95;
+        } else if (isActiveEl) {
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash(ROUTE_DASH_NONE);
+          ctx.globalAlpha = 1;
+        } else if (isPassedEl) {
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash(ROUTE_DASH_NONE);
+          ctx.globalAlpha = 0.4;
+        } else {
+          ctx.lineWidth = 1.9;
+          ctx.setLineDash(ROUTE_DASH_NEXT);
+          ctx.globalAlpha = 0.92;
+        }
+        ctx.beginPath();
+        if (el.type === 'leg') {
+          const ax = hw + ((el.a.e - ce) * cRot - (el.a.n - cn) * sRot) * invS;
+          const ay = hh - ((el.a.e - ce) * sRot + (el.a.n - cn) * cRot) * invS;
+          const bx = hw + ((el.b.e - ce) * cRot - (el.b.n - cn) * sRot) * invS;
+          const by = hh - ((el.b.e - ce) * sRot + (el.b.n - cn) * cRot) * invS;
+          ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        } else if (el.type === 'arc' && el.turn.r > 0) {
+          const t = el.turn;
+          const cx = hw + ((t.centre.e - ce) * cRot - (t.centre.n - cn) * sRot) * invS;
+          const cy = hh - ((t.centre.e - ce) * sRot + (t.centre.n - cn) * cRot) * invS;
+          const sx0 = hw + ((t.start.e - ce) * cRot - (t.start.n - cn) * sRot) * invS;
+          const sy0 = hh - ((t.start.e - ce) * sRot + (t.start.n - cn) * cRot) * invS;
+          const sx1 = hw + ((t.end.e - ce) * cRot - (t.end.n - cn) * sRot) * invS;
+          const sy1 = hh - ((t.end.e - ce) * sRot + (t.end.n - cn) * cRot) * invS;
+          ctx.arc(cx, cy, t.r * invS, Math.atan2(sy0 - cy, sx0 - cx), Math.atan2(sy1 - cy, sx1 - cx), t.dir < 0);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.setLineDash(ROUTE_DASH_NONE);
+    }
+
+    // 5. Mid-leg direction arrows on each straight leg segment.
+    if (elements) {
+      ctx.strokeStyle = colour;
+      ctx.fillStyle = colour;
+      for (let k = 0; k < elements.length; k++) {
+        const el = elements[k];
+        if (el.type !== 'leg') continue;
+        const ax = hw + ((el.a.e - ce) * cRot - (el.a.n - cn) * sRot) * invS;
+        const ay = hh - ((el.a.e - ce) * sRot + (el.a.n - cn) * cRot) * invS;
+        const bx = hw + ((el.b.e - ce) * cRot - (el.b.n - cn) * sRot) * invS;
+        const by = hh - ((el.b.e - ce) * sRot + (el.b.n - cn) * cRot) * invS;
+        const segPx = Math.hypot(bx - ax, by - ay);
+        if (segPx < 24) continue;
+        const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+        if (mx < -20 || mx > w + 20 || my < -20 || my > h + 20) continue;
+        const dx = (bx - ax) / segPx, dy = (by - ay) / segPx;
+        const isActiveEl = monitored && el.leg === activeLeg;
+        const isPassedEl = monitored && activeLeg >= 0 && el.leg < activeLeg;
+        ctx.globalAlpha = isPassedEl ? 0.45 : 1;
+        ctx.lineWidth = isActiveEl ? 1.8 : 1.5;
+        const mode = isActiveEl ? 2 : monitored ? 1 : 0;
+        routeArrow(mx, my, dx, dy, mode, isActiveEl ? 9.5 : 8);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 6. Wheel-over lines across the leg at each WOP, plus active-leg time-to-WOP tick.
+    ctx.strokeStyle = colour;
+    for (let i = 0; i < turns.length; i++) {
+      const t = turns[i];
+      if (!(t.r > 0)) continue;
+      const legIdx = t.at - 1;
+      const inLeg = legs[legIdx];
+      const wx = hw + ((t.start.e - ce) * cRot - (t.start.n - cn) * sRot) * invS;
+      const wy = hh - ((t.start.e - ce) * sRot + (t.start.n - cn) * cRot) * invS;
+      if (wx < -30 || wx > w + 30 || wy < -30 || wy > h + 30) continue;
+      const dx = inLeg.ue * cRot - inLeg.un * sRot;
+      const dy = -(inLeg.ue * sRot + inLeg.un * cRot);
+      const px = -dy, py = dx;
+      const isActiveWop = monitored && legIdx === activeLeg;
+      const isPassed = monitored && activeLeg >= 0 && legIdx < activeLeg;
+      const xtdHalf = inLeg.xtdM * invS * 0.45;
+      const half = Math.min(Math.max(isActiveWop ? 12 : 8.5, xtdHalf), isActiveWop ? 20 : 14);
+      ctx.globalAlpha = isPassed ? 0.42 : 1;
+      ctx.lineWidth = isActiveWop ? 2.1 : 1.5;
+      ctx.beginPath();
+      // Main wheel-over bar across the track with short forward serifs.
+      const x0 = wx - px * half, y0 = wy - py * half;
+      const x1 = wx + px * half, y1 = wy + py * half;
+      ctx.moveTo(x0 + dx * 3, y0 + dy * 3);
+      ctx.lineTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x1 + dx * 3, y1 + dy * 3);
+      if (isActiveWop) {
+        // Time-to-WOP approach tick on the active leg upstream of the wheel-over bar.
+        const tx = wx - dx * 7, ty = wy - dy * 7;
+        const tickHalf = Math.max(5, half * 0.46);
+        ctx.moveTo(tx - px * tickHalf, ty - py * tickHalf);
+        ctx.lineTo(tx + px * tickHalf, ty + py * tickHalf);
+      }
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    // Track.
-    ctx.lineWidth = 2; ctx.setLineDash(r.editing ? [10, 5] : []);
-    ctx.beginPath();
-    samples.forEach((p, i) => { const [x, y] = ws(p.e, p.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
-    ctx.stroke(); ctx.setLineDash([]);
-    // Wheel-over marks: a bar across the track where the turn begins.
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (const t of route.turns) {
-      if (!(t.r > 0)) continue;
-      const c = route.legs[t.at - 1].course * RAD - rot;
-      const [x, y] = ws(t.start.e, t.start.n);
-      ctx.moveTo(x - Math.cos(c) * 9, y - Math.sin(c) * 9); ctx.lineTo(x + Math.cos(c) * 9, y + Math.sin(c) * 9);
-    }
-    ctx.stroke();
-    // Leg courses at mid-leg.
-    if (view.scale < 40) {
-      route.legs.forEach((L, i) => {
-        const a = route.waypoints[i], b = route.waypoints[i + 1];
-        const [x, y] = ws((a.e + b.e) / 2, (a.n + b.n) / 2);
-        if (L.length / view.scale > 90) text(`${String(Math.round(L.course) % 360).padStart(3, '0')}°`, x + 8, y - 6, colour, { size: 10 });
-      });
-    }
-    // Waypoints.
-    route.waypoints.forEach((wp, i) => {
-      const [x, y] = ws(wp.e, wp.n);
-      ctx.strokeStyle = colour; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2);
-      if (i === r.active) { ctx.fillStyle = colour; ctx.fill(); }
+
+    // 7. Waypoints, active highlight, editing drag handles & selected waypoint highlight.
+    const selCol = P.PLRTE ?? colour;
+    const caseCol = P.UINFD ?? P.CHBLK;
+    for (let i = 0; i < waypoints.length; i++) {
+      const wp = waypoints[i];
+      const x = hw + ((wp.e - ce) * cRot - (wp.n - cn) * sRot) * invS;
+      const y = hh - ((wp.e - ce) * sRot + (wp.n - cn) * cRot) * invS;
+      if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
+      const isActive = monitored && i === r.active;
+      const isPassed = monitored && r.active > 0 && i < r.active - 1;
+      const isSelected = !!r.editing && i === r.selected;
+      ctx.globalAlpha = isPassed && !r.editing ? 0.5 : 1;
+
+      if (r.editing) {
+        // Editing mode drag handle ticks at cardinal offsets around every waypoint.
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = isSelected ? 1.5 : 1.1;
+        ctx.globalAlpha = isSelected ? 1 : 0.72;
+        ctx.beginPath();
+        ctx.moveTo(x - 10, y); ctx.lineTo(x - 6.8, y);
+        ctx.moveTo(x + 6.8, y); ctx.lineTo(x + 10, y);
+        ctx.moveTo(x, y - 10); ctx.lineTo(x, y - 6.8);
+        ctx.moveTo(x, y + 6.8); ctx.lineTo(x, y + 10);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      if (isSelected) {
+        // Highlighted selection reticle for the active PLAN editing waypoint.
+        const s = 10.5, arm = 4;
+        ctx.strokeStyle = caseCol;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x - s, y - s + arm); ctx.lineTo(x - s, y - s); ctx.lineTo(x - s + arm, y - s);
+        ctx.moveTo(x + s - arm, y - s); ctx.lineTo(x + s, y - s); ctx.lineTo(x + s, y - s + arm);
+        ctx.moveTo(x + s, y + s - arm); ctx.lineTo(x + s, y + s); ctx.lineTo(x + s - arm, y + s);
+        ctx.moveTo(x - s + arm, y + s); ctx.lineTo(x - s, y + s); ctx.lineTo(x - s, y + s - arm);
+        ctx.stroke();
+        ctx.strokeStyle = selCol;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Waypoint circle with clean S-52 centre dot.
+      const rad = isActive ? 6.5 : 5.2;
+      ctx.beginPath();
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = halo;
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? selCol : colour;
+      ctx.lineWidth = isActive ? 2.2 : 1.6;
       ctx.stroke();
-      if (i === r.selected && r.editing) { ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke(); }
-      if (view.scale < 60 || i === r.active) text(wp.name, x + 8, y + 12, colour, { size: 10 });
-    });
-    // Route-check findings.
-    for (const f of r.checks ?? []) {
-      const [x, y] = ws(f.e, f.n);
-      ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();
-      text('!', x, y + 4, P.CHMGD, { size: 11, align: 'center', weight: 'bold' });
+
+      ctx.beginPath();
+      ctx.arc(x, y, isActive ? 2.7 : isSelected ? 2.3 : 1.35, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? selCol : colour;
+      ctx.fill();
     }
+    ctx.globalAlpha = 1;
+
+    // 8. Labels (priority ordered + collision avoidance, offset away from legs).
+    routeLabelCount = 0;
+
+    // Priority 1: active WP, selected WP, start and end WPs.
+    if (monitored && r.active >= 0 && r.active < waypoints.length) {
+      routeWpLabel(r.active, true, waypoints, legs, r.editing, r.selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh);
+    }
+    if (r.editing && r.selected >= 0 && r.selected < waypoints.length && r.selected !== r.active) {
+      routeWpLabel(r.selected, true, waypoints, legs, r.editing, r.selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh);
+    }
+    if (waypoints.length > 0 && r.active !== 0 && !(r.editing && r.selected === 0)) {
+      routeWpLabel(0, false, waypoints, legs, r.editing, r.selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh);
+    }
+    const lastIdx = waypoints.length - 1;
+    if (lastIdx > 0 && r.active !== lastIdx && !(r.editing && r.selected === lastIdx)) {
+      routeWpLabel(lastIdx, false, waypoints, legs, r.editing, r.selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh);
+    }
+
+    // Priority 2: active-leg WOP callout.
+    if (monitored && activeLeg >= 0) {
+      for (let i = 0; i < turns.length; i++) {
+        const t = turns[i];
+        if (t.at - 1 !== activeLeg || !(t.r > 0)) continue;
+        const inLeg = legs[activeLeg];
+        const wx = hw + ((t.start.e - ce) * cRot - (t.start.n - cn) * sRot) * invS;
+        const wy = hh - ((t.start.e - ce) * sRot + (t.start.n - cn) * cRot) * invS;
+        const dx = inLeg.ue * cRot - inLeg.un * sRot;
+        const dy = -(inLeg.ue * sRot + inLeg.un * cRot);
+        // Place WOP tag on the outside of the turn.
+        const ox = dy * t.dir, oy = -dx * t.dir;
+        const align = ox > 0.25 ? 'left' : ox < -0.25 ? 'right' : 'center';
+        const base = oy > 0.25 ? 'top' : oy < -0.25 ? 'bottom' : 'middle';
+        routeTryLabel('WOP', wx + ox * 16, wy + oy * 16, align, base, 9.5, true, colour, halo);
+      }
+    }
+
+    // Priority 3: remaining waypoint names.
+    for (let i = 1; i < lastIdx; i++) {
+      if (i === r.active || (r.editing && i === r.selected)) continue;
+      routeWpLabel(i, false, waypoints, legs, r.editing, r.selected, selCol, colour, halo, ce, cn, cRot, sRot, invS, hw, hh);
+    }
+
+    // Priority 4: mid-leg course labels, offset clear of the leg and arrow.
+    if (view.scale < 50 && elements) {
+      for (let k = 0; k < elements.length; k++) {
+        const el = elements[k];
+        if (el.type !== 'leg') continue;
+        const ax = hw + ((el.a.e - ce) * cRot - (el.a.n - cn) * sRot) * invS;
+        const ay = hh - ((el.a.e - ce) * sRot + (el.a.n - cn) * cRot) * invS;
+        const bx = hw + ((el.b.e - ce) * cRot - (el.b.n - cn) * sRot) * invS;
+        const by = hh - ((el.b.e - ce) * sRot + (el.b.n - cn) * cRot) * invS;
+        const segPx = Math.hypot(bx - ax, by - ay);
+        if (segPx < 68) continue;
+        const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+        const dx = (bx - ax) / segPx, dy = (by - ay) / segPx;
+        const ox = -dy, oy = dx;
+        const align = ox > 0.25 ? 'left' : ox < -0.25 ? 'right' : 'center';
+        const base = oy > 0.25 ? 'top' : oy < -0.25 ? 'bottom' : 'middle';
+        const L = legs[el.leg];
+        const crsStr = `${String(Math.round(L.course) % 360).padStart(3, '0')}°`;
+        const isActiveEl = monitored && el.leg === activeLeg;
+        routeTryLabel(crsStr, mx + ox * 10, my + oy * 10, align, base, 10, isActiveEl, colour, halo);
+      }
+    }
+
+    // Priority 5: turn radius labels when zoomed in enough to read cleanly.
+    if (view.scale < 35) {
+      for (let i = 0; i < turns.length; i++) {
+        const t = turns[i];
+        if (!(t.r > 0) || t.r * invS < 28) continue;
+        const cx = hw + ((t.centre.e - ce) * cRot - (t.centre.n - cn) * sRot) * invS;
+        const cy = hh - ((t.centre.e - ce) * sRot + (t.centre.n - cn) * cRot) * invS;
+        const radStr = `R${Math.round(t.r)}m`;
+        routeTryLabel(radStr, cx + 6, cy, 'left', 'middle', 9.5, false, colour, halo);
+      }
+    }
+
+    // 9. Route-check findings.
+    const checks = r.checks;
+    if (checks && checks.length) {
+      for (let i = 0; i < checks.length; i++) {
+        const f = checks[i];
+        const x = hw + ((f.e - ce) * cRot - (f.n - cn) * sRot) * invS;
+        const y = hh - ((f.e - ce) * sRot + (f.n - cn) * cRot) * invS;
+        if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
+        const col = f.kind === 'zone' ? (P.CHYLW ?? P.UINFO) : (P.DNGHL ?? P.CHMGD);
+        ctx.beginPath();
+        if (f.kind === 'zone') {
+          ctx.moveTo(x, y - 9); ctx.lineTo(x + 9, y); ctx.lineTo(x, y + 9); ctx.lineTo(x - 9, y); ctx.closePath();
+        } else {
+          ctx.moveTo(x, y - 10); ctx.lineTo(x + 9.5, y + 7.5); ctx.lineTo(x - 9.5, y + 7.5); ctx.closePath();
+        }
+        ctx.fillStyle = halo;
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = '700 10.5px "Arial Narrow", Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = col;
+        ctx.fillText('!', x, f.kind === 'zone' ? y + 0.5 : y + 1.5);
+      }
+    }
+
+    ctx.restore();
   }
 
   function drawTrack(track, P, ws, now) {
@@ -640,25 +1122,6 @@ export function createChartRenderer(canvas) {
   }
 
   /** Sleeping AIS target: an isosceles triangle along the heading (a hull outline at large scale). */
-  function drawTarget(t, P, ws, view) {
-    const [x, y] = ws(t.e, t.n);
-    if (x < -40 || y < -40 || x > w + 40 || y > h + 40) return;
-    const a = (t.heading - view.rot) * RAD;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(a);
-    const L = t.ship.spec.L / view.scale, B = t.ship.spec.B / view.scale;
-    ctx.strokeStyle = P.ARPAT; ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    if (L > 18) {
-      ctx.moveTo(0, -L / 2); ctx.lineTo(B / 2, -L / 2 + B * 0.9); ctx.lineTo(B / 2, L / 2); ctx.lineTo(-B / 2, L / 2); ctx.lineTo(-B / 2, -L / 2 + B * 0.9); ctx.closePath();
-    } else {
-      ctx.moveTo(0, -11); ctx.lineTo(6, 8); ctx.lineTo(-6, 8); ctx.closePath();
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
   function drawOwnShip(own, P, ws, view, vectorMin) {
     const [x, y] = ws(own.e, own.n);
     const hd = (own.heading - view.rot) * RAD;

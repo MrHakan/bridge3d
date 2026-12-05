@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.3.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.4.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -88,8 +88,14 @@
         <label class="rctl-slider">SEA <input type="range" name="sea" min="0" max="100" step="1"></label>
         <span class="rctl-sep" aria-hidden="true"></span>
         <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
+        <span class="rctl-sep" aria-hidden="true"></span>
+        <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
+        <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM">AUTO ACQ</button>
+        <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); with none selected, every track">CNCL TT</button>
+        <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
         <span id="radar-cursor" class="mono">CURSOR ***</span>
       </div>
+      <dl id="radar-tgt" class="radar-tgt mono" aria-label="Target data" aria-live="off"></dl>
     </section>
 
     <section id="conning" class="panel conning" aria-label="Conning">
@@ -146,6 +152,8 @@
         <label>Visibility <select name="visibility"></select></label>
         <label>Sea <select name="sea"></select></label>
         <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
+        <label>AIS <select name="ais"></select></label>
+        <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a></p>

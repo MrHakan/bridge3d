@@ -6,11 +6,13 @@
    ========================================================================== */
 
 import {
-  KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32,
+  KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
   colregEntryId, overGround, underKeel, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { markWarnings } from './chart/iala.js';
+import { createAis } from './ais.js';
+import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -29,7 +31,9 @@ export const SEA_STATES = Object.freeze({
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1 });
+/** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
+export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
 const RAD = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
@@ -74,10 +78,30 @@ export function createSession(area, opts = {}) {
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
-  const traffic = createTraffic(scenario, { seed, density: o.density, own });
+  const traffic = createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
+  // whose name is taken gets another (the shared traffic draws names from a short list).
+  const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
+  const nameShips = () => {
+    let taken = null;
+    for (const t of traffic.ships) {
+      if (named.has(t)) continue;
+      named.add(t);
+      taken ??= new Set(traffic.ships.filter((x) => x !== t && named.has(x)).map((x) => x.spec.name));
+      for (let k = 0; taken.has(t.spec.name) && k < 12; k++) t.spec.name = shipName(t.spec.type, nameRng);
+      if (taken.has(t.spec.name)) t.spec.name += ` ${2 + Math.floor(nameRng() * 8)}`;
+      taken.add(t.spec.name);
+    }
+  };
+  nameShips();
+  // Own ship's AIS receiver and radar target tracking, on simulation time.
+  const ais = createAis({ seed, fit: o.ais === 'none' ? 'none' : 'required', localMid: area.chart?.mid ?? 271 });
+  const tt = createTracker();
+  const plotRng = mulberry32(seed ^ 0x7a7);
+  const marks = [...(area.chart?.buoys ?? []), ...(area.chart?.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, height: 4, id: 'mark' }));
 
   const s = {
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0,
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null,
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
@@ -114,7 +138,19 @@ export function createSession(area, opts = {}) {
         windFrom: own.env.windFrom, windKn: own.env.windKn
       };
     },
-    /** CPA/TCPA of every live target against own ship. */
+    /** Own ship's position and motion over the ground (COG deg, SOG m/s), for target data. */
+    ownNow() {
+      const [cog, sog] = overGround(own);
+      return { e: own.e, n: own.n, cog, sog };
+    },
+    /** What own ship's sensors report: AIS targets and radar tracks, dead-reckoned to now. */
+    aisTargets: () => ais.list(s.time, s.ownNow()),
+    tracks: () => tt.list(s.time, s.ownNow()),
+    /** AIS and radar tracks as one picture (associated pairs once). */
+    sensorTargets: () => fuseTargets(tt.list(s.time, s.ownNow()), ais.list(s.time, s.ownNow())),
+    /** Acquires the radar echo nearest (e, n) for tracking. */
+    acquire: (e, n, pickM) => tt.acquire(e, n, s.time, pickM),
+    /** CPA/TCPA of every live target against own ship (the truth, for the debrief). */
     targets() {
       return traffic.ships.filter((t) => t.alive !== false).map((t) => {
         const { cpa, tcpa } = closestApproach(own, t);
@@ -161,7 +197,15 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) remember(t);
     stepOwnShip(own, dt);
     traffic.step(dt, own);
+    nameShips();
     s.time += dt;
+    ais.step(s.time, own, traffic.ships);
+    s.scanClock += dt;
+    if (s.scanClock >= TT_GUIDE.scanS) {
+      s.scanClock -= TT_GUIDE.scanS;
+      s.plots = radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4 });
+      tt.scan(s.time, s.plots, own);
+    }
     s.stats.distance += Math.hypot(own.e - e0, own.n - n0);
     s.trackClock += dt;
     if (s.trackClock >= TRACK_INTERVAL || !s.track.length) {

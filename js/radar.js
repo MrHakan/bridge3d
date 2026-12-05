@@ -11,6 +11,8 @@
    This is a training model of radar behaviour, not a propagation model.
    ========================================================================== */
 
+import { drawTargetSymbol } from './target-symbols.js';
+
 const RAD = Math.PI / 180;
 const NM = 1852;
 const EARTH_K = 1.33 * 6371000;     // effective earth radius for standard refraction
@@ -152,6 +154,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const state = {
     range: 4, presentation: 'H UP', gain: 0.6, sea: 0.4, rain: 0, offCentre: false,
     ebl: { on: true, bearing: 45 }, vrm: { on: true, range: NM }, cursor: null,
+    // Target vectors true or relative; ACQ armed: the next click on the PPI acquires.
+    vector: 'T', acq: false,
     trails: false, palette: 'night', standby: false
   };
 
@@ -171,7 +175,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       boxBorder: 'rgba(54, 120, 86, 0.36)',
       heading: 'rgba(220, 250, 232, 0.9)',
       stern: 'rgba(146, 210, 174, 0.42)',
-      target: '#56dcff',
+      target: '#56dcff', danger: '#ff5a4f',
       own: '#d8f8e4',
       vrm: '#ffad42',
       sweepHead: 'rgba(255, 222, 118, 0.46)',
@@ -192,7 +196,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       boxBorder: 'rgba(88, 164, 124, 0.4)',
       heading: 'rgba(246, 255, 250, 0.94)',
       stern: 'rgba(182, 232, 202, 0.48)',
-      target: '#61e3ff',
+      target: '#61e3ff', danger: '#e8382e',
       own: '#ffffff',
       vrm: '#ffbc54',
       sweepHead: 'rgba(255, 234, 140, 0.5)',
@@ -497,28 +501,22 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ctx.setLineDash(dashes.ebl);
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
     }
-    // Tracked targets: circle on the echo, true vector, label.
+    // Targets: AIS and tracked radar targets (target-symbols.js), true or relative vectors.
     const tracked = info.tracked;
     if (tracked && tracked.length) {
       const upC = Math.cos(up * RAD), upS = Math.sin(up * RAD);
-      const vecScale = 0.514444 * 60 * (info.vectorMin ?? 6);
-      ctx.font = fonts.target;
-      ctx.textAlign = 'left';
+      const toScreen = (e, n) => {
+        const de = e - own.e, dn = n - own.n;
+        return [cx + (de * upC - dn * upS) * k, cy - (de * upS + dn * upC) * k];
+      };
+      const cog0 = (info.sensors?.cog ?? own.heading) * RAD, sog0 = (info.sensors?.sog ?? 0) * 0.514444;
+      const opts = {
+        toScreen, up, pxPerM: k, vectorMin: info.vectorMin ?? 6, dpr, relative: state.vector === 'R',
+        ownV: [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' }
+      };
       for (let i = 0; i < tracked.length; i++) {
         const t = tracked[i];
-        const de = t.e - own.e, dn = t.n - own.n;
-        const x = cx + (de * upC - dn * upS) * k;
-        const y = cy - (de * upS + dn * upC) * k;
-        const danger = t.danger;
-        ctx.strokeStyle = danger ? '#ff4d4d' : P.target; ctx.lineWidth = (danger ? 1.8 : 1.3) * dpr;
-        ctx.beginPath(); ctx.arc(x, y, 6.5 * dpr, 0, Math.PI * 2); ctx.stroke();
-        const tLen = t.sog * vecScale;
-        const vde = de + Math.sin(t.cog * RAD) * tLen;
-        const vdn = dn + Math.cos(t.cog * RAD) * tLen;
-        const vx = cx + (vde * upC - vdn * upS) * k;
-        const vy = cy - (vde * upS + vdn * upC) * k;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(vx, vy); ctx.stroke();
-        if (t.label) { ctx.fillStyle = ctx.strokeStyle; ctx.fillText(t.label, x + 9 * dpr, y - 8 * dpr); }
+        drawTargetSymbol(ctx, t, { ...opts, selected: t.id === info.selected, blink: info.blink?.has(t.id), label: t.kind === 'tt' });
       }
     }
     // Own ship reticle and ground vector.
@@ -669,6 +667,16 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     return { bearing: (Math.atan2(dx, dy) / RAD + up + 360) % 360, range: (r / R) * rangeM };
   }
 
+  /** World (e, n) → screen (CSS px) on the PPI, for picking targets. */
+  function screenOf(e, n, own) {
+    layout();
+    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const cx = canvas.width / 2 / dpr, cy = canvas.height / 2 / dpr, R = size / 2 / dpr;
+    const k = R / (RADAR_RANGES[state.range].nm * NM);
+    const up = upBearing(own) * RAD, de = e - own.e, dn = n - own.n;
+    return [cx + (de * Math.cos(up) - dn * Math.sin(up)) * k, cy - (de * Math.sin(up) + dn * Math.cos(up)) * k];
+  }
+
   let wantOverlay = false;
   /** North-up echo picture for the chart overlay; null until switched on. */
   function overlay(own, on) {
@@ -680,7 +688,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   }
 
   return {
-    state, update, draw, measure, layout, overlay,
+    state, update, draw, measure, screenOf, layout, overlay,
     setPalette(p) { state.palette = p; setPalette(); clearImage(); },
     setRange(i) { state.range = Math.max(0, Math.min(RADAR_RANGES.length - 1, i)); clearImage(); },
     setPresentation(p, own) { state.presentation = p; if (p === 'C UP') lastPresent = { courseUp: own?.heading ?? 0 }; clearImage(); },

@@ -297,7 +297,8 @@ export function simplify(points, tol) {
  * until its corridor clears the contour, as a planner would.
  */
 export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
-  const line = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
+  const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
+  const line = lane ?? area.plannedTrack;
   if (!line) return null;
   const pts = [];
   for (let k = 0; k < line.length; k += 2) pts.push([line[k], line[k + 1]]);
@@ -310,7 +311,7 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   path.push([le + ((le - pe) / L) * extM, ln + ((ln - pn) / L) * extM]);
   path = simplify([[own.e, own.n], ...path], tol);
   const wps = path.map(([e, n], i) => ({ e, n, name: i === 0 ? 'START' : `WP${i}` }));
-  const name = `${area.label} ${direction}bound lane`;
+  const name = lane ? `${area.label} ${direction}bound lane` : `${area.label} planned track`;
   let route = buildRoute(wps, { name, guide });
   if (safetyContour === null) return route;
   for (const step of guide.xtdSteps.slice(1)) {
