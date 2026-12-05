@@ -62,10 +62,15 @@ export function createEcdis(root, { onPick } = {}) {
           <button type="button" data-act="charts">Close</button>
         </form>
         <section class="ec-settings ec-chart1" data-out="chart1" hidden aria-label="Chart 1 symbols" tabindex="-1">
-          <h3>Chart 1 — aids to navigation</h3>
-          <p class="ec-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle.</p>
+          <header class="ec-c1-head">
+            <div class="ec-c1-title-wrap">
+              <h3>Chart 1 — aids to navigation</h3>
+              <span class="ec-c1-badge">INT 1 · IALA A</span>
+            </div>
+            <button type="button" class="ec-c1-close" data-act="chart1">Close</button>
+          </header>
+          <p class="ec-note ec-c1-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle on a 1 s grid.</p>
           <div class="ec-chart1-list" data-out="chart1List"></div>
-          <button type="button" data-act="chart1">Close</button>
         </section>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
@@ -183,17 +188,25 @@ export function createEcdis(root, { onPick } = {}) {
   let chart1 = null;
   function buildChart1() {
     chart1 = [];
-    out.chart1List.innerHTML = chart1Catalogue().map((s, si) => html`
-      <section aria-label="${esc(s.title)}">
-        <h4><span class="ec-ref">${s.ref}</span> ${esc(s.title)}</h4>
-        <ul>${s.items.map((it, ii) => html`
-          <li>
-            <canvas class="ec-sym" data-sym="${si}.${ii}" width="64" height="64" aria-hidden="true"></canvas>
-            <div><b>${esc(it.title)}</b>${it.label ? html` <code>${esc(it.label)}</code>` : ''}<br><span>${esc(it.text)}</span>
-              ${it.record ? html`<canvas class="ec-rhythm" data-rhythm="${si}.${ii}" width="160" height="12" role="img" aria-label="Rhythm of ${esc(it.label)} over ${it.record.character.cycle} s"></canvas>` : ''}</div>
+    const cat = chart1Catalogue();
+    const cycleLabel = (rec) => {
+      const c = rec.character;
+      if (c.kind === 'F' && !c.alternating) return 'fixed';
+      return `${Math.round(c.cycle * 10) / 10} s`;
+    };
+    out.chart1List.innerHTML = cat.map((s, si) => html`
+      <section class="ec-c1-sec" aria-label="${esc(s.title)}">
+        <h4 class="ec-c1-sec-head"><span class="ec-ref">${esc(s.ref)}</span><span class="ec-c1-sec-title">${esc(s.title)}</span><span class="ec-c1-count">${s.items.length}</span></h4>
+        <ul class="ec-c1-grid">${s.items.map((it, ii) => html`
+          <li class="ec-c1-card">
+            <div class="ec-c1-tile"><canvas class="ec-sym" data-sym="${si}.${ii}" width="64" height="64" aria-hidden="true"></canvas></div>
+            <div class="ec-c1-meta">
+              <div class="ec-c1-row"><b class="ec-c1-name">${esc(it.title)}</b>${it.label ? html`<code class="ec-c1-code">${esc(it.label)}</code>` : ''}</div>
+              <p class="ec-c1-desc">${esc(it.text)}</p>
+              ${it.record ? html`<div class="ec-c1-rhythm-wrap"><canvas class="ec-rhythm" data-rhythm="${si}.${ii}" width="180" height="16" role="img" aria-label="Rhythm of ${esc(it.label)} over ${it.record.character.cycle} s"></canvas><span class="ec-c1-cycle">${cycleLabel(it.record)}</span></div>` : ''}
+            </div>
           </li>`).join('')}</ul>
       </section>`).join('');
-    const cat = chart1Catalogue();
     const at = (key) => { const [si, ii] = key.split('.').map(Number); return cat[si].items[ii]; };
     for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym' });
     for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm' });
