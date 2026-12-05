@@ -143,7 +143,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
           <dl><dt>BRG</dt><dd data-out="cbrg">***</dd><dt>RNG</dt><dd data-out="crng">***</dd></dl>
         </section>
         <section class="ec-box ec-tgt" aria-label="Target data">
-          <h4>TARGET <span class="ec-sub" data-out="tgtName">NONE</span></h4>
+          <h4>TARGET</h4>
+          <p class="ec-tgt-name" data-out="tgtName">NONE</p>
           <dl data-out="tgt"><dt>SEL</dt><dd>Click a target</dd></dl>
         </section>
         <section class="ec-box ec-pick" aria-label="Pick report" data-out="pick" hidden></section>
