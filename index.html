@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.4.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.5.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -120,6 +120,9 @@
         <div class="ro"><dt>COG</dt><dd id="c-cog">—</dd></div>
         <div class="ro"><dt>STW</dt><dd id="c-stw">—</dd></div>
         <div class="ro"><dt>UKC</dt><dd id="c-ukc">—</dd></div>
+        <div class="ro"><dt>SQUAT</dt><dd id="c-squat">—</dd></div>
+        <div class="ro"><dt>DRAFT F/A</dt><dd id="c-draft">—</dd></div>
+        <div class="ro"><dt>HEEL</dt><dd id="c-heel">—</dd></div>
         <div class="ro"><dt>ROT</dt><dd id="c-rot">—</dd></div>
         <div class="ro"><dt>RUDDER</dt><dd id="c-rudder">—</dd></div>
         <div class="ro"><dt>WIND</dt><dd id="c-wind">—</dd></div>
@@ -131,6 +134,7 @@
         </div>
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
+        <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
       </div>
     </section>
   </main>
@@ -148,6 +152,7 @@
       </fieldset>
       <div class="setup-grid">
         <label>Own ship <select name="ship"></select></label>
+        <label>Loading <select name="loading"></select></label>
         <label>Traffic <select name="density"></select></label>
         <label>Visibility <select name="visibility"></select></label>
         <label>Sea <select name="sea"></select></label>
@@ -162,6 +167,20 @@
         <button type="submit" class="primary">Start</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="condition" class="condition" aria-labelledby="condition-title">
+    <h2 id="condition-title">Ship's condition</h2>
+    <p id="condition-text" class="fine"></p>
+    <div class="condition-grid">
+      <dl id="condition-stats" class="result-stats"></dl>
+      <figure class="squat-fig">
+        <canvas id="squat-curve" width="440" height="240" aria-label="Squat against speed at the present depth"></canvas>
+        <figcaption id="squat-caption" class="fine"></figcaption>
+      </figure>
+    </div>
+    <p class="fine">Hull form coefficients, KG and the allowances are this exercise's assumptions; squat after Barrass (2009) with ICORELS (PIANC 2014) for comparison. Not for navigation or stability calculations.</p>
+    <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
   </dialog>
 
   <dialog id="result" aria-labelledby="result-title">

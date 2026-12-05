@@ -20,7 +20,7 @@ makes no third-party requests and runs offline once loaded.
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
 | ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel a track (CNCL TT or Delete), and target data for the selected target. |
-| Conning | Helm order and rudder angle, engine telegraph, heading, COG/SOG, STW, rate of turn, depth, UKC, wind, passage progress and alerts. |
+| Conning | Helm order and rudder angle, engine telegraph, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
 (**ECDIS**, **Radar**, **Window**); keys 1–4.
@@ -58,11 +58,15 @@ Alerts are managed after the bridge alert management (BAM) idea:
 - **Warning** (act soon: a lost tracked or activated target, inside the safety
   contour, off track beyond the XTD limit) flashes until acknowledged, with one tone when it is raised
   and again after 5 min unacknowledged.
+- **Warning** also when the depth Froude number reaches 0.7 (squat climbing
+  steeply); a **caution** from 0.6, and for heel beyond 5°.
 - **Caution** (be aware: wheel-over within 60 s, arrival, end of route, traffic
   rules) is steady and clears itself.
 
 An alert whose condition clears before it is acknowledged stays listed, dimmed,
-until acknowledged. The limits (CPA 0.5 NM within 12 min, UKC 2 m, XTD 110 m
+until acknowledged. The UKC alarm watches the least clearance at the bow, the
+stern or the low bilge after squat and heel, less a wave allowance for the sea
+state. The limits (CPA 0.5 NM within 12 min, UKC 2 m, XTD 110 m
 narrowed where the lane is tight, look-ahead 3 min, wheel-over 60 s) are this
 exercise's guides, not figures from COLREG, IMO or a type-approval standard.
 
@@ -91,6 +95,29 @@ The **open sea: Imazu cases** area is a generated 60 m deep sea with no land:
 own ship heads north at 12 kn and meets one of H. Imazu's 22 standard encounter
 cases (one to three ships that hold their course and speed), as tabulated by
 Sawada, Sato & Majima (2021). Pick the case in the setup dialog.
+
+## Loading, squat and under-keel clearance
+
+Pick the loading condition in setup (loaded, part loaded or ballast; or
+`?loading=ballast`). It sets the draughts fore and aft and the trim, and the
+area's water sets the density: the Istanbul Strait carries brackish Black Sea
+water (1.014 t/m³), so she sinks by the dock water allowance. Hydrostatics come
+from form coefficients (Morrish's KB, a waterplane fit for BM), with KG and the
+free-surface correction assumed per ship type.
+
+Under way the keel sees:
+
+- **Squat** after Barrass (2009): blockage against the width of influence (or
+  the channel), maximum by the bow for full hulls and by the stern for fine
+  ones. The ICORELS bow squat (PIANC 2014) is drawn beside it for comparison.
+- **Heel** in the turn (outward) and from a beam wind, and the bilge sinking
+  ½ B sin φ.
+- **Wave allowance**: half the significant height of the sea state, less for
+  long ships.
+
+Touching bottom names the point (bow, stern or bilge) and what took the water.
+Hull coefficients, KG and the allowances are this exercise's assumptions, not
+a loading computer or stability booklet.
 
 ## Areas and data
 
@@ -134,8 +161,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 1. **M1** — ECDIS, radar and 3D bridge over both areas.
 2. **M2** — IALA buoyage and lights in full, Chart 1 symbol browser.
 3. **M3** — Route planning, cross-track distance, ECDIS alarms.
-4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters (this release).
-5. **M5** — Loading and stability, squat and dynamic UKC.
+4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters.
+5. **M5** — Loading and stability, squat and dynamic UKC (this release).
 
 ## License
 
