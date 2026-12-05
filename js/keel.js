@@ -1,0 +1,221 @@
+// Own ship's loading condition, hydrostatics, squat, heel and dynamic under-keel
+// clearance (no DOM). The hull is described by form coefficients, not a lines
+// plan: good enough to show how draught, trim, water density, speed, depth, heel
+// and waves eat into the clearance, which is what the exercise is about.
+//
+// Sources for the formulas (cited where used):
+//  - C. B. Barrass, Ship Squat and Interaction (Witherby, 2009): blockage,
+//    width of influence, maximum squat and where it occurs, heel sinkage.
+//  - PIANC Report 121 (2014), Harbour Approach Channels Design Guidelines:
+//    the ICORELS bow squat formula used as a second estimate.
+//  - Morrish's approximation for KB; a waterplane-coefficient fit for the
+//    transverse moment of inertia; the steady turning heel of a ship.
+// Every limit and assumed figure is labelled as this exercise's guide or
+// assumption, not a value from IMO, PIANC or a classification society.
+
+import { KN, footprint } from './colreg/sim-core.js';
+
+export const G = 9.81;
+export const RHO_SW = 1.025;   // t/m³, salt water
+const RAD = Math.PI / 180;
+
+/**
+ * The exercise's guides for the keel: alarm below 2 m net UKC (after the wave
+ * allowance), caution from a depth Froude number of 0.6 and warning from 0.7
+ * (squat climbs steeply towards the critical speed), caution beyond 5° heel.
+ */
+export const KEEL_GUIDE = Object.freeze({ ukcM: 2, fnhCaution: 0.6, fnhWarning: 0.7, heelDeg: 5 });
+
+/**
+ * Hull form and loading assumptions per own-ship type (exercise assumptions):
+ * block and waterplane coefficients, KG as a fraction of the moulded depth in
+ * each condition, free-surface correction, and the height of deck cargo or
+ * superstructure above the deck for the wind's lateral area.
+ */
+export const HULLS = Object.freeze({
+  container: { cb: 0.65, cw: 0.78, kg: { ballast: 0.45, part: 0.56, loaded: 0.62 }, fsc: 0.15, above: 14 },
+  ferry: { cb: 0.58, cw: 0.74, kg: { ballast: 0.70, part: 0.76, loaded: 0.80 }, fsc: 0.12, above: 16 },
+  coaster: { cb: 0.75, cw: 0.85, kg: { ballast: 0.48, part: 0.57, loaded: 0.62 }, fsc: 0.08, above: 4 },
+  tug: { cb: 0.55, cw: 0.78, kg: { ballast: 0.60, part: 0.61, loaded: 0.62 }, fsc: 0.05, above: 4 }
+});
+
+/**
+ * Loading conditions: mean draught as a fraction of the design draught and the
+ * trim by the stern as a fraction of the length (exercise assumptions; a tug is
+ * always near her working draught).
+ */
+export const LOADINGS = Object.freeze({
+  loaded: { label: 'Loaded (design draught)', draft: 1, trim: 0.001 },
+  part: { label: 'Part loaded', draft: 0.8, trim: 0.004 },
+  ballast: { label: 'Ballast', draft: 0.55, trim: 0.01 }
+});
+
+/**
+ * Significant wave height for each sea state and the vertical motion allowance
+ * as a fraction of it (exercise assumptions), scaled down for long ships, which
+ * heave and pitch less in short seas.
+ */
+export const WAVES = Object.freeze({ calm: 0.3, moderate: 1.2, rough: 2.8 });
+const MOTION_FRACTION = 0.5;
+
+/** Hydrostatics of a form-coefficient hull at a mean draught T (m) in water of density rho (t/m³). */
+export function hydrostatics({ L, B, T, cb, cw, rho = RHO_SW }) {
+  const vol = cb * L * B * T;
+  const awp = cw * L * B;
+  const disp = vol * rho;
+  const tpc = (awp * rho) / 100;
+  // Morrish: KB = T (5/6 − Cb / (3 Cw)).
+  const kb = T * (5 / 6 - cb / (3 * cw));
+  // Transverse second moment of the waterplane, I = k L B³ with k = (0.096 + 0.89 Cw²) / 12.
+  const it = ((0.096 + 0.89 * cw * cw) / 12) * L * B ** 3;
+  const bm = it / vol;
+  return { vol, awp, disp, tpc, kb, bm, km: kb + bm, fwa: disp / (4 * tpc) / 1000 };
+}
+
+/**
+ * The loading condition of own ship: drafts fore and aft in the area's water,
+ * hydrostatics and transverse stability.
+ * @param {{type:string, L:number, B:number, D:number, T:number}} spec design dimensions (T: design draught in salt water)
+ * @param {string} loading key of LOADINGS
+ * @param {number} rho water density in t/m³
+ */
+export function loadingCondition(spec, loading = 'loaded', rho = RHO_SW) {
+  const hull = HULLS[spec.type] ?? HULLS.container;
+  const cond = LOADINGS[loading] ?? LOADINGS.loaded;
+  const draftFrac = spec.type === 'tug' ? Math.max(0.9, cond.draft) : cond.draft;
+  const tSalt = spec.T * draftFrac;
+  const hs = hydrostatics({ L: spec.L, B: spec.B, T: tSalt, cb: hull.cb, cw: hull.cw });
+  // Lighter water, deeper draught: DWA = FWA (1.025 − ρ) / 0.025 for the same displacement.
+  const dwa = hs.fwa * Math.max(0, RHO_SW - rho) / (RHO_SW - 1);
+  const mean = tSalt + dwa;
+  const trim = Math.round(spec.L * cond.trim * 100) / 100;
+  const kg = hull.kg[loading] ?? hull.kg.loaded;
+  const KG = spec.D * kg;
+  const at = hydrostatics({ L: spec.L, B: spec.B, T: mean, cb: hull.cb, cw: hull.cw, rho });
+  const gm = at.km - KG;
+  return {
+    loading: LOADINGS[loading] ? loading : 'loaded', label: cond.label, rho,
+    cb: hull.cb, cw: hull.cw, L: spec.L, B: spec.B, D: spec.D,
+    mean, fwd: mean - trim / 2, aft: mean + trim / 2, trim, dwa,
+    disp: at.disp, vol: at.vol, tpc: at.tpc, fwa: hs.fwa,
+    kb: at.kb, bm: at.bm, km: at.km, kg: KG, fsc: hull.fsc, gm, gmFluid: gm - hull.fsc,
+    above: hull.above
+  };
+}
+
+/** Depth Froude number: speed V (m/s) against the speed of a shallow-water wave in depth h. */
+export const depthFroude = (v, h) => (h > 0 ? Math.abs(v) / Math.sqrt(G * h) : Infinity);
+
+/**
+ * Squat after Barrass (2009): blockage S = A_ship / A_channel with the width of
+ * influence F_B = (7.7 + 20 (1 − Cb)²) B standing in for the channel width in
+ * open or wide water (or the channel width when narrower), and
+ * δmax = Cb S^0.81 V^2.08 / 20 (m, V in knots). Maximum squat at the bow for
+ * Cb > 0.7, at the stern below 0.7, and even near 0.7; the other end sinks
+ * about half as much (exercise assumption).
+ * Also the ICORELS bow squat (PIANC 2014): 2.4 ∇/L² · Fnh² / √(1 − Fnh²).
+ * @param {{cb:number, L:number, B:number, vol:number}} c condition
+ * @param {number} T draught (m), h depth (m), v speed through the water (m/s)
+ * @param {number} [width] channel width (m), when the fairway is narrower than the width of influence
+ */
+export function squat(c, T, h, v, width = Infinity) {
+  const kn = Math.abs(v) / KN;
+  const fnh = depthFroude(v, h);
+  if (!(h > T) || kn < 0.05) return { max: 0, bow: 0, stern: 0, mid: 0, blockage: 0, fnh, icorels: 0, widthOfInfluence: 0 };
+  const fb = (7.7 + 20 * (1 - c.cb) ** 2) * c.B;
+  const w = Math.min(width, fb);
+  const blockage = Math.min(0.5, (0.98 * c.B * T) / (w * h));
+  const max = (c.cb * blockage ** 0.81 * kn ** 2.08) / 20;
+  const toBow = c.cb > 0.725 ? 1 : c.cb < 0.675 ? 0 : (c.cb - 0.675) / 0.05;
+  const other = 0.5 + 0.5 * (1 - Math.abs(2 * toBow - 1));   // even sinkage at Cb 0.7
+  const bow = max * (toBow + (1 - toBow) * other);
+  const stern = max * ((1 - toBow) + toBow * other);
+  const icorels = fnh < 0.98 ? 2.4 * (c.vol / (c.L * c.L)) * (fnh * fnh) / Math.sqrt(1 - fnh * fnh) : Infinity;
+  return { max, bow, stern, mid: (bow + stern) / 2, blockage, fnh, icorels, widthOfInfluence: fb };
+}
+
+/**
+ * Steady heel: from the turn, tan φ = V r (KG − T/2) / (g GM) (outward), and
+ * from the beam wind on the lateral area above water, tan φ = P A z / (Δ g GM)
+ * with P = ½ ρ_air V² C (C = 1.2, an exercise assumption). Positive heel is to
+ * starboard.
+ * @param {object} c loading condition; own ship's speed (m/s), rot (°/s) and heading; wind (from, knots)
+ */
+export function heel(c, { speed, rot, heading }, windFrom = 0, windKn = 0) {
+  const gm = Math.max(0.05, c.gmFluid);
+  const T = c.mean;
+  // Turning to starboard (rot > 0) heels her to port.
+  const turn = -Math.atan((speed * ((rot ?? 0) * RAD) * (c.kg - T / 2)) / (G * gm)) / RAD;   // rot in °/s
+  const vw = windKn * KN;
+  const beam = Math.sin((windFrom - heading) * RAD);   // wind on the starboard side heels her to port
+  const height = c.D - T + c.above;
+  const area = c.L * height * 0.9;
+  const lever = height / 2 + T / 2;
+  const p = 0.5 * 1.225 * vw * vw * 1.2;   // N/m²
+  // Heeling moment (N m) over the righting moment per radian, Δ g GM (Δ in kg).
+  const wind = -Math.atan((p * area * beam * lever) / (c.disp * 1000 * G * gm)) / RAD;
+  return { turn, wind, total: turn + wind };
+}
+
+/** Extra draught at the low bilge for a heel φ (Barrass: ½ B sin φ). */
+export const heelSinkage = (B, deg) => 0.5 * B * Math.sin(Math.abs(deg) * RAD);
+
+/** Vertical motion allowance for a sea state (exercise assumption). */
+export function waveAllowance(sea, L) {
+  const hs = WAVES[sea] ?? 0;
+  return MOTION_FRACTION * hs * Math.min(1, Math.sqrt(120 / Math.max(20, L)));
+}
+
+/**
+ * Dynamic under-keel clearance of own ship now: at the bow (forward draught
+ * plus bow squat), the stern (aft draught plus stern squat) and the low bilge
+ * amidships (mean draught, mean squat and heel sinkage), each over the depth
+ * below that point. `clearance` is the physical gap (zero means aground);
+ * `net` takes the wave allowance off it and is what the UKC alarm watches.
+ * @param {object} ship own ship (e, n, heading, speed, rot, spec)
+ * @param {object} c loading condition
+ * @param {(e:number, n:number) => number} depthAt seabed height (negative under water)
+ * @param {{windFrom?:number, windKn?:number, sea?:string}} env
+ */
+export function keelClearance(ship, c, depthAt, env = {}) {
+  const { bow, stern } = footprint(ship);
+  const h = ship.heading * RAD;
+  const half = c.B * 0.45;
+  const sx = Math.cos(h) * half, sy = -Math.sin(h) * half;
+  const dBow = -depthAt(bow[0], bow[1]);
+  const dStern = -depthAt(stern[0], stern[1]);
+  const dMid = -depthAt(ship.e, ship.n);
+  const heelNow = heel(c, ship, env.windFrom ?? 0, env.windKn ?? 0);
+  // The low side is the side she heels to.
+  const low = heelNow.total >= 0 ? 1 : -1;
+  const dBilge = -depthAt(ship.e + sx * low, ship.n + sy * low);
+  const depthMid = Math.min(dMid, dBilge);
+  const sq = squat(c, c.mean, Math.max(0.1, (dBow + dStern + dMid) / 3), ship.speed);
+  const sink = heelSinkage(c.B, heelNow.total);
+  const points = [
+    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0 },
+    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0 },
+    { at: 'bilge', depth: depthMid, draft: c.mean, squat: sq.mid, heel: sink }
+  ];
+  let worst = null;
+  for (const p of points) {
+    p.clearance = p.depth - p.draft - p.squat - p.heel;
+    if (!worst || p.clearance < worst.clearance) worst = p;
+  }
+  const allowance = waveAllowance(env.sea, c.L);
+  return {
+    depth: Math.min(dBow, dStern, depthMid), squat: sq.max, ukc: worst.clearance, net: worst.clearance - allowance,
+    at: worst.at, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
+    squatBow: sq.bow, squatStern: sq.stern, icorels: sq.icorels
+  };
+}
+
+/** Squat against speed for the keel panel's curve: [{kn, bow, stern, icorels}] at the given depth. */
+export function squatCurve(c, h, maxKn, step = 1) {
+  const out = [];
+  for (let kn = 0; kn <= maxKn + 1e-9; kn += step) {
+    const s = squat(c, c.mean, h, kn * KN);
+    out.push({ kn, bow: s.bow, stern: s.stern, icorels: s.icorels, fnh: s.fnh });
+  }
+  return out;
+}

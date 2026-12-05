@@ -293,6 +293,8 @@ function istanbulScenario(chart, sample) {
   return {
     id: 'istanbul',
     label: 'Istanbul Strait',
+    // Brackish Black Sea water in the southbound surface current (exercise assumption for the whole strait).
+    waterDensity: 1.014,
     brief: AREA_LIST[1].brief,
     objective: 'Transit northbound in the eastern lane and clear the Black Sea entrance.',
     narrow: true,

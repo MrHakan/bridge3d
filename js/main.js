@@ -20,8 +20,9 @@ import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE } from './targets.js';
+import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -59,6 +60,7 @@ function buildSetup() {
   f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
   f.elements.visibility.innerHTML = Object.entries(VISIBILITY).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
@@ -94,7 +96,7 @@ async function startSession(opts) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
-    ais: opts.ais, drill: Number(opts.drill) || 1, seed: opts.seed ? Number(opts.seed) : undefined
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, seed: opts.seed ? Number(opts.seed) : undefined
   });
   app.session = session;
   app.selected = null;
@@ -160,6 +162,7 @@ function bindConning() {
   });
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
   $('#btn-restart').addEventListener('click', () => { $('#result').close(); $('#setup').showModal(); });
+  $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
 }
 
 function pause(on) {
@@ -348,7 +351,13 @@ function conditions(session, targets) {
   const sen = session.sensors();
   const own = session.own;
   const S = app.ecdis.state.settings;
-  if (session.ukc && session.ukc.ukc < GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${session.ukc.ukc.toFixed(1)} m (exercise guide: ${GUIDE.ukcM} m)` });
+  const k = session.ukc;
+  if (k && k.net < KEEL_GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${k.ukc.toFixed(1)} m at the ${k.at}, ${k.net.toFixed(1)} m after the ${k.allowance.toFixed(1)} m wave allowance (exercise guide: ${KEEL_GUIDE.ukcM} m)` });
+  if (k && k.fnh >= KEEL_GUIDE.fnhCaution && sen.stw > 2) {
+    const level = k.fnh >= KEEL_GUIDE.fnhWarning ? 'warning' : 'caution';
+    out.push({ id: 'squat', level, text: `Depth Froude number ${k.fnh.toFixed(2)}: squat ${k.squat.toFixed(1)} m and rising steeply, reduce speed (exercise guide: ${(level === 'warning' ? KEEL_GUIDE.fnhWarning : KEEL_GUIDE.fnhCaution).toFixed(1)})` });
+  }
+  if (k && Math.abs(k.heel.total) > KEEL_GUIDE.heelDeg) out.push({ id: 'heel', level: 'caution', text: `Heel ${Math.abs(k.heel.total).toFixed(1)}° to ${k.heel.total > 0 ? 'starboard' : 'port'}: the bilge sinks ${k.heelSink.toFixed(1)} m (exercise guide: ${KEEL_GUIDE.heelDeg}°)` });
   // Anti-grounding: the safety contour inside the look-ahead corridor along COG.
   const sog = sen.sog * KN;
   const minutes = app.ecdis.state.lookAheadMin;
@@ -466,6 +475,9 @@ function updateConning(s, list) {
   set('c-helm', `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
+  set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);
+  set('c-draft', `${sen.draftFwd.toFixed(1)}/${sen.draftAft.toFixed(1)} m`);
+  set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
   set('c-engine', telegraphEntry(sen.telegraph).label);
   set('sim-time', clock(s.time));
@@ -497,6 +509,78 @@ function showResult(r) {
     <dt>Least UKC</dt><dd>${Number.isFinite(s.stats.minUkc) ? `${s.stats.minUkc.toFixed(1)} m` : '—'}</dd>
     <dt>Largest XTD</dt><dd>${app.routeStats.maxXtd.toFixed(0)} m</dd>`;
   $('#result').showModal();
+}
+
+/* ── Ship's condition: loading, stability, squat ───────────────────────── */
+
+function showCondition() {
+  const s = app.session;
+  const c = s.keel;
+  const sen = s.sensors();
+  const k = s.ukc;
+  const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2);
+  $('#condition-text').textContent = `${s.shipLabel}, ${c.label.toLowerCase()}, in water of density ${c.rho.toFixed(3)} t/m³ (${s.area.label}).`;
+  $('#condition-stats').innerHTML = `
+    <dt>Length × beam × depth</dt><dd>${f1(c.L)} × ${f1(c.B)} × ${f1(c.D)} m</dd>
+    <dt>Draught fwd / aft</dt><dd>${f2(c.fwd)} / ${f2(c.aft)} m</dd>
+    <dt>Trim by the stern</dt><dd>${f2(c.trim)} m</dd>
+    <dt>Dock water allowance</dt><dd>${(c.dwa * 100).toFixed(0)} cm</dd>
+    <dt>Displacement</dt><dd>${Math.round(c.disp).toLocaleString('en-GB')} t</dd>
+    <dt>TPC</dt><dd>${f1(c.tpc)} t/cm</dd>
+    <dt>KM / KG</dt><dd>${f2(c.km)} / ${f2(c.kg)} m</dd>
+    <dt>GM fluid</dt><dd>${f2(c.gmFluid)} m</dd>
+    <dt>Speed through the water</dt><dd>${f1(sen.stw)} kn</dd>
+    <dt>Depth / depth Froude no.</dt><dd>${k ? `${f1(k.depth)} m / ${f2(k.fnh)}` : 'off the chart'}</dd>
+    <dt>Squat bow / stern</dt><dd>${k ? `${f2(k.squatBow)} / ${f2(k.squatStern)} m` : '—'}</dd>
+    <dt>Heel (turn + wind)</dt><dd>${k ? `${f1(Math.abs(k.heel.total))}°, bilge ${f2(k.heelSink)} m` : '—'}</dd>
+    <dt>UKC now (least, at the ${k?.at ?? '—'})</dt><dd>${k ? `${f1(k.ukc)} m` : '—'}</dd>
+    <dt>Wave allowance / net UKC</dt><dd>${k ? `${f1(k.allowance)} / ${f1(k.net)} m` : '—'}</dd>`;
+  drawSquatCurve($('#squat-curve'), c, k ? k.depth : null, sen.stw);
+  $('#condition').showModal();
+}
+
+/** Squat against speed at the present depth (Barrass bow and stern, ICORELS dashed), with own speed marked. */
+function drawSquatCurve(canvas, c, depth, stw) {
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+  const w = 440, h = 240;
+  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const css = getComputedStyle(canvas);
+  const fg = css.color || '#ccc';
+  ctx.font = '11px ui-monospace, monospace';
+  ctx.fillStyle = fg; ctx.strokeStyle = fg;
+  if (!depth || depth <= c.mean) {
+    $('#squat-caption').textContent = 'No squat curve: own ship is off the chart or aground.';
+    return;
+  }
+  // Up to a depth Froude number of 0.9 (the formulas lose meaning nearer the critical speed), at most 24 kn.
+  const maxKn = Math.max(4, Math.floor(Math.min((0.9 * Math.sqrt(9.81 * depth)) / KN, 24)));
+  const pts = squatCurve(c, depth, maxKn, 0.5);
+  const top = Math.max(0.5, Math.ceil(Math.max(...pts.map((p) => Math.max(p.bow, p.stern, Number.isFinite(p.icorels) ? p.icorels : 0))) * 2) / 2);
+  const x0 = 40, x1 = w - 12, y0 = h - 28, y1 = 12;
+  const X = (kn) => x0 + (kn / maxKn) * (x1 - x0), Y = (m) => y0 - (Math.min(m, top) / top) * (y0 - y1);
+  ctx.globalAlpha = 0.35;
+  ctx.beginPath();
+  for (let kn = 0; kn <= maxKn; kn += maxKn > 12 ? 4 : 2) { ctx.moveTo(X(kn), y0); ctx.lineTo(X(kn), y1); ctx.fillText(String(kn), X(kn) - 4, h - 12); }
+  for (let m = 0; m <= top + 1e-9; m += top > 2 ? 1 : 0.5) { ctx.moveTo(x0, Y(m)); ctx.lineTo(x1, Y(m)); ctx.fillText(m.toFixed(1), 6, Y(m) + 4); }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  const line = (key, dash, width) => {
+    ctx.setLineDash(dash); ctx.lineWidth = width; ctx.beginPath();
+    pts.forEach((p, i) => { const v = Number.isFinite(p[key]) ? p[key] : top; (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(p.kn), Y(v)); });
+    ctx.stroke();
+  };
+  line(c.cb > 0.7 ? 'bow' : 'stern', [], 2);
+  line(c.cb > 0.7 ? 'stern' : 'bow', [2, 3], 1);
+  line('icorels', [6, 4], 1);
+  ctx.setLineDash([]);
+  const kn = Math.min(maxKn, stw);
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(X(kn), y0); ctx.lineTo(X(kn), y1); ctx.stroke();
+  ctx.fillText('kn', x1 - 14, h - 12);
+  $('#squat-caption').textContent = `Squat (m) against speed through the water in ${depth.toFixed(1)} m: solid, ${c.cb > 0.7 ? 'bow' : 'stern'} (Barrass); dotted, ${c.cb > 0.7 ? 'stern' : 'bow'}; dashed, ICORELS bow. The vertical line is your speed.`;
 }
 
 function status(text, kind = 'info') {
@@ -565,7 +649,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   if (quick && AREA_LIST.some((a) => a.id === quick)) {
     await startSession({
       ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '',
-      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill
+      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill, loading: params.get('loading') ?? SESSION_DEFAULTS.loading
     });
   } else $('#setup').showModal();
   app.ready = true;
