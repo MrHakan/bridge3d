@@ -7,10 +7,11 @@
 
 import {
   KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
-  colregEntryId, overGround, underKeel, groundingPoints, shipsCollide, closestApproach
+  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { markWarnings } from './chart/iala.js';
+import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 
@@ -31,7 +32,7 @@ export const SEA_STATES = Object.freeze({
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1 });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded' });
 /** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
@@ -65,6 +66,11 @@ export function createSession(area, opts = {}) {
   const scenario = area.scenario;
   const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
   const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
+  // The loading condition sets her draughts in this area's water before the ship is built,
+  // so handling, air draught and the keel all see the same ship.
+  const keel = loadingCondition(spec, o.loading, area.waterDensity ?? scenario.waterDensity ?? RHO_SW);
+  spec.designT = spec.T;
+  spec.T = Math.round(keel.mean * 100) / 100;
   const own = createOwnShip(spec, scenario.start(spec));
   own.id = -1;
   own.status = 'underway';
@@ -101,7 +107,7 @@ export function createSession(area, opts = {}) {
   const marks = [...(area.chart?.buoys ?? []), ...(area.chart?.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, height: 4, id: 'mark' }));
 
   const s = {
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, keel,
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null,
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
@@ -134,6 +140,7 @@ export function createSession(area, opts = {}) {
         hdg: own.heading, cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
         depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
+        squat: s.ukc?.squat ?? null, heel: s.ukc?.heel.total ?? null, draftFwd: keel.fwd, draftAft: keel.aft,
         set: norm360(Math.atan2(ce, cn) * 180 / Math.PI), drift: Math.hypot(ce, cn) / KN,
         windFrom: own.env.windFrom, windKn: own.env.windKn
       };
@@ -226,10 +233,13 @@ export function createSession(area, opts = {}) {
     // Off the chart's coverage the depth is unknown: no reading rather than an invented one.
     if (!charted(own.e, own.n)) s.ukc = null;
     else {
-      const keel = underKeel(own, seabed);
-      s.ukc = keel;
-      s.stats.minUkc = Math.min(s.stats.minUkc, keel.ukc);
-      if (keel.ukc <= 0) return finish('grounding', `Touched bottom in ${keel.depth.toFixed(1)} m of water (draught ${own.spec.T} m).`);
+      const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea });
+      s.ukc = k;
+      s.stats.minUkc = Math.min(s.stats.minUkc, k.ukc);
+      if (k.ukc <= 0) {
+        const p = k.points.find((x) => x.at === k.at);
+        return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
+      }
     }
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }

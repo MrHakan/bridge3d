@@ -451,6 +451,33 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.aisTargets().length), 0, 'no AIS fitted');
   });
 
+  await step('loading condition, keel readouts and the ship\'s condition dialog', async () => {
+    await page.click('#btn-new');
+    await page.waitForSelector('#setup[open]');
+    await page.click('.area-card:has(input[value="istanbul"])');
+    await page.selectOption('select[name="ship"]', 'container');
+    await page.selectOption('select[name="loading"]', 'ballast');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForFunction(() => bridge3d.session?.options.loading === 'ballast' && bridge3d.session.area.id === 'istanbul', null, { timeout: 60000 });
+    const keel = await page.evaluate(() => { const c = bridge3d.session.keel; return { fwd: c.fwd, aft: c.aft, rho: c.rho, dwa: c.dwa }; });
+    assert.equal(keel.rho, 1.014);
+    assert.ok(keel.dwa > 0 && keel.aft > keel.fwd);
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(99); for (let i = 0; i < 300 && !s.result; i++) s.step(); });
+    await page.waitForFunction(() => document.querySelector('#c-squat').textContent.endsWith(' m'), null, { timeout: 10000 });
+    assert.match(await page.textContent('#c-draft'), /^\d+\.\d\/\d+\.\d m$/);
+    await page.click('#btn-condition');
+    await page.waitForSelector('#condition[open]');
+    const stats = await page.textContent('#condition-stats');
+    assert.match(stats, /GM fluid/);
+    assert.match(stats, /Dock water allowance\s*\d+ cm/);
+    assert.match(await page.textContent('#squat-caption'), /Barrass/);
+    const inked = await page.evaluate(() => { const c = document.querySelector('#squat-curve'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; });
+    assert.ok(inked > 500, `squat curve drawn (${inked} px)`);
+    await page.screenshot({ path: 'test-results/condition.png' });
+    await page.click('#condition button[type="submit"]');
+    assert.equal(await page.isVisible('#condition'), false);
+  });
+
   await step('no page errors', async () => {
     assert.deepEqual(errors, []);
   });

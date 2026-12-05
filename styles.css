@@ -2300,3 +2300,14 @@ html[data-daylight="night"] .area-name { color: var(--text); }
 
 /* Shown only when the page is opened from file:// or without JavaScript. */
 .file-note { margin: 0; padding: 10px 16px; background: var(--alarm); color: #fff; font-weight: 600; }
+
+/* Ship's condition dialog (M5) */
+.condition-btn { margin-top: 6px; width: 100%; }
+dialog.condition { width: min(920px, 96vw); max-width: min(920px, 96vw); }
+.condition-grid { display: grid; grid-template-columns: minmax(300px, 1fr) 440px; gap: 20px; align-items: start; }
+.condition .result-stats { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; min-width: 0; }
+.condition .result-stats dt, .condition .result-stats dd { margin: 0; white-space: nowrap; }
+.condition .result-stats dd { text-align: right; font-variant-numeric: tabular-nums; }
+.squat-fig { margin: 0; min-width: 0; }
+.squat-fig canvas { width: 440px; height: 240px; max-width: 100%; color: inherit; display: block; }
+@media (max-width: 900px) { .condition-grid { grid-template-columns: 1fr; } }
