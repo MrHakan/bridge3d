@@ -170,8 +170,10 @@
   </dialog>
 
   <dialog id="condition" class="condition" aria-labelledby="condition-title">
-    <h2 id="condition-title">Ship's condition</h2>
-    <p id="condition-text" class="fine"></p>
+    <header class="condition-head">
+      <h2 id="condition-title">Ship's condition</h2>
+      <p id="condition-text" class="fine condition-sub"></p>
+    </header>
     <div class="condition-grid">
       <dl id="condition-stats" class="result-stats"></dl>
       <figure class="squat-fig">
@@ -179,8 +181,10 @@
         <figcaption id="squat-caption" class="fine"></figcaption>
       </figure>
     </div>
-    <p class="fine">Hull form coefficients, KG and the allowances are this exercise's assumptions; squat after Barrass (2009) with ICORELS (PIANC 2014) for comparison. Not for navigation or stability calculations.</p>
-    <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+    <footer class="condition-foot">
+      <p class="fine">Hull form coefficients, KG and the allowances are this exercise's assumptions; squat after Barrass (2009) with ICORELS (PIANC 2014) for comparison. Not for navigation or stability calculations.</p>
+      <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+    </footer>
   </dialog>
 
   <dialog id="result" aria-labelledby="result-title">

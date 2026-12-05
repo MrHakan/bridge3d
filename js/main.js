@@ -544,43 +544,257 @@ function drawSquatCurve(canvas, c, depth, stw) {
   const ctx = canvas.getContext('2d');
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const w = 440, h = 240;
-  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const css = getComputedStyle(canvas);
+  const col = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
   const fg = css.color || '#ccc';
-  ctx.font = '11px ui-monospace, monospace';
-  ctx.fillStyle = fg; ctx.strokeStyle = fg;
+  const bg = col('--sq-bg', '#070c13');
+  const plotBg = col('--sq-plot', '#090f18');
+  const gridCol = col('--sq-grid', '#1a2739');
+  const axisCol = col('--sq-axis', '#324763');
+  const textCol = col('--sq-text', fg);
+  const legendCol = col('--sq-legend', fg);
+  const fnhFill = col('--sq-fnh-fill', 'rgba(255, 162, 58, 0.11)');
+  const fnhLine = col('--sq-fnh-line', 'rgba(255, 162, 58, 0.48)');
+  const fnhText = col('--sq-fnh-text', '#e8a85a');
+  const primaryCol = col('--sq-primary', '#5ecbf2');
+  const otherCol = col('--sq-other', '#859db8');
+  const icorelsCol = col('--sq-icorels', '#b29cf0');
+  const ownCol = col('--sq-own', '#66e6b8');
+  const ownBg = col('--sq-own-bg', 'rgba(7, 12, 19, 0.88)');
+
+  const monoFont = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const sansFont = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
   if (!depth || depth <= c.mean) {
+    ctx.fillStyle = textCol;
+    ctx.font = sansFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('No squat curve available', w / 2, h / 2);
     $('#squat-caption').textContent = 'No squat curve: own ship is off the chart or aground.';
     return;
   }
+
   // Up to a depth Froude number of 0.9 (the formulas lose meaning nearer the critical speed), at most 24 kn.
   const maxKn = Math.max(4, Math.floor(Math.min((0.9 * Math.sqrt(9.81 * depth)) / KN, 24)));
   const pts = squatCurve(c, depth, maxKn, 0.5);
-  const top = Math.max(0.5, Math.ceil(Math.max(...pts.map((p) => Math.max(p.bow, p.stern, Number.isFinite(p.icorels) ? p.icorels : 0))) * 2) / 2);
-  const x0 = 40, x1 = w - 12, y0 = h - 28, y1 = 12;
-  const X = (kn) => x0 + (kn / maxKn) * (x1 - x0), Y = (m) => y0 - (Math.min(m, top) / top) * (y0 - y1);
-  ctx.globalAlpha = 0.35;
+  const maxVal = Math.max(...pts.map((p) => Math.max(p.bow, p.stern, Number.isFinite(p.icorels) ? p.icorels : 0)));
+  const rawMax = Math.max(0.4, maxVal * 1.08);
+  const yStep = rawMax <= 0.6 ? 0.2 : rawMax <= 3.5 ? 0.5 : rawMax <= 7 ? 1 : 2;
+  const top = Math.ceil(rawMax / yStep) * yStep;
+
+  const x0 = 48, x1 = w - 14, y0 = h - 32, y1 = 26;
+  const X = (kn) => x0 + (kn / maxKn) * (x1 - x0);
+  const Y = (m) => y0 - (m / top) * (y0 - y1);
+
+  const bowPrimary = c.cb > 0.7;
+  const primaryKey = bowPrimary ? 'bow' : 'stern';
+  const otherKey = bowPrimary ? 'stern' : 'bow';
+
+  // Plot well background
+  ctx.fillStyle = plotBg;
+  ctx.fillRect(x0, y1, x1 - x0, y0 - y1);
+
+  // Shaded Fnh >= 0.6 band
+  const knFnh = (KEEL_GUIDE.fnhCaution * Math.sqrt(9.81 * depth)) / KN;
+  const hasFnhBand = knFnh < maxKn;
+  const xFnh = hasFnhBand ? X(knFnh) : x1;
+  if (hasFnhBand) {
+    ctx.fillStyle = fnhFill;
+    ctx.fillRect(xFnh, y1, x1 - xFnh, y0 - y1);
+  }
+
+  // Gridlines and axis ticks
+  const xStep = maxKn <= 6 ? 1 : maxKn <= 12 ? 2 : 4;
+  ctx.strokeStyle = gridCol;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = textCol;
+  ctx.font = monoFont;
   ctx.beginPath();
-  for (let kn = 0; kn <= maxKn; kn += maxKn > 12 ? 4 : 2) { ctx.moveTo(X(kn), y0); ctx.lineTo(X(kn), y1); ctx.fillText(String(kn), X(kn) - 4, h - 12); }
-  for (let m = 0; m <= top + 1e-9; m += top > 2 ? 1 : 0.5) { ctx.moveTo(x0, Y(m)); ctx.lineTo(x1, Y(m)); ctx.fillText(m.toFixed(1), 6, Y(m) + 4); }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  for (let kn = 0; kn <= maxKn; kn += xStep) {
+    const px = Math.round(X(kn)) + 0.5;
+    if (kn > 0 && kn < maxKn) { ctx.moveTo(px, y0); ctx.lineTo(px, y1); }
+    ctx.fillText(String(kn), X(kn), y0 + 4);
+  }
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let m = 0; m <= top + 1e-9; m += yStep) {
+    const py = Math.round(Y(m)) + 0.5;
+    if (m > 0 && m < top - 1e-6) { ctx.moveTo(x0, py); ctx.lineTo(x1, py); }
+    ctx.fillText(m.toFixed(1), x0 - 6, Y(m));
+  }
   ctx.stroke();
-  ctx.globalAlpha = 1;
-  const line = (key, dash, width) => {
-    ctx.setLineDash(dash); ctx.lineWidth = width; ctx.beginPath();
-    pts.forEach((p, i) => { const v = Number.isFinite(p[key]) ? p[key] : top; (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(p.kn), Y(v)); });
+
+  // Plot frame & axis borders
+  ctx.strokeStyle = axisCol;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0 + 0.5, y1 + 0.5, x1 - x0 - 1, y0 - y1 - 1);
+
+  // Fnh 0.6 boundary line and label (drawn over gridlines for legibility)
+  let fnhLabelLeft = Infinity, fnhLabelRight = -Infinity;
+  if (hasFnhBand) {
+    ctx.strokeStyle = fnhLine;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    const xFnhPx = Math.round(xFnh) + 0.5;
+    ctx.moveTo(xFnhPx, y1);
+    ctx.lineTo(xFnhPx, y0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const fnhLabel = `Fnh ${KEEL_GUIDE.fnhCaution.toFixed(1)}`;
+    ctx.font = '600 9.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    const fnhW = ctx.measureText(fnhLabel).width;
+    ctx.fillStyle = fnhText;
+    ctx.textBaseline = 'top';
+    if (x1 - xFnh >= fnhW + 10) {
+      ctx.textAlign = 'left';
+      ctx.fillText(fnhLabel, xFnh + 4, y1 + 4);
+      fnhLabelLeft = xFnh + 4;
+      fnhLabelRight = xFnh + 4 + fnhW;
+    } else {
+      ctx.textAlign = 'right';
+      ctx.fillText(fnhLabel, xFnh - 4, y1 + 4);
+      fnhLabelLeft = xFnh - 4 - fnhW;
+      fnhLabelRight = xFnh - 4;
+    }
+  }
+
+  // Axis unit labels
+  ctx.fillStyle = textCol;
+  ctx.font = sansFont;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Speed (kn)', (x0 + x1) / 2, h - 8);
+  ctx.save();
+  ctx.translate(12, (y0 + y1) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText('Squat (m)', 0, 0);
+  ctx.restore();
+
+  // Top legend
+  const legendItems = [
+    [bowPrimary ? 'Bow (Barrass)' : 'Stern (Barrass)', primaryCol, [], 2.2],
+    [bowPrimary ? 'Stern' : 'Bow', otherCol, [2, 3], 1.4],
+    ['ICORELS', icorelsCol, [6, 4], 1.5]
+  ];
+  ctx.font = sansFont;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let legX = x0;
+  const legY = 13;
+  for (const [label, color, dash, width] of legendItems) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(legX, legY);
+    ctx.lineTo(legX + 16, legY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = legendCol;
+    ctx.fillText(label, legX + 21, legY);
+    legX += 21 + ctx.measureText(label).width + 14;
+  }
+
+  // Curves (clipped to plot box)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y1, x1 - x0, y0 - y1);
+  ctx.clip();
+  const drawSeries = (key, color, dash, width) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const v = Number.isFinite(p[key]) ? Math.min(p[key], top * 2) : top * 2;
+      (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(p.kn), Y(v));
+    });
     ctx.stroke();
   };
-  line(c.cb > 0.7 ? 'bow' : 'stern', [], 2);
-  line(c.cb > 0.7 ? 'stern' : 'bow', [2, 3], 1);
-  line('icorels', [6, 4], 1);
+  drawSeries('icorels', icorelsCol, [6, 4], 1.5);
+  drawSeries(otherKey, otherCol, [2, 3], 1.35);
+  drawSeries(primaryKey, primaryCol, [], 2.2);
   ctx.setLineDash([]);
-  const kn = Math.min(maxKn, stw);
+  ctx.restore();
+
+  // Own speed vertical guide, dot on primary curve, and value badge
+  const actualStw = Number.isFinite(stw) ? Math.max(0, stw) : 0;
+  const ownKn = Math.min(maxKn, actualStw);
+  const i0 = Math.min(pts.length - 1, Math.floor(ownKn / 0.5));
+  const i1 = Math.min(pts.length - 1, i0 + 1);
+  const p0 = pts[i0], p1 = pts[i1];
+  const frac = p1.kn > p0.kn ? (ownKn - p0.kn) / (p1.kn - p0.kn) : 0;
+  const ownSq = p0[primaryKey] + (p1[primaryKey] - p0[primaryKey]) * frac;
+  const ox = X(ownKn);
+  const oy = Y(Math.min(ownSq, top));
+  const oxPx = Math.round(ox) + 0.5;
+
+  ctx.strokeStyle = ownCol;
   ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(X(kn), y0); ctx.lineTo(X(kn), y1); ctx.stroke();
-  ctx.fillText('kn', x1 - 14, h - 12);
-  $('#squat-caption').textContent = `Squat (m) against speed through the water in ${depth.toFixed(1)} m: solid, ${c.cb > 0.7 ? 'bow' : 'stern'} (Barrass); dotted, ${c.cb > 0.7 ? 'stern' : 'bow'}; dashed, ICORELS bow. The vertical line is your speed.`;
+  ctx.globalAlpha = 0.35;
+  ctx.setLineDash([2, 3]);
+  ctx.beginPath();
+  ctx.moveTo(oxPx, y1);
+  ctx.lineTo(oxPx, oy);
+  ctx.stroke();
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([3, 2]);
+  ctx.beginPath();
+  ctx.moveTo(oxPx, oy);
+  ctx.lineTo(oxPx, y0);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = plotBg;
+  ctx.beginPath();
+  ctx.arc(ox, oy, 4.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = ownCol;
+  ctx.beginPath();
+  ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const tag = `${actualStw.toFixed(1)} kn · ${ownSq.toFixed(2)} m`;
+  const bw = Math.ceil(ctx.measureText(tag).width) + 10;
+  const bh = 16;
+  let bx = ox - bw - 7;
+  if (bx < x0 + 4) bx = ox + 8;
+  bx = Math.max(x0 + 4, Math.min(x1 - bw - 4, bx));
+  const nearFnhLabel = bx < fnhLabelRight + 4 && bx + bw > fnhLabelLeft - 4;
+  const minY = nearFnhLabel ? y1 + 19 : y1 + 4;
+  let by = oy - bh - 5;
+  if (by < minY) by = oy + 7;
+  by = Math.max(minY, Math.min(y0 - bh - 4, by));
+
+  ctx.fillStyle = ownBg;
+  ctx.fillRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, bw, bh);
+  ctx.strokeStyle = ownCol;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(Math.round(bx) + 0.5, Math.round(by) + 0.5, bw, bh);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = ownCol;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tag, bx + 5, by + bh / 2);
+
+  $('#squat-caption').textContent = `Squat at ${depth.toFixed(1)} m depth: solid, Barrass ${primaryKey}; dotted, ${otherKey}; dashed, ICORELS bow. Shaded from Fnh ${KEEL_GUIDE.fnhCaution.toFixed(1)}.`;
 }
 
 function status(text, kind = 'info') {
