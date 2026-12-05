@@ -15,6 +15,20 @@
 
 const RAD = Math.PI / 180;
 const KN = 0.514444;
+const EMPTY_DASH = [];
+
+let cachedDpr = 0;
+let dashNormal = [5.5, 3.5];
+let dashDanger = [6, 4];
+let labelFont = '600 10px ui-monospace, Menlo, Consolas, monospace';
+
+function syncDpr(dpr) {
+  if (dpr === cachedDpr) return;
+  cachedDpr = dpr;
+  dashNormal = [5.5 * dpr, 3.5 * dpr];
+  dashDanger = [6 * dpr, 4 * dpr];
+  labelFont = `600 ${Math.round(10 * dpr)}px ui-monospace, Menlo, Consolas, monospace`;
+}
 
 /**
  * Draws one target.
@@ -26,82 +40,165 @@ const KN = 0.514444;
  */
 export function drawTargetSymbol(ctx, t, o) {
   const dpr = o.dpr ?? 1;
-  const [x, y] = o.toScreen(t.e, t.n);
-  const danger = t.dangerous;
+  const pt = o.toScreen(t.e, t.n);
+  const x = pt[0], y = pt[1];
+  const danger = !!t.dangerous;
+  const lost = t.state === 'lost';
   // Dangerous and lost targets flash (half the time hidden) until acknowledged.
-  if (o.blink && (danger || t.state === 'lost')) return [x, y];
-  const colour = danger ? o.colours.danger : t.state === 'lost' ? (o.colours.lost ?? o.colours.normal) : o.colours.normal;
+  if (o.blink && (danger || lost)) return pt;
+  syncDpr(dpr);
+  const colour = danger ? o.colours.danger : lost ? (o.colours.lost ?? o.colours.normal) : o.colours.normal;
+  const up = o.up;
   ctx.save();
   ctx.strokeStyle = colour;
   ctx.fillStyle = colour;
-  ctx.lineWidth = (danger ? 2 : 1.25) * dpr;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // Screen angle of a true direction.
-  const dir = (deg) => (deg - o.up) * RAD;
-  const vector = (dashed) => {
-    let ve = t.ve, vn = t.vn;
-    if (o.relative && o.ownV) { ve -= o.ownV[0]; vn -= o.ownV[1]; }
-    const len = Math.hypot(ve, vn) * 60 * o.vectorMin * o.pxPerM;
-    if (len < 2 * dpr) return;
-    const a = dir(Math.atan2(ve, vn) / RAD);
-    if (dashed) ctx.setLineDash([5 * dpr, 3.5 * dpr]);
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(a) * len, y - Math.cos(a) * len); ctx.stroke();
-    ctx.setLineDash([]);
-  };
+
+  let ve = t.ve, vn = t.vn;
+  if (o.relative && o.ownV) { ve -= o.ownV[0]; vn -= o.ownV[1]; }
+  const vecLen = Math.hypot(ve, vn) * 60 * o.vectorMin * o.pxPerM;
+
   let half;
   if (t.kind === 'ais') {
     const sleeping = t.state === 'sleeping';
-    const h = (sleeping ? 11 : 15) * dpr, b = (sleeping ? 7.5 : 10) * dpr;
-    half = h * 0.62;
-    const a = dir(t.hdg ?? t.cog);
+    const h = (sleeping ? 11.5 : danger ? 18 : 16.5) * dpr;
+    const b = (sleeping ? 6.8 : danger ? 10.4 : 9.5) * dpr;
+    half = (2 * h) / 3;
+    const a = ((t.hdg ?? t.cog) - up) * RAD;
     const s = Math.sin(a), c = Math.cos(a);
-    // Apex ahead of the position by two thirds of the height, base behind by one third.
-    const pt = (fw, rt) => [x + s * fw + c * rt, y - c * fw + s * rt];
-    const tri = [pt((2 * h) / 3, 0), pt(-h / 3, b / 2), pt(-h / 3, -b / 2)];
-    if (!sleeping && t.state !== 'lost') {
-      vector(true);
-      // Heading line from the apex, twice the symbol's height, with a flag towards the turn.
+    // Acute isosceles triangle: apex ahead by 2/3 height, base behind by 1/3.
+    const fwApex = half, fwBase = -h / 3, hb = b * 0.5;
+    const ax = x + s * fwApex, ay = y - c * fwApex;
+    const bx = x + s * fwBase + c * hb, by = y - c * fwBase + s * hb;
+    const cx = x + s * fwBase - c * hb, cy = y - c * fwBase - s * hb;
+    if (!sleeping && !lost) {
+      if (vecLen >= 2 * dpr) {
+        const va = Math.atan2(ve, vn) - up * RAD;
+        strokeVector(ctx, x, y, Math.sin(va), -Math.cos(va), vecLen, dpr, true, danger);
+      }
+      // Heading line from the apex with a sharp 90° turn flag when turning.
       if (t.hdg !== null) {
-        const tip = pt((2 * h) / 3 + 2 * h, 0);
-        ctx.beginPath(); ctx.moveTo(...tri[0]); ctx.lineTo(...tip); ctx.stroke();
+        const hdgLen = 1.9 * h;
+        const tipX = ax + s * hdgLen, tipY = ay - c * hdgLen;
+        ctx.lineWidth = (danger ? 1.65 : 1.05) * dpr;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'miter';
+        ctx.miterLimit = 4;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(tipX, tipY);
         if (t.rot !== null && Math.abs(t.rot) >= 5) {
-          const side = Math.sign(t.rot) * 0.45 * h;
-          ctx.beginPath(); ctx.moveTo(...tip); ctx.lineTo(tip[0] + c * side, tip[1] + s * side); ctx.stroke();
+          const side = Math.sign(t.rot) * 0.44 * h;
+          ctx.lineTo(tipX + c * side, tipY + s * side);
         }
+        ctx.stroke();
       }
     }
-    ctx.beginPath(); ctx.moveTo(...tri[0]); ctx.lineTo(...tri[1]); ctx.lineTo(...tri[2]); ctx.closePath(); ctx.stroke();
-    if (t.state === 'lost') cross(ctx, x, y, h * 0.75);
+    ctx.lineWidth = (danger ? 2.6 : sleeping ? 1.2 : 1.5) * dpr;
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 3.8;
+    if (lost) ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.lineTo(cx, cy);
+    ctx.closePath();
+    ctx.stroke();
+    if (lost) {
+      ctx.globalAlpha = 1;
+      cross(ctx, x, y, h * 0.72, (danger ? 2.4 : 1.6) * dpr);
+    }
   } else {
-    const r = 6.5 * dpr;
+    const r = (danger ? 7.2 : 6.5) * dpr;
     half = r;
-    if (o.past !== false && t.history) {
-      for (const p of t.history) {
-        const [px, py] = o.toScreen(p.e, p.n);
-        ctx.beginPath(); ctx.arc(px, py, 1.3 * dpr, 0, Math.PI * 2); ctx.fill();
+    const hist = t.history;
+    if (o.past !== false && hist && hist.length) {
+      const n = hist.length;
+      for (let i = 0; i < n; i++) {
+        const p = hist[i];
+        const hp = o.toScreen(p.e, p.n);
+        const frac = (i + 1) / n;
+        ctx.globalAlpha = 0.32 + 0.58 * frac;
+        ctx.beginPath();
+        ctx.arc(hp[0], hp[1], (1.05 + 0.55 * frac) * dpr, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
+    let hasVec = false, vsx = 0, vsy = 0;
     if (t.state === 'acquiring') {
-      // Broken circle: four arcs.
-      for (let q = 0; q < 4; q++) { ctx.beginPath(); ctx.arc(x, y, r, (q * Math.PI) / 2 + 0.25, ((q + 1) * Math.PI) / 2 - 0.25); ctx.stroke(); }
+      // Broken circle: four crisp arcs with square ends.
+      ctx.lineWidth = 1.45 * dpr;
+      ctx.lineCap = 'butt';
+      const gap = 0.28;
+      for (let q = 0; q < 4; q++) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, q * (Math.PI / 2) + gap, (q + 1) * (Math.PI / 2) - gap);
+        ctx.stroke();
+      }
     } else {
-      if (t.state === 'tracking') vector(false);
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
-      if (t.state === 'lost') cross(ctx, x, y, r * 1.35);
+      if (t.state === 'tracking' && vecLen >= 2 * dpr) {
+        const va = Math.atan2(ve, vn) - up * RAD;
+        vsx = Math.sin(va);
+        vsy = -Math.cos(va);
+        hasVec = true;
+        strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, false, danger);
+      }
+      ctx.lineWidth = (danger ? 2.6 : 1.5) * dpr;
+      ctx.lineCap = 'round';
+      if (lost) ctx.globalAlpha = 0.78;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      if (lost) {
+        ctx.globalAlpha = 1;
+        cross(ctx, x, y, r * 1.42, (danger ? 2.4 : 1.6) * dpr);
+      }
     }
     if (o.label !== false) {
-      ctx.font = `${Math.round(10 * dpr)}px ui-monospace, Menlo, monospace`;
-      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      ctx.fillText(String(t.number), x + r + 2 * dpr, y - r);
+      // Place TT number abeam of the vector (and history trail), or clear of the lost X / brackets.
+      let nx = lost ? 1 : 0.7071, ny = lost ? 0 : -0.7071;
+      if (hasVec) {
+        nx = -vsy;
+        ny = vsx;
+        if (nx < -0.25 || (Math.abs(nx) <= 0.25 && ny > 0)) { nx = -nx; ny = -ny; }
+      }
+      const selS = half + 5.5 * dpr;
+      const dist = o.selected
+        ? selS / Math.max(Math.abs(nx), Math.abs(ny)) + 2.5 * dpr
+        : r + (danger ? 4.2 : 3.2) * dpr;
+      ctx.font = labelFont;
+      ctx.textAlign = nx > 0.3 ? 'left' : nx < -0.3 ? 'right' : 'center';
+      ctx.textBaseline = ny > 0.3 ? 'top' : ny < -0.3 ? 'bottom' : 'middle';
+      ctx.fillText(String(t.number), x + nx * dist, y + ny * dist);
     }
   }
-  if (o.selected) brackets(ctx, x, y, half + 5 * dpr, dpr);
+  if (o.selected) brackets(ctx, x, y, half + 5.5 * dpr, dpr);
   ctx.restore();
-  return [x, y];
+  return pt;
 }
 
-function cross(ctx, x, y, s) {
+function strokeVector(ctx, x, y, vx, vy, len, dpr, dashed, danger) {
+  ctx.lineWidth = (danger ? 1.85 : 1.15) * dpr;
+  if (dashed) {
+    ctx.lineCap = 'butt';
+    ctx.setLineDash(danger ? dashDanger : dashNormal);
+  } else {
+    ctx.lineCap = 'round';
+    ctx.setLineDash(EMPTY_DASH);
+  }
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + vx * len, y + vy * len);
+  ctx.stroke();
+  if (dashed) ctx.setLineDash(EMPTY_DASH);
+}
+
+function cross(ctx, x, y, s, lw) {
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'butt';
+  ctx.setLineDash(EMPTY_DASH);
   ctx.beginPath();
   ctx.moveTo(x - s, y - s); ctx.lineTo(x + s, y + s);
   ctx.moveTo(x + s, y - s); ctx.lineTo(x - s, y + s);
@@ -109,13 +206,17 @@ function cross(ctx, x, y, s) {
 }
 
 function brackets(ctx, x, y, s, dpr) {
-  const k = s * 0.45;
-  ctx.lineWidth = 1.25 * dpr;
-  ctx.setLineDash([]);
+  const k = Math.max(4 * dpr, s * 0.34);
+  ctx.lineWidth = 1.4 * dpr;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  ctx.miterLimit = 4;
+  ctx.setLineDash(EMPTY_DASH);
   ctx.beginPath();
-  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    ctx.moveTo(x + sx * s, y + sy * (s - k)); ctx.lineTo(x + sx * s, y + sy * s); ctx.lineTo(x + sx * (s - k), y + sy * s);
-  }
+  ctx.moveTo(x - s, y - s + k); ctx.lineTo(x - s, y - s); ctx.lineTo(x - s + k, y - s);
+  ctx.moveTo(x + s - k, y - s); ctx.lineTo(x + s, y - s); ctx.lineTo(x + s, y - s + k);
+  ctx.moveTo(x + s, y + s - k); ctx.lineTo(x + s, y + s); ctx.lineTo(x + s - k, y + s);
+  ctx.moveTo(x - s + k, y + s); ctx.lineTo(x - s, y + s); ctx.lineTo(x - s, y + s - k);
   ctx.stroke();
 }
 
