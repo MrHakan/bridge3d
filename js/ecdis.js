@@ -186,9 +186,9 @@ export function createEcdis(root, { onPick } = {}) {
     charts() { form.hidden = !form.hidden; syncForm(); },
     chartOnly() { st.chartOnly = !st.chartOnly; syncForm(); },
     stnd() {
-      Object.assign(st.settings, { category: 'standard', shades: 4, shallowPattern: false, graticule: false });
+      // The IMO standard display: layers only; the mariner's safety settings stay as set.
+      Object.assign(st.settings, { category: 'standard', custom: null, shades: 4, shallowPattern: false, graticule: false });
       st.chartOnly = false;
-      if (session) setSession(session);
       syncForm();
     },
     category() { const S = st.settings; S.category = CATEGORIES[(CATEGORIES.indexOf(S.category) + 1) % CATEGORIES.length]; syncForm(); },

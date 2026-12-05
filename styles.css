@@ -161,3 +161,6 @@ legend { color: var(--muted); margin-bottom: 6px; }
   #stations[data-layout="bridge"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: 280px 420px 420px auto; grid-template-areas: "window" "ecdis" "radar" "conning"; overflow: auto; }
   .conning { grid-template-columns: 1fr 1fr; }
 }
+
+/* Shown only when the page is opened from file:// or without JavaScript. */
+.file-note { margin: 0; padding: 10px 16px; background: var(--alarm); color: #fff; font-weight: 600; }

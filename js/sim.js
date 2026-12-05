@@ -29,7 +29,25 @@ export const SEA_STATES = Object.freeze({
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate' });
 
+const RAD = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
+
+/** Height of the ship's highest point above the waterline (m): an estimate from her dimensions. */
+export const airDraught = (spec) => spec.air ?? Math.max(6, spec.D - spec.T + Math.min(45, spec.L * 0.2));
+
+/** Least distance between segments p1–p2 and q1–q2. */
+export function segmentGap(ax, ay, bx, by, cx, cy, dx, dy) {
+  const cross = (ux, uy, vx, vy) => ux * vy - uy * vx;
+  const d1 = cross(bx - ax, by - ay, cx - ax, cy - ay), d2 = cross(bx - ax, by - ay, dx - ax, dy - ay);
+  const d3 = cross(dx - cx, dy - cy, ax - cx, ay - cy), d4 = cross(dx - cx, dy - cy, bx - cx, by - cy);
+  if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+  const toSeg = (px, py, x0, y0, x1, y1) => {
+    const ex = x1 - x0, ey = y1 - y0, L2 = ex * ex + ey * ey || 1;
+    const t = Math.min(1, Math.max(0, ((px - x0) * ex + (py - y0) * ey) / L2));
+    return Math.hypot(px - x0 - ex * t, py - y0 - ey * t);
+  };
+  return Math.min(toSeg(ax, ay, cx, cy, dx, dy), toSeg(bx, by, cx, cy, dx, dy), toSeg(cx, cy, ax, ay, bx, by), toSeg(dx, dy, ax, ay, bx, by));
+}
 
 /**
  * @param {{scenario, id:string, label:string}} area from areas.js
@@ -104,9 +122,35 @@ export function createSession(area, opts = {}) {
     }
   };
 
+  // The pose before the latest step, for the 3D view's interpolation. colreg3d
+  // keeps its own `ship.prev`, so this lives in a field of its own.
   function remember(ship) {
-    const p = ship.prev ?? (ship.prev = { e: 0, n: 0, heading: 0 });
+    const p = ship.pose0 ?? (ship.pose0 = { e: 0, n: 0, heading: 0 });
     p.e = ship.e; p.n = ship.n; p.heading = ship.heading;
+  }
+
+  // Charted bridges the ship cannot pass under: closed opening bridges, and
+  // fixed ones lower than her air draught. Each with a bounding box for a quick reject.
+  const air = airDraught(own.spec);
+  const lowBridges = (area.chart?.bridges ?? [])
+    .filter((b) => (b.opening ? 0 : b.clearance ?? 0) < air && b.line?.length >= 4)
+    .map((b) => {
+      const xs = b.line.filter((_, k) => k % 2 === 0), ys = b.line.filter((_, k) => k % 2 === 1);
+      return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+    });
+
+  function bridgeStruck(ship) {
+    const h = ship.heading * RAD, L = ship.spec.L / 2, reach = ship.spec.L / 2 + ship.spec.B;
+    const be = ship.e + Math.sin(h) * L, bn = ship.n + Math.cos(h) * L;
+    const se = ship.e - Math.sin(h) * L, sn = ship.n - Math.cos(h) * L;
+    for (const b of lowBridges) {
+      const [x0, y0, x1, y1] = b.box;
+      if (ship.e < x0 - reach || ship.e > x1 + reach || ship.n < y0 - reach || ship.n > y1 + reach) continue;
+      for (let k = 2; k < b.line.length; k += 2) {
+        if (segmentGap(se, sn, be, bn, b.line[k - 2], b.line[k - 1], b.line[k], b.line[k + 1]) < ship.spec.B / 2) return b;
+      }
+    }
+    return null;
   }
 
   function stepOnce(dt) {
@@ -128,12 +172,17 @@ export function createSession(area, opts = {}) {
       if (d < s.stats.closest) s.stats.closest = d;
       if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) return finish('collision', `Collision with ${t.spec.name}.`);
     }
+    const struck = bridgeStruck(own);
+    if (struck) return finish('collision', `Struck ${struck.name} — no clearance for her air draught of ${air.toFixed(0)} m.`);
     const aground = groundingPoints(own, scenario.isLand);
     if (aground.length) return finish('grounding', `Aground — ${aground.join(' and ')} on the shore.`);
-    const keel = underKeel(own, seabed);
-    s.ukc = keel;
-    s.stats.minUkc = Math.min(s.stats.minUkc, keel.ukc);
-    if (keel.ukc <= 0) return finish('grounding', `Touched bottom in ${keel.depth.toFixed(1)} m of water (draught ${own.spec.T} m).`);
+    // Off the chart's coverage the depth is unknown: keep the last reading, do not invent one.
+    if (area.covers?.(own.e, own.n) !== false) {
+      const keel = underKeel(own, seabed);
+      s.ukc = keel;
+      s.stats.minUkc = Math.min(s.stats.minUkc, keel.ukc);
+      if (keel.ukc <= 0) return finish('grounding', `Touched bottom in ${keel.depth.toFixed(1)} m of water (draught ${own.spec.T} m).`);
+    }
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = scenario.warnings(own) ?? []; }
     if (scenario.done(own)) finish('success', `${area.label}: transit complete.`);

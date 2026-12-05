@@ -561,7 +561,8 @@ export function createChartRenderer(canvas) {
     const [e, n] = screenToWorld(view, w, h, x, y);
     const depth = -area.sample(e, n);
     const levels = paths.levels;
-    if (depth > 0) {
+    if (area.covers && !area.covers(e, n)) out.push({ kind: 'No chart data', name: '', detail: 'outside the chart coverage' });
+    else if (depth > 0) {
       const lo = [0, ...levels].filter((l) => l <= depth).pop(), hi = levels.find((l) => l > depth);
       out.push({ kind: 'Depth area', name: `${lo}–${hi ?? '∞'} m`, detail: `about ${depth.toFixed(1)} m here` });
     } else out.push({ kind: 'Land area', name: '', detail: '' });

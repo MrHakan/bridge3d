@@ -36,14 +36,14 @@ export const CATEGORY_LABEL = Object.freeze({ base: 'IMO BASE', standard: 'IMO S
 
 /** What each layer needs, after S-52's assignment of objects to display categories. */
 export const LAYER_CATEGORY = Object.freeze({
-  depthAreas: 'base', land: 'base', coastline: 'base', safetyContour: 'base', dangers: 'base', tss: 'base',
-  aids: 'standard', bridges: 'standard', anchorages: 'standard', lights: 'standard',
+  depthAreas: 'base', land: 'base', coastline: 'base', safetyContour: 'base', dangers: 'base',
+  aids: 'standard', bridges: 'standard', anchorages: 'standard', lights: 'standard', tss: 'standard',
   contours: 'all', soundings: 'all', lightDescriptions: 'all', names: 'all', graticule: 'all'
 });
 
 export function layerVisible(layer, settings) {
   const need = LAYER_CATEGORY[layer];
-  if (!need) return true;
+  if (!need || need === 'base') return true;      // Display Base can never be removed
   if (settings.custom && layer in settings.custom) return settings.custom[layer];
   return CATEGORIES.indexOf(settings.category) >= CATEGORIES.indexOf(need);
 }

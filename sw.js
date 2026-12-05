@@ -34,18 +34,23 @@ const APP_SHELL = [
   './data/areas/fictional.json',
   './data/areas/fictional-grid.bin',
   './data/areas/istanbul.json',
-  './data/areas/istanbul-grid.bin'
+  './data/areas/istanbul-grid.bin',
+  './THIRD_PARTY_NOTICES',
+  './LICENSE'
 ];
 
 const VENDOR_ASSETS = [
   './vendor/three/three.module.min.js',
   './vendor/three/three.core.min.js',
-  './vendor/three/addons/controls/OrbitControls.js'
+  './vendor/three/addons/controls/OrbitControls.js',
+  './vendor/three/LICENSE'
 ];
 const absolute = (path) => new URL(path, self.registration.scope).href;
 const shellURLs = new Set(APP_SHELL.map(absolute));
 const vendorURLs = new Set(VENDOR_ASSETS.map(absolute));
 const NAV_TIMEOUT_MS = 3500;
+// Only the app's own pages fall back to the cached index; other documents load as themselves.
+const ENTRY_URLS = new Set([absolute('./'), absolute('./index.html')]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -73,7 +78,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate') event.respondWith(navigation(request));
+  if (request.mode === 'navigate' && ENTRY_URLS.has(url.origin + url.pathname)) event.respondWith(navigation(request));
   else if (vendorURLs.has(url.href)) event.respondWith(cacheFirst(request, VENDOR_CACHE));
   else if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });

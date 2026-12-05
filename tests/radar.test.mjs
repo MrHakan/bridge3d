@@ -63,3 +63,20 @@ test('gain and anti-clutter sea', () => {
 test('range scales carry ring intervals that divide them', () => {
   for (const r of RADAR_RANGES) assert.ok(Math.abs(r.nm / r.rings - Math.round(r.nm / r.rings)) < 1e-9, `${r.nm}`);
 });
+
+test('land and targets below the radar horizon or behind a ridge are not painted', () => {
+  const rangeM = 24 * NM;
+  // Low coast (7 m echo top) 30 km off: beyond the 10 m antenna's horizon for that height.
+  const far = echoRay(ray(), 0, rangeM, { ...quiet, antenna: 10, heightAt: (e, n) => (n > 30000 ? 1 : -30) });
+  assert.ok(far.every((v) => v === 0), 'low coast beyond the horizon');
+  // The same coast at 15 km is within it.
+  const near = echoRay(ray(), 0, rangeM, { ...quiet, antenna: 10, heightAt: (e, n) => (n > 15000 ? 1 : -30) });
+  assert.ok(near.some((v) => v > 0.5), 'low coast inside the horizon');
+  // An 8 m target 2 km off, behind a 100 m ridge at 400–600 m, is hidden; without the ridge it shows.
+  const r2 = 3 * NM, target = { e: 0, n: 2000, rcs: 1, size: 60, height: 8 };
+  const ridge = (e, n) => (n > 400 && n < 600 ? 100 : -30);
+  const hidden = echoRay(ray(), 0, r2, { ...quiet, antenna: 10, heightAt: ridge, targets: [target] });
+  assert.equal(hidden[cellOf(2000, r2)], 0, 'target in the ridge shadow');
+  const open = echoRay(ray(), 0, r2, { ...quiet, antenna: 10, heightAt: () => -30, targets: [target] });
+  assert.ok(open[cellOf(2000, r2)] > 0.5, 'target in the open');
+});
