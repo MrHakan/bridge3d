@@ -107,7 +107,7 @@ export function createSession(area, opts = {}) {
       return {
         hdg: own.heading, cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
-        depth: -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
+        depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
         set: norm360(Math.atan2(ce, cn) * 180 / Math.PI), drift: Math.hypot(ce, cn) / KN,
         windFrom: own.env.windFrom, windKn: own.env.windKn
       };
@@ -174,10 +174,12 @@ export function createSession(area, opts = {}) {
     }
     const struck = bridgeStruck(own);
     if (struck) return finish('collision', `Struck ${struck.name} — no clearance for her air draught of ${air.toFixed(0)} m.`);
-    const aground = groundingPoints(own, scenario.isLand);
+    const charted = (e, n) => area.covers?.(e, n) !== false;
+    const aground = groundingPoints(own, (e, n) => charted(e, n) && scenario.isLand(e, n));
     if (aground.length) return finish('grounding', `Aground — ${aground.join(' and ')} on the shore.`);
-    // Off the chart's coverage the depth is unknown: keep the last reading, do not invent one.
-    if (area.covers?.(own.e, own.n) !== false) {
+    // Off the chart's coverage the depth is unknown: no reading rather than an invented one.
+    if (!charted(own.e, own.n)) s.ukc = null;
+    else {
       const keel = underKeel(own, seabed);
       s.ukc = keel;
       s.stats.minUkc = Math.min(s.stats.minUkc, keel.ukc);

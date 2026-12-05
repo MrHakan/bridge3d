@@ -156,8 +156,13 @@ function istanbulScenario(chart, sample) {
 
   /** Whether a circle of `clear` m round (e, n) is all at least `depth` m deep. */
   function deepAround(e, n, depth, clear) {
-    if (-sample(e, n) < depth) return false;
-    for (let a = 0; a < 360; a += 45) if (-sample(e + clear * Math.sin(a * RAD), n + clear * Math.cos(a * RAD)) < depth) return false;
+    // A 12.5 m lattice over the disc plus one lattice step, so no part of the disc falls between samples.
+    const R2 = (clear + 12.5) ** 2;
+    for (let y = -clear - 12.5; y <= clear + 12.5; y += 12.5) {
+      for (let x = -clear - 12.5; x <= clear + 12.5; x += 12.5) {
+        if (x * x + y * y <= R2 && -sample(e + x, n + y) < depth) return false;
+      }
+    }
     return true;
   }
 
@@ -243,7 +248,14 @@ function istanbulScenario(chart, sample) {
       for (let d = 0; d < L; d += step) push(ax + ue * d, ay + un * d, ue, un);
       if (k === line.length - 2) for (let x = 0; x <= ext; x += step) push(line[k] + ue * x, line[k + 1] + un * x, ue, un);
     }
-    return pts.filter(([e, n]) => -sample(e, n) >= depth);
+    // Keep the longest run of deep waypoints joined by legs that stay deep: never bridge a gap over land.
+    let best = [], run = [];
+    for (const p of pts) {
+      const ok = -sample(p[0], p[1]) >= depth && (!run.length || clearLeg(run[run.length - 1], p, depth));
+      if (ok) run.push(p);
+      else { if (run.length > best.length) best = run; run = -sample(p[0], p[1]) >= depth ? [p] : []; }
+    }
+    return run.length > best.length ? run : best;
   }
 
   const lightAids = [
@@ -299,6 +311,11 @@ function istanbulScenario(chart, sample) {
     ferryRoutes,
     /** Lane rule against the charted scheme: the nearest lane line gives the lane and its flow. */
     warnings(own) {
+      const sep = Math.min(Infinity, ...tss.lines.map((l) => nearLine(l, own.e, own.n).d));
+      // Charted separation zones, and 40 m either side of the charted separation line (this exercise's guide).
+      if (sep < 40 || tss.zones.some((z) => inRing(z, own.e, own.n))) {
+        return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'In the separation zone — keep clear of it (exercise guide: 40 m either side of the charted separation line).' }];
+      }
       if (!tss.lanes.length) return [];
       let lane = null;
       for (const l of tss.lanes) {
@@ -307,11 +324,6 @@ function istanbulScenario(chart, sample) {
       }
       // 1200 m from either lane line is this exercise's guide for being inside the scheme.
       if (lane.d > 1200) return [];
-      const sep = Math.min(Infinity, ...tss.lines.map((l) => nearLine(l, own.e, own.n).d));
-      // 40 m either side of the charted separation line is this exercise's guide for the line itself.
-      if (sep < 40 || tss.zones.some((z) => inRing(z, own.e, own.n))) {
-        return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'In the separation zone — keep clear of it (exercise guide: 40 m either side of the charted separation line).' }];
-      }
       if (Math.abs(angleDelta(own.heading, lane.heading)) > 110) {
         return [{ id: 'lane', rule: 'Rule 10(b)(i)', text: 'Wrong traffic lane — proceed in the general direction of traffic flow for the lane you are in.' }];
       }

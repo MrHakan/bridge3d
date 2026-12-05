@@ -187,7 +187,7 @@ export function createEcdis(root, { onPick } = {}) {
     chartOnly() { st.chartOnly = !st.chartOnly; syncForm(); },
     stnd() {
       // The IMO standard display: layers only; the mariner's safety settings stay as set.
-      Object.assign(st.settings, { category: 'standard', custom: null, shades: 4, shallowPattern: false, graticule: false });
+      Object.assign(st.settings, { category: 'standard', custom: null });
       st.chartOnly = false;
       syncForm();
     },
@@ -294,7 +294,7 @@ export function createEcdis(root, { onPick } = {}) {
     out.sog.textContent = `${sen.sog.toFixed(1)} kn`;
     out.stw.textContent = `${sen.stw.toFixed(1)} kn`;
     out.rot.textContent = `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`;
-    out.depth.textContent = `${sen.depth.toFixed(1)} m`;
+    out.depth.textContent = sen.depth === null ? '***' : `${sen.depth.toFixed(1)} m`;
     out.set.textContent = sen.drift > 0.05 ? `${pad3(sen.set)}° ${sen.drift.toFixed(1)} kn` : '—';
     out.pos.innerHTML = `${formatLat(lat)}<br>${formatLon(lon)}`;
     out.range.textContent = `${range} NM`;

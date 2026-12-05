@@ -80,3 +80,11 @@ test('land and targets below the radar horizon or behind a ridge are not painted
   const open = echoRay(ray(), 0, r2, { ...quiet, antenna: 10, heightAt: () => -30, targets: [target] });
   assert.ok(open[cellOf(2000, r2)] > 0.5, 'target in the open');
 });
+
+test('a buoy close aboard is painted at every range scale', () => {
+  for (const nm of [1.5, 6, 12]) {
+    const rangeM = nm * NM;
+    const out = echoRay(ray(), 0, rangeM, { ...quiet, heightAt: () => -30, buoys: [{ e: 0, n: 40, rcs: 0.45, size: 4, height: 4 }] });
+    assert.ok(out[cellOf(40, rangeM)] > 0, `buoy at 40 m on the ${nm} NM scale`);
+  }
+});
