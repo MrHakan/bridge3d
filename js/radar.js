@@ -143,9 +143,53 @@ export function createRadar(canvas, { onReady } = {}) {
   };
 
   const COLOURS = {
-    night: { bg: [6, 10, 24], echo: [[90, 60, 0], [200, 140, 0], [255, 220, 40]], ring: '#2e6d4a', text: '#9be3b2', heading: '#d6f5df', target: '#61e3ff', own: '#d6f5df', vrm: '#ffb347' },
-    day: { bg: [10, 22, 48], echo: [[110, 80, 0], [230, 170, 0], [255, 236, 90]], ring: '#4f8f6b', text: '#c7f2d5', heading: '#ffffff', target: '#61e3ff', own: '#ffffff', vrm: '#ffb347' }
+    night: {
+      surround: '#03060a',
+      bg: [4, 9, 18],
+      echo: [[115, 62, 6], [224, 152, 16], [255, 228, 72]],
+      ring: 'rgba(54, 132, 92, 0.48)',
+      ringOuter: 'rgba(84, 178, 126, 0.88)',
+      tickMinor: 'rgba(62, 140, 98, 0.5)',
+      tickMajor: 'rgba(112, 204, 150, 0.9)',
+      text: '#92dfb2',
+      textDim: '#5c9e78',
+      textHi: '#d6fae4',
+      boxBg: 'rgba(4, 9, 16, 0.72)',
+      boxBorder: 'rgba(54, 120, 86, 0.36)',
+      heading: 'rgba(220, 250, 232, 0.9)',
+      stern: 'rgba(146, 210, 174, 0.42)',
+      target: '#56dcff',
+      own: '#d8f8e4',
+      vrm: '#ffad42',
+      sweepHead: 'rgba(255, 222, 118, 0.46)',
+      sweepRgb: [255, 198, 66]
+    },
+    day: {
+      surround: '#050a14',
+      bg: [8, 20, 42],
+      echo: [[132, 78, 8], [236, 170, 20], [255, 238, 96]],
+      ring: 'rgba(84, 166, 126, 0.52)',
+      ringOuter: 'rgba(122, 208, 162, 0.92)',
+      tickMinor: 'rgba(90, 174, 132, 0.54)',
+      tickMajor: 'rgba(154, 232, 188, 0.95)',
+      text: '#c2f2d4',
+      textDim: '#7bb594',
+      textHi: '#f0fff5',
+      boxBg: 'rgba(6, 14, 28, 0.72)',
+      boxBorder: 'rgba(88, 164, 124, 0.4)',
+      heading: 'rgba(246, 255, 250, 0.94)',
+      stern: 'rgba(182, 232, 202, 0.48)',
+      target: '#61e3ff',
+      own: '#ffffff',
+      vrm: '#ffbc54',
+      sweepHead: 'rgba(255, 234, 140, 0.5)',
+      sweepRgb: [255, 216, 94]
+    }
   };
+  const SWEEP_WEDGES = Object.freeze([
+    [0, 3, 0.11], [3, 7, 0.075], [7, 13, 0.048], [13, 20, 0.028], [20, 29, 0.015], [29, 40, 0.007]
+  ]);
+  const MONO_FONT = 'ui-monospace, Menlo, Consolas, monospace';
 
   function layout() {
     const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
@@ -188,18 +232,23 @@ export function createRadar(canvas, { onReady } = {}) {
   }
 
   const pack = ([r, g, b], a = 255) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
-  let bgPx = 0, echoPx = [], overlayPx = [];
+  let bgPx = 0, echoPx = [], overlayPx = [], sweepFills = [];
   function setPalette() {
     palette = COLOURS[state.palette] ?? COLOURS.night;
     bgPx = pack(palette.bg);
     echoPx = [];
+    overlayPx = [];
+    const [a, b, c] = palette.echo;
+    const lerp = (p, q, u) => p.map((v, j) => Math.round(v + (q[j] - v) * u));
     for (let i = 0; i <= 32; i++) {
       const t = i / 32;
-      const [a, b, c] = palette.echo;
-      const lerp = (p, q, u) => p.map((v, j) => Math.round(v + (q[j] - v) * u));
-      echoPx.push(i === 0 ? bgPx : pack(t < 0.5 ? lerp(a, b, t * 2) : lerp(b, c, (t - 0.5) * 2)));
-      overlayPx.push(i === 0 ? 0 : pack(t < 0.5 ? lerp(a, b, t * 2) : lerp(b, c, (t - 0.5) * 2), Math.round(150 + 100 * t)));
+      const g = Math.pow(t, 0.88);
+      const col = g < 0.5 ? lerp(a, b, g * 2) : lerp(b, c, (g - 0.5) * 2);
+      echoPx.push(i === 0 ? bgPx : pack(col));
+      overlayPx.push(i === 0 ? 0 : pack(col, Math.round(150 + 100 * t)));
     }
+    const [sr, sg, sb] = palette.sweepRgb;
+    sweepFills = SWEEP_WEDGES.map(([,, alpha]) => `rgba(${sr}, ${sg}, ${sb}, ${alpha})`);
   }
   setPalette();
 
@@ -255,12 +304,21 @@ export function createRadar(canvas, { onReady } = {}) {
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     const P = palette;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#05070d';
+    ctx.fillStyle = P.surround;
     ctx.fillRect(0, 0, W, H);
     if (!size) return;
     const cx = W / 2, cy = H / 2, R = size / 2;
     if (state.standby) {
-      ctx.fillStyle = P.text; ctx.font = `${16 * dpr}px Arial, sans-serif`; ctx.textAlign = 'center';
+      // Dimmed PPI bezel and framed standby indicator.
+      ctx.strokeStyle = P.ring; ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 0.75 * dpr;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.5, 0, Math.PI * 2); ctx.stroke();
+      const bw = 96 * dpr, bh = 32 * dpr;
+      ctx.fillStyle = P.boxBg; ctx.strokeStyle = P.ringOuter; ctx.lineWidth = 1.2 * dpr;
+      ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+      ctx.fillStyle = P.vrm; ctx.font = `700 ${14 * dpr}px ${MONO_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('STBY', cx, cy);
       return;
     }
@@ -278,72 +336,149 @@ export function createRadar(canvas, { onReady } = {}) {
     };
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-    // Range rings.
+    // Faint sweep afterglow wedge + leading sweep trace (no extra offscreen passes).
+    const swRad = (sweep - 90) * RAD;
+    for (let i = 0; i < SWEEP_WEDGES.length; i++) {
+      const a1 = swRad - SWEEP_WEDGES[i][0] * RAD;
+      const a0 = swRad - SWEEP_WEDGES[i][1] * RAD;
+      ctx.fillStyle = sweepFills[i];
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, a0, a1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = P.sweepHead; ctx.lineWidth = 1 * dpr;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(swRad) * R, cy + Math.sin(swRad) * R); ctx.stroke();
+    // Subtle range rings.
     const ringM = RADAR_RANGES[state.range].rings * NM;
-    ctx.strokeStyle = P.ring; ctx.lineWidth = 1 * dpr;
-    for (let r = ringM; r < rangeM + 1; r += ringM) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, Math.PI * 2); ctx.stroke(); }
-    // Heading line and stern line.
+    ctx.strokeStyle = P.ring; ctx.lineWidth = 0.85 * dpr;
+    for (let r = ringM; r < rangeM - 1; r += ringM) {
+      ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Fine heading line and dashed stern line.
     const hd = (own.heading - up) * RAD;
-    ctx.strokeStyle = P.heading; ctx.lineWidth = 1.4 * dpr;
+    ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(hd) * R, cy - Math.cos(hd) * R); ctx.stroke();
-    ctx.setLineDash([3 * dpr, 5 * dpr]); ctx.lineWidth = 1 * dpr;
+    ctx.strokeStyle = P.stern; ctx.setLineDash([3 * dpr, 5 * dpr]); ctx.lineWidth = 0.8 * dpr;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - Math.sin(hd) * R, cy + Math.cos(hd) * R); ctx.stroke(); ctx.setLineDash([]);
     // EBL / VRM.
-    ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.2 * dpr;
-    if (state.vrm.on) { ctx.setLineDash([8 * dpr, 5 * dpr]); ctx.beginPath(); ctx.arc(cx, cy, state.vrm.range * k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.1 * dpr;
+    if (state.vrm.on) { ctx.setLineDash([7 * dpr, 4 * dpr]); ctx.beginPath(); ctx.arc(cx, cy, state.vrm.range * k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
     if (state.ebl.on) {
       const a = (state.ebl.bearing - up) * RAD;
-      ctx.setLineDash([12 * dpr, 4 * dpr, 2 * dpr, 4 * dpr]);
+      ctx.setLineDash([10 * dpr, 4 * dpr, 2 * dpr, 4 * dpr]);
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R); ctx.stroke(); ctx.setLineDash([]);
     }
-    // Tracked targets: circle on the echo, true vector, history dots.
+    // Tracked targets: circle on the echo, true vector, label.
     for (const t of info.tracked ?? []) {
       const [x, y] = toXY(t.e, t.n);
       const danger = t.danger;
-      ctx.strokeStyle = danger ? '#ff4d4d' : P.target; ctx.lineWidth = (danger ? 2 : 1.4) * dpr;
-      ctx.beginPath(); ctx.arc(x, y, 7 * dpr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = danger ? '#ff4d4d' : P.target; ctx.lineWidth = (danger ? 1.8 : 1.3) * dpr;
+      ctx.beginPath(); ctx.arc(x, y, 6.5 * dpr, 0, Math.PI * 2); ctx.stroke();
       const len = t.sog * 0.514444 * 60 * (info.vectorMin ?? 6);
       const [vx, vy] = toXY(t.e + Math.sin(t.cog * RAD) * len, t.n + Math.cos(t.cog * RAD) * len);
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(vx, vy); ctx.stroke();
-      if (t.label) { ctx.fillStyle = ctx.strokeStyle; ctx.font = `${10 * dpr}px Arial, sans-serif`; ctx.textAlign = 'left'; ctx.fillText(t.label, x + 9 * dpr, y - 8 * dpr); }
+      if (t.label) { ctx.fillStyle = ctx.strokeStyle; ctx.font = `${9.5 * dpr}px ${MONO_FONT}`; ctx.textAlign = 'left'; ctx.fillText(t.label, x + 9 * dpr, y - 8 * dpr); }
     }
-    // Own ship marker and vector.
-    ctx.strokeStyle = P.own; ctx.lineWidth = 1.5 * dpr;
+    // Own ship reticle and ground vector.
+    ctx.strokeStyle = P.own; ctx.lineWidth = 1.2 * dpr;
+    ctx.beginPath(); ctx.arc(cx, cy, 3 * dpr, 0, Math.PI * 2); ctx.stroke();
     const sog = info.sensors?.sog ?? 0, cog = info.sensors?.cog ?? own.heading;
     const len = sog * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
     const ca = (cog - up) * RAD;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ca) * len, cy - Math.cos(ca) * len); ctx.stroke();
     ctx.restore();
-    // Bearing scale.
-    ctx.strokeStyle = P.ring; ctx.fillStyle = P.text; ctx.lineWidth = 1 * dpr;
-    ctx.font = `${10 * dpr}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+
+    // Bearing scale ring with 5° minor ticks, 10° major ticks and 30° labels.
+    ctx.strokeStyle = P.ringOuter; ctx.lineWidth = 1.25 * dpr;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+    const labelR = R + Math.max(11 * dpr, Math.min(16 * dpr, Math.min(cx, cy) - R - 5.5 * dpr));
+    ctx.fillStyle = P.text;
+    ctx.font = `600 ${9.5 * dpr}px ${MONO_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (let b = 0; b < 360; b += 5) {
       const a = (b - up) * RAD;
-      const r0 = R + (b % 10 ? 3 : 6) * dpr;
-      ctx.beginPath(); ctx.moveTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R); ctx.lineTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); ctx.stroke();
-      if (b % 30 === 0) ctx.fillText(String(b).padStart(3, '0'), cx + Math.sin(a) * (R + 16 * dpr), cy - Math.cos(a) * (R + 16 * dpr));
+      const sa = Math.sin(a), ca0 = Math.cos(a);
+      const is30 = b % 30 === 0;
+      const is10 = b % 10 === 0;
+      ctx.strokeStyle = is30 ? P.text : is10 ? P.tickMajor : P.tickMinor;
+      ctx.lineWidth = (is30 ? 1.4 : is10 ? 1.05 : 0.75) * dpr;
+      const tick = (is30 ? 7.5 : is10 ? 5.5 : 3) * dpr;
+      ctx.beginPath();
+      ctx.moveTo(cx + sa * R, cy - ca0 * R);
+      ctx.lineTo(cx + sa * (R + tick), cy - ca0 * (R + tick));
+      ctx.stroke();
+      if (is30) ctx.fillText(String(b).padStart(3, '0'), cx + sa * labelR, cy - ca0 * labelR);
     }
-    // Corner data.
+    // Lubber mark on the bearing bezel at own ship's heading.
+    ctx.strokeStyle = P.heading; ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.sin(hd) * (R - 3 * dpr), cy - Math.cos(hd) * (R - 3 * dpr));
+    ctx.lineTo(cx + Math.sin(hd) * (R + 6 * dpr), cy - Math.cos(hd) * (R + 6 * dpr));
+    ctx.stroke();
+
+    // Clean corner text blocks.
+    const pad = 8 * dpr, bxPad = 6 * dpr, lh = 13.5 * dpr;
+    const drawCornerBox = (x, y, w, h) => {
+      ctx.fillStyle = P.boxBg;
+      ctx.strokeStyle = P.boxBorder;
+      ctx.lineWidth = 1 * dpr;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+    };
     ctx.textBaseline = 'alphabetic';
-    const line = (str, x, y, align = 'left') => { ctx.textAlign = align; ctx.fillText(str, x, y); };
-    ctx.font = `${12 * dpr}px Arial, sans-serif`;
-    const pad = 10 * dpr, lh = 15 * dpr;
-    line(`${RADAR_RANGES[state.range].nm} NM`, pad, pad + lh);
-    line(`${RADAR_RANGES[state.range].rings} NM RINGS`, pad, pad + 2 * lh);
-    line(`${state.presentation}  RM`, pad, pad + 3 * lh);
-    line('X-BAND', W - pad, pad + lh, 'right');
-    line(`GAIN ${Math.round(state.gain * 100)}`, W - pad, pad + 2 * lh, 'right');
-    line(`SEA ${Math.round(state.sea * 100)}`, W - pad, pad + 3 * lh, 'right');
-    if (state.ebl.on) line(`EBL ${state.ebl.bearing.toFixed(1).padStart(5, '0')}°T`, pad, H - pad - lh);
-    if (state.vrm.on) line(`VRM ${(state.vrm.range / NM).toFixed(3)} NM`, pad, H - pad);
+    // Top-left: range, rings, presentation.
+    const tlW = 104 * dpr, tlH = 3 * lh + 8 * dpr;
+    drawCornerBox(pad, pad, tlW, tlH);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.textHi; ctx.font = `700 ${12 * dpr}px ${MONO_FONT}`;
+    ctx.fillText(`${RADAR_RANGES[state.range].nm} NM`, pad + bxPad, pad + lh + 1 * dpr);
+    ctx.fillStyle = P.text; ctx.font = `500 ${10 * dpr}px ${MONO_FONT}`;
+    ctx.fillText(`${RADAR_RANGES[state.range].rings} NM RINGS`, pad + bxPad, pad + 2 * lh + 2 * dpr);
+    ctx.fillStyle = P.textDim;
+    ctx.fillText(`${state.presentation}  RM`, pad + bxPad, pad + 3 * lh + 2 * dpr);
+    // Top-right: band, gain, sea clutter.
+    const trW = 78 * dpr, trH = 3 * lh + 8 * dpr;
+    drawCornerBox(W - pad - trW, pad, trW, trH);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = P.textHi; ctx.font = `700 ${10.5 * dpr}px ${MONO_FONT}`;
+    ctx.fillText('X-BAND', W - pad - bxPad, pad + lh + 1 * dpr);
+    ctx.fillStyle = P.text; ctx.font = `500 ${10 * dpr}px ${MONO_FONT}`;
+    ctx.fillText(`GAIN ${String(Math.round(state.gain * 100)).padStart(3, ' ')}`, W - pad - bxPad, pad + 2 * lh + 2 * dpr);
+    ctx.fillText(`SEA  ${String(Math.round(state.sea * 100)).padStart(3, ' ')}`, W - pad - bxPad, pad + 3 * lh + 2 * dpr);
+    // Bottom-left: EBL / VRM readouts when active.
+    if (state.ebl.on || state.vrm.on) {
+      const rows = (state.ebl.on ? 1 : 0) + (state.vrm.on ? 1 : 0);
+      const blW = 112 * dpr, blH = rows * lh + 8 * dpr;
+      const blY = H - pad - blH;
+      drawCornerBox(pad, blY, blW, blH);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = P.vrm; ctx.font = `600 ${10.5 * dpr}px ${MONO_FONT}`;
+      let y = blY + lh + 1 * dpr;
+      if (state.ebl.on) { ctx.fillText(`EBL ${state.ebl.bearing.toFixed(1).padStart(5, '0')}°T`, pad + bxPad, y); y += lh; }
+      if (state.vrm.on) ctx.fillText(`VRM ${(state.vrm.range / NM).toFixed(3)} NM`, pad + bxPad, y);
+    }
+    // Bottom-right: HDG / SOG.
     if (info.sensors) {
-      line(`HDG ${info.sensors.hdg.toFixed(1).padStart(5, '0')}°`, W - pad, H - pad - lh, 'right');
-      line(`SOG ${info.sensors.sog.toFixed(1)} kn`, W - pad, H - pad, 'right');
+      const brW = 104 * dpr, brH = 2 * lh + 8 * dpr;
+      const brY = H - pad - brH;
+      drawCornerBox(W - pad - brW, brY, brW, brH);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = P.textHi; ctx.font = `600 ${10.5 * dpr}px ${MONO_FONT}`;
+      ctx.fillText(`HDG ${info.sensors.hdg.toFixed(1).padStart(5, '0')}°`, W - pad - bxPad, brY + lh + 1 * dpr);
+      ctx.fillStyle = P.text;
+      ctx.fillText(`SOG ${info.sensors.sog.toFixed(1).padStart(4, ' ')} kn`, W - pad - bxPad, brY + 2 * lh + 1 * dpr);
     }
     if (state.cursor) {
       const [x, y] = state.cursor;
+      const cxp = x * dpr, cyp = y * dpr;
       ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
-      ctx.beginPath(); ctx.moveTo(x * dpr - 10 * dpr, y * dpr); ctx.lineTo(x * dpr + 10 * dpr, y * dpr); ctx.moveTo(x * dpr, y * dpr - 10 * dpr); ctx.lineTo(x * dpr, y * dpr + 10 * dpr); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cxp - 9 * dpr, cyp); ctx.lineTo(cxp - 3 * dpr, cyp);
+      ctx.moveTo(cxp + 3 * dpr, cyp); ctx.lineTo(cxp + 9 * dpr, cyp);
+      ctx.moveTo(cxp, cyp - 9 * dpr); ctx.lineTo(cxp, cyp - 3 * dpr);
+      ctx.moveTo(cxp, cyp + 3 * dpr); ctx.lineTo(cxp, cyp + 9 * dpr);
+      ctx.stroke();
     }
   }
 
