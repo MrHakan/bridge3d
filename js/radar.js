@@ -25,7 +25,7 @@ export const BINS = 1024;
 export const CELLS = 320;
 const RPM = 24;
 const BEAM_DEG = 1.2;
-const SHADOW = new Float32Array(CELLS);   // per ray: highest blocking elevation before each cell
+const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
 
 /** Radar horizon (m) for an antenna `ha` m and target `ht` m above the sea. */
 export const radarHorizon = (ha, ht = 0) => Math.sqrt(2 * EARTH_K) * (Math.sqrt(Math.max(0, ha)) + Math.sqrt(Math.max(0, ht)));
@@ -61,7 +61,7 @@ export function echoRay(out, brg, rangeM, env) {
     const drop = (r * r) / (2 * EARTH_K);
     // Highest elevation angle between the antenna and this cell: anything lower is hidden.
     const block = Math.max(maxLand, seaElev(r));
-    SHADOW[c] = block;
+    SHADOW[c] = maxLand;
     let v = 0;
     if (g > 0.5) {
       const top = g + 6;   // buildings and trees above the bare ground
@@ -86,7 +86,8 @@ export function echoRay(out, brg, rangeM, env) {
     out[c] = v;
   }
   // Bridges: decks and towers give a strong line where the ray crosses them, if not hidden.
-  const visibleTop = (top, r, c) => (top - antenna - (r * r) / (2 * EARTH_K)) / r > SHADOW[c];
+  // Visible if above nearer land (cells before its own) and the sea horizon at its exact range.
+  const visibleTop = (top, r, c) => (top - antenna - (r * r) / (2 * EARTH_K)) / r > Math.max(SHADOW[c], seaElev(r));
   for (const b of bridges) {
     const top = b.top ?? 30;
     for (let i = 2; i < b.length; i += 2) {

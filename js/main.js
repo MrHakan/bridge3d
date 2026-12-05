@@ -264,7 +264,7 @@ function alerts(session, targets) {
   const sen = session.sensors();
   if (session.ukc && session.ukc.ukc < GUIDE.ukcM) out.push({ level: 'alarm', text: `Under-keel clearance ${session.ukc.ukc.toFixed(1)} m (exercise guide: ${GUIDE.ukcM} m)` });
   const S = app.ecdis.state.settings;
-  if (sen.depth < S.safetyContour && sen.depth > 0) out.push({ level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
+  if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   for (const t of targets) {
     if (t.tcpa > 0 && t.tcpa < GUIDE.tcpaMin * 60 && t.cpa < GUIDE.cpaNm * NM) {
       out.push({ level: 'warning', text: `CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min — brg ${pad3(Math.atan2(t.e - session.own.e, t.n - session.own.n) * 180 / Math.PI)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
@@ -344,7 +344,7 @@ function updateConning(s, list) {
   set('c-rot', `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`);
   set('c-rudder', `${Math.abs(sen.rudder).toFixed(0)}° ${sen.rudder > 0.5 ? 'STBD' : sen.rudder < -0.5 ? 'PORT' : 'MID'}`);
   set('c-helm', `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
-  set('c-depth', `${sen.depth.toFixed(1)} m`);
+  set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
   set('c-engine', telegraphEntry(sen.telegraph).label);

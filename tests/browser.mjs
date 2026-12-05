@@ -121,8 +121,10 @@ try {
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: 5000 });
     await page.click('#ecdis-panel .ec-settings [data-act="charts"]');
     // The standard display restores layers, not the mariner's safety settings.
+    await page.evaluate(() => { bridge3d.ecdis.state.settings.shades = 2; });
     await page.click('#ecdis-panel [data-act="stnd"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.shades), 2);
     assert.equal(await cat.textContent(), 'IMO STND');
   });
 

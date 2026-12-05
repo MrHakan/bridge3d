@@ -103,14 +103,22 @@ test('Istanbul lane warnings follow the charted scheme and name the exercise gui
   const zone = sc.warnings({ e: -134, n: 5296, heading: 0 })[0];
   assert.equal(zone?.id, 'zone');
   assert.match(zone.text, /exercise guide/);
+  // Inside the charted southern separation zone, far from both lane lines.
+  assert.equal(sc.warnings({ e: -6990, n: -15738, heading: 0 })[0]?.id, 'zone');
 });
 
 test('Istanbul lane traffic keeps to the charted lanes', () => {
   const sc = istanbul.scenario;
   for (const [dir, other] of [['north', 'south'], ['south', 'north']]) {
+    for (const off of [-90, 0, 90]) {
+      const r = sc.chartLane(dir, off);
+      for (let k = 1; k < r.length; k++) {
+        const [a, b] = [r[k - 1], r[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let d = 0; d <= L; d += 20) assert.ok(istanbul.depthAt(a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L) >= 13.9, `${dir} ${off}: leg ${k} crosses shoal water or land`);
+      }
+    }
     const route = sc.chartLane(dir, 0);
     assert.ok(route.length > 80, `${dir}: ${route.length} points`);
-    for (const [e, n] of route) assert.ok(istanbul.depthAt(e, n) >= 14);
     // Inside the scheme every point is nearer its own lane line than the opposite one.
     const own = sc.tss.lanes.find((l) => l.direction === dir).line, opp = sc.tss.lanes.find((l) => l.direction === other).line;
     const near = (line, e, n) => { let d = Infinity; for (let k = 0; k < line.length; k += 2) d = Math.min(d, Math.hypot(line[k] - e, line[k + 1] - n)); return d; };
@@ -123,6 +131,11 @@ test('Istanbul ferries cross in water deep enough all the way and start afloat',
   const sc = istanbul.scenario;
   assert.ok(sc.ferryRoutes.length >= 4, `${sc.ferryRoutes.length} routes`);
   for (const route of sc.ferryRoutes) {
+    for (const [e, n] of [route[0], route[route.length - 1]]) {
+      for (let y = -50; y <= 50; y += 5) for (let x = -50; x <= 50; x += 5) {
+        if (x * x + y * y <= 2500) assert.ok(istanbul.depthAt(e + x, n + y) >= 6.9, `pier berth shoal ${x},${y}`);
+      }
+    }
     for (let k = 1; k < route.length; k++) {
       const [a, b] = [route[k - 1], route[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
       for (let d = 0; d <= L; d += 20) {
@@ -160,6 +173,13 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(istanbul.covers(0, -100000), false);
   assert.equal(istanbul.covers(0, 0), true);
   assert.equal(istanbul.sampleCovered(0, -100000), -100);
+  // Off the chart: no depth, no UKC and no grounding on extrapolated land.
+  const off = createSession(istanbul, { seed: 2, density: 'light' });
+  Object.assign(off.own, { e: -50000, n: 0, speed: 2 * KN });
+  off.step();
+  assert.equal(off.result, null);
+  assert.equal(off.sensors().depth, null);
+  assert.equal(off.sensors().ukc, null);
 });
 
 for (const area of [fictional, istanbul]) {
