@@ -1020,3 +1020,6 @@ legend {
   .conning { grid-template-columns: 1fr; }
   .area-cards, .setup-grid { grid-template-columns: 1fr; }
 }
+
+/* Shown only when the page is opened from file:// or without JavaScript. */
+.file-note { margin: 0; padding: 10px 16px; background: var(--alarm); color: #fff; font-weight: 600; }

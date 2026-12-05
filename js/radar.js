@@ -25,6 +25,7 @@ export const BINS = 1024;
 export const CELLS = 320;
 const RPM = 24;
 const BEAM_DEG = 1.2;
+const SHADOW = new Float32Array(CELLS);   // per ray: highest blocking elevation before each cell
 
 /** Radar horizon (m) for an antenna `ha` m and target `ht` m above the sea. */
 export const radarHorizon = (ha, ht = 0) => Math.sqrt(2 * EARTH_K) * (Math.sqrt(Math.max(0, ha)) + Math.sqrt(Math.max(0, ht)));
@@ -47,23 +48,32 @@ export function echoRay(out, brg, rangeM, env) {
   const { own, heightAt, antenna, targets, bridges, buoys, sea, gain, stc, rng } = env;
   const se = Math.sin(brg * RAD), cn = Math.cos(brg * RAD);
   const cell = rangeM / CELLS;
-  let maxElev = -Infinity;
+  // Elevation angles (rad, small-angle) seen from the antenna over the curved
+  // earth. The sea itself blocks up to its horizon; land blocks what lies behind it.
+  const seaHorizon = Math.sqrt(2 * EARTH_K * Math.max(0.1, antenna));
+  const seaElev = (r) => { const x = Math.min(r, seaHorizon); return (-antenna - (x * x) / (2 * EARTH_K)) / x; };
+  let maxLand = -Infinity;
   const noiseLevel = Math.max(0, gain - 0.55) * 0.9;
   for (let c = 0; c < CELLS; c++) {
     const r = (c + 0.5) * cell;
     const e = own.e + se * r, n = own.n + cn * r;
     const g = heightAt(e, n);
     const drop = (r * r) / (2 * EARTH_K);
+    // Highest elevation angle between the antenna and this cell: anything lower is hidden.
+    const block = Math.max(maxLand, seaElev(r));
+    SHADOW[c] = block;
     let v = 0;
     if (g > 0.5) {
       const top = g + 6;   // buildings and trees above the bare ground
       const elev = (top - antenna - drop) / r;
-      if (elev > maxElev) {
+      if (elev > block) {
         // Lit land: stronger where it rises towards the radar.
-        const rise = Math.min(1, Math.max(0, (elev - maxElev) * r / 25));
+        const rise = Math.min(1, Math.max(0, (elev - block) * r / 25));
         v = 0.55 + 0.45 * rise;
-        maxElev = elev;
       }
+      if (elev > maxLand) maxLand = elev;
+    } else if ((-antenna - drop) / r < maxLand) {
+      v = 0;   // sea in the shadow of land
     } else {
       // Sea clutter: a short-range fan whose reach grows with the sea state.
       const reach = 600 + 1300 * sea;
@@ -75,12 +85,15 @@ export function echoRay(out, brg, rangeM, env) {
     if (noiseLevel > 0 && rng() < noiseLevel * 0.06) v = Math.max(v, 0.2 + 0.4 * rng());
     out[c] = v;
   }
-  // Bridges: decks and towers give a strong line where the ray crosses them.
+  // Bridges: decks and towers give a strong line where the ray crosses them, if not hidden.
+  const visibleTop = (top, r, c) => (top - antenna - (r * r) / (2 * EARTH_K)) / r > SHADOW[c];
   for (const b of bridges) {
+    const top = b.top ?? 30;
     for (let i = 2; i < b.length; i += 2) {
       const t = segmentHit(own.e, own.n, se, cn, b[i - 2], b[i - 1], b[i], b[i + 1]);
       if (t > 0 && t < rangeM) {
         const c = Math.floor(t / cell);
+        if (!visibleTop(top, t, c)) continue;
         out[c] = Math.max(out[c], 0.95);
         if (c + 1 < CELLS) out[c + 1] = Math.max(out[c + 1], 0.7);
       }
@@ -98,11 +111,9 @@ export function echoRay(out, brg, rangeM, env) {
     d = Math.atan2(Math.sin(d), Math.cos(d));
     const halfAngle = Math.atan2(t.size / 2, r) + beam;
     if (Math.abs(d) > halfAngle) continue;
-    // Shadowed by land in front?
-    const c0 = Math.floor(r / cell);
-    let hidden = false;
-    for (let c = Math.max(0, c0 - 4); c < c0 - 1; c++) if (out[c] > 0.5 && heightAt(own.e + se * (c + 0.5) * cell, own.n + cn * (c + 0.5) * cell) > 1) { hidden = true; break; }
-    if (hidden) continue;
+    // Below the horizon or in the shadow of land in front?
+    const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
+    if (!visibleTop(t.height, r, c0)) continue;
     const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle)));
     if (strength * (0.4 + gain) < 0.12) continue;
     const span = Math.max(1, Math.ceil((t.size * 0.5 + 25) / cell));
@@ -192,7 +203,11 @@ export function createRadar(canvas, { onReady } = {}) {
   const MONO_FONT = 'ui-monospace, Menlo, Consolas, monospace';
 
   function layout() {
-    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    // While the PPI is hidden (ECDIS-only layout) the acquisition raster keeps
+    // its size, so the chart's radar overlay does not lose resolution.
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if ((!cw || !ch) && size) return;
+    const w = cw || 640, h = ch || 640;
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);

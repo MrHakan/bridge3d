@@ -22,6 +22,18 @@
   </script>
 </head>
 <body>
+  <noscript><p class="file-note">Bridge 3D needs JavaScript.</p></noscript>
+  <script>
+    // ES modules do not load from file://: say how to serve the folder instead of showing dead controls.
+    if (location.protocol === 'file:') {
+      document.addEventListener('DOMContentLoaded', () => {
+        const p = document.createElement('p');
+        p.className = 'file-note';
+        p.textContent = 'Bridge 3D must be served over http(s), not opened as a file. In this folder run "npx serve ." (or "python3 -m http.server") and open the address it prints.';
+        document.body.prepend(p);
+      });
+    }
+  </script>
   <header class="appbar">
     <h1 class="brand">Bridge 3D <span class="version">v0.1.0</span></h1>
     <div class="voyage">
@@ -136,7 +148,7 @@
         <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
         <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
       </div>
-      <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0).</p>
+      <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a></p>
       <div class="actions">
         <button type="button" id="setup-cancel">Cancel</button>
         <button type="submit" class="primary">Start</button>

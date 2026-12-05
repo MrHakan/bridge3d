@@ -54,7 +54,11 @@ export function makeArea(chart, gridData) {
   const scenario = chart.id === 'fictional' ? SCENARIOS.strait : istanbulScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
-  return { id: chart.id, label: chart.label, chart, sample, projection, scenario, depthAt };
+  // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
+  const { e0, n0, step, cols, rows } = chart.grid;
+  const covers = (e, n) => e >= e0 && n >= n0 && e <= e0 + (cols - 1) * step && n <= n0 + (rows - 1) * step;
+  const sampleCovered = (e, n) => (covers(e, n) ? sample(e, n) : -100);
+  return { id: chart.id, label: chart.label, chart, sample, sampleCovered, covers, projection, scenario, depthAt };
 }
 
 /* ── Strait axis ──────────────────────────────────────────────────────── */
@@ -83,17 +87,21 @@ export function createAxis(points) {
   }
   function locate(e, n) {
     let best = null;
+    const last = points.length - 1;
     for (let k = 1; k < points.length; k++) {
       const a = points[k - 1], b = points[k];
       const de = b[0] - a[0], dn = b[1] - a[1], L2 = de * de + dn * dn || 1;
-      const t = clamp(((e - a[0]) * de + (n - a[1]) * dn) / L2, 0, 1);
+      const raw = ((e - a[0]) * de + (n - a[1]) * dn) / L2;
+      const t = clamp(raw, 0, 1);
       const pe = a[0] + de * t, pn = a[1] + dn * t;
       const d = Math.hypot(e - pe, n - pn);
       if (!best || d < best.d) {
         const len = Math.sqrt(L2);
         // Right of travel: (un, -ue).
         const lateral = ((e - pe) * dn - (n - pn) * de) / len;
-        best = { d, dist: s[k - 1] + t * len, lateral, half: half[k - 1] + (half[k] - half[k - 1]) * t, heading: norm360(Math.atan2(de, dn) / RAD) };
+        // Beyond either end the along-track distance carries on (negative before the start).
+        const beyond = (k === 1 && raw < 0 ? raw * len : 0) + (k === last && raw > 1 ? (raw - 1) * len : 0);
+        best = { d, dist: s[k - 1] + t * len + beyond, lateral, half: half[k - 1] + (half[k] - half[k - 1]) * t, heading: norm360(Math.atan2(de, dn) / RAD) };
       }
     }
     return best;
@@ -127,6 +135,9 @@ export function createAxis(points) {
 
 /* ── Istanbul Strait ─────────────────────────────────────────────────── */
 
+// Water a ferry keeps under her along a crossing and at the piers (m): the exercise's guide.
+const FERRY_DEPTH = 7;
+
 const FERRIES = [
   // [lat, lon] pairs of piers: Karaköy–Kadıköy, Eminönü–Üsküdar, Beşiktaş–Üsküdar, Emirgan–Kanlıca, Sarıyer–Anadolu Kavağı.
   [[41.0216, 28.9772], [40.9925, 29.0219]],
@@ -143,12 +154,43 @@ function istanbulScenario(chart, sample) {
   const { e0, e1, n0, n1 } = chart.bounds;
   const START = 1500, END = axis.length - 900;
 
-  /** Nearest point at least `depth` m deep within `r` m of (e, n). */
-  function snapWater(e, n, depth = 6, r = 600) {
+  /** Whether a circle of `clear` m round (e, n) is all at least `depth` m deep. */
+  function deepAround(e, n, depth, clear) {
+    if (-sample(e, n) < depth) return false;
+    for (let a = 0; a < 360; a += 45) if (-sample(e + clear * Math.sin(a * RAD), n + clear * Math.cos(a * RAD)) < depth) return false;
+    return true;
+  }
+
+  /** Nearest point within `r` m of (e, n) with room for a hull: `depth` m of water `clear` m all round. */
+  function snapWater(e, n, depth = FERRY_DEPTH, r = 800, clear = 50) {
     for (let rad = 0; rad <= r; rad += 25) {
       for (let a = 0; a < 360; a += rad ? Math.max(6, 900 / rad) : 360) {
         const pe = e + rad * Math.sin(a * RAD), pn = n + rad * Math.cos(a * RAD);
-        if (-sample(pe, pn) >= depth) return [pe, pn];
+        if (deepAround(pe, pn, depth, clear)) return [pe, pn];
+      }
+    }
+    return null;
+  }
+
+  /** Whether a straight leg keeps `depth` m of water under it, sampled every 25 m. */
+  const clearLeg = (a, b, depth = FERRY_DEPTH) => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let d = 0; d <= L; d += 25) {
+      const t = L ? d / L : 0;
+      if (-sample(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) < depth) return false;
+    }
+    return true;
+  };
+
+  /** A ferry crossing between two piers: direct, or round one waypoint off a headland; null if neither works. */
+  function ferryPath(pa, pb) {
+    if (clearLeg(pa, pb)) return [pa, pb];
+    const L = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) || 1;
+    const mid = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2], nrm = [-(pb[1] - pa[1]) / L, (pb[0] - pa[0]) / L];
+    for (let off = 100; off <= 2500; off += 100) {
+      for (const side of [1, -1]) {
+        const m = [mid[0] + nrm[0] * off * side, mid[1] + nrm[1] * off * side];
+        if (clearLeg(pa, m) && clearLeg(m, pb)) return [pa, m, pb];
       }
     }
     return null;
@@ -156,7 +198,7 @@ function istanbulScenario(chart, sample) {
 
   const ferryRoutes = FERRIES.map(([a, b]) => {
     const pa = snapWater(...P.toEN(...a)), pb = snapWater(...P.toEN(...b));
-    return pa && pb ? [pa, pb] : null;
+    return pa && pb ? ferryPath(pa, pb) : null;
   }).filter(Boolean);
 
   const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
@@ -168,6 +210,41 @@ function istanbulScenario(chart, sample) {
     }
     return inside;
   };
+
+  /* The charted traffic separation scheme drives both the lane rule and the traffic. */
+  const tss = chart.tss ?? { zones: [], lines: [], lanes: [] };
+
+  /** Distance from (e, n) to a flat polyline, and the direction of the nearest segment. */
+  function nearLine(line, e, n) {
+    let d = Infinity, heading = 0;
+    for (let k = 2; k < line.length; k += 2) {
+      const ax = line[k - 2], ay = line[k - 1], ex = line[k] - ax, ey = line[k + 1] - ay, L2 = ex * ex + ey * ey || 1;
+      const t = clamp(((e - ax) * ex + (n - ay) * ey) / L2, 0, 1);
+      const dk = Math.hypot(e - ax - ex * t, n - ay - ey * t);
+      if (dk < d) { d = dk; heading = norm360(Math.atan2(ex, ey) / RAD); }
+    }
+    return { d, heading };
+  }
+
+  /**
+   * A route along the charted lane for `direction` ('north' | 'south'), `off` m
+   * to the right of its centre line, extended `ext` m beyond both ends, keeping
+   * only points with `depth` m of water. Lane lines run in the direction of traffic flow.
+   */
+  function chartLane(direction, off, { step = 300, ext = 4000, depth = 14 } = {}) {
+    const line = tss.lanes.find((l) => l.direction === direction)?.line;
+    if (!line) return [];
+    const pts = [];
+    const push = (e, n, ue, un) => pts.push([e + un * off, n - ue * off]);
+    for (let k = 2; k < line.length; k += 2) {
+      const ax = line[k - 2], ay = line[k - 1], ex = line[k] - ax, ey = line[k + 1] - ay, L = Math.hypot(ex, ey) || 1;
+      const ue = ex / L, un = ey / L;
+      if (k === 2) for (let x = ext; x > 0; x -= step) push(ax - ue * x, ay - un * x, ue, un);
+      for (let d = 0; d < L; d += step) push(ax + ue * d, ay + un * d, ue, un);
+      if (k === line.length - 2) for (let x = 0; x <= ext; x += step) push(line[k] + ue * x, line[k + 1] + un * x, ue, un);
+    }
+    return pts.filter(([e, n]) => -sample(e, n) >= depth);
+  }
 
   const lightAids = [
     ...chart.lights.map((l, i) => ({
@@ -209,7 +286,7 @@ function istanbulScenario(chart, sample) {
       const p = axis.locate(e, n);
       const off = Math.abs(p.lateral) / Math.max(p.half, 1);
       if (off >= 1.05) return [0, 0];
-      const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / 2500, 0, 1) * clamp((p.dist + 2500) / 2500, 0, 1);
+      const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / 2500, 0, 1);
       const kn = clamp(2.0 * (420 / Math.max(p.half, 200)), 0.8, 3.8) * (0.35 + 0.65 * (1 - Math.min(1, off) ** 2)) * fade;
       const h = p.heading * RAD;
       return [-Math.sin(h) * kn * KN, -Math.cos(h) * kn * KN];
@@ -217,15 +294,26 @@ function istanbulScenario(chart, sample) {
     terrain: { e0, e1, n0, n1, step: 175 },
     progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
     done: (own) => axis.locate(own.e, own.n).dist > END,
+    tss,
+    chartLane,
+    ferryRoutes,
+    /** Lane rule against the charted scheme: the nearest lane line gives the lane and its flow. */
     warnings(own) {
-      const p = axis.locate(own.e, own.n);
-      if (p.dist < 900 || p.dist > axis.length - 900 || Math.abs(p.lateral) > p.half + 200) return [];
-      const northbound = Math.abs(angleDelta(own.heading, p.heading)) < 70;
-      const southbound = Math.abs(angleDelta(own.heading, p.heading + 180)) < 70;
-      // 40 m either side of the axis is this exercise's guide for the separation line.
-      if (Math.abs(p.lateral) < 40) return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'On the separation line — keep clear of it (exercise guide: 40 m either side of the strait axis).' }];
-      if ((northbound && p.lateral < 0) || (southbound && p.lateral > 0)) {
-        return [{ id: 'lane', rule: 'Rule 10(b)(i)', text: 'Wrong traffic lane — keep the lane on your starboard side of the axis.' }];
+      if (!tss.lanes.length) return [];
+      let lane = null;
+      for (const l of tss.lanes) {
+        const near = nearLine(l.line, own.e, own.n);
+        if (!lane || near.d < lane.d) lane = near;
+      }
+      // 1200 m from either lane line is this exercise's guide for being inside the scheme.
+      if (lane.d > 1200) return [];
+      const sep = Math.min(Infinity, ...tss.lines.map((l) => nearLine(l, own.e, own.n).d));
+      // 40 m either side of the charted separation line is this exercise's guide for the line itself.
+      if (sep < 40 || tss.zones.some((z) => inRing(z, own.e, own.n))) {
+        return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'In the separation zone — keep clear of it (exercise guide: 40 m either side of the charted separation line).' }];
+      }
+      if (Math.abs(angleDelta(own.heading, lane.heading)) > 110) {
+        return [{ id: 'lane', rule: 'Rule 10(b)(i)', text: 'Wrong traffic lane — proceed in the general direction of traffic flow for the lane you are in.' }];
       }
       return [];
     },
@@ -247,7 +335,7 @@ function istanbulScenario(chart, sample) {
       const { rng, density } = ctx;
       for (let i = 0; i < densityCount(density, [5, 9, 13]); i++) this.spawnLane(ctx, own, add, rng() < 0.5, true);
       ferryRoutes.slice(0, densityCount(density, [2, 3, 5])).forEach((route) => {
-        const r = rng() < 0.5 ? route : [route[1], route[0]];
+        const r = rng() < 0.5 ? route : [...route].reverse();
         const s = add(entity('ferry', rng, { L: between(rng, 55, 80), status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn: between(rng, 11, 14), yields: true }));
         s.ferry = true;
         setAt(s, 0);
@@ -285,9 +373,9 @@ function istanbulScenario(chart, sample) {
     /** One lane ship; `initial` scatters it along the lane, else it enters out of sight. */
     spawnLane(ctx, own, add, northbound, initial) {
       const { rng } = ctx;
-      const k = between(rng, 0.25, 0.6) * (northbound ? 1 : -1);
-      const route = axis.lane(k, true, { ext: 4000, isLand });
-      if (!northbound) route.reverse();
+      // Along the charted lane, up to 90 m either side of its centre line.
+      const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90));
+      if (route.length < 2) return null;
       const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : pointInWindow(route, own, 6000, 10500);
       if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;
       const kind = weighted(rng, COMMERCIAL);

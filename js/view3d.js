@@ -9,7 +9,7 @@
    Scene frame (see js/colreg/scene.js): x = −east, y = up, z = north.
    ========================================================================== */
 
-import { loadThree, initScene } from './colreg/scene.js';
+import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
@@ -28,17 +28,6 @@ export const LOOK_LIMITS = Object.freeze({ pitchMin: -25, pitchMax: 20, fovMin: 
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
  */
 export async function createView3d({ host, entries, lite = false }) {
-  // Keep the render loop's callback so the view can pause while it is hidden.
-  try {
-    const { THREE } = await loadThree();
-    const proto = THREE.WebGLRenderer.prototype;
-    if (!proto.__bridgeLoopPatched) {
-      const original = proto.setAnimationLoop;
-      proto.setAnimationLoop = function (cb) { if (cb) this.__bridgeLoop = cb; return original.call(this, cb); };
-      proto.__bridgeLoopPatched = true;
-    }
-  } catch { /* initScene reports the failure */ }
-
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
     return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
@@ -150,7 +139,7 @@ export async function createView3d({ host, entries, lite = false }) {
 
   /** Pose between the previous simulation step and the latest one. */
   function poseOf(s, alpha) {
-    const p = s.prev;
+    const p = s.pose0;
     if (!p || Math.abs(s.e - p.e) + Math.abs(s.n - p.n) > 60) return s;
     return { e: p.e + (s.e - p.e) * alpha, n: p.n + (s.n - p.n) * alpha, heading: norm360(p.heading + angleDelta(p.heading, s.heading) * alpha) };
   }
@@ -321,7 +310,7 @@ export async function createView3d({ host, entries, lite = false }) {
   let mark = 0;
   let lastSimTime = 0;
   const unFrame = scene.onFrame((f) => {
-    if (!session) return;
+    if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
     const simDt = Math.max(0, session.time - lastSimTime);
     lastSimTime = session.time;
@@ -808,11 +797,14 @@ export async function createView3d({ host, entries, lite = false }) {
     scene.setSeabed?.(world?.seabed ?? null);
   }
 
+  // colreg3d's scene owns the animation loop; while the window is hidden the
+  // frame callbacks return early and the GPU draw is skipped.
+  const drawFrame = renderer.render.bind(renderer);
+  let renders = 0;
+  renderer.render = (sc, cam) => { if (!paused) { renders++; drawFrame(sc, cam); } };
+
   function setRunning(on) {
-    const run = on && visible;
-    if (run === !paused) return;
-    paused = !run;
-    renderer.setAnimationLoop(run ? renderer.__bridgeLoop ?? null : null);
+    paused = !(on && visible);
   }
 
   return {
@@ -820,8 +812,9 @@ export async function createView3d({ host, entries, lite = false }) {
     scene, look,
     get fps() { return scene.fps; },
     get world() { return world; },
-    /** Visual count, for tests. */
+    /** Visual count and frames drawn, for tests. */
     get ships() { return visuals.size; },
+    get renders() { return renders; },
     setSession(s) {
       clearShips();
       session = s;

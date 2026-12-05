@@ -285,13 +285,17 @@ function frame(now) {
   if (!s || document.hidden) return;
   app.frames++;
   s.advance(dt);
+  // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
+  const simNow = s.time + s.acc;
+  const radarDt = app.radarSession === s ? Math.max(0, simNow - app.radarTime) : 0;
+  app.radarSession = s; app.radarTime = simNow;
   const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis';
   const showRadar = app.layout === 'bridge' || app.layout === 'radar';
   const targets = s.targets();
   const radarOn = showRadar || app.ecdis.state.overlay;
   if (radarOn) {
     const env = radarEnv(s);
-    app.radar.update(dt, env);
+    app.radar.update(radarDt, env);
     if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: [], vectorMin: app.ecdis.state.vectorMin });
   }
   readoutClock -= dt;
@@ -301,7 +305,8 @@ function frame(now) {
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); }
-  if (s.result && !$('#result').open) showResult(s.result);
+  // Each result is shown once; closing the dialog leaves the session as it ended.
+  if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showResult(s.result); }
 }
 
 const echoCache = new WeakMap();
@@ -311,7 +316,8 @@ function radarEnv(s) {
   if (!fixed) {
     const c = area.chart;
     fixed = {
-      bridges: (c.bridges ?? []).map((b) => b.line),
+      // Echo top of each bridge: its deck above the clearance (closed opening bridges sit low).
+      bridges: (c.bridges ?? []).map((b) => Object.assign(b.line.slice(), { top: (b.opening ? 0 : b.clearance ?? 0) + 8 })),
       buoys: [...(c.buoys ?? []), ...(c.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, rcs: 0.45, size: 4, height: 4 }))
     };
     echoCache.set(area, fixed);
@@ -319,7 +325,7 @@ function radarEnv(s) {
   const spec = s.own.spec;
   return {
     own: s.own,
-    heightAt: area.sample,
+    heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec) })),
     bridges: fixed.bridges, buoys: fixed.buoys,

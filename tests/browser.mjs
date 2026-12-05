@@ -120,6 +120,10 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: 5000 });
     await page.click('#ecdis-panel .ec-settings [data-act="charts"]');
+    // The standard display restores layers, not the mariner's safety settings.
+    await page.click('#ecdis-panel [data-act="stnd"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
+    assert.equal(await cat.textContent(), 'IMO STND');
   });
 
   await step('radar controls and the ECDIS radar overlay', async () => {
@@ -145,6 +149,11 @@ try {
     assert.equal(await page.isVisible('#radar-panel'), true);
     await page.keyboard.press('4');
     assert.equal(await page.isVisible('#window-panel'), true);
+    // The 3D window draws again after being hidden behind the single-station layouts.
+    const r0 = await page.evaluate(() => bridge3d.view3d.renders);
+    await page.waitForFunction((n) => bridge3d.view3d.renders > n + 5, r0, { timeout: 10000 });
+    const pose = await page.evaluate(() => bridge3d.session.traffic.ships.every((s) => Number.isFinite(s.pose0?.e) && Number.isFinite(s.pose0?.n)));
+    assert.ok(pose, 'traffic render poses are finite');
     await page.screenshot({ path: `${shots}fictional-window.png` });
     await page.keyboard.press('1');
     for (const id of ['#window-panel', '#ecdis-panel', '#radar-panel', '#conning']) assert.ok(await page.isVisible(id), id);
@@ -153,9 +162,9 @@ try {
 
   await step('pause and time warp', async () => {
     await page.keyboard.press(' ');
-    const t0 = await page.evaluate(() => bridge3d.session.time);
+    const t0 = await page.evaluate(() => [bridge3d.session.time, bridge3d.radar.sweep]);
     await page.waitForTimeout(600);
-    assert.equal(await page.evaluate(() => bridge3d.session.time), t0);
+    assert.deepEqual(await page.evaluate(() => [bridge3d.session.time, bridge3d.radar.sweep]), t0, 'time and the antenna stop on pause');
     await page.keyboard.press(' ');
     await page.click('#btn-warp');
     assert.equal(await page.textContent('#btn-warp'), '×2');
@@ -180,7 +189,27 @@ try {
     await page.reload();
     await ready(page);
     assert.equal(await page.evaluate(() => bridge3d.area.id), 'istanbul');
+    // The notices are cached too, and are served as themselves rather than as the app page.
+    const notices = await page.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
+    assert.match(notices, /EMODnet Digital Bathymetry/);
     await context.setOffline(false);
+  });
+
+  await step('a result is shown once; closing it does not bring it back', async () => {
+    await page.goto(`${srv.url}?area=fictional&seed=6`);
+    await ready(page);
+    await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
+    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.click('#result button[type="submit"]');
+    await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#result'), false, 'result stays closed');
+    await page.evaluate(() => { bridge3d.session.result = null; });
+    await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Again.', time: 13 }; });
+    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.click('#btn-restart');
+    await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#setup'), true);
+    assert.equal(await page.isVisible('#result'), false, 'setup is not covered by the old result');
   });
 
   await step('no page errors', async () => {

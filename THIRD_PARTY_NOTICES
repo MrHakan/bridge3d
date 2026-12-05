@@ -95,13 +95,16 @@ application shows the attribution on the chart and in the session setup.
 
 Offshore depths in data/areas/istanbul-grid.bin are blended from:
 
-  EMODnet Bathymetry Consortium (2024): EMODnet Digital Bathymetry (DTM).
+  EMODnet Bathymetry Consortium (2024): EMODnet Digital Bathymetry (DTM 2024).
+  https://doi.org/10.12770/cf51df64-56f9-4a99-b1aa-36b8d7b743a1
   https://emodnet.ec.europa.eu/en/bathymetry
 
 used under the Creative Commons Attribution 4.0 International License
 (https://creativecommons.org/licenses/by/4.0/). Depths inside the strait are
 modelled from the distance to the shore (see docs/CHARTS.md) and changed from
-the source.
+the source: the grid blends EMODnet depths offshore with the modelled strait
+depths, and its land heights are EMODnet's land values eased in from the
+OpenStreetMap coastline.
 
 
 7. IHO S-52 colour tables

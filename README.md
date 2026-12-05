@@ -50,7 +50,7 @@ figures from COLREG, IMO or a type-approval standard.
 
 ## Areas and data
 
-See [docs/CHARTS.md](docs/CHARTS.md) for how both charts are built, what is
+[docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. See [docs/CHARTS.md](docs/CHARTS.md) for how both charts are built, what is
 modelled and how to rebuild them. Istanbul data © OpenStreetMap contributors
 (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0).
 
