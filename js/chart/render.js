@@ -513,7 +513,8 @@ export function createChartRenderer(canvas) {
     }
     if (S.graticule) drawGraticule(P, ws);
 
-    // Targets, own ship, track and tools.
+    // Route, targets, own ship, track and tools.
+    if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
     if (st.targets) for (const t of st.targets) drawTarget(t, P, ws, view);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
@@ -556,6 +557,71 @@ export function createChartRenderer(canvas) {
       ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
     }
     ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  /**
+   * Planned route (IEC 62288 look): XTD corridor as thin dashed lines, the
+   * track solid when monitored and dashed while edited, waypoints as circles
+   * with names, wheel-over marks across the track, leg courses at mid-leg and
+   * route-check findings ringed.
+   * @param {{route:object, samples:object[], active?:number, selected?:number, editing?:boolean, checks?:object[]}} r
+   */
+  function drawRoute(r, P, ws, view) {
+    const { route, samples } = r;
+    const colour = P.PLRTE;
+    const rot = view.rot * RAD;
+    // Corridor.
+    ctx.strokeStyle = colour; ctx.lineWidth = 0.8; ctx.setLineDash([4, 4]); ctx.globalAlpha = 0.75;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      samples.forEach((p, i) => {
+        const c = p.c * RAD, o = side * p.xtd;
+        const [x, y] = ws(p.e + Math.cos(c) * o, p.n - Math.sin(c) * o);
+        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Track.
+    ctx.lineWidth = 2; ctx.setLineDash(r.editing ? [10, 5] : []);
+    ctx.beginPath();
+    samples.forEach((p, i) => { const [x, y] = ws(p.e, p.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.stroke(); ctx.setLineDash([]);
+    // Wheel-over marks: a bar across the track where the turn begins.
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const t of route.turns) {
+      if (!(t.r > 0)) continue;
+      const c = route.legs[t.at - 1].course * RAD - rot;
+      const [x, y] = ws(t.start.e, t.start.n);
+      ctx.moveTo(x - Math.cos(c) * 9, y - Math.sin(c) * 9); ctx.lineTo(x + Math.cos(c) * 9, y + Math.sin(c) * 9);
+    }
+    ctx.stroke();
+    // Leg courses at mid-leg.
+    if (view.scale < 40) {
+      route.legs.forEach((L, i) => {
+        const a = route.waypoints[i], b = route.waypoints[i + 1];
+        const [x, y] = ws((a.e + b.e) / 2, (a.n + b.n) / 2);
+        if (L.length / view.scale > 90) text(`${String(Math.round(L.course) % 360).padStart(3, '0')}°`, x + 8, y - 6, colour, { size: 10 });
+      });
+    }
+    // Waypoints.
+    route.waypoints.forEach((wp, i) => {
+      const [x, y] = ws(wp.e, wp.n);
+      ctx.strokeStyle = colour; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2);
+      if (i === r.active) { ctx.fillStyle = colour; ctx.fill(); }
+      ctx.stroke();
+      if (i === r.selected && r.editing) { ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke(); }
+      if (view.scale < 60 || i === r.active) text(wp.name, x + 8, y + 12, colour, { size: 10 });
+    });
+    // Route-check findings.
+    for (const f of r.checks ?? []) {
+      const [x, y] = ws(f.e, f.n);
+      ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();
+      text('!', x, y + 4, P.CHMGD, { size: 11, align: 'center', weight: 'bold' });
+    }
   }
 
   function drawTrack(track, P, ws, now) {

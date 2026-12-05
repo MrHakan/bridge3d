@@ -440,6 +440,34 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 }
 .ec-settings input[type="number"] { width: 64px; }
 .ec-note { color: var(--muted); font-size: 10.5px; margin: 0; line-height: 1.3; }
+/* Route planning panel */
+.ec-plan { width: min(520px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; align-content: start; }
+.ec-plan-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.ec-plan-tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.ec-wpt-wrap { overflow-x: auto; }
+.ec-wpt { border-collapse: collapse; width: 100%; font-size: 10.5px; font-family: var(--mono); }
+.ec-wpt th, .ec-wpt td { padding: 2px 4px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ec-wpt thead th { color: var(--muted); font-weight: 500; }
+.ec-wpt tr.is-sel { background: rgb(255 255 255 / 6%); }
+.ec-wpt tr.is-sel .ec-wp-name { color: var(--accent); }
+.ec-wpt .ec-pos { font-size: 10px; line-height: 1.2; }
+.ec-wpt input { width: 5.2em; font: inherit; }
+.ec-wp-name, .ec-wp-del { font: inherit; padding: 1px 4px; min-width: 0; }
+.ec-check { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 10.5px; }
+.ec-check li { padding: 2px 4px; border-left: 2px solid var(--line); }
+.ec-ok { color: var(--ok, #7bd88f); border-left-color: currentColor !important; }
+.ec-chart.is-editing canvas, .is-editing .ec-chart > canvas { cursor: crosshair; }
+.ec-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ec-sub { font-weight: 400; color: var(--muted); font-size: 9.5px; margin-left: 4px; }
+.ec-box dd.is-over { color: var(--alarm); font-weight: 600; }
+.ec-alerts h4 { display: flex; align-items: center; gap: 4px; }
+.ec-ack { margin-left: auto; font-size: 9.5px; padding: 0 5px; line-height: 1.5; }
+.ec-ack + .ec-ack { margin-left: 0; }
+/* Unacknowledged alerts flash (BAM); rectified-but-unacknowledged ones dim. */
+@keyframes alert-flash { 50% { background: transparent; border-left-color: transparent; } }
+.is-unack { animation: alert-flash 1s steps(1, end) infinite; cursor: pointer; }
+.is-rectified { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .is-unack { animation: none; outline: 1px dashed currentColor; outline-offset: -1px; } }
 /* Chart 1 symbol browser (console reference card, day/dusk/night palette aware) */
 .ec-chart1 {
   --c1-bg: #0e1726;

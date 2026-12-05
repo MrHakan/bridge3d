@@ -38,6 +38,13 @@ async function shot(page, name) {
 }
 
 const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
+// Opens a URL from a blank page and waits for the DOM only: on a slow CI runner the outgoing
+// page's 3D render loop (SwiftShader) can hold the load event past Playwright's 30 s default.
+// Each caller then waits for the app itself with ready().
+async function open(page, url) {
+  await page.goto('about:blank');
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
+}
 
 /** Distinct colours and non-background pixels inside a canvas (sampled). */
 const canvasStats = (page, sel, bg = null) => page.evaluate(([sel, bg]) => {
@@ -61,7 +68,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
 
   await step('setup dialog starts an Istanbul Strait session', async () => {
-    await page.goto(srv.url);
+    await open(page, srv.url);
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
@@ -89,7 +96,7 @@ try {
   });
 
   await step('quick start: fictional strait from the URL', async () => {
-    await page.goto(`${srv.url}?area=fictional&seed=4&daylight=night`);
+    await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
     await ready(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, seed: bridge3d.session.seed, palette: bridge3d.ecdis.state.settings.palette }));
     assert.deepEqual(s, { area: 'fictional', seed: 4, palette: 'night' });
@@ -223,6 +230,69 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1');
   });
 
+  await step('route: lane plan, route check, editing on the chart, monitoring and BAM alerts', async () => {
+    await page.evaluate(() => { bridge3d.ecdis.state.settings.safetyContour = 10; bridge3d.session.setTelegraph(0); });
+    await page.click('#c-hdg');
+    await page.keyboard.press('2');
+    await page.click('#ecdis-panel [data-act="plan"]');
+    assert.ok(await page.isVisible('#ecdis-panel [data-out="plan"]'));
+    const rows = () => page.locator('#ecdis-panel [data-out="wpts"] tr').count();
+    const rows0 = await rows();
+    assert.ok(rows0 >= 4, `waypoints: ${rows0}`);
+    await page.click('#ecdis-panel [data-act="planCheck"]');
+    assert.match(await page.textContent('#ecdis-panel [data-out="check"]'), /Route check passed/);
+    // Edit on the chart: a click on open chart inserts a waypoint after the selected one.
+    await page.click('#ecdis-panel [data-act="planEdit"]');
+    await page.click('#ecdis-panel [data-act="wpSelect"][data-i="0"]');
+    const box = await page.locator('#ecdis-panel .ec-chart > canvas').boundingBox();
+    const at = [box.x + 30, box.y + box.height - 30];
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.ec-chart > canvas'), at), true, 'insertion point is open chart');
+    await page.mouse.click(...at);
+    assert.equal(await rows(), rows0 + 1);
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.plan.route.waypoints[1].name), `WP${rows0}`);
+    // A changed XTD limit rebuilds the route.
+    await page.fill('#ecdis-panel input[name="xtd"][data-i="1"]', '250');
+    await page.dispatchEvent('#ecdis-panel input[name="xtd"][data-i="1"]', 'change');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.plan.route.legs[0].xtdM), 250);
+    await page.click('#ecdis-panel [data-act="wpDelete"][data-i="1"]');
+    assert.equal(await rows(), rows0);
+    await page.click('#ecdis-panel [data-act="planLane"]');
+    await page.focus('#ecdis-panel [data-out="plan"]');
+    await page.keyboard.press('Escape');
+    assert.ok(!(await page.isVisible('#ecdis-panel [data-out="plan"]')));
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.plan.editing), false, 'closing the panel ends editing');
+    // Focus goes back to the header's PLAN button, which shows the panel closed.
+    assert.equal(await page.evaluate(() => document.activeElement?.matches('.ec-mode[data-act="plan"]')), true, 'focus back on PLAN');
+    assert.equal(await page.getAttribute('#ecdis-panel .ec-mode[data-act="plan"]', 'aria-pressed'), 'false');
+    // Monitoring: the route box follows own ship.
+    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: 5000 });
+    assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
+    // Off track: an unacknowledged warning that flashes until acknowledged, then clears when back on track.
+    await page.evaluate(() => { bridge3d.session.own.e += 400; });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: 5000 });
+    assert.match(await page.textContent('#ecdis-panel [data-out="xtd"]'), /^\d+ m S$/);
+    await page.click('#c-alerts [data-alert="xtd"]');
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: 5000 });
+    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
+    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: 5000 });
+    // K acknowledges from inside an ECDIS panel too; the arrows there do not steer.
+    await page.click('#ecdis-panel .ec-mode[data-act="plan"]');
+    await page.evaluate(() => { bridge3d.session.own.e += 400; });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: 5000 });
+    await page.focus('#ecdis-panel [data-out="plan"]');
+    const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), helm0);
+    // One K acknowledges one alert, the most important unacknowledged one (traffic may outrank XTD).
+    const unack = () => page.evaluate(() => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length);
+    const before = await unack();
+    await page.keyboard.press('k');
+    await page.waitForFunction((n) => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length === n - 1, before, { timeout: 5000 });
+    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('1');
+  });
+
   await step('radar controls and the ECDIS radar overlay', async () => {
     await page.click('#radar-panel [data-radar="out"]');
     assert.equal(await page.evaluate(() => bridge3d.radar.state.range), 5);
@@ -268,7 +338,7 @@ try {
   });
 
   await step('offline: the service worker caches the shell and the app starts offline', async () => {
-    await page.goto(`${srv.url}?area=istanbul&seed=2`);
+    await open(page, `${srv.url}?area=istanbul&seed=2`);
     await ready(page);
     await page.waitForFunction(async () => {
       const reg = await navigator.serviceWorker.getRegistration();
@@ -293,7 +363,7 @@ try {
   });
 
   await step('a result is shown once; closing it does not bring it back', async () => {
-    await page.goto(`${srv.url}?area=fictional&seed=6`);
+    await open(page, `${srv.url}?area=fictional&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
     await page.waitForSelector('#result[open]', { timeout: 5000 });
