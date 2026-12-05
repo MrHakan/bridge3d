@@ -12,6 +12,7 @@ import { chart1Catalogue } from './chart/chart1.js';
 import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './chart/s52.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
+import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
 
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
@@ -19,13 +20,13 @@ const pad3 = (v) => norm360(v).toFixed(1).padStart(5, '0');
 
 const html = String.raw;
 
-export function createEcdis(root, { onPick } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
       <button type="button" class="ec-mode" data-act="charts" aria-pressed="false" title="Chart display settings">CHARTS</button>
       <button type="button" class="ec-mode" data-act="chart1" aria-pressed="false" title="Chart 1: the symbols for buoys, beacons and lights">CHART 1</button>
-      <span class="ec-mode is-off" title="Route planning arrives with routes and alarms">PLAN</span>
+      <button type="button" class="ec-mode" data-act="plan" aria-pressed="false" title="Route planning: waypoints, XTD limits, turn radii and the route check">PLAN</button>
       <button type="button" class="ec-toggle" data-act="chartOnly" aria-pressed="false" title="Hide own ship, targets and tools">CHART ONLY</button>
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
       <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO STND</button>
@@ -58,6 +59,7 @@ export function createEcdis(root, { onPick } = {}) {
           <label><input name="shallowPattern" type="checkbox"> Shallow pattern</label>
           <label><input name="graticule" type="checkbox"> Graticule</label>
           <label>Vector time <select name="vectorMin"><option>3</option><option>6</option><option>12</option><option>24</option></select> min</label>
+          <label title="Anti-grounding: how far ahead along COG the safety contour is watched">Look-ahead <select name="lookAheadMin"><option>1</option><option>2</option><option>3</option><option>6</option><option>12</option></select> min</label>
           <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
           <button type="button" data-act="charts">Close</button>
         </form>
@@ -66,6 +68,23 @@ export function createEcdis(root, { onPick } = {}) {
           <p class="ec-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle.</p>
           <div class="ec-chart1-list" data-out="chart1List"></div>
           <button type="button" data-act="chart1">Close</button>
+        </section>
+        <section class="ec-settings ec-plan" data-out="plan" hidden aria-label="Route planning" tabindex="-1">
+          <h3>Route planning — <span data-out="routeName">no route</span></h3>
+          <div class="ec-plan-tools">
+            <button type="button" data-act="planEdit" aria-pressed="false" title="Click the chart to add a waypoint after the selected one; drag a waypoint to move it">EDIT ON CHART</button>
+            <button type="button" data-act="planCheck" title="Check every leg's corridor against the safety contour, land and separation zones">CHECK ROUTE</button>
+            <button type="button" data-act="planLane" title="Replace the route with the passage plan along the traffic lane">LANE PLAN</button>
+          </div>
+          <div class="ec-wpt-wrap">
+            <table class="ec-wpt">
+              <thead><tr><th scope="col">WPT</th><th scope="col">Position</th><th scope="col" title="Cross-track limit (exercise planning guide)">XTD m</th><th scope="col" title="Turn radius">RAD m</th><th scope="col" title="Course of the leg to this waypoint">CRS</th><th scope="col" title="Length of the leg to this waypoint">DIST</th><th scope="col"><span class="ec-sr">Delete</span></th></tr></thead>
+              <tbody data-out="wpts"></tbody>
+            </table>
+          </div>
+          <p class="ec-note">XTD limits and turn radii are this exercise's planning guides. The wheel-over bar marks where the turn begins.</p>
+          <ul class="ec-check" data-out="check" aria-live="polite"></ul>
+          <button type="button" data-act="plan">Close</button>
         </section>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
@@ -93,8 +112,17 @@ export function createEcdis(root, { onPick } = {}) {
           </dl>
         </section>
         <section class="ec-box" aria-label="Route information">
-          <h4>ROUTE</h4>
-          <dl><dt>WPT</dt><dd>***</dd><dt>BRG</dt><dd>***</dd><dt>DIST</dt><dd>***</dd><dt>XTD</dt><dd>***</dd></dl>
+          <h4>ROUTE <span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
+          <dl>
+            <dt>WPT</dt><dd data-out="wpt">***</dd>
+            <dt>BRG</dt><dd data-out="wbrg">***</dd>
+            <dt>DIST</dt><dd data-out="wdist">***</dd>
+            <dt>XTD</dt><dd data-out="xtd">***</dd>
+            <dt>CTS</dt><dd data-out="cts">***</dd>
+            <dt>NEXT</dt><dd data-out="next">***</dd>
+            <dt>WOP</dt><dd data-out="wop">***</dd>
+            <dt>TTG</dt><dd data-out="ttg">***</dd>
+          </dl>
         </section>
         <section class="ec-box" aria-label="Cursor box">
           <h4>CURSOR</h4>
@@ -103,7 +131,10 @@ export function createEcdis(root, { onPick } = {}) {
         </section>
         <section class="ec-box ec-pick" aria-label="Pick report" data-out="pick" hidden></section>
         <section class="ec-box ec-alerts" aria-label="Alert box">
-          <h4>ALERT</h4>
+          <h4>ALERT
+            <button type="button" class="ec-ack" data-act="ack" title="Acknowledge the top unacknowledged alert">ACK</button>
+            <button type="button" class="ec-ack" data-act="silence" title="Silence the alert sound for 30 s">SILENCE</button>
+          </h4>
           <ul data-out="alerts"><li class="ec-quiet">No alerts</li></ul>
         </section>
       </aside>
@@ -119,8 +150,9 @@ export function createEcdis(root, { onPick } = {}) {
   const st = {
     settings: { ...DEFAULT_SETTINGS, graticule: false },
     rangeIndex: 4, orientation: 'north', follow: true, track: true, overlay: false, ais: true, chartOnly: false,
-    vectorMin: 6, vrm: { on: false, range: NM }, ebl: { on: false, bearing: 45 },
-    view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null
+    vectorMin: 6, lookAheadMin: ROUTE_GUIDE.lookAheadMin, vrm: { on: false, range: NM }, ebl: { on: false, bearing: 45 },
+    view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null,
+    plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] }
   };
   let session = null;
   let textClock = 0;
@@ -151,7 +183,69 @@ export function createEcdis(root, { onPick } = {}) {
     st.settings.safetyDepth = Math.ceil(want);
     st.settings.deepContour = levels.find((l) => l >= st.settings.safetyContour * 2) ?? levels[levels.length - 1];
     st.follow = true;
+    setRoute(laneRoute(st.area, s.own, { direction: s.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour }));
     syncForm();
+  }
+
+  /* ── Route planning ─────────────────────────────────────────────────── */
+
+  /** Takes a route (or null): rebuilds drawing samples and restarts monitoring from own ship. */
+  function setRoute(route) {
+    const p = st.plan;
+    p.route = route;
+    p.samples = route ? trackSamples(route) : [];
+    p.monitor = route ? createMonitor(route) : null;
+    if (route && session) p.monitor.locate(session.own.e, session.own.n);
+    p.info = null;
+    p.checks = [];
+    p.selected = Math.min(p.selected, (route?.waypoints.length ?? 1) - 1);
+    out.check.innerHTML = '';
+    paintPlan();
+  }
+  /** Rebuilds the route after an edit of its waypoints. */
+  function editWaypoints(fn) {
+    const p = st.plan;
+    if (!p.route) return;
+    const wps = p.route.waypoints.map((w) => ({ ...w }));
+    fn(wps);
+    setRoute(buildRoute(wps, { name: p.route.name }));
+  }
+  function paintPlan() {
+    const p = st.plan, r = p.route;
+    out.routeName.textContent = r ? r.name : 'no route';
+    if (!r || !st.area) { out.wpts.innerHTML = ''; return; }
+    const P = st.area.projection;
+    out.wpts.innerHTML = r.waypoints.map((w, i) => {
+      const [lat, lon] = P.toLatLon(w.e, w.n);
+      const leg = r.legs[i - 1];
+      return html`<tr data-wp="${i}" class="${i === p.selected ? 'is-sel' : ''}" aria-selected="${i === p.selected}">
+        <th scope="row"><button type="button" class="ec-wp-name" data-act="wpSelect" data-i="${i}">${esc(w.name)}</button></th>
+        <td class="ec-pos">${formatLat(lat)}<br>${formatLon(lon)}</td>
+        <td><input type="number" name="xtd" data-i="${i}" min="20" max="2000" step="10" value="${w.xtdM}" aria-label="${esc(w.name)} cross-track limit in metres"></td>
+        <td><input type="number" name="rad" data-i="${i}" min="0" max="5000" step="50" value="${w.radiusM}" aria-label="${esc(w.name)} turn radius in metres"${i === 0 || i === r.waypoints.length - 1 ? ' disabled' : ''}></td>
+        <td>${leg ? `${String(Math.round(leg.course) % 360).padStart(3, '0')}°` : '—'}</td>
+        <td>${leg ? (leg.length / NM).toFixed(2) : '—'}</td>
+        <td><button type="button" class="ec-wp-del" data-act="wpDelete" data-i="${i}" aria-label="Delete ${esc(w.name)}" title="Delete waypoint"${r.waypoints.length <= 2 ? ' disabled' : ''}>×</button></td>
+      </tr>`;
+    }).join('');
+  }
+  out.wpts.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    const i = Number(el.dataset.i), v = Number(el.value);
+    if (!Number.isFinite(v)) return;
+    editWaypoints((wps) => {
+      if (el.name === 'xtd') wps[i].xtdM = Math.min(2000, Math.max(20, v));
+      else wps[i].radiusM = Math.min(5000, Math.max(0, v));
+    });
+  });
+  function runCheck() {
+    const p = st.plan;
+    if (!p.route) return;
+    p.checks = checkRoute(p.route, st.area, st.settings);
+    out.check.innerHTML = p.checks.length
+      ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}">${esc(f.text)}</li>`).join('')
+      : `<li class="ec-ok">Route check passed: every leg's corridor clears the ${st.settings.safetyContour} m safety contour, land and the separation zones.</li>`;
   }
 
   function syncForm() {
@@ -160,6 +254,7 @@ export function createEcdis(root, { onPick } = {}) {
     form.elements.shallowPattern.checked = !!S.shallowPattern;
     form.elements.graticule.checked = !!S.graticule;
     form.elements.vectorMin.value = String(st.vectorMin);
+    form.elements.lookAheadMin.value = String(st.lookAheadMin);
     buttons.category.textContent = CATEGORY_LABEL[S.category];
     buttons.palette.textContent = S.palette.toUpperCase();
     buttons.orient.textContent = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
@@ -175,6 +270,9 @@ export function createEcdis(root, { onPick } = {}) {
     press(buttons.chartOnly, st.chartOnly);
     press(buttons.charts, !form.hidden);
     press(buttons.chart1, !out.chart1.hidden);
+    press(buttons.plan, !out.plan.hidden);
+    press(buttons.planEdit, st.plan.editing);
+    root.classList.toggle('is-editing', st.plan.editing);
     root.dataset.palette = S.palette;
     if (!out.chart1.hidden) paintChart1();
   }
@@ -217,16 +315,34 @@ export function createEcdis(root, { onPick } = {}) {
     S.shallowPattern = f.shallowPattern.checked;
     S.graticule = f.graticule.checked;
     st.vectorMin = Number(f.vectorMin.value);
+    st.lookAheadMin = Number(f.lookAheadMin.value);
     syncForm();
   });
 
+  /** One settings panel at a time over the chart. */
+  function togglePanel(name) {
+    const panel = out[name], open = panel.hidden;
+    for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
+    panel.hidden = !open;
+    if (open && name !== 'settings') panel.focus({ preventScroll: true });
+    if (name === 'plan' && !open) st.plan.editing = false;
+    if (name === 'plan' && open) paintPlan();
+    syncForm();
+  }
   const actions = {
-    charts() { form.hidden = !form.hidden; if (!form.hidden) out.chart1.hidden = true; syncForm(); },
-    chart1() {
-      out.chart1.hidden = !out.chart1.hidden;
-      if (!out.chart1.hidden) { form.hidden = true; out.chart1.focus({ preventScroll: true }); }
-      syncForm();
+    charts() { togglePanel('settings'); },
+    chart1() { togglePanel('chart1'); },
+    plan() { togglePanel('plan'); },
+    planEdit() { st.plan.editing = !st.plan.editing; syncForm(); },
+    planCheck() { runCheck(); },
+    planLane() { if (session) setRoute(laneRoute(st.area, session.own, { direction: session.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour })); },
+    wpSelect(b) { st.plan.selected = Number(b.dataset.i); paintPlan(); },
+    wpDelete(b) {
+      const i = Number(b.dataset.i);
+      editWaypoints((wps) => { if (wps.length > 2) wps.splice(i, 1); });
     },
+    ack() { onAck?.(); },
+    silence() { onSilence?.(); },
     chartOnly() { st.chartOnly = !st.chartOnly; syncForm(); },
     stnd() {
       // The IMO standard display: layers only; the mariner's safety settings stay as set.
@@ -248,20 +364,36 @@ export function createEcdis(root, { onPick } = {}) {
   };
   root.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-act]');
-    if (b && root.contains(b)) actions[b.dataset.act]?.();
+    if (b && root.contains(b)) actions[b.dataset.act]?.(b);
   });
-  out.chart1.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Escape') return;
-    ev.stopPropagation();
-    actions.chart1();
-    buttons.chart1.focus();
-  });
+  for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan']]) {
+    out[panel].addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.stopPropagation();
+      actions[act]();
+      buttons[act].focus();
+    });
+  }
 
   /* Chart interaction: drag to pan, wheel to change range, click to pick. */
   let drag = null;
+  /** Index of the waypoint under (x, y) on the canvas, or -1. */
+  function waypointAt(x, y) {
+    const wps = st.plan.route?.waypoints ?? [];
+    let best = -1, bestD = 12;
+    wps.forEach((w, i) => {
+      const [sx, sy] = renderer.toScreen(st.view, w.e, w.n);
+      const d = Math.hypot(sx - x, sy - y);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    return best;
+  }
   canvas.addEventListener('pointerdown', (ev) => {
     canvas.focus();
-    drag = { x: ev.clientX, y: ev.clientY, ce: st.view.ce, cn: st.view.cn, moved: false };
+    const r = canvas.getBoundingClientRect();
+    const wp = st.plan.editing ? waypointAt(ev.clientX - r.left, ev.clientY - r.top) : -1;
+    if (wp >= 0) { st.plan.selected = wp; paintPlan(); }
+    drag = { x: ev.clientX, y: ev.clientY, ce: st.view.ce, cn: st.view.cn, moved: false, wp };
     canvas.setPointerCapture(ev.pointerId);
   });
   canvas.addEventListener('pointermove', (ev) => {
@@ -271,6 +403,11 @@ export function createEcdis(root, { onPick } = {}) {
     const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
+    if (drag.wp >= 0) {
+      const [e, n] = renderer.toWorld(st.view, ...st.cursor);
+      editWaypoints((wps) => { wps[drag.wp].e = e; wps[drag.wp].n = n; });
+      return;
+    }
     st.follow = false;
     const c = Math.cos(st.view.rot * Math.PI / 180), s = Math.sin(st.view.rot * Math.PI / 180);
     const X = -dx * st.view.scale, Y = dy * st.view.scale;
@@ -279,7 +416,22 @@ export function createEcdis(root, { onPick } = {}) {
     syncForm();
   });
   canvas.addEventListener('pointerup', (ev) => {
-    if (drag && !drag.moved) {
+    if (drag && !drag.moved && st.plan.editing && st.plan.route) {
+      // A click on open chart inserts a waypoint after the selected one.
+      if (drag.wp < 0) {
+        const r = canvas.getBoundingClientRect();
+        const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
+        const at = st.plan.selected + 1;
+        editWaypoints((wps) => {
+          const used = new Set(wps.map((w) => w.name));
+          let k = wps.length; while (used.has(`WP${k}`)) k++;
+          const prev = wps[at - 1];
+          wps.splice(at, 0, { e, n, name: `WP${k}`, xtdM: prev.xtdM, radiusM: prev.radiusM });
+        });
+        st.plan.selected = at;
+        paintPlan();
+      }
+    } else if (drag && !drag.moved) {
       const r = canvas.getBoundingClientRect();
       const items = renderer.pick(st.view, ev.clientX - r.left, ev.clientY - r.top);
       showPick(items);
@@ -331,7 +483,11 @@ export function createEcdis(root, { onPick } = {}) {
       track: st.chartOnly || !st.track ? null : session.track,
       targets, vectorMin: st.vectorMin,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
-      cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null
+      cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
+      route: st.plan.route && !st.chartOnly ? {
+        route: st.plan.route, samples: st.plan.samples, active: st.plan.info?.wp ?? -1,
+        selected: st.plan.selected, editing: st.plan.editing, checks: st.plan.checks
+      } : null
     });
     if (chart1 && !out.chart1.hidden) paintChart1(session.time);
     textClock -= dt;
@@ -361,14 +517,44 @@ export function createEcdis(root, { onPick } = {}) {
       out.cbrg.textContent = `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}°T`;
       out.crng.textContent = `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)} NM`;
     }
+    paintRouteBox(st.plan.info);
     const alerts = extra.alerts ?? [];
-    out.alerts.innerHTML = alerts.length
-      ? alerts.map((a) => `<li class="ec-${a.level ?? 'warning'}">${esc(a.text)}</li>`).join('')
+    const alertHtml = alerts.length
+      ? alerts.map((a) => `<li class="ec-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}${a.state === 'ack' ? '' : a.state === 'rectified' ? ' <i>(cleared)</i>' : a.flashing ? ' <i>(unack)</i>' : ''}</li>`).join('')
       : '<li class="ec-quiet">No alerts</li>';
+    // Rewritten only on change, so the flashing of unacknowledged alerts keeps its rhythm.
+    if (alertHtml !== lastAlertHtml) { out.alerts.innerHTML = alertHtml; lastAlertHtml = alertHtml; }
+    buttons.ack.disabled = !alerts.some((a) => a.flashing);
+  }
+
+  let lastAlertHtml = '';
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
+  const hmm = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
+  function paintRouteBox(i) {
+    out.rmon.textContent = i ? (i.finished ? 'ROUTE END' : 'MONITORED') : 'NOT MONITORED';
+    const set = (k, v) => { out[k].textContent = v; };
+    if (!i) { for (const k of ['wpt', 'wbrg', 'wdist', 'xtd', 'cts', 'next', 'wop', 'ttg']) set(k, '***'); return; }
+    set('wpt', i.wpName);
+    set('wbrg', `${pad3(i.brg)}°`);
+    set('wdist', `${(i.dist / NM).toFixed(2)} NM`);
+    set('xtd', `${Math.abs(i.xtd).toFixed(0)} m ${i.xtd >= 0 ? 'S' : 'P'}`);
+    out.xtd.classList.toggle('is-over', Math.abs(i.xtd) > i.xtdLimit);
+    out.xtd.title = `Cross-track limit ${i.xtdLimit} m (exercise guide)`;
+    set('cts', `${pad3(i.course)}°`);
+    set('next', i.nextCourse === null ? '—' : `${pad3(i.nextCourse)}°`);
+    set('wop', i.wopTime === null ? '—' : mmss(i.wopTime));
+    set('ttg', i.ttg === null ? '—' : hmm(i.ttg));
+  }
+
+  /** Route monitoring step (called by the bridge with the latest sensors). */
+  function monitorRoute(own, motion) {
+    const p = st.plan;
+    p.info = p.monitor ? p.monitor.update(own, motion) : null;
+    return p.info;
   }
 
   return {
-    state: st, renderer, setArea, setSession, update,
+    state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, runCheck,
     setRadarImage(img) { radarImage = img; },
     setPalette(p) { st.settings.palette = p; syncForm(); }
   };

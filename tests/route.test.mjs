@@ -1,0 +1,161 @@
+// Routes (geometry, monitoring, route check, look-ahead) and bridge alert management.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeArea } from '../js/areas/areas.js';
+import { buildRoute, createMonitor, checkRoute, lookAhead, laneRoute, trackSamples, simplify, ROUTE_GUIDE } from '../js/route.js';
+import { createAlertManager, BAM_TIMING } from '../js/bam.js';
+
+function load(id) {
+  const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
+  const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
+  return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
+}
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test('route geometry: legs, wheel-over at R·tan(Δ/2), arc tangent to both legs', () => {
+  // North 2000 m, then east 2000 m: a 90° turn to starboard with a 500 m radius.
+  const r = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 2000, radiusM: 500 }, { e: 2000, n: 2000 }]);
+  assert.equal(r.legs.length, 2);
+  near(r.legs[0].course, 0, 1e-9, 'leg 1 course');
+  near(r.legs[1].course, 90, 1e-9, 'leg 2 course');
+  const t = r.turns[0];
+  near(t.delta, 90, 1e-9, 'turn');
+  near(t.wo, 500, 1e-6, 'wheel-over distance = R·tan(45°)');
+  near(t.start.n, 1500, 1e-6, 'WOP on leg 1');
+  near(t.centre.e, 500, 1e-6, 'centre to starboard');
+  near(t.centre.n, 1500, 1e-6, 'centre abeam the WOP');
+  // Track length: two shortened legs and a quarter circle.
+  near(r.length, 1500 + 1500 + (Math.PI / 2) * 500, 1e-6, 'track length');
+  const s = trackSamples(r);
+  const mid = s[Math.floor(s.length / 2)];
+  near(Math.hypot(mid.e - 500, mid.n - 1500), 500, 1, 'arc samples on the radius');
+  // A turn tighter than the legs allow is capped at half a leg.
+  const tight = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 400, radiusM: 2000 }, { e: 400, n: 400 }]);
+  near(tight.turns[0].wo, 200, 1e-6, 'wheel-over capped at half the leg');
+});
+
+test('route monitoring: XTD sign, waypoint switching, wheel-over time, end of route', () => {
+  const r = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 2000, radiusM: 500 }, { e: 2000, n: 2000 }]);
+  const m = createMonitor(r).locate(0, 0);
+  let i = m.update({ e: 50, n: 600 }, { sog: 5 });
+  assert.equal(i.wpName, 'WP2');
+  near(i.xtd, 50, 1e-6, 'XTD + to starboard');
+  near(i.wopDist, 900, 1e-6, 'distance to the WOP');
+  near(i.wopTime, 180, 1e-6, 'time to the WOP at 5 m/s');
+  near(m.update({ e: -30, n: 600 }).xtd, -30, 1e-6, 'XTD − to port');
+  // On the arc: inside the turn is starboard.
+  const onArc = m.update({ e: 500 - 400 * Math.cos(Math.PI / 4), n: 1500 + 400 * Math.sin(Math.PI / 4) });
+  assert.equal(onArc.element, 'arc');
+  near(onArc.xtd, 100, 1e-6, 'XTD inside the arc');
+  near(onArc.course, 45, 1e-6, 'course mid-turn');
+  i = m.update({ e: 1200, n: 1980 }, { sog: 5 });
+  assert.equal(i.leg, 1);
+  assert.equal(i.wpName, 'WP3');
+  near(i.xtd, 20, 1e-6, 'south of an eastbound track is starboard');
+  assert.equal(i.wopTime, null, 'no wheel-over on the last leg');
+  assert.ok(i.lastLeg && !i.finished);
+  assert.ok(m.update({ e: 2100, n: 2000 }).finished, 'past the last waypoint');
+  // Monitoring never steps back on its own.
+  assert.equal(m.update({ e: 0, n: 100 }).leg, 1);
+});
+
+test('route check finds land, the safety contour and separation zones; the lane plans pass', () => {
+  for (const id of ['fictional', 'istanbul']) {
+    const area = load(id);
+    const own = area.scenario.start({ L: 120 });
+    const plan = laneRoute(area, own, { direction: 'north' });
+    assert.ok(plan.waypoints.length >= 4 && plan.length > 10000, `${id} lane plan: ${plan.waypoints.length} wps, ${plan.length.toFixed(0)} m`);
+    assert.deepEqual(checkRoute(plan, area, { safetyContour: 10 }), [], `${id} lane plan clears`);
+    // Straight across the strait: land on the far shore.
+    const across = buildRoute([{ e: own.e, n: own.n + 3000 }, { e: own.e + 9000, n: own.n + 3000 }]);
+    const found = checkRoute(across, area, { safetyContour: 10 });
+    assert.ok(found.some((f) => f.kind === 'land'), `${id}: ${JSON.stringify(found.map((f) => f.kind))}`);
+  }
+  // The fictional strait's separation zone runs up the middle.
+  const area = load('fictional');
+  const zone = area.chart.tss.zones[0];
+  // Both sides of the zone where it crosses n = −3000.
+  const sides = [];
+  for (let k = 0; k < zone.length; k += 2) if (zone[k + 1] === -3000) sides.push(zone[k]);
+  assert.equal(sides.length, 2);
+  const midE = (sides[0] + sides[1]) / 2;
+  const through = buildRoute([{ e: midE, n: -3100 }, { e: midE, n: -2900 }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
+  assert.ok(checkRoute(through, area, { safetyContour: 10 }).some((f) => f.kind === 'zone'), 'separation zone found');
+  // With a safety contour the lane plan narrows its XTD limits where the corridor would cross it.
+  const ist = load('istanbul');
+  const deep = laneRoute(ist, ist.scenario.start({ L: 220 }), { safetyContour: 20 });
+  assert.ok(deep.waypoints.some((w) => w.xtdM < ROUTE_GUIDE.xtdM), 'some limits narrowed');
+  assert.ok(deep.waypoints.every((w) => w.xtdM >= ROUTE_GUIDE.xtdSteps.at(-1)));
+  const left = checkRoute(deep, ist, { safetyContour: 20 });
+  assert.ok(left.length < checkRoute(laneRoute(ist, ist.scenario.start({ L: 220 })), ist, { safetyContour: 20 }).length, `findings left: ${left.length}`);
+  // A safety contour deeper than the strait flags every leg.
+  const plan = laneRoute(area, area.scenario.start({ L: 120 }));
+  assert.ok(checkRoute(plan, area, { safetyContour: 500 }).some((f) => f.kind === 'safety'));
+});
+
+test('look-ahead: clear along the lane, the shore ahead when heading for it', () => {
+  const area = load('fictional');
+  // Mid-strait at n = 0, where the strait runs north and the east shore is about 1.2 km off.
+  const own = { e: 0, n: 0, spec: { L: 120 } };
+  assert.equal(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 2 }), null);
+  const hit = lookAhead(area, own, { cog: 90, sog: 6, safetyContour: 10, minutes: 6 });
+  assert.equal(lookAhead(area, own, { cog: 90, sog: 6, safetyContour: 10, minutes: 2 }), null, 'beyond a 2 min look-ahead');
+  assert.ok(hit && hit.dist > 0 && hit.dist <= 6 * 60 * 6, JSON.stringify(hit));
+  near(hit.time, hit.dist / 6, 1e-9, 'time to the contour');
+});
+
+test('Douglas–Peucker keeps corners and drops straight runs', () => {
+  const pts = [[0, 0], [0, 100], [0, 200], [0, 300], [100, 300], [200, 300]];
+  assert.deepEqual(simplify(pts, 1), [[0, 0], [0, 300], [200, 300]]);
+});
+
+test('BAM: alarm sounds until acknowledged, silence lasts 30 s, rectified alerts wait for acknowledgement', () => {
+  const bam = createAlertManager();
+  const ukc = { id: 'ukc', level: 'alarm', text: 'UKC' };
+  let l = bam.update([ukc], 0);
+  assert.equal(l[0].state, 'unack');
+  assert.ok(l[0].flashing && l[0].audible);
+  bam.silence(1);
+  assert.ok(!bam.update([ukc], 10)[0].audible, 'silenced');
+  assert.ok(bam.update([ukc], 1 + BAM_TIMING.silenceS)[0].audible, 'sounds again after 30 s');
+  assert.equal(bam.acknowledge(null, 40), 'ukc');
+  l = bam.update([ukc], 41);
+  assert.equal(l[0].state, 'ack');
+  assert.ok(!l[0].flashing && !l[0].audible, 'acknowledged: steady and quiet');
+  assert.deepEqual(bam.update([], 42), [], 'acknowledged and rectified: gone');
+  // Rectified before acknowledgement: stays listed, quiet, until acknowledged.
+  bam.update([{ id: 'xtd', level: 'warning', text: 'XTD' }], 50);
+  l = bam.update([], 55);
+  assert.equal(l[0].state, 'rectified');
+  assert.ok(!l[0].audible && l[0].flashing === false);
+  bam.acknowledge('xtd', 56);
+  assert.deepEqual(bam.update([], 57), []);
+  // Cautions need no acknowledgement and clear themselves.
+  l = bam.update([{ id: 'wop', level: 'caution', text: 'WOP' }], 60);
+  assert.ok(l[0].state === 'active' && !l[0].flashing && !l[0].audible);
+  assert.deepEqual(bam.update([], 61), []);
+  assert.ok(bam.history.length > 0 && bam.history.length <= BAM_TIMING.historySize);
+});
+
+test('BAM: priority order, one acknowledgement per action, warnings repeat after 5 min', () => {
+  const bam = createAlertManager();
+  const c = [
+    { id: 'wop', level: 'caution', text: 'c' },
+    { id: 'xtd', level: 'warning', text: 'w' },
+    { id: 'ag', level: 'alarm', text: 'a' }
+  ];
+  let l = bam.update(c, 0);
+  assert.deepEqual(l.map((a) => a.id), ['ag', 'xtd', 'wop']);
+  assert.ok(l[1].audible, 'a warning sounds when announced');
+  assert.ok(!bam.update(c, 2).find((a) => a.id === 'xtd').audible, '…only briefly');
+  bam.acknowledge(null, 3);
+  l = bam.update(c, 4);
+  assert.deepEqual(l.map((a) => [a.id, a.state]), [['xtd', 'unack'], ['ag', 'ack'], ['wop', 'active']], 'unacknowledged first');
+  l = bam.update(c, BAM_TIMING.warningRepeatS + 1);
+  assert.ok(l.find((a) => a.id === 'xtd').audible, 'repeated after 5 min');
+  assert.equal(bam.history.find((h) => h.id === 'xtd' && h.event === 'repeated')?.id, 'xtd');
+  // Escalation re-announces.
+  l = bam.update([{ id: 'wop', level: 'alarm', text: 'now an alarm' }], 400);
+  assert.equal(l.find((a) => a.id === 'wop').state, 'unack');
+});

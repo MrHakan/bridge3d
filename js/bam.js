@@ -1,0 +1,156 @@
+/* ==========================================================================
+   Bridge 3D — Bridge alert management (BAM)
+   --------------------------------------------------------------------------
+   Alert states after MSC.302(87) and the ECDIS standard MSC.530(106):
+
+   - alarm: flashing and audible until acknowledged, then steady until the
+     condition is rectified; an unacknowledged category A/B alarm sounds
+     again 30 s after it was silenced.
+   - warning: a momentary audible signal and flashing until acknowledged,
+     then steady; an unacknowledged warning is repeated after 5 min.
+   - caution: steady, no sound, no acknowledgement; clears itself.
+
+   A rectified alert that was never acknowledged stays listed (steady, no
+   sound) until acknowledged. One action acknowledges one alert (the most
+   important unacknowledged one, or the one named); one action silences all.
+   The last 20 alerts are kept for the alert history.
+
+   Pure state: the caller feeds the current conditions with the time (s) and
+   renders the list; sound is played by the caller from `audible`.
+   ========================================================================== */
+
+export const PRIORITY = Object.freeze({ alarm: 3, warning: 2, caution: 1 });
+export const BAM_TIMING = Object.freeze({ silenceS: 30, warningRepeatS: 300, historySize: 20 });
+
+/**
+ * @typedef {{id:string, level:'alarm'|'warning'|'caution', text:string, category?:'A'|'B'|'C', source?:string}} Condition
+ */
+
+export function createAlertManager({ timing = BAM_TIMING } = {}) {
+  /** id → alert */
+  const alerts = new Map();
+  const history = [];
+  let silencedUntil = -Infinity;
+  let seq = 0;
+
+  function log(a, event, t) {
+    history.unshift({ t, id: a.id, level: a.level, text: a.text, event });
+    if (history.length > timing.historySize) history.length = timing.historySize;
+  }
+
+  /**
+   * Feeds the active conditions at time t (s).
+   * @param {Condition[]} conditions
+   * @param {number} t
+   */
+  function update(conditions, t) {
+    const live = new Set();
+    for (const c of conditions) {
+      live.add(c.id);
+      let a = alerts.get(c.id);
+      if (!a || a.state === 'cleared') {
+        a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++ };
+        alerts.set(c.id, a);
+        log(a, 'raised', t);
+        continue;
+      }
+      a.text = c.text;
+      // A condition that returns while its rectified alert still waits for acknowledgement is unacknowledged again.
+      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = t; log(a, 'raised', t); } }
+      // Escalation in level re-announces.
+      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = t; log(a, 'raised', t); }
+      // An unacknowledged warning is repeated after warningRepeatS.
+      if (a.level === 'warning' && a.state === 'unack' && t - a.announced >= timing.warningRepeatS) { a.announced = t; log(a, 'repeated', t); }
+    }
+    for (const a of alerts.values()) {
+      if (live.has(a.id) || !a.active) continue;
+      a.active = false;
+      log(a, 'rectified', t);
+      if (a.state === 'unack') a.state = 'rectified';
+      else alerts.delete(a.id);
+    }
+    return list(t);
+  }
+
+  /** The alert list, most important first: unacknowledged alarms, alarms, warnings, cautions. */
+  function list(t = 0) {
+    return [...alerts.values()]
+      .map((a) => ({
+        id: a.id, level: a.level, text: a.text, state: a.state, active: a.active, category: a.category,
+        flashing: a.state === 'unack', audible: a.state === 'unack' && a.active && audibleFor(a, t), since: a.raised, announced: a.announced
+      }))
+      .sort((x, y) => (Number(y.state === 'unack') - Number(x.state === 'unack')) || PRIORITY[y.level] - PRIORITY[x.level] || alerts.get(x.id).seq - alerts.get(y.id).seq);
+  }
+
+  function audibleFor(a, t) {
+    if (a.level === 'caution') return false;
+    if (t < silencedUntil) return false;
+    // A warning sounds once (momentary) when announced; an alarm sounds until acknowledged.
+    if (a.level === 'warning') return t - a.announced < 1.5;
+    return true;
+  }
+
+  /** Acknowledges one alert: the named one, else the most important unacknowledged. */
+  function acknowledge(id = null, t = 0) {
+    const pending = list(t).filter((a) => a.state === 'unack' || a.state === 'rectified');
+    const target = id ? pending.find((a) => a.id === id) : pending[0];
+    if (!target) return null;
+    const a = alerts.get(target.id);
+    log(a, 'acknowledged', t);
+    if (a.state === 'rectified') alerts.delete(a.id);
+    else a.state = 'ack';
+    return target.id;
+  }
+
+  /** Silences every audible signal for silenceS; unacknowledged alarms sound again after it. */
+  function silence(t) { silencedUntil = t + timing.silenceS; }
+
+  const audible = (t) => list(t).some((a) => a.audible);
+  const reset = () => { alerts.clear(); history.length = 0; silencedUntil = -Infinity; };
+
+  return { update, list, acknowledge, silence, audible, history, reset, get silencedUntil() { return silencedUntil; } };
+}
+
+/**
+ * Alert sound through Web Audio (created on the first user gesture, as
+ * browsers require): an alarm is two short high tones every second, a
+ * warning one tone at its announcement. Call `update(list)` with the alert
+ * list a few times a second.
+ */
+export function createAlertSound() {
+  let ctx = null, nextAlarm = 0;
+  const heard = new Set();
+  function unlock() {
+    try {
+      ctx ??= new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch { ctx = null; }
+  }
+  function tone(at, freq, len) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.06, at + 0.01);
+    g.gain.setValueAtTime(0.06, at + len - 0.02);
+    g.gain.linearRampToValueAtTime(0, at + len);
+    o.connect(g).connect(ctx.destination);
+    o.start(at); o.stop(at + len + 0.02);
+  }
+  function update(list) {
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    if (list.some((a) => a.audible && a.level === 'alarm') && now >= nextAlarm) {
+      tone(now + 0.02, 2600, 0.12); tone(now + 0.22, 2600, 0.12);
+      nextAlarm = now + 1;
+    }
+    for (const a of list) {
+      if (!a.audible || a.level !== 'warning') continue;
+      const key = `${a.id}@${a.announced}`;
+      if (heard.has(key)) continue;
+      heard.add(key);
+      tone(now + 0.02, 1700, 0.3);
+    }
+    if (heard.size > 200) heard.clear();
+  }
+  return { unlock, update, get running() { return ctx?.state === 'running'; } };
+}

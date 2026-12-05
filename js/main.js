@@ -12,12 +12,15 @@
 import { AREA_LIST, loadArea } from './areas/areas.js';
 import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS } from './sim.js';
 import { createEcdis } from './ecdis.js';
+import { createAlertManager, createAlertSound } from './bam.js';
+import { lookAhead, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 const NM = 1852;
+const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = Object.freeze({ cpaNm: 0.5, tcpaMin: 12, ukcM: 2 });
@@ -30,7 +33,9 @@ const app = {
   version: APP_VERSION,
   session: null, area: null, areas: new Map(), entries: [],
   layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
-  frames: 0, lastFrame: 0, ready: false
+  frames: 0, lastFrame: 0, ready: false,
+  // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
+  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: { maxXtd: 0 }
 };
 globalThis.bridge3d = app;   // for tests and the console
 
@@ -78,6 +83,9 @@ async function startSession(opts) {
   app.area = area;
   const session = createSession(area, { ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, seed: opts.seed ? Number(opts.seed) : undefined });
   app.session = session;
+  app.bam.reset();
+  app.routeStats = { maxXtd: 0 };
+  app.lastAlerts = [];
   app.ecdis.setArea(area);
   app.ecdis.setSession(session);
   app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
@@ -119,6 +127,10 @@ function bindConning() {
   helm.min = String(-RUDDER_MAX);
   helm.max = String(RUDDER_MAX);
   helm.addEventListener('input', () => app.session?.setHelm(Number(helm.value)));
+  $('#c-alerts').addEventListener('click', (ev) => {
+    const li = ev.target.closest('[data-alert]');
+    if (li) { app.bam.acknowledge(li.dataset.alert, app.bamClock); readoutClock = 0; }
+  });
   $('#midships').addEventListener('click', () => { app.session?.setHelm(0); helm.value = '0'; });
   $('#telegraph').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-order]');
@@ -159,6 +171,8 @@ function bindKeys() {
     else if (k === 'q') look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 });
     else if (k === 'e') look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 });
     else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
+    else if (k === 'k') acknowledge();
+    else if (k === 'm') { app.bam.silence(app.bamClock); readoutClock = 0; }
     else return;
     ev.preventDefault();
     $('#helm').value = String(s.own.helm);
@@ -259,19 +273,45 @@ function syncRadarButtons() {
 
 /* ── Alerts ───────────────────────────────────────────────────────────── */
 
-function alerts(session, targets) {
+/**
+ * The conditions that raise alerts now, each with a stable id so the alert
+ * manager can follow it (raise, acknowledge, rectify). Levels follow the
+ * BAM idea — alarm: act now; warning: act soon; caution: be aware — and the
+ * limits are this exercise's guides.
+ */
+function conditions(session, targets) {
   const out = [];
   const sen = session.sensors();
-  if (session.ukc && session.ukc.ukc < GUIDE.ukcM) out.push({ level: 'alarm', text: `Under-keel clearance ${session.ukc.ukc.toFixed(1)} m (exercise guide: ${GUIDE.ukcM} m)` });
+  const own = session.own;
   const S = app.ecdis.state.settings;
-  if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
+  if (session.ukc && session.ukc.ukc < GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${session.ukc.ukc.toFixed(1)} m (exercise guide: ${GUIDE.ukcM} m)` });
+  // Anti-grounding: the safety contour inside the look-ahead corridor along COG.
+  const sog = sen.sog * KN;
+  const minutes = app.ecdis.state.lookAheadMin;
+  const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
+  if (ahead && ahead.dist > 0) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
+  if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   for (const t of targets) {
     if (t.tcpa > 0 && t.tcpa < GUIDE.tcpaMin * 60 && t.cpa < GUIDE.cpaNm * NM) {
-      out.push({ level: 'warning', text: `CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min — brg ${pad3(Math.atan2(t.e - session.own.e, t.n - session.own.n) * 180 / Math.PI)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+      out.push({ id: `cpa-${t.id}`, level: 'warning', text: `CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min — brg ${pad3(Math.atan2(t.e - own.e, t.n - own.n) * 180 / Math.PI)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
     }
   }
-  for (const w of session.warnings) out.push({ level: 'caution', text: `${w.rule}: ${w.text}` });
-  return out.slice(0, 6);
+  // Route monitoring.
+  const r = app.ecdis.monitorRoute(own, { sog, cog: sen.cog });
+  if (r) {
+    app.routeStats.maxXtd = Math.max(app.routeStats.maxXtd, Math.abs(r.xtd));
+    if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'warning', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
+    if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'caution', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
+    if (r.finished) out.push({ id: 'route-end', level: 'caution', text: `End of route: ${r.wpName} passed` });
+    else if (r.lastLeg && r.element === 'leg' && r.dist < ROUTE_GUIDE.arrivalM) out.push({ id: 'arrival', level: 'caution', text: `Arriving at the last waypoint ${r.wpName}` });
+  }
+  for (const w of session.warnings) out.push({ id: `rule-${w.id ?? w.text}`, level: 'caution', text: `${w.rule}: ${w.text}` });
+  return out;
+}
+
+function acknowledge() {
+  app.bam.acknowledge(null, app.bamClock);
+  readoutClock = 0;
 }
 
 /* ── Frame loop ───────────────────────────────────────────────────────── */
@@ -298,8 +338,10 @@ function frame(now) {
     app.radar.update(radarDt, env);
     if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: [], vectorMin: app.ecdis.state.vectorMin });
   }
+  if (!s.paused) app.bamClock += dt;
   readoutClock -= dt;
-  const list = readoutClock <= 0 ? alerts(s, targets) : null;
+  const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
+  if (list) app.sound.update(list);
   if (showEcdis) {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay) });
   } else app.radar.overlay(s.own, false);
@@ -355,7 +397,11 @@ function updateConning(s, list) {
   if (document.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
   $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));
   const box = $('#c-alerts');
-  if (list) box.innerHTML = list.length ? list.map((a) => `<li class="al-${a.level}">${esc(a.text)}</li>`).join('') : '';
+  if (list) {
+    const html = list.slice(0, 5).map((a) => `<li class="al-${a.level}${a.flashing ? ' is-unack' : ''}${a.active ? '' : ' is-rectified'}" data-alert="${esc(a.id)}">${esc(a.text)}</li>`).join('');
+    // Rewritten only on change, so unacknowledged alerts keep a steady flash.
+    if (app.alertHtml !== html) { box.innerHTML = html; app.alertHtml = html; }
+  }
   const p = s.scenario.progress?.(s.own);
   if (p !== undefined) $('#progress').value = p;
 }
@@ -370,7 +416,8 @@ function showResult(r) {
     <dt>Time</dt><dd>${clock(r.time)}</dd>
     <dt>Distance run</dt><dd>${(s.stats.distance / NM).toFixed(2)} NM</dd>
     <dt>Closest ship</dt><dd>${Number.isFinite(s.stats.closest) ? `${(s.stats.closest / NM).toFixed(2)} NM` : '—'}</dd>
-    <dt>Least UKC</dt><dd>${Number.isFinite(s.stats.minUkc) ? `${s.stats.minUkc.toFixed(1)} m` : '—'}</dd>`;
+    <dt>Least UKC</dt><dd>${Number.isFinite(s.stats.minUkc) ? `${s.stats.minUkc.toFixed(1)} m` : '—'}</dd>
+    <dt>Largest XTD</dt><dd>${app.routeStats.maxXtd.toFixed(0)} m</dd>`;
   $('#result').showModal();
 }
 
@@ -419,7 +466,12 @@ async function boot() {
     const rules = await (await fetch('./data/colreg-rules.json')).json();
     app.entries = rules.entries;
   } catch (err) { console.warn('[rules] not loaded', err); }
-  app.ecdis = createEcdis($('#ecdis-panel'));
+  app.ecdis = createEcdis($('#ecdis-panel'), {
+  onAck: () => acknowledge(),
+  onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; }
+});
+// Browsers only start audio from a user gesture.
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => app.sound.unlock(), { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });
   app.radar.lite = app.lite;
   bindRadar();
