@@ -1,0 +1,199 @@
+// Browser flows: setup dialog, both areas, ECDIS/radar/3D rendering, controls, layouts and offline start.
+// Run with `npm run test:browser`; set BROWSER_EXECUTABLE_PATH to use a cached Chromium.
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { serve } from './serve.mjs';
+
+const root = new URL('..', import.meta.url).pathname;
+const shots = new URL('../test-results/', import.meta.url).pathname;
+mkdirSync(shots, { recursive: true });
+
+const srv = await serve(root);
+const browser = await chromium.launch({
+  executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+});
+let failed = 0;
+const errors = [];
+
+async function step(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    console.log(`✔ ${name} (${Date.now() - t0} ms)`);
+  } catch (err) {
+    failed++;
+    console.error(`✖ ${name}\n${err.stack ?? err}`);
+  }
+}
+
+const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
+
+/** Distinct colours and non-background pixels inside a canvas (sampled). */
+const canvasStats = (page, sel, bg = null) => page.evaluate(([sel, bg]) => {
+  const c = document.querySelector(sel);
+  const ctx = c.getContext('2d');
+  const { data } = ctx.getImageData(0, 0, c.width, c.height);
+  const colours = new Set();
+  let lit = 0;
+  for (let i = 0; i < data.length; i += 4 * 7) {
+    const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+    colours.add(key);
+    if (bg && data[i] > 150 && data[i + 1] > 100 && data[i + 2] < 120) lit++;
+  }
+  return { colours: colours.size, lit, w: c.width, h: c.height };
+}, [sel, bg]);
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+
+  await step('setup dialog starts an Istanbul Strait session', async () => {
+    await page.goto(srv.url);
+    await page.waitForSelector('#setup[open]');
+    await page.click('.area-card:has(input[value="istanbul"])');
+    await page.selectOption('select[name="ship"]', 'coaster');
+    await page.selectOption('select[name="daylight"]', 'day');
+    await page.click('#setup button[type="submit"]');
+    await ready(page);
+    const s = await page.evaluate(() => ({ area: bridge3d.area.id, ship: bridge3d.session.shipLabel, name: document.querySelector('#area-name').textContent }));
+    assert.equal(s.area, 'istanbul');
+    assert.equal(s.name, 'Istanbul Strait');
+    assert.match(s.ship, /General cargo/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap/);
+  });
+
+  await step('Istanbul: chart, radar picture and 3D bridges render', async () => {
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: 60000 });
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+    const radar = await canvasStats(page, '#radar-canvas', true);
+    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
+    const v = await page.evaluate(() => ({ failed: bridge3d.view3d?.failed, bridges: !!bridge3d.view3d?.scene.scene.getObjectByName('chart-bridges'), ships: bridge3d.view3d?.ships, traffic: bridge3d.session.traffic.ships.filter((s) => s.alive !== false).length }));
+    assert.equal(v.failed, false);
+    assert.ok(v.bridges, 'charted bridges built in 3D');
+    assert.ok(v.ships > 0 && Math.abs(v.ships - v.traffic) <= 1, `3D ships ${v.ships} vs traffic ${v.traffic}`);
+    await page.screenshot({ path: `${shots}istanbul-bridge.png` });
+  });
+
+  await step('quick start: fictional strait from the URL', async () => {
+    await page.goto(`${srv.url}?area=fictional&seed=4&daylight=night`);
+    await ready(page);
+    const s = await page.evaluate(() => ({ area: bridge3d.area.id, seed: bridge3d.session.seed, palette: bridge3d.ecdis.state.settings.palette }));
+    assert.deepEqual(s, { area: 'fictional', seed: 4, palette: 'night' });
+  });
+
+  await step('helm and telegraph answer the keyboard', async () => {
+    await page.click('#c-hdg');
+    const before = await page.evaluate(() => bridge3d.session.own.telegraph);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowUp');
+    let s = await page.evaluate(() => ({ helm: bridge3d.session.own.helm, tel: bridge3d.session.own.telegraph }));
+    assert.equal(s.helm, 10);
+    assert.equal(s.tel, Math.min(4, before + 1));
+    await page.keyboard.press('x');
+    s = await page.evaluate(() => bridge3d.session.own.helm);
+    assert.equal(s, 0);
+    await page.click('#telegraph [data-order="-1"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), -1);
+  });
+
+  await step('ECDIS controls: category, palette, range, pick report, settings', async () => {
+    const cat = page.locator('#ecdis-panel [data-act="category"]');
+    await cat.click();
+    assert.equal(await cat.textContent(), 'IMO ALL');
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.palette), 'day');
+    const r0 = await page.evaluate(() => bridge3d.ecdis.state.rangeIndex);
+    await page.click('#ecdis-panel [data-act="zoomIn"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.rangeIndex), r0 - 1);
+    const box = await page.locator('#ecdis-panel canvas').boundingBox();
+    await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 40);
+    assert.ok(await page.isVisible('#ecdis-panel [data-out="pick"]'));
+    assert.match(await page.textContent('#ecdis-panel [data-out="pick"]'), /Depth area|Land area/);
+    await page.click('#ecdis-panel [data-act="charts"]');
+    await page.selectOption('#ecdis-panel select[name="safetyContour"]', '30');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
+    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: 5000 });
+    await page.click('#ecdis-panel .ec-settings [data-act="charts"]');
+  });
+
+  await step('radar controls and the ECDIS radar overlay', async () => {
+    await page.click('#radar-panel [data-radar="out"]');
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.range), 5);
+    await page.click('#radar-panel [data-radar="pres"]');
+    assert.equal(await page.textContent('#radar-panel [data-radar="pres"]'), 'N UP');
+    const box = await page.locator('#radar-canvas').boundingBox();
+    await page.mouse.click(box.x + box.width / 2 + 60, box.y + box.height / 2 - 60);
+    const ebl = await page.evaluate(() => bridge3d.radar.state.ebl.bearing);
+    assert.ok(ebl > 30 && ebl < 60, `EBL ${ebl}`);
+    await page.click('#ecdis-panel [data-act="overlay"]');
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.overlay), true);
+  });
+
+  await step('layouts switch between the full bridge and single stations', async () => {
+    await page.keyboard.press('2');
+    assert.equal(await page.isVisible('#radar-panel'), false);
+    assert.equal(await page.isVisible('#ecdis-panel'), true);
+    assert.equal(await page.isVisible('#window-panel'), false);
+    await page.keyboard.press('3');
+    assert.equal(await page.isVisible('#radar-panel'), true);
+    await page.keyboard.press('4');
+    assert.equal(await page.isVisible('#window-panel'), true);
+    await page.screenshot({ path: `${shots}fictional-window.png` });
+    await page.keyboard.press('1');
+    for (const id of ['#window-panel', '#ecdis-panel', '#radar-panel', '#conning']) assert.ok(await page.isVisible(id), id);
+    await page.screenshot({ path: `${shots}fictional-bridge.png` });
+  });
+
+  await step('pause and time warp', async () => {
+    await page.keyboard.press(' ');
+    const t0 = await page.evaluate(() => bridge3d.session.time);
+    await page.waitForTimeout(600);
+    assert.equal(await page.evaluate(() => bridge3d.session.time), t0);
+    await page.keyboard.press(' ');
+    await page.click('#btn-warp');
+    assert.equal(await page.textContent('#btn-warp'), '×2');
+  });
+
+  await step('offline: the service worker caches the shell and the app starts offline', async () => {
+    await page.goto(`${srv.url}?area=istanbul&seed=2`);
+    await ready(page);
+    await page.waitForFunction(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg?.active) return false;
+      const names = await caches.keys();
+      return names.some((n) => n.includes('shell-v'));
+    }, null, { timeout: 60000 });
+    const counts = await page.evaluate(async () => {
+      const names = await caches.keys();
+      const shell = await caches.open(names.find((n) => n.includes('shell-v')));
+      return (await shell.keys()).length;
+    });
+    assert.ok(counts >= 27, `shell entries ${counts}`);
+    await context.setOffline(true);
+    await page.reload();
+    await ready(page);
+    assert.equal(await page.evaluate(() => bridge3d.area.id), 'istanbul');
+    await context.setOffline(false);
+  });
+
+  await step('no page errors', async () => {
+    assert.deepEqual(errors, []);
+  });
+  await context.close();
+} finally {
+  await browser.close();
+  await srv.close();
+}
+
+if (failed) {
+  console.error(`${failed} browser check(s) failed`);
+  process.exit(1);
+}
+console.log('All browser checks passed.');

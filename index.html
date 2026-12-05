@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en" data-daylight="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bridge 3D — ECDIS, Radar and Bridge Simulator</title>
+  <meta name="description" content="Desktop bridge simulator: an ECDIS with S-52 chart presentation, an X-band radar PPI and the 3D view from the bridge, with live COLREG traffic in a fictional strait and the Istanbul Strait.">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="color-scheme" content="dark">
+  <!-- All paths are relative so the app works from a GitHub Pages project page. -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <!-- Three.js r185 (three@0.185.1), vendored: no CDN request, ever. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.min.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="appbar">
+    <h1 class="brand">Bridge 3D <span class="version">v0.1.0</span></h1>
+    <div class="voyage">
+      <span id="area-name">—</span>
+      <span class="dot" aria-hidden="true">·</span>
+      <span id="ship-name">—</span>
+    </div>
+    <nav class="layouts" aria-label="Layout">
+      <button type="button" data-layout-btn="bridge" aria-pressed="true" title="Window, ECDIS, radar and conning (1)">Bridge</button>
+      <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
+      <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
+      <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
+    </nav>
+    <div class="simctl">
+      <span id="sim-time" class="mono" title="Elapsed time">00:00:00</span>
+      <button type="button" id="btn-pause" aria-pressed="false" title="Pause (Space)">Pause</button>
+      <button type="button" id="btn-warp" title="Time warp ([ and ])">×1</button>
+      <button type="button" id="btn-fx" aria-pressed="false" title="Lite FX: fewer 3D effects for slower machines">Lite FX</button>
+      <button type="button" id="btn-new">New session</button>
+    </div>
+  </header>
+
+  <main id="stations" data-layout="bridge">
+    <section id="window-panel" class="panel" aria-label="Bridge window">
+      <div id="view3d" class="view3d"></div>
+      <p id="window-note" class="note" hidden>The 3D window needs WebGL, which this browser could not start. ECDIS, radar and conning still work.</p>
+      <div id="look-bar" class="look-bar" role="toolbar" aria-label="Look direction">
+        <button type="button" data-look="-90" title="Look to port (Q turns left)">Port</button>
+        <button type="button" data-look="0" title="Look ahead">Ahead</button>
+        <button type="button" data-look="90" title="Look to starboard (E turns right)">Stbd</button>
+        <button type="button" data-look="180" title="Look astern">Astern</button>
+        <button type="button" data-look="bino" title="Binoculars (B)">Binoculars</button>
+      </div>
+    </section>
+
+    <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>
+
+    <section id="radar-panel" class="panel radar" aria-label="Radar">
+      <canvas id="radar-canvas" aria-label="Radar picture"></canvas>
+      <div class="radar-ctl" role="toolbar" aria-label="Radar controls">
+        <span class="rlabel">RANGE <b data-out="rrange">3 NM</b></span>
+        <button type="button" data-radar="in" aria-label="Range in">−</button>
+        <button type="button" data-radar="out" aria-label="Range out">+</button>
+        <button type="button" data-radar="pres" title="Presentation">H UP</button>
+        <button type="button" data-radar="ebl" aria-pressed="true" title="EBL (Alt + wheel)">EBL</button>
+        <button type="button" data-radar="vrm" aria-pressed="true" title="VRM (Shift + wheel)">VRM</button>
+        <label>GAIN <input type="range" name="gain" min="0" max="100" step="1"></label>
+        <label>SEA <input type="range" name="sea" min="0" max="100" step="1"></label>
+        <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
+        <span id="radar-cursor" class="mono">CURSOR ***</span>
+      </div>
+    </section>
+
+    <section id="conning" class="panel conning" aria-label="Conning">
+      <div class="helm-block">
+        <label for="helm" class="clabel">Helm order <b id="c-helm">0° MID</b></label>
+        <input id="helm" type="range" min="-35" max="35" step="1" value="0" aria-describedby="helm-hint">
+        <div class="rudder" aria-hidden="true"><span id="rudder-needle" class="needle"></span></div>
+        <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships</p>
+        <button type="button" id="midships">Midships</button>
+      </div>
+      <div class="telegraph-block">
+        <span class="clabel">Engine <b id="c-engine">Stop</b></span>
+        <div id="telegraph" class="telegraph" role="group" aria-label="Engine telegraph"></div>
+      </div>
+      <dl class="readouts">
+        <dt>HDG</dt><dd id="c-hdg">—</dd>
+        <dt>COG</dt><dd id="c-cog">—</dd>
+        <dt>SOG</dt><dd id="c-sog">—</dd>
+        <dt>STW</dt><dd id="c-stw">—</dd>
+        <dt>ROT</dt><dd id="c-rot">—</dd>
+        <dt>RUDDER</dt><dd id="c-rudder">—</dd>
+        <dt>DEPTH</dt><dd id="c-depth">—</dd>
+        <dt>UKC</dt><dd id="c-ukc">—</dd>
+        <dt>WIND</dt><dd id="c-wind">—</dd>
+      </dl>
+      <div class="alerts-block">
+        <label class="clabel" for="progress">Passage</label>
+        <progress id="progress" max="1" value="0"></progress>
+        <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
+        <p id="status" class="status" aria-live="polite"></p>
+      </div>
+    </section>
+  </main>
+
+  <div id="update" class="update" hidden role="status">
+    A new version is ready. <button type="button" id="update-reload">Reload</button>
+  </div>
+
+  <dialog id="setup" aria-labelledby="setup-title">
+    <form id="setup-form" method="dialog">
+      <h2 id="setup-title">New session</h2>
+      <fieldset>
+        <legend>Area</legend>
+        <div id="area-cards" class="area-cards"></div>
+      </fieldset>
+      <div class="setup-grid">
+        <label>Own ship <select name="ship"></select></label>
+        <label>Traffic <select name="density"></select></label>
+        <label>Visibility <select name="visibility"></select></label>
+        <label>Sea <select name="sea"></select></label>
+        <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
+        <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
+      </div>
+      <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0).</p>
+      <div class="actions">
+        <button type="button" id="setup-cancel">Cancel</button>
+        <button type="submit" class="primary">Start</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="result" aria-labelledby="result-title">
+    <h2 id="result-title">Result</h2>
+    <p id="result-text"></p>
+    <dl id="result-stats" class="result-stats"></dl>
+    <div class="actions">
+      <form method="dialog"><button type="submit">Close</button></form>
+      <button type="button" id="btn-restart" class="primary">New session</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

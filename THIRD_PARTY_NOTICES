@@ -1,0 +1,116 @@
+Third-party notices
+===================
+
+Bridge 3D is licensed under the GNU General Public License, version 3 (see
+LICENSE). It includes or adapts the following material under its own terms.
+
+
+1. Three.js
+-----------
+
+vendor/three/ holds Three.js 0.185.1, unmodified, under the MIT license. Its
+copyright and permission notice are in vendor/three/LICENSE.
+
+
+2. colreg3d
+-----------
+
+https://github.com/MrHakan/colreg3d (GPL-3.0-only, same author)
+
+js/colreg/ is an unmodified copy of colreg3d's simulation, scene and ship
+modules; js/colreg/MANIFEST.json records the source commit and the SHA-256 of
+each file. The copies carry colreg3d's own third-party material, listed in
+sections 3 and 4 below.
+
+
+3. captv89/autonomous-vessel-navigation (via colreg3d)
+------------------------------------------------------
+
+https://github.com/captv89/autonomous-vessel-navigation
+
+Adapted in colreg3d and copied here:
+
+- js/colreg/imazu.js: the 22 Imazu encounter cases;
+- js/colreg/domain.js: the four-quadrant ship domain and its v2 default
+  multipliers (fore 1.5, aft 0.5, starboard 1.2, port 0.8);
+- js/colreg/debrief.js: the structure and weights of the per-encounter score.
+
+MIT License
+
+Copyright (c) 2026 Vishnu Ravendranathan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+4. Imazu problem data (via colreg3d)
+------------------------------------
+
+The case coordinates in js/colreg/imazu.js are those of Table 4 in:
+
+  Sawada, R., Sato, K. and Majima, T. (2021). Automatic ship collision
+  avoidance using deep reinforcement learning with LSTM in continuous action
+  spaces. Journal of Marine Science and Technology 26, 509–524.
+  https://doi.org/10.1007/s00773-020-00755-0
+
+published open access under the Creative Commons Attribution 4.0
+International License (https://creativecommons.org/licenses/by/4.0/). The
+encounter situations are from H. Imazu (1987), Research on collision
+avoidance manoeuvre, PhD thesis, The University of Tokyo (in Japanese).
+
+
+5. OpenStreetMap data (Istanbul Strait area)
+--------------------------------------------
+
+data/areas/istanbul.json and data/areas/istanbul-grid.bin are built by
+scripts/build-areas.mjs from OpenStreetMap data (coastline, seamarks,
+lighthouses, bridges, the traffic separation scheme):
+
+  © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
+
+OpenStreetMap data is available under the Open Database License 1.0
+(https://opendatacommons.org/licenses/odbl/1-0/). These two files are a
+derivative database and are themselves made available under the ODbL 1.0;
+scripts/fetch-istanbul.sh and scripts/build-areas.mjs reproduce them. The
+application shows the attribution on the chart and in the session setup.
+
+
+6. EMODnet Bathymetry (Istanbul Strait area)
+--------------------------------------------
+
+Offshore depths in data/areas/istanbul-grid.bin are blended from:
+
+  EMODnet Bathymetry Consortium (2024): EMODnet Digital Bathymetry (DTM).
+  https://emodnet.ec.europa.eu/en/bathymetry
+
+used under the Creative Commons Attribution 4.0 International License
+(https://creativecommons.org/licenses/by/4.0/). Depths inside the strait are
+modelled from the distance to the shore (see docs/CHARTS.md) and changed from
+the source.
+
+
+7. IHO S-52 colour tables
+-------------------------
+
+The day, dusk and night colour values in js/chart/s52.js are the colour
+tables of the IHO S-52 Presentation Library, transcribed from the copy
+distributed in OpenCPN's chartsymbols.xml (https://github.com/OpenCPN/OpenCPN).
+Only the numeric colour values are used; no symbol artwork, code or
+look-up tables from OpenCPN or the Presentation Library are included. The
+chart symbols are drawn by this project following the published S-52 and
+IEC 62288 conventions.

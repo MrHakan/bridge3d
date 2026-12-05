@@ -1,0 +1,550 @@
+// Builds the chart data of every area into data/areas/<id>.json plus a runtime
+// seabed grid <id>-grid.bin (Int16 LE, decimetres; negative under water).
+//
+//   node scripts/build-areas.mjs fictional
+//   node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
+//
+// The Istanbul sources come from scripts/fetch-istanbul.sh (OSM coastline and
+// seamarks, EMODnet DTM). Depths inside the strait are MODELLED from the
+// distance to the OSM coastline and an along-strait axis depth profile, then
+// blended into the EMODnet DTM offshore: they are approximate and must never
+// be used for navigation.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { readTiff } from './tiff.mjs';
+import { createProjection } from '../js/chart/geo.js';
+import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
+import { SCENARIOS, STRAIT, valueNoise, parseCharacter } from '../js/colreg/sim-core.js';
+
+const OUT = resolve('data/areas');
+const CONTOURS = [2, 5, 10, 20, 30, 50, 100];
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const round = (v, k = 1) => Math.round(v / k) * k;
+const flat = (ring) => ring.map((v) => Math.round(v));
+/** [e0, n0, e1, n1, …] in reverse point order. */
+const reversePairs = (pts) => { const out = []; for (let k = pts.length - 2; k >= 0; k -= 2) out.push(pts[k], pts[k + 1]); return out; };
+
+/* ── Shared chart stage ─────────────────────────────────────────────────
+   Input: a 25 m node grid with `seabed` (m; negative under water) and `land`
+   (signed distance in metres, negative on land). Output: the chart JSON. */
+function chartFrom({ grid, seabed, land, step }) {
+  const { cols, rows, e0, n0 } = grid;
+  const G = (data) => ({ e0, n0, step, cols, rows, data });
+  // Land: inside where the signed distance is negative.
+  const landRings = isoRings(G(land), 0, { outside: 1e6 })
+    .map((r) => simplifyRing(r, 2.5))
+    .filter((r) => Math.abs(ringArea(r)) > 300)
+    .map(flat);
+  // Depth contours: inside where depth < level (land counts as depth < 0).
+  const depth = new Float32Array(seabed.length);
+  for (let k = 0; k < depth.length; k++) depth[k] = -seabed[k];
+  const contours = {};
+  for (const level of CONTOURS) {
+    contours[level] = isoRings(G(depth), level, { outside: 1e6 })
+      .map((r) => simplifyRing(r, 5))
+      .filter((r) => Math.abs(ringArea(r)) > 1500)
+      .map(flat);
+  }
+  // Soundings: the shoalest node per 300 m cell, at least 40 m off the shore;
+  // `level` is the coarsest spacing (m) at which it is still the cell's shoalest.
+  const cell = Math.round(300 / step);
+  const best = new Map();
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      if (land[k] < 40 || depth[k] <= 0.5) continue;
+      const key = `${Math.floor(i / cell)},${Math.floor(j / cell)}`;
+      const b = best.get(key);
+      if (!b || depth[k] < b.d) best.set(key, { i, j, d: depth[k] });
+    }
+  }
+  const pts = [...best.values()];
+  const levelOf = new Map(pts.map((p) => [p, 300]));
+  for (const spacing of [600, 1200, 2400]) {
+    const c = Math.round(spacing / step);
+    const top = new Map();
+    for (const p of pts) {
+      const key = `${Math.floor(p.i / c)},${Math.floor(p.j / c)}`;
+      const t = top.get(key);
+      if (!t || p.d < t.d) top.set(key, p);
+    }
+    for (const p of top.values()) levelOf.set(p, spacing);
+  }
+  const soundings = pts.map((p) => [Math.round(e0 + p.i * step), Math.round(n0 + p.j * step),
+    p.d < 31 ? round(p.d, 0.1) : Math.round(p.d), levelOf.get(p)]);
+  return { landRings, contours, soundings };
+}
+
+/** Runtime grid: resampled every `factor` nodes, decimetres in Int16. */
+function runtimeGrid({ grid, seabed, step }, factor) {
+  const cols = Math.floor((grid.cols - 1) / factor) + 1, rows = Math.floor((grid.rows - 1) / factor) + 1;
+  const out = new Int16Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) out[j * cols + i] = Math.max(-32000, Math.min(32000, Math.round(seabed[j * factor * grid.cols + i * factor] * 10)));
+  }
+  return { meta: { e0: grid.e0, n0: grid.n0, step: step * factor, cols, rows, scale: 0.1 }, data: out };
+}
+
+function write(id, json, rt) {
+  mkdirSync(OUT, { recursive: true });
+  json.grid = { file: `${id}-grid.bin`, ...rt.meta };
+  writeFileSync(`${OUT}/${id}.json`, JSON.stringify(json));
+  writeFileSync(`${OUT}/${id}-grid.bin`, Buffer.from(rt.data.buffer));
+  const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
+  console.log(`${id}: ${json.land.length} land rings, ${Object.values(json.contours).reduce((a, r) => a + r.length, 0)} contour rings, `
+    + `${json.soundings.length} soundings, ${json.lights.length} lights, ${json.buoys.length} buoys; `
+    + `json ${kb(JSON.stringify(json).length)}, grid ${kb(rt.data.byteLength)} (${rt.meta.cols}×${rt.meta.rows} @ ${rt.meta.step} m)`);
+}
+
+/* ── Light characters ──────────────────────────────────────────────────── */
+
+const COLOUR_LETTER = { white: 'W', red: 'R', green: 'G', yellow: 'Y', blue: 'Bu', orange: 'Y', violet: 'Vi' };
+
+/**
+ * Chart text such as "Fl(2)G.10s" from OSM light tags, and the nearest form
+ * colreg3d's parseCharacter accepts for the 3D flash rhythm.
+ */
+export function lightCharacter(tags, prefix = 'seamark:light:') {
+  const kind = tags[`${prefix}character`];
+  if (!kind) return null;
+  const colours = String(tags[`${prefix}colour`] ?? 'white').split(';');
+  const letter = colours.map((c) => COLOUR_LETTER[c] ?? 'W').join('');
+  const group = tags[`${prefix}group`];
+  const period = tags[`${prefix}period`];
+  const chart = `${kind}${group ? `(${group})` : ''}${letter ? ` ${letter}` : ''}${period ? ` ${period}s` : ''}`;
+  const simpleKind = ['F', 'Fl', 'LFl', 'Iso', 'Oc', 'Q', 'VQ'].includes(kind) ? kind : 'Fl';
+  const simpleGroup = /^\d+$/.test(group ?? '') && Number(group) <= 9 ? `(${group})` : '';
+  const one = (COLOUR_LETTER[colours[0]] ?? 'W').slice(0, 1);
+  const sim = simpleKind === 'F' ? `F ${one}` : `${simpleKind}${simpleGroup} ${one}${period && simpleKind !== 'Q' && simpleKind !== 'VQ' ? ` ${period}s` : ''}`;
+  let rhythm = sim;
+  try { parseCharacter(sim); } catch { rhythm = `Fl ${one} 5s`; }
+  return { chart, rhythm, colour: colours[0] ?? 'white', range: Number(tags[`${prefix}range`]) || null,
+    height: Number(tags[`${prefix}height`]) || null };
+}
+
+/* ── Fictional strait (colreg3d) ───────────────────────────────────────── */
+
+function buildFictional() {
+  const sc = SCENARIOS.strait;
+  const step = 25;
+  const T = sc.terrain;
+  const bounds = { e0: T.e0, e1: T.e1, n0: T.n0, n1: T.n1 };
+  const cols = Math.round((bounds.e1 - bounds.e0) / step) + 1, rows = Math.round((bounds.n1 - bounds.n0) / step) + 1;
+  const grid = { e0: bounds.e0, n0: bounds.n0, cols, rows };
+  const seabed = new Float32Array(cols * rows);
+  const mask = new Uint8Array(cols * rows), water = new Uint8Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i, e = bounds.e0 + i * step, n = bounds.n0 + j * step;
+      seabed[k] = sc.heightAt(e, n);
+      mask[k] = seabed[k] > 0 ? 1 : 0;
+      water[k] = 1 - mask[k];
+    }
+  }
+  // Signed distance (chamfer): positive in water, negative on land; the land
+  // contour itself comes from heightAt, which is smooth across the shore.
+  const toLand = distanceTransform(mask, cols, rows, step), toWater = distanceTransform(water, cols, rows, step);
+  const land = new Float32Array(cols * rows);
+  for (let k = 0; k < land.length; k++) land[k] = mask[k] ? -Math.max(toWater[k], 0.01) : toLand[k];
+  const shoreline = new Float32Array(cols * rows);
+  for (let k = 0; k < land.length; k++) shoreline[k] = -seabed[k];   // inside (< 0) = land
+  const chart = chartFrom({ grid, seabed, land, step });
+  chart.landRings = isoRings({ ...grid, step, data: shoreline }, 0, { outside: 1e6 })
+    .map((r) => simplifyRing(r, 2.5)).filter((r) => Math.abs(ringArea(r)) > 300).map(flat);
+
+  const lights = [], buoys = [];
+  for (const aid of sc.aids()) {
+    const c = parseCharacter(aid.character);
+    if (aid.kind === 'lighthouse') {
+      lights.push({ name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n), chart: aid.character.replace(/ (\d+)s$/, '.$1s'), rhythm: aid.character,
+        colour: c.colour, range: 15, height: aid.height ?? 24, major: true, structure: 'lighthouse' });
+    } else {
+      buoys.push({ kind: aid.kind === 'special' ? 'special' : aid.kind, name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n),
+        shape: 'pillar', chart: aid.character.replace(/ (\d+)s$/, '.$1s'), rhythm: aid.character, colour: c.colour, phase: aid.phase ?? 0 });
+    }
+  }
+  // Traffic separation scheme, as the scenario's lane rule reads it (|offset| < 40 m is the zone).
+  const along = (fn) => { const pts = []; for (let n = -5600; n <= 5600; n += 200) pts.push(...fn(n), n); return pts.map(Math.round); };
+  const zone = [];
+  for (let n = -5600; n <= 5600; n += 200) zone.push(Math.round(STRAIT.centre(n) + 40), n);
+  for (let n = 5600; n >= -5600; n -= 200) zone.push(Math.round(STRAIT.centre(n) - 40), n);
+  const tss = {
+    zones: [zone],
+    boundaries: [along((n) => [STRAIT.centre(n) - STRAIT.laneHalf(n)]), along((n) => [STRAIT.centre(n) + STRAIT.laneHalf(n)])],
+    lanes: [
+      { direction: 'north', line: along((n) => [STRAIT.centre(n) + 0.45 * STRAIT.laneHalf(n)]) },
+      { direction: 'south', line: reversePairs(along((n) => [STRAIT.centre(n) - 0.45 * STRAIT.laneHalf(n)])) }
+    ]
+  };
+  const b = sc.bridge();
+  const json = {
+    id: 'fictional', label: 'Fictional strait', kind: 'fictional',
+    origin: { lat: 38.5, lon: -30 },
+    notice: 'Fictional area at a notional position. The geography, depths and aids exist only in this simulator.',
+    attribution: ['Geography and aids: colreg3d strait scenario (GPL-3.0-only).'],
+    bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
+    lights, buoys, beacons: [], wrecks: [], anchorages: [], tss,
+    bridges: [{ name: 'Strait Bridge', line: [b.e0, b.n, b.e1, b.n].map(Math.round), clearance: b.deck - 8 }]
+  };
+  write('fictional', json, runtimeGrid({ grid, seabed, step }, 2));
+}
+
+/* ── Istanbul Strait (OSM + EMODnet + modelled strait depths) ──────────── */
+
+/** Along-strait axis depth (m) by latitude: approximate, from published descriptions of the Bosphorus channel. */
+const AXIS = [[40.95, 70], [40.99, 45], [41.005, 40], [41.02, 45], [41.035, 55], [41.05, 65], [41.065, 92], [41.075, 105],
+  [41.085, 80], [41.10, 65], [41.12, 60], [41.14, 55], [41.16, 50], [41.18, 60], [41.20, 65], [41.22, 70], [41.24, 75], [41.30, 80]];
+function axisDepth(lat, lon) {
+  let d = AXIS[AXIS.length - 1][1];
+  for (let k = 1; k < AXIS.length; k++) {
+    if (lat <= AXIS[k][0]) { d = lerp(AXIS[k - 1][1], AXIS[k][1], (lat - AXIS[k - 1][0]) / (AXIS[k][0] - AXIS[k - 1][0])); break; }
+  }
+  if (lat < AXIS[0][0]) d = AXIS[0][1];
+  // Golden Horn: about 32 m at its mouth, shoaling to 5 m towards Eyüp.
+  if (lon < 28.979 && lat > 41.016 && lat < 41.07) d = lerp(32, 5, Math.min(1, (28.979 - lon) / 0.04));
+  return d;
+}
+
+function buildIstanbul(src) {
+  const origin = { lat: 41.10, lon: 29.06 };
+  const P = createProjection(origin.lat, origin.lon);
+  const step = 25;
+  const bounds = { e0: -10900, e1: 10900, n0: -16650, n1: 22200 };
+  const cols = Math.round((bounds.e1 - bounds.e0) / step) + 1, rows = Math.round((bounds.n1 - bounds.n0) / step) + 1;
+  const grid = { e0: bounds.e0, n0: bounds.n0, cols, rows };
+  const N = cols * rows;
+  const t0 = Date.now();
+
+  // Coastline polylines in metres (land on the left of the way direction).
+  const ways = JSON.parse(readFileSync(`${src}/coast.json`, 'utf8')).elements.filter((w) => w.type === 'way' && w.geometry?.length > 1);
+  const lines = ways.map((w) => w.geometry.map((p) => P.toEN(p.lat, p.lon)));
+  const segs = [];   // [ax, ay, bx, by, line, index]
+  lines.forEach((pts, li) => { for (let i = 0; i + 1 < pts.length; i++) segs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], li, i]); });
+  const B = 250;
+  const buckets = new Map();
+  segs.forEach((s, si) => {
+    const i0 = Math.floor(Math.min(s[0], s[2]) / B), i1 = Math.floor(Math.max(s[0], s[2]) / B);
+    const j0 = Math.floor(Math.min(s[1], s[3]) / B), j1 = Math.floor(Math.max(s[1], s[3]) / B);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const key = i * 100003 + j;
+      let list = buckets.get(key);
+      if (!list) buckets.set(key, (list = []));
+      list.push(si);
+    }
+  });
+  const CAP = 2600;
+  const dist = new Float32Array(N).fill(CAP);
+  const sign = new Int8Array(N);   // +1 water, -1 land, 0 unknown
+  const leftNormal = (s) => { const dx = s[2] - s[0], dy = s[3] - s[1], L = Math.hypot(dx, dy) || 1; return [-dy / L, dx / L]; };
+  for (let j = 0; j < rows; j++) {
+    const y = bounds.n0 + j * step;
+    for (let i = 0; i < cols; i++) {
+      const x = bounds.e0 + i * step;
+      const bi = Math.floor(x / B), bj = Math.floor(y / B);
+      let best = Infinity, bestSeg = -1, bestT = 0;
+      for (let r = 0; r <= Math.ceil(CAP / B); r++) {
+        if (best < (r - 1) * B) break;
+        for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+          const list = buckets.get((bi + di) * 100003 + (bj + dj));
+          if (!list) continue;
+          for (const si of list) {
+            const s = segs[si];
+            const dx = s[2] - s[0], dy = s[3] - s[1];
+            const L2 = dx * dx + dy * dy || 1e-9;
+            const t = Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / L2));
+            const d = Math.hypot(x - s[0] - t * dx, y - s[1] - t * dy);
+            if (d < best) { best = d; bestSeg = si; bestT = t; }
+          }
+        }
+      }
+      if (bestSeg < 0 || best >= CAP) continue;
+      const s = segs[bestSeg];
+      let nrm = leftNormal(s);
+      let vx = s[0] + bestT * (s[2] - s[0]), vy = s[1] + bestT * (s[3] - s[1]);
+      // At a vertex, use the pseudo-normal of the two segments that meet there.
+      const line = lines[s[4]];
+      if (bestT <= 1e-6 && s[5] > 0) {
+        const p = line[s[5] - 1], q = line[s[5]];
+        const n2 = leftNormal([p[0], p[1], q[0], q[1]]);
+        nrm = [nrm[0] + n2[0], nrm[1] + n2[1]];
+      } else if (bestT >= 1 - 1e-6 && s[5] + 2 < line.length) {
+        const p = line[s[5] + 1], q = line[s[5] + 2];
+        const n2 = leftNormal([p[0], p[1], q[0], q[1]]);
+        nrm = [nrm[0] + n2[0], nrm[1] + n2[1]];
+      }
+      const k = j * cols + i;
+      dist[k] = best;
+      sign[k] = (x - vx) * nrm[0] + (y - vy) * nrm[1] > 0 ? -1 : 1;
+    }
+  }
+  // Nodes beyond CAP take the side of their known neighbours (flood fill).
+  const queue = [];
+  for (let k = 0; k < N; k++) if (sign[k]) queue.push(k);
+  for (let q = 0; q < queue.length; q++) {
+    const k = queue[q], i = k % cols, j = (k - i) / cols;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ii = i + di, jj = j + dj;
+      if (ii < 0 || jj < 0 || ii >= cols || jj >= rows) continue;
+      const kk = jj * cols + ii;
+      if (!sign[kk]) { sign[kk] = sign[k]; queue.push(kk); }
+    }
+  }
+  const land = new Float32Array(N);
+  for (let k = 0; k < N; k++) land[k] = sign[k] * dist[k];
+  // Water pockets cut off from the open sea come from stray coastline ways
+  // inland (reservoirs, mapping slivers): they become land.
+  {
+    const comp = new Int32Array(N).fill(-1);
+    const sizes = [];
+    const touches = [];
+    for (let s = 0; s < N; s++) {
+      if (sign[s] <= 0 || comp[s] >= 0) continue;
+      const id = sizes.length, stack = [s];
+      comp[s] = id;
+      let size = 0, edge = false;
+      while (stack.length) {
+        const k = stack.pop(), i = k % cols, j = (k - i) / cols;
+        size++;
+        if (i === 0 || j === 0 || i === cols - 1 || j === rows - 1) edge = true;
+        for (const kk of [k - 1, k + 1, k - cols, k + cols]) {
+          if (kk < 0 || kk >= N || (kk === k - 1 && i === 0) || (kk === k + 1 && i === cols - 1)) continue;
+          if (sign[kk] > 0 && comp[kk] < 0) { comp[kk] = id; stack.push(kk); }
+        }
+      }
+      sizes.push(size); touches.push(edge);
+    }
+    let removed = 0;
+    for (let k = 0; k < N; k++) {
+      if (comp[k] >= 0 && !touches[comp[k]] && sizes[comp[k]] < 4000) { land[k] = -step; removed++; }
+    }
+    console.log(`istanbul: ${sizes.length} water components, ${removed} nodes of inland pockets set to land`);
+  }
+  console.log(`istanbul: signed distance ${cols}×${rows} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
+  // Local half-width: the largest distance from shore within ±1200 m (separable sliding max).
+  const R = Math.round(1200 / step);
+  const water = new Float32Array(N);
+  for (let k = 0; k < N; k++) water[k] = Math.max(0, land[k]);
+  const slide = (src2, dst, count, len, stride, pitch) => {
+    for (let c = 0; c < count; c++) {
+      const base = c * pitch;
+      const dq = [];
+      for (let x = 0; x < len + R; x++) {
+        if (x < len) {
+          const v = src2[base + x * stride];
+          while (dq.length && src2[base + dq[dq.length - 1] * stride] <= v) dq.pop();
+          dq.push(x);
+        }
+        const centre = x - R;
+        if (centre < 0) continue;
+        while (dq[0] < centre - R) dq.shift();
+        dst[base + centre * stride] = src2[base + dq[0] * stride];
+      }
+    }
+  };
+  const tmp = new Float32Array(N), half = new Float32Array(N);
+  slide(water, tmp, rows, cols, 1, cols);
+  slide(tmp, half, cols, rows, cols, 1);
+
+  // EMODnet DTM (mean depth, metres, negative below sea level; land heights included).
+  const meta = JSON.parse(readFileSync(`${src}/meta.json`, 'utf8'));
+  const [S, W, Nn, E] = meta.bbox;
+  const tif = readTiff(readFileSync(`${src}/emodnet.tif`));
+  const dx = (E - W) / tif.width, dy = (Nn - S) / tif.height;
+  const emod = (lat, lon) => {
+    const x = Math.min(tif.width - 1.001, Math.max(0, (lon - W) / dx - 0.5));
+    const y = Math.min(tif.height - 1.001, Math.max(0, (Nn - lat) / dy - 0.5));
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, w = tif.width, d = tif.data;
+    return (d[j * w + i] * (1 - fx) + d[j * w + i + 1] * fx) * (1 - fy) + (d[(j + 1) * w + i] * (1 - fx) + d[(j + 1) * w + i + 1] * fx) * fy;
+  };
+
+  const seabed = new Float32Array(N);
+  for (let j = 0; j < rows; j++) {
+    const n = bounds.n0 + j * step;
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i, e = bounds.e0 + i * step;
+      const [lat, lon] = P.toLatLon(e, n);
+      const em = emod(lat, lon);
+      if (land[k] > 0) {
+        const d = land[k];
+        const ax = axisDepth(lat, lon);
+        const x = Math.min(1, d / Math.max(half[k], 120));
+        let depth = 1.2 + (ax - 1.2) * (1 - (1 - x) ** 2.2);
+        depth *= 1 + 0.14 * valueNoise(e / 380, n / 380) + 0.05 * valueNoise(e / 95, n / 95);
+        const w = smooth(900, 2600, d);
+        const open = em < -3 ? -em : Math.max(3, depth);
+        seabed[k] = -Math.max(0.6, depth * (1 - w) + open * w);
+      } else {
+        const dl = -land[k];
+        seabed[k] = Math.min(450, Math.max(1.2 + 0.05 * dl, Math.max(0, em) * smooth(0, 160, dl)));
+      }
+    }
+  }
+  console.log(`istanbul: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  const chart = chartFrom({ grid, seabed, land, step });
+
+  // Strait axis: the cheapest water path from the Sea of Marmara to the Black
+  // Sea when every step costs more the closer it runs to the shore, so it
+  // follows the middle of the channel. Smoothed, resampled every 250 m, with
+  // the local half-width (distance to the shore) at each point.
+  const axis = (() => {
+    const F = 2, ac = Math.floor((cols - 1) / F) + 1, ar = Math.floor((rows - 1) / F) + 1, AS = step * F;
+    const dAt = (i, j) => land[(j * F) * cols + i * F];
+    const snap = (lat, lon) => {
+      const [e, n] = P.toEN(lat, lon);
+      let best = null;
+      for (let j = 0; j < ar; j++) for (let i = 0; i < ac; i++) {
+        if (dAt(i, j) < 150) continue;
+        const d = Math.hypot(bounds.e0 + i * AS - e, bounds.n0 + j * AS - n);
+        if (!best || d < best.d) best = { i, j, d };
+      }
+      return best.j * ac + best.i;
+    };
+    const from = snap(40.99, 29.005), to = snap(41.245, 29.135);
+    const cost = new Float64Array(ac * ar).fill(Infinity), prev = new Int32Array(ac * ar).fill(-1);
+    const heap = [];
+    const push = (k, c) => { heap.push([c, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    cost[from] = 0; push(from, 0);
+    const moves = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+    while (heap.length) {
+      const [c, k] = pop();
+      if (c > cost[k]) continue;
+      if (k === to) break;
+      const i = k % ac, j = (k - i) / ac;
+      for (const [di, dj, len] of moves) {
+        const ii = i + di, jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= ac || jj >= ar) continue;
+        const d = dAt(ii, jj);
+        if (d < 30) continue;
+        const kk = jj * ac + ii, nc = c + len * AS * (1 + (400 / d) ** 2);
+        if (nc < cost[kk]) { cost[kk] = nc; prev[kk] = k; push(kk, nc); }
+      }
+    }
+    if (prev[to] < 0) throw new Error('No water path through the strait');
+    const raw = [];
+    for (let k = to; k >= 0; k = prev[k]) { const i = k % ac, j = (k - i) / ac; raw.push([bounds.e0 + i * AS, bounds.n0 + j * AS]); }
+    raw.reverse();
+    const W = 8;
+    const smoothPts = raw.map((_, k) => {
+      let se = 0, sn = 0, c = 0;
+      for (let q = Math.max(0, k - W); q <= Math.min(raw.length - 1, k + W); q++) { se += raw[q][0]; sn += raw[q][1]; c++; }
+      return [se / c, sn / c];
+    });
+    const out = [];
+    let acc = 0;
+    out.push(smoothPts[0]);
+    for (let k = 1; k < smoothPts.length; k++) {
+      const a = smoothPts[k - 1], b = smoothPts[k];
+      let seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      let t0 = 0;
+      while (acc + seg * (1 - t0) >= 250) {
+        const t = t0 + (250 - acc) / seg;
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        t0 = t; acc = 0;
+      }
+      acc += seg * (1 - t0);
+    }
+    const halfAt = (e, n) => {
+      const i = Math.round((e - bounds.e0) / step), j = Math.round((n - bounds.n0) / step);
+      return Math.max(0, land[j * cols + i]);
+    };
+    return out.map(([e, n]) => [Math.round(e), Math.round(n), Math.round(halfAt(e, n))]);
+  })();
+  console.log(`istanbul: strait axis ${axis.length} points, ${(axis.length * 0.25).toFixed(1)} km, narrowest half-width ${Math.min(...axis.slice(20, -20).map((p) => p[2]))} m`);
+
+  // Seamarks, structures.
+  const seamarks = JSON.parse(readFileSync(`${src}/seamarks.json`, 'utf8')).elements;
+  const structures = JSON.parse(readFileSync(`${src}/structures.json`, 'utf8')).elements;
+  const inside = ([e, n]) => e >= bounds.e0 && e <= bounds.e1 && n >= bounds.n0 && n <= bounds.n1;
+  const centreOf = (el) => {
+    if (el.lat != null) return P.toEN(el.lat, el.lon);
+    const g = el.geometry ?? [];
+    const s = g.reduce((a, p) => [a[0] + p.lat, a[1] + p.lon], [0, 0]);
+    return P.toEN(s[0] / g.length, s[1] / g.length);
+  };
+  const line = (el) => el.geometry.flatMap((p) => P.toEN(p.lat, p.lon)).map(Math.round);
+  const nameOf = (t) => t['seamark:name'] && !/^(adsız|unknown)$/i.test(t['seamark:name']) ? t['seamark:name'] : (t.name ?? null);
+  const lights = [], buoys = [], beacons = [], wrecks = [], anchorages = [];
+  const tss = { zones: [], boundaries: [], lanes: [], lines: [] };
+  for (const el of seamarks) {
+    const t = el.tags ?? {};
+    const type = t['seamark:type'];
+    const at = centreOf(el);
+    if (!type) continue;
+    if (type.startsWith('separation_') || type === 'recommended_track') {
+      if (!el.geometry) continue;
+      const pts = line(el);
+      if (type === 'separation_zone') tss.zones.push(pts.slice(0, -2));
+      else if (type === 'separation_boundary') tss.boundaries.push(pts);
+      else if (type === 'separation_line') tss.lines.push(pts);
+      else if (type === 'separation_lane' && !t.note) tss.lanes.push({ direction: pts[pts.length - 1] > pts[1] ? 'north' : 'south', line: pts });
+      continue;
+    }
+    if (!inside(at)) continue;
+    const [e, n] = at.map(Math.round);
+    if (type === 'anchorage' && el.geometry) { anchorages.push({ name: nameOf(t), ring: line(el).slice(0, -2), info: t['seamark:information'] ?? null }); continue; }
+    if (type === 'wreck') { wrecks.push({ e, n, category: t['seamark:wreck:category'] ?? 'dangerous' }); continue; }
+    const sectors = [];
+    for (let s = 1; t[`seamark:light:${s}:character`]; s++) {
+      const c = lightCharacter(t, `seamark:light:${s}:`);
+      sectors.push({ ...c, from: Number(t[`seamark:light:${s}:sector_start`]), to: Number(t[`seamark:light:${s}:sector_end`]) });
+    }
+    const light = lightCharacter(t) ?? sectors[0] ?? null;
+    if (type.startsWith('buoy_') || type.startsWith('beacon_')) {
+      const cls = type.split('_')[0], cat = type.slice(cls.length + 1);
+      const key = `seamark:${type}`;
+      const rec = { kind: cat, category: t[`${key}:category`] ?? null, name: nameOf(t), e, n,
+        colours: t[`${key}:colour`] ?? null, pattern: t[`${key}:colour_pattern`] ?? null, shape: t[`${key}:shape`] ?? (cls === 'beacon' ? 'pile' : 'pillar'),
+        topmark: t['seamark:topmark:shape'] ?? null, light, ais: /ais/.test(t['seamark:radio_station:category'] ?? '') };
+      (cls === 'buoy' ? buoys : beacons).push(rec);
+      continue;
+    }
+    if ((type === 'light_major' || type === 'light_minor') && light) {
+      lights.push({ name: nameOf(t), e, n, ...light, sectors, major: type === 'light_major', reference: t['seamark:light:reference'] ?? null });
+    }
+  }
+  // Named lighthouses (man_made) that carry no light tags of their own are added as landmarks.
+  const landmarks = [];
+  for (const el of structures) {
+    const t = el.tags ?? {};
+    if (t.man_made !== 'lighthouse' || !t.name) continue;
+    const at = centreOf(el).map(Math.round);
+    if (!inside(at)) continue;
+    const lit = lights.find((l) => Math.hypot(l.e - at[0], l.n - at[1]) < 150);
+    if (lit) { lit.name = t.name; lit.structure = 'lighthouse'; lit.major = true; }
+    else landmarks.push({ kind: 'lighthouse', name: t.name, e: at[0], n: at[1] });
+  }
+  // Bridges over navigable water, with published vertical clearances where known.
+  const CLEAR = { '15 Temmuz Şehitler Köprüsü': 64, 'Fatih Sultan Mehmet Köprüsü': 64, 'Yavuz Sultan Selim Köprüsü': 64, 'Galata Köprüsü': 0, 'Atatürk Köprüsü': 0 };
+  const bridges = structures.filter((el) => el.tags?.man_made === 'bridge' && el.tags.name in CLEAR && el.geometry)
+    .map((el) => ({ name: el.tags.name, line: line(el), clearance: CLEAR[el.tags.name], opening: CLEAR[el.tags.name] === 0 }));
+
+  const json = {
+    id: 'istanbul', label: 'Istanbul Strait', kind: 'real', origin,
+    notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths modelled and approximate. Not for navigation.',
+    attribution: [
+      'Coastline, seamarks, bridges: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).',
+      'Offshore depths and land heights: EMODnet Bathymetry Consortium, EMODnet Digital Bathymetry (DTM), CC BY 4.0.',
+      'Depths inside the strait are modelled from the distance to the coastline and an approximate axis depth profile.'
+    ],
+    fetched: meta.fetched,
+    bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
+    lights, buoys, beacons, wrecks, anchorages, landmarks, tss, bridges, axis
+  };
+  write('istanbul', json, runtimeGrid({ grid, seabed, step }, 2));
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const args = process.argv.slice(2);
+  const srcAt = args.indexOf('--src');
+  const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/bridge3d-work/src`);
+  const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
+  for (const id of which.length ? which : ['fictional', 'istanbul']) {
+    if (id === 'fictional') buildFictional();
+    else if (id === 'istanbul') buildIstanbul(src);
+    else throw new Error(`Unknown area ${id}`);
+  }
+}

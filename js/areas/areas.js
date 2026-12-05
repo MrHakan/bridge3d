@@ -1,0 +1,311 @@
+/* ==========================================================================
+   Bridge 3D — Areas
+   --------------------------------------------------------------------------
+   An area is the chart (data/areas/<id>.json), its seabed grid
+   (<id>-grid.bin) and a scenario object with the interface colreg3d's
+   traffic (sim-core) and 3D world (sim-world) expect.
+
+   The fictional strait IS colreg3d's strait scenario; its chart is drawn
+   from the same geography at build time. The Istanbul Strait is built here
+   on the strait axis that scripts/build-areas.mjs traces mid-channel.
+   ========================================================================== */
+
+import {
+  SCENARIOS, KN, entity, setAt, placeAlong, spawnTow, pointInWindow, clearOf, anchorClear,
+  COMMERCIAL, densityCount, weighted, valueNoise
+} from '../colreg/sim-core.js';
+import { angleDelta, norm360 } from '../colreg/navigation.js';
+import { createProjection } from '../chart/geo.js';
+
+const RAD = Math.PI / 180;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const between = (rng, a, b) => a + (b - a) * rng();
+
+export const AREA_LIST = Object.freeze([
+  { id: 'fictional', label: 'Fictional strait', brief: 'A winding strait with a traffic separation scheme, crossing ferries, a suspension bridge and four lighthouses. Geography and aids exist only in this simulator.' },
+  { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' }
+]);
+
+/** Bilinear sampler over an Int16 grid (value × scale); clamps to the edges. */
+export function createSampler(meta, data) {
+  const { e0, n0, step, cols, rows, scale = 1 } = meta;
+  if (data.length !== cols * rows) throw new Error(`Grid has ${data.length} values for ${cols}×${rows}`);
+  return (e, n) => {
+    const x = clamp((e - e0) / step, 0, cols - 1.0001), y = clamp((n - n0) / step, 0, rows - 1.0001);
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, k = j * cols + i;
+    const a = data[k] * (1 - fx) + data[k + 1] * fx;
+    const b = data[k + cols] * (1 - fx) + data[k + cols + 1] * fx;
+    return (a * (1 - fy) + b * fy) * scale;
+  };
+}
+
+export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThis.fetch } = {}) {
+  const res = await fetchImpl(`${base}${id}.json`);
+  if (!res.ok) throw new Error(`Area ${id}: HTTP ${res.status}`);
+  const chart = await res.json();
+  const bin = await fetchImpl(`${base}${chart.grid.file}`);
+  if (!bin.ok) throw new Error(`Area ${id} grid: HTTP ${bin.status}`);
+  return makeArea(chart, new Int16Array(await bin.arrayBuffer()));
+}
+
+export function makeArea(chart, gridData) {
+  const sample = createSampler(chart.grid, gridData);
+  const projection = createProjection(chart.origin.lat, chart.origin.lon);
+  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : istanbulScenario(chart, sample);
+  // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
+  const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
+  return { id: chart.id, label: chart.label, chart, sample, projection, scenario, depthAt };
+}
+
+/* ── Strait axis ──────────────────────────────────────────────────────── */
+
+/**
+ * Arc-length helpers over a polyline [[e, n, half], …] running south to
+ * north. Lateral offsets are positive to the RIGHT of northbound travel.
+ */
+export function createAxis(points) {
+  const s = [0];
+  for (let k = 1; k < points.length; k++) s.push(s[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
+  const length = s[s.length - 1];
+  // Half-width smoothed to the narrowest within ±500 m, so lanes do not swing into bays.
+  const half = points.map((_, k) => Math.min(...points.slice(Math.max(0, k - 2), k + 3).map((p) => p[2])));
+  function at(dist) {
+    const d = clamp(dist, 0, length);
+    let k = 1;
+    while (k < s.length - 1 && s[k] < d) k++;
+    const a = points[k - 1], b = points[k];
+    const t = (d - s[k - 1]) / (s[k] - s[k - 1] || 1);
+    const de = b[0] - a[0], dn = b[1] - a[1], len = Math.hypot(de, dn) || 1;
+    return {
+      e: a[0] + de * t, n: a[1] + dn * t, half: half[k - 1] + (half[k] - half[k - 1]) * t,
+      ue: de / len, un: dn / len, heading: norm360(Math.atan2(de, dn) / RAD)
+    };
+  }
+  function locate(e, n) {
+    let best = null;
+    for (let k = 1; k < points.length; k++) {
+      const a = points[k - 1], b = points[k];
+      const de = b[0] - a[0], dn = b[1] - a[1], L2 = de * de + dn * dn || 1;
+      const t = clamp(((e - a[0]) * de + (n - a[1]) * dn) / L2, 0, 1);
+      const pe = a[0] + de * t, pn = a[1] + dn * t;
+      const d = Math.hypot(e - pe, n - pn);
+      if (!best || d < best.d) {
+        const len = Math.sqrt(L2);
+        // Right of travel: (un, -ue).
+        const lateral = ((e - pe) * dn - (n - pn) * de) / len;
+        best = { d, dist: s[k - 1] + t * len, lateral, half: half[k - 1] + (half[k] - half[k - 1]) * t, heading: norm360(Math.atan2(de, dn) / RAD) };
+      }
+    }
+    return best;
+  }
+  /** Route along the axis at a fraction of the lane half-width, extended `ext` m beyond both ends. */
+  function lane(k, northbound, { step = 400, ext = 0, isLand = null } = {}) {
+    const pts = [];
+    for (let d = 0; d <= length; d += step) {
+      const p = at(d);
+      const off = k * Math.max(60, p.half - 140);
+      pts.push([p.e + p.un * off, p.n - p.ue * off]);
+    }
+    const out = [];
+    if (ext > 0) {
+      const p0 = at(0), p1 = at(length);
+      for (let x = ext; x > 0; x -= step) {
+        const off = k * Math.max(60, p0.half - 140);
+        out.push([p0.e - p0.ue * x + p0.un * off, p0.n - p0.un * x - p0.ue * off]);
+      }
+      out.push(...pts);
+      for (let x = step; x <= ext; x += step) {
+        const off = k * Math.max(60, p1.half - 140);
+        out.push([p1.e + p1.ue * x + p1.un * off, p1.n + p1.un * x - p1.ue * off]);
+      }
+    } else out.push(...pts);
+    const route = isLand ? out.filter(([e, n]) => !isLand(e, n)) : out;
+    return northbound ? route : route.reverse();
+  }
+  return { points, length, at, locate, lane };
+}
+
+/* ── Istanbul Strait ─────────────────────────────────────────────────── */
+
+const FERRIES = [
+  // [lat, lon] pairs of piers: Karaköy–Kadıköy, Eminönü–Üsküdar, Beşiktaş–Üsküdar, Emirgan–Kanlıca, Sarıyer–Anadolu Kavağı.
+  [[41.0216, 28.9772], [40.9925, 29.0219]],
+  [[41.0177, 28.9745], [41.0262, 29.0116]],
+  [[41.0418, 29.0072], [41.0268, 29.0125]],
+  [[41.1046, 29.0557], [41.0997, 29.0662]],
+  [[41.1681, 29.0566], [41.1738, 29.0883]]
+];
+
+function istanbulScenario(chart, sample) {
+  const P = createProjection(chart.origin.lat, chart.origin.lon);
+  const axis = createAxis(chart.axis);
+  const isLand = (e, n) => sample(e, n) > 0;
+  const { e0, e1, n0, n1 } = chart.bounds;
+  const START = 1500, END = axis.length - 900;
+
+  /** Nearest point at least `depth` m deep within `r` m of (e, n). */
+  function snapWater(e, n, depth = 6, r = 600) {
+    for (let rad = 0; rad <= r; rad += 25) {
+      for (let a = 0; a < 360; a += rad ? Math.max(6, 900 / rad) : 360) {
+        const pe = e + rad * Math.sin(a * RAD), pn = n + rad * Math.cos(a * RAD);
+        if (-sample(pe, pn) >= depth) return [pe, pn];
+      }
+    }
+    return null;
+  }
+
+  const ferryRoutes = FERRIES.map(([a, b]) => {
+    const pa = snapWater(...P.toEN(...a)), pb = snapWater(...P.toEN(...b));
+    return pa && pb ? [pa, pb] : null;
+  }).filter(Boolean);
+
+  const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
+  const inRing = (ring, e, n) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+      if ((yi > n) !== (yj > n) && e < ((xj - xi) * (n - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+
+  const lightAids = [
+    ...chart.lights.map((l, i) => ({
+      kind: l.major || l.structure === 'lighthouse' ? 'lighthouse' : l.colour === 'red' ? 'head-port' : l.colour === 'green' ? 'head-stbd' : 'lighthouse',
+      name: l.name ?? 'Light', e: l.e, n: l.n, character: l.rhythm, phase: (i * 0.37) % 3, height: l.major ? 26 : 12
+    })),
+    ...chart.buoys.filter((b) => b.light && b.kind !== 'cardinal').map((b, i) => ({
+      kind: b.kind === 'lateral' ? (b.category === 'port' ? 'lateral-port' : 'lateral-stbd') : b.kind === 'safe_water' ? 'safe-water' : 'special',
+      name: b.name ?? 'Buoy', e: b.e, n: b.n, character: b.light.rhythm, phase: i * 0.61
+    }))
+  ];
+
+  return {
+    id: 'istanbul',
+    label: 'Istanbul Strait',
+    brief: AREA_LIST[1].brief,
+    objective: 'Transit northbound in the eastern lane and clear the Black Sea entrance.',
+    narrow: true,
+    axis,
+    narrowAt(e, n) {
+      const p = axis.locate(e, n);
+      return p.dist > 600 && p.dist < axis.length - 600 && Math.abs(p.lateral) < p.half + 300;
+    },
+    start: (spec) => {
+      const p = axis.at(START);
+      const off = 0.45 * Math.max(60, p.half - 140);
+      return { e: p.e + p.un * off, n: p.n - p.ue * off, heading: p.heading, telegraph: spec.L > 60 ? 3 : 2 };
+    },
+    isLand,
+    heightAt: (e, n) => sample(e, n),
+    seabedAt: (e, n) => sample(e, n),
+    /**
+     * Surface current setting south towards the Sea of Marmara: about 2 kn in
+     * mid-channel, faster where the strait narrows (to 3.8 kn), slacker by the
+     * banks, fading out in the open sea beyond either entrance. An exercise
+     * model, not a tidal-stream prediction.
+     */
+    current(e, n) {
+      const p = axis.locate(e, n);
+      const off = Math.abs(p.lateral) / Math.max(p.half, 1);
+      if (off >= 1.05) return [0, 0];
+      const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / 2500, 0, 1) * clamp((p.dist + 2500) / 2500, 0, 1);
+      const kn = clamp(2.0 * (420 / Math.max(p.half, 200)), 0.8, 3.8) * (0.35 + 0.65 * (1 - Math.min(1, off) ** 2)) * fade;
+      const h = p.heading * RAD;
+      return [-Math.sin(h) * kn * KN, -Math.cos(h) * kn * KN];
+    },
+    terrain: { e0, e1, n0, n1, step: 175 },
+    progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
+    done: (own) => axis.locate(own.e, own.n).dist > END,
+    warnings(own) {
+      const p = axis.locate(own.e, own.n);
+      if (p.dist < 900 || p.dist > axis.length - 900 || Math.abs(p.lateral) > p.half + 200) return [];
+      const northbound = Math.abs(angleDelta(own.heading, p.heading)) < 70;
+      const southbound = Math.abs(angleDelta(own.heading, p.heading + 180)) < 70;
+      // 40 m either side of the axis is this exercise's guide for the separation line.
+      if (Math.abs(p.lateral) < 40) return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'On the separation line — keep clear of it (exercise guide: 40 m either side of the strait axis).' }];
+      if ((northbound && p.lateral < 0) || (southbound && p.lateral > 0)) {
+        return [{ id: 'lane', rule: 'Rule 10(b)(i)', text: 'Wrong traffic lane — keep the lane on your starboard side of the axis.' }];
+      }
+      return [];
+    },
+    aids: () => lightAids,
+    houses(rng, count = 1400) {
+      const out = [];
+      for (let tries = 0; out.length < count && tries < count * 6; tries++) {
+        const p = axis.at(rng() * axis.length);
+        const side = rng() < 0.5 ? -1 : 1;
+        const d = p.half + 30 + 1400 * rng() ** 1.7;
+        const e = p.e + side * p.un * d, n = p.n - side * p.ue * d;
+        const h = sample(e, n);
+        if (h <= 0.8 || h > 150) continue;
+        out.push({ e, n, h, w: between(rng, 9, 18), d: between(rng, 8, 15), storeys: 1 + Math.floor(rng() * rng() * 7), rot: rng() * Math.PI });
+      }
+      return out;
+    },
+    populate(ctx, own, add) {
+      const { rng, density } = ctx;
+      for (let i = 0; i < densityCount(density, [5, 9, 13]); i++) this.spawnLane(ctx, own, add, rng() < 0.5, true);
+      ferryRoutes.slice(0, densityCount(density, [2, 3, 5])).forEach((route) => {
+        const r = rng() < 0.5 ? route : [route[1], route[0]];
+        const s = add(entity('ferry', rng, { L: between(rng, 55, 80), status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn: between(rng, 11, 14), yields: true }));
+        s.ferry = true;
+        setAt(s, 0);
+        s.speed = 0;
+        s.waitUntil = rng() * 90;
+      });
+      for (let i = 0; i < densityCount(density, [1, 3, 4]); i++) {
+        const type = rng() < 0.6 ? 'trawler' : 'sailboat';
+        const d0 = between(rng, 2500, axis.length - 4000), span = between(rng, 900, 1600);
+        const side = rng() < 0.5 ? -1 : 1;
+        const route = [];
+        for (let k = 0; k <= 5; k++) {
+          const p = axis.at(d0 + (span * k) / 5);
+          const off = side * Math.max(40, p.half - between(rng, 90, 140));
+          route.push([p.e + p.un * off, p.n - p.ue * off]);
+        }
+        if (route.some(([e, n]) => isLand(e, n))) continue;
+        const s = add(entity(type, rng, { L: type === 'trawler' ? between(rng, 12, 22) : undefined,
+          status: type === 'trawler' ? 'fishing' : 'sailing', route, mode: 'route', loop: 'pingpong', yields: true,
+          speedKn: type === 'trawler' ? between(rng, 2, 3.5) : between(rng, 4, 6) }));
+        placeAlong(s, rng());
+      }
+      for (let i = 0; i < densityCount(density, [2, 4, 6]) && anchorRings.length; i++) {
+        const ring = anchorRings[i % anchorRings.length];
+        const xs = ring.filter((_, k) => k % 2 === 0), ys = ring.filter((_, k) => k % 2 === 1);
+        anchorClear(ctx, add, () => {
+          for (let t = 0; t < 30; t++) {
+            const e = between(rng, Math.min(...xs), Math.max(...xs)), n = between(rng, Math.min(...ys), Math.max(...ys));
+            if (inRing(ring, e, n) && -sample(e, n) > 18) return [e, n, between(rng, 0, 360)];
+          }
+          return [ring[0], ring[1], 0];
+        });
+      }
+    },
+    /** One lane ship; `initial` scatters it along the lane, else it enters out of sight. */
+    spawnLane(ctx, own, add, northbound, initial) {
+      const { rng } = ctx;
+      const k = between(rng, 0.25, 0.6) * (northbound ? 1 : -1);
+      const route = axis.lane(k, true, { ext: 4000, isLand });
+      if (!northbound) route.reverse();
+      const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : pointInWindow(route, own, 6000, 10500);
+      if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;
+      const kind = weighted(rng, COMMERCIAL);
+      const key = `lane${northbound ? 1 : -1}`;
+      if (kind === 'tow') return spawnTow(ctx, add, route, index, key);
+      const s = add(entity(kind, rng, {
+        status: kind === 'tanker' && rng() < 0.35 ? 'cbd' : rng() < 0.03 ? 'nuc' : 'underway',
+        route, mode: 'route', loop: 'once', routeKey: key
+      }));
+      if (s.status === 'nuc') s.targetSpeed = Math.min(s.targetSpeed, 4 * KN);
+      if (s.status === 'cbd') s.targetSpeed = Math.min(s.targetSpeed, 10 * KN);
+      setAt(s, index);
+      return s;
+    },
+    maintain(ctx, own, add, ships) {
+      const lane = ships.filter((s) => s.routeKey?.startsWith('lane') && !s.towedBy).length;
+      if (lane < densityCount(ctx.density, [5, 9, 13])) this.spawnLane(ctx, own, add, ctx.rng() < 0.5, false);
+    },
+    noise: valueNoise
+  };
+}

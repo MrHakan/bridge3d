@@ -1,0 +1,112 @@
+/* Versioned, immutable offline snapshots. An update activates only after Reload. */
+const APP_VERSION = '0.1.0';
+const THREE_VERSION = '0.185.1';
+// Caches are origin-wide; isolate each project path before deleting old versions.
+const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
+const SHELL_CACHE = `${CACHE_PREFIX}shell-v${APP_VERSION}`;
+const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
+
+const APP_SHELL = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.json',
+  './assets/icon.svg',
+  './js/main.js',
+  './js/sim.js',
+  './js/ecdis.js',
+  './js/radar.js',
+  './js/view3d.js',
+  './js/areas/areas.js',
+  './js/chart/geo.js',
+  './js/chart/grid.js',
+  './js/chart/s52.js',
+  './js/chart/render.js',
+  './js/colreg/sim-core.js',
+  './js/colreg/sim-world.js',
+  './js/colreg/navigation.js',
+  './js/colreg/encounter.js',
+  './js/colreg/imazu.js',
+  './js/colreg/lights.js',
+  './js/colreg/scene.js',
+  './js/colreg/ship-models.js',
+  './data/colreg-rules.json',
+  './data/areas/fictional.json',
+  './data/areas/fictional-grid.bin',
+  './data/areas/istanbul.json',
+  './data/areas/istanbul-grid.bin'
+];
+
+const VENDOR_ASSETS = [
+  './vendor/three/three.module.min.js',
+  './vendor/three/three.core.min.js',
+  './vendor/three/addons/controls/OrbitControls.js'
+];
+const absolute = (path) => new URL(path, self.registration.scope).href;
+const shellURLs = new Set(APP_SHELL.map(absolute));
+const vendorURLs = new Set(VENDOR_ASSETS.map(absolute));
+const NAV_TIMEOUT_MS = 3500;
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const shell = await caches.open(SHELL_CACHE);
+    await shell.addAll(APP_SHELL);
+    const vendor = await caches.open(VENDOR_CACHE);
+    const missing = [];
+    for (const path of VENDOR_ASSETS) if (!await vendor.match(absolute(path))) missing.push(path);
+    if (missing.length) await vendor.addAll(missing);
+  })());
+  // No skipWaiting here: an active page keeps its own matching module snapshot.
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE]);
+    await Promise.all((await caches.keys()).filter((name) =>
+      name.startsWith(CACHE_PREFIX) && !keep.has(name)).map((name) => caches.delete(name)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (request.mode === 'navigate') event.respondWith(navigation(request));
+  else if (vendorURLs.has(url.href)) event.respondWith(cacheFirst(request, VENDOR_CACHE));
+  else if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
+});
+
+async function cacheFirst(request, name) {
+  const cache = await caches.open(name);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.status === 200 && response.type === 'basic') await cache.put(request, response.clone());
+    return response;
+  } catch {
+    return new Response('Offline asset unavailable', { status: 504 });
+  }
+}
+
+async function navigation(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const hit = await cache.match(absolute('./index.html'));
+  if (hit) return hit;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), NAV_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal: abort.signal });
+    if (response.ok && response.headers.get('content-type')?.includes('text/html')) return response;
+  } catch { /* fall through to the offline page */ }
+  finally { clearTimeout(timer); }
+  return new Response('<!doctype html><meta charset="utf-8"><title>Offline</title>' +
+    '<h1>Bridge 3D is offline</h1><p>Reconnect once to complete installation.</p>',
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
+});

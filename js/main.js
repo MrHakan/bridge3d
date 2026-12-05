@@ -1,0 +1,432 @@
+/* ==========================================================================
+   Bridge 3D — Application shell
+   --------------------------------------------------------------------------
+   Wires the stations together around one simulation session:
+     · Window — the 3D view from own ship's bridge (view3d.js)
+     · ECDIS  — electronic chart display (ecdis.js)
+     · Radar  — X-band PPI (radar.js)
+     · Conning — helm, engine telegraph and the main readouts
+   Layouts: the full bridge (all four) or one station filling the screen.
+   ========================================================================== */
+
+import { AREA_LIST, loadArea } from './areas/areas.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS } from './sim.js';
+import { createEcdis } from './ecdis.js';
+import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
+import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
+import { norm360 } from './colreg/navigation.js';
+
+export const APP_VERSION = '0.1.0';
+const NM = 1852;
+const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
+// Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
+const GUIDE = Object.freeze({ cpaNm: 0.5, tcpaMin: 12, ukcM: 2 });
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const pad3 = (v) => String(Math.round(norm360(v)) % 360).padStart(3, '0');
+
+const app = {
+  version: APP_VERSION,
+  session: null, area: null, areas: new Map(), entries: [],
+  layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
+  frames: 0, lastFrame: 0, ready: false
+};
+globalThis.bridge3d = app;   // for tests and the console
+
+/* ── Setup dialog ─────────────────────────────────────────────────────── */
+
+function buildSetup() {
+  const dlg = $('#setup');
+  const f = $('#setup-form');
+  $('#area-cards').innerHTML = AREA_LIST.map((a, i) => `
+    <label class="area-card">
+      <input type="radio" name="area" value="${a.id}" ${i === 0 ? 'checked' : ''}>
+      <span class="area-name">${esc(a.label)}</span>
+      <span class="area-brief">${esc(a.brief)}</span>
+    </label>`).join('');
+  f.elements.ship.innerHTML = Object.entries(OWN_SHIPS).map(([id, s]) => `<option value="${id}">${esc(s.label)}</option>`).join('');
+  f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
+  f.elements.visibility.innerHTML = Object.entries(VISIBILITY).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = v;
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const data = Object.fromEntries(new FormData(f));
+    dlg.close();
+    await startSession(data);
+  });
+  $('#btn-new').addEventListener('click', () => { pause(true); dlg.showModal(); });
+  $('#setup-cancel').addEventListener('click', () => { if (app.session) { dlg.close(); pause(false); } });
+  dlg.addEventListener('cancel', (ev) => { if (!app.session) ev.preventDefault(); });
+}
+
+async function startSession(opts) {
+  status('Loading chart…');
+  let area = app.areas.get(opts.area);
+  if (!area) {
+    try {
+      area = await loadArea(opts.area);
+    } catch (err) {
+      console.error(err);
+      status(`Chart failed to load: ${err.message}`, 'error');
+      $('#setup').showModal();
+      return;
+    }
+    app.areas.set(opts.area, area);
+  }
+  app.area = area;
+  const session = createSession(area, { ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, seed: opts.seed ? Number(opts.seed) : undefined });
+  app.session = session;
+  app.ecdis.setArea(area);
+  app.ecdis.setSession(session);
+  app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
+  app.radar.setPalette(opts.daylight === 'day' ? 'day' : 'night');
+  app.radar.clear();
+  document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
+  $('#area-name').textContent = area.label;
+  $('#ship-name').textContent = session.shipLabel;
+  if (app.view3d) {
+    app.view3d.setSession(session);
+    app.view3d.setDaylight(opts.daylight);
+  }
+  $('#result').close?.();
+  buildTelegraph();
+  pause(false);
+  status(`${area.label}: ${area.scenario.objective ?? ''}`);
+}
+
+/* ── Layout ───────────────────────────────────────────────────────────── */
+
+function setLayout(name) {
+  if (!LAYOUTS.includes(name)) return;
+  app.layout = name;
+  $('#stations').dataset.layout = name;
+  for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
+  app.view3d?.setVisible(name === 'bridge' || name === 'window');
+  app.radar?.clear();
+}
+
+/* ── Conning ──────────────────────────────────────────────────────────── */
+
+function buildTelegraph() {
+  const box = $('#telegraph');
+  box.innerHTML = [...TELEGRAPH].reverse().map((t) => `<button type="button" data-order="${t.order}" aria-pressed="false" title="${esc(t.label)}">${esc(t.short)}</button>`).join('');
+}
+
+function bindConning() {
+  const helm = $('#helm');
+  helm.min = String(-RUDDER_MAX);
+  helm.max = String(RUDDER_MAX);
+  helm.addEventListener('input', () => app.session?.setHelm(Number(helm.value)));
+  $('#midships').addEventListener('click', () => { app.session?.setHelm(0); helm.value = '0'; });
+  $('#telegraph').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-order]');
+    if (b) app.session?.setTelegraph(Number(b.dataset.order));
+  });
+  $('#btn-pause').addEventListener('click', () => pause(!app.session?.paused));
+  $('#btn-warp').addEventListener('click', () => {
+    if (!app.session) return;
+    app.session.setWarp((app.session.warpIndex + 1) % WARPS.length);
+    $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
+  });
+  for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
+  $('#btn-restart').addEventListener('click', () => { $('#result').close(); $('#setup').showModal(); });
+}
+
+function pause(on) {
+  if (!app.session) return;
+  app.session.paused = !!on;
+  $('#btn-pause').setAttribute('aria-pressed', String(!!on));
+  $('#btn-pause').textContent = on ? 'Resume' : 'Pause';
+}
+
+function bindKeys() {
+  window.addEventListener('keydown', (ev) => {
+    if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
+    const s = app.session;
+    if (!s) return;
+    const k = ev.key;
+    const step = ev.shiftKey ? 1 : 5;
+    if (k === 'ArrowLeft' || k === 'a') s.setHelm(s.own.helm - step);
+    else if (k === 'ArrowRight' || k === 'd') s.setHelm(s.own.helm + step);
+    else if (k === 'ArrowUp' || k === 'w') s.setTelegraph(s.own.telegraph + 1);
+    else if (k === 'ArrowDown' || k === 's') s.setTelegraph(s.own.telegraph - 1);
+    else if (k === 'x') s.setHelm(0);
+    else if (k === ' ') pause(!s.paused);
+    else if (k === ']' || k === '[') { s.setWarp(s.warpIndex + (k === ']' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; }
+    else if (k >= '1' && k <= '4') setLayout(LAYOUTS[Number(k) - 1]);
+    else if (k === 'q') look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 });
+    else if (k === 'e') look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 });
+    else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
+    else return;
+    ev.preventDefault();
+    $('#helm').value = String(s.own.helm);
+  });
+}
+
+function look(change) { app.view3d?.setLook?.(change); }
+
+/* ── 3D window ────────────────────────────────────────────────────────── */
+
+async function init3d() {
+  const host = $('#view3d');
+  const { createView3d } = await import('./view3d.js');
+  app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite });
+  if (app.view3d.failed) { $('#window-note').hidden = false; return; }
+  if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
+  app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
+  // Drag to look round, wheel to zoom.
+  let drag = null;
+  host.addEventListener('pointerdown', (ev) => { drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look }; host.setPointerCapture(ev.pointerId); });
+  host.addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const k = app.view3d.look.fov / host.clientHeight;
+    look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
+  });
+  host.addEventListener('pointerup', () => { drag = null; });
+  host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
+  $('#look-bar').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-look]');
+    if (!b) return;
+    const v = b.dataset.look;
+    if (v === 'bino') look({ fov: app.view3d.look.fov > 20 ? 9 : 48 });
+    else look({ yaw: Number(v), pitch: -1.5 });
+  });
+}
+
+/* ── Radar station ────────────────────────────────────────────────────── */
+
+function bindRadar() {
+  const canvas = $('#radar-canvas');
+  const r = app.radar;
+  const panel = $('#radar-panel');
+  panel.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-radar]');
+    if (!b) return;
+    const s = r.state;
+    switch (b.dataset.radar) {
+      case 'in': r.setRange(s.range - 1); break;
+      case 'out': r.setRange(s.range + 1); break;
+      case 'pres': r.setPresentation(PRESENTATIONS[(PRESENTATIONS.indexOf(s.presentation) + 1) % PRESENTATIONS.length], app.session?.own); break;
+      case 'ebl': s.ebl.on = !s.ebl.on; break;
+      case 'vrm': s.vrm.on = !s.vrm.on; break;
+      case 'stby': s.standby = !s.standby; r.clear(); break;
+    }
+    syncRadarButtons();
+  });
+  for (const name of ['gain', 'sea']) {
+    const input = panel.querySelector(`[name="${name}"]`);
+    input.value = String(Math.round(r.state[name] * 100));
+    input.addEventListener('input', () => { r.state[name] = Number(input.value) / 100; });
+  }
+  canvas.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const s = r.state, dir = Math.sign(ev.deltaY);
+    if (ev.shiftKey) { s.vrm.on = true; s.vrm.range = Math.max(20, s.vrm.range * (dir > 0 ? 1.05 : 1 / 1.05)); }
+    else if (ev.altKey) { s.ebl.on = true; s.ebl.bearing = norm360(s.ebl.bearing + dir * 0.5); }
+    else r.setRange(s.range + dir);
+    syncRadarButtons();
+  }, { passive: false });
+  canvas.addEventListener('pointermove', (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    const m = app.session && r.measure(x, y, app.session.own);
+    r.state.cursor = m ? [x, y] : null;
+    $('#radar-cursor').textContent = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
+  });
+  canvas.addEventListener('click', (ev) => {
+    // Click sets EBL and VRM on the point (quick bearing and range).
+    const rect = canvas.getBoundingClientRect();
+    const m = app.session && r.measure(ev.clientX - rect.left, ev.clientY - rect.top, app.session.own);
+    if (!m) return;
+    Object.assign(r.state.ebl, { on: true, bearing: m.bearing });
+    Object.assign(r.state.vrm, { on: true, range: m.range });
+    syncRadarButtons();
+  });
+  syncRadarButtons();
+}
+
+function syncRadarButtons() {
+  const s = app.radar.state;
+  const panel = $('#radar-panel');
+  panel.querySelector('[data-radar="pres"]').textContent = s.presentation;
+  panel.querySelector('[data-radar="ebl"]').setAttribute('aria-pressed', String(s.ebl.on));
+  panel.querySelector('[data-radar="vrm"]').setAttribute('aria-pressed', String(s.vrm.on));
+  panel.querySelector('[data-radar="stby"]').textContent = s.standby ? 'TX' : 'STBY';
+  panel.querySelector('[data-out="rrange"]').textContent = `${RADAR_RANGES[s.range].nm} NM`;
+}
+
+/* ── Alerts ───────────────────────────────────────────────────────────── */
+
+function alerts(session, targets) {
+  const out = [];
+  const sen = session.sensors();
+  if (session.ukc && session.ukc.ukc < GUIDE.ukcM) out.push({ level: 'alarm', text: `Under-keel clearance ${session.ukc.ukc.toFixed(1)} m (exercise guide: ${GUIDE.ukcM} m)` });
+  const S = app.ecdis.state.settings;
+  if (sen.depth < S.safetyContour && sen.depth > 0) out.push({ level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
+  for (const t of targets) {
+    if (t.tcpa > 0 && t.tcpa < GUIDE.tcpaMin * 60 && t.cpa < GUIDE.cpaNm * NM) {
+      out.push({ level: 'warning', text: `CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min — brg ${pad3(Math.atan2(t.e - session.own.e, t.n - session.own.n) * 180 / Math.PI)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+    }
+  }
+  for (const w of session.warnings) out.push({ level: 'caution', text: `${w.rule}: ${w.text}` });
+  return out.slice(0, 6);
+}
+
+/* ── Frame loop ───────────────────────────────────────────────────────── */
+
+let readoutClock = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = app.lastFrame ? Math.min(0.1, (now - app.lastFrame) / 1000) : 0;
+  app.lastFrame = now;
+  const s = app.session;
+  if (!s || document.hidden) return;
+  app.frames++;
+  s.advance(dt);
+  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis';
+  const showRadar = app.layout === 'bridge' || app.layout === 'radar';
+  const targets = s.targets();
+  const radarOn = showRadar || app.ecdis.state.overlay;
+  if (radarOn) {
+    const env = radarEnv(s);
+    app.radar.update(dt, env);
+    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: [], vectorMin: app.ecdis.state.vectorMin });
+  }
+  readoutClock -= dt;
+  const list = readoutClock <= 0 ? alerts(s, targets) : null;
+  if (showEcdis) {
+    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay) });
+  } else app.radar.overlay(s.own, false);
+  if (list) app.lastAlerts = list;
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); }
+  if (s.result && !$('#result').open) showResult(s.result);
+}
+
+const echoCache = new WeakMap();
+function radarEnv(s) {
+  const area = s.area;
+  let fixed = echoCache.get(area);
+  if (!fixed) {
+    const c = area.chart;
+    fixed = {
+      bridges: (c.bridges ?? []).map((b) => b.line),
+      buoys: [...(c.buoys ?? []), ...(c.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, rcs: 0.45, size: 4, height: 4 }))
+    };
+    echoCache.set(area, fixed);
+  }
+  const spec = s.own.spec;
+  return {
+    own: s.own,
+    heightAt: area.sample,
+    antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
+    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec) })),
+    bridges: fixed.bridges, buoys: fixed.buoys,
+    seaState: s.sea.chop / 2.4,
+    rng: Math.random
+  };
+}
+
+function updateConning(s, list) {
+  const sen = s.sensors();
+  const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
+  set('c-hdg', `${sen.hdg.toFixed(1).padStart(5, '0')}°`);
+  set('c-cog', `${sen.cog.toFixed(1).padStart(5, '0')}°`);
+  set('c-sog', `${sen.sog.toFixed(1)} kn`);
+  set('c-stw', `${sen.stw.toFixed(1)} kn`);
+  set('c-rot', `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`);
+  set('c-rudder', `${Math.abs(sen.rudder).toFixed(0)}° ${sen.rudder > 0.5 ? 'STBD' : sen.rudder < -0.5 ? 'PORT' : 'MID'}`);
+  set('c-helm', `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
+  set('c-depth', `${sen.depth.toFixed(1)} m`);
+  set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
+  set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
+  set('c-engine', telegraphEntry(sen.telegraph).label);
+  set('sim-time', clock(s.time));
+  set('btn-warp', `×${WARPS[s.warpIndex]}`);
+  for (const b of document.querySelectorAll('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
+  const helm = $('#helm');
+  if (document.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
+  $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));
+  const box = $('#c-alerts');
+  if (list) box.innerHTML = list.length ? list.map((a) => `<li class="al-${a.level}">${esc(a.text)}</li>`).join('') : '';
+  const p = s.scenario.progress?.(s.own);
+  if (p !== undefined) $('#progress').value = p;
+}
+
+const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60].map((v) => String(v).padStart(2, '0')).join(':');
+
+function showResult(r) {
+  const s = app.session;
+  $('#result-title').textContent = r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : 'Grounding';
+  $('#result-text').textContent = r.text;
+  $('#result-stats').innerHTML = `
+    <dt>Time</dt><dd>${clock(r.time)}</dd>
+    <dt>Distance run</dt><dd>${(s.stats.distance / NM).toFixed(2)} NM</dd>
+    <dt>Closest ship</dt><dd>${Number.isFinite(s.stats.closest) ? `${(s.stats.closest / NM).toFixed(2)} NM` : '—'}</dd>
+    <dt>Least UKC</dt><dd>${Number.isFinite(s.stats.minUkc) ? `${s.stats.minUkc.toFixed(1)} m` : '—'}</dd>`;
+  $('#result').showModal();
+}
+
+function status(text, kind = 'info') {
+  const el = $('#status');
+  el.textContent = text;
+  el.dataset.kind = kind;
+}
+
+/* ── Service worker ───────────────────────────────────────────────────── */
+
+async function registerWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
+    const offer = () => {
+      const bar = $('#update');
+      bar.hidden = false;
+      $('#update-reload').onclick = () => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+        reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+      };
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) offer();
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(); });
+    });
+  } catch (err) {
+    console.warn('[pwa] registration failed', err);
+  }
+}
+
+/* ── Boot ─────────────────────────────────────────────────────────────── */
+
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
+  $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
+  $('#btn-fx').addEventListener('click', () => {
+    localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');
+    location.reload();
+  });
+  try {
+    const rules = await (await fetch('./data/colreg-rules.json')).json();
+    app.entries = rules.entries;
+  } catch (err) { console.warn('[rules] not loaded', err); }
+  app.ecdis = createEcdis($('#ecdis-panel'));
+  app.radar = createRadar($('#radar-canvas'));
+  bindRadar();
+  bindConning();
+  bindKeys();
+  buildSetup();
+  setLayout(params.get('layout') ?? 'bridge');
+  requestAnimationFrame(frame);
+  if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });
+  registerWorker();
+  const quick = params.get('area');
+  if (quick && AREA_LIST.some((a) => a.id === quick)) {
+    await startSession({ ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '' });
+  } else $('#setup').showModal();
+  app.ready = true;
+}
+
+boot();

@@ -1,0 +1,99 @@
+// Chart engine: projection, contours, S-52 presentation rules and the view transform.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createProjection, metresPerDegree, formatLat, formatLon } from '../js/chart/geo.js';
+import { isoRings, ringArea } from '../js/chart/grid.js';
+import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
+import { worldToScreen, screenToWorld, scaleForRange, scaleRatio, RANGES_NM } from '../js/chart/render.js';
+
+test('projection round-trips and keeps scale within 0.5 % over the Istanbul area', () => {
+  const P = createProjection(41.1, 29.05);
+  for (const [lat, lon] of [[40.99, 29.0], [41.24, 29.13], [41.1, 29.05]]) {
+    const [e, n] = P.toEN(lat, lon);
+    const [la, lo] = P.toLatLon(e, n);
+    assert.ok(Math.abs(la - lat) < 1e-9 && Math.abs(lo - lon) < 1e-9);
+  }
+  // One minute of latitude is about one nautical mile (1852 m) at 41° N: 1849–1854 m on WGS-84.
+  const [, n1] = P.toEN(41.1 + 1 / 60, 29.05);
+  assert.ok(n1 > 1849 && n1 < 1854, `1' of latitude = ${n1} m`);
+  const { lat: mLat, lon: mLon } = metresPerDegree(41.1);
+  assert.ok(Math.abs(mLon / mLat - Math.cos(41.1 * Math.PI / 180)) < 0.005);
+  assert.match(formatLat(41.0123), /^41°00\.738'N$/);
+  assert.match(formatLon(-9.5), /^009°30\.000'W$/);
+});
+
+test('iso-rings enclose the region below the level, holes included', () => {
+  // A 9×9 basin: depth 30 everywhere, a 3×3 shoal of 5 m in the middle.
+  const cols = 9, rows = 9, data = new Float32Array(cols * rows).fill(30);
+  for (let j = 3; j < 6; j++) for (let i = 3; i < 6; i++) data[j * cols + i] = 5;
+  const rings = isoRings({ e0: 0, n0: 0, step: 10, cols, rows, data }, 10, { outside: 1e6 });
+  assert.equal(rings.length, 1);
+  const area = Math.abs(ringArea(rings[0]));
+  assert.ok(area > 400 && area < 1600, `shoal ring area ${area}`);
+});
+
+test('S-52 palettes carry every token in all three palettes', () => {
+  for (const id of ['day', 'dusk', 'night']) {
+    for (const t of TOKENS) assert.match(PALETTES[id][t], /^#[0-9a-f]{6}$/i, `${id}.${t}`);
+  }
+  // Night is darker than day for the deep-water fill.
+  const lum = (hex) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16);
+  assert.ok(lum(PALETTES.night.DEPDW) < lum(PALETTES.day.DEPDW) / 4);
+});
+
+test('safety contour falls back to the next deeper contour available', () => {
+  const levels = [2, 5, 10, 20, 30, 50, 100];
+  assert.equal(effectiveSafetyContour(12, levels), 20);
+  assert.equal(effectiveSafetyContour(20, levels), 20);
+  assert.equal(effectiveSafetyContour(250, levels), 100);
+});
+
+test('depth shading follows the four-shade and two-shade rules', () => {
+  const s = { ...DEFAULT_SETTINGS, shallowContour: 2, safetyContour: 20, deepContour: 30 };
+  assert.equal(depthToken(-1, s, 20), 'DEPIT');
+  assert.equal(depthToken(0, s, 20), 'DEPVS');
+  assert.equal(depthToken(10, s, 20), 'DEPMS');
+  assert.equal(depthToken(20, s, 20), 'DEPMD');
+  assert.equal(depthToken(30, s, 20), 'DEPDW');
+  const two = { ...s, shades: 2 };
+  assert.equal(depthToken(10, two, 20), 'DEPVS');
+  assert.equal(depthToken(20, two, 20), 'DEPDW');
+  assert.equal(soundingToken(8, { safetyDepth: 12 }), 'SNDG2');
+  assert.equal(soundingToken(15, { safetyDepth: 12 }), 'SNDG1');
+  assert.deepEqual(soundingParts(7.4), { whole: '7', tenth: '4' });
+  assert.deepEqual(soundingParts(45.4), { whole: '45', tenth: '' });
+});
+
+test('display categories add layers: Base ⊂ Standard ⊂ All', () => {
+  const base = { category: 'base' }, std = { category: 'standard' }, all = { category: 'all' };
+  assert.ok(layerVisible('safetyContour', base) && !layerVisible('aids', base));
+  assert.ok(layerVisible('aids', std) && !layerVisible('soundings', std));
+  assert.ok(layerVisible('soundings', all));
+  assert.equal(layerVisible('soundings', { category: 'base', custom: { soundings: true } }), true);
+});
+
+test('view transform round-trips in every orientation', () => {
+  for (const rot of [0, 37, 180, 300]) {
+    const view = { ce: 120, cn: -450, scale: 7.5, rot };
+    const [x, y] = worldToScreen(view, 800, 600, 900, 300);
+    const [e, n] = screenToWorld(view, 800, 600, x, y);
+    assert.ok(Math.abs(e - 900) < 1e-6 && Math.abs(n - 300) < 1e-6);
+  }
+  // Course-up 090: a point due east of the centre is straight up the screen.
+  const [x, y] = worldToScreen({ ce: 0, cn: 0, scale: 1, rot: 90 }, 200, 200, 50, 0);
+  assert.ok(Math.abs(x - 100) < 1e-9 && Math.abs(y - 50) < 1e-9);
+  assert.equal(scaleForRange(3, 800, 600), (3 * 1852) / 300);
+  assert.ok(RANGES_NM.includes(3));
+  assert.equal(scaleRatio(10), 37800);
+});
+
+test('area files are consistent with their grids', () => {
+  for (const id of ['fictional', 'istanbul']) {
+    const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
+    const bin = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
+    assert.equal(bin.length, chart.grid.cols * chart.grid.rows * 2, id);
+    assert.ok(chart.notice && chart.attribution.length, `${id} carries its notice and attribution`);
+    for (const level of [2, 5, 10, 20, 30, 50]) assert.ok(chart.contours[level]?.length, `${id} has a ${level} m contour`);
+  }
+});
