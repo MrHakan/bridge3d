@@ -75,21 +75,26 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
           <div class="ec-chart1-list" data-out="chart1List"></div>
         </section>
         <section class="ec-settings ec-plan" data-out="plan" hidden aria-label="Route planning" tabindex="-1">
-          <h3>Route planning — <span data-out="routeName">no route</span></h3>
-          <div class="ec-plan-tools">
-            <button type="button" data-act="planEdit" aria-pressed="false" title="Click the chart to add a waypoint after the selected one; drag a waypoint to move it">EDIT ON CHART</button>
-            <button type="button" data-act="planCheck" title="Check every leg's corridor against the safety contour, land and separation zones">CHECK ROUTE</button>
+          <header class="ec-plan-head">
+            <div class="ec-plan-title-wrap">
+              <h3>Route plan</h3>
+              <span class="ec-plan-name" data-out="routeName">no route</span>
+            </div>
+            <button type="button" class="ec-plan-close" data-act="plan">Close</button>
+          </header>
+          <div class="ec-plan-tools" role="toolbar" aria-label="Route planning tools">
             <button type="button" data-act="planLane" title="Replace the route with the passage plan along the traffic lane">LANE PLAN</button>
+            <button type="button" data-act="planCheck" title="Check every leg's corridor against the safety contour, land and separation zones">CHECK ROUTE</button>
+            <button type="button" data-act="planEdit" aria-pressed="false" title="Click the chart to add a waypoint after the selected one; drag a waypoint to move it">EDIT ON CHART</button>
           </div>
           <div class="ec-wpt-wrap">
             <table class="ec-wpt">
-              <thead><tr><th scope="col">WPT</th><th scope="col">Position</th><th scope="col" title="Cross-track limit (exercise planning guide)">XTD m</th><th scope="col" title="Turn radius">RAD m</th><th scope="col" title="Course of the leg to this waypoint">CRS</th><th scope="col" title="Length of the leg to this waypoint">DIST</th><th scope="col"><span class="ec-sr">Delete</span></th></tr></thead>
+              <thead><tr><th scope="col" class="ec-col-wp">WPT</th><th scope="col" class="ec-col-pos">Position</th><th scope="col" class="ec-col-num" title="Cross-track limit (exercise planning guide)">XTD <span class="ec-unit">m</span></th><th scope="col" class="ec-col-num" title="Turn radius">RAD <span class="ec-unit">m</span></th><th scope="col" class="ec-col-num" title="Course of the leg to this waypoint">CRS <span class="ec-unit">°T</span></th><th scope="col" class="ec-col-num" title="Length of the leg to this waypoint">DIST <span class="ec-unit">NM</span></th><th scope="col" class="ec-col-del"><span class="ec-sr">Delete</span></th></tr></thead>
               <tbody data-out="wpts"></tbody>
             </table>
           </div>
-          <p class="ec-note">XTD limits and turn radii are this exercise's planning guides. The wheel-over bar marks where the turn begins.</p>
           <ul class="ec-check" data-out="check" aria-live="polite"></ul>
-          <button type="button" data-act="plan">Close</button>
+          <p class="ec-note ec-plan-note">XTD limits and turn radii are this exercise's planning guides. The wheel-over bar marks where the turn begins.</p>
         </section>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
@@ -116,17 +121,19 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
             <dt>SF CNT</dt><dd data-out="safety">***</dd>
           </dl>
         </section>
-        <section class="ec-box" aria-label="Route information">
-          <h4>ROUTE <span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
-          <dl>
-            <dt>WPT</dt><dd data-out="wpt">***</dd>
-            <dt>BRG</dt><dd data-out="wbrg">***</dd>
-            <dt>DIST</dt><dd data-out="wdist">***</dd>
-            <dt>XTD</dt><dd data-out="xtd">***</dd>
-            <dt>CTS</dt><dd data-out="cts">***</dd>
-            <dt>NEXT</dt><dd data-out="next">***</dd>
-            <dt>WOP</dt><dd data-out="wop">***</dd>
-            <dt>TTG</dt><dd data-out="ttg">***</dd>
+        <section class="ec-box ec-route" aria-label="Route information">
+          <h4><span>ROUTE</span><span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
+          <dl class="ec-route-grid">
+            <div class="ec-rt-cell ec-rt-primary ec-rt-wpt"><dt>WPT</dt><dd data-out="wpt">***</dd></div>
+            <div class="ec-rt-cell ec-rt-primary ec-rt-xtd"><dt>XTD</dt><dd data-out="xtd">***</dd></div>
+            <div class="ec-rt-cell"><dt>BRG</dt><dd data-out="wbrg">***</dd></div>
+            <div class="ec-rt-cell"><dt>DIST</dt><dd data-out="wdist">***</dd></div>
+            <div class="ec-rt-cell"><dt>CTS</dt><dd data-out="cts">***</dd></div>
+            <div class="ec-rt-cell"><dt>TTG</dt><dd data-out="ttg">***</dd></div>
+          </dl>
+          <dl class="ec-rt-turn">
+            <div class="ec-rt-cell"><dt>NEXT CRS</dt><dd data-out="next">***</dd></div>
+            <div class="ec-rt-cell"><dt>TO WOP</dt><dd data-out="wop">***</dd></div>
           </dl>
         </section>
         <section class="ec-box" aria-label="Cursor box">
@@ -136,10 +143,10 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
         </section>
         <section class="ec-box ec-pick" aria-label="Pick report" data-out="pick" hidden></section>
         <section class="ec-box ec-alerts" aria-label="Alert box">
-          <h4>ALERT
+          <h4><span>ALERT</span><span class="ec-alert-ctl">
             <button type="button" class="ec-ack" data-act="ack" title="Acknowledge the top unacknowledged alert">ACK</button>
             <button type="button" class="ec-ack" data-act="silence" title="Silence the alert sound for 30 s">SILENCE</button>
-          </h4>
+          </span></h4>
           <ul data-out="alerts"><li class="ec-quiet">No alerts</li></ul>
         </section>
       </aside>
@@ -225,13 +232,13 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
       const [lat, lon] = P.toLatLon(w.e, w.n);
       const leg = r.legs[i - 1];
       return html`<tr data-wp="${i}" class="${i === p.selected ? 'is-sel' : ''}" aria-selected="${i === p.selected}">
-        <th scope="row"><button type="button" class="ec-wp-name" data-act="wpSelect" data-i="${i}">${esc(w.name)}</button></th>
-        <td class="ec-pos">${formatLat(lat)}<br>${formatLon(lon)}</td>
-        <td><input type="number" name="xtd" data-i="${i}" min="20" max="2000" step="10" value="${w.xtdM}" aria-label="${esc(w.name)} cross-track limit in metres"></td>
-        <td><input type="number" name="rad" data-i="${i}" min="0" max="5000" step="50" value="${w.radiusM}" aria-label="${esc(w.name)} turn radius in metres"${i === 0 || i === r.waypoints.length - 1 ? ' disabled' : ''}></td>
-        <td>${leg ? `${String(Math.round(leg.course) % 360).padStart(3, '0')}°` : '—'}</td>
-        <td>${leg ? (leg.length / NM).toFixed(2) : '—'}</td>
-        <td><button type="button" class="ec-wp-del" data-act="wpDelete" data-i="${i}" aria-label="Delete ${esc(w.name)}" title="Delete waypoint"${r.waypoints.length <= 2 ? ' disabled' : ''}>×</button></td>
+        <th scope="row" class="ec-col-wp"><button type="button" class="ec-wp-name" data-act="wpSelect" data-i="${i}">${esc(w.name)}</button></th>
+        <td class="ec-pos ec-col-pos">${formatLat(lat)}<br>${formatLon(lon)}</td>
+        <td class="ec-col-num"><input type="number" name="xtd" data-i="${i}" min="20" max="2000" step="10" value="${w.xtdM}" aria-label="${esc(w.name)} cross-track limit in metres"></td>
+        <td class="ec-col-num"><input type="number" name="rad" data-i="${i}" min="0" max="5000" step="50" value="${w.radiusM}" aria-label="${esc(w.name)} turn radius in metres"${i === 0 || i === r.waypoints.length - 1 ? ' disabled' : ''}></td>
+        <td class="ec-col-num ec-crs">${leg ? `${String(Math.round(leg.course) % 360).padStart(3, '0')}°` : '—'}</td>
+        <td class="ec-col-num ec-dist">${leg ? (leg.length / NM).toFixed(2) : '—'}</td>
+        <td class="ec-col-del"><button type="button" class="ec-wp-del" data-act="wpDelete" data-i="${i}" aria-label="Delete ${esc(w.name)}" title="Delete waypoint"${r.waypoints.length <= 2 ? ' disabled' : ''}>×</button></td>
       </tr>`;
     }).join('');
   }
@@ -250,8 +257,8 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
     if (!p.route) return;
     p.checks = checkRoute(p.route, st.area, st.settings);
     out.check.innerHTML = p.checks.length
-      ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}">${esc(f.text)}</li>`).join('')
-      : `<li class="ec-ok">Route check passed: every leg's corridor clears the ${st.settings.safetyContour} m safety contour, land and the separation zones.</li>`;
+      ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
+      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: every leg's corridor clears the ${st.settings.safetyContour} m safety contour, land and the separation zones.</span></li>`;
   }
 
   function syncForm() {
@@ -562,7 +569,7 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
     paintRouteBox(st.plan.info);
     const alerts = extra.alerts ?? [];
     const alertHtml = alerts.length
-      ? alerts.map((a) => `<li class="ec-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}${a.state === 'ack' ? '' : a.state === 'rectified' ? ' <i>(cleared)</i>' : a.flashing ? ' <i>(unack)</i>' : ''}</li>`).join('')
+      ? alerts.map((a) => `<li class="ec-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}${a.state === 'rectified' ? '<span class="ec-sr"> (cleared)</span>' : a.flashing ? '<span class="ec-sr"> (unack)</span>' : ''}</li>`).join('')
       : '<li class="ec-quiet">No alerts</li>';
     // Rewritten only on change, so the flashing of unacknowledged alerts keeps its rhythm.
     if (alertHtml !== lastAlertHtml) { out.alerts.innerHTML = alertHtml; lastAlertHtml = alertHtml; }
