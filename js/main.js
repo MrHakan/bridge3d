@@ -143,7 +143,8 @@ function pause(on) {
 
 function bindKeys() {
   window.addEventListener('keydown', (ev) => {
-    if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
+    // Keys typed in a field, a dialog or an ECDIS panel (Chart 1 scrolls with the arrows) are not helm orders.
+    if (ev.target.closest('input, select, textarea, dialog[open], .ec-settings') || ev.metaKey || ev.ctrlKey) return;
     const s = app.session;
     if (!s) return;
     const k = ev.key;

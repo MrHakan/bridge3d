@@ -494,14 +494,24 @@ function buildIstanbul(src) {
     const cls = type.split('_')[0], key = `seamark:${type}`;
     let cat = type.slice(cls.length + 1);
     const colours = t[`${key}:colour`] ?? null, topmark = t['seamark:topmark:shape'] ?? null;
-    const notes = [];
-    // OSM tags some isolated danger marks as special marks; their colours and topmark say otherwise.
-    if (cat === 'special_purpose' && (colours === 'black;red;black' || topmark === '2 spheres')) {
-      cat = 'isolated_danger'; notes.push('Tagged in OSM as a special mark; black-red-black with two black spheres is an isolated danger mark.');
+    const notes = [], source = {};
+    // OSM tags some isolated danger marks as special marks. The exercise redraws one only when
+    // both the paint and the topmark say isolated danger; one of them alone is reported, not acted on.
+    if (cat === 'special_purpose') {
+      const paint = colours === 'black;red;black', spheres = topmark === '2 spheres';
+      if (paint && spheres) {
+        cat = 'isolated_danger'; source.kind = 'special_purpose';
+        notes.push('Exercise reconstruction: OSM tags a special mark, but its black-red-black paint and two-sphere topmark are those of an isolated danger mark, so it is drawn as one.');
+      } else if (paint || spheres) {
+        notes.push(`Conflicting source: a special mark with ${paint ? 'black-red-black paint' : 'a two-sphere topmark'}, which belongs to an isolated danger mark; drawn as tagged.`);
+      }
     }
     // A south cardinal's group of six is followed by a long flash (IALA R1001); OSM often leaves it out.
     const southQuick = cat === 'cardinal' && t[`${key}:category`] === 'south' && /^V?Q$/.test(t['seamark:light:character'] ?? '') && t['seamark:light:group'] === '6';
-    if (southQuick) notes.push('Light list gives Q(6); a south cardinal shows Q(6)+LFl, as charted here.');
+    if (southQuick) {
+      source.light = lightCharacter(t, 'seamark:light:')?.chart ?? null;
+      notes.push(`Exercise reconstruction: the source gives ${source.light}; a south cardinal shows a long flash after the six (IALA R1001), so the exercise adds it.`);
+    }
     const sectors = [];
     for (let s = 1; t[`seamark:light:${s}:character`]; s++) {
       const c = lightCharacter(t, `seamark:light:${s}:`);
@@ -518,7 +528,7 @@ function buildIstanbul(src) {
         colours, pattern: t[`${key}:colour_pattern`] ?? null, shape: t[`${key}:shape`] ?? (cls === 'beacon' ? 'pile' : 'pillar'),
         topmark, light, ais: /ais/.test(t['seamark:radio_station:category'] ?? ''),
         racon: /racon/.test(t['seamark:radar_transponder:category'] ?? '') ? (t['seamark:radar_transponder:group'] ?? null) : undefined,
-        ...(notes.length ? { notes } : {}) };
+        ...(notes.length ? { notes } : {}), ...(Object.keys(source).length ? { source } : {}) };
       if (rec.racon === undefined) delete rec.racon;
       (cls === 'buoy' ? buoys : beacons).push(rec);
       continue;

@@ -104,31 +104,34 @@ try {
     });
     assert.equal(a.owners, a.marks, 'one 3D mark per charted buoy, beacon and light');
     assert.equal(a.lights, a.lit, 'one light per lit aid');
-    // The quickest-flashing light in sight and in range shows when its character is lit and hides when eclipsed.
+    // The quickest-flashing light in sight and in range, held at set simulation times (the session
+    // paused, so a slow renderer sees the same instants): shown in the middle of every lit step,
+    // hidden in the middle of every eclipse.
     const seen = await page.evaluate(async () => {
-      const { colourAt } = await import('./js/chart/lights.js');
-      const aids = bridge3d.view3d.aids;
+      const s = bridge3d.session, aids = bridge3d.view3d.aids;
       const cam = bridge3d.view3d.scene.camera.position;
       const inRange = (l) => l.sight && l.luminousNm * 1852 * 0.8 > Math.hypot(l.sprite.position.x - cam.x, l.sprite.position.z - cam.z);
       const l = aids.lights.filter((x) => inRange(x) && !x.light.sectors.length && x.light.character.steps.length > 1)
         .sort((a, b) => a.light.character.cycle - b.light.character.cycle)[0];
       if (!l) return { chart: null };
-      return new Promise((done) => {
-        const counts = { onShown: 0, offHidden: 0, samples: 0 };
-        const t0 = performance.now();
-        const tick = () => {
-          const lit = !!colourAt(l.light.character, bridge3d.session.time + l.owner.phase);
-          counts.samples++;
-          if (lit && l.sprite.visible) counts.onShown++;
-          if (!lit && !l.sprite.visible) counts.offHidden++;
-          if ((counts.onShown && counts.offHidden) || performance.now() - t0 > 25000) done({ chart: l.light.chart, ...counts });
-          else requestAnimationFrame(tick);
-        };
-        tick();
-      });
+      const frames = (n) => new Promise((done) => { const f = () => (--n > 0 ? requestAnimationFrame(f) : done()); requestAnimationFrame(f); });
+      const c = l.light.character, out = [];
+      s.paused = true;
+      const base = Math.ceil((s.time + s.acc) / c.cycle + 2) * c.cycle;
+      let acc = 0;
+      for (const p of c.steps) {
+        s.time = base + acc + p.d / 2 - l.owner.phase - s.acc;
+        acc += p.d;
+        await frames(3);
+        out.push({ lit: p.on, shown: l.sprite.visible, at: Math.round((acc - p.d / 2) * 100) / 100 });
+      }
+      s.paused = false;
+      return { chart: l.light.chart, out };
     });
     assert.ok(seen.chart, 'a flashing light is in sight and in range');
-    assert.ok(seen.onShown > 0 && seen.offHidden > 0, `${seen.chart}: shown while lit ${seen.onShown}, hidden while eclipsed ${seen.offHidden} of ${seen.samples} frames`);
+    const wrong = seen.out.filter((p) => p.lit !== p.shown);
+    assert.equal(wrong.length, 0, `${seen.chart}: ${wrong.map((p) => `${p.lit ? 'dark while lit' : 'shown while eclipsed'} at ${p.at} s`).join(', ')}`);
+    assert.ok(seen.out.some((p) => p.lit) && seen.out.some((p) => !p.lit));
   });
 
   await step('helm and telegraph answer the keyboard', async () => {
@@ -174,6 +177,7 @@ try {
     // Chart 1 symbol browser: opens over the chart, draws its symbols, closes with Escape.
     await page.click('#ecdis-panel [data-act="chart1"]');
     assert.ok(await page.isVisible('#ecdis-panel [data-out="chart1"]'));
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="chart1"]', 'aria-pressed'), 'true');
     assert.ok(!(await page.isVisible('#ecdis-panel [data-out="settings"]')));
     const c1 = await page.evaluate(() => {
       const list = document.querySelector('#ecdis-panel [data-out="chart1"]');
@@ -184,14 +188,39 @@ try {
         for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) return true;
         return false;
       }).length;
-      return { syms: syms.length, inked, rhythms: list.querySelectorAll('canvas.ec-rhythm').length, text: list.textContent };
+      // A rhythm strip's lit steps: columns brighter than the eclipse well, read along the middle row.
+      const litColumns = (c) => {
+        const d = c.getContext('2d').getImageData(0, Math.floor(c.height / 2), c.width, 1).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 150) n++;
+        return n / c.width;
+      };
+      const strips = [...list.querySelectorAll('canvas.ec-rhythm')];
+      const wreck = strips.find((c) => /Al\.Fl\.BuY\.3s/.test(c.getAttribute('aria-label')));
+      return { syms: syms.length, inked, rhythms: strips.length, text: list.textContent,
+        dark: strips.filter((c) => litColumns(c) === 0).map((c) => c.getAttribute('aria-label')),
+        wreckLit: wreck ? litColumns(wreck) : null };
     });
     assert.ok(c1.syms >= 30 && c1.inked === c1.syms, `symbols drawn: ${c1.inked}/${c1.syms}`);
     assert.ok(c1.rhythms >= 20, `rhythm strips: ${c1.rhythms}`);
+    assert.deepEqual(c1.dark, [], 'every rhythm strip shows its lit steps');
+    // Emergency wreck: blue 1 s and yellow 1 s of a 3 s cycle are lit.
+    assert.ok(c1.wreckLit > 0.55 && c1.wreckLit < 0.75, `wreck strip lit ${c1.wreckLit}`);
     assert.match(c1.text, /South cardinal mark/);
     assert.match(c1.text, /Q\(6\)\+LFl\.W\.15s/);
+    // The arrows scroll the list; they are not helm orders.
+    const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), helm0, 'arrow keys in Chart 1 leave the helm alone');
     await page.keyboard.press('Escape');
     assert.ok(!(await page.isVisible('#ecdis-panel [data-out="chart1"]')));
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1', 'focus is back on the CHART 1 button');
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="chart1"]', 'aria-pressed'), 'false');
+    // The Close button closes it too, and also gives focus back.
+    await page.click('#ecdis-panel [data-act="chart1"]');
+    await page.click('#ecdis-panel [data-act="chart1Close"]');
+    assert.ok(!(await page.isVisible('#ecdis-panel [data-out="chart1"]')));
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1');
   });
 
   await step('radar controls and the ECDIS radar overlay', async () => {

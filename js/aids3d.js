@@ -14,7 +14,7 @@
    instanced mesh each; one glow sprite per light.
    ========================================================================== */
 
-import { chartLights, sectorFor, colourAt, luminousRange, geographicRange } from './chart/lights.js';
+import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange } from './chart/lights.js';
 import { markColours, markPattern, markTopmark, topmarkColour } from './chart/iala.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
 
@@ -197,7 +197,11 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         g = new THREE.LatheGeometry(pts, seg);
       }
     } else if (kind === 'stripe') g = new THREE.CylinderGeometry(ratio * 1.015, 1.015, 0.92, 3, 1, true, 0, Math.PI / 4);
-    else if (kind === 'sphStripe') g = new THREE.SphereGeometry(1.015, 4, lite ? 8 : 12, 0, Math.PI / 4);
+    else if (kind === 'sphBand') {
+      // Band i of n, top first, on the outside of a spherical buoy.
+      const [i, n] = arg.split('/').map(Number);
+      g = new THREE.SphereGeometry(1.012, seg, lite ? 3 : 5, 0, Math.PI * 2, (i / n) * Math.PI, Math.PI / n);
+    } else if (kind === 'sphStripe') g = new THREE.SphereGeometry(1.015, 4, lite ? 8 : 12, 0, Math.PI / 4);
     else if (kind === 'ring') {
       g = new THREE.TorusGeometry(1, 0.055, lite ? 6 : 8, seg);
       g.rotateX(Math.PI / 2);
@@ -361,10 +365,10 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       if (pattern === 'vertical' && colours.length > 1) {
         part(owner, 'sphere', colours[1], [0, 0.6, 0], [1.4, 1.4, 1.4]);
         for (let k = 0; k < 8; k += 2) part(owner, 'sphStripe', colours[0], [0, 0.6, 0], [1.4, 1.4, 1.4], [0, (k * Math.PI) / 4, 0]);
-      } else {
-        part(owner, 'sphere', colours[0], [0, 0.6, 0], [1.4, 1.4, 1.4]);
-        if (colours.length > 1) banded(owner, colours, pattern, -0.4, 2.1, 1.15, 1.0);
-      }
+      } else if (colours.length > 1) {
+        // Horizontal bands on the sphere's own surface, top colour first.
+        for (let i = 0; i < colours.length; i++) part(owner, `sphBand:${i}/${colours.length}`, colours[i], [0, 0.6, 0], [1.4, 1.4, 1.4]);
+      } else part(owner, 'sphere', colours[0], [0, 0.6, 0], [1.4, 1.4, 1.4]);
       if (!lite) part(owner, 'ring', 'steel', [0, 0.28, 0], [1.39, 1.39, 1.39]);
       top = 2.02; washR = 2.2;
     } else if (shape === 'spar') {
@@ -502,6 +506,12 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     const built = kind === 'buoy' ? buoy(owner, src) : kind === 'beacon' ? beacon(owner, src, ground) : lightStructure(owner, src, ground);
     owner.lightY = built.lightY;
     owner.washR = built.washR ?? 0;
+    // A charted elevation far above the drawn lamp (a coarse terrain model, or a source
+    // error) is reported rather than drawn as a tower of that height.
+    const charted = kind === 'light' ? src.light.height : null;
+    if (charted !== null && Math.abs(built.lightY - charted) > 10) {
+      owner.heightNote = `charted ${charted} m; the lamp is drawn ${Math.round(built.lightY)} m up on the modelled ground (${Math.round(ground)} m), so check the source`;
+    }
     owner.lit = light ?? null;
     owners.push(owner);
   };
@@ -594,7 +604,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     group.add(streakMesh);
   }
 
-  let cursor = 0;
+  let cursor = 0, lastT = null;
   const cam = new THREE.Vector3();
   const losPt = [0, 0, 0];
   const dimCol = new THREE.Color(), litCol = new THREE.Color(), reflCol = new THREE.Color(), lensTint = new THREE.Color();
@@ -607,6 +617,11 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
      *   lineOfSight(to:number[]):boolean, glowScale(d:number):number}} view
      */
     update(t, view) {
+      // Each light shows what it did over the simulation time since the last frame, so a
+      // flash shorter than a frame is not missed; a jump or a pause gives the instant.
+      const span = lastT === null ? 0 : t - lastT;
+      const t0 = span > 0 && span < 1 ? lastT : t;
+      lastT = t;
       // Floating marks ride the swell.
       for (let oi = 0; oi < owners.length; oi++) {
         const o = owners[oi];
@@ -663,21 +678,23 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         let on = 0;
         let c = null;
         if (sector && shine > 0) {
-          c = colourAt(sector.character, t + l.owner.phase);
-          if (c) on = 1;
+          const lv = lightLevel(sector.character, t0 + l.owner.phase, t + l.owner.phase);
+          on = lv.level;
+          c = lv.colour;
           if (l.visNm !== view.visNm || l.sector !== sector) {
             l.visNm = view.visNm; l.sector = sector;
-            l.luminousNm = luminousRange(sector.range ?? l.rangeNm, view.visNm);
+            l.luminousNm = luminousRange(sector.rangeUsed ?? l.rangeNm, view.visNm);
           }
         }
         if (c && c !== l.shown) { l.sprite.material.color.setHex(GLOW[c] ?? GLOW.white); l.shown = c; }
-        l.level += (on - l.level) * Math.min(1, view.frameDt * 14);
-        const reach = Math.min(l.luminousNm ?? 0, geographicRange(l.owner.lightY, eye)) * NM;
+        l.level = on;
+        // The geographic range runs from the light's charted (or assumed) focal height.
+        const reach = Math.min(l.luminousNm ?? 0, geographicRange(l.light.heightUsed, eye)) * NM;
         const fade = (1 - smooth(reach * 0.8, reach, d)) * l.sight * shine;
         const o = l.level * fade;
         const vis = o > 0.01;
         l.sprite.visible = vis;
-        const nomRange = sector?.range ?? l.rangeNm;
+        const nomRange = sector?.rangeUsed ?? l.rangeNm;
         if (vis) {
           // Brighter lights (larger nominal range) get a slightly larger halo; far lights get a gentle twinkle (Full FX).
           const rangeBoost = 0.88 + 0.56 * smooth(3, 18, nomRange);

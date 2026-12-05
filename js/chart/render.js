@@ -745,20 +745,55 @@ export function createChartRenderer(canvas) {
   }
 
   /**
-   * A light's rhythm over one full cycle as a strip: lit steps in their
-   * colour, eclipses dark, with a 1 s grid; `t` (s) moves a live cursor.
+   * One cycle of a light's rhythm on a 1 s grid, with a cursor at time t. The
+   * grid and the lit steps are drawn once per palette and size and reused;
+   * each call adds only the active step and the cursor.
    */
+  let rhythmCache = null;
   function drawRhythm(character, paletteId = 'day', t = null) {
     resize();
-    const P = PALETTES[paletteId] ?? PALETTES.day;
     screen();
-    // Palette-tuned instrument well: eclipses stay dark while lit steps take the palette's S-52 colours.
-    ctx.fillStyle = paletteId === 'night' ? '#04070b' : paletteId === 'dusk' ? '#080e16' : '#0c1520';
-    ctx.fillRect(0, 0, w, h);
     const pad = 2;
     const span = Math.max(1, w - pad * 2);
     const cycle = character.cycle || 1, k = span / cycle;
     const phase = t !== null ? (((t % cycle) + cycle) % cycle) : -1;
+    const barH = Math.max(4, h - 6);
+    const key = `${paletteId}|${canvas.width}x${canvas.height}|${character.text}|${cycle}`;
+    if (rhythmCache?.key === key) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(rhythmCache.image, 0, 0);
+      ctx.restore();
+    } else {
+      drawRhythmBase(character, paletteId, pad, k, cycle, barH);
+      const image = rhythmCache?.image ?? document.createElement('canvas');
+      image.width = canvas.width; image.height = canvas.height;
+      image.getContext('2d').drawImage(canvas, 0, 0);
+      rhythmCache = { key, image };
+    }
+    if (t === null) return;
+    // The step lit now gets a brighter top edge.
+    let acc = 0;
+    for (const s of character.steps) {
+      if (s.on && phase >= acc && phase < acc + s.d) {
+        ctx.fillStyle = paletteId === 'night' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.42)';
+        ctx.fillRect(pad + acc * k, 2, Math.max(1.5, s.d * k), 1);
+      }
+      acc += s.d;
+    }
+    const cx = Math.round(pad + phase * k) + 0.5;
+    const curInk = paletteId === 'night' ? 'rgba(150,196,225,0.72)' : paletteId === 'dusk' ? 'rgba(200,228,248,0.88)' : '#f2f9ff';
+    ctx.strokeStyle = curInk; ctx.lineWidth = 1.25;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+    ctx.fillStyle = curInk;
+    ctx.beginPath(); ctx.moveTo(cx - 2.5, 0); ctx.lineTo(cx + 2.5, 0); ctx.lineTo(cx, 3); ctx.closePath(); ctx.fill();
+  }
+
+  function drawRhythmBase(character, paletteId, pad, k, cycle, barH) {
+    const P = PALETTES[paletteId] ?? PALETTES.day;
+    // Palette-tuned instrument well: eclipses stay dark while lit steps take the palette's S-52 colours.
+    ctx.fillStyle = paletteId === 'night' ? '#04070b' : paletteId === 'dusk' ? '#080e16' : '#0c1520';
+    ctx.fillRect(0, 0, w, h);
     // Subtle 1 s vertical grid (5 s when cycle > 24 s) with emphasized 5 s major rules.
     const step = cycle > 24 ? 5 : 1;
     const minorGrid = paletteId === 'night' ? 'rgba(130,160,190,0.09)' : paletteId === 'dusk' ? 'rgba(155,185,215,0.12)' : 'rgba(175,205,235,0.16)';
@@ -776,17 +811,15 @@ export function createChartRenderer(canvas) {
     ctx.beginPath(); ctx.moveTo(pad, railY); ctx.lineTo(w - pad, railY); ctx.stroke();
     // Lit steps in the active palette's colours.
     let acc = 0;
-    const barH = Math.max(4, h - 6);
     for (const s of character.steps) {
       if (s.on) {
         const x0 = pad + acc * k;
         const bw = Math.max(1.5, s.d * k);
-        const active = phase >= acc && phase < acc + s.d;
         ctx.fillStyle = P[COLOUR_TOKEN[s.colour] ?? 'CHMGD'];
+        ctx.globalAlpha = s.level ?? 1;
         ctx.fillRect(x0, 2, bw, barH);
-        ctx.fillStyle = active
-          ? (paletteId === 'night' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.42)')
-          : (paletteId === 'night' ? 'rgba(255,255,255,0.08)' : paletteId === 'dusk' ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.28)');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = paletteId === 'night' ? 'rgba(255,255,255,0.08)' : paletteId === 'dusk' ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.28)';
         ctx.fillRect(x0, 2, bw, 1);
       }
       acc += s.d;
@@ -801,14 +834,6 @@ export function createChartRenderer(canvas) {
       ctx.moveTo(sx, h - (major ? 4 : 2.5)); ctx.lineTo(sx, h);
     }
     ctx.stroke();
-    if (t !== null) {
-      const cx = Math.round(pad + phase * k) + 0.5;
-      const curInk = paletteId === 'night' ? 'rgba(150,196,225,0.72)' : paletteId === 'dusk' ? 'rgba(200,228,248,0.88)' : '#f2f9ff';
-      ctx.strokeStyle = curInk; ctx.lineWidth = 1.25;
-      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
-      ctx.fillStyle = curInk;
-      ctx.beginPath(); ctx.moveTo(cx - 2.5, 0); ctx.lineTo(cx + 2.5, 0); ctx.lineTo(cx, 3); ctx.closePath(); ctx.fill();
-    }
   }
 
   return {

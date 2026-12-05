@@ -67,7 +67,7 @@ export function createEcdis(root, { onPick } = {}) {
               <h3>Chart 1 — aids to navigation</h3>
               <span class="ec-c1-badge">INT 1 · IALA A</span>
             </div>
-            <button type="button" class="ec-c1-close" data-act="chart1">Close</button>
+            <button type="button" class="ec-c1-close" data-act="chart1Close">Close</button>
           </header>
           <p class="ec-note ec-c1-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle on a 1 s grid.</p>
           <div class="ec-chart1-list" data-out="chart1List"></div>
@@ -184,8 +184,16 @@ export function createEcdis(root, { onPick } = {}) {
     if (!out.chart1.hidden) paintChart1();
   }
 
-  /* Chart 1 symbol browser: built on first opening, repainted in the current palette. */
-  let chart1 = null;
+  /*
+   * Chart 1 symbol browser: built on first opening, repainted in the current
+   * palette. The rhythm cursors move only when the simulation time does, and
+   * only the strips scrolled into view are repainted.
+   */
+  let chart1 = null, chart1Time = null, chart1Opener = null;
+  const chart1Seen = new Set();
+  const chart1Observer = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => { for (const e of entries) (e.isIntersecting ? chart1Seen.add(e.target) : chart1Seen.delete(e.target)); }, { root: out.chart1List })
+    : null;
   function buildChart1() {
     chart1 = [];
     const cat = chart1Catalogue();
@@ -208,16 +216,31 @@ export function createEcdis(root, { onPick } = {}) {
           </li>`).join('')}</ul>
       </section>`).join('');
     const at = (key) => { const [si, ii] = key.split('.').map(Number); return cat[si].items[ii]; };
-    for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym' });
-    for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm' });
+    for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym', el: c });
+    for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) {
+      chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm', el: c });
+      chart1Observer?.observe(c);
+    }
   }
+  /** Repaints everything (t null: on opening or a palette change) or moves the rhythm cursors to time t. */
   function paintChart1(t = null) {
     if (!chart1) buildChart1();
+    if (t !== null && t === chart1Time) return;
+    if (t !== null) chart1Time = t;
     const pal = st.settings.palette;
     for (const c of chart1) {
       if (c.kind === 'sym') { if (t === null) c.r.drawSymbol(c.entry, pal); }
-      else c.r.drawRhythm(c.entry.record.character, pal, t);
+      else if (t === null || !chart1Observer || chart1Seen.has(c.el)) c.r.drawRhythm(c.entry.record.character, pal, t ?? chart1Time);
     }
+  }
+  /** Closes Chart 1 and gives focus back to whatever opened it. */
+  function closeChart1() {
+    if (out.chart1.hidden) return;
+    out.chart1.hidden = true;
+    syncForm();
+    const back = chart1Opener?.isConnected && !chart1Opener.closest('[hidden]') ? chart1Opener : buttons.chart1;
+    chart1Opener = null;
+    back.focus({ preventScroll: true });
   }
 
   form.addEventListener('change', () => {
@@ -236,10 +259,14 @@ export function createEcdis(root, { onPick } = {}) {
   const actions = {
     charts() { form.hidden = !form.hidden; if (!form.hidden) out.chart1.hidden = true; syncForm(); },
     chart1() {
-      out.chart1.hidden = !out.chart1.hidden;
-      if (!out.chart1.hidden) { form.hidden = true; out.chart1.focus({ preventScroll: true }); }
+      if (!out.chart1.hidden) { closeChart1(); return; }
+      chart1Opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : buttons.chart1;
+      out.chart1.hidden = false;
+      form.hidden = true;
       syncForm();
+      out.chart1.focus({ preventScroll: true });
     },
+    chart1Close() { closeChart1(); },
     chartOnly() { st.chartOnly = !st.chartOnly; syncForm(); },
     stnd() {
       // The IMO standard display: layers only; the mariner's safety settings stay as set.
@@ -266,8 +293,7 @@ export function createEcdis(root, { onPick } = {}) {
   out.chart1.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     ev.stopPropagation();
-    actions.chart1();
-    buttons.chart1.focus();
+    closeChart1();
   });
 
   /* Chart interaction: drag to pan, wheel to change range, click to pick. */

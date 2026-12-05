@@ -221,9 +221,12 @@ export async function createView3d({ host, entries, lite = false }) {
     if (dist < 1) return false;
     rayDir.divideScalar(dist);
     const holder = ownVisual.holder;
+    // place() has moved the holder since the last render; bring its matrix up to date.
+    holder.updateWorldMatrix(true, false);
     eyeLocal.copy(camera.position);
     holder.worldToLocal(eyeLocal);
-    const key = `${ownVisual.ship.spec.seed}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
+    // A new visual (another ship or configuration) or another eye position starts a new cache.
+    const key = `${ownVisual.built.group.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
     if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
     holder.getWorldQuaternion(shipTurn).invert();
     const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
@@ -232,6 +235,8 @@ export async function createView3d({ host, entries, lite = false }) {
     const bucket = az * 1000 + el;
     let near = occlusion.near.get(bucket);
     if (near === undefined) {
+      // The ray needs every part's world matrix as placed this frame, not as last rendered.
+      holder.updateMatrixWorld(true);
       ray.set(camera.position, rayDir);
       ray.near = 0.3;
       ray.far = ownVisual.ship.spec.L * 1.2;
@@ -378,7 +383,8 @@ export async function createView3d({ host, entries, lite = false }) {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
     });
-    aids?.update(session.time, {
+    // The aids' lights read the continuous simulation clock, not the 0.25 s physics steps.
+    aids?.update(session.time + session.acc, {
       camera, dayMix, visNm: session.vis.nm ?? 10, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt
     });
