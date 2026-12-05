@@ -16,7 +16,7 @@ import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.2.0';
 const NM = 1852;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
@@ -143,7 +143,8 @@ function pause(on) {
 
 function bindKeys() {
   window.addEventListener('keydown', (ev) => {
-    if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
+    // Keys typed in a field, a dialog or an ECDIS panel (Chart 1 scrolls with the arrows) are not helm orders.
+    if (ev.target.closest('input, select, textarea, dialog[open], .ec-settings') || ev.metaKey || ev.ctrlKey) return;
     const s = app.session;
     if (!s) return;
     const k = ev.key;

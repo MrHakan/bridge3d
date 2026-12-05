@@ -17,8 +17,8 @@ makes no third-party requests and runs offline once loaded.
 
 | Station | What it does |
 |---|---|
-| Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted bridges are built across the strait. |
-| ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS targets, EBL/VRM, pick report, radar overlay. |
+| Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
+| ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS targets, EBL/VRM, pick report, radar overlay, and a **CHART 1** symbol browser for buoys, beacons and light characters. |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. |
 | Conning | Helm order and rudder angle, engine telegraph, heading, COG/SOG, STW, rate of turn, depth, UKC, wind, passage progress and alerts. |
 
@@ -85,8 +85,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 
 ## Roadmap
 
-1. **M1** — ECDIS, radar and 3D bridge over both areas (this release).
-2. **M2** — IALA buoyage and lights in full, Chart 1 symbol browser.
+1. **M1** — ECDIS, radar and 3D bridge over both areas.
+2. **M2** — IALA buoyage and lights in full, Chart 1 symbol browser (this release).
 3. **M3** — Route planning, cross-track distance, ECDIS alarms.
 4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters.
 5. **M5** — Loading and stability, squat and dynamic UKC.

@@ -11,6 +11,7 @@
 
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
+import { buildAids } from './aids3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -52,6 +53,7 @@ export async function createView3d({ host, entries, lite = false }) {
   const visuals = new Map();
   const tmp = new THREE.Vector3();
   let world = null;
+  let aids = null;
   let worldArea = null;
   let chartBridges = null;
   let cityLights = null;
@@ -197,7 +199,53 @@ export async function createView3d({ host, entries, lite = false }) {
       return a.y + dy * t < top;
     };
     for (const v of visuals.values()) if (check(v)) return false;
-    return true;
+    return !ownStructureBlocks(to);
+  }
+
+  /**
+   * Own ship's superstructure, masts and cargo hide lights behind them (the
+   * glow sprites draw without a depth test). Transparent parts such as
+   * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
+   * direction is cached per 1° of relative bearing and 0.5° of elevation and
+   * worked out by one ray the first time that direction is asked.
+   */
+  const ray = new THREE.Raycaster();
+  const rayHits = [];
+  const rayDir = new THREE.Vector3(), eyeLocal = new THREE.Vector3(), shipTurn = new THREE.Quaternion();
+  const occlusion = { key: '', near: new Map() };
+  const opaque = (o) => o.isMesh && o.visible && !(Array.isArray(o.material) ? o.material.every((m) => m.transparent) : o.material?.transparent);
+  function ownStructureBlocks(to) {
+    if (!ownVisual) return false;
+    rayDir.set(to[0], to[1], to[2]).sub(camera.position);
+    const dist = rayDir.length();
+    if (dist < 1) return false;
+    rayDir.divideScalar(dist);
+    const holder = ownVisual.holder;
+    // place() has moved the holder since the last render; bring its matrix up to date.
+    holder.updateWorldMatrix(true, false);
+    eyeLocal.copy(camera.position);
+    holder.worldToLocal(eyeLocal);
+    // A new visual (another ship or configuration) or another eye position starts a new cache.
+    const key = `${ownVisual.built.group.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
+    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
+    holder.getWorldQuaternion(shipTurn).invert();
+    const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
+    const az = Math.round(Math.atan2(local.x, local.z) / RAD) & 511;
+    const el = Math.round(Math.asin(Math.max(-1, Math.min(1, local.y))) / RAD * 2) + 180;
+    const bucket = az * 1000 + el;
+    let near = occlusion.near.get(bucket);
+    if (near === undefined) {
+      // The ray needs every part's world matrix as placed this frame, not as last rendered.
+      holder.updateMatrixWorld(true);
+      ray.set(camera.position, rayDir);
+      ray.near = 0.3;
+      ray.far = ownVisual.ship.spec.L * 1.2;
+      rayHits.length = 0;
+      ray.intersectObject(ownVisual.built.group, true, rayHits);
+      near = rayHits.find((h) => opaque(h.object))?.distance ?? Infinity;
+      occlusion.near.set(bucket, near);
+    }
+    return near < dist;
   }
 
   let sightCursor = 0;
@@ -262,6 +310,7 @@ export async function createView3d({ host, entries, lite = false }) {
     };
     for (const v of visuals.values()) for (const l of v.lights) take(l.sprite);
     if (world?.beacons) for (const b of world.beacons) take(b.sprite);
+    if (aids) for (const sp of aids.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -334,6 +383,11 @@ export async function createView3d({ host, entries, lite = false }) {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
     });
+    // The aids' lights read the continuous simulation clock, not the 0.25 s physics steps.
+    aids?.update(session.time + session.acc, {
+      camera, dayMix, visNm: session.vis.nm ?? 10, restricted: session.vis.restricted,
+      chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt
+    });
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
     reflectLights();
@@ -344,10 +398,18 @@ export async function createView3d({ host, entries, lite = false }) {
     if (worldArea === area) return;
     world?.dispose();
     chartBridges?.dispose();
+    aids?.dispose();
     cityLights?.dispose();
-    world = buildWorld(THREE, area.scenario, { lite: scene.lite, glowTexture, materials });
+    // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
+    const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
+    world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
     worldArea = area;
     root.add(world.group);
+    aids = buildAids(THREE, area, {
+      glowTexture, lite: scene.lite,
+      groundAt: (e, n) => Math.max(world.groundAt(e, n), area.scenario.heightAt?.(e, n) ?? -Infinity)
+    });
+    root.add(aids.group);
     // colreg3d's world builds its own east–west bridge; charted bridges at any angle are built here.
     chartBridges = area.scenario.bridge ? null : buildChartBridges(area);
     if (chartBridges) root.add(chartBridges.group);
@@ -824,6 +886,7 @@ export async function createView3d({ host, entries, lite = false }) {
     scene, look,
     get fps() { return scene.fps; },
     get world() { return world; },
+    get aids() { return aids; },
     /** Visual count and frames drawn, for tests. */
     get ships() { return visuals.size; },
     get renders() { return renders; },
@@ -850,6 +913,7 @@ export async function createView3d({ host, entries, lite = false }) {
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
+      aids?.dispose();
       cityLights?.dispose();
       dotTexture.dispose();
       glowTexture.dispose();

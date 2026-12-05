@@ -8,6 +8,7 @@
    ========================================================================== */
 
 import { createChartRenderer, RANGES_NM, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
+import { chart1Catalogue } from './chart/chart1.js';
 import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './chart/s52.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
@@ -23,6 +24,7 @@ export function createEcdis(root, { onPick } = {}) {
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
       <button type="button" class="ec-mode" data-act="charts" aria-pressed="false" title="Chart display settings">CHARTS</button>
+      <button type="button" class="ec-mode" data-act="chart1" aria-pressed="false" title="Chart 1: the symbols for buoys, beacons and lights">CHART 1</button>
       <span class="ec-mode is-off" title="Route planning arrives with routes and alarms">PLAN</span>
       <button type="button" class="ec-toggle" data-act="chartOnly" aria-pressed="false" title="Hide own ship, targets and tools">CHART ONLY</button>
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
@@ -59,6 +61,17 @@ export function createEcdis(root, { onPick } = {}) {
           <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
           <button type="button" data-act="charts">Close</button>
         </form>
+        <section class="ec-settings ec-chart1" data-out="chart1" hidden aria-label="Chart 1 symbols" tabindex="-1">
+          <header class="ec-c1-head">
+            <div class="ec-c1-title-wrap">
+              <h3>Chart 1 — aids to navigation</h3>
+              <span class="ec-c1-badge">INT 1 · IALA A</span>
+            </div>
+            <button type="button" class="ec-c1-close" data-act="chart1Close">Close</button>
+          </header>
+          <p class="ec-note ec-c1-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle on a 1 s grid.</p>
+          <div class="ec-chart1-list" data-out="chart1List"></div>
+        </section>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
         <section class="ec-box" aria-label="Sensor box">
@@ -166,7 +179,68 @@ export function createEcdis(root, { onPick } = {}) {
     press(buttons.ais, st.ais);
     press(buttons.chartOnly, st.chartOnly);
     press(buttons.charts, !form.hidden);
+    press(buttons.chart1, !out.chart1.hidden);
     root.dataset.palette = S.palette;
+    if (!out.chart1.hidden) paintChart1();
+  }
+
+  /*
+   * Chart 1 symbol browser: built on first opening, repainted in the current
+   * palette. The rhythm cursors move only when the simulation time does, and
+   * only the strips scrolled into view are repainted.
+   */
+  let chart1 = null, chart1Time = null, chart1Opener = null;
+  const chart1Seen = new Set();
+  const chart1Observer = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => { for (const e of entries) (e.isIntersecting ? chart1Seen.add(e.target) : chart1Seen.delete(e.target)); }, { root: out.chart1List })
+    : null;
+  function buildChart1() {
+    chart1 = [];
+    const cat = chart1Catalogue();
+    const cycleLabel = (rec) => {
+      const c = rec.character;
+      if (c.kind === 'F' && !c.alternating) return 'fixed';
+      return `${Math.round(c.cycle * 10) / 10} s`;
+    };
+    out.chart1List.innerHTML = cat.map((s, si) => html`
+      <section class="ec-c1-sec" aria-label="${esc(s.title)}">
+        <h4 class="ec-c1-sec-head"><span class="ec-ref">${esc(s.ref)}</span><span class="ec-c1-sec-title">${esc(s.title)}</span><span class="ec-c1-count">${s.items.length}</span></h4>
+        <ul class="ec-c1-grid">${s.items.map((it, ii) => html`
+          <li class="ec-c1-card">
+            <div class="ec-c1-tile"><canvas class="ec-sym" data-sym="${si}.${ii}" width="64" height="64" aria-hidden="true"></canvas></div>
+            <div class="ec-c1-meta">
+              <div class="ec-c1-row"><b class="ec-c1-name">${esc(it.title)}</b>${it.label ? html`<code class="ec-c1-code">${esc(it.label)}</code>` : ''}</div>
+              <p class="ec-c1-desc">${esc(it.text)}</p>
+              ${it.record ? html`<div class="ec-c1-rhythm-wrap"><canvas class="ec-rhythm" data-rhythm="${si}.${ii}" width="180" height="16" role="img" aria-label="Rhythm of ${esc(it.label)} over ${it.record.character.cycle} s"></canvas><span class="ec-c1-cycle">${cycleLabel(it.record)}</span></div>` : ''}
+            </div>
+          </li>`).join('')}</ul>
+      </section>`).join('');
+    const at = (key) => { const [si, ii] = key.split('.').map(Number); return cat[si].items[ii]; };
+    for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym', el: c });
+    for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) {
+      chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm', el: c });
+      chart1Observer?.observe(c);
+    }
+  }
+  /** Repaints everything (t null: on opening or a palette change) or moves the rhythm cursors to time t. */
+  function paintChart1(t = null) {
+    if (!chart1) buildChart1();
+    if (t !== null && t === chart1Time) return;
+    if (t !== null) chart1Time = t;
+    const pal = st.settings.palette;
+    for (const c of chart1) {
+      if (c.kind === 'sym') { if (t === null) c.r.drawSymbol(c.entry, pal); }
+      else if (t === null || !chart1Observer || chart1Seen.has(c.el)) c.r.drawRhythm(c.entry.record.character, pal, t ?? chart1Time);
+    }
+  }
+  /** Closes Chart 1 and gives focus back to whatever opened it. */
+  function closeChart1() {
+    if (out.chart1.hidden) return;
+    out.chart1.hidden = true;
+    syncForm();
+    const back = chart1Opener?.isConnected && !chart1Opener.closest('[hidden]') ? chart1Opener : buttons.chart1;
+    chart1Opener = null;
+    back.focus({ preventScroll: true });
   }
 
   form.addEventListener('change', () => {
@@ -183,7 +257,16 @@ export function createEcdis(root, { onPick } = {}) {
   });
 
   const actions = {
-    charts() { form.hidden = !form.hidden; syncForm(); },
+    charts() { form.hidden = !form.hidden; if (!form.hidden) out.chart1.hidden = true; syncForm(); },
+    chart1() {
+      if (!out.chart1.hidden) { closeChart1(); return; }
+      chart1Opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : buttons.chart1;
+      out.chart1.hidden = false;
+      form.hidden = true;
+      syncForm();
+      out.chart1.focus({ preventScroll: true });
+    },
+    chart1Close() { closeChart1(); },
     chartOnly() { st.chartOnly = !st.chartOnly; syncForm(); },
     stnd() {
       // The IMO standard display: layers only; the mariner's safety settings stay as set.
@@ -206,6 +289,11 @@ export function createEcdis(root, { onPick } = {}) {
   root.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-act]');
     if (b && root.contains(b)) actions[b.dataset.act]?.();
+  });
+  out.chart1.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.stopPropagation();
+    closeChart1();
   });
 
   /* Chart interaction: drag to pan, wheel to change range, click to pick. */
@@ -284,6 +372,7 @@ export function createEcdis(root, { onPick } = {}) {
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null
     });
+    if (chart1 && !out.chart1.hidden) paintChart1(session.time);
     textClock -= dt;
     if (textClock > 0) return;
     textClock = 0.25;

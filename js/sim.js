@@ -10,6 +10,7 @@ import {
   colregEntryId, overGround, underKeel, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
+import { markWarnings } from './chart/iala.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -17,9 +18,10 @@ export const TRACK_INTERVAL = 10;       // s between past-track points
 export const TRACK_POINTS = 1080;       // three hours
 
 export const VISIBILITY = Object.freeze({
-  clear: { label: 'Clear', fogNear: 1500, fogFar: 14000, restricted: false, haze: 0 },
-  haze: { label: 'Haze — about 2 nm', fogNear: 500, fogFar: 4800, restricted: true, haze: 0.6 },
-  fog: { label: 'Fog — about 0.3 nm', fogNear: 30, fogFar: 750, restricted: true, haze: 1 }
+  // nm: meteorological visibility for light ranges (js/chart/lights.js); fog planes for the 3D view.
+  clear: { label: 'Clear', nm: 15, fogNear: 1500, fogFar: 14000, restricted: false, haze: 0 },
+  haze: { label: 'Haze — about 2 nm', nm: 2, fogNear: 500, fogFar: 4800, restricted: true, haze: 0.6 },
+  fog: { label: 'Fog — about 0.3 nm', nm: 0.3, fogNear: 30, fogFar: 750, restricted: true, haze: 1 }
 });
 export const SEA_STATES = Object.freeze({
   calm: { label: 'Calm', chop: 0.35, clouds: 0.2, windKn: 6 },
@@ -186,7 +188,7 @@ export function createSession(area, opts = {}) {
       if (keel.ukc <= 0) return finish('grounding', `Touched bottom in ${keel.depth.toFixed(1)} m of water (draught ${own.spec.T} m).`);
     }
     s.warnClock += dt;
-    if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = scenario.warnings(own) ?? []; }
+    if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     if (scenario.done(own)) finish('success', `${area.label}: transit complete.`);
     return null;
   }
