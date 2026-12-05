@@ -11,6 +11,7 @@
 
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
+import { buildAids } from './aids3d.js';
 import { createShipMaterials, buildShip } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, NM, KN } from './colreg/sim-core.js';
@@ -51,6 +52,7 @@ export async function createView3d({ host, entries, lite = false }) {
   const visuals = new Map();
   const tmp = new THREE.Vector3();
   let world = null;
+  let aids = null;
   let worldArea = null;
   let session = null;
   let ownVisual = null;
@@ -259,6 +261,7 @@ export async function createView3d({ host, entries, lite = false }) {
     };
     for (const v of visuals.values()) for (const l of v.lights) take(l.sprite);
     if (world?.beacons) for (const b of world.beacons) take(b.sprite);
+    if (aids) for (const sp of aids.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -329,6 +332,10 @@ export async function createView3d({ host, entries, lite = false }) {
       camera, dayMix: scene.dayMix ?? 0, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
     });
+    aids?.update(session.time, {
+      camera, dayMix: scene.dayMix ?? 0, visNm: session.vis.nm ?? 10, restricted: session.vis.restricted,
+      chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt
+    });
     chartBridges?.update(session.time, scene.dayMix ?? 0);
     reflectLights();
     updateWaterShips();
@@ -338,9 +345,17 @@ export async function createView3d({ host, entries, lite = false }) {
     if (worldArea === area) return;
     world?.dispose();
     chartBridges?.dispose();
-    world = buildWorld(THREE, area.scenario, { lite: scene.lite, glowTexture, materials });
+    aids?.dispose();
+    // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
+    const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
+    world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
     worldArea = area;
     root.add(world.group);
+    aids = buildAids(THREE, area, {
+      glowTexture, lite: scene.lite,
+      groundAt: (e, n) => Math.max(world.groundAt(e, n), area.scenario.heightAt?.(e, n) ?? -Infinity)
+    });
+    root.add(aids.group);
     // colreg3d's world builds its own east–west bridge; charted bridges at any angle are built here.
     chartBridges = area.scenario.bridge ? null : buildChartBridges(area);
     if (chartBridges) root.add(chartBridges.group);
@@ -487,6 +502,7 @@ export async function createView3d({ host, entries, lite = false }) {
     scene, look,
     get fps() { return scene.fps; },
     get world() { return world; },
+    get aids() { return aids; },
     /** Visual count and frames drawn, for tests. */
     get ships() { return visuals.size; },
     get renders() { return renders; },
@@ -513,6 +529,7 @@ export async function createView3d({ host, entries, lite = false }) {
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
+      aids?.dispose();
       scene.dispose();
     }
   };

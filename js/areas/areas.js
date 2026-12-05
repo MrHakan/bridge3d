@@ -258,17 +258,6 @@ function istanbulScenario(chart, sample) {
     return run.length > best.length ? run : best;
   }
 
-  const lightAids = [
-    ...chart.lights.map((l, i) => ({
-      kind: l.major || l.structure === 'lighthouse' ? 'lighthouse' : l.colour === 'red' ? 'head-port' : l.colour === 'green' ? 'head-stbd' : 'lighthouse',
-      name: l.name ?? 'Light', e: l.e, n: l.n, character: l.rhythm, phase: (i * 0.37) % 3, height: l.major ? 26 : 12
-    })),
-    ...chart.buoys.filter((b) => b.light && b.kind !== 'cardinal').map((b, i) => ({
-      kind: b.kind === 'lateral' ? (b.category === 'port' ? 'lateral-port' : 'lateral-stbd') : b.kind === 'safe_water' ? 'safe-water' : 'special',
-      name: b.name ?? 'Buoy', e: b.e, n: b.n, character: b.light.rhythm, phase: i * 0.61
-    }))
-  ];
-
   return {
     id: 'istanbul',
     label: 'Istanbul Strait',
@@ -329,7 +318,7 @@ function istanbulScenario(chart, sample) {
       }
       return [];
     },
-    aids: () => lightAids,
+    aids: () => [],
     houses(rng, count = 1400) {
       const out = [];
       for (let tries = 0; out.length < count && tries < count * 6; tries++) {

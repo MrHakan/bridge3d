@@ -16,7 +16,7 @@ import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 const NM = 1852;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.

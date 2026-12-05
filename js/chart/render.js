@@ -15,6 +15,8 @@
    ========================================================================== */
 
 import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
+import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
+import { chartLights, chartLabel, describeLight } from './lights.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -82,7 +84,7 @@ const COLOUR_TOKEN = { red: 'CHRED', green: 'CHGRN', yellow: 'CHYLW', black: 'CH
 
 export function createChartRenderer(canvas) {
   const ctx = canvas.getContext('2d');
-  let chart = null, paths = null, area = null;
+  let chart = null, paths = null, area = null, litAids = [];
   let w = 0, h = 0, dpr = 1;
 
   function resize() {
@@ -97,6 +99,8 @@ export function createChartRenderer(canvas) {
     area = a;
     chart = a.chart;
     paths = preparePaths(chart);
+    // One light record per lit aid (js/chart/lights.js), with its INT 1 label.
+    litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
   }
 
   function worldTransform(view) {
@@ -126,59 +130,112 @@ export function createChartRenderer(canvas) {
     ctx.restore();
   }
 
-  function topmark(x, y, kind, category, P) {
-    ctx.fillStyle = P.CHBLK;
+  /** Topmark above (x, y) in the mark's frame: the charted shape, else the IALA one. */
+  function topmark(x, y, aid, P) {
+    const shape = markTopmark(aid);
+    if (!shape) return;
+    const fill = P[COLOUR_TOKEN[topmarkColour(aid)] ?? 'CHBLK'];
+    ctx.fillStyle = fill;
     ctx.strokeStyle = P.CHBLK;
-    ctx.lineWidth = 1;
-    const up = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy + 3); ctx.lineTo(x + 3.5, cy + 3); ctx.lineTo(x, cy - 3); ctx.closePath(); ctx.fill(); };
-    const down = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy - 3); ctx.lineTo(x + 3.5, cy - 3); ctx.lineTo(x, cy + 3); ctx.closePath(); ctx.fill(); };
-    if (kind === 'cardinal') {
-      if (category === 'north') { up(y - 10); up(y - 3); }
-      else if (category === 'south') { down(y - 10); down(y - 3); }
-      else if (category === 'east') { up(y - 10); down(y - 3); }
-      else { down(y - 10); up(y - 3); }
-    } else if (kind === 'isolated_danger') {
-      for (const cy of [y - 9, y - 2]) { ctx.beginPath(); ctx.arc(x, cy, 2.6, 0, Math.PI * 2); ctx.fill(); }
-    } else if (kind === 'safe_water') {
-      ctx.fillStyle = P.CHRED; ctx.beginPath(); ctx.arc(x, y - 3, 3, 0, Math.PI * 2); ctx.fill();
-    } else if (kind === 'special_purpose' || kind === 'special') {
-      ctx.strokeStyle = P.CHYLW; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(x - 3, y - 7); ctx.lineTo(x + 3, y - 1); ctx.moveTo(x + 3, y - 7); ctx.lineTo(x - 3, y - 1); ctx.stroke();
+    ctx.lineWidth = 0.8;
+    const up = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy + 3); ctx.lineTo(x + 3.5, cy + 3); ctx.lineTo(x, cy - 3); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    const down = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy - 3); ctx.lineTo(x + 3.5, cy - 3); ctx.lineTo(x, cy + 3); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    const ball = (cy, r = 2.6) => { ctx.beginPath(); ctx.arc(x, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); };
+    if (shape === '2 cones up') { up(y - 10); up(y - 3); }
+    else if (shape === '2 cones down') { down(y - 10); down(y - 3); }
+    else if (shape === '2 cones base together') { up(y - 10); down(y - 3); }
+    else if (shape === '2 cones point together') { down(y - 10); up(y - 3); }
+    else if (shape === '2 spheres') { ball(y - 9); ball(y - 2); }
+    else if (shape === 'sphere') ball(y - 3, 3);
+    else if (shape === 'cylinder') { ctx.fillRect(x - 3, y - 7, 6, 7); ctx.strokeRect(x - 3, y - 7, 6, 7); }
+    else if (/^cone/.test(shape)) up(y - 3);
+    else if (shape === 'x-shape' || shape === 'cross') {
+      ctx.strokeStyle = fill; ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      if (shape === 'cross') { ctx.moveTo(x, y - 8); ctx.lineTo(x, y); ctx.moveTo(x - 3.5, y - 5); ctx.lineTo(x + 3.5, y - 5); }
+      else { ctx.moveTo(x - 3, y - 7); ctx.lineTo(x + 3, y - 1); ctx.moveTo(x + 3, y - 7); ctx.lineTo(x - 3, y - 1); }
+      ctx.stroke();
     }
   }
 
+  /** Body outline of a buoy shape in the leaning frame (base at 0, up is −y); returns its height. */
+  function buoyOutline(shape) {
+    ctx.beginPath();
+    if (shape === 'can' || shape === 'barrel') { ctx.rect(-4.5, -9, 9, 9); return 9; }
+    if (shape === 'conical') { ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.lineTo(0, -11); ctx.closePath(); return 11; }
+    if (shape === 'spherical') { ctx.moveTo(-5.5, 0); ctx.arc(0, 0, 5.5, Math.PI, 0); ctx.closePath(); return 5.5; }
+    if (shape === 'spar') { ctx.rect(-1.5, -16, 3, 16); return 16; }
+    if (shape === 'super-buoy') { ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.lineTo(4, -9); ctx.lineTo(-4, -9); ctx.closePath(); return 9; }
+    ctx.moveTo(-3.5, 0); ctx.lineTo(3.5, 0); ctx.lineTo(1.75, -15); ctx.lineTo(-1.75, -15); ctx.closePath(); return 15;   // pillar
+  }
+
+  /** Paints the current path in the mark's colours: horizontal bands top first, or vertical stripes. */
+  function paintBands(colours, pattern, H, W, P) {
+    ctx.save();
+    ctx.clip();
+    if (pattern === 'vertical' && colours.length > 1) {
+      const n = 4, step = W / n;
+      for (let i = 0; i < n; i++) { ctx.fillStyle = P[COLOUR_TOKEN[colours[i % colours.length]] ?? 'CHYLW']; ctx.fillRect(-W / 2 + i * step, -H - 1, step + 0.3, H + 2); }
+    } else {
+      const band = H / colours.length;
+      colours.forEach((c, i) => { ctx.fillStyle = P[COLOUR_TOKEN[c] ?? 'CHYLW']; ctx.fillRect(-W, -H + i * band - 0.3, W * 2, band + 0.6); });
+    }
+    ctx.restore();
+  }
+
   function buoySymbol(x, y, b, P) {
-    // Pillar buoy, leaning, with its colours in horizontal bands; position circle at the base.
-    const colours = String(b.colours ?? (b.kind === 'cardinal' ? 'black;yellow' : b.kind === 'lateral' ? (b.category === 'port' ? 'red' : 'green') : 'yellow')).split(';');
+    // Buoy body by shape, leaning 20°, in its colours; topmark above; position circle at the base.
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(20 * RAD);
-    const H = 15, W0 = 7, W1 = 3.5;
-    const band = H / colours.length;
-    colours.forEach((c, i) => {
-      const y0 = -i * band, y1 = -(i + 1) * band;
-      const wa = W0 + (W1 - W0) * (i / colours.length), wb = W0 + (W1 - W0) * ((i + 1) / colours.length);
-      ctx.beginPath();
-      ctx.moveTo(-wa / 2, y0); ctx.lineTo(wa / 2, y0); ctx.lineTo(wb / 2, y1); ctx.lineTo(-wb / 2, y1); ctx.closePath();
-      ctx.fillStyle = P[COLOUR_TOKEN[c] ?? 'CHYLW'];
-      ctx.fill();
-    });
-    ctx.beginPath(); ctx.moveTo(-W0 / 2, 0); ctx.lineTo(W0 / 2, 0); ctx.lineTo(W1 / 2, -H); ctx.lineTo(-W1 / 2, -H); ctx.closePath();
+    const shape = b.shape ?? 'pillar';
+    const H = buoyOutline(shape);
+    paintBands(markColours(b), markPattern(b), H, shape === 'super-buoy' ? 16 : 11, P);
+    buoyOutline(shape);
     ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.9; ctx.stroke();
-    ctx.translate(0, -H - 2);
-    topmark(0, 0, b.kind, b.category, P);
+    topmark(0, -H - 2, b, P);
     ctx.restore();
     ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 1; ctx.stroke();
   }
 
   function beaconSymbol(x, y, b, P) {
-    const colours = String(b.colours ?? 'yellow').split(';');
-    ctx.strokeStyle = P[COLOUR_TOKEN[colours[0]] ?? 'CHBLK'];
-    ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 14); ctx.stroke();
-    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.moveTo(x - 3, y); ctx.lineTo(x + 3, y); ctx.stroke();
-    topmark(x, y - 16, b.kind, b.category, P);
+    // Upright beacon: a stake for piles and stakes, a tapering tower for towers; colours as charted.
+    ctx.save();
+    ctx.translate(x, y);
+    const tower = b.shape === 'tower' || b.shape === 'lattice';
+    const H = 14, W = tower ? 6 : 2.6;
+    ctx.beginPath();
+    if (tower) { ctx.moveTo(-3, 0); ctx.lineTo(3, 0); ctx.lineTo(1.5, -H); ctx.lineTo(-1.5, -H); ctx.closePath(); }
+    else ctx.rect(-1.3, -H, 2.6, H);
+    paintBands(markColours(b), markPattern(b), H, W, P);
+    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.7; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-3.5, 0); ctx.lineTo(3.5, 0); ctx.lineWidth = 1; ctx.stroke();
+    topmark(0, -H - 2, b, P);
+    ctx.restore();
+  }
+
+  /**
+   * Sector light: the two sector limits as dashed legs and the sector as a
+   * coloured arc around the light (S-52 style). Sector bearings are from
+   * seaward, so the lit side of the light faces the reverse direction.
+   */
+  function sectorLight(x, y, light, P, view) {
+    const leg = 25 * MM, arcR = 20 * MM;
+    const canvasAngle = (bearingFromLight) => (bearingFromLight - view.rot - 90) * RAD;
+    ctx.save();
+    for (const s of light.sectors) {
+      const a0 = canvasAngle(s.from + 180);
+      let a1 = canvasAngle(s.to + 180);
+      if (a1 <= a0) a1 += Math.PI * 2;
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (const a of [a0, a1]) { ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * leg, y + Math.sin(a) * leg); }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(x, y, arcR, a0, a1); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 4; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, arcR, a0, a1); ctx.strokeStyle = P[LIGHT_TOKEN[s.colour] ?? 'CHMGD']; ctx.lineWidth = 2.4; ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function wreckSymbol(x, y, P) {
@@ -376,13 +433,12 @@ export function createChartRenderer(canvas) {
     }
     if (show('lights')) {
       const describe = show('lightDescriptions') && view.scale < 25;
-      const lit = [...(chart.lights ?? []), ...(chart.buoys ?? []).filter((x) => x.light).map((x) => ({ ...x.light, e: x.e, n: x.n })),
-        ...(chart.beacons ?? []).filter((x) => x.light).map((x) => ({ ...x.light, e: x.e, n: x.n }))];
-      for (const l of lit) {
+      for (const l of litAids) {
         const p = ws(l.e, l.n);
-        if (!onScreen(p)) continue;
-        lightFlare(p[0], p[1], LIGHT_TOKEN[l.colour] ?? 'CHMGD', P);
-        if (describe) text(`${l.chart}${l.range ? ` ${l.range}M` : ''}`, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
+        if (!onScreen(p, l.light.sectors.length ? 25 * MM : 30)) continue;
+        if (l.light.sectors.length) sectorLight(p[0], p[1], l.light, P, view);
+        else lightFlare(p[0], p[1], LIGHT_TOKEN[l.light.colour] ?? 'CHMGD', P);
+        if (describe) text(l.label, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
       }
     }
     if (show('names') && view.scale < 30) {
@@ -551,9 +607,18 @@ export function createChartRenderer(canvas) {
     const out = [];
     const near = (e, n, r = 14) => { const p = ws(e, n); const d = Math.hypot(p[0] - x, p[1] - y); return d < r ? d : null; };
     const add = (d, item) => { if (d !== null) out.push({ d, ...item }); };
-    for (const l of chart.lights ?? []) add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.chart}${l.range ? `, range ${l.range} M` : ''}${l.height ? `, height ${l.height} m` : ''}` });
-    for (const b of chart.buoys ?? []) add(near(b.e, b.n), { kind: `Buoy, ${b.kind.replace('_', ' ')}${b.category ? ` (${b.category})` : ''}`, name: b.name ?? '', detail: `${b.colours ?? ''}${b.light ? `, ${b.light.chart}` : ''}` });
-    for (const b of chart.beacons ?? []) add(near(b.e, b.n), { kind: `Beacon, ${b.kind.replace('_', ' ')}${b.category ? ` (${b.category})` : ''}`, name: b.name ?? '', detail: `${b.colours ?? ''}${b.light ? `, ${b.light.chart}` : ''}` });
+    const lightOf = new Map(litAids.filter((l) => l.aid).map((l) => [l.aid, l]));
+    for (const l of litAids) if (l.kind === 'light') add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.label} — ${describeLight(l.light)}` });
+    const markDetail = (b, platform) => {
+      const l = lightOf.get(b);
+      const parts = [describeMark(b, platform), `colours ${markColours(b).join('-')}`];
+      if (l) parts.push(`light ${l.label} — ${describeLight(l.light)}`);
+      if (b.racon) parts.push(`racon ${b.racon}`);
+      if (b.notes) parts.push(...b.notes);
+      return parts.join('; ');
+    };
+    for (const b of chart.buoys ?? []) add(near(b.e, b.n), { kind: 'Buoy', name: b.name ?? '', detail: markDetail(b, 'buoy') });
+    for (const b of chart.beacons ?? []) add(near(b.e, b.n), { kind: 'Beacon', name: b.name ?? '', detail: markDetail(b, 'beacon') });
     for (const wk of chart.wrecks ?? []) add(near(wk.e, wk.n), { kind: 'Wreck', name: 'Dangerous wreck', detail: wk.category });
     for (const lm of chart.landmarks ?? []) add(near(lm.e, lm.n), { kind: 'Landmark', name: lm.name, detail: lm.kind });
     for (const s of chart.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });

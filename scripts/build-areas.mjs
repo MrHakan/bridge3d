@@ -14,7 +14,8 @@ import { resolve } from 'node:path';
 import { readTiff } from './tiff.mjs';
 import { createProjection } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
-import { SCENARIOS, STRAIT, valueNoise, parseCharacter } from '../js/colreg/sim-core.js';
+import { SCENARIOS, STRAIT, valueNoise } from '../js/colreg/sim-core.js';
+import { parseLight, COLOUR_LETTER } from '../js/chart/lights.js';
 
 const OUT = resolve('data/areas');
 const CONTOURS = [2, 5, 10, 20, 30, 50, 100];
@@ -99,28 +100,29 @@ function write(id, json, rt) {
 
 /* ── Light characters ──────────────────────────────────────────────────── */
 
-const COLOUR_LETTER = { white: 'W', red: 'R', green: 'G', yellow: 'Y', blue: 'Bu', orange: 'Y', violet: 'Vi' };
-
 /**
- * Chart text such as "Fl(2)G.10s" from OSM light tags, and the nearest form
- * colreg3d's parseCharacter accepts for the 3D flash rhythm.
+ * One light from OSM light tags: the chart character in the form
+ * js/chart/lights.js parses ("Fl(2) G 10s", "Q(6)+LFl W 15s", "Mo(A) W 8s"),
+ * its colour, nominal range, focal height and the light list's flash
+ * sequence where tagged. Characters the parser cannot read are reported and
+ * left out rather than guessed.
  */
-export function lightCharacter(tags, prefix = 'seamark:light:') {
-  const kind = tags[`${prefix}character`];
+export function lightCharacter(tags, prefix = 'seamark:light:', fix = {}) {
+  let kind = tags[`${prefix}character`];
   if (!kind) return null;
-  const colours = String(tags[`${prefix}colour`] ?? 'white').split(';');
-  const letter = colours.map((c) => COLOUR_LETTER[c] ?? 'W').join('');
-  const group = tags[`${prefix}group`];
+  kind = kind.replace(/\./g, '');
+  const colours = String(tags[`${prefix}colour`] ?? 'white').split(';').filter((c) => COLOUR_LETTER[c]);
+  if (!colours.length) colours.push('white');
+  const letters = colours.map((c) => COLOUR_LETTER[c]).join('');
+  let group = tags[`${prefix}group`] ?? null;
+  if (group && kind !== 'Mo' && !/^\d+(\+\d+)*$/.test(group)) group = null;
   const period = tags[`${prefix}period`];
-  const chart = `${kind}${group ? `(${group})` : ''}${letter ? ` ${letter}` : ''}${period ? ` ${period}s` : ''}`;
-  const simpleKind = ['F', 'Fl', 'LFl', 'Iso', 'Oc', 'Q', 'VQ'].includes(kind) ? kind : 'Fl';
-  const simpleGroup = /^\d+$/.test(group ?? '') && Number(group) <= 9 ? `(${group})` : '';
-  const one = (COLOUR_LETTER[colours[0]] ?? 'W').slice(0, 1);
-  const sim = simpleKind === 'F' ? `F ${one}` : `${simpleKind}${simpleGroup} ${one}${period && simpleKind !== 'Q' && simpleKind !== 'VQ' ? ` ${period}s` : ''}`;
-  let rhythm = sim;
-  try { parseCharacter(sim); } catch { rhythm = `Fl ${one} 5s`; }
-  return { chart, rhythm, colour: colours[0] ?? 'white', range: Number(tags[`${prefix}range`]) || null,
-    height: Number(tags[`${prefix}height`]) || null };
+  const extra = fix.extra ?? '';
+  const chart = `${kind}${group ? `(${group})` : ''}${extra} ${letters}${period ? ` ${period}s` : ''}`;
+  const sequence = tags[`${prefix}sequence`] ?? null;
+  try { parseLight(chart, sequence); } catch (err) { console.warn(`  light skipped: ${chart} (${err.message})`); return null; }
+  return { chart, colour: colours[0], range: Number(tags[`${prefix}range`]) || null,
+    height: Number(tags[`${prefix}height`]) || null, ...(sequence ? { sequence } : {}) };
 }
 
 /* ── Fictional strait (colreg3d) ───────────────────────────────────────── */
@@ -153,15 +155,17 @@ function buildFictional() {
   chart.landRings = isoRings({ ...grid, step, data: shoreline }, 0, { outside: 1e6 })
     .map((r) => simplifyRing(r, 2.5)).filter((r) => Math.abs(ringArea(r)) > 300).map(flat);
 
+  // colreg3d's strait aids: four lighthouses and yellow special marks along the separation zone.
   const lights = [], buoys = [];
   for (const aid of sc.aids()) {
-    const c = parseCharacter(aid.character);
+    const colour = parseLight(aid.character).colours[0];
     if (aid.kind === 'lighthouse') {
-      lights.push({ name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n), chart: aid.character.replace(/ (\d+)s$/, '.$1s'), rhythm: aid.character,
-        colour: c.colour, range: 15, height: aid.height ?? 24, major: true, structure: 'lighthouse' });
+      lights.push({ name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n), chart: aid.character, colour, range: 15,
+        height: (aid.height ?? 24) + 8, major: true, structure: 'lighthouse' });
     } else {
-      buoys.push({ kind: aid.kind === 'special' ? 'special' : aid.kind, name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n),
-        shape: 'pillar', chart: aid.character.replace(/ (\d+)s$/, '.$1s'), rhythm: aid.character, colour: c.colour, phase: aid.phase ?? 0 });
+      buoys.push({ kind: 'special_purpose', category: 'tss', name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n),
+        colours: 'yellow', pattern: null, shape: 'pillar', topmark: 'x-shape',
+        light: { chart: aid.character, colour, range: 3, height: 3 }, ais: false });
     }
   }
   // Traffic separation scheme, as the scenario's lane rule reads it (|offset| < 40 m is the zone).
@@ -487,23 +491,40 @@ function buildIstanbul(src) {
     const [e, n] = at.map(Math.round);
     if (type === 'anchorage' && el.geometry) { anchorages.push({ name: nameOf(t), ring: line(el).slice(0, -2), info: t['seamark:information'] ?? null }); continue; }
     if (type === 'wreck') { wrecks.push({ e, n, category: t['seamark:wreck:category'] ?? 'dangerous' }); continue; }
+    const cls = type.split('_')[0], key = `seamark:${type}`;
+    let cat = type.slice(cls.length + 1);
+    const colours = t[`${key}:colour`] ?? null, topmark = t['seamark:topmark:shape'] ?? null;
+    const notes = [];
+    // OSM tags some isolated danger marks as special marks; their colours and topmark say otherwise.
+    if (cat === 'special_purpose' && (colours === 'black;red;black' || topmark === '2 spheres')) {
+      cat = 'isolated_danger'; notes.push('Tagged in OSM as a special mark; black-red-black with two black spheres is an isolated danger mark.');
+    }
+    // A south cardinal's group of six is followed by a long flash (IALA R1001); OSM often leaves it out.
+    const southQuick = cat === 'cardinal' && t[`${key}:category`] === 'south' && /^V?Q$/.test(t['seamark:light:character'] ?? '') && t['seamark:light:group'] === '6';
+    if (southQuick) notes.push('Light list gives Q(6); a south cardinal shows Q(6)+LFl, as charted here.');
     const sectors = [];
     for (let s = 1; t[`seamark:light:${s}:character`]; s++) {
       const c = lightCharacter(t, `seamark:light:${s}:`);
-      sectors.push({ ...c, from: Number(t[`seamark:light:${s}:sector_start`]), to: Number(t[`seamark:light:${s}:sector_end`]) });
+      if (c) sectors.push({ ...c, from: Number(t[`seamark:light:${s}:sector_start`]), to: Number(t[`seamark:light:${s}:sector_end`]) });
     }
-    const light = lightCharacter(t) ?? sectors[0] ?? null;
-    if (type.startsWith('buoy_') || type.startsWith('beacon_')) {
-      const cls = type.split('_')[0], cat = type.slice(cls.length + 1);
-      const key = `seamark:${type}`;
+    const light = lightCharacter(t, 'seamark:light:', southQuick ? { extra: '+LFl' } : {}) ?? (sectors.length ? { ...sectors[0], sectors: undefined } : null);
+    if (light && sectors.length) {
+      light.sectors = sectors.map(({ chart, colour, range, height, sequence, from, to }) => ({ chart, colour, range, from, to, ...(sequence ? { sequence } : {}) }));
+      light.height ??= sectors[0].height;
+      delete light.from; delete light.to;
+    }
+    if (cls === 'buoy' || cls === 'beacon') {
       const rec = { kind: cat, category: t[`${key}:category`] ?? null, name: nameOf(t), e, n,
-        colours: t[`${key}:colour`] ?? null, pattern: t[`${key}:colour_pattern`] ?? null, shape: t[`${key}:shape`] ?? (cls === 'beacon' ? 'pile' : 'pillar'),
-        topmark: t['seamark:topmark:shape'] ?? null, light, ais: /ais/.test(t['seamark:radio_station:category'] ?? '') };
+        colours, pattern: t[`${key}:colour_pattern`] ?? null, shape: t[`${key}:shape`] ?? (cls === 'beacon' ? 'pile' : 'pillar'),
+        topmark, light, ais: /ais/.test(t['seamark:radio_station:category'] ?? ''),
+        racon: /racon/.test(t['seamark:radar_transponder:category'] ?? '') ? (t['seamark:radar_transponder:group'] ?? null) : undefined,
+        ...(notes.length ? { notes } : {}) };
+      if (rec.racon === undefined) delete rec.racon;
       (cls === 'buoy' ? buoys : beacons).push(rec);
       continue;
     }
     if ((type === 'light_major' || type === 'light_minor') && light) {
-      lights.push({ name: nameOf(t), e, n, ...light, sectors, major: type === 'light_major', reference: t['seamark:light:reference'] ?? null });
+      lights.push({ name: nameOf(t), e, n, ...light, sectors: light.sectors ?? [], major: type === 'light_major', reference: t['seamark:light:reference'] ?? null });
     }
   }
   // Named lighthouses (man_made) that carry no light tags of their own are added as landmarks.
