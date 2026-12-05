@@ -5,6 +5,7 @@ import {
   parseLight, colourAt, inSector, sectorFor, luminousRange, geographicRange, lightRecord, chartLights, chartLabel, describeLight
 } from '../js/chart/lights.js';
 import { markColours, markTopmark, topmarkColour, markWarnings, describeMark, MARK_GUIDE } from '../js/chart/iala.js';
+import { chart1Catalogue } from '../js/chart/chart1.js';
 
 const area = (id) => JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
 const lit = (c) => c.steps.filter((s) => s.on);
@@ -130,4 +131,22 @@ test('Istanbul: sector light, cardinal characters and topmarks follow IALA', () 
     if (m.kind === 'cardinal') assert.deepEqual(markColours(m), markColours({ kind: 'cardinal', category: m.category }), `${m.name} colours`);
     assert.ok(markTopmark(m), `${m.kind} ${m.name ?? ''} has a topmark`);
   }
+});
+
+test('Chart 1 browser: every entry resolves, cardinal samples carry the IALA characters', () => {
+  const cat = chart1Catalogue();
+  const items = cat.flatMap((s) => s.items);
+  assert.ok(items.length >= 30, `entries: ${items.length}`);
+  for (const it of items) {
+    assert.ok(it.title && it.text, `title and text for ${JSON.stringify(it.aid ?? it.light)}`);
+    if (it.record) assert.ok(it.record.character.cycle > 0 && it.label, `rhythm and label for ${it.title}`);
+  }
+  const card = cat.find((s) => s.id === 'Q-cardinal').items;
+  const want = { north: /^VQ\.W$/, east: /^VQ\(3\)\.W\.5s$/, south: /^VQ\(6\)\+LFl\.W\.10s$/, west: /^VQ\(9\)\.W\.10s$/ };
+  for (const it of card.filter((i) => i.draw === 'buoy')) assert.match(it.label, want[it.aid.category], it.title);
+  // A continuous quick light has no charted period; its rate is given instead.
+  const q = items.find((i) => i.label === 'Q.W');
+  assert.match(q.text, /60 flashes a minute/);
+  const sector = cat.find((s) => s.id === 'P-sectors').items[0];
+  assert.equal(sector.label, 'Fl.WR.3s11m14/11M');
 });

@@ -219,8 +219,8 @@ export function createChartRenderer(canvas) {
    * coloured arc around the light (S-52 style). Sector bearings are from
    * seaward, so the lit side of the light faces the reverse direction.
    */
-  function sectorLight(x, y, light, P, view) {
-    const leg = 25 * MM, arcR = 20 * MM;
+  function sectorLight(x, y, light, P, view, k = 1) {
+    const leg = 25 * MM * k, arcR = 20 * MM * k;
     const canvasAngle = (bearingFromLight) => (bearingFromLight - view.rot - 90) * RAD;
     ctx.save();
     for (const s of light.sectors) {
@@ -634,8 +634,66 @@ export function createChartRenderer(canvas) {
     return out.slice(0, 6);
   }
 
+  /* ── Chart 1 symbol browser ────────────────────────────────────────── */
+
+  /**
+   * One Chart 1 entry (chart/chart1.js) centred in this canvas with the same
+   * drawing code the chart uses: buoy or beacon with its light flare, or a
+   * light with its sector legs.
+   */
+  function drawSymbol(entry, paletteId = 'day') {
+    resize();
+    const P = PALETTES[paletteId] ?? PALETTES.day;
+    screen();
+    ctx.fillStyle = P.DEPDW;
+    ctx.fillRect(0, 0, w, h);
+    // Drawn larger than on the chart (k ×) so the bands and topmarks can be read.
+    // A tall mark with its topmark reaches about 32 px above its position and its flare 12 px below.
+    const mark = entry.draw !== 'light';
+    const k = Math.max(1, Math.min(w, h) / (mark ? 48 : 36));
+    ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+    const x = (mark ? w * 0.42 : w / 2) / k, y = (mark ? h * 0.7 : h / 2) / k;
+    if (entry.draw === 'buoy') buoySymbol(x, y, entry.aid, P);
+    else if (entry.draw === 'beacon') beaconSymbol(x, y, entry.aid, P);
+    const rec = entry.record;
+    if (rec?.sectors.length) {
+      sectorLight(x, y, rec, P, { rot: 0 }, Math.min(w, h) / k / (52 * MM));
+      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fillStyle = P.CHBLK; ctx.fill();
+    } else if (rec) lightFlare(x, y, LIGHT_TOKEN[rec.colour] ?? 'CHMGD', P);
+    screen();
+  }
+
+  /**
+   * A light's rhythm over one full cycle as a strip: lit steps in their
+   * colour, eclipses dark, with a mark every second; `t` (s) moves a cursor.
+   */
+  function drawRhythm(character, paletteId = 'day', t = null) {
+    resize();
+    const P = PALETTES[paletteId] ?? PALETTES.day;
+    screen();
+    // Eclipses dark in every palette; the lit steps take the palette's own (dimmed at night) colours.
+    ctx.fillStyle = '#0b1118';
+    ctx.fillRect(0, 0, w, h);
+    const cycle = character.cycle || 1, k = (w - 2) / cycle;
+    let x = 1;
+    for (const s of character.steps) {
+      if (s.on) { ctx.fillStyle = P[COLOUR_TOKEN[s.colour] ?? 'CHMGD']; ctx.fillRect(x, 2, Math.max(1, s.d * k), h - 6); }
+      x += s.d * k;
+    }
+    const ink = paletteId === 'night' ? 'rgba(200,210,220,0.45)' : 'rgba(230,238,245,0.9)';
+    ctx.strokeStyle = ink; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let s = 0; s <= cycle + 1e-6; s += cycle > 30 ? 5 : 1) { const sx = 1 + s * k; ctx.moveTo(sx, h - 3); ctx.lineTo(sx, h); }
+    ctx.stroke();
+    if (t !== null) {
+      const cx = 1 + (((t % cycle) + cycle) % cycle) * k;
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+    }
+  }
+
   return {
-    setArea, draw: drawWithView, pick, resize,
+    setArea, draw: drawWithView, pick, resize, drawSymbol, drawRhythm,
     get size() { return { w, h }; },
     toWorld: (view, x, y) => screenToWorld(view, w, h, x, y),
     toScreen: (view, e, n) => worldToScreen(view, w, h, e, n)

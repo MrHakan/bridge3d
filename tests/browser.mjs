@@ -95,6 +95,42 @@ try {
     assert.deepEqual(s, { area: 'fictional', seed: 4, palette: 'night' });
   });
 
+  await step('aids to navigation: every charted mark stands in the 3D window and lights flash at night', async () => {
+    await page.waitForFunction(() => bridge3d.view3d?.aids, null, { timeout: 60000 });
+    const a = await page.evaluate(() => {
+      const c = bridge3d.area.chart, aids = bridge3d.view3d.aids;
+      return { owners: aids.owners.length, marks: c.buoys.length + (c.beacons ?? []).length + c.lights.length, lights: aids.lights.length,
+        lit: c.lights.length + c.buoys.filter((b) => b.light).length + (c.beacons ?? []).filter((b) => b.light).length };
+    });
+    assert.equal(a.owners, a.marks, 'one 3D mark per charted buoy, beacon and light');
+    assert.equal(a.lights, a.lit, 'one light per lit aid');
+    // The quickest-flashing light in sight and in range shows when its character is lit and hides when eclipsed.
+    const seen = await page.evaluate(async () => {
+      const { colourAt } = await import('./js/chart/lights.js');
+      const aids = bridge3d.view3d.aids;
+      const cam = bridge3d.view3d.scene.camera.position;
+      const inRange = (l) => l.sight && l.luminousNm * 1852 * 0.8 > Math.hypot(l.sprite.position.x - cam.x, l.sprite.position.z - cam.z);
+      const l = aids.lights.filter((x) => inRange(x) && !x.light.sectors.length && x.light.character.steps.length > 1)
+        .sort((a, b) => a.light.character.cycle - b.light.character.cycle)[0];
+      if (!l) return { chart: null };
+      return new Promise((done) => {
+        const counts = { onShown: 0, offHidden: 0, samples: 0 };
+        const t0 = performance.now();
+        const tick = () => {
+          const lit = !!colourAt(l.light.character, bridge3d.session.time + l.owner.phase);
+          counts.samples++;
+          if (lit && l.sprite.visible) counts.onShown++;
+          if (!lit && !l.sprite.visible) counts.offHidden++;
+          if ((counts.onShown && counts.offHidden) || performance.now() - t0 > 25000) done({ chart: l.light.chart, ...counts });
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      });
+    });
+    assert.ok(seen.chart, 'a flashing light is in sight and in range');
+    assert.ok(seen.onShown > 0 && seen.offHidden > 0, `${seen.chart}: shown while lit ${seen.onShown}, hidden while eclipsed ${seen.offHidden} of ${seen.samples} frames`);
+  });
+
   await step('helm and telegraph answer the keyboard', async () => {
     await page.click('#c-hdg');
     const before = await page.evaluate(() => bridge3d.session.own.telegraph);
@@ -135,6 +171,27 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.shades), 2);
     assert.equal(await cat.textContent(), 'IMO STND');
+    // Chart 1 symbol browser: opens over the chart, draws its symbols, closes with Escape.
+    await page.click('#ecdis-panel [data-act="chart1"]');
+    assert.ok(await page.isVisible('#ecdis-panel [data-out="chart1"]'));
+    assert.ok(!(await page.isVisible('#ecdis-panel [data-out="settings"]')));
+    const c1 = await page.evaluate(() => {
+      const list = document.querySelector('#ecdis-panel [data-out="chart1"]');
+      const syms = [...list.querySelectorAll('canvas.ec-sym')];
+      const inked = syms.filter((c) => {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const bg = d.slice(0, 3);
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) return true;
+        return false;
+      }).length;
+      return { syms: syms.length, inked, rhythms: list.querySelectorAll('canvas.ec-rhythm').length, text: list.textContent };
+    });
+    assert.ok(c1.syms >= 30 && c1.inked === c1.syms, `symbols drawn: ${c1.inked}/${c1.syms}`);
+    assert.ok(c1.rhythms >= 20, `rhythm strips: ${c1.rhythms}`);
+    assert.match(c1.text, /South cardinal mark/);
+    assert.match(c1.text, /Q\(6\)\+LFl\.W\.15s/);
+    await page.keyboard.press('Escape');
+    assert.ok(!(await page.isVisible('#ecdis-panel [data-out="chart1"]')));
   });
 
   await step('radar controls and the ECDIS radar overlay', async () => {

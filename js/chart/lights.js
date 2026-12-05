@@ -87,7 +87,7 @@ export function parseLight(text, sequence = null) {
   const flashColours = alternating ? colours : [colours[0]];
   steps = colourSteps(steps, flashColours);
   const cycle = steps.reduce((sum, p) => sum + p.d, 0);
-  return { text: String(text).trim(), kind, group, extra, alternating, colours, period: period || (Number.isFinite(used) ? used : 0), cycle, steps };
+  return { text: String(text).trim(), kind, group, extra, alternating, colours, period: period || (Number.isFinite(used) ? used : 0), periodCharted: period > 0, cycle, steps };
 }
 
 function fromSequence(sequence, period) {
@@ -287,7 +287,8 @@ export function chartLabel(light) {
   const c = light.character;
   const cls = `${c.alternating ? 'Al.' : ''}${c.kind}${c.group ? `(${c.group})` : ''}${c.extra ? `+${c.extra}` : ''}`;
   const colours = (light.sectors?.length ? [...new Set(light.sectors.map((s) => s.colour))] : c.colours).map((x) => COLOUR_LETTER[x] ?? 'W').join('');
-  const period = c.kind === 'F' && !c.alternating ? '' : (c.period ? `.${fmt(c.period)}s` : '');
+  // No period for a fixed light, nor for one the source gives without (continuous Q, VQ, UQ).
+  const period = (c.kind === 'F' && !c.alternating) || c.periodCharted === false ? '' : (c.period ? `.${fmt(c.period)}s` : '');
   const ranges = light.sectors?.length ? [...new Set(light.sectors.map((s) => s.range).filter(Boolean))] : (light.range ? [light.range] : []);
   return `${cls}.${colours}${period}${light.height ? `${fmt(light.height)}m` : ''}${ranges.length ? `${ranges.join('/')}M` : ''}`;
 }
@@ -307,7 +308,7 @@ export function describeLight(light) {
   // Several colours without "Al." are sector colours; say so where the data gives no sector limits.
   const colour = light.sectors?.length ? 'sectored' : c.colours.length > 1 && !c.alternating ? `${c.colours.join('/')} (sector limits not in the data)` : c.colours.join(' and ');
   const parts = [`${colour} ${what}`];
-  if (c.period && !(c.kind === 'F' && !c.alternating)) parts.push(`every ${fmt(c.period)} s`);
+  if (c.period && !(c.kind === 'F' && !c.alternating)) parts.push(c.periodCharted === false ? `${fmt(60 / c.period)} flashes a minute` : `every ${fmt(c.period)} s`);
   if (light.height) parts.push(`${fmt(light.height)} m high`);
   if (light.range) parts.push(`nominal range ${light.range} M`);
   let out = parts.join(', ');

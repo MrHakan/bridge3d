@@ -196,7 +196,48 @@ export async function createView3d({ host, entries, lite = false }) {
       return a.y + dy * t < top;
     };
     for (const v of visuals.values()) if (check(v)) return false;
-    return true;
+    return !ownStructureBlocks(to);
+  }
+
+  /**
+   * Own ship's superstructure, masts and cargo hide lights behind them (the
+   * glow sprites draw without a depth test). Transparent parts such as
+   * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
+   * direction is cached per 1° of relative bearing and 0.5° of elevation and
+   * worked out by one ray the first time that direction is asked.
+   */
+  const ray = new THREE.Raycaster();
+  const rayHits = [];
+  const rayDir = new THREE.Vector3(), eyeLocal = new THREE.Vector3(), shipTurn = new THREE.Quaternion();
+  const occlusion = { key: '', near: new Map() };
+  const opaque = (o) => o.isMesh && o.visible && !(Array.isArray(o.material) ? o.material.every((m) => m.transparent) : o.material?.transparent);
+  function ownStructureBlocks(to) {
+    if (!ownVisual) return false;
+    rayDir.set(to[0], to[1], to[2]).sub(camera.position);
+    const dist = rayDir.length();
+    if (dist < 1) return false;
+    rayDir.divideScalar(dist);
+    const holder = ownVisual.holder;
+    eyeLocal.copy(camera.position);
+    holder.worldToLocal(eyeLocal);
+    const key = `${ownVisual.ship.spec.seed}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
+    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
+    holder.getWorldQuaternion(shipTurn).invert();
+    const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
+    const az = Math.round(Math.atan2(local.x, local.z) / RAD) & 511;
+    const el = Math.round(Math.asin(Math.max(-1, Math.min(1, local.y))) / RAD * 2) + 180;
+    const bucket = az * 1000 + el;
+    let near = occlusion.near.get(bucket);
+    if (near === undefined) {
+      ray.set(camera.position, rayDir);
+      ray.near = 0.3;
+      ray.far = ownVisual.ship.spec.L * 1.2;
+      rayHits.length = 0;
+      ray.intersectObject(ownVisual.built.group, true, rayHits);
+      near = rayHits.find((h) => opaque(h.object))?.distance ?? Infinity;
+      occlusion.near.set(bucket, near);
+    }
+    return near < dist;
   }
 
   let sightCursor = 0;

@@ -25,6 +25,7 @@ const APP_SHELL = [
   './js/chart/render.js',
   './js/chart/lights.js',
   './js/chart/iala.js',
+  './js/chart/chart1.js',
   './js/colreg/sim-core.js',
   './js/colreg/sim-world.js',
   './js/colreg/navigation.js',
