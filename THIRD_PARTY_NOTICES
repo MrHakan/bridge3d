@@ -72,6 +72,8 @@ published open access under the Creative Commons Attribution 4.0
 International License (https://creativecommons.org/licenses/by/4.0/). The
 encounter situations are from H. Imazu (1987), Research on collision
 avoidance manoeuvre, PhD thesis, The University of Tokyo (in Japanese).
+Bridge 3D's "Open sea: Imazu cases" area (js/areas/areas.js) places these
+cases around own ship; the generated chart of that area holds no other data.
 
 
 5. OpenStreetMap data (Istanbul Strait area)

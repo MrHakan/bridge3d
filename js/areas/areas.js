@@ -16,6 +16,7 @@ import {
 } from '../colreg/sim-core.js';
 import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { createProjection } from '../chart/geo.js';
+import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -23,8 +24,33 @@ const between = (rng, a, b) => a + (b - a) * rng();
 
 export const AREA_LIST = Object.freeze([
   { id: 'fictional', label: 'Fictional strait', brief: 'A winding strait with a traffic separation scheme, crossing ferries, a suspension bridge and four lighthouses. Geography and aids exist only in this simulator.' },
-  { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' }
+  { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
+  { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
+
+const NM = 1852;
+/** Depth of the open-sea area (m): the Imazu scenario's seabed. */
+const OPEN_SEA_DEPTH = 60;
+
+/**
+ * The open-sea chart for the Imazu cases, generated here: deep water with
+ * no land and no aids, around the meeting point, at a notional position.
+ */
+export function openSeaChart() {
+  const half = 26000, step = 1000, cols = (2 * half) / step + 1;
+  const soundings = [];
+  for (let n = -half + 2000; n < half; n += 4000) for (let e = -half + 2000; e < half; e += 4000) soundings.push([e, n, OPEN_SEA_DEPTH]);
+  return {
+    id: 'imazu', label: 'Open sea: Imazu cases', kind: 'fictional',
+    origin: { lat: 36.5, lon: -24 },
+    notice: 'Open sea at a notional position. Nothing here is charted.',
+    attribution: [`Encounter geometry: ${IMAZU_SOURCE.cases}, tabulated in ${IMAZU_SOURCE.table} (CC BY 4.0).`],
+    bounds: { e0: -half, e1: half, n0: -half, n1: half },
+    land: [], contours: { 2: [], 5: [], 10: [], 20: [], 30: [], 50: [] }, soundings,
+    lights: [], buoys: [], beacons: [], wrecks: [], anchorages: [], tss: null, bridges: [],
+    grid: { file: null, e0: -half, n0: -half, step, cols, rows: cols, scale: 0.1 }
+  };
+}
 
 /** Bilinear sampler over an Int16 grid (value × scale); clamps to the edges. */
 export function createSampler(meta, data) {
@@ -40,6 +66,10 @@ export function createSampler(meta, data) {
 }
 
 export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThis.fetch } = {}) {
+  if (id === 'imazu') {
+    const chart = openSeaChart();
+    return makeArea(chart, new Int16Array(chart.grid.cols * chart.grid.rows).fill(-OPEN_SEA_DEPTH / chart.grid.scale));
+  }
   const res = await fetchImpl(`${base}${id}.json`);
   if (!res.ok) throw new Error(`Area ${id}: HTTP ${res.status}`);
   const chart = await res.json();
@@ -51,14 +81,16 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
 export function makeArea(chart, gridData) {
   const sample = createSampler(chart.grid, gridData);
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
-  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : istanbulScenario(chart, sample);
+  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : chart.id === 'imazu' ? SCENARIOS.imazu : istanbulScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
   const { e0, n0, step, cols, rows } = chart.grid;
   const covers = (e, n) => e >= e0 && n >= n0 && e <= e0 + (cols - 1) * step && n <= n0 + (rows - 1) * step;
   const sampleCovered = (e, n) => (covers(e, n) ? sample(e, n) : -100);
-  return { id: chart.id, label: chart.label, chart, sample, sampleCovered, covers, projection, scenario, depthAt };
+  // The Imazu cases' planned track: due north through the meeting point to the waypoint and on.
+  const plannedTrack = chart.id === 'imazu' ? [0, -IMAZU_RUN * NM, 0, IMAZU_RUN * NM, 0, (IMAZU_RUN + 2) * NM] : null;
+  return { id: chart.id, label: chart.label, chart, sample, sampleCovered, covers, projection, scenario, depthAt, plannedTrack };
 }
 
 /* ── Strait axis ──────────────────────────────────────────────────────── */

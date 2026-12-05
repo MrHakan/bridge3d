@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './cha
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
+import { pickTarget, targetData } from './target-symbols.js';
 
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
@@ -20,7 +21,7 @@ const pad3 = (v) => norm360(v).toFixed(1).padStart(5, '0');
 
 const html = String.raw;
 
-export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
@@ -44,7 +45,7 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
         <button type="button" data-act="ebl" aria-pressed="false" title="Electronic bearing line (wheel over the chart with Alt)">EBL</button>
         <button type="button" data-act="track" aria-pressed="true" title="Own ship's past track">TRK</button>
         <button type="button" data-act="overlay" aria-pressed="false" title="Radar overlay on the chart">RAD</button>
-        <button type="button" data-act="ais" aria-pressed="true" title="AIS targets">AIS</button>
+        <button type="button" data-act="ais" aria-pressed="true" title="AIS and tracked radar targets">TGT</button>
       </nav>
       <div class="ec-chart">
         <canvas aria-label="Electronic chart" tabindex="0"></canvas>
@@ -134,6 +135,10 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
           <p class="ec-pos" data-out="cpos">*** <br> ***</p>
           <dl><dt>BRG</dt><dd data-out="cbrg">***</dd><dt>RNG</dt><dd data-out="crng">***</dd></dl>
         </section>
+        <section class="ec-box ec-tgt" aria-label="Target data">
+          <h4>TARGET <span class="ec-sub" data-out="tgtName">NONE</span></h4>
+          <dl data-out="tgt"><dt>SEL</dt><dd>Click a target</dd></dl>
+        </section>
         <section class="ec-box ec-pick" aria-label="Pick report" data-out="pick" hidden></section>
         <section class="ec-box ec-alerts" aria-label="Alert box">
           <h4>ALERT
@@ -157,7 +162,7 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
     settings: { ...DEFAULT_SETTINGS, graticule: false },
     rangeIndex: 4, orientation: 'north', follow: true, track: true, overlay: false, ais: true, chartOnly: false,
     vectorMin: 6, lookAheadMin: ROUTE_GUIDE.lookAheadMin, vrm: { on: false, range: NM }, ebl: { on: false, bearing: 45 },
-    view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null,
+    view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null, targets: [],
     plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] }
   };
   let session = null;
@@ -475,7 +480,11 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
       }
     } else if (drag && !drag.moved) {
       const r = canvas.getBoundingClientRect();
-      const items = renderer.pick(st.view, ev.clientX - r.left, ev.clientY - r.top);
+      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      // A click on a target selects it for the target data; anywhere else gives the pick report.
+      const tgt = st.ais && !st.chartOnly ? pickTarget(st.targets, (e, n) => renderer.toScreen(st.view, e, n), x, y, 14) : null;
+      if (tgt) { onSelectTarget?.(tgt.id); drag = null; return; }
+      const items = renderer.pick(st.view, x, y);
       showPick(items);
       onPick?.(items);
     }
@@ -518,12 +527,13 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
       st.view.ce = own.e + Math.sin(st.view.rot * Math.PI / 180) * k;
       st.view.cn = own.n + Math.cos(st.view.rot * Math.PI / 180) * k;
     }
-    const targets = st.ais && !st.chartOnly ? session.targets() : null;
+    st.targets = extra.targets ?? [];
+    const targets = st.ais && !st.chartOnly ? st.targets : null;
     renderer.draw({
       settings: st.settings, view: st.view, time: session.time,
       own: st.chartOnly ? null : { ...own, cog: sen.cog, sog: sen.sog },
       track: st.chartOnly || !st.track ? null : session.track,
-      targets, vectorMin: st.vectorMin,
+      targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {
@@ -560,6 +570,7 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
       out.crng.textContent = `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)} NM`;
     }
     paintRouteBox(st.plan.info);
+    paintTarget(st.targets.find((t) => t.id === extra.selected) ?? null);
     const alerts = extra.alerts ?? [];
     const alertHtml = alerts.length
       ? alerts.map((a) => `<li class="ec-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}${a.state === 'ack' ? '' : a.state === 'rectified' ? ' <i>(cleared)</i>' : a.flashing ? ' <i>(unack)</i>' : ''}</li>`).join('')
@@ -570,6 +581,14 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
   }
 
   let lastAlertHtml = '';
+  let lastTgtHtml = '';
+  function paintTarget(t) {
+    out.tgtName.textContent = t ? (t.kind === 'ais' ? t.static.name || String(t.mmsi) : `TT ${t.number}`) : 'NONE';
+    const rows = targetData(t);
+    const html = rows.length ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') : '<dt>SEL</dt><dd>Click a target</dd>';
+    if (html !== lastTgtHtml) { out.tgt.innerHTML = html; lastTgtHtml = html; }
+    out.tgt.classList.toggle('is-danger', !!t?.dangerous);
+  }
   const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
   const hmm = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
   function paintRouteBox(i) {

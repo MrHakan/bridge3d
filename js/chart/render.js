@@ -5,7 +5,7 @@
    in two or four shades about the safety contour, depth contours, the safety
    contour, land and coastline, soundings, traffic separation, anchorages,
    bridges, aids to navigation and lights; then own ship, her vectors and
-   past track, AIS targets, VRM, EBL, the cursor, scale bar and north arrow.
+   past track, AIS and tracked targets, VRM, EBL, the cursor, scale bar and north arrow.
 
    The symbols are drawn for this simulator after the S-52 / IEC 62288
    conventions (shape, colour token, size); no symbol artwork is copied.
@@ -17,6 +17,7 @@
 import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
 import { chartLights, chartLabel, describeLight } from './lights.js';
+import { drawTargetSymbol } from '../target-symbols.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -516,7 +517,15 @@ export function createChartRenderer(canvas) {
     // Route, targets, own ship, track and tools.
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
-    if (st.targets) for (const t of st.targets) drawTarget(t, P, ws, view);
+    if (st.targets) {
+      // AIS and tracked radar targets with true vectors (target-symbols.js).
+      const opts = { toScreen: ws, up: view.rot, pxPerM: 1 / view.scale, vectorMin: st.vectorMin ?? 6, colours: { normal: P.ARPAT, danger: P.DNGHL } };
+      for (const t of st.targets) {
+        const p = ws(t.e, t.n);
+        if (p[0] < -60 || p[1] < -60 || p[0] > w + 60 || p[1] > h + 60) continue;
+        drawTargetSymbol(ctx, t, { ...opts, selected: t.id === st.selected, blink: st.blink?.has(t.id), label: t.kind === 'tt' });
+      }
+    }
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
       const c = ws(st.own.e, st.own.n);
@@ -640,25 +649,6 @@ export function createChartRenderer(canvas) {
   }
 
   /** Sleeping AIS target: an isosceles triangle along the heading (a hull outline at large scale). */
-  function drawTarget(t, P, ws, view) {
-    const [x, y] = ws(t.e, t.n);
-    if (x < -40 || y < -40 || x > w + 40 || y > h + 40) return;
-    const a = (t.heading - view.rot) * RAD;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(a);
-    const L = t.ship.spec.L / view.scale, B = t.ship.spec.B / view.scale;
-    ctx.strokeStyle = P.ARPAT; ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    if (L > 18) {
-      ctx.moveTo(0, -L / 2); ctx.lineTo(B / 2, -L / 2 + B * 0.9); ctx.lineTo(B / 2, L / 2); ctx.lineTo(-B / 2, L / 2); ctx.lineTo(-B / 2, -L / 2 + B * 0.9); ctx.closePath();
-    } else {
-      ctx.moveTo(0, -11); ctx.lineTo(6, 8); ctx.lineTo(-6, 8); ctx.closePath();
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-
   function drawOwnShip(own, P, ws, view, vectorMin) {
     const [x, y] = ws(own.e, own.n);
     const hd = (own.heading - view.rot) * RAD;

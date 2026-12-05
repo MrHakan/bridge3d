@@ -14,8 +14,8 @@ function load(id) {
 const fictional = load('fictional');
 const istanbul = load('istanbul');
 
-test('both areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul']);
+test('the areas are listed and load', () => {
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'imazu']);
   assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
 });

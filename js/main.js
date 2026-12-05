@@ -10,20 +10,23 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS } from './sim.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS } from './sim.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
+import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
+import { pickTarget, targetData } from './target-symbols.js';
+import { TARGET_GUIDE } from './targets.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
-const GUIDE = Object.freeze({ cpaNm: 0.5, tcpaMin: 12, ukcM: 2 });
+const GUIDE = TARGET_GUIDE;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -35,7 +38,9 @@ const app = {
   layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
   frames: 0, lastFrame: 0, ready: false,
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
-  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: { maxXtd: 0 }
+  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: { maxXtd: 0 },
+  // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data.
+  sensorTargets: [], selected: null
 };
 globalThis.bridge3d = app;   // for tests and the console
 
@@ -54,7 +59,13 @@ function buildSetup() {
   f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
   f.elements.visibility.innerHTML = Object.entries(VISIBILITY).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
-  for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = v;
+  f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
+  for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
+  // The Imazu case only matters in the open-sea area.
+  const syncDrill = () => { $('[data-imazu-only]', f).hidden = f.elements.area.value !== 'imazu'; };
+  f.addEventListener('change', syncDrill);
+  syncDrill();
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f));
@@ -81,8 +92,13 @@ async function startSession(opts) {
     app.areas.set(opts.area, area);
   }
   app.area = area;
-  const session = createSession(area, { ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, seed: opts.seed ? Number(opts.seed) : undefined });
+  const session = createSession(area, {
+    ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
+    ais: opts.ais, drill: Number(opts.drill) || 1, seed: opts.seed ? Number(opts.seed) : undefined
+  });
   app.session = session;
+  app.selected = null;
+  app.sensorTargets = [];
   app.bam.reset();
   app.routeStats = { maxXtd: 0 };
   app.lastAlerts = [];
@@ -176,6 +192,7 @@ function bindKeys() {
     else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
     else if (k === 'k') acknowledge();
     else if (k === 'm') { app.bam.silence(app.bamClock); readoutClock = 0; }
+    else if (k === 'Delete') cancelTrack();
     else return;
     ev.preventDefault();
     $('#helm').value = String(s.own.helm);
@@ -229,6 +246,10 @@ function bindRadar() {
       case 'ebl': s.ebl.on = !s.ebl.on; break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
       case 'stby': s.standby = !s.standby; r.clear(); break;
+      case 'acq': s.acq = !s.acq; break;
+      case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
+      case 'cancel': cancelTrack(); break;
+      case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
     }
     syncRadarButtons();
   });
@@ -253,10 +274,26 @@ function bindRadar() {
     $('#radar-cursor').textContent = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
   });
   canvas.addEventListener('click', (ev) => {
-    // Click sets EBL and VRM on the point (quick bearing and range).
     const rect = canvas.getBoundingClientRect();
-    const m = app.session && r.measure(ev.clientX - rect.left, ev.clientY - rect.top, app.session.own);
+    const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+    const s = app.session;
+    const m = s && r.measure(x, y, s.own);
     if (!m) return;
+    // Armed ACQ: acquire the echo nearest the click (within about 12 px or the guide's pick radius).
+    if (r.state.acq) {
+      const e = s.own.e + Math.sin(m.bearing * Math.PI / 180) * m.range, n = s.own.n + Math.cos(m.bearing * Math.PI / 180) * m.range;
+      const [x0, y0] = r.screenOf(s.own.e, s.own.n, s.own), [x1, y1] = r.screenOf(s.own.e + 1000, s.own.n, s.own);
+      const mPerPx = 1000 / Math.max(1e-6, Math.hypot(x1 - x0, y1 - y0));
+      const res = s.acquire(e, n, Math.max(s.tt.guide.pickM, 12 * mPerPx));
+      r.state.acq = false;
+      if (res.track) app.selected = `tt${res.track.id}`;
+      status(res.error ? `Acquire: ${res.error}` : `Acquired TT ${res.track.id}`, res.error ? 'error' : undefined);
+      syncRadarButtons();
+      return;
+    }
+    // A click on a target selects it; anywhere else sets EBL and VRM on the point.
+    const tgt = pickTarget(app.sensorTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
+    if (tgt) { app.selected = app.selected === tgt.id ? null : tgt.id; return; }
     Object.assign(r.state.ebl, { on: true, bearing: m.bearing });
     Object.assign(r.state.vrm, { on: true, range: m.range });
     syncRadarButtons();
@@ -272,6 +309,30 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="vrm"]').setAttribute('aria-pressed', String(s.vrm.on));
   panel.querySelector('[data-radar="stby"]').textContent = s.standby ? 'TX' : 'STBY';
   panel.querySelector('[data-out="rrange"]').textContent = `${RADAR_RANGES[s.range].nm} NM`;
+  panel.querySelector('[data-radar="acq"]').setAttribute('aria-pressed', String(s.acq));
+  panel.querySelector('[data-radar="auto"]').setAttribute('aria-pressed', String(!!app.session?.tt.auto));
+  panel.querySelector('[data-radar="vector"]').textContent = `VECT ${s.vector}`;
+}
+
+/** Cancels the selected track, or with no track selected, every track. */
+function cancelTrack() {
+  const s = app.session;
+  if (!s) return;
+  const t = app.sensorTargets.find((x) => x.id === app.selected);
+  const id = t?.kind === 'tt' ? t.number : t?.ttId ?? null;
+  if (t && id === null) return;   // an AIS target without a track: nothing to cancel
+  s.tt.cancel(id);
+  if (t) app.selected = null;
+  status(id === null ? 'All tracks cancelled' : `TT ${id} cancelled`);
+}
+
+/** Target data readout under the PPI. */
+let radarTgtHtml = '';
+function paintRadarTarget() {
+  const t = app.sensorTargets.find((x) => x.id === app.selected) ?? null;
+  const html = targetData(t).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
+  $('#radar-tgt').classList.toggle('is-danger', !!t?.dangerous);
 }
 
 /* ── Alerts ───────────────────────────────────────────────────────────── */
@@ -294,9 +355,15 @@ function conditions(session, targets) {
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   if (ahead && ahead.dist > 0) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
+  // Targets from the sensors (AIS and radar tracks), as IEC 62388 alerts on them: a dangerous
+  // target is an alarm, a lost tracked or activated target a warning.
   for (const t of targets) {
-    if (t.tcpa > 0 && t.tcpa < GUIDE.tcpaMin * 60 && t.cpa < GUIDE.cpaNm * NM) {
-      out.push({ id: `cpa-${t.id}`, level: 'warning', text: `CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min — brg ${pad3(Math.atan2(t.e - own.e, t.n - own.n) * 180 / Math.PI)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+    const name = targetName(t);
+    if (t.dangerous) {
+      out.push({ id: `cpa-${t.id}`, level: 'alarm', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+    }
+    if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
+      out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
   }
   // Route monitoring.
@@ -311,6 +378,8 @@ function conditions(session, targets) {
   for (const w of session.warnings) out.push({ id: `rule-${w.id ?? w.text}`, level: 'caution', text: `${w.rule}: ${w.text}` });
   return out;
 }
+
+const targetName = (t) => t.kind === 'ais' ? `${t.static.name || t.mmsi}${t.tt ? ` (TT ${t.tt})` : ''}` : `TT ${t.number}`;
 
 function acknowledge() {
   app.bam.acknowledge(null, app.bamClock);
@@ -334,22 +403,28 @@ function frame(now) {
   app.radarSession = s; app.radarTime = simNow;
   const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis';
   const showRadar = app.layout === 'bridge' || app.layout === 'radar';
-  const targets = s.targets();
+  const targets = s.sensorTargets();
+  app.sensorTargets = targets;
+  // A selected track that is now shown as its AIS target stays selected through the association.
+  if (app.selected && !targets.some((t) => t.id === app.selected)) app.selected = targets.find((t) => t.ttId !== undefined && `tt${t.ttId}` === app.selected)?.id ?? null;
+  // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
+  const blink = new Set();
+  if ((now / 500 | 0) % 2) for (const a of app.lastAlerts ?? []) if (a.flashing) blink.add(String(a.id).replace(/^(cpa|lost)-/, ''));
   const radarOn = showRadar || app.ecdis.state.overlay;
   if (radarOn) {
     const env = radarEnv(s);
     app.radar.update(radarDt, env);
-    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: [], vectorMin: app.ecdis.state.vectorMin });
+    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: targets, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin });
   }
   if (!s.paused) app.bamClock += dt;
   readoutClock -= dt;
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
   if (list) app.sound.update(list);
   if (showEcdis) {
-    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay) });
+    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showResult(s.result); }
 }
@@ -471,6 +546,7 @@ async function boot() {
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'), {
   onAck: () => acknowledge(),
+  onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; }
 });
 // Browsers only start audio from a user gesture.
@@ -487,7 +563,10 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   registerWorker();
   const quick = params.get('area');
   if (quick && AREA_LIST.some((a) => a.id === quick)) {
-    await startSession({ ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '' });
+    await startSession({
+      ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '',
+      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill
+    });
   } else $('#setup').showModal();
   app.ready = true;
 }

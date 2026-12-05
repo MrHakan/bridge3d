@@ -3,8 +3,8 @@
 A desktop ship's-bridge simulator in the browser: an **ECDIS** laid out like a
 type-approved chart system, an **X-band radar PPI** and the **3D view from the
 bridge windows**, all driven by one ship and traffic simulation. Sail a
-fictional strait, or the **Istanbul Strait** built from OpenStreetMap and
-EMODnet data.
+fictional strait, the **Istanbul Strait** built from OpenStreetMap and
+EMODnet data, or the open sea through the **Imazu encounter cases**.
 
 **Training simulator. The charts are simulated or approximate — never use them
 for navigation.**
@@ -18,8 +18,8 @@ makes no third-party requests and runs offline once loaded.
 | Station | What it does |
 |---|---|
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
-| ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS targets, EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
-| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. |
+| ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
+| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel a track (CNCL TT or Delete), and target data for the selected target. |
 | Conning | Helm order and rudder angle, engine telegraph, heading, COG/SOG, STW, rate of turn, depth, UKC, wind, passage progress and alerts. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
@@ -39,9 +39,11 @@ Layouts: the full **Bridge** (all four) or one station full screen
 | 1 2 3 4 | Bridge / ECDIS / Radar / Window layout |
 | K | Acknowledge the top unacknowledged alert (or click an alert) |
 | M | Silence the alert sound for 30 s |
+| Delete | Cancel the selected track (with none selected, every track) |
 
-URL options: `?area=istanbul` or `?area=fictional` starts straight away
-(`&seed=N`, `&daylight=night`, `&layout=radar`); `?fx=lite` uses fewer 3D
+URL options: `?area=istanbul`, `?area=fictional` or `?area=imazu` starts
+straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
+for the Imazu case, `&ais=none` for radar only); `?fx=lite` uses fewer 3D
 effects for slower machines (also the Lite FX button).
 
 ## Alerts
@@ -51,8 +53,10 @@ Alerts are managed after the bridge alert management (BAM) idea:
 - **Alarm** (act now: under-keel clearance, the safety contour inside the
   anti-grounding look-ahead along COG) flashes and sounds until acknowledged;
   silenced, it sounds again after 30 s.
-- **Warning** (act soon: CPA/TCPA, inside the safety contour, off track beyond
-  the XTD limit) flashes until acknowledged, with one tone when it is raised
+- **Alarm** also for a **dangerous target**: an AIS target or radar track
+  whose CPA and TCPA fall inside the guides.
+- **Warning** (act soon: a lost tracked or activated target, inside the safety
+  contour, off track beyond the XTD limit) flashes until acknowledged, with one tone when it is raised
   and again after 5 min unacknowledged.
 - **Caution** (be aware: wheel-over within 60 s, arrival, end of route, traffic
   rules) is steady and clears itself.
@@ -61,6 +65,32 @@ An alert whose condition clears before it is acknowledged stays listed, dimmed,
 until acknowledged. The limits (CPA 0.5 NM within 12 min, UKC 2 m, XTD 110 m
 narrowed where the lane is tight, look-ahead 3 min, wheel-over 60 s) are this
 exercise's guides, not figures from COLREG, IMO or a type-approval standard.
+
+## Targets
+
+Two sensors, kept apart as on a real bridge:
+
+- **AIS**: every ship carries a class A or class B transponder (or none, for
+  small craft) and reports at the ITU-R M.1371 intervals for its speed and
+  turning; the receiver keeps the latest report, dead-reckons it to the present
+  and loses a target that falls silent. Reports come from the GNSS antenna, not
+  the hull's centre, and a few are lost on the way. Targets inside 3 NM are
+  activated (heading line, vector); farther ones sleep (a small triangle).
+- **Radar tracking (TT)**: the radar plots each echo once a scan with range and
+  bearing noise; an alpha-beta filter over the plots gives course and speed, a
+  trend after one minute and a steady vector by three, with the lag after a
+  target alters course that real trackers show. Up to 40 tracks; a track missed
+  for several scans is lost.
+
+An AIS target and the track of the same ship are shown once, as the AIS target
+with the track's number. Symbols follow IEC 62288 and SN.1/Circ.243 on both
+the radar and the ECDIS. The noise, loss and range figures are the exercise's
+assumptions, labelled as such in `js/ais.js` and `js/arpa.js`.
+
+The **open sea: Imazu cases** area is a generated 60 m deep sea with no land:
+own ship heads north at 12 kn and meets one of H. Imazu's 22 standard encounter
+cases (one to three ships that hold their course and speed), as tabulated by
+Sawada, Sato & Majima (2021). Pick the case in the setup dialog.
 
 ## Areas and data
 
@@ -94,6 +124,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/areas/areas.js` | Area loading, the Istanbul scenario (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
+| `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
+| `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js` | 3D bridge window |
 | `scripts/` | Chart build, Istanbul data fetch, colreg3d sync |
 
@@ -101,8 +133,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 
 1. **M1** — ECDIS, radar and 3D bridge over both areas.
 2. **M2** — IALA buoyage and lights in full, Chart 1 symbol browser.
-3. **M3** — Route planning, cross-track distance, ECDIS alarms (this release).
-4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters.
+3. **M3** — Route planning, cross-track distance, ECDIS alarms.
+4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters (this release).
 5. **M5** — Loading and stability, squat and dynamic UKC.
 
 ## License
