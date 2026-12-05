@@ -16,6 +16,10 @@ const browser = await chromium.launch({
 });
 let failed = 0;
 const errors = [];
+// CI's software renderer runs the full bridge at a few frames per second, so the
+// short waits that suit a desktop are stretched there (BROWSER_TIMEOUT_SCALE overrides).
+const SLOW = Number(process.env.BROWSER_TIMEOUT_SCALE ?? (process.env.CI ? 4 : 1)) || 1;
+const T = (ms) => ms * SLOW;
 
 async function step(name, fn) {
   const t0 = Date.now();
@@ -63,6 +67,7 @@ const canvasStats = (page, sel, bg = null) => page.evaluate(([sel, bg]) => {
 
 try {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  context.setDefaultTimeout(T(30000));
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
@@ -173,7 +178,7 @@ try {
     await page.click('#ecdis-panel [data-act="charts"]');
     await page.selectOption('#ecdis-panel select[name="safetyContour"]', '30');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
-    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: T(5000) });
     await page.click('#ecdis-panel .ec-settings [data-act="charts"]');
     // The standard display restores layers, not the mariner's safety settings.
     await page.evaluate(() => { bridge3d.ecdis.state.settings.shades = 2; });
@@ -265,20 +270,20 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.matches('.ec-mode[data-act="plan"]')), true, 'focus back on PLAN');
     assert.equal(await page.getAttribute('#ecdis-panel .ec-mode[data-act="plan"]', 'aria-pressed'), 'false');
     // Monitoring: the route box follows own ship.
-    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
     // Off track: an unacknowledged warning that flashes until acknowledged, then clears when back on track.
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: 5000 });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="xtd"]'), /^\d+ m S$/);
     await page.click('#c-alerts [data-alert="xtd"]');
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: 5000 });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.own.e -= 400; });
-    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) });
     // K acknowledges from inside an ECDIS panel too; the arrows there do not steer.
     await page.click('#ecdis-panel .ec-mode[data-act="plan"]');
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: 5000 });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
     await page.focus('#ecdis-panel [data-out="plan"]');
     const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
     await page.keyboard.press('ArrowRight');
@@ -287,7 +292,7 @@ try {
     const unack = () => page.evaluate(() => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length);
     const before = await unack();
     await page.keyboard.press('k');
-    await page.waitForFunction((n) => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length === n - 1, before, { timeout: 5000 });
+    await page.waitForFunction((n) => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length === n - 1, before, { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.own.e -= 400; });
     await page.keyboard.press('Escape');
     await page.keyboard.press('1');
@@ -318,7 +323,7 @@ try {
     assert.equal(await page.isVisible('#window-panel'), true);
     // The 3D window draws again after being hidden behind the single-station layouts.
     const r0 = await page.evaluate(() => bridge3d.view3d.renders);
-    await page.waitForFunction((n) => bridge3d.view3d.renders > n + 5, r0, { timeout: 10000 });
+    await page.waitForFunction((n) => bridge3d.view3d.renders > n + 5, r0, { timeout: T(10000) });
     const pose = await page.evaluate(() => bridge3d.session.traffic.ships.every((s) => Number.isFinite(s.pose0?.e) && Number.isFinite(s.pose0?.n)));
     assert.ok(pose, 'traffic render poses are finite');
     await shot(page, 'fictional-window.png');
@@ -366,13 +371,13 @@ try {
     await open(page, `${srv.url}?area=fictional&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
-    await page.waitForSelector('#result[open]', { timeout: 20000 });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
     await page.click('#result button[type="submit"]');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#result'), false, 'result stays closed');
     await page.evaluate(() => { bridge3d.session.result = null; });
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Again.', time: 13 }; });
-    await page.waitForSelector('#result[open]', { timeout: 20000 });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
     await page.click('#btn-restart');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#setup'), true);
@@ -386,7 +391,7 @@ try {
     assert.match(await page.textContent('#area-name'), /Imazu/);
     // AIS reports arrive and the radar scans while the session runs.
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 45) s.step(); s.paused = false; });
-    await page.waitForFunction(() => bridge3d.sensorTargets.filter((t) => t.kind === 'ais').length === 2, null, { timeout: 10000 });
+    await page.waitForFunction(() => bridge3d.sensorTargets.filter((t) => t.kind === 'ais').length === 2, null, { timeout: T(10000) });
     // ECDIS at 24 NM: a click on an AIS target fills the target data box.
     await page.evaluate(() => { while (bridge3d.ecdis.state.rangeIndex < 7) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
     await page.waitForTimeout(200);
@@ -397,7 +402,7 @@ try {
       return { x: c.left + x, y: c.top + y, mmsi: t.mmsi };
     });
     await page.mouse.click(at.x, at.y);
-    await page.waitForFunction((m) => document.querySelector('#ecdis-panel [data-out="tgt"]').textContent.includes(String(m)), at.mmsi, { timeout: 5000 });
+    await page.waitForFunction((m) => document.querySelector('#ecdis-panel [data-out="tgt"]').textContent.includes(String(m)), at.mmsi, { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="tgt"]'), /CPA.*TCPA/s);
     // Radar at 12 NM: ACQ, then a click on the other ship's echo starts a track.
     await page.evaluate(() => bridge3d.radar.setRange(6));
@@ -411,10 +416,10 @@ try {
       return { x: c.left + x, y: c.top + y };
     });
     await page.mouse.click(echo.x, echo.y);
-    await page.waitForFunction(() => bridge3d.session.tt.tracks.length === 1, null, { timeout: 5000 });
+    await page.waitForFunction(() => bridge3d.session.tt.tracks.length === 1, null, { timeout: T(5000) });
     assert.match(await page.textContent('#status'), /Acquired TT 1/);
     assert.equal(await page.getAttribute('#radar-panel [data-radar="acq"]', 'aria-pressed'), 'false');
-    await page.waitForFunction(() => /TT\s*No\. 1/.test(document.querySelector('#radar-tgt').textContent), null, { timeout: 5000 });
+    await page.waitForFunction(() => /TT\s*No\. 1/.test(document.querySelector('#radar-tgt').textContent), null, { timeout: T(5000) });
     // Vector mode and automatic acquisition toggle.
     await page.click('#radar-panel [data-radar="vector"]');
     assert.equal(await page.textContent('#radar-panel [data-radar="vector"]'), 'VECT R');
@@ -422,12 +427,12 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.tt.auto), true);
     // Run on until the meeting is inside the 12-minute guide: the dangerous target is an alarm.
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 20 * 60 && !s.sensorTargets().some((t) => t.dangerous)) s.step(); s.paused = false; });
-    await page.waitForSelector('#c-alerts li.al-alarm', { timeout: 10000 });
+    await page.waitForSelector('#c-alerts li.al-alarm', { timeout: T(10000) });
     assert.match(await page.textContent('#c-alerts li.al-alarm'), /Dangerous target/);
     const unack = () => page.evaluate(() => document.querySelectorAll('#c-alerts .is-unack').length);
     const before = await unack();
     await page.keyboard.press('k');
-    await page.waitForFunction((n) => document.querySelectorAll('#c-alerts .is-unack').length < n, before, { timeout: 5000 });
+    await page.waitForFunction((n) => document.querySelectorAll('#c-alerts .is-unack').length < n, before, { timeout: T(5000) });
     await shot(page, 'imazu-targets.png');
     // Delete cancels the selected track.
     await page.evaluate(() => { bridge3d.selected = 'tt1'; });
@@ -445,7 +450,7 @@ try {
     await page.selectOption('select[name="drill"]', '22');
     await page.selectOption('select[name="ais"]', 'none');
     await page.click('#setup button[type="submit"]');
-    await page.waitForFunction(() => bridge3d.session?.options.drill === 22 || bridge3d.session?.options.drill === '22', null, { timeout: 10000 });
+    await page.waitForFunction(() => bridge3d.session?.options.drill === 22 || bridge3d.session?.options.drill === '22', null, { timeout: T(10000) });
     assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 3);
     await page.evaluate(() => { const s = bridge3d.session; while (s.time < 60) s.step(); });
     assert.equal(await page.evaluate(() => bridge3d.session.aisTargets().length), 0, 'no AIS fitted');
@@ -463,7 +468,7 @@ try {
     assert.equal(keel.rho, 1.014);
     assert.ok(keel.dwa > 0 && keel.aft > keel.fwd);
     await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(99); for (let i = 0; i < 300 && !s.result; i++) s.step(); });
-    await page.waitForFunction(() => document.querySelector('#c-squat').textContent.endsWith(' m'), null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#c-squat').textContent.endsWith(' m'), null, { timeout: T(10000) });
     assert.match(await page.textContent('#c-draft'), /^\d+\.\d\/\d+\.\d m$/);
     await page.click('#btn-condition');
     await page.waitForSelector('#condition[open]');
