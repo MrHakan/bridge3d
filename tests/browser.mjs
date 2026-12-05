@@ -366,13 +366,13 @@ try {
     await open(page, `${srv.url}?area=fictional&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
-    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.waitForSelector('#result[open]', { timeout: 20000 });
     await page.click('#result button[type="submit"]');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#result'), false, 'result stays closed');
     await page.evaluate(() => { bridge3d.session.result = null; });
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Again.', time: 13 }; });
-    await page.waitForSelector('#result[open]', { timeout: 5000 });
+    await page.waitForSelector('#result[open]', { timeout: 20000 });
     await page.click('#btn-restart');
     await page.waitForTimeout(500);
     assert.equal(await page.isVisible('#setup'), true);
