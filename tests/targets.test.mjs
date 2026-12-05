@@ -214,6 +214,8 @@ test('the open sea runs every Imazu case, and own ship\'s sensors find the dange
   for (const n of IMAZU_CASE_NUMBERS) {
     const s = createSession(area, { seed: 2, drill: n });
     assert.equal(s.traffic.ships.length, imazuLayout(n, 6 * KN).targets.length, `case ${n}`);
+    const names = s.traffic.ships.map((x) => x.spec.name);
+    assert.equal(new Set(names).size, names.length, `case ${n}: one name per ship`);
   }
   // Case 1 (head-on): the AIS target turns dangerous once the meeting is inside 12 minutes.
   const s = createSession(area, { seed: 2, drill: 1 });

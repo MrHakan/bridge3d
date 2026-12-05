@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import {
-  KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32,
+  KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
   colregEntryId, overGround, underKeel, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
@@ -79,6 +79,21 @@ export function createSession(area, opts = {}) {
     isLand: (e, n) => scenario.isLand(e, n)
   };
   const traffic = createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
+  // whose name is taken gets another (the shared traffic draws names from a short list).
+  const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
+  const nameShips = () => {
+    let taken = null;
+    for (const t of traffic.ships) {
+      if (named.has(t)) continue;
+      named.add(t);
+      taken ??= new Set(traffic.ships.filter((x) => x !== t && named.has(x)).map((x) => x.spec.name));
+      for (let k = 0; taken.has(t.spec.name) && k < 12; k++) t.spec.name = shipName(t.spec.type, nameRng);
+      if (taken.has(t.spec.name)) t.spec.name += ` ${2 + Math.floor(nameRng() * 8)}`;
+      taken.add(t.spec.name);
+    }
+  };
+  nameShips();
   // Own ship's AIS receiver and radar target tracking, on simulation time.
   const ais = createAis({ seed, fit: o.ais === 'none' ? 'none' : 'required', localMid: area.chart?.mid ?? 271 });
   const tt = createTracker();
@@ -182,6 +197,7 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) remember(t);
     stepOwnShip(own, dt);
     traffic.step(dt, own);
+    nameShips();
     s.time += dt;
     ais.step(s.time, own, traffic.ships);
     s.scanClock += dt;
