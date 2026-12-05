@@ -16,7 +16,7 @@ import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.1.1';
 const NM = 1852;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
@@ -409,6 +409,7 @@ async function registerWorker() {
 async function boot() {
   const params = new URLSearchParams(location.search);
   app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
+  document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');
@@ -419,7 +420,8 @@ async function boot() {
     app.entries = rules.entries;
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'));
-  app.radar = createRadar($('#radar-canvas'));
+  app.radar = createRadar($('#radar-canvas'), { lite: app.lite });
+  app.radar.lite = app.lite;
   bindRadar();
   bindConning();
   bindKeys();

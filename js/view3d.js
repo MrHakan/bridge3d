@@ -11,9 +11,9 @@
 
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
-import { createShipMaterials, buildShip } from './colreg/ship-models.js';
+import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
-import { mountLights, lightRangeNm, NM, KN } from './colreg/sim-core.js';
+import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
 
@@ -40,6 +40,7 @@ export async function createView3d({ host, entries, lite = false }) {
 
   const entryById = new Map(entries.map((e) => [e.id, e]));
   const glowTexture = makeGlowTexture(THREE);
+  const dotTexture = makeSoftDotTexture(THREE);
   const materials = createShipMaterials(THREE);
   const shapeMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.92 });
   const shapeGeo = { ball: new THREE.SphereGeometry(0.5, 14, 10), cone: new THREE.ConeGeometry(0.5, 1, 14), cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 14) };
@@ -52,6 +53,8 @@ export async function createView3d({ host, entries, lite = false }) {
   const tmp = new THREE.Vector3();
   let world = null;
   let worldArea = null;
+  let chartBridges = null;
+  let cityLights = null;
   let session = null;
   let ownVisual = null;
   let visible = true;
@@ -311,7 +314,9 @@ export async function createView3d({ host, entries, lite = false }) {
     const alpha = clamp(session.acc / STEP, 0, 1);
     const simDt = Math.max(0, session.time - lastSimTime);
     lastSimTime = session.time;
-    materials.setDaylight(scene.dayMix ?? 0);
+    const dayMix = scene.dayMix ?? 0;
+    renderer.toneMappingExposure = 1.06 - 0.12 * dayMix;
+    materials.setDaylight(dayMix);
     mark++;
     for (const s of session.traffic.ships) {
       if (s.alive === false) continue;
@@ -326,10 +331,11 @@ export async function createView3d({ host, entries, lite = false }) {
     updateCamera();
     updateShipLights();
     world?.update(session.time, {
-      camera, dayMix: scene.dayMix ?? 0, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
+      camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
     });
-    chartBridges?.update(session.time, scene.dayMix ?? 0);
+    chartBridges?.update(session.time, dayMix, session.vis.fogFar);
+    cityLights?.update(dayMix, session.vis.fogFar);
     reflectLights();
     updateWaterShips();
   });
@@ -338,120 +344,451 @@ export async function createView3d({ host, entries, lite = false }) {
     if (worldArea === area) return;
     world?.dispose();
     chartBridges?.dispose();
+    cityLights?.dispose();
     world = buildWorld(THREE, area.scenario, { lite: scene.lite, glowTexture, materials });
     worldArea = area;
     root.add(world.group);
     // colreg3d's world builds its own east–west bridge; charted bridges at any angle are built here.
     chartBridges = area.scenario.bridge ? null : buildChartBridges(area);
     if (chartBridges) root.add(chartBridges.group);
+    cityLights = area.id === 'istanbul' ? buildCityLights(area, world) : null;
+    if (cityLights) root.add(cityLights.group);
+  }
+
+  /** Soft radial glow texture shared by shore and bridge night points. */
+  function makeSoftDotTexture(T) {
+    const S = 16;
+    const data = new Uint8Array(S * S * 4);
+    for (let j = 0; j < S; j++) {
+      for (let i = 0; i < S; i++) {
+        const r = Math.hypot(i + 0.5 - S / 2, j + 0.5 - S / 2) / (S / 2);
+        const a = Math.round(Math.pow(clamp(1 - r, 0, 1), 1.45) * 255);
+        data.set([255, 255, 255, a], (j * S + i) * 4);
+      }
+    }
+    const tex = new T.DataTexture(data, S, S);
+    tex.magFilter = T.LinearFilter;
+    tex.minFilter = T.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /** Additive night-only point layer with distance fog fade (no per-frame allocs). */
+  function createNightPoints(pos, col, size) {
+    if (!pos.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.computeBoundingSphere();
+    const reach = { value: 1e9 };
+    const mat = new THREE.PointsMaterial({
+      size, sizeAttenuation: false, vertexColors: true, transparent: true, map: dotTexture,
+      depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, fog: false
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uReach = reach;
+      shader.vertexShader = shader.vertexShader
+        .replace('void main() {', 'uniform float uReach;\nvarying float vReach;\nvoid main() {')
+        .replace('#include <project_vertex>', '#include <project_vertex>\n\tvReach = 1.0 - smoothstep(uReach * 0.42, uReach, length(mvPosition.xyz));');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', 'varying float vReach;\nvoid main() {')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.a *= vReach;');
+    };
+    mat.customProgramCacheKey = () => 'bridge3d-night-points-v1';
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    points.visible = false;
+    return { points, material: mat, reach, dispose() { geo.dispose(); mat.dispose(); } };
+  }
+
+  /** Thin 3D cylindrical member between two arbitrary world points p and q. */
+  function bridgeMember(b, p, q, r, color) {
+    const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.05) return;
+    const horiz = Math.hypot(dx, dz);
+    b.rod(r, len, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2], color, {
+      rot: [Math.atan2(horiz, dy), Math.atan2(dx, dz), 0]
+    });
   }
 
   /**
-   * Charted bridges: a deck along the charted line at the vertical clearance,
-   * piers where the ground is below it, and for high bridges two towers where
-   * the deck leaves the shore with main cables sagging between them.
+   * Charted bridges: slim aerodynamic box-girder deck with darker underside,
+   * tapered suspension towers with portal cross-beams, 3D parabolic main cables,
+   * back-stays, vertical hangers, and deck/cable night lights. All solid parts
+   * merge into one mesh per material to keep draw calls minimal.
    */
-  let chartBridges = null;
   function buildChartBridges(area) {
     const list = area.chart.bridges ?? [];
     if (!list.length) return null;
+    const isLite = !!scene.lite;
     const group = new THREE.Group();
     group.name = 'chart-bridges';
-    const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec2, roughness: 0.6, metalness: 0.3 });
-    const concrete = new THREE.MeshStandardMaterial({ color: 0x8f9499, roughness: 0.9 });
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const cableMat = new THREE.LineBasicMaterial({ color: 0x6d757c });
-    const geos = [];
-    const lights = [];
+    const b = createPartBuilder(THREE);
+    const bridgeMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.72, metalness: 0.22, emissive: 0x070b12
+    });
+    const beacons = [];
+    const lampPos = [];
+    const lampCol = [];
+    const addLamp = (x, y, z, r, g, bl) => { lampPos.push(x, y, z); lampCol.push(r, g, bl); };
     const at = (e, n) => area.sample(e, n);
-    const place = (mat, w, h, d, x, y, z, yaw = 0) => {
-      const m = new THREE.Mesh(box, mat);
-      m.scale.set(w, h, d);
-      m.position.set(x, y, z);
-      m.rotation.y = yaw;
-      group.add(m);
-      return m;
-    };
+    const deckTopC = 0x5c646d;
+    const deckUnderC = 0x2a3139;
+    const fairingC = 0xc5ccd2;
+    const towerC = 0xc9cfd5;
+    const beamC = 0xb5bcc4;
+    const cableC = 0x9ea6ae;
+    const hangerC = 0x879098;
+    const concreteC = 0x8a8f94;
+
     for (const br of list) {
       const L = br.line;
       if (L.length < 4) continue;
       // The two farthest-apart points of the outline give the bridge axis.
-      let a = [L[0], L[1]], b = [L[2], L[3]], best = 0;
-      for (let i = 0; i < L.length; i += 2) for (let j = i + 2; j < L.length; j += 2) {
-        const d = Math.hypot(L[i] - L[j], L[i + 1] - L[j + 1]);
-        if (d > best) { best = d; a = [L[i], L[i + 1]]; b = [L[j], L[j + 1]]; }
-      }
-      const len = best, ue = (b[0] - a[0]) / len, un = (b[1] - a[1]) / len;
-      const deck = br.clearance > 0 ? br.clearance + 3 : 5;
-      const yaw = Math.atan2(-ue, un);
-      const width = br.clearance > 30 ? 33 : 24;
-      // Deck in 120 m pieces; piers where the ground is well below the deck.
-      const water = [];
-      for (let d = 0; d < len; d += 60) {
-        const e = a[0] + ue * (d + 30), n = a[1] + un * (d + 30);
-        water.push(at(e, n) < 0);
-      }
-      for (let d = 0; d < len; d += 120) {
-        const piece = Math.min(120, len - d);
-        const e = a[0] + ue * (d + piece / 2), n = a[1] + un * (d + piece / 2);
-        place(concrete, width, 3.5, piece + 0.5, -e, deck, n, yaw);
-        const g = Math.max(-2, at(e, n));
-        if (g >= 0 && deck - g > 4 && br.clearance > 0) place(concrete, 8, deck - g, 6, -e, g + (deck - g) / 2, n, yaw);
-        else if (br.clearance === 0 && g < 0) place(concrete, width * 0.8, deck + 6, 4, -e, deck / 2 - 3, n, yaw);
-      }
-      if (br.clearance > 30) {
-        // Towers at the first and last water cell along the deck.
-        const first = water.indexOf(true), last = water.lastIndexOf(true);
-        if (first < 0) continue;
-        const span = (last - first + 1) * 60;
-        const towerH = deck + Math.max(45, span * 0.11);
-        const tops = [];
-        for (const k of [Math.max(0, first - 0.5), last + 1.5]) {
-          const d = k * 60;
-          const e = a[0] + ue * d, n = a[1] + un * d;
-          const g = Math.max(0, at(e, n));
-          for (const side of [-1, 1]) {
-            const se = e + un * side * (width / 2), sn = n - ue * side * (width / 2);
-            place(steel, 5, towerH - g, 5, -se, g + (towerH - g) / 2, sn, yaw);
-            tops.push([se, sn, side]);
-          }
-          place(steel, width, 5, 5, -e, towerH - 4, n, yaw);
-          place(steel, width, 4, 4, -e, deck + 0.5 * (towerH - deck), n, yaw);
-          lights.push([-e, towerH + 3, n]);
+      let p0 = [L[0], L[1]], p1 = [L[2], L[3]], best = 0;
+      for (let i = 0; i < L.length; i += 2) {
+        for (let j = i + 2; j < L.length; j += 2) {
+          const d = Math.hypot(L[i] - L[j], L[i + 1] - L[j + 1]);
+          if (d > best) { best = d; p0 = [L[i], L[i + 1]]; p1 = [L[j], L[j + 1]]; }
         }
-        // Main cables: a parabola between the tower tops on each side.
-        for (const side of [-1, 1]) {
-          const [p, q] = tops.filter((t) => t[2] === side);
-          if (!p || !q) continue;
-          const pts = [];
-          for (let i = 0; i <= 32; i++) {
-            const t = i / 32;
-            const e = p[0] + (q[0] - p[0]) * t, n = p[1] + (q[1] - p[1]) * t;
-            pts.push(new THREE.Vector3(-e, deck + 4 + (towerH - deck - 4) * (2 * t - 1) ** 2, n));
+      }
+      const len = best;
+      if (len < 20) continue;
+      const ue = (p1[0] - p0[0]) / len, un = (p1[1] - p0[1]) / len;
+      const ax = -ue, az = un;         // unit vector along bridge in scene (x, z)
+      const cx = un, cz = ue;          // unit vector across bridge width in scene (x, z)
+      const yaw = Math.atan2(ax, az);
+      const pt = (dist, lat = 0) => [-p0[0] + ax * dist + cx * lat, p0[1] + az * dist + cz * lat];
+      const isHigh = br.clearance > 30;
+      const deck = br.clearance > 0 ? br.clearance + 3 : 5;
+      const width = isHigh ? 31 : 22;
+      const halfW = width / 2;
+
+      // Slim box-girder deck: roadway top, darker structural underside, light steel edge fairings.
+      const [mx, mz] = pt(len / 2, 0);
+      b.box(width, 1.05, len, [mx, deck + 0.35, mz], deckTopC, { rot: [0, yaw, 0] });
+      b.box(width * 0.76, 1.4, len, [mx, deck - 0.85, mz], deckUnderC, { rot: [0, yaw, 0] });
+      for (const side of [-1, 1]) {
+        const [ex, ez] = pt(len / 2, side * (halfW - 0.25));
+        b.box(0.85, 1.5, len, [ex, deck + 0.5, ez], fairingC, { rot: [0, yaw, 0] });
+      }
+      if (isHigh) b.box(1.0, 0.65, len, [mx, deck + 1.1, mz], 0x9aa2aa, { rot: [0, yaw, 0] });
+
+      // Locate water crossing at 20 m resolution to place towers on the banks.
+      let dFirst = -1, dLast = -1;
+      for (let d = 10; d < len; d += 20) {
+        const [wx, wz] = pt(d, 0);
+        if (at(-wx, wz) < 0) {
+          if (dFirst < 0) dFirst = d;
+          dLast = d;
+        }
+      }
+
+      if (isHigh && dFirst >= 0 && dLast - dFirst > 120) {
+        const d0 = clamp(dFirst - 18, 30, len * 0.44);
+        const d1 = clamp(dLast + 18, len * 0.56, len - 30);
+        const mainSpan = d1 - d0;
+        const towerH = deck + clamp(mainSpan * 0.095, 58, 106);
+        const cableLat = halfW + 1.4;
+        const cableY = (t) => deck + 3.0 + (towerH - deck - 3.0) * (2 * t - 1) ** 2;
+
+        // Approach viaduct twin piers on land outside the main span.
+        for (let d = 55; d < len - 35; d += 95) {
+          if (d > d0 - 30 && d < d1 + 30) continue;
+          const [px, pz] = pt(d, 0);
+          const g = Math.max(-1, at(-px, pz));
+          if (g < 0 || deck - g < 5) continue;
+          const ph = deck - 1.5 - g;
+          for (const side of [-1, 1]) {
+            const [lx, lz] = pt(d, side * (halfW * 0.62));
+            b.box(3.8, ph, 3.8, [lx, g + ph / 2, lz], concreteC, { rot: [0, yaw, 0] });
           }
-          const g = new THREE.BufferGeometry().setFromPoints(pts);
-          geos.push(g);
-          group.add(new THREE.Line(g, cableMat));
+          b.box(width * 0.78, 2.2, 4.2, [px, deck - 2.4, pz], concreteC, { rot: [0, yaw, 0] });
+        }
+
+        // Two suspension towers with tapered steel legs, plinths and three portal cross-beams.
+        for (const td of [d0, d1]) {
+          const [tx, tz] = pt(td, 0);
+          for (const side of [-1, 1]) {
+            const [lx, lz] = pt(td, side * cableLat);
+            const g = Math.max(-2, at(-lx, lz));
+            const plinthH = Math.max(4, 4 - g);
+            b.box(7.2, plinthH, 7.6, [lx, g + plinthH / 2, lz], concreteC, { rot: [0, yaw, 0] });
+            const hLeg = towerH - g;
+            b.taper(2.0, 3.5, hLeg, [lx, g + hLeg / 2, lz], towerC, { seg: 4, rot: [0, yaw + Math.PI / 4, 0] });
+            b.box(4.4, 2.4, 4.8, [lx, towerH + 0.6, lz], beamC, { rot: [0, yaw, 0] });
+            beacons.push([lx, towerH + 3.2, lz]);
+          }
+          const spanW = cableLat * 2;
+          b.box(spanW, 4.2, 4.0, [tx, deck - 4.0, tz], beamC, { rot: [0, yaw, 0] });
+          b.box(spanW, 3.6, 3.4, [tx, deck + 0.48 * (towerH - deck), tz], beamC, { rot: [0, yaw, 0] });
+          b.box(spanW, 4.5, 3.8, [tx, towerH - 4.4, tz], towerC, { rot: [0, yaw, 0] });
+        }
+
+        // Main parabolic cables, vertical hangers, back-stays and cable necklace lights.
+        const segs = isLite ? 18 : 32;
+        const hangerStep = isLite ? 84 : 42;
+        const cableLampEvery = isLite ? 4 : 2;
+        const backSpan = clamp(mainSpan * 0.24, 175, 320);
+
+        for (const side of [-1, 1]) {
+          const lat = side * cableLat;
+          let [prevX, prevZ] = pt(d0, lat);
+          let prev = [prevX, cableY(0), prevZ];
+          for (let i = 1; i <= segs; i++) {
+            const t = i / segs;
+            const [qx, qz] = pt(d0 + mainSpan * t, lat);
+            const cur = [qx, cableY(t), qz];
+            bridgeMember(b, prev, cur, 0.66, cableC);
+            if (i < segs && i % cableLampEvery === 0) addLamp(qx, cur[1] + 0.9, qz, 1.0, 0.90, 0.68);
+            prev = cur;
+          }
+          // Vertical hangers along the main span anchored onto transverse edge brackets.
+          const bracketIn = halfW - 0.6;
+          const bracketOut = cableLat + 0.25;
+          const bracketLen = bracketOut - bracketIn;
+          const bracketMidLat = side * ((bracketIn + bracketOut) * 0.5);
+          for (let hd = d0 + hangerStep; hd < d1 - hangerStep * 0.45; hd += hangerStep) {
+            const t = (hd - d0) / mainSpan;
+            const [hx, hz] = pt(hd, lat);
+            const [bx, bz] = pt(hd, bracketMidLat);
+            b.box(bracketLen, 0.75, 0.75, [bx, deck + 0.45, bz], fairingC, { rot: [0, yaw, 0] });
+            bridgeMember(b, [hx, deck + 0.45, hz], [hx, cableY(t), hz], 0.19, hangerC);
+          }
+          // Back-stay cables sloping down from tower tops to shore anchorages.
+          for (const [td, dir] of [[d0, -1], [d1, 1]]) {
+            const [tx, tz] = pt(td, lat);
+            const ad = td + dir * backSpan;
+            const [axp, azp] = pt(ad, lat);
+            const ag = Math.max(0, at(-axp, azp));
+            const anchorY = clamp(ag + 5, 6, deck + 0.5);
+            bridgeMember(b, [tx, towerH - 0.8, tz], [axp, anchorY, azp], 0.6, cableC);
+            b.box(9, 8, 16, [axp, anchorY - 3, azp], concreteC, { rot: [0, yaw, 0] });
+          }
+        }
+      } else {
+        // Low / opening bridges: piers beneath the deck across the channel.
+        for (let d = 40; d < len - 20; d += 70) {
+          const [px, pz] = pt(d, 0);
+          const g = Math.max(-4, at(-px, pz));
+          const h = deck - g;
+          if (h > 2) b.box(width * 0.72, h, 3.6, [px, g + h / 2, pz], concreteC, { rot: [0, yaw, 0] });
+        }
+      }
+
+      // Row of warm roadway deck lights along both sides of the bridge at night.
+      const lampStep = isLite ? 95 : 46;
+      for (let d = 20; d < len - 15; d += lampStep) {
+        for (const side of [-1, 1]) {
+          const [lx, lz] = pt(d, side * (halfW - 0.8));
+          addLamp(lx, deck + 3.8, lz, 1.0, 0.66, 0.28);
         }
       }
     }
-    // Aviation obstruction lights on the towers.
-    const sprites = lights.map((pos) => {
-      const m = new THREE.SpriteMaterial({ map: glowTexture, color: LIGHT_COLOURS.red, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+
+    const merged = b.finish();
+    const geos = Object.values(merged);
+    for (const g of geos) group.add(new THREE.Mesh(g, bridgeMat));
+
+    const deckLamps = createNightPoints(lampPos, lampCol, isLite ? 4.2 : 5.2);
+    if (deckLamps) group.add(deckLamps.points);
+
+    // Flashing red aviation obstruction lights on tower tops.
+    const sprites = beacons.map((pos) => {
+      const m = new THREE.SpriteMaterial({
+        map: glowTexture, color: LIGHT_COLOURS.red, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+      });
       const sp = new THREE.Sprite(m);
       sp.position.fromArray(pos);
       sp.scale.setScalar(6);
       group.add(sp);
       return sp;
     });
+
     return {
       group, sprites,
-      update(t, day) { for (const sp of sprites) { sp.material.opacity = (1 - day * 0.8) * (((t * 0.5) % 1) < 0.5 ? 1 : 0.15); sp.scale.setScalar(Math.max(6, glowScale(camera.position.distanceTo(sp.position)))); } },
+      update(t, day, fogFar = 14000) {
+        const night = 1 - smooth(0.22, 0.78, day);
+        const flash = ((t * 0.5) % 1) < 0.5 ? 1 : 0.15;
+        const reach = Number.isFinite(fogFar) ? fogFar * 1.15 : 1e9;
+        const beaconBase = (0.18 + 0.82 * night) * flash;
+        for (const sp of sprites) {
+          const d = camera.position.distanceTo(sp.position);
+          const fog = 1 - smooth(reach * 0.42, reach, d);
+          const o = beaconBase * fog;
+          sp.material.opacity = o;
+          sp.visible = o > 0.01;
+          if (sp.visible) sp.scale.setScalar(Math.max(5.5, glowScale(d)));
+        }
+        if (deckLamps) {
+          deckLamps.points.visible = night > 0.01;
+          deckLamps.material.opacity = night;
+          deckLamps.reach.value = reach;
+        }
+      },
       dispose() {
         group.removeFromParent();
-        box.dispose(); steel.dispose(); concrete.dispose(); cableMat.dispose();
         geos.forEach((g) => g.dispose());
+        bridgeMat.dispose();
+        deckLamps?.dispose();
         sprites.forEach((sp) => sp.material.dispose());
+      }
+    };
+  }
+
+  /**
+   * Istanbul night shore & city lights: follows both European and Asian
+   * coastlines from `area.chart.land` and fans inland up the hillsides, denser
+   * near the water and fading inland. Visible only at dusk/night.
+   */
+  function buildCityLights(area, worldRef) {
+    const rings = area.chart.land ?? [];
+    const bounds = area.chart.bounds;
+    if (!rings.length || !bounds) return null;
+    const isLite = !!scene.lite;
+    const rng = mulberry32(0x157a4b01);
+    const margin = 120;
+    const onBorder = (e, n) =>
+      Math.abs(e - bounds.e0) < margin || Math.abs(e - bounds.e1) < margin ||
+      Math.abs(n - bounds.n0) < margin || Math.abs(n - bounds.n1) < margin;
+    const groundY = (e, n) => Math.max(area.sample(e, n), worldRef?.groundAt?.(e, n) ?? -40);
+    // Main urban corridor runs from Marmara past the second bridge, thinning toward the Black Sea.
+    const urbanWeight = (n) => 1 - 0.62 * smooth(5500, 14500, n);
+
+    // Measure interior coastline length so spacing adapts cleanly.
+    let totalCoast = 0;
+    for (const ring of rings) {
+      if (ring.length < 12) continue;
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length;
+        const e0 = ring[i], n0 = ring[i + 1], e1 = ring[j], n1 = ring[j + 1];
+        if (onBorder(e0, n0) && onBorder(e1, n1)) continue;
+        totalCoast += Math.hypot(e1 - e0, n1 - n0);
+      }
+    }
+    const coastStep = Math.max(isLite ? 105 : 50, totalCoast / (isLite ? 950 : 2400));
+
+    const shorePos = [], shoreCol = [];
+    const hillPos = [], hillCol = [];
+    const TINTS = [
+      [1.0, 0.78, 0.45],   // warm apartment window
+      [1.0, 0.61, 0.23],   // sodium streetlamp
+      [0.85, 0.91, 1.0],   // cool modern avenue / facade
+      [1.0, 0.93, 0.76]    // warm-white promenade
+    ];
+    const pushHill = (e, n, dist) => {
+      if (e <= bounds.e0 + 60 || e >= bounds.e1 - 60 || n <= bounds.n0 + 60 || n >= bounds.n1 - 60) return;
+      const sh = area.sample(e, n);
+      if (sh <= 0.4 || sh > 220) return;
+      // Gentle district clustering inland while keeping the waterfront continuous.
+      const cluster = 0.5 + 0.5 * Math.sin(e * 0.0042 + Math.cos(n * 0.0036) * 1.6) * Math.cos(n * 0.0049 - e * 0.0021);
+      if (dist > 240 && rng() > 0.38 + 0.62 * cluster) return;
+      const y = groundY(e, n) + 4.5 + rng() * (dist < 380 ? 11 : 7.5);
+      const pick = rng();
+      const tint = pick < 0.46 ? TINTS[0] : pick < 0.74 ? TINTS[1] : pick < 0.92 ? TINTS[2] : TINTS[3];
+      const br = (1 - 0.34 * smooth(240, 1450, dist)) * (0.58 + 0.42 * rng());
+      hillPos.push(-e, y, n);
+      hillCol.push(tint[0] * br, tint[1] * br, tint[2] * br);
+    };
+
+    const inlandPerSample = isLite ? 1.05 : 2.35;
+    for (const ring of rings) {
+      if (ring.length < 12) continue;
+      let carry = rng() * coastStep;
+      for (let i = 0; i < ring.length; i += 2) {
+        const j = (i + 2) % ring.length;
+        const e0 = ring[i], n0 = ring[i + 1], e1 = ring[j], n1 = ring[j + 1];
+        if (onBorder(e0, n0) && onBorder(e1, n1)) continue;
+        const de = e1 - e0, dn = n1 - n0;
+        const segLen = Math.hypot(de, dn);
+        if (segLen < 1) continue;
+        const tanE = de / segLen, tanN = dn / segLen;
+        let inE = -tanN, inN = tanE;
+        const me = (e0 + e1) * 0.5, mn = (n0 + n1) * 0.5;
+        if (area.sample(me + inE * 35, mn + inN * 35) < area.sample(me - inE * 35, mn - inN * 35)) {
+          inE = -inE; inN = -inN;
+        }
+        while (carry < segLen) {
+          const ce = e0 + tanE * carry, cn = n0 + tanN * carry;
+          carry += coastStep;
+          const uw = urbanWeight(cn);
+          if (rng() > 0.22 + 0.78 * uw) continue;
+          // Waterfront promenade / coastal road lamp just inside the shoreline.
+          let inD = 14 + rng() * 26;
+          let pe = ce + inE * inD, pn = cn + inN * inD;
+          if (area.sample(pe, pn) <= 0.2) {
+            inD += 38;
+            pe = ce + inE * inD; pn = cn + inN * inD;
+          }
+          if (area.sample(pe, pn) > 0.2) {
+            const y = groundY(pe, pn) + 4.5 + rng() * 3.5;
+            const tint = rng() < 0.7 ? TINTS[1] : TINTS[3];
+            const br = 0.76 + 0.26 * rng();
+            shorePos.push(-pe, y, pn);
+            shoreCol.push(tint[0] * br, tint[1] * br, tint[2] * br);
+          }
+          // Fan inland hillside lights from this coastal point, denser near water.
+          const target = inlandPerSample * uw;
+          const nSpawn = Math.floor(target) + (rng() < target - Math.floor(target) ? 1 : 0);
+          for (let k = 0; k < nSpawn; k++) {
+            const dist = 35 + 1500 * rng() ** 1.85;
+            const spread = (rng() - 0.5) * 1.1;
+            const cs = Math.cos(spread), sn = Math.sin(spread);
+            const dirE = inE * cs - inN * sn, dirN = inE * sn + inN * cs;
+            const lat = (rng() - 0.5) * coastStep * 1.2;
+            pushHill(ce + dirE * dist + tanE * lat, cn + dirN * dist + tanN * lat, dist);
+          }
+        }
+        carry -= segLen;
+      }
+    }
+
+    // Supplement both strait banks along the Bosphorus axis so upper slopes on both shores stay richly lit.
+    const axis = area.scenario.axis;
+    if (axis) {
+      const extraCount = isLite ? 260 : 850;
+      for (let k = 0; k < extraCount; k++) {
+        const p = axis.at(rng() * axis.length);
+        const uw = urbanWeight(p.n);
+        if (rng() > 0.25 + 0.75 * uw) continue;
+        const side = rng() < 0.5 ? -1 : 1;
+        const inland = 45 + 1650 * rng() ** 1.75;
+        const d = p.half + inland;
+        pushHill(p.e + side * p.un * d, p.n - side * p.ue * d, inland);
+      }
+    }
+
+    const group = new THREE.Group();
+    group.name = 'city-lights';
+    const shoreLayer = createNightPoints(shorePos, shoreCol, isLite ? 4.2 : 5.2);
+    const hillLayer = createNightPoints(hillPos, hillCol, isLite ? 3.2 : 4.1);
+    if (shoreLayer) group.add(shoreLayer.points);
+    if (hillLayer) group.add(hillLayer.points);
+
+    return {
+      group,
+      update(day, fogFar = 14000) {
+        const night = 1 - smooth(0.22, 0.78, day);
+        const show = night > 0.01;
+        const reach = Number.isFinite(fogFar) ? fogFar * 1.15 : 1e9;
+        group.visible = show;
+        if (shoreLayer) {
+          shoreLayer.points.visible = show;
+          shoreLayer.material.opacity = night;
+          shoreLayer.reach.value = reach;
+        }
+        if (hillLayer) {
+          hillLayer.points.visible = show;
+          hillLayer.material.opacity = night * 0.92;
+          hillLayer.reach.value = reach;
+        }
+      },
+      dispose() {
+        group.removeFromParent();
+        shoreLayer?.dispose();
+        hillLayer?.dispose();
       }
     };
   }
@@ -513,6 +850,12 @@ export async function createView3d({ host, entries, lite = false }) {
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
+      cityLights?.dispose();
+      dotTexture.dispose();
+      glowTexture.dispose();
+      materials.dispose();
+      shapeMat.dispose();
+      Object.values(shapeGeo).forEach((g) => g.dispose());
       scene.dispose();
     }
   };
