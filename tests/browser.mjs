@@ -38,6 +38,13 @@ async function shot(page, name) {
 }
 
 const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
+// Opens a URL from a blank page and waits for the DOM only: on a slow CI runner the outgoing
+// page's 3D render loop (SwiftShader) can hold the load event past Playwright's 30 s default.
+// Each caller then waits for the app itself with ready().
+async function open(page, url) {
+  await page.goto('about:blank');
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
+}
 
 /** Distinct colours and non-background pixels inside a canvas (sampled). */
 const canvasStats = (page, sel, bg = null) => page.evaluate(([sel, bg]) => {
@@ -61,7 +68,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
 
   await step('setup dialog starts an Istanbul Strait session', async () => {
-    await page.goto(srv.url);
+    await open(page, srv.url);
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
@@ -89,7 +96,7 @@ try {
   });
 
   await step('quick start: fictional strait from the URL', async () => {
-    await page.goto(`${srv.url}?area=fictional&seed=4&daylight=night`);
+    await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
     await ready(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, seed: bridge3d.session.seed, palette: bridge3d.ecdis.state.settings.palette }));
     assert.deepEqual(s, { area: 'fictional', seed: 4, palette: 'night' });
@@ -331,7 +338,7 @@ try {
   });
 
   await step('offline: the service worker caches the shell and the app starts offline', async () => {
-    await page.goto(`${srv.url}?area=istanbul&seed=2`);
+    await open(page, `${srv.url}?area=istanbul&seed=2`);
     await ready(page);
     await page.waitForFunction(async () => {
       const reg = await navigator.serviceWorker.getRegistration();
@@ -356,7 +363,7 @@ try {
   });
 
   await step('a result is shown once; closing it does not bring it back', async () => {
-    await page.goto(`${srv.url}?area=fictional&seed=6`);
+    await open(page, `${srv.url}?area=fictional&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
     await page.waitForSelector('#result[open]', { timeout: 5000 });
