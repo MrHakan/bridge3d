@@ -409,6 +409,7 @@ async function registerWorker() {
 async function boot() {
   const params = new URLSearchParams(location.search);
   app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
+  document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');
@@ -419,7 +420,8 @@ async function boot() {
     app.entries = rules.entries;
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'));
-  app.radar = createRadar($('#radar-canvas'));
+  app.radar = createRadar($('#radar-canvas'), { lite: app.lite });
+  app.radar.lite = app.lite;
   bindRadar();
   bindConning();
   bindKeys();

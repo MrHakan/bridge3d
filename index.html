@@ -75,13 +75,18 @@
       <canvas id="radar-canvas" aria-label="Radar picture"></canvas>
       <div class="radar-ctl" role="toolbar" aria-label="Radar controls">
         <span class="rlabel">RANGE <b data-out="rrange">3 NM</b></span>
-        <button type="button" data-radar="in" aria-label="Range in">−</button>
-        <button type="button" data-radar="out" aria-label="Range out">+</button>
+        <span class="rctl-pair">
+          <button type="button" data-radar="in" aria-label="Range in">−</button>
+          <button type="button" data-radar="out" aria-label="Range out">+</button>
+        </span>
+        <span class="rctl-sep" aria-hidden="true"></span>
         <button type="button" data-radar="pres" title="Presentation">H UP</button>
         <button type="button" data-radar="ebl" aria-pressed="true" title="EBL (Alt + wheel)">EBL</button>
         <button type="button" data-radar="vrm" aria-pressed="true" title="VRM (Shift + wheel)">VRM</button>
-        <label>GAIN <input type="range" name="gain" min="0" max="100" step="1"></label>
-        <label>SEA <input type="range" name="sea" min="0" max="100" step="1"></label>
+        <span class="rctl-sep" aria-hidden="true"></span>
+        <label class="rctl-slider">GAIN <input type="range" name="gain" min="0" max="100" step="1"></label>
+        <label class="rctl-slider">SEA <input type="range" name="sea" min="0" max="100" step="1"></label>
+        <span class="rctl-sep" aria-hidden="true"></span>
         <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
         <span id="radar-cursor" class="mono">CURSOR ***</span>
       </div>
@@ -89,30 +94,35 @@
 
     <section id="conning" class="panel conning" aria-label="Conning">
       <div class="helm-block">
-        <label for="helm" class="clabel">Helm order <b id="c-helm">0° MID</b></label>
+        <div class="helm-head">
+          <label for="helm" class="clabel">Helm order <b id="c-helm">0° MID</b></label>
+          <button type="button" id="midships">Midships</button>
+        </div>
         <input id="helm" type="range" min="-35" max="35" step="1" value="0" aria-describedby="helm-hint">
         <div class="rudder" aria-hidden="true"><span id="rudder-needle" class="needle"></span></div>
+        <div class="rudder-marks" aria-hidden="true"><span class="rm-port">35°P</span><span class="rm-p20">20°</span><span class="rm-mid">0°</span><span class="rm-s20">20°</span><span class="rm-stbd">35°S</span></div>
         <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships</p>
-        <button type="button" id="midships">Midships</button>
       </div>
       <div class="telegraph-block">
         <span class="clabel">Engine <b id="c-engine">Stop</b></span>
         <div id="telegraph" class="telegraph" role="group" aria-label="Engine telegraph"></div>
       </div>
       <dl class="readouts">
-        <dt>HDG</dt><dd id="c-hdg">—</dd>
-        <dt>COG</dt><dd id="c-cog">—</dd>
-        <dt>SOG</dt><dd id="c-sog">—</dd>
-        <dt>STW</dt><dd id="c-stw">—</dd>
-        <dt>ROT</dt><dd id="c-rot">—</dd>
-        <dt>RUDDER</dt><dd id="c-rudder">—</dd>
-        <dt>DEPTH</dt><dd id="c-depth">—</dd>
-        <dt>UKC</dt><dd id="c-ukc">—</dd>
-        <dt>WIND</dt><dd id="c-wind">—</dd>
+        <div class="ro ro-primary ro-hdg"><dt>HDG</dt><dd id="c-hdg">—</dd></div>
+        <div class="ro ro-primary ro-sog"><dt>SOG</dt><dd id="c-sog">—</dd></div>
+        <div class="ro ro-primary ro-depth"><dt>DEPTH</dt><dd id="c-depth">—</dd></div>
+        <div class="ro"><dt>COG</dt><dd id="c-cog">—</dd></div>
+        <div class="ro"><dt>STW</dt><dd id="c-stw">—</dd></div>
+        <div class="ro"><dt>UKC</dt><dd id="c-ukc">—</dd></div>
+        <div class="ro"><dt>ROT</dt><dd id="c-rot">—</dd></div>
+        <div class="ro"><dt>RUDDER</dt><dd id="c-rudder">—</dd></div>
+        <div class="ro"><dt>WIND</dt><dd id="c-wind">—</dd></div>
       </dl>
       <div class="alerts-block">
-        <label class="clabel" for="progress">Passage</label>
-        <progress id="progress" max="1" value="0"></progress>
+        <div class="passage-row">
+          <label class="clabel" for="progress">Passage</label>
+          <progress id="progress" max="1" value="0"></progress>
+        </div>
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
       </div>
