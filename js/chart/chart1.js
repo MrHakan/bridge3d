@@ -8,7 +8,7 @@
    characters follow the IALA / INT 1 abbreviations.
    ========================================================================== */
 
-import { describeMark, markColours, markTopmark } from './iala.js';
+import { describeMark, markColours, markPattern, markTopmark } from './iala.js';
 import { lightRecord, chartLabel, describeLight } from './lights.js';
 
 const buoy = (kind, category, shape, light = null, extra = {}) => ({ draw: 'buoy', aid: { kind, category, shape, ...extra }, light });
@@ -56,7 +56,8 @@ export const CHART1_SECTIONS = Object.freeze([
       buoy('isolated_danger', null, 'pillar', { chart: 'Fl(2) W 5s' }),
       buoy('safe_water', null, 'spherical', { chart: 'LFl W 10s' }),
       buoy('special_purpose', null, 'can', { chart: 'Fl Y 4s' }),
-      buoy('emergency_wreck', null, 'pillar', { chart: 'Al.Fl BuY 3s' }),
+      // IALA R1001: blue 1 s, eclipse 0.5 s, yellow 1 s, eclipse 0.5 s.
+      buoy('emergency_wreck', null, 'pillar', { chart: 'Al.Fl BuY 3s', sequence: '1+(0.5)+1+(0.5)' }),
       beacon('special_purpose', null, 'pile', { chart: 'Fl Y 5s' })
     ]
   },
@@ -92,7 +93,11 @@ export function chart1Entry(item) {
   const rec = item.light ? lightRecord(item.light, platform) : null;
   // describeMark gives "What (body): advice"; the title carries the "what".
   const [, what, body, advice] = /^(.*) \(([^()]*)\)(?:: (.*))?$/.exec(describeMark(item.aid, platform));
-  const parts = [`${capital(body)}${advice ? `: ${advice}` : ''}`, `Colours ${markColours(item.aid).join(' over ')}${markTopmark(item.aid) ? `, topmark ${markTopmark(item.aid)}` : ''}`];
+  const colours = markColours(item.aid);
+  // The wording follows the pattern the 3D mark and the chart symbol are drawn with.
+  const paint = colours.length < 2 ? `Colour ${colours[0]}`
+    : markPattern(item.aid) === 'vertical' ? `${capital(colours.join(' and '))} vertical stripes` : `Colours ${colours.join(' over ')}`;
+  const parts = [`${capital(body)}${advice ? `: ${advice}` : ''}`, `${paint}${markTopmark(item.aid) ? `, topmark ${markTopmark(item.aid)}` : ''}`];
   if (rec) parts.push(`Light ${describeLight(rec)}`);
   return { ...item, record: rec, label: rec ? chartLabel(rec) : '', title: item.title ?? what, text: `${parts.join('. ')}.` };
 }

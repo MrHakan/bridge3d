@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  parseLight, colourAt, inSector, sectorFor, luminousRange, geographicRange, lightRecord, chartLights, chartLabel, describeLight
+  parseLight, colourAt, lightLevel, inSector, sectorFor, luminousRange, geographicRange, lightRecord, chartLights, chartLabel, describeLight, TIMING
 } from '../js/chart/lights.js';
 import { markColours, markTopmark, topmarkColour, markWarnings, describeMark, MARK_GUIDE } from '../js/chart/iala.js';
 import { chart1Catalogue } from '../js/chart/chart1.js';
@@ -100,6 +100,9 @@ test('IALA Region A marks: colours, topmarks and the side to pass', () => {
   assert.equal(wrong.length, 1);
   assert.match(wrong[0].text, /Wrong side of the north cardinal.*exercise guide/);
   assert.equal(markWarnings(chart, { e: 0, n: -MARK_GUIDE.cardinalM - 10 }).length, 0);
+  // Diagonals: north-east of a north cardinal is on its north side; south-east is not.
+  assert.equal(markWarnings(chart, { e: 200, n: 100 }).length, 0, 'north-east of a north cardinal');
+  assert.equal(markWarnings(chart, { e: 200, n: -100 }).length, 1, 'south-east of a north cardinal');
   assert.match(markWarnings(chart, { e: 5000, n: 100 })[0].text, /isolated danger/);
 });
 
@@ -133,6 +136,13 @@ test('Istanbul: sector light, cardinal characters and topmarks follow IALA', () 
   }
 });
 
+test('Chart 1 words the paint as it is drawn: bands over, stripes side by side', () => {
+  const items = chart1Catalogue().flatMap((s) => s.items);
+  assert.match(items.find((it) => it.aid?.kind === 'safe_water').text, /Red and white vertical stripes/);
+  assert.match(items.find((it) => it.aid?.kind === 'emergency_wreck').text, /Blue and yellow vertical stripes/);
+  assert.match(items.find((it) => it.aid?.kind === 'cardinal' && it.aid.category === 'west').text, /Colours yellow over black over yellow/);
+});
+
 test('Chart 1 browser: every entry resolves, cardinal samples carry the IALA characters', () => {
   const cat = chart1Catalogue();
   const items = cat.flatMap((s) => s.items);
@@ -149,4 +159,90 @@ test('Chart 1 browser: every entry resolves, cardinal samples carry the IALA cha
   assert.match(q.text, /60 flashes a minute/);
   const sector = cat.find((s) => s.id === 'P-sectors').items[0];
   assert.equal(sector.label, 'Fl.WR.3s11m14/11M');
+});
+
+test('modelled timing fits the charted period and keeps the group apart', () => {
+  // Every shipped light without a light-list sequence: one cycle is the charted period,
+  // and the eclipse closing a group is longer than any eclipse inside it.
+  for (const id of ['fictional', 'istanbul']) {
+    for (const x of chartLights(area(id))) {
+      for (const rec of [x.light, ...x.light.sectors]) {
+        const c = rec.character, src = rec.chart ?? x.light.chart;
+        if (c.periodCharted) assert.ok(near(c.cycle, c.period, 1e-6), `${id} ${src}: cycle ${c.cycle} for ${c.period} s`);
+        const offs = c.steps.filter((p) => !p.on).map((p) => p.d);
+        if (lit(c).length > 1 && offs.length > 1 && !/^(Mo|Oc|IQ|IVQ|IUQ)$/.test(c.kind) && !c.alternating) {
+          assert.ok(offs.at(-1) > Math.max(...offs.slice(0, -1)), `${id} ${src}: group gap ${offs.at(-1)} vs ${offs.slice(0, -1)}`);
+        }
+      }
+    }
+  }
+  // Kabataş Ferry Pier: four flashes in 4 s, then a group gap twice the inner eclipse.
+  const k = parseLight('Fl(4) Y 4s');
+  assert.equal(lit(k).length, 4);
+  assert.ok(near(k.cycle, 4));
+  const offs = k.steps.filter((p) => !p.on).map((p) => p.d);
+  assert.ok(near(offs.at(-1), offs[0] * TIMING.groupGap, 1e-9));
+  // A quick rhythm has a fixed rate: one that cannot fit its period is refused, not slowed.
+  assert.throws(() => parseLight('Q(9) W 5s'), SyntaxError);
+});
+
+test('alternating lights: the period is the whole colour cycle, in order', () => {
+  const wreck = chart1Catalogue().flatMap((s) => s.items).find((it) => it.aid?.kind === 'emergency_wreck').record.character;
+  assert.deepEqual(wreck.steps.map((p) => [p.on ? p.colour : null, p.d]), [['blue', 1], [null, 0.5], ['yellow', 1], [null, 0.5]]);
+  assert.equal(wreck.cycle, 3);
+  const al = parseLight('Al.WR 8s');
+  assert.deepEqual(al.steps.map((p) => [p.colour, p.d]), [['white', 4], ['red', 4]]);
+  const alfl = parseLight('Al.Fl WR 4s');
+  assert.equal(alfl.cycle, 4);
+  assert.deepEqual(lit(alfl).map((p) => p.colour), ['white', 'red']);
+  assert.equal(colourAt(alfl, 0.2), 'white');
+  assert.equal(colourAt(alfl, 2.2), 'red');
+});
+
+test('unsupported characters are refused; Morse and fixed-and-flashing are shown as charted', () => {
+  for (const bad of ['OcAl BuY 3s', 'Fl G 3s 12m', 'Fl+LFl W 10s', 'Mo W 8s', 'Fl(2a) W 5s']) assert.throws(() => parseLight(bad), SyntaxError, bad);
+  const j = parseLight('Mo(J) W 8s');
+  assert.deepEqual(lit(j).map((p) => p.d), [TIMING.dot, TIMING.dash, TIMING.dash, TIMING.dash]);
+  assert.ok(near(j.cycle, 8));
+  const ffl = parseLight('FFl G 5s');
+  assert.ok(ffl.steps.every((p) => p.on), 'never dark');
+  assert.deepEqual(ffl.steps.map((p) => p.level), [TIMING.fixedPart, 1]);
+  assert.ok(near(ffl.cycle, 5));
+  assert.match(describeLight(lightRecord({ chart: 'FFl G 5s' }, 'minor')), /fixed and flashing/);
+});
+
+test('a light sampled once a frame neither drops flashes nor bridges eclipses', () => {
+  // Ultra quick at 4 frames a second: every frame shows the share of time it was lit.
+  const uq = parseLight('UQ W');
+  for (const phase of [0, 0.05, 0.12, 0.2]) {
+    for (let k = 1; k < 9; k++) {
+      const v = lightLevel(uq, phase + (k - 1) * 0.25, phase + k * 0.25).level;
+      assert.ok(near(v, 0.4, 1e-9), `phase ${phase}: ${v}`);
+    }
+  }
+  // A 0.5 s flash every 4 s at 10 frames a second: lit frames only while the flash lasts (plus the frame it ends in).
+  const fl = parseLight('Fl Y 4s');
+  for (const phase of [0, 0.03, 0.07]) {
+    let litFrames = 0;
+    for (let k = 1; phase + k * 0.1 <= 4; k++) {
+      const t0 = phase + (k - 1) * 0.1, t1 = phase + k * 0.1;
+      const v = lightLevel(fl, t0, t1).level;
+      if (v > 0) litFrames++;
+      if (t0 >= 0.5 + 1e-9) assert.equal(v, 0, `dark at ${t0}`);
+    }
+    assert.ok(litFrames >= 5 && litFrames <= 6, `phase ${phase}: ${litFrames}`);
+  }
+  // No interval: the state at that instant.
+  assert.deepEqual(lightLevel(fl, 0.2), { level: 1, colour: 'yellow' });
+  assert.deepEqual(lightLevel(fl, 2), { level: 0, colour: null });
+});
+
+test('sector labels: longest-range colour first, charted ranges only', () => {
+  const rec = lightRecord({ chart: 'Oc WRG 6s', height: 9, sectors: [
+    { from: 160, to: 175, colour: 'green', chart: 'Oc G 6s', range: 9 }, { from: 175, to: 185, colour: 'white', chart: 'Oc W 6s', range: 12 },
+    { from: 185, to: 200, colour: 'red', chart: 'Oc R 6s', range: 9 }] }, 'minor');
+  assert.equal(chartLabel(rec), 'Oc.WRG.6s9m12/9M');
+  const assumed = lightRecord({ chart: 'Fl WR 3s', sectors: [{ from: 0, to: 30, colour: 'white', chart: 'Fl W 3s' }, { from: 30, to: 0, colour: 'red', chart: 'Fl R 3s' }] }, 'minor');
+  assert.equal(chartLabel(assumed), 'Fl.WR.3s', 'no range is charted, so none is printed');
+  assert.ok(assumed.sectors.every((s) => s.range === null && s.rangeUsed > 0));
 });

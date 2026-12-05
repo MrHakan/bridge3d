@@ -14,7 +14,6 @@
 /** Exercise guides (m): how near a mark the warnings start. */
 export const MARK_GUIDE = Object.freeze({ cardinalM: 300, isolatedM: 150 });
 
-const CARDINAL_BEARING = Object.freeze({ north: 0, east: 90, south: 180, west: 270 });
 
 /** IALA Region A colours (top first) where the chart gives a mark's kind but not its colours. */
 export function markColours(aid) {
@@ -79,8 +78,8 @@ export function describeMark(aid, platform) {
   return `${what} (${body})${advice ? `: ${advice}` : ''}`;
 }
 
-/** Whether a true bearing lies in the quadrant around `centre` (±45°). */
-const inQuadrant = (b, centre) => Math.abs(((b - centre + 540) % 360) - 180) <= 45;
+/** Unit vector (e, n) towards the side a cardinal mark is named after. */
+const SIDE = Object.freeze({ north: [0, 1], east: [1, 0], south: [0, -1], west: [-1, 0] });
 
 /**
  * Exercise warnings for marks near own ship: on the wrong side of a cardinal
@@ -95,9 +94,11 @@ export function markWarnings(chart, own) {
       const de = own.e - m.e, dn = own.n - m.n;
       const d = Math.hypot(de, dn);
       const name = m.name ? ` ${m.name}` : '';
-      if (m.kind === 'cardinal' && d < MARK_GUIDE.cardinalM && CARDINAL_BEARING[m.category] !== undefined) {
-        const from = ((Math.atan2(de, dn) * 180) / Math.PI + 360) % 360;
-        if (!inQuadrant(from, CARDINAL_BEARING[m.category])) {
+      if (m.kind === 'cardinal' && d < MARK_GUIDE.cardinalM && SIDE[m.category]) {
+        // The exercise's simple test: own ship is not on the named side of the mark. The
+        // quadrants of IALA R1001 are drawn from the danger, which the chart does not model.
+        const [ue, un] = SIDE[m.category];
+        if (de * ue + dn * un < 0) {
           out.push({ id: 'mark', rule: 'IALA', text: `Wrong side of the ${m.category} cardinal${name} — pass ${m.category} of it (exercise guide: within ${MARK_GUIDE.cardinalM} m of the ${platform}).` });
         }
       } else if (m.kind === 'isolated_danger' && d < MARK_GUIDE.isolatedM) {

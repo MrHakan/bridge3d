@@ -29,12 +29,18 @@ const LETTER_COLOUR = Object.freeze({ W: 'white', R: 'red', G: 'green', Y: 'yell
 export const TIMING = Object.freeze({
   flash: 0.5, flashGap: 1, compositeGap: 2.5,
   quick: [0.4, 0.6], veryQuick: [0.2, 0.3], ultraQuick: [0.1, 0.15],
-  longFlash: 2, occultation: 1, dot: 0.5, dash: 1.5, morseGap: 0.5
+  longFlash: 2, occultation: 1, dot: 0.5, dash: 1.5, morseGap: 0.5,
+  // The eclipse that closes a group is at least this many times the eclipses inside it,
+  // so the group still reads as a group when the pattern is fitted to a short period.
+  groupGap: 2,
+  // A fixed and flashing light's steady part, as a share of the flash's intensity.
+  fixedPart: 0.45
 });
 
 const MORSE = Object.freeze({
-  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', K: '-.-', N: '-.', O: '---',
-  P: '.--.', R: '.-.', S: '...', T: '-', U: '..-', W: '.--', X: '-..-', Y: '-.--', Z: '--..'
+  A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', J: '.---', K: '-.-', L: '.-..', M: '--',
+  N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.', S: '...', T: '-', U: '..-', V: '...-', W: '.--', X: '-..-', Y: '-.--', Z: '--..',
+  0: '-----', 1: '.----', 2: '..---', 3: '...--', 4: '....-', 5: '.....', 6: '-....', 7: '--...', 8: '---..', 9: '----.'
 });
 
 const KINDS = ['IVQ', 'IUQ', 'IQ', 'UQ', 'VQ', 'LFl', 'FFl', 'Fl', 'Iso', 'Oc', 'Mo', 'Q', 'F'];
@@ -56,9 +62,13 @@ function colourList(letters) {
  * Parses a light character such as "Fl(2) G 10s", "Fl(2)G.10s", "Q(6)+LFl W 15s",
  * "VQ(9) W 10s", "Mo(A) W 8s", "Fl(2+1) R 10s", "Al.Fl WR 5s", "Iso Y 2s" or "F R".
  * `sequence` is the light list's flash sequence, e.g. "0.5+(2)+0.5+(7)", and
- * replaces the modelled timing when it adds up to the period.
+ * replaces the modelled timing when it adds up to the period. Without one,
+ * the modelled timing is fitted to the charted period, keeping a longer
+ * eclipse after each group. The period of an alternating light is its whole
+ * colour cycle. Anything this parser cannot show faithfully throws a
+ * SyntaxError rather than becoming a different signal.
  * @returns {{text:string, kind:string, group:string|null, extra:string|null, alternating:boolean,
- *   colours:string[], period:number, cycle:number, steps:{on:boolean, d:number, colour:string|null}[]}}
+ *   colours:string[], period:number, cycle:number, steps:{on:boolean, d:number, colour:string|null, level:number}[]}}
  */
 export function parseLight(text, sequence = null) {
   let s = String(text).trim();
@@ -75,20 +85,32 @@ export function parseLight(text, sequence = null) {
   if (g) { group = g[1].trim(); s = s.slice(g[0].length); }
   const plus = /^\s*\+\s*(LFl|Fl)/.exec(s);
   if (plus) { extra = plus[1]; s = s.slice(plus[0].length); }
-  const rest = /^[.\s]*((?:Bu|Vi|Or|W|R|G|Y)*)[.\s]*(?:(\d+(?:\.\d+)?)\s*s)?/.exec(s);
+  const rest = /^[.\s]*((?:Bu|Vi|Or|W|R|G|Y)*)[.\s]*(?:(\d+(?:\.\d+)?)\s*s)?[.\s]*/.exec(s);
+  if (rest[0].length < s.length) throw new SyntaxError(`Unrecognised light character: ${text}`);
   const colours = rest[1] ? colourList(rest[1]) : ['white'];
   const period = rest[2] ? Number(rest[2]) : 0;
   if (kind === 'Mo' && !(group && [...group].every((c) => MORSE[c]))) throw new SyntaxError(`Morse light without a letter: ${text}`);
   if (kind !== 'Mo' && group && !/^\d+(\+\d+)*$/.test(group)) throw new SyntaxError(`Unrecognised light group: ${text}`);
+  if (extra && !QUICK[kind]) throw new SyntaxError(`A "+${extra}" only follows a quick group: ${text}`);
 
-  let steps = fromSequence(sequence, period) ?? modelSteps(kind, group, extra, period);
-  const used = steps.reduce((sum, p) => sum + p.d, 0);
   // Several colours on one flash pattern alternate only for "Al."; otherwise they are sector colours.
   const flashColours = alternating ? colours : [colours[0]];
-  steps = colourSteps(steps, flashColours);
+  // An alternating light's charted period is its whole colour cycle: one pass of the
+  // pattern per `repeat` colours, so each pass takes period / repeat.
+  const passes = (steps) => flashColours.length / gcd(Math.max(1, steps.filter((p) => p.on).length), flashColours.length);
+  let steps = fromSequence(sequence, period);
+  if (steps) steps = scaleSteps(steps, 1 / passes(steps));
+  else {
+    const repeat = passes(modelSteps(kind, group, extra, 0, text));
+    steps = modelSteps(kind, group, extra, period / repeat, text, flashColours.length);
+  }
+  steps = colourSteps(steps, flashColours, period);
   const cycle = steps.reduce((sum, p) => sum + p.d, 0);
-  return { text: String(text).trim(), kind, group, extra, alternating, colours, period: period || (Number.isFinite(used) ? used : 0), periodCharted: period > 0, cycle, steps };
+  return { text: String(text).trim(), kind, group, extra, alternating, colours, period: period || cycle, periodCharted: period > 0, cycle, steps };
 }
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+const scaleSteps = (steps, k) => (k === 1 ? steps : steps.map((p) => ({ ...p, d: p.d * k })));
 
 function fromSequence(sequence, period) {
   if (!sequence) return null;
@@ -104,37 +126,52 @@ function fromSequence(sequence, period) {
   return steps;
 }
 
-function modelSteps(kind, group, extra, period) {
+function modelSteps(kind, group, extra, period, text = kind, colourCount = 1) {
   const T = TIMING;
   const steps = [];
-  const on = (d) => steps.push({ on: true, d });
+  const on = (d, level = 1) => steps.push({ on: true, d, level });
   const off = (d) => steps.push({ on: false, d });
-  const pad = (fallback) => {
-    const used = steps.reduce((sum, p) => sum + p.d, 0);
-    const want = period || used + fallback;
-    if (want > used) {
-      if (steps.length && !steps[steps.length - 1].on) steps[steps.length - 1].d += want - used;
-      else off(want - used);
-    }
+  const sum = () => steps.reduce((a, p) => a + p.d, 0);
+  /**
+   * Fits the pattern to the period: the closing eclipse (the last step) is at
+   * least `minClose`; a pattern too long for the period is shortened in
+   * proportion, so its group gap stays longer than its inner eclipses. Quick
+   * rhythms have a fixed rate and cannot be shortened.
+   */
+  const fit = (minClose, fallbackTotal, rigid = false) => {
+    const last = steps[steps.length - 1];
+    last.d = Math.max(last.d, minClose);
+    const want = period || Math.max(sum(), fallbackTotal);
+    const used = sum();
+    if (used > want + 1e-9) {
+      if (rigid) throw new SyntaxError(`${text}: the rhythm does not fit in ${fmt(want)} s`);
+      const k = want / used;
+      for (const p of steps) p.d *= k;
+    } else last.d += want - used;
+    return steps;
   };
   const parts = (group ?? '1').split('+').map(Number);
-  if (kind === 'F' || kind === 'FFl') { on(1); return steps; }
+  if (kind === 'F') { on(1); return steps; }
+  if (kind === 'FFl') {
+    // A steady light with a brighter flash.
+    const p = period || 5;
+    on(Math.max(0, p - T.flash), T.fixedPart);
+    on(Math.min(T.flash, p));
+    return steps;
+  }
   if (kind === 'Iso') { const p = period || 4; on(p / 2); off(p / 2); return steps; }
   if (kind === 'Oc') {
     const n = parts.reduce((a, b) => a + b, 0);
     if (n <= 1) { const p = period || 4; const dark = Math.min(T.occultation, p * 0.25); on(p - dark); off(dark); return steps; }
-    for (let i = 0; i < n; i++) { off(T.occultation); if (i < n - 1) on(T.occultation); }
-    const used = steps.reduce((sum, p) => sum + p.d, 0);
-    on(Math.max(T.occultation, (period || used + 4) - used));
-    return steps;
+    for (let i = 0; i < n; i++) { off(T.occultation); on(T.occultation); }
+    return fit(T.occultation * T.groupGap, sum() + 3);
   }
   if (kind === 'Mo') {
     [...group].forEach((letter, li) => {
       if (li) steps[steps.length - 1].d += T.dash;
       [...MORSE[letter]].forEach((sym) => { on(sym === '.' ? T.dot : T.dash); off(T.morseGap); });
     });
-    pad(3);
-    return steps;
+    return fit(T.dash, sum() + 3);
   }
   if (QUICK[kind]) {
     const [a, b] = T[QUICK[kind]];
@@ -143,14 +180,17 @@ function modelSteps(kind, group, extra, period) {
       const p = period || 10;
       const n = Math.max(1, Math.floor((p * 2 / 3) / (a + b)));
       for (let i = 0; i < n; i++) { on(a); off(b); }
-      pad(p / 3);
+      return fit(b, p, true);
+    }
+    if (!group && !extra) {
+      // Continuous quick; a charted period is the time one flash and eclipse take.
+      if (!period) { on(a); off(b); return steps; }
+      on(period * a / (a + b)); off(period * b / (a + b));
       return steps;
     }
-    if (!group && !period && !extra) { on(a); off(b); return steps; }
     parts.forEach((n, k) => { for (let i = 0; i < n; i++) { on(a); off(b); } if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap; });
     if (extra) { on(extra === 'LFl' ? T.longFlash : T.flash); off(b); }
-    pad(1);
-    return steps;
+    return fit(b * T.groupGap, sum() + 1, true);
   }
   const flashLen = kind === 'LFl' ? T.longFlash : T.flash;
   const gapLen = kind === 'LFl' ? T.longFlash : T.flashGap;
@@ -158,24 +198,23 @@ function modelSteps(kind, group, extra, period) {
     for (let i = 0; i < n; i++) { on(flashLen); off(gapLen); }
     if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap;
   });
-  pad(kind === 'LFl' ? 6 : 4);
-  return steps;
+  const grouped = parts.length > 1 || parts[0] > 1;
+  return fit(grouped ? gapLen * T.groupGap : gapLen, sum() + (kind === 'LFl' ? 6 : 4) - gapLen);
 }
 
 /** Gives each lit step its colour; repeats the pattern until alternating colours line up again. */
-function colourSteps(steps, colours) {
+function colourSteps(steps, colours, period = 0) {
   const lit = steps.filter((p) => p.on).length || 1;
-  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
   const repeat = colours.length / gcd(lit, colours.length);
   const out = [];
   let k = 0;
-  // An alternating fixed light ("Al.WR") shows each colour for an equal share.
+  // An alternating fixed light ("Al.WR 8s") shows each colour for an equal share of the period.
   if (steps.length === 1 && steps[0].on) {
-    for (const c of colours) out.push({ on: true, d: colours.length > 1 ? 2 : steps[0].d, colour: c });
+    for (const c of colours) out.push({ on: true, d: colours.length > 1 ? (period || 4) / colours.length : steps[0].d, colour: c, level: 1 });
     return out;
   }
   for (let r = 0; r < repeat; r++) {
-    for (const p of steps) out.push({ on: p.on, d: p.d, colour: p.on ? colours[k++ % colours.length] : null });
+    for (const p of steps) out.push({ on: p.on, d: p.d, colour: p.on ? colours[k++ % colours.length] : null, level: p.on ? p.level ?? 1 : 0 });
   }
   return out;
 }
@@ -190,6 +229,47 @@ export function colourAt(character, t) {
     x -= p.d;
   }
   return null;
+}
+
+/**
+ * What the light shows over the interval [t0, t1] (s): the share of the
+ * interval it is lit, weighted by intensity, and the colour lit longest. A
+ * renderer that samples once a frame uses the frame's interval, so a flash
+ * shorter than a frame still shows and an eclipse is not bridged. An empty
+ * interval gives the instantaneous state.
+ * @returns {{level:number, colour:string|null}}
+ */
+export function lightLevel(character, t0, t1 = t0) {
+  const { steps, cycle } = character;
+  if (steps.length === 1) return steps[0].on ? { level: steps[0].level ?? 1, colour: steps[0].colour } : { level: 0, colour: null };
+  const span = t1 - t0;
+  if (!(span > 1e-6)) {
+    let x = ((t0 % cycle) + cycle) % cycle;
+    for (const p of steps) {
+      if (x < p.d) return p.on ? { level: p.level ?? 1, colour: p.colour } : { level: 0, colour: null };
+      x -= p.d;
+    }
+    return { level: 0, colour: null };
+  }
+  const len = Math.min(span, cycle);
+  const x = (((t1 - len) % cycle) + cycle) % cycle;
+  let i = 0, acc = 0;
+  while (i < steps.length - 1 && acc + steps[i].d <= x) acc += steps[i++].d;
+  let into = x - acc, left = len, lit = 0, best = null, bestT = 0;
+  const byColour = {};
+  while (left > 1e-9) {
+    const p = steps[i];
+    const take = Math.max(0, Math.min(left, p.d - into));
+    if (take > 0 && p.on) {
+      lit += take * (p.level ?? 1);
+      byColour[p.colour] = (byColour[p.colour] ?? 0) + take;
+      if (byColour[p.colour] > bestT) { bestT = byColour[p.colour]; best = p.colour; }
+    }
+    left -= take;
+    into = 0;
+    i = (i + 1) % steps.length;
+  }
+  return { level: lit / len, colour: best };
 }
 
 /* ── Sectors ───────────────────────────────────────────────────────────── */
@@ -255,13 +335,14 @@ export const DEFAULTS = Object.freeze({
 export function lightRecord(src, platform) {
   const d = DEFAULTS[platform] ?? DEFAULTS.minor;
   const character = parseLight(src.chart, src.sequence);
+  // `range` is what the source charts (or null); `rangeUsed` adds the exercise default.
   const sectors = (src.sectors ?? []).map((s) => ({
-    from: norm360(s.from), to: norm360(s.to), colour: s.colour, range: s.range ?? src.range ?? d.range,
-    character: parseLight(s.chart, s.sequence)
+    from: norm360(s.from), to: norm360(s.to), colour: s.colour, range: s.range ?? src.range ?? null,
+    rangeUsed: s.range ?? src.range ?? d.range, character: parseLight(s.chart, s.sequence)
   }));
   return {
     chart: src.chart, character, colour: src.colour ?? character.colours[0], colours: character.colours,
-    range: src.range ?? null, rangeUsed: src.range ?? Math.max(d.range, ...sectors.map((s) => s.range)),
+    range: src.range ?? null, rangeUsed: src.range ?? Math.max(d.range, ...sectors.map((s) => s.rangeUsed)),
     height: src.height ?? null, heightUsed: src.height ?? d.height, sectors, platform
   };
 }
@@ -286,12 +367,26 @@ const fmt = (x) => String(Math.round(x * 10) / 10);
 export function chartLabel(light) {
   const c = light.character;
   const cls = `${c.alternating ? 'Al.' : ''}${c.kind}${c.group ? `(${c.group})` : ''}${c.extra ? `+${c.extra}` : ''}`;
-  const colours = (light.sectors?.length ? [...new Set(light.sectors.map((s) => s.colour))] : c.colours).map((x) => COLOUR_LETTER[x] ?? 'W').join('');
+  let colours, ranges;
+  if (light.sectors?.length) {
+    // Each colour with its longest charted range; the longest-range colour first (IHO S-4 B-471.3),
+    // equal ranges in the usual W, R, G order. Assumed ranges are not charted, so they are left out.
+    const best = new Map();
+    for (const s of light.sectors) best.set(s.colour, Math.max(best.get(s.colour) ?? -1, s.range ?? -1));
+    const pairs = [...best].sort((a, b) => b[1] - a[1] || COLOUR_ORDER.indexOf(a[0]) - COLOUR_ORDER.indexOf(b[0]));
+    colours = pairs.map(([x]) => COLOUR_LETTER[x] ?? 'W').join('');
+    ranges = [];
+    for (const [, r] of pairs) if (r > 0 && ranges[ranges.length - 1] !== r) ranges.push(r);
+  } else {
+    colours = c.colours.map((x) => COLOUR_LETTER[x] ?? 'W').join('');
+    ranges = light.range ? [light.range] : [];
+  }
   // No period for a fixed light, nor for one the source gives without (continuous Q, VQ, UQ).
   const period = (c.kind === 'F' && !c.alternating) || c.periodCharted === false ? '' : (c.period ? `.${fmt(c.period)}s` : '');
-  const ranges = light.sectors?.length ? [...new Set(light.sectors.map((s) => s.range).filter(Boolean))] : (light.range ? [light.range] : []);
   return `${cls}.${colours}${period}${light.height ? `${fmt(light.height)}m` : ''}${ranges.length ? `${ranges.join('/')}M` : ''}`;
 }
+
+const COLOUR_ORDER = ['white', 'red', 'green', 'yellow', 'blue', 'violet', 'orange'];
 
 /** Plain-language description for the pick report and Chart 1. */
 export function describeLight(light) {

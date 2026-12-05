@@ -114,18 +114,22 @@ export function createChartRenderer(canvas) {
   /* ── Symbols (screen space, px) ─────────────────────────────────────── */
 
   function lightFlare(x, y, token, P, angle = 135) {
-    // A teardrop from the light's position, 135° from north unless offset.
+    // S-52 teardrop flare offset slightly from the light's position, 135° from north unless angled.
+    const s1 = Math.abs(ctx.getTransform().a / dpr - 1) < 0.05;
+    const px = s1 ? Math.round(x) + 0.5 : x, py = s1 ? Math.round(y) + 0.5 : y;
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(px, py);
     ctx.rotate((angle - 180) * RAD);
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-5, 9, 0, 17);
-    ctx.quadraticCurveTo(5, 9, 0, 0);
-    ctx.fillStyle = P[token];
+    ctx.moveTo(0, 2.5);
+    ctx.bezierCurveTo(-4.8, 10.2, -3.3, 17.6, 0, 18.2);
+    ctx.bezierCurveTo(3.3, 17.6, 4.8, 10.2, 0, 2.5);
+    ctx.closePath();
+    ctx.fillStyle = P[token] ?? P.CHMGD;
     ctx.fill();
     ctx.strokeStyle = P.CHBLK;
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.85;
+    ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.restore();
   }
@@ -135,27 +139,37 @@ export function createChartRenderer(canvas) {
     const shape = markTopmark(aid);
     if (!shape) return;
     const fill = P[COLOUR_TOKEN[topmarkColour(aid)] ?? 'CHBLK'];
+    ctx.save();
     ctx.fillStyle = fill;
     ctx.strokeStyle = P.CHBLK;
-    ctx.lineWidth = 0.8;
-    const up = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy + 3); ctx.lineTo(x + 3.5, cy + 3); ctx.lineTo(x, cy - 3); ctx.closePath(); ctx.fill(); ctx.stroke(); };
-    const down = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.5, cy - 3); ctx.lineTo(x + 3.5, cy - 3); ctx.lineTo(x, cy + 3); ctx.closePath(); ctx.fill(); ctx.stroke(); };
-    const ball = (cy, r = 2.6) => { ctx.beginPath(); ctx.arc(x, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); };
-    if (shape === '2 cones up') { up(y - 10); up(y - 3); }
-    else if (shape === '2 cones down') { down(y - 10); down(y - 3); }
-    else if (shape === '2 cones base together') { up(y - 10); down(y - 3); }
-    else if (shape === '2 cones point together') { down(y - 10); up(y - 3); }
-    else if (shape === '2 spheres') { ball(y - 9); ball(y - 2); }
-    else if (shape === 'sphere') ball(y - 3, 3);
-    else if (shape === 'cylinder') { ctx.fillRect(x - 3, y - 7, 6, 7); ctx.strokeRect(x - 3, y - 7, 6, 7); }
-    else if (/^cone/.test(shape)) up(y - 3);
+    ctx.lineWidth = 0.85;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    // Short mounting stem joining the topmark to the body crown.
+    ctx.beginPath();
+    ctx.moveTo(x, y + 2);
+    ctx.lineTo(x, y - 0.5);
+    ctx.stroke();
+    const up = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.4, cy + 2.6); ctx.lineTo(x + 3.4, cy + 2.6); ctx.lineTo(x, cy - 2.9); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    const down = (cy) => { ctx.beginPath(); ctx.moveTo(x - 3.4, cy - 2.6); ctx.lineTo(x + 3.4, cy - 2.6); ctx.lineTo(x, cy + 2.9); ctx.closePath(); ctx.fill(); ctx.stroke(); };
+    const ball = (cy, r = 2.45) => { ctx.beginPath(); ctx.arc(x, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); };
+    if (shape === '2 cones up') { up(y - 9.8); up(y - 3.0); }
+    else if (shape === '2 cones down') { down(y - 9.8); down(y - 3.0); }
+    else if (shape === '2 cones base together') { up(y - 8.6); down(y - 3.0); }
+    else if (shape === '2 cones point together') { down(y - 8.6); up(y - 3.0); }
+    else if (shape === '2 spheres') { ball(y - 9.0, 2.35); ball(y - 2.8, 2.35); }
+    else if (shape === 'sphere') ball(y - 3.2, 2.9);
+    else if (shape === 'cylinder') { ctx.fillRect(x - 2.8, y - 6.6, 5.6, 6.2); ctx.strokeRect(x - 2.8, y - 6.6, 5.6, 6.2); }
+    else if (/^cone/.test(shape)) up(y - 3.0);
     else if (shape === 'x-shape' || shape === 'cross') {
-      ctx.strokeStyle = fill; ctx.lineWidth = 1.8;
       ctx.beginPath();
-      if (shape === 'cross') { ctx.moveTo(x, y - 8); ctx.lineTo(x, y); ctx.moveTo(x - 3.5, y - 5); ctx.lineTo(x + 3.5, y - 5); }
-      else { ctx.moveTo(x - 3, y - 7); ctx.lineTo(x + 3, y - 1); ctx.moveTo(x + 3, y - 7); ctx.lineTo(x - 3, y - 1); }
-      ctx.stroke();
+      if (shape === 'cross') { ctx.moveTo(x, y - 8.2); ctx.lineTo(x, y - 0.6); ctx.moveTo(x - 3.6, y - 4.8); ctx.lineTo(x + 3.6, y - 4.8); }
+      else { ctx.moveTo(x - 3.1, y - 7.1); ctx.lineTo(x + 3.1, y - 0.9); ctx.moveTo(x + 3.1, y - 7.1); ctx.lineTo(x - 3.1, y - 0.9); }
+      // Dark casing keeps yellow special/emergency-wreck topmarks crisp against bright day water.
+      ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 3.0; ctx.stroke();
+      ctx.strokeStyle = fill; ctx.lineWidth = 1.6; ctx.stroke();
     }
+    ctx.restore();
   }
 
   /** Body outline of a buoy shape in the leaning frame (base at 0, up is −y); returns its height. */
@@ -184,33 +198,57 @@ export function createChartRenderer(canvas) {
   }
 
   function buoySymbol(x, y, b, P) {
-    // Buoy body by shape, leaning 20°, in its colours; topmark above; position circle at the base.
+    // Buoy body by shape, leaning 20°, in its colours; topmark above; waterline baseline and hollow position circle.
+    const s1 = Math.abs(ctx.getTransform().a / dpr - 1) < 0.05;
+    const px = s1 ? Math.round(x) + 0.5 : x, py = s1 ? Math.round(y) + 0.5 : y;
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(px, py);
     ctx.rotate(20 * RAD);
     const shape = b.shape ?? 'pillar';
     const H = buoyOutline(shape);
     paintBands(markColours(b), markPattern(b), H, shape === 'super-buoy' ? 16 : 11, P);
     buoyOutline(shape);
-    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.9; ctx.stroke();
-    topmark(0, -H - 2, b, P);
+    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.95; ctx.lineJoin = 'round'; ctx.stroke();
+    topmark(0, -H - 1.8, b, P);
     ctx.restore();
-    ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 1; ctx.stroke();
+    // INT 1 waterline baseline with hollow position circle at the base.
+    ctx.save();
+    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 1; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(px - 6.5, py); ctx.lineTo(px - 2.1, py);
+    ctx.moveTo(px + 2.1, py); ctx.lineTo(px + 6.5, py);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(px, py, 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = P.DEPDW; ctx.fill();
+    ctx.lineWidth = 1.05; ctx.stroke();
+    ctx.restore();
   }
 
   function beaconSymbol(x, y, b, P) {
-    // Upright beacon: a stake for piles and stakes, a tapering tower for towers; colours as charted.
+    // Upright beacon: a stake for piles and stakes, a tapering tower for towers; solid base dot on baseline.
+    const s1 = Math.abs(ctx.getTransform().a / dpr - 1) < 0.05;
+    const px = s1 ? Math.round(x) + 0.5 : x, py = s1 ? Math.round(y) + 0.5 : y;
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(px, py);
     const tower = b.shape === 'tower' || b.shape === 'lattice';
-    const H = 14, W = tower ? 6 : 2.6;
-    ctx.beginPath();
-    if (tower) { ctx.moveTo(-3, 0); ctx.lineTo(3, 0); ctx.lineTo(1.5, -H); ctx.lineTo(-1.5, -H); ctx.closePath(); }
-    else ctx.rect(-1.3, -H, 2.6, H);
+    const H = tower ? 14.5 : 14, W = tower ? 6.8 : 2.8;
+    const trace = () => {
+      ctx.beginPath();
+      if (tower) { ctx.moveTo(-3.4, 0); ctx.lineTo(3.4, 0); ctx.lineTo(1.6, -H); ctx.lineTo(-1.6, -H); ctx.closePath(); }
+      else ctx.rect(-1.4, -H, 2.8, H);
+    };
+    trace();
     paintBands(markColours(b), markPattern(b), H, W, P);
-    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.7; ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-3.5, 0); ctx.lineTo(3.5, 0); ctx.lineWidth = 1; ctx.stroke();
-    topmark(0, -H - 2, b, P);
+    trace();
+    ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.95; ctx.lineJoin = 'round'; ctx.stroke();
+    if (b.shape === 'lattice') {
+      ctx.beginPath();
+      ctx.moveTo(-2.7, -3); ctx.lineTo(2.1, -9); ctx.moveTo(2.7, -3); ctx.lineTo(-2.1, -9);
+      ctx.lineWidth = 0.65; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.lineWidth = 1.1; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 1.65, 0, Math.PI * 2); ctx.fillStyle = P.CHBLK; ctx.fill();
+    topmark(0, -H - 1.8, b, P);
     ctx.restore();
   }
 
@@ -220,20 +258,45 @@ export function createChartRenderer(canvas) {
    * seaward, so the lit side of the light faces the reverse direction.
    */
   function sectorLight(x, y, light, P, view, k = 1) {
-    const leg = 25 * MM * k, arcR = 20 * MM * k;
+    const s1 = Math.abs(ctx.getTransform().a / dpr - 1) < 0.05;
+    const px = s1 ? Math.round(x) + 0.5 : x, py = s1 ? Math.round(y) + 0.5 : y;
+    const leg = 25 * MM * k, arcR = 20 * MM * k, clearR = 3.2 * k;
     const canvasAngle = (bearingFromLight) => (bearingFromLight - view.rot - 90) * RAD;
     ctx.save();
-    for (const s of light.sectors) {
+    // Deduplicate shared sector limit bearings so dashed legs do not double-stamp.
+    const legAngles = [];
+    const addLeg = (a) => {
+      const norm = ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      if (!legAngles.some((u) => Math.abs(u - norm) < 1e-3 || Math.abs(Math.abs(u - norm) - Math.PI * 2) < 1e-3)) legAngles.push(norm);
+    };
+    const arcs = light.sectors.map((s) => {
       const a0 = canvasAngle(s.from + 180);
       let a1 = canvasAngle(s.to + 180);
       if (a1 <= a0) a1 += Math.PI * 2;
-      ctx.setLineDash([3, 3]); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.8;
+      addLeg(a0); addLeg(a1);
+      return { a0, a1, colour: s.colour };
+    });
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.85; ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (const a of legAngles) {
+      ctx.moveTo(px + Math.cos(a) * clearR, py + Math.sin(a) * clearR);
+      ctx.lineTo(px + Math.cos(a) * leg, py + Math.sin(a) * leg);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const { a0, a1, colour } of arcs) {
+      ctx.beginPath(); ctx.arc(px, py, arcR, a0, a1); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 4.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(px, py, arcR, a0, a1); ctx.strokeStyle = P[LIGHT_TOKEN[colour] ?? 'CHMGD']; ctx.lineWidth = 2.6; ctx.stroke();
+    }
+    // Crisp radial separator ticks on the arc at sector transitions.
+    if (legAngles.length > 1) {
+      ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 0.9;
       ctx.beginPath();
-      for (const a of [a0, a1]) { ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * leg, y + Math.sin(a) * leg); }
+      for (const a of legAngles) {
+        ctx.moveTo(px + Math.cos(a) * (arcR - 2.6), py + Math.sin(a) * (arcR - 2.6));
+        ctx.lineTo(px + Math.cos(a) * (arcR + 2.6), py + Math.sin(a) * (arcR + 2.6));
+      }
       ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath(); ctx.arc(x, y, arcR, a0, a1); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 4; ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, y, arcR, a0, a1); ctx.strokeStyle = P[LIGHT_TOKEN[s.colour] ?? 'CHMGD']; ctx.lineWidth = 2.4; ctx.stroke();
     }
     ctx.restore();
   }
@@ -713,49 +776,130 @@ export function createChartRenderer(canvas) {
     screen();
     ctx.fillStyle = P.DEPDW;
     ctx.fillRect(0, 0, w, h);
-    // Drawn larger than on the chart (k ×) so the bands and topmarks can be read.
-    // A tall mark with its topmark reaches about 32 px above its position and its flare 12 px below.
+    // Faint inset chart crosshair (kept clear of pixel 0,0 so the tile background sample stays clean).
+    const cx0 = Math.round(w / 2) + 0.5, cy0 = Math.round(h / 2) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = P.DEPCN;
+    ctx.globalAlpha = paletteId === 'night' ? 0.24 : 0.2;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx0, 5); ctx.lineTo(cx0, h - 5);
+    ctx.moveTo(5, cy0); ctx.lineTo(w - 5, cy0);
+    ctx.stroke();
+    ctx.restore();
+    // Drawn larger than on the chart (k ×) so bands, topmarks and flares read cleanly inside the tile.
     const mark = entry.draw !== 'light';
-    const k = Math.max(1, Math.min(w, h) / (mark ? 48 : 36));
+    const rec = entry.record;
+    const sectored = !!rec?.sectors.length;
+    const k = Math.max(1, Math.min(w, h) / (mark ? 46 : sectored ? 44 : 32));
     ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
-    const x = (mark ? w * 0.42 : w / 2) / k, y = (mark ? h * 0.7 : h / 2) / k;
+    const x = (mark ? (rec ? w * 0.39 : w * 0.45) : sectored ? w * 0.5 : w * 0.36) / k;
+    const y = (mark ? (rec ? h * 0.67 : h * 0.77) : sectored ? h * 0.5 : h * 0.34) / k;
     if (entry.draw === 'buoy') buoySymbol(x, y, entry.aid, P);
     else if (entry.draw === 'beacon') beaconSymbol(x, y, entry.aid, P);
-    const rec = entry.record;
-    if (rec?.sectors.length) {
-      sectorLight(x, y, rec, P, { rot: 0 }, Math.min(w, h) / k / (52 * MM));
-      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fillStyle = P.CHBLK; ctx.fill();
-    } else if (rec) lightFlare(x, y, LIGHT_TOKEN[rec.colour] ?? 'CHMGD', P);
+    if (sectored) {
+      sectorLight(x, y, rec, P, { rot: 0 }, (Math.min(w, h) * 0.35) / (20 * MM * k));
+      ctx.beginPath(); ctx.arc(x, y, 1.8, 0, Math.PI * 2); ctx.fillStyle = P.CHBLK; ctx.fill();
+    } else if (rec) {
+      if (!mark) {
+        // Light star dot at the charted position for standalone light character entries.
+        ctx.beginPath(); ctx.arc(x, y, 2.0, 0, Math.PI * 2); ctx.fillStyle = P.CHBLK; ctx.fill();
+      }
+      lightFlare(x, y, LIGHT_TOKEN[rec.colour] ?? 'CHMGD', P);
+    }
     screen();
   }
 
   /**
-   * A light's rhythm over one full cycle as a strip: lit steps in their
-   * colour, eclipses dark, with a mark every second; `t` (s) moves a cursor.
+   * One cycle of a light's rhythm on a 1 s grid, with a cursor at time t. The
+   * grid and the lit steps are drawn once per palette and size and reused;
+   * each call adds only the active step and the cursor.
    */
+  let rhythmCache = null;
   function drawRhythm(character, paletteId = 'day', t = null) {
     resize();
-    const P = PALETTES[paletteId] ?? PALETTES.day;
     screen();
-    // Eclipses dark in every palette; the lit steps take the palette's own (dimmed at night) colours.
-    ctx.fillStyle = '#0b1118';
-    ctx.fillRect(0, 0, w, h);
-    const cycle = character.cycle || 1, k = (w - 2) / cycle;
-    let x = 1;
+    const pad = 2;
+    const span = Math.max(1, w - pad * 2);
+    const cycle = character.cycle || 1, k = span / cycle;
+    const phase = t !== null ? (((t % cycle) + cycle) % cycle) : -1;
+    const barH = Math.max(4, h - 6);
+    const key = `${paletteId}|${canvas.width}x${canvas.height}|${character.text}|${cycle}`;
+    if (rhythmCache?.key === key) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(rhythmCache.image, 0, 0);
+      ctx.restore();
+    } else {
+      drawRhythmBase(character, paletteId, pad, k, cycle, barH);
+      const image = rhythmCache?.image ?? document.createElement('canvas');
+      image.width = canvas.width; image.height = canvas.height;
+      image.getContext('2d').drawImage(canvas, 0, 0);
+      rhythmCache = { key, image };
+    }
+    if (t === null) return;
+    // The step lit now gets a brighter top edge.
+    let acc = 0;
     for (const s of character.steps) {
-      if (s.on) { ctx.fillStyle = P[COLOUR_TOKEN[s.colour] ?? 'CHMGD']; ctx.fillRect(x, 2, Math.max(1, s.d * k), h - 6); }
-      x += s.d * k;
+      if (s.on && phase >= acc && phase < acc + s.d) {
+        ctx.fillStyle = paletteId === 'night' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.42)';
+        ctx.fillRect(pad + acc * k, 2, Math.max(1.5, s.d * k), 1);
+      }
+      acc += s.d;
     }
-    const ink = paletteId === 'night' ? 'rgba(200,210,220,0.45)' : 'rgba(230,238,245,0.9)';
-    ctx.strokeStyle = ink; ctx.lineWidth = 1;
+    const cx = Math.round(pad + phase * k) + 0.5;
+    const curInk = paletteId === 'night' ? 'rgba(150,196,225,0.72)' : paletteId === 'dusk' ? 'rgba(200,228,248,0.88)' : '#f2f9ff';
+    ctx.strokeStyle = curInk; ctx.lineWidth = 1.25;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+    ctx.fillStyle = curInk;
+    ctx.beginPath(); ctx.moveTo(cx - 2.5, 0); ctx.lineTo(cx + 2.5, 0); ctx.lineTo(cx, 3); ctx.closePath(); ctx.fill();
+  }
+
+  function drawRhythmBase(character, paletteId, pad, k, cycle, barH) {
+    const P = PALETTES[paletteId] ?? PALETTES.day;
+    // Palette-tuned instrument well: eclipses stay dark while lit steps take the palette's S-52 colours.
+    ctx.fillStyle = paletteId === 'night' ? '#04070b' : paletteId === 'dusk' ? '#080e16' : '#0c1520';
+    ctx.fillRect(0, 0, w, h);
+    // Subtle 1 s vertical grid (5 s when cycle > 24 s) with emphasized 5 s major rules.
+    const step = cycle > 24 ? 5 : 1;
+    const minorGrid = paletteId === 'night' ? 'rgba(130,160,190,0.09)' : paletteId === 'dusk' ? 'rgba(155,185,215,0.12)' : 'rgba(175,205,235,0.16)';
+    const majorGrid = paletteId === 'night' ? 'rgba(145,175,205,0.20)' : paletteId === 'dusk' ? 'rgba(175,205,235,0.26)' : 'rgba(195,222,248,0.34)';
+    ctx.lineWidth = 1;
+    for (let s = 0; s <= cycle + 1e-6; s += step) {
+      const sx = Math.round(pad + s * k) + 0.5;
+      const major = s === 0 || Math.abs(s % 5) < 1e-6 || Math.abs(s - cycle) < 1e-6;
+      ctx.strokeStyle = major ? majorGrid : minorGrid;
+      ctx.beginPath(); ctx.moveTo(sx, 1); ctx.lineTo(sx, h - 1); ctx.stroke();
+    }
+    // Subtle baseline rail across eclipse intervals.
+    const railY = Math.round(h - 3.5) + 0.5;
+    ctx.strokeStyle = minorGrid;
+    ctx.beginPath(); ctx.moveTo(pad, railY); ctx.lineTo(w - pad, railY); ctx.stroke();
+    // Lit steps in the active palette's colours.
+    let acc = 0;
+    for (const s of character.steps) {
+      if (s.on) {
+        const x0 = pad + acc * k;
+        const bw = Math.max(1.5, s.d * k);
+        ctx.fillStyle = P[COLOUR_TOKEN[s.colour] ?? 'CHMGD'];
+        ctx.globalAlpha = s.level ?? 1;
+        ctx.fillRect(x0, 2, bw, barH);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = paletteId === 'night' ? 'rgba(255,255,255,0.08)' : paletteId === 'dusk' ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.28)';
+        ctx.fillRect(x0, 2, bw, 1);
+      }
+      acc += s.d;
+    }
+    // Bottom second ticks along the scale edge.
+    const tickInk = paletteId === 'night' ? 'rgba(155,180,205,0.35)' : paletteId === 'dusk' ? 'rgba(190,212,232,0.55)' : 'rgba(215,232,248,0.72)';
+    ctx.strokeStyle = tickInk; ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let s = 0; s <= cycle + 1e-6; s += cycle > 30 ? 5 : 1) { const sx = 1 + s * k; ctx.moveTo(sx, h - 3); ctx.lineTo(sx, h); }
-    ctx.stroke();
-    if (t !== null) {
-      const cx = 1 + (((t % cycle) + cycle) % cycle) * k;
-      ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, h); ctx.stroke();
+    for (let s = 0; s <= cycle + 1e-6; s += step) {
+      const sx = Math.round(pad + s * k) + 0.5;
+      const major = s === 0 || Math.abs(s % 5) < 1e-6;
+      ctx.moveTo(sx, h - (major ? 4 : 2.5)); ctx.lineTo(sx, h);
     }
+    ctx.stroke();
   }
 
   return {

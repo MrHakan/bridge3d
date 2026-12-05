@@ -64,10 +64,15 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
           <button type="button" data-act="charts">Close</button>
         </form>
         <section class="ec-settings ec-chart1" data-out="chart1" hidden aria-label="Chart 1 symbols" tabindex="-1">
-          <h3>Chart 1 — aids to navigation</h3>
-          <p class="ec-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle.</p>
+          <header class="ec-c1-head">
+            <div class="ec-c1-title-wrap">
+              <h3>Chart 1 — aids to navigation</h3>
+              <span class="ec-c1-badge">INT 1 · IALA A</span>
+            </div>
+            <button type="button" class="ec-c1-close" data-act="chart1Close">Close</button>
+          </header>
+          <p class="ec-note ec-c1-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle on a 1 s grid.</p>
           <div class="ec-chart1-list" data-out="chart1List"></div>
-          <button type="button" data-act="chart1">Close</button>
         </section>
         <section class="ec-settings ec-plan" data-out="plan" hidden aria-label="Route planning" tabindex="-1">
           <h3>Route planning — <span data-out="routeName">no route</span></h3>
@@ -144,7 +149,8 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
   const canvas = root.querySelector('canvas');
   const renderer = createChartRenderer(canvas);
   const out = Object.fromEntries([...root.querySelectorAll('[data-out]')].map((el) => [el.dataset.out, el]));
-  const buttons = Object.fromEntries([...root.querySelectorAll('[data-act]')].map((el) => [el.dataset.act, el]));
+  // The first element for each action: the header button, not a panel's own Close button.
+  const buttons = Object.fromEntries([...root.querySelectorAll('[data-act]')].reverse().map((el) => [el.dataset.act, el]));
   const form = out.settings;
 
   const st = {
@@ -277,31 +283,53 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
     if (!out.chart1.hidden) paintChart1();
   }
 
-  /* Chart 1 symbol browser: built on first opening, repainted in the current palette. */
-  let chart1 = null;
+  /*
+   * Chart 1 symbol browser: built on first opening, repainted in the current
+   * palette. The rhythm cursors move only when the simulation time does, and
+   * only the strips scrolled into view are repainted.
+   */
+  let chart1 = null, chart1Time = null;
+  const chart1Seen = new Set();
+  const chart1Observer = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => { for (const e of entries) (e.isIntersecting ? chart1Seen.add(e.target) : chart1Seen.delete(e.target)); }, { root: out.chart1List })
+    : null;
   function buildChart1() {
     chart1 = [];
-    out.chart1List.innerHTML = chart1Catalogue().map((s, si) => html`
-      <section aria-label="${esc(s.title)}">
-        <h4><span class="ec-ref">${s.ref}</span> ${esc(s.title)}</h4>
-        <ul>${s.items.map((it, ii) => html`
-          <li>
-            <canvas class="ec-sym" data-sym="${si}.${ii}" width="64" height="64" aria-hidden="true"></canvas>
-            <div><b>${esc(it.title)}</b>${it.label ? html` <code>${esc(it.label)}</code>` : ''}<br><span>${esc(it.text)}</span>
-              ${it.record ? html`<canvas class="ec-rhythm" data-rhythm="${si}.${ii}" width="160" height="12" role="img" aria-label="Rhythm of ${esc(it.label)} over ${it.record.character.cycle} s"></canvas>` : ''}</div>
+    const cat = chart1Catalogue();
+    const cycleLabel = (rec) => {
+      const c = rec.character;
+      if (c.kind === 'F' && !c.alternating) return 'fixed';
+      return `${Math.round(c.cycle * 10) / 10} s`;
+    };
+    out.chart1List.innerHTML = cat.map((s, si) => html`
+      <section class="ec-c1-sec" aria-label="${esc(s.title)}">
+        <h4 class="ec-c1-sec-head"><span class="ec-ref">${esc(s.ref)}</span><span class="ec-c1-sec-title">${esc(s.title)}</span><span class="ec-c1-count">${s.items.length}</span></h4>
+        <ul class="ec-c1-grid">${s.items.map((it, ii) => html`
+          <li class="ec-c1-card">
+            <div class="ec-c1-tile"><canvas class="ec-sym" data-sym="${si}.${ii}" width="64" height="64" aria-hidden="true"></canvas></div>
+            <div class="ec-c1-meta">
+              <div class="ec-c1-row"><b class="ec-c1-name">${esc(it.title)}</b>${it.label ? html`<code class="ec-c1-code">${esc(it.label)}</code>` : ''}</div>
+              <p class="ec-c1-desc">${esc(it.text)}</p>
+              ${it.record ? html`<div class="ec-c1-rhythm-wrap"><canvas class="ec-rhythm" data-rhythm="${si}.${ii}" width="180" height="16" role="img" aria-label="Rhythm of ${esc(it.label)} over ${it.record.character.cycle} s"></canvas><span class="ec-c1-cycle">${cycleLabel(it.record)}</span></div>` : ''}
+            </div>
           </li>`).join('')}</ul>
       </section>`).join('');
-    const cat = chart1Catalogue();
     const at = (key) => { const [si, ii] = key.split('.').map(Number); return cat[si].items[ii]; };
-    for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym' });
-    for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm' });
+    for (const c of out.chart1List.querySelectorAll('canvas[data-sym]')) chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.sym), kind: 'sym', el: c });
+    for (const c of out.chart1List.querySelectorAll('canvas[data-rhythm]')) {
+      chart1.push({ r: createChartRenderer(c), entry: at(c.dataset.rhythm), kind: 'rhythm', el: c });
+      chart1Observer?.observe(c);
+    }
   }
+  /** Repaints everything (t null: on opening or a palette change) or moves the rhythm cursors to time t. */
   function paintChart1(t = null) {
     if (!chart1) buildChart1();
+    if (t !== null && t === chart1Time) return;
+    if (t !== null) chart1Time = t;
     const pal = st.settings.palette;
     for (const c of chart1) {
       if (c.kind === 'sym') { if (t === null) c.r.drawSymbol(c.entry, pal); }
-      else c.r.drawRhythm(c.entry.record.character, pal, t);
+      else if (t === null || !chart1Observer || chart1Seen.has(c.el)) c.r.drawRhythm(c.entry.record.character, pal, t ?? chart1Time);
     }
   }
 
@@ -320,18 +348,33 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
   });
 
   /** One settings panel at a time over the chart. */
+  /*
+   * One overlay panel at a time. Opening Chart 1 or PLAN moves focus into it;
+   * closing gives focus back to whatever opened it (or its button).
+   */
+  let panelOpener = null;
   function togglePanel(name) {
     const panel = out[name], open = panel.hidden;
+    if (open) {
+      const a = document.activeElement;
+      panelOpener = a instanceof HTMLElement && a !== document.body && !out[name].contains(a) ? a : buttons[name === 'settings' ? 'charts' : name];
+    }
     for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
     panel.hidden = !open;
     if (open && name !== 'settings') panel.focus({ preventScroll: true });
     if (name === 'plan' && !open) st.plan.editing = false;
     if (name === 'plan' && open) paintPlan();
     syncForm();
+    if (!open && name !== 'settings') {
+      const back = panelOpener?.isConnected && !panelOpener.closest('[hidden]') ? panelOpener : buttons[name];
+      panelOpener = null;
+      back?.focus({ preventScroll: true });
+    }
   }
   const actions = {
     charts() { togglePanel('settings'); },
     chart1() { togglePanel('chart1'); },
+    chart1Close() { if (!out.chart1.hidden) togglePanel('chart1'); },
     plan() { togglePanel('plan'); },
     planEdit() { st.plan.editing = !st.plan.editing; syncForm(); },
     planCheck() { runCheck(); },
@@ -371,7 +414,6 @@ export function createEcdis(root, { onPick, onAck, onSilence } = {}) {
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
       actions[act]();
-      buttons[act].focus();
     });
   }
 

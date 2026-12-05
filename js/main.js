@@ -155,10 +155,13 @@ function pause(on) {
 
 function bindKeys() {
   window.addEventListener('keydown', (ev) => {
+    // Keys typed in a field or a dialog are not orders. In an ECDIS panel (Chart 1 scrolls with
+    // the arrows) only the alert keys work, so an alarm can be acknowledged from anywhere.
     if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
     const s = app.session;
     if (!s) return;
     const k = ev.key;
+    if (ev.target.closest('.ec-settings') && k !== 'k' && k !== 'm') return;
     const step = ev.shiftKey ? 1 : 5;
     if (k === 'ArrowLeft' || k === 'a') s.setHelm(s.own.helm - step);
     else if (k === 'ArrowRight' || k === 'd') s.setHelm(s.own.helm + step);
