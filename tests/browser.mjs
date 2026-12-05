@@ -28,6 +28,15 @@ async function step(name, fn) {
   }
 }
 
+/**
+ * Screenshots are artifacts, not checks: on CI's software renderer a busy
+ * full-bridge page can take longer than Playwright's default to capture.
+ */
+async function shot(page, name) {
+  try { await page.screenshot({ path: `${shots}${name}`, timeout: 60000 }); }
+  catch (err) { console.warn(`  (screenshot ${name} skipped: ${String(err.message).split('\n')[0]})`); }
+}
+
 const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
 
 /** Distinct colours and non-background pixels inside a canvas (sampled). */
@@ -76,7 +85,7 @@ try {
     assert.equal(v.failed, false);
     assert.ok(v.bridges, 'charted bridges built in 3D');
     assert.ok(v.ships > 0 && Math.abs(v.ships - v.traffic) <= 1, `3D ships ${v.ships} vs traffic ${v.traffic}`);
-    await page.screenshot({ path: `${shots}istanbul-bridge.png` });
+    await shot(page, 'istanbul-bridge.png');
   });
 
   await step('quick start: fictional strait from the URL', async () => {
@@ -156,10 +165,10 @@ try {
     await page.waitForFunction((n) => bridge3d.view3d.renders > n + 5, r0, { timeout: 10000 });
     const pose = await page.evaluate(() => bridge3d.session.traffic.ships.every((s) => Number.isFinite(s.pose0?.e) && Number.isFinite(s.pose0?.n)));
     assert.ok(pose, 'traffic render poses are finite');
-    await page.screenshot({ path: `${shots}fictional-window.png` });
+    await shot(page, 'fictional-window.png');
     await page.keyboard.press('1');
     for (const id of ['#window-panel', '#ecdis-panel', '#radar-panel', '#conning']) assert.ok(await page.isVisible(id), id);
-    await page.screenshot({ path: `${shots}fictional-bridge.png` });
+    await shot(page, 'fictional-bridge.png');
   });
 
   await step('pause and time warp', async () => {
