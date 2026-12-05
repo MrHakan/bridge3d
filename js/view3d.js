@@ -544,11 +544,17 @@ export async function createView3d({ host, entries, lite = false }) {
             if (i < segs && i % cableLampEvery === 0) addLamp(qx, cur[1] + 0.9, qz, 1.0, 0.90, 0.68);
             prev = cur;
           }
-          // Vertical hangers along the main span.
+          // Vertical hangers along the main span anchored onto transverse edge brackets.
+          const bracketIn = halfW - 0.6;
+          const bracketOut = cableLat + 0.25;
+          const bracketLen = bracketOut - bracketIn;
+          const bracketMidLat = side * ((bracketIn + bracketOut) * 0.5);
           for (let hd = d0 + hangerStep; hd < d1 - hangerStep * 0.45; hd += hangerStep) {
             const t = (hd - d0) / mainSpan;
             const [hx, hz] = pt(hd, lat);
-            bridgeMember(b, [hx, deck + 0.9, hz], [hx, cableY(t), hz], 0.19, hangerC);
+            const [bx, bz] = pt(hd, bracketMidLat);
+            b.box(bracketLen, 0.75, 0.75, [bx, deck + 0.45, bz], fairingC, { rot: [0, yaw, 0] });
+            bridgeMember(b, [hx, deck + 0.45, hz], [hx, cableY(t), hz], 0.19, hangerC);
           }
           // Back-stay cables sloping down from tower tops to shore anchorages.
           for (const [td, dir] of [[d0, -1], [d1, 1]]) {
@@ -606,14 +612,20 @@ export async function createView3d({ host, entries, lite = false }) {
       update(t, day, fogFar = 14000) {
         const night = 1 - smooth(0.22, 0.78, day);
         const flash = ((t * 0.5) % 1) < 0.5 ? 1 : 0.15;
+        const reach = Number.isFinite(fogFar) ? fogFar * 1.15 : 1e9;
+        const beaconBase = (0.18 + 0.82 * night) * flash;
         for (const sp of sprites) {
-          sp.material.opacity = (0.18 + 0.82 * night) * flash;
-          sp.scale.setScalar(Math.max(5.5, glowScale(camera.position.distanceTo(sp.position))));
+          const d = camera.position.distanceTo(sp.position);
+          const fog = 1 - smooth(reach * 0.42, reach, d);
+          const o = beaconBase * fog;
+          sp.material.opacity = o;
+          sp.visible = o > 0.01;
+          if (sp.visible) sp.scale.setScalar(Math.max(5.5, glowScale(d)));
         }
         if (deckLamps) {
           deckLamps.points.visible = night > 0.01;
           deckLamps.material.opacity = night;
-          deckLamps.reach.value = Number.isFinite(fogFar) ? fogFar * 1.15 : 1e9;
+          deckLamps.reach.value = reach;
         }
       },
       dispose() {
