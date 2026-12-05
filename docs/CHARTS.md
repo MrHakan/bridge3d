@@ -1,0 +1,74 @@
+# Charts and areas
+
+Bridge 3D has two sailing areas. Both are drawn from an S-57-style object model
+(depth areas, contours, soundings, coastline, aids to navigation, traffic
+separation scheme, bridges, anchorages) by `scripts/build-areas.mjs`, which
+writes:
+
+- `data/areas/<id>.json` — the chart objects, in metres east/north of the
+  area origin on a local projection (`js/chart/geo.js`);
+- `data/areas/<id>-grid.bin` — the runtime seabed/terrain grid, Int16 little
+  endian in decimetres (negative under water), used by the ship model (depth,
+  grounding), the radar (land echoes, shadows) and the 3D terrain.
+
+No licensed ENC (S-57/S-63 cells) is used anywhere. **Neither area is fit for
+navigation**; the chart says so in its permanent warning line.
+
+## Fictional strait
+
+The geography of colreg3d's strait scenario (`SCENARIOS.strait` in
+`js/colreg/sim-core.js`): a winding channel with a traffic separation scheme, a
+bridge, a harbour and buoyage. The chart is built from the same functions the
+3D world uses, so the chart, the radar and the window always agree. It sits at
+a notional open-ocean position (38.5° N, 30° W) only so that latitude and longitude read
+sensibly.
+
+## Istanbul Strait
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline | OpenStreetMap `natural=coastline` (ODbL) | Inner water pockets under 4000 grid cells that do not touch the edge are treated as land (ponds, dock basins). |
+| Aids, lights, TSS, anchorages, wrecks | OpenStreetMap `seamark:*` (ODbL) | Light characters are rebuilt from the OSM tags (e.g. `Fl(2)G.10s`). OSM seamark data may be out of date. |
+| Bridges | OpenStreetMap `man_made=bridge` (ODbL) | Vertical clearances are the published figures (64 m for the three suspension bridges); Galata and Atatürk are low opening bridges and shown as obstructions. |
+| Offshore depths | EMODnet Bathymetry DTM (CC BY 4.0) | Used in the Sea of Marmara and the Black Sea approaches. |
+| Depths inside the strait | **Modelled** | A depth profile along the strait axis (about 40 m at the southern entrance, about 100 m off Rumelihisarı, 50–80 m to the north), shaped across the channel by the distance to the shore and blended into EMODnet where the strait opens out. |
+
+The strait axis is found by a shortest path through the water between the two
+entrances (33.8 km; the narrowest half-width, about 340 m, is off Rumelihisarı,
+in line with the strait's roughly 700 m minimum width). Traffic lanes, the
+surface current and the start position are laid out along it.
+
+The surface current sets south towards the Sea of Marmara: about 2 kn in
+mid-channel, faster where the strait narrows (capped at 3.8 kn), slacker near
+the banks and fading out beyond the entrances. The real current is far more
+complex (counter-currents in the bays, wind-driven reversals); this is a
+training approximation.
+
+To rebuild:
+
+```sh
+scripts/fetch-istanbul.sh                         # OSM via Overpass + EMODnet WCS into ~/Projects/bridge3d-work/src
+node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
+node scripts/build-areas.mjs fictional
+```
+
+## Presentation
+
+`js/chart/s52.js` holds the S-52 day, dusk and night colour tables and the
+presentation rules used here: two or four depth shades from the shallow,
+safety and deep contours; the safety contour falls back to the next deeper
+contour present; soundings at or shallower than the safety depth are black
+(`SNDG2`), deeper ones grey (`SNDG1`); display categories Base ⊂ Standard ⊂
+All, with a custom per-layer override. The symbols themselves are drawn by
+this project after the S-52 and IEC 62288 conventions; no Presentation
+Library artwork is copied.
+
+## Radar
+
+`js/radar.js` is a ray model for training, not a propagation model: each
+bearing cell is recomputed as the sweep passes it. Land paints where it rises
+into view of the antenna (radar horizon with k = 4/3, terrain shadowing),
+ships by their size and aspect, bridges as lines, buoys as small echoes; sea
+clutter falls off with range and is reduced by the SEA (anti-clutter) control,
+and GAIN sets the receiver threshold. The same echoes can be overlaid on the
+ECDIS chart.
