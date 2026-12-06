@@ -39,9 +39,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
  * @param {object} own own ship's state (heading, rot in °/s, rudder, helm, spec, handling)
- * @param {{onMode?: (mode: string) => void}} [o] told of each change of mode, once it is made
+ * @param {{beforeMode?: () => void, onMode?: (mode: string) => void, onOrder?: () => void}} [o]
+ *   told just before and just after each change of mode, and of each new set heading
  */
-export function createSteering(own, { onMode = null } = {}) {
+export function createSteering(own, { beforeMode = null, onMode = null, onOrder = null } = {}) {
   const st = {
     mode: 'hand',
     /** Autopilot: set heading (°) and rudder limit (°). */
@@ -58,6 +59,7 @@ export function createSteering(own, { onMode = null } = {}) {
 
     setMode(mode) {
       if (!STEER_MODES[mode] || mode === st.mode) return;
+      beforeMode?.();
       if (mode === 'auto') { st.setHeading = Math.round(norm360(own.heading)); st.offClock = 0; st.turning = false; }
       // Back to hand: the helm order takes the rudder angle she has, so nothing jumps.
       if (mode === 'hand') own.helm = Math.round(clamp(own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX));
@@ -66,8 +68,8 @@ export function createSteering(own, { onMode = null } = {}) {
       onMode?.(mode);
     },
     /** Changes the set heading by delta degrees (autopilot). */
-    turnBy(delta) { st.setHeading = norm360(Math.round(st.setHeading + delta)); st.turning = true; },
-    setTo(deg) { st.setHeading = norm360(Math.round(deg)); st.turning = true; },
+    turnBy(delta) { st.setHeading = norm360(Math.round(st.setHeading + delta)); st.turning = true; onOrder?.(); },
+    setTo(deg) { st.setHeading = norm360(Math.round(deg)); st.turning = true; onOrder?.(); },
     setLimit(deg) { st.rudderLimit = clamp(Math.round(deg), 5, RUDDER_MAX); },
 
     /** Runs before the ship model's step. */

@@ -64,6 +64,9 @@ export function approach(own, tgt) {
   return { range: Math.hypot(de, dn), bearing: norm360(Math.atan2(de, dn) * DEG), cpa, tcpa, bcr, bct };
 }
 
+/** No pass inside the window (shared, read-only). */
+const NO_PASS = Object.freeze({ cpa: Infinity, tcpa: Infinity });
+
 /**
  * Trial manoeuvre: CPA and TCPA of a target if own ship came to a trial course and
  * speed after a delay, the target holding hers. Until the delay runs out own ship
@@ -98,7 +101,7 @@ export function trialApproach(own, trial, tgt, { horizon = TARGET_GUIDE.tcpaMin 
   const inWindow = (a) => (a && a.u > 1e-9 && a.tcpa < horizon ? a : null);
   const w = nearer(inWindow(leg1), inWindow(leg2));
   const all = nearer(leg1, leg2);
-  return { cpa: all.cpa, tcpa: all.tcpa, window: w ? { cpa: w.cpa, tcpa: w.tcpa } : { cpa: Infinity, tcpa: Infinity } };
+  return { cpa: all.cpa, tcpa: all.tcpa, window: w ?? NO_PASS };
 }
 
 /** Whether a CPA/TCPA pair is inside the guide limits (a trial is judged on its own time window). */

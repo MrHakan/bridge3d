@@ -197,18 +197,24 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   // can still have the least water under it.
   const dPort = -depthAt(ship.e - sx, ship.n - sy);
   const dStbd = -depthAt(ship.e + sx, ship.n + sy);
-  // Squat is worked out over the mean depth along her length (the depth the model uses).
-  const modelDepth = Math.max(0.1, (dBow + dStern + dMid) / 3);
+  const covers = env.covers;
+  const cBow = covers ? covers(bow[0], bow[1]) : true, cStern = covers ? covers(stern[0], stern[1]) : true;
+  const cMid = covers ? covers(ship.e, ship.n) : true;
+  const cPort = covers ? covers(ship.e - sx, ship.n - sy) : true, cStbd = covers ? covers(ship.e + sx, ship.n + sy) : true;
+  // Squat is worked out over the mean depth along her length (the depth the model uses), over
+  // the points the chart covers: a depth off the chart is unknown and decides nothing.
+  const nLen = (cBow ? 1 : 0) + (cStern ? 1 : 0) + (cMid ? 1 : 0);
+  const sumLen = (cBow ? dBow : 0) + (cStern ? dStern : 0) + (cMid ? dMid : 0);
+  const modelDepth = Math.max(0.1, nLen ? sumLen / nLen : (dBow + dStern + dMid) / 3);
   const sq = squat(c, c.mean, modelDepth, ship.speed);
   const sink = heelSinkage(c.B, heelNow.total);
   const side = Math.sign(heelNow.total);   // +1 heeled to starboard
-  const covers = env.covers ?? (() => true);
   const points = [
-    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0, charted: covers(bow[0], bow[1]) },
-    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0, charted: covers(stern[0], stern[1]) },
-    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0, charted: covers(ship.e, ship.n) },
-    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink, charted: covers(ship.e - sx, ship.n - sy) },
-    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink, charted: covers(ship.e + sx, ship.n + sy) }
+    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0, charted: cBow },
+    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0, charted: cStern },
+    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0, charted: cMid },
+    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink, charted: cPort },
+    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink, charted: cStbd }
   ];
   // The least clearance over the points the chart covers; off its coverage the depth is unknown.
   let worst = null;
@@ -220,7 +226,7 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   return {
     depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max,
     ukc: worst ? worst.clearance : null, net: worst ? worst.clearance - allowance : null, at: worst?.at ?? null,
-    known: points.every((p) => p.charted), points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
+    known: cBow && cStern && cMid && cPort && cStbd, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
     squatBow: sq.bow, squatStern: sq.stern, icorels: sq.icorels
   };
 }

@@ -464,7 +464,7 @@ function bindPanelWindow(w) {
   // From the moment a dialog opens in the page, the panel's window takes no clicks or edits
   // (before the next frame makes it inert).
   const hold = (ev) => { if (document.querySelector('dialog[open]')) { ev.preventDefault(); ev.stopPropagation(); } };
-  for (const type of ['pointerdown', 'click', 'input', 'change', 'wheel']) w.addEventListener(type, hold, { capture: true, passive: false });
+  for (const type of ['keydown', 'pointerdown', 'pointermove', 'click', 'dblclick', 'input', 'change', 'wheel']) w.addEventListener(type, hold, { capture: true, passive: false });
   // A hidden page (minimised, or behind a full-screen app) gets no frames: a panel's window
   // shown on another screen then drives the simulation, so its instrument stays live.
   const tick = () => {
@@ -728,15 +728,16 @@ function conditions(session, targets) {
     // Each excursion is judged against the limit of the leg it happens on, while the route is monitored.
     const rs = app.routeStats;
     const x = Math.abs(r.xtd);
-    // Not while planning (paused before the start): an edit to the plan is not a breach.
-    if (!r.finished && !session.familiarise && app.phase === 'run') {
+    // Not while planning (paused before the start): an edit to the plan is not a breach; and not
+    // after the result, so the debrief's grade stays what the run earned.
+    if (!r.finished && !session.familiarise && app.phase === 'run' && !session.result) {
       rs.monitored = true;
       if (x > rs.max) { rs.max = x; rs.maxAt = session.time; }
       const over = x - r.xtdLimit;
       if (over > 0 && (!rs.breach || over > rs.breach.xtd - rs.breach.limit)) rs.breach = { xtd: x, limit: r.xtdLimit, leg: r.leg, at: session.time };
     }
     // MSC.530(106) appendix 5: deviation from route is an alarm, approach to a critical point a warning.
-    if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'alarm', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
+    if (!r.finished && app.phase !== 'planning' && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'alarm', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
     if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'warning', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
     if (r.finished) out.push({ id: 'route-end', level: 'caution', text: `End of route: ${r.wpName} passed` });
     else if (r.lastLeg && r.element === 'leg' && r.dist < ROUTE_GUIDE.arrivalM) out.push({ id: 'arrival', level: 'caution', text: `Arriving at the last waypoint ${r.wpName}` });
@@ -753,9 +754,10 @@ function shownFor(a) {
   // is shown; the radar's targets only while it transmits.
   const page = !document.hidden;
   const on = (name) => (app.panes?.isOut(name) ? app.panes.isOutShown(name) : page && (app.layout === 'bridge' || app.layout === name));
-  const ecdis = on('ecdis');
+  const ecdis = on('ecdis'), es = app.ecdis.state;
   const radar = on('radar') && !app.radar.state.standby;
-  return a.source === 'ecdis' ? ecdis : a.source === 'target' ? ecdis || radar : true;
+  // Targets on the ECDIS only while it shows them (AIS layer on, not CHART ONLY).
+  return a.source === 'ecdis' ? ecdis : a.source === 'target' ? (ecdis && es.ais && !es.chartOnly) || radar : true;
 }
 
 /**
@@ -778,8 +780,8 @@ function acknowledge(id = null, { at = 'key' } = {}) {
   const done = app.bam.acknowledge(pick.id, app.bamClock);
   readoutClock = 0;
   const s = app.session;
-  // Once the run has a result its record is closed: the debrief's grades do not change after it.
-  if (s && done && !s.familiarise && !s.result) noteAck(s.record, pick, s.time, app.bamClock);
+  // Once the run's record is closed (see frame) the debrief's grades do not change.
+  if (s && done && !s.familiarise && !s.recordClosed) noteAck(s.record, pick, s.time, app.bamClock);
   const n = /^new-tt(\d+)$/.exec(done ?? '');
   if (s && n) s.tt.confirm(Number(n[1]));
   const m = /^lost-(tt|ais)(\d+)$/.exec(done ?? '');
@@ -824,8 +826,13 @@ function frame() {
   // A selected track that has been associated with an AIS target is selected on the fused target.
   if (app.selected && !targets.some((t) => t.id === app.selected)) app.selected = targets.find((t) => t.ttId === app.selected)?.id ?? null;
   // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
-  const blink = new Set();
-  if ((now / 500 | 0) % 2) for (const a of app.lastAlerts ?? []) if (a.flashing) blink.add(String(a.id).replace(/^(cpa|lost|new)-/, ''));
+  const blink = (app.blink ??= new Set());
+  blink.clear();
+  if ((now / 500 | 0) % 2) {
+    for (const a of app.lastAlerts ?? []) if (a.flashing) blink.add(String(a.id).replace(/^(cpa|lost|new)-/, ''));
+    // A track shown as the AIS target it is paired with flashes as that target.
+    if (blink.size) for (const t of app.sensorTargets) if (t.kind !== 'tt' && t.tt != null && blink.has(`tt${t.tt}`)) blink.add(t.id);
+  }
   const radarOn = showRadar || app.ecdis.state.overlay;
   if (radarOn) {
     const env = radarEnv(s);
@@ -838,10 +845,16 @@ function frame() {
   // The alert clock stops with the run: at a pause, and for good once it has a result.
   if (!s.paused && !s.result) app.bamClock += dt;
   readoutClock -= dt;
+  // The frame the run ends on is read at once: its alerts are the record's last.
+  if (s.result && !s.recordClosed) readoutClock = 0;
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
   if (list) {
     app.sound.update(list);
-    if (!s.familiarise && !s.result) noteAlerts(s.record, list, s.time, app.bamClock);
+    if (!s.familiarise && !s.recordClosed) {
+      noteAlerts(s.record, list, s.time, app.bamClock);
+      // Closed once the result's own frame is in: the debrief's grades do not change after it.
+      if (s.result) s.recordClosed = true;
+    }
     speakNew(s);
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }

@@ -48,6 +48,43 @@ test('on equal distances the earlier time stands: a delay alone does not move th
   assert.equal(isDangerous(now), isDangerous(later));
 });
 
+test('orders are noted as given: before the first step, across a mode change, in their order', () => {
+  const s = createSession(fictional, { seed: 4 });
+  const t0 = s.own.telegraph;
+  s.steering.setMode('auto');
+  s.steering.turnBy(20);
+  s.setTelegraph(0);
+  s.step();
+  let o = s.encounters.orders;
+  assert.deepEqual(o.map((x) => [x.kind, x.value]), [['helm', 20], ['engine', 0]]);
+  assert.equal(o[1].from, t0);
+  // Between steps: autopilot +20, then hand -20, then the telegraph: all three, in that order.
+  s.steering.turnBy(20);
+  s.setHelm(-20);
+  s.setTelegraph(1);
+  s.step();
+  o = s.encounters.orders.slice(2);
+  assert.deepEqual(o.map((x) => [x.kind, x.value]), [['helm', 20], ['helm', -20], ['engine', 1]]);
+});
+
+test('an NFU hold is credited as the rudder it moved, and a tap that moves nothing is no order', () => {
+  const s = createSession(fictional, { seed: 2 });
+  s.step();
+  s.steering.setMode('nfu');
+  s.steering.tiller = 1;
+  s.step();                                   // the rudder barely moving yet
+  s.steering.tiller = 0;
+  const n = s.encounters.orders.length;
+  s.step();
+  const tap = s.encounters.orders.slice(n);
+  assert.ok(tap.every((x) => x.value !== 0), 'no midships phantom');
+  s.setHelm(-20);
+  s.step();
+  const last = s.encounters.orders.at(-1);
+  assert.deepEqual([last.kind, last.value], ['helm', -20]);
+  assert.equal(last.index, s.encounters.orders.length - 1);
+});
+
 test('a leg opening now does not hide a dangerous pass on the trial leg', () => {
   // 100 m now and opening on the present motion; after a 60 s delay the trial brings her back
   // to 120 m: the closest of all is now, the dangerous pass the later one.
@@ -219,6 +256,32 @@ test('an unacknowledged alarm that clears and comes back is the same alarm, on i
   // A warning that eases while waiting keeps the level it reached.
   noteAlerts(rec, bam.update(off('warning'), r + 1), r + 1, r + 1);
   assert.equal(lateAlarms(rec, r + 1).length, 1);
+});
+
+test('an alarm that eases to a caution unacknowledged keeps its outcome; an acknowledged warning that escalates waits from then', () => {
+  const rec = createRecorder();
+  const bam = createAlertManager();
+  const g = EXERCISE_GUIDE.ackAlarmS;
+  noteAlerts(rec, bam.update([{ id: 'ukc', level: 'alarm', text: 'UKC' }], 0), 0, 0);
+  noteAlerts(rec, bam.update([{ id: 'ukc', level: 'caution', text: 'UKC' }], g + 5), g + 5, g + 5);
+  noteAlerts(rec, bam.update([], g + 6), g + 6, g + 6);
+  assert.equal(lateAlarms(rec, g + 6).length, 1, 'late: it waited past the guide');
+  // Eased inside the guide: neither late nor pending.
+  const r2 = createRecorder(), b2 = createAlertManager();
+  noteAlerts(r2, b2.update([{ id: 'ukc', level: 'alarm', text: 'UKC' }], 0), 0, 0);
+  noteAlerts(r2, b2.update([{ id: 'ukc', level: 'caution', text: 'UKC' }], 5), 5, 5);
+  assert.equal(lateAlarms(r2, 500).length, 0);
+  assert.equal(pendingAlarms(r2, 500).length, 0);
+  assert.equal(r2.eased, 1);
+  // A warning acknowledged at once, escalated much later: timed from the escalation.
+  const r3 = createRecorder(), b3 = createAlertManager();
+  noteAlerts(r3, b3.update([{ id: 'x', level: 'warning', text: 'X' }], 0), 0, 0);
+  b3.acknowledge('x', 1);
+  noteAlerts(r3, b3.update([{ id: 'x', level: 'warning', text: 'X' }], 1), 1, 1);
+  const up = b3.update([{ id: 'x', level: 'alarm', text: 'X' }], 200);
+  noteAlerts(r3, up, 200, 200);
+  assert.equal(lateAlarms(r3, 205).length, 0, 'not late five seconds after escalating');
+  assert.equal(pendingAlarms(r3, 205).length, 1);
 });
 
 test('the briefing lists the criteria the debrief judges, with the encounter pass mark', () => {

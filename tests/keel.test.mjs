@@ -117,6 +117,13 @@ test('keel clearance on the chart\'s coverage: the points sampled decide, and a 
   assert.equal(g.known, false);
   assert.equal(g.at, 'stern');
   assert.ok(g.ukc <= 0, 'touched bottom where the chart is known');
+  // An off-chart depth decides nothing: the squat, and so the stern's clearance, is the same.
+  const fast = { ...ship, speed: 6 };
+  const bowAt = (bowDepth) => (e, n) => (n > spec.L * 0.3 ? -bowDepth : -3.5);
+  const a2 = keelClearance(fast, c, bowAt(2), { sea: 'calm', covers: (e, n) => n < spec.L * 0.3 });
+  const a40 = keelClearance(fast, c, bowAt(40), { sea: 'calm', covers: (e, n) => n < spec.L * 0.3 });
+  assert.equal(a2.ukc, a40.ukc);
+  assert.equal(a2.squat, a40.squat);
   // Nothing charted: nothing known.
   const none = keelClearance(ship, c, deep, { sea: 'calm', covers: () => false });
   assert.equal(none.ukc, null);

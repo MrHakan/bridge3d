@@ -117,7 +117,8 @@ export function createSession(area, opts = {}) {
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
     // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
-    steering: createSteering(own, { onMode: (mode) => onSteerMode(mode) }),
+    // A change of mode: what the old mode was given is noted first, then the new one's baseline.
+    steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
     stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
@@ -141,8 +142,12 @@ export function createSession(area, opts = {}) {
     setHelm(deg) {
       if (s.steering.mode !== 'hand') s.steering.setMode('hand');
       own.helm = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, Math.round(deg)));
+      noteTraineeOrders();
     },
-    setTelegraph(order) { own.telegraph = Math.max(TELEGRAPH[0].order, Math.min(TELEGRAPH[TELEGRAPH.length - 1].order, order)); },
+    setTelegraph(order) {
+      own.telegraph = Math.max(TELEGRAPH[0].order, Math.min(TELEGRAPH[TELEGRAPH.length - 1].order, order));
+      noteTraineeOrders();
+    },
     setThruster(v) { own.thruster = Math.max(-1, Math.min(1, v)); },
     setWarp(i) { s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },
     /** Sensor values as the ECDIS would receive them. */
@@ -183,62 +188,53 @@ export function createSession(area, opts = {}) {
   };
 
   // The trainee's orders, as the encounter log reads them (js/colreg/debrief.js knows helm and
-  // engine orders): in HAND the helm order; in NFU the rudder angle, from when the tiller is put
-  // over (kept up to date while it is held, so a hold through the end of the run still counts);
-  // on the autopilot a new set heading, as a helm order to that side (`label` names it for the
-  // debrief). The autopilot's own rudder orders are not the trainee's. A change of steering mode
-  // takes its baseline at once (see `onSteerMode`), so an order in the same step still counts.
-  const trainee = { helm: null, telegraph: null, set: null, nfu: null };
+  // engine orders): in HAND the helm order; in NFU the rudder angle, from when the tiller has
+  // moved it (kept up to date while it is held, so a hold through the end of the run still
+  // counts); on the autopilot a new set heading, as a helm order to that side (`label` names it
+  // for the debrief). The autopilot's own rudder orders are not the trainee's. Orders are noted
+  // as they are given (helm, telegraph, set heading, a change of mode), in that order, and once
+  // more each step for what moves on its own (the NFU rudder).
+  const trainee = { helm: 0, telegraph: own.telegraph, set: 0, nfu: null };
   const nfuLabel = (h) => `NFU, rudder ${h === 0 ? 'midships' : `${Math.abs(h)}° ${h > 0 ? 'starboard' : 'port'}`}`;
-  function closeNfu() {
-    const o = trainee.nfu;
-    if (!o) return;
+  function baseline(mode) {
     trainee.nfu = null;
-    const orders = s.encounters.orders;
-    // A tap that did not move the rudder is not an order.
-    if (o.value === o.from && orders[orders.length - 1] === o) orders.pop();
-    else trainee.helm = o.value;
-  }
-  function onSteerMode(mode) {
-    if (trainee.telegraph === null) return;   // before the first step: the first look takes them all
-    closeNfu();
     if (mode === 'hand') trainee.helm = Math.round(own.helm ?? 0);
     else if (mode === 'nfu') trainee.helm = Math.round(own.rudder ?? 0);
     else trainee.set = s.steering.setHeading;
   }
   function noteTraineeOrders() {
     const log = s.encounters, st = s.steering, time = s.time;
-    if (trainee.telegraph === null) {
-      trainee.telegraph = own.telegraph;
-      trainee.helm = Math.round((st.mode === 'hand' ? own.helm : own.rudder) ?? 0);
-      trainee.set = st.setHeading;
+    const push = (kind, value, from, label) => {
+      const o = { index: log.orders.length, time, kind, value, from };
+      if (label) o.label = label;
+      log.orders.push(o);
+      return o;
+    };
+    if (own.telegraph !== trainee.telegraph) { push('engine', own.telegraph, trainee.telegraph); trainee.telegraph = own.telegraph; }
+    if (st.mode === 'hand') {
+      const h = Math.round(own.helm ?? 0);
+      if (h !== trainee.helm) { push('helm', h, trainee.helm); trainee.helm = h; }
+    } else if (st.mode === 'nfu') {
+      // An order once the rudder has moved (a tap that does not move it is none), never withdrawn.
+      const h = Math.round(own.rudder ?? 0);
+      if (st.tiller && !trainee.nfu && h !== trainee.helm) trainee.nfu = push('helm', h, trainee.helm, nfuLabel(h));
+      else if (trainee.nfu && trainee.nfu.value !== h) { trainee.nfu.value = h; trainee.nfu.label = nfuLabel(h); }
+      if (!st.tiller && trainee.nfu) { trainee.helm = trainee.nfu.value; trainee.nfu = null; }
     } else {
-      const push = (kind, value, from, label = null) => {
-        const o = { index: log.orders.length, time, kind, value, from, ...(label ? { label } : {}) };
-        log.orders.push(o);
-        return o;
-      };
-      if (own.telegraph !== trainee.telegraph) { push('engine', own.telegraph, trainee.telegraph); trainee.telegraph = own.telegraph; }
-      if (st.mode === 'hand') {
-        const h = Math.round(own.helm ?? 0);
-        if (h !== trainee.helm) { push('helm', h, trainee.helm); trainee.helm = h; }
-      } else if (st.mode === 'nfu') {
-        const h = Math.round(own.rudder ?? 0);
-        if (st.tiller && !trainee.nfu) trainee.nfu = push('helm', h, trainee.helm, nfuLabel(h));
-        else if (trainee.nfu && trainee.nfu.value !== h) { trainee.nfu.value = h; trainee.nfu.label = nfuLabel(h); }
-        if (!st.tiller) closeNfu();
-      } else {
-        const d = Math.round(((st.setHeading - trainee.set) % 360 + 540) % 360 - 180);
-        if (d) {
-          const h = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, d));
-          push('helm', h, trainee.helm, `Autopilot to ${String(Math.round(st.setHeading)).padStart(3, '0')}° (${Math.abs(d)}° to ${d > 0 ? 'starboard' : 'port'})`);
-          trainee.helm = h;
-          trainee.set = st.setHeading;
-        }
+      const d = Math.round(((st.setHeading - trainee.set) % 360 + 540) % 360 - 180);
+      if (d) {
+        const h = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, d));
+        push('helm', h, trainee.helm, `Autopilot to ${String(Math.round(st.setHeading)).padStart(3, '0')}° (${Math.abs(d)}° to ${d > 0 ? 'starboard' : 'port'})`);
+        trainee.helm = h;
+        trainee.set = st.setHeading;
       }
     }
-    log.last = { helm: trainee.nfu ? trainee.nfu.value : trainee.helm ?? 0, telegraph: own.telegraph };
+    const last = log.last ?? (log.last = { helm: 0, telegraph: 0 });
+    last.helm = trainee.nfu ? trainee.nfu.value : trainee.helm;
+    last.telegraph = own.telegraph;
   }
+  baseline(s.steering.mode);
+  if (s.steering.mode !== 'hand') trainee.helm = Math.round(own.rudder ?? 0);
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
   // keeps its own `ship.prev`, so this lives in a field of its own.
@@ -319,7 +315,9 @@ export function createSession(area, opts = {}) {
     // bottom where the chart is known still counts.
     const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea, covers: charted });
     s.ukc = k.known ? k : null;
-    if (k.known) {
+    // The least clearance at the charted points is one she had (the least of all is no more), so
+    // it counts for the run's least UKC even while another point is off the chart.
+    if (k.ukc !== null) {
       s.stats.minUkc = Math.min(s.stats.minUkc, k.ukc);
       if (k.net < s.stats.minNet) { s.stats.minNet = k.net; s.stats.minNetAt = s.time; }
     }

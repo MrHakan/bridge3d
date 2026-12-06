@@ -12,9 +12,14 @@
 const NM = 1852;
 const RAD = Math.PI / 180;
 
-/** The world box the plot shows: own track plus a margin, at the canvas's aspect. */
 const DEFAULT_SHIP = Object.freeze({ L: 100, B: 16, name: '' });
+const DASH_AHEAD = [3, 4], DASH_NONE = [];
+const MONO_FONT = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const LABEL_FONT = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
+/** Samples of trail behind each ship. */
+const TRAIL = 48;
 
+/** The world box the plot shows: own track plus a margin, at the canvas's aspect. */
 export function replayView(record, w, h, marginM = 0.8 * NM) {
   let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity;
   for (const s of record.samples) {
@@ -30,8 +35,65 @@ export function replayView(record, w, h, marginM = 0.8 * NM) {
   return { e0: ce - we / 2, n0: cn - wn / 2, scale: w / we, w, h };
 }
 
-/** The palette and the static layer, kept between draws. */
-const cache = { theme: '', C: null, key: '', area: null, route: null, layer: null };
+/** The palette and the static layer, kept between draws; the ships' trails, kept per sample. */
+const cache = {
+  daylight: null, cls: null, C: null, w: 0, h: 0, e0: NaN, n0: NaN, scale: NaN, area: null, route: null, layer: null,
+  trailRecord: null, trailIdx: -1, trailN: 0, trailLen: new Int32Array(0), trailXY: new Float64Array(0)
+};
+
+/** The view the moving picture is drawn in (set at the start of each draw). */
+let cur = null;
+const X = (e) => (e - cur.e0) * cur.scale;
+const Y = (n) => cur.h - (n - cur.n0) * cur.scale;
+
+/** A ship's hull symbol, to scale within limits, with a short heading line. */
+function hull(ctx, x, y, hdg, L, B, fill, stroke, vecScale, vecColor) {
+  const len = Math.max(10, Math.min(34, L * cur.scale));
+  const wid = Math.max(4.5, Math.min(11, B * cur.scale));
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(hdg * RAD);
+  if (vecScale > 0) {
+    ctx.beginPath(); ctx.moveTo(0, -len / 2); ctx.lineTo(0, -len / 2 - len * vecScale);
+    ctx.strokeStyle = vecColor || stroke || fill; ctx.lineWidth = 1.1; ctx.globalAlpha = 0.72; ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, -len / 2);
+  ctx.lineTo(wid / 2, -len / 5);
+  ctx.lineTo(wid / 2, len / 2);
+  ctx.lineTo(-wid / 2, len / 2);
+  ctx.lineTo(-wid / 2, -len / 5);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.25; ctx.stroke(); }
+  ctx.restore();
+}
+
+const sideWords = (v) => { const r = Math.round(v); return r > 0 ? `${r}° S` : r < 0 ? `${-r}° P` : 'MID'; };
+
+/**
+ * The trails of the ships at sample `idx` over the samples before it, gathered once per sample
+ * (in world metres; the draw maps them): one pass over the traffic entries.
+ */
+function gatherTrails(record, idx) {
+  if (cache.trailRecord === record && cache.trailIdx === idx) return;
+  cache.trailRecord = record; cache.trailIdx = idx;
+  const S = record.samples, tr = S[idx].traffic, n = tr.length / 4, from = Math.max(0, idx - TRAIL);
+  if (cache.trailLen.length < n) cache.trailLen = new Int32Array(n);
+  if (cache.trailXY.length < n * (TRAIL + 1) * 2) cache.trailXY = new Float64Array(n * (TRAIL + 1) * 2);
+  const slot = new Map();
+  for (let i = 0; i < n; i++) { slot.set(tr[i * 4], i); cache.trailLen[i] = 0; }
+  const xy = cache.trailXY, len = cache.trailLen;
+  for (let j = from; j <= idx; j++) {
+    const st = S[j].traffic;
+    for (let m = 0; m < st.length; m += 4) {
+      const i = slot.get(st[m]);
+      if (i === undefined) continue;
+      const k = (i * (TRAIL + 1) + len[i]++) * 2;
+      xy[k] = st[m + 1]; xy[k + 1] = st[m + 2];
+    }
+  }
+  cache.trailN = n;
+}
 
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
@@ -113,10 +175,9 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const root = document.documentElement;
   const night = root.dataset.daylight === 'night';
   // The palette is read from the page's CSS once per theme, not on every draw.
-  const themeKey = `${root.dataset.daylight ?? ''}|${root.className}`;
-  if (cache.theme !== themeKey) {
-    cache.theme = themeKey;
-    cache.key = '';
+  const themed = cache.daylight !== root.dataset.daylight || cache.cls !== root.className;
+  if (themed) {
+    cache.daylight = root.dataset.daylight; cache.cls = root.className;
     cache.C = {
       sea: css('--rp-sea', css('--well', '#08111c')),
       grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
@@ -138,16 +199,14 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
     };
   }
   const C = cache.C;
-  const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
-  const monoFont = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-  const labelFont = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
-  const dashAhead = [3, 4], dashNone = [];
+  cur = v;
 
   // The static layer (sea, grid, contours, land, route) is drawn once per view, size, theme,
   // chart and route, and copied in on each draw; only the moving picture is drawn again.
-  const key = `${themeKey}|${canvas.width}x${canvas.height}|${v.e0}|${v.n0}|${v.scale}`;
-  if (cache.key !== key || cache.area !== area || cache.route !== route) {
-    cache.key = key; cache.area = area; cache.route = route;
+  if (themed || cache.w !== canvas.width || cache.h !== canvas.height || cache.e0 !== v.e0 || cache.n0 !== v.n0
+    || cache.scale !== v.scale || cache.area !== area || cache.route !== route) {
+    cache.w = canvas.width; cache.h = canvas.height; cache.e0 = v.e0; cache.n0 = v.n0; cache.scale = v.scale;
+    cache.area = area; cache.route = route;
     const layer = cache.layer ??= canvas.ownerDocument.createElement('canvas');
     layer.width = canvas.width; layer.height = canvas.height;
     const lctx = layer.getContext('2d');
@@ -157,7 +216,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(cache.layer, 0, 0);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.setLineDash(dashNone);
+  ctx.setLineDash(DASH_NONE);
 
   const S = record.samples;
   const now = record.at(t);
@@ -172,8 +231,8 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       const s0 = S[Math.max(0, k - 1)];
       ctx.moveTo(X(s0.e), Y(s0.n));
       for (let i = k; i < S.length; i++) ctx.lineTo(X(S[i].e), Y(S[i].n));
-      ctx.strokeStyle = C.own; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.1; ctx.setLineDash(dashAhead);
-      ctx.stroke(); ctx.setLineDash(dashNone); ctx.globalAlpha = 1;
+      ctx.strokeStyle = C.own; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.1; ctx.setLineDash(DASH_AHEAD);
+      ctx.stroke(); ctx.setLineDash(DASH_NONE); ctx.globalAlpha = 1;
     }
     if (k > 1) {
       ctx.beginPath();
@@ -217,48 +276,24 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   }
 
   // Ships at this moment, each with a muted trail and scaled hull symbol.
-  const hull = (x, y, hdg, L, B, fill, stroke, vecScale, vecColor) => {
-    const len = Math.max(10, Math.min(34, L * v.scale));
-    const wid = Math.max(4.5, Math.min(11, B * v.scale));
-    ctx.save();
-    ctx.translate(x, y); ctx.rotate(hdg * RAD);
-    if (vecScale > 0) {
-      ctx.beginPath(); ctx.moveTo(0, -len / 2); ctx.lineTo(0, -len / 2 - len * vecScale);
-      ctx.strokeStyle = vecColor || stroke || fill; ctx.lineWidth = 1.1; ctx.globalAlpha = 0.72; ctx.stroke(); ctx.globalAlpha = 1;
-    }
-    ctx.beginPath();
-    ctx.moveTo(0, -len / 2);
-    ctx.lineTo(wid / 2, -len / 5);
-    ctx.lineTo(wid / 2, len / 2);
-    ctx.lineTo(-wid / 2, len / 2);
-    ctx.lineTo(-wid / 2, -len / 5);
-    ctx.closePath();
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.25; ctx.stroke(); }
-    ctx.restore();
-  };
   if (now) {
-    const idx = S.indexOf(now), from = Math.max(0, idx - 48);
-    ctx.font = labelFont;
+    const idx = S.indexOf(now);
+    gatherTrails(record, idx);
+    ctx.font = LABEL_FONT;
     ctx.textBaseline = 'middle';
-    const tr = now.traffic;
+    const tr = now.traffic, xy = cache.trailXY, len = cache.trailLen;
     for (let i = 0; i < tr.length; i += 4) {
       const id = tr[i], e = tr[i + 1], n = tr[i + 2], h = tr[i + 3];
       const info = record.ships.get(id) ?? DEFAULT_SHIP;
-      // Its trail over the last samples, straight from the record (nothing built per frame).
-      let points = 0;
-      ctx.beginPath();
-      for (let j = from; j <= idx; j++) {
-        const st = S[j].traffic;
-        for (let m = 0; m < st.length; m += 4) {
-          if (st[m] !== id) continue;
-          if (points++) ctx.lineTo(X(st[m + 1]), Y(st[m + 2])); else ctx.moveTo(X(st[m + 1]), Y(st[m + 2]));
-          break;
-        }
+      const q = i / 4, k0 = q * (TRAIL + 1) * 2;
+      if (len[q] > 1) {
+        ctx.beginPath();
+        ctx.moveTo(X(xy[k0]), Y(xy[k0 + 1]));
+        for (let m = 1; m < len[q]; m++) ctx.lineTo(X(xy[k0 + m * 2]), Y(xy[k0 + m * 2 + 1]));
+        ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
       }
-      if (points > 1) { ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1; }
       const sx = X(e), sy = Y(n);
-      hull(sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
+      hull(ctx, sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
         ctx.fillStyle = C.muted; ctx.textAlign = 'left';
         ctx.fillText(info.name, sx + 9, sy - 8);
@@ -285,17 +320,16 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   }
 
   // Own ship symbol drawn above track and alerts.
-  if (now) hull(nowX, nowY, now.hdg, own?.L ?? 0, own?.B ?? 0, C.own, C.sea, 0.8, C.own);
+  if (now) hull(ctx, nowX, nowY, now.hdg, own?.L ?? 0, own?.B ?? 0, C.own, C.sea, 0.8, C.own);
 
   // Corner HUD: telemetry (top-left), north arrow (top-right), scale bar (bottom-left).
   if (now) {
     // The trainee's order as it was given: the helm order in hand steering, the rudder angle in
     // NFU, the set heading on the autopilot (its rudder is the autopilot's, not an order).
-    const side = (v) => { const r = Math.round(v); return r > 0 ? `${r}° S` : r < 0 ? `${-r}° P` : 'MID'; };
     const order = now.steer === 'auto' && now.set !== null ? `AUTO ${String(Math.round(now.set) % 360).padStart(3, '0')}°`
-      : now.steer === 'nfu' ? `NFU RUDDER ${side(now.rudder)}` : `HELM ${side(now.helm)}`;
+      : now.steer === 'nfu' ? `NFU RUDDER ${sideWords(now.rudder)}` : `HELM ${sideWords(now.helm)}`;
     const hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  ${order}`;
-    ctx.font = monoFont;
+    ctx.font = MONO_FONT;
     const hw = Math.ceil(ctx.measureText(hud).width) + 14;
     ctx.fillStyle = C.hudBg;
     ctx.fillRect(8.5, 8.5, hw, 20);
@@ -323,7 +357,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const scaleNm = nmPx > 260 ? 0.25 : nmPx > 130 ? 0.5 : nmPx > 55 ? 1 : nmPx > 26 ? 2 : 5;
   const barW = scaleNm * nmPx;
   const sLabel = `${scaleNm} NM`;
-  ctx.font = monoFont;
+  ctx.font = MONO_FONT;
   const sLabW = Math.ceil(ctx.measureText(sLabel).width);
   const sBoxW = Math.round(barW) + sLabW + 22;
   const sx0 = 14, sy0 = ch - 16;

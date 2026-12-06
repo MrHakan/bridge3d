@@ -200,7 +200,9 @@ function ackOpen(rec, m, id, t, clockNow) {
 }
 
 function openAlert(rec, a, t, clockNow) {
-  const m = { level: a.level, since: a.since ?? clockNow, text: a.text, acked: false, rectified: false, t };
+  // Timed from when it last began to wait for acknowledgement (an acknowledged warning that
+  // later escalates waits from the escalation, not from the warning's first raise).
+  const m = { level: a.level, since: a.unackSince ?? a.since ?? clockNow, text: a.text, acked: false, rectified: false, t };
   rec.open.set(a.id, m);
   rec.event(t, 'alert', a.text, { level: a.level, id: a.id });
   return m;
@@ -228,6 +230,13 @@ export function noteAlerts(rec, list, t, clockNow) {
     if (now.has(id)) continue;
     // Only an acknowledgement takes a rectified alert off the list.
     if (!m.acked && m.rectified) ackOpen(rec, m, id, t, clockNow);
+    // An alarm that leaves the list unacknowledged (its condition eased to a caution, which needs
+    // none) keeps its outcome: late if it had waited past the guide, else eased in time.
+    else if (!m.acked && m.level === 'alarm') {
+      m.endedAt = clockNow;
+      if (clockNow - m.since > EXERCISE_GUIDE.ackAlarmS) (rec.missed ??= []).push(m);
+      else rec.eased = (rec.eased ?? 0) + 1;
+    }
     open.delete(id);
   }
 }
@@ -246,7 +255,9 @@ export function noteAck(rec, a, t, clockNow) {
 
 /** Alarms still waiting for acknowledgement longer than the guide (at the alert clock's now). */
 export function lateAlarms(rec, clockNow) {
-  return [...(rec.open ?? new Map()).values()].filter((m) => m.level === 'alarm' && !m.acked && clockNow - m.since > EXERCISE_GUIDE.ackAlarmS);
+  const open = [...(rec.open ?? new Map()).values()].filter((m) => m.level === 'alarm' && !m.acked && clockNow - m.since > EXERCISE_GUIDE.ackAlarmS);
+  // With those that left the list unacknowledged after the guide's time.
+  return rec.missed ? [...rec.missed, ...open] : open;
 }
 
 /** Alarms waiting for acknowledgement, still inside the guide's time: neither met nor missed yet. */
@@ -277,9 +288,9 @@ export function assess(session, ctx = {}) {
   const enc = ctx.encounters ?? [];
   const scored = enc.filter((r) => r.score && Number.isFinite(r.score.total));
   const worst = scored.length ? scored.reduce((a, b) => (b.score.total < a.score.total ? b : a)) : null;
-  // Judged on the mean itself; the rounded figure is only what the row shows.
+  // Judged on the mean itself, and shown to a tenth where it is not whole (49.5 is not 50).
   const meanRaw = scored.length ? scored.reduce((a, r) => a + r.score.total, 0) / scored.length : null;
-  const mean = meanRaw === null ? null : Math.round(meanRaw);
+  const mean = meanRaw === null ? null : Number.isInteger(meanRaw) ? String(meanRaw) : (Math.floor(meanRaw * 10) / 10).toFixed(1);
   rows.push({
     id: 'encounters', label: `Encounters handled (mean score, exercise rubric; pass at ${EXERCISE_GUIDE.encounterPass})`,
     pass: meanRaw === null ? null : meanRaw >= EXERCISE_GUIDE.encounterPass,
@@ -324,7 +335,7 @@ export function assess(session, ctx = {}) {
   rows.push({
     id: 'ack', label: `Alarms acknowledged (guide: within ${EXERCISE_GUIDE.ackAlarmS} s)`,
     pass: !alarms.length ? null : late ? false : pending.length ? null : true,
-    value: alarms.length ? `${acks.length} of ${alarms.length} acknowledged${slowest ? `; slowest ${Math.round(slowest.after)} s` : ''}${late ? `; ${late} late` : ''}${pending.length ? `; ${pending.length} still within the ${EXERCISE_GUIDE.ackAlarmS} s` : ''}` : 'No alarm',
+    value: alarms.length ? `${acks.length} of ${alarms.length} acknowledged${slowest ? `; slowest ${Math.round(slowest.after)} s` : ''}${late ? `; ${late} late` : ''}${pending.length ? `; ${pending.length} still within the ${EXERCISE_GUIDE.ackAlarmS} s` : ''}${rec?.eased ? `; ${rec.eased} eased before acknowledgement` : ''}` : 'No alarm',
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push({
