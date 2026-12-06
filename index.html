@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.7.2</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.7.3</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -237,46 +237,64 @@
   </dialog>
 
   <dialog id="help" class="help" aria-labelledby="help-title">
-    <h2 id="help-title">Keys and controls</h2>
+    <header class="help-head">
+      <h2 id="help-title">Keys and controls</h2>
+    </header>
     <div id="help-keys" class="help-keys"></div>
-    <p class="fine">Keys work when no field or dialog has the focus. In the ECDIS settings and Chart 1 panels only K and M act, so the arrows can scroll there.</p>
-    <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+    <footer class="help-foot">
+      <p class="fine">Keys work when no field or dialog has the focus. In the ECDIS settings and Chart 1 panels only K and M act, so the arrows can scroll there.</p>
+      <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+    </footer>
   </dialog>
 
   <dialog id="briefing" class="briefing" aria-labelledby="briefing-title">
     <header class="briefing-head">
       <h2 id="briefing-title">Briefing</h2>
-      <p id="briefing-mode" class="fine"></p>
+      <p id="briefing-mode" class="fine briefing-mode"></p>
     </header>
     <div class="briefing-grid">
-      <section>
-        <h3>Objective</h3>
-        <p id="briefing-objective"></p>
-        <h3>Tasks</h3>
-        <ol id="briefing-tasks"></ol>
-        <h3>Performance criteria</h3>
-        <ul id="briefing-criteria"></ul>
+      <section class="briefing-main">
+        <div class="briefing-obj">
+          <h3>Objective</h3>
+          <p id="briefing-objective"></p>
+        </div>
+        <div class="briefing-list">
+          <h3>Tasks</h3>
+          <ol id="briefing-tasks"></ol>
+        </div>
+        <div class="briefing-list">
+          <h3>Performance criteria</h3>
+          <ul id="briefing-criteria"></ul>
+        </div>
       </section>
-      <section>
-        <h3>Ship</h3>
-        <dl id="briefing-ship" class="result-stats"></dl>
-        <h3>Conditions</h3>
-        <dl id="briefing-conditions" class="result-stats"></dl>
+      <section class="briefing-specs">
+        <div class="briefing-card">
+          <h3>Ship</h3>
+          <dl id="briefing-ship" class="result-stats"></dl>
+        </div>
+        <div class="briefing-card">
+          <h3>Conditions</h3>
+          <dl id="briefing-conditions" class="result-stats"></dl>
+        </div>
       </section>
     </div>
-    <p id="briefing-fine" class="fine"></p>
-    <div class="actions">
-      <button type="button" id="brief-plan" title="Close the briefing and plan on the chart; the simulation stays paused">Plan on the chart</button>
-      <button type="button" id="brief-familiarise" title="The same ship and waters with no traffic; nothing is scored">Familiarise first</button>
-      <button type="button" id="brief-start" class="primary">Start exercise</button>
-    </div>
+    <footer class="briefing-foot">
+      <p id="briefing-fine" class="fine"></p>
+      <div class="actions">
+        <button type="button" id="brief-plan" title="Close the briefing and plan on the chart; the simulation stays paused">Plan on the chart</button>
+        <button type="button" id="brief-familiarise" title="The same ship and waters with no traffic; nothing is scored">Familiarise first</button>
+        <button type="button" id="brief-start" class="primary">Start exercise</button>
+      </div>
+    </footer>
   </dialog>
 
   <dialog id="result" class="debrief" aria-labelledby="result-title">
     <header class="debrief-head">
-      <h2 id="result-title">Result</h2>
-      <p id="result-text"></p>
-      <p id="result-mode" class="fine"></p>
+      <div class="debrief-title-row">
+        <h2 id="result-title">Result</h2>
+        <p id="result-mode" class="fine debrief-mode"></p>
+      </div>
+      <p id="result-text" class="debrief-summary"></p>
     </header>
     <div class="debrief-grid">
       <figure class="replay">
@@ -286,22 +304,31 @@
           <input id="replay-time" type="range" min="0" max="0" step="1" value="0" aria-label="Replay time">
           <output id="replay-clock" class="mono">00:00:00</output>
         </div>
-        <ol id="replay-events" class="replay-events" aria-label="Events"></ol>
       </figure>
       <div class="debrief-side">
         <dl id="result-stats" class="result-stats"></dl>
-        <h3>Performance criteria</h3>
-        <table id="criteria" class="criteria"><tbody></tbody></table>
-        <h3>Encounters</h3>
-        <ol id="encounters" class="encounters"></ol>
+        <section class="debrief-sec">
+          <h3>Performance criteria</h3>
+          <table id="criteria" class="criteria"><tbody></tbody></table>
+        </section>
+        <section class="debrief-sec">
+          <h3>Encounters</h3>
+          <ol id="encounters" class="encounters"></ol>
+        </section>
+        <section class="debrief-sec">
+          <h3>Events</h3>
+          <ol id="replay-events" class="replay-events" aria-label="Events"></ol>
+        </section>
       </div>
     </div>
-    <p class="fine">Formative feedback against this exercise's guides, not a validated assessment. Encounters are scored with colreg3d's rubric; the thresholds are the exercise's, not COLREG numbers.</p>
-    <div class="actions">
-      <form method="dialog"><button type="submit">Close</button></form>
-      <button type="button" id="btn-again">Run again</button>
-      <button type="button" id="btn-restart" class="primary">New session</button>
-    </div>
+    <footer class="debrief-foot">
+      <p class="fine">Formative feedback against this exercise's guides, not a validated assessment. Encounters are scored with colreg3d's rubric; the thresholds are the exercise's, not COLREG numbers.</p>
+      <div class="actions">
+        <form method="dialog"><button type="submit">Close</button></form>
+        <button type="button" id="btn-again">Run again</button>
+        <button type="button" id="btn-restart" class="primary">New session</button>
+      </div>
+    </footer>
   </dialog>
 
   <script type="module" src="./js/main.js"></script>
