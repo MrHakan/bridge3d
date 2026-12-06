@@ -23,7 +23,13 @@ makes no third-party requests and runs offline once loaded.
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
-(**ECDIS**, **Radar**, **Window**); keys 1–4.
+(**ECDIS**, **Radar**, **Window**); keys 1–4. In the bridge layout the
+dividers between the panes resize them (drag, or arrows on a focused divider;
+a double-click resets), and the split is kept. **POP OUT** opens the ECDIS,
+the radar or the conning panel in its own window, for a second screen; the
+others take its room, and **DOCK** or closing that window brings it back. The
+simulation runs in the main page, so keep it shown (a browser that blocks
+pop-ups asks to allow them for the site).
 
 ## Controls
 
@@ -194,6 +200,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/sim.js` | Session: fixed 0.25 s steps, own ship, traffic, results, the run's recording (no DOM) |
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
+| `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul scenario (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |

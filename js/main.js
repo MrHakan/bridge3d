@@ -24,16 +24,19 @@ import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { drawReplay } from './replay.js';
+import { createPanes } from './panes.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.7.3';
+export const APP_VERSION = '0.8.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = TARGET_GUIDE;
 
-const $ = (sel, root = document) => root.querySelector(sel);
+// A panel opened in its own window is looked for there too.
+const $ = (sel, root = document) => root.querySelector(sel) ?? (root === document ? app.panes?.find(sel) ?? null : null);
+const $$ = (sel) => [...document.querySelectorAll(sel), ...(app.panes?.findAll(sel) ?? [])];
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pad3 = (v) => String(Math.round(norm360(v)) % 360).padStart(3, '0');
 
@@ -246,6 +249,7 @@ function setLayout(name) {
   app.layout = name;
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
+  app.panes?.setLayout(name);
   app.view3d?.setVisible(name === 'bridge' || name === 'window');
   app.radar?.clear();
 }
@@ -347,6 +351,8 @@ const KEY_HELP = Object.freeze([
     ['Space', 'Pause or resume'],
     ['[ ]', 'Time warp down or up'],
     ['1 2 3 4', 'Bridge · ECDIS · radar · window layout'],
+    ['Drag a divider', 'Resize the bridge layout\'s panes (arrows on a focused divider; double-click resets)'],
+    ['POP OUT', 'Open the ECDIS, radar or conning in its own window, for a second screen (DOCK or closing it brings it back)'],
     ['F1 or ?', 'This sheet']
   ]]
 ]);
@@ -367,8 +373,8 @@ function pause(on) {
   $('#btn-pause').textContent = on ? 'Resume' : 'Pause';
 }
 
-function bindKeys() {
-  window.addEventListener('keydown', (ev) => {
+function bindKeys(win = window) {
+  win.addEventListener('keydown', (ev) => {
     // Keys typed in a field or a dialog are not orders. In an ECDIS panel (Chart 1 scrolls with
     // the arrows) only the alert keys work, so an alarm can be acknowledged from anywhere.
     if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
@@ -414,8 +420,14 @@ function bindKeys() {
     const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
     if (!ev.key || ['ArrowLeft', 'ArrowRight', 'a', 'd'].includes(k)) st.tiller = 0;
   };
-  window.addEventListener('keyup', letGo);
-  window.addEventListener('blur', () => { if (app.session) app.session.steering.tiller = 0; });
+  win.addEventListener('keyup', letGo);
+  win.addEventListener('blur', () => { if (app.session) app.session.steering.tiller = 0; });
+}
+
+/** A panel's own window takes the same keys as the page, and starts the sound like it. */
+function bindPanelWindow(w) {
+  bindKeys(w);
+  for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => app.sound.unlock(), { capture: true });
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
@@ -694,6 +706,7 @@ function frame(now) {
   const dt = app.lastFrame ? Math.min(0.1, (now - app.lastFrame) / 1000) : 0;
   app.lastFrame = now;
   const s = app.session;
+  app.panes?.check();
   if (!s || document.hidden) return;
   app.frames++;
   s.advance(dt);
@@ -775,13 +788,13 @@ function updateConning(s, list) {
   set('c-helm', st.mode === 'auto' ? 'AUTO'
     : st.mode === 'nfu' ? `NFU${st.tiller < 0 ? ' ◀' : st.tiller > 0 ? ' ▶' : ''}`
     : `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
-  for (const b of document.querySelectorAll('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
+  for (const b of $$('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
   const auto = st.mode === 'auto';
   if ($('#autopilot').hidden === auto) { $('#autopilot').hidden = !auto; $('#helm-steps').hidden = auto; }
   $('#helm').disabled = st.mode === 'nfu';
   set('ap-set', `SET ${pad3(st.setHeading)}°`);
   set('ap-limit', `LIM ${st.rudderLimit}°`);
-  for (const b of document.querySelectorAll('#helm-steps [data-helm]')) b.setAttribute('aria-pressed', String(st.mode === 'hand' && Number(b.dataset.helm) === sen.helm));
+  for (const b of $$('#helm-steps [data-helm]')) b.setAttribute('aria-pressed', String(st.mode === 'hand' && Number(b.dataset.helm) === sen.helm));
   // Engine order against output, as fractions of full (ahead +, astern −).
   const pct = (f) => `${f < 0 ? '−' : ''}${Math.round(Math.abs(f) * 100)}%`;
   set('eng-order', pct(sen.engineOrder));
@@ -800,7 +813,7 @@ function updateConning(s, list) {
   set('c-engine', telegraphEntry(sen.telegraph).label);
   set('sim-time', clock(s.time));
   set('btn-warp', `×${WARPS[s.warpIndex]}`);
-  for (const b of document.querySelectorAll('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
+  for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
   const helm = $('#helm');
   if (document.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
   $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));
@@ -1250,6 +1263,11 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   bindKeys();
   bindExercise();
   buildSetup();
+  app.panes = createPanes($('#stations'), {
+    bindWindow: bindPanelWindow,
+    onBlocked: () => status('The browser blocked the new window: allow pop-ups for this site to open a panel on a second screen.'),
+    onChange: () => { app.radar?.clear(); readoutClock = 0; },
+  });
   setLayout(params.get('layout') ?? 'bridge');
   requestAnimationFrame(frame);
   if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });

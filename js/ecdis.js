@@ -34,6 +34,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
       <span class="ec-spacer"></span>
       <span class="ec-clock" data-out="clock">00:00:00</span>
+      <span class="pop-slot" data-pop-slot></span>
     </div>
     <div class="ec-body">
       <nav class="ec-instant" aria-label="Chart toolbar">

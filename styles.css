@@ -2366,6 +2366,29 @@ html[data-daylight="night"] .area-name { color: var(--text); }
 }
 .update[hidden] { display: none; }
 
+/* Panes: dividers in the bridge layout, panels in their own windows */
+#stations { position: relative; }
+.pane-split { position: absolute; z-index: 6; touch-action: none; border-radius: 2px; }
+.pane-split[hidden] { display: none; }
+.pane-split-col { cursor: col-resize; }
+.pane-split-row { cursor: row-resize; }
+.pane-split:hover, .pane-split:focus-visible { background: var(--accent); outline: none; }
+.pop-slot { display: contents; }
+.pop-btn { padding: 2px 6px; font: 600 10px/1.2 var(--mono); letter-spacing: 0.04em; }
+.pop-float { position: absolute; right: 6px; bottom: 6px; z-index: 7; }
+#pane-note {
+  grid-area: note;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+#pane-note[hidden] { display: none; }
+body.popout #stations { padding: 0; gap: 0; }
+body.popout #stations > .panel { border-radius: 0; }
+
+
 @media (max-width: 1100px) {
   #stations[data-layout="bridge"] {
     grid-template-columns: minmax(0, 1fr);

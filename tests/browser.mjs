@@ -648,6 +648,66 @@ try {
     await page.keyboard.press('1');
   });
 
+  await step('panes: dividers size the bridge layout, a panel opens in its own window and comes back', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    const width = (sel) => page.evaluate((s) => document.querySelector(s).getBoundingClientRect().width, sel);
+    // Drag the divider between the chart and the radar (from its default: a double-click).
+    await page.dblclick('.pane-split-col');
+    const e0 = await width('#ecdis-panel');
+    const d = await page.locator('.pane-split-col').boundingBox();
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width / 2 - 200, d.y + d.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const e1 = await width('#ecdis-panel');
+    assert.ok(Math.abs(e0 - 200 - e1) < 8, `chart ${e0} → ${e1}`);
+    // Arrows on a divider move it and leave the helm alone.
+    const helm = () => page.evaluate(() => [bridge3d.session.own.helm, bridge3d.session.steering.mode]);
+    const h0 = await helm();
+    await page.focus('.pane-split-col');
+    await page.keyboard.press('ArrowRight');
+    assert.ok(await width('#ecdis-panel') > e1 + 10);
+    assert.deepEqual(await helm(), h0);
+    // The radar in its own window: drawn there and answering its buttons and the keys,
+    // while the chart takes its room in the page.
+    const [pop] = await Promise.all([page.waitForEvent('popup'), page.click('#radar-panel .pop-btn')]);
+    pop.on('pageerror', (e) => errors.push(`popup pageerror: ${e.message}`));
+    await pop.waitForSelector('#radar-canvas');
+    assert.equal(await page.$('#stations > #radar-panel'), null);
+    assert.ok(await width('#ecdis-panel') > 1500, 'the chart spans the lower row');
+    await pop.waitForFunction(() => {
+      const c = document.querySelector('#radar-canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      for (let i = 0; i < d.length; i += 4 * 101) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++;
+      return c.clientWidth > 200 && lit > 50;
+    }, null, { timeout: T(10000) });
+    await pop.click('[data-radar="out"]');
+    await pop.waitForFunction(() => document.querySelector('[data-out="rrange"]').textContent.trim() === '6 NM', null, { timeout: T(5000) });
+    await page.evaluate(() => { bridge3d.session.own.helm = 10; });
+    await pop.keyboard.press('x');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 0, 'midships from the radar window');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+    await pop.waitForFunction(() => document.documentElement.dataset.daylight === 'night', null, { timeout: T(5000) });
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+    // The radar station layout, with the radar away, says where it is.
+    await page.keyboard.press('3');
+    assert.match(await page.textContent('#pane-note'), /radar is open in its own window/);
+    await page.keyboard.press('1');
+    // Closing the window brings the radar back.
+    await pop.close();
+    await page.waitForSelector('#stations > #radar-panel', { state: 'attached', timeout: T(5000) });
+    assert.equal((await page.textContent('#radar-panel .pop-btn')).trim(), 'POP OUT');
+    // The split stays over a reload; a double-click resets it.
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    assert.ok(await width('#ecdis-panel') < e0 - 100, 'the split is kept');
+    await page.dblclick('.pane-split-col');
+    assert.ok(Math.abs(await width('#ecdis-panel') - e0) < 4, 'double-click resets');
+    await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
+  });
+
   await step('no page errors', async () => {
     assert.deepEqual(errors, []);
   });
