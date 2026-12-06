@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import {
-  KN, NM, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
+  KN, NM, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
   colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
@@ -15,6 +15,7 @@ import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
+import { createSteering } from './steering.js';
 import { createEncounterLog, noteOrders, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
 
@@ -116,6 +117,7 @@ export function createSession(area, opts = {}) {
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
     // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
+    steering: createSteering(own),
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
     stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
@@ -135,7 +137,11 @@ export function createSession(area, opts = {}) {
       return steps;
     },
     step: (dt = STEP) => stepOnce(dt),
-    setHelm(deg) { own.helm = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, Math.round(deg))); },
+    /** A helm order: in NFU or on the autopilot it takes over in hand steering, as a helm override does. */
+    setHelm(deg) {
+      if (s.steering.mode !== 'hand') s.steering.setMode('hand');
+      own.helm = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, Math.round(deg)));
+    },
     setTelegraph(order) { own.telegraph = Math.max(TELEGRAPH[0].order, Math.min(TELEGRAPH[TELEGRAPH.length - 1].order, order)); },
     setThruster(v) { own.thruster = Math.max(-1, Math.min(1, v)); },
     setWarp(i) { s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },
@@ -146,6 +152,7 @@ export function createSession(area, opts = {}) {
       return {
         hdg: own.heading, cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
+        engineOrder: telegraphEntry(own.telegraph).frac, steerMode: s.steering.mode, setHeading: s.steering.setHeading,
         depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
         squat: s.ukc?.squat ?? null, heel: s.ukc?.heel.total ?? null, draftFwd: keel.fwd, draftAft: keel.aft,
         set: norm360(Math.atan2(ce, cn) * 180 / Math.PI), drift: Math.hypot(ce, cn) / KN,
@@ -210,8 +217,11 @@ export function createSession(area, opts = {}) {
     remember(own);
     for (const t of traffic.ships) remember(t);
     noteOrders(s.encounters, own, s.time);
+    s.steering.step(dt);
     stepOwnShip(own, dt);
     traffic.step(dt, own, overtakingView(s.encounters));
+    // A ship that joined in this step has no earlier pose; she is drawn where she is.
+    for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();
     s.time += dt;
     ais.step(s.time, own, traffic.ships);

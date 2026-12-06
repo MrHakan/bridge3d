@@ -112,10 +112,21 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
 }
 
 /**
+ * Sound patterns after the IEC TC80 bridge alert management guide for mariners
+ * (Table 2): an alarm is three short signals repeated every 7–10 s until it is
+ * acknowledged, silenced or rectified; a warning two short signals when it is
+ * announced (the manager repeats the announcement while it stays
+ * unacknowledged); a caution is silent.
+ */
+export const ALERT_SOUND = Object.freeze({
+  alarm: Object.freeze({ pulses: 3, freq: 2600, pulseS: 0.12, gapS: 0.1, repeatS: 7 }),
+  warning: Object.freeze({ pulses: 2, freq: 1700, pulseS: 0.15, gapS: 0.12 })
+});
+
+/**
  * Alert sound through Web Audio (created on the first user gesture, as
- * browsers require): an alarm is two short high tones every second, a
- * warning one tone at its announcement. Call `update(list)` with the alert
- * list a few times a second.
+ * browsers require), in the patterns of ALERT_SOUND. Call `update(list)` with
+ * the alert list a few times a second.
  */
 export function createAlertSound() {
   let ctx = null, nextAlarm = 0;
@@ -139,16 +150,16 @@ export function createAlertSound() {
   function update(list) {
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
-    if (list.some((a) => a.audible && a.level === 'alarm') && now >= nextAlarm) {
-      tone(now + 0.02, 2600, 0.12); tone(now + 0.22, 2600, 0.12);
-      nextAlarm = now + 1;
-    }
+    const burst = (p) => { for (let i = 0; i < p.pulses; i++) tone(now + 0.02 + i * (p.pulseS + p.gapS), p.freq, p.pulseS); };
+    const alarm = list.some((a) => a.audible && a.level === 'alarm');
+    if (!alarm) nextAlarm = 0;   // a new alarm sounds at once
+    else if (now >= nextAlarm) { burst(ALERT_SOUND.alarm); nextAlarm = now + ALERT_SOUND.alarm.repeatS; }
     for (const a of list) {
       if (!a.audible || a.level !== 'warning') continue;
       const key = `${a.id}@${a.announced}`;
       if (heard.has(key)) continue;
       heard.add(key);
-      tone(now + 0.02, 1700, 0.3);
+      burst(ALERT_SOUND.warning);
     }
     if (heard.size > 200) heard.clear();
   }

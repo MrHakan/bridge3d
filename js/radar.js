@@ -156,6 +156,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ebl: { on: true, bearing: 45 }, vrm: { on: true, range: NM }, cursor: null,
     // Target vectors true or relative; ACQ armed: the next click on the PPI acquires.
     vector: 'T', acq: false,
+    // Trial manoeuvre: course (°), speed (kn) and delay (min) to try against every target.
+    trial: { on: false, course: 0, speed: 10, delayMin: 0 },
     trails: false, palette: 'night', standby: false
   };
 
@@ -510,9 +512,11 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         return [cx + (de * upC - dn * upS) * k, cy - (de * upS + dn * upC) * k];
       };
       const cog0 = (info.sensors?.cog ?? own.heading) * RAD, sog0 = (info.sensors?.sog ?? 0) * 0.514444;
+      // On a trial manoeuvre the vectors are relative to the trial motion, so they show where each target would pass.
+      const tr = info.trial;
       const opts = {
-        toScreen, up, pxPerM: k, vectorMin: info.vectorMin ?? 6, dpr, relative: state.vector === 'R',
-        ownV: [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' }
+        toScreen, up, pxPerM: k, vectorMin: info.vectorMin ?? 6, dpr, relative: tr ? true : state.vector === 'R',
+        ownV: tr ? [tr.ve, tr.vn] : [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' }
       };
       for (let i = 0; i < tracked.length; i++) {
         const t = tracked[i];
@@ -526,6 +530,18 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const len = sog * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
     const ca = (cog - up) * RAD;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ca) * len, cy - Math.cos(ca) * len); ctx.stroke();
+    // Trial manoeuvre: own ship's trial vector, dashed, and the word TRIAL across the top of the picture.
+    const tr = info.trial;
+    if (tr) {
+      const tl = tr.speedKn * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
+      const ta = (tr.course - up) * RAD;
+      ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.6 * dpr;
+      ctx.setLineDash(dashes.vrm);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ta) * tl, cy - Math.cos(ta) * tl); ctx.stroke();
+      ctx.setLineDash(EMPTY_DASH);
+      ctx.fillStyle = P.vrm; ctx.font = fonts.range; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.fillText('TRIAL', cx, cy - R + 14 * dpr);
+    }
     ctx.restore();
 
     const wCss = W / dpr, hCss = H / dpr, rCss = R / dpr;
