@@ -820,6 +820,15 @@ try {
     await page.keyboard.press('Escape');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 0, 'the tiller stays let go');
+    // NFU on a key typed with Shift: let go of Shift first, then the key, and the tiller stops.
+    await page.evaluate(() => { bridge3d.input.bindKey('stbd', 1, '?'); bridge3d.session.steering.setMode('nfu'); });
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('?');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 1);
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('?');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 0, 'released with the modifier let go first');
+    await page.evaluate(() => bridge3d.input.bindKey('stbd', 1, 'd'));
     // Another controller taking over gives nothing for where it rests or what it already holds.
     await page.evaluate(() => {
       bridge3d.session.steering.setMode('hand');

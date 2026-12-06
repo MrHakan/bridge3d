@@ -408,6 +408,13 @@ const keysIn = (id) => app.input.keysOf(id).filter(Boolean).map(keyLabel).join('
 let keyTitled = null;
 function keyHints() {
   keyTitled ??= [
+    ['[data-layout-btn="bridge"]', () => `Window, ECDIS, radar and conning (${keysIn('layoutBridge')})`],
+    ['[data-layout-btn="ecdis"]', () => `ECDIS full screen (${keysIn('layoutEcdis')})`],
+    ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
+    ['[data-layout-btn="window"]', () => `Bridge window full screen (${keysIn('layoutWindow')})`],
+    ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
+    ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
+    ['[data-look="90"]', () => `Look to starboard (${keysIn('lookStbd')} turns right)`],
     ['#btn-pause', () => `Pause (${keysIn('pause')})`],
     ['#btn-help', () => `Keys and controls (${keysIn('help')})`],
     ['[data-look="bino"]', () => `Binoculars (${keysIn('binoculars')})`],
@@ -508,9 +515,11 @@ function order(action, { fine = false, all = false } = {}) {
 }
 
 function bindKeys(win = window) {
-  // The keys down in this window and the order each gave when pressed: a key's repeats and its
+  // The keys down in this window (by the physical key, so a release reads the same with or
+  // without Shift or Option) and the order each gave when pressed: a key's repeats and its
   // release belong to that press (not to whatever the key is on by the time it comes up).
   const down = new Map();
+  const held = (ev) => ev.code || keyOf(ev);
   win.addEventListener('keydown', (ev) => {
     // A key a panel took for itself (the chart's zoom keys) is not an order too.
     if (ev.defaultPrevented) return;
@@ -522,12 +531,12 @@ function bindKeys(win = window) {
     if (!app.session) return;
     const k = keyOf(ev);
     // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
-    if (ev.repeat && !down.has(k)) return;
-    const action = ev.repeat ? down.get(k) : app.input.actionOf(k);
+    if (ev.repeat && !down.has(held(ev))) return;
+    const action = ev.repeat ? down.get(held(ev)) : app.input.actionOf(k);
     if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
     // Space and Enter on a focused button press that button.
     if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
-    if (!ev.repeat) down.set(k, action);
+    if (!ev.repeat) down.set(held(ev), action);
     // A held key acknowledges one alert, not each alert in turn.
     if (action === 'ack' && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
@@ -535,7 +544,7 @@ function bindKeys(win = window) {
   });
   // Non-follow-up: the rudder stops where it is when the tiller is let go.
   const letGo = (ev) => {
-    const k = keyOf(ev), a = down.get(k);
+    const k = held(ev), a = down.get(k);
     down.delete(k);
     const st = app.session?.steering;
     if (st && st.mode === 'nfu' && (a === 'port' || a === 'stbd')) st.tiller = 0;
