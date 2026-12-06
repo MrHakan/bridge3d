@@ -278,8 +278,8 @@ export function createCoach() {
     {
       id: 'start', when: (c) => c.time > 2 && c.time < 120,
       text: c0 => c0.sensors.telegraph === 0
-        ? 'Ring the engine ahead with W (or ↑) and steer with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert.'
-        : 'Engine orders with W and S (or ↑ ↓); helm with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert.'
+        ? 'Ring the engine ahead with W (or ↑) and steer with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert; F1 lists every key.'
+        : 'Engine orders with W and S (or ↑ ↓); helm with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert; F1 lists every key.'
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
@@ -291,7 +291,7 @@ export function createCoach() {
     },
     {
       id: 'dangerous', when: (c) => c.alerts.some((a) => a.id.startsWith('cpa-')),
-      text: 'A target will pass inside the CPA guide. Decide early which rule applies, then make an alteration large enough for her to see it (Rule 8(b)): a series of small ones is hard to read.'
+      text: 'A target will pass inside the CPA guide. Decide early which rule applies, then make an alteration large enough for her to see it (Rule 8(b)): a series of small ones is hard to read. TRIAL on the radar tries a course and speed against every target first.'
     },
     {
       id: 'ack', when: (c) => {

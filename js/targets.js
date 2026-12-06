@@ -64,5 +64,34 @@ export function approach(own, tgt) {
   return { range: Math.hypot(de, dn), bearing: norm360(Math.atan2(de, dn) * DEG), cpa, tcpa, bcr, bct };
 }
 
+/**
+ * Trial manoeuvre: CPA and TCPA of a target if own ship came to a trial course and
+ * speed after a delay, the target holding hers. Until the delay runs out own ship
+ * keeps her present motion. Positions in m, velocities in m/s, course in °, times in s.
+ * @param {{e:number, n:number, ve:number, vn:number}} own own ship now
+ * @param {{course:number, speed:number, delay?:number}} trial speed in m/s, delay in s
+ * @param {{e:number, n:number, ve:number, vn:number}} tgt
+ */
+export function trialApproach(own, trial, tgt) {
+  const td = Math.max(0, trial.delay ?? 0);
+  const c = trial.course * Math.PI / 180;
+  const tve = Math.sin(c) * trial.speed, tvn = Math.cos(c) * trial.speed;
+  let de = tgt.e - own.e, dn = tgt.n - own.n;
+  let best = null;
+  if (td > 0) {
+    // Before the manoeuvre: the present relative motion, inside [0, td].
+    const rve = tgt.ve - own.ve, rvn = tgt.vn - own.vn;
+    const v2 = rve * rve + rvn * rvn;
+    const t = v2 < 1e-9 ? 0 : Math.min(td, Math.max(0, -(de * rve + dn * rvn) / v2));
+    best = { cpa: Math.hypot(de + rve * t, dn + rvn * t), tcpa: t };
+    de += rve * td; dn += rvn * td;
+  }
+  const rve = tgt.ve - tve, rvn = tgt.vn - tvn;
+  const v2 = rve * rve + rvn * rvn;
+  const t = v2 < 1e-9 ? 0 : Math.max(0, -(de * rve + dn * rvn) / v2);
+  const after = { cpa: Math.hypot(de + rve * t, dn + rvn * t), tcpa: td + t };
+  return !best || after.cpa <= best.cpa ? after : best;
+}
+
 /** Whether a CPA/TCPA pair is inside the guide limits. */
 export const isDangerous = (a, guide = TARGET_GUIDE) => a.tcpa > 0 && a.tcpa < guide.tcpaMin * 60 && a.cpa < guide.cpaNm * NM;

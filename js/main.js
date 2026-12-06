@@ -19,13 +19,14 @@ import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-c
 import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
-import { TARGET_GUIDE } from './targets.js';
+import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
+import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { drawReplay } from './replay.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -264,7 +265,27 @@ function bindConning() {
     const li = ev.target.closest('[data-alert]');
     if (li) { app.bam.acknowledge(li.dataset.alert, app.bamClock); readoutClock = 0; }
   });
-  $('#midships').addEventListener('click', () => { app.session?.setHelm(0); helm.value = '0'; });
+  // Graded helm orders (the MID button is one of them); in NFU or AUTO they take over in hand steering.
+  $('#helm-steps').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-helm]');
+    if (b && app.session) { app.session.setHelm(Number(b.dataset.helm)); helm.value = b.dataset.helm; readoutClock = 0; }
+  });
+  $('#steer-mode').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-steer]');
+    if (b) steerMode(b.dataset.steer);
+  });
+  $('#autopilot').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-ap]');
+    if (b && app.session) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
+  });
+  $('#ap-limit').addEventListener('click', () => {
+    const st = app.session?.steering;
+    if (!st) return;
+    const L = STEERING_GUIDE.rudderLimits;
+    st.setLimit(L[(L.indexOf(st.rudderLimit) + 1) % L.length] ?? STEERING_GUIDE.defaultLimit);
+    readoutClock = 0;
+  });
+  $('#btn-help').addEventListener('click', () => showHelp());
   $('#telegraph').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-order]');
     if (b) app.session?.setTelegraph(Number(b.dataset.order));
@@ -278,6 +299,63 @@ function bindConning() {
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
   $('#btn-restart').addEventListener('click', () => { $('#result').close(); $('#setup').showModal(); });
   $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
+}
+
+function steerMode(mode) {
+  const s = app.session;
+  if (!s || !STEER_MODES[mode]) return;
+  s.steering.setMode(mode);
+  status(mode === 'auto' ? `Autopilot: steering ${pad3(s.steering.setHeading)}°, rudder limit ${s.steering.rudderLimit}°` : STEER_MODES[mode].title);
+  readoutClock = 0;
+}
+
+/** Takes the true bearing of the view's centre, as with a bearing repeater. */
+function takeBearing() {
+  const s = app.session, v = app.view3d;
+  if (!s || !v || v.failed) return;
+  const rel = norm360(v.look.yaw);
+  const brg = norm360(s.own.heading + v.look.yaw);
+  const side = rel < 0.5 || rel > 359.5 ? 'ahead' : rel > 179.5 && rel < 180.5 ? 'astern' : rel < 180 ? `${rel.toFixed(0)}° to starboard` : `${(360 - rel).toFixed(0)}° to port`;
+  const text = `Bearing ${brg.toFixed(1).padStart(5, '0')}° T (${side})`;
+  status(text);
+  s.record.event(s.time, 'note', text, { level: 'info', id: 'bearing' });
+  const mark = $('#bearing-mark');
+  mark.classList.remove('is-taken'); void mark.offsetWidth; mark.classList.add('is-taken');
+}
+
+/** Every key, for the help sheet (F1). */
+const KEY_HELP = Object.freeze([
+  ['Steering', [
+    ['← → or A D', 'Helm 5° (Shift: 1°). On the autopilot: set heading 5° (Shift: 1°). In NFU: hold to move the rudder'],
+    ['X', 'Midships (takes over in hand steering)'],
+    ['H · N · P', 'Hand steering · non-follow-up · autopilot']
+  ]],
+  ['Engine', [['↑ ↓ or W S', 'Telegraph one step ahead or astern']]],
+  ['Lookout', [
+    ['Q E', 'Look 15° to port or starboard (drag the window to look round, wheel to zoom)'],
+    ['B', 'Binoculars'],
+    ['T', 'Take the bearing of the view\'s centre']
+  ]],
+  ['Alerts', [['K', 'Acknowledge the top alert (or click an alert)'], ['M', 'Silence the sound for 30 s']]],
+  ['Radar', [
+    ['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'],
+    ['ACQ, then click', 'Acquire an echo'],
+    ['Delete', 'Cancel the selected track']
+  ]],
+  ['Simulation', [
+    ['Space', 'Pause or resume'],
+    ['[ ]', 'Time warp down or up'],
+    ['1 2 3 4', 'Bridge · ECDIS · radar · window layout'],
+    ['F1 or ?', 'This sheet']
+  ]]
+]);
+
+function showHelp() {
+  const dlg = $('#help');
+  if (!$('#help-keys').childElementCount) {
+    $('#help-keys').innerHTML = KEY_HELP.map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl>${rows.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join('')}</dl></section>`).join('');
+  }
+  if (!dlg.open) dlg.showModal();
 }
 
 function pause(on) {
@@ -298,8 +376,17 @@ function bindKeys() {
     const k = ev.key;
     if (ev.target.closest('.ec-settings') && k !== 'k' && k !== 'm') return;
     const step = ev.shiftKey ? 1 : 5;
-    if (k === 'ArrowLeft' || k === 'a') s.setHelm(s.own.helm - step);
-    else if (k === 'ArrowRight' || k === 'd') s.setHelm(s.own.helm + step);
+    const kl = k.length === 1 ? k.toLowerCase() : k;
+    const side = k === 'ArrowLeft' || kl === 'a' ? -1 : k === 'ArrowRight' || kl === 'd' ? 1 : 0;
+    const mode = s.steering.mode;
+    if (side && mode === 'auto') s.steering.turnBy(side * step);
+    else if (side && mode === 'nfu') s.steering.tiller = side;
+    else if (side) s.setHelm((s.own.helm ?? 0) + side * step);
+    else if (kl === 'h') steerMode('hand');
+    else if (kl === 'n') steerMode('nfu');
+    else if (kl === 'p') steerMode('auto');
+    else if (kl === 't') takeBearing();
+    else if (k === 'F1' || k === '?') showHelp();
     else if (k === 'ArrowUp' || k === 'w') s.setTelegraph(s.own.telegraph + 1);
     else if (k === 'ArrowDown' || k === 's') s.setTelegraph(s.own.telegraph - 1);
     else if (k === 'x') s.setHelm(0);
@@ -314,8 +401,18 @@ function bindKeys() {
     else if (k === 'Delete') cancelTrack();
     else return;
     ev.preventDefault();
-    $('#helm').value = String(s.own.helm);
+    readoutClock = 0;
+    if (s.own.helm != null) $('#helm').value = String(Math.round(s.own.helm));
   });
+  // Non-follow-up: the rudder stops where it is when the tiller is let go.
+  const letGo = (ev) => {
+    const st = app.session?.steering;
+    if (!st || st.mode !== 'nfu') return;
+    const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+    if (!ev.key || ['ArrowLeft', 'ArrowRight', 'a', 'd'].includes(k)) st.tiller = 0;
+  };
+  window.addEventListener('keyup', letGo);
+  window.addEventListener('blur', () => { if (app.session) app.session.steering.tiller = 0; });
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
@@ -369,9 +466,27 @@ function bindRadar() {
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
+      case 'trial': {
+        // Opening a trial starts from the present course and speed over the ground.
+        s.trial.on = !s.trial.on;
+        if (s.trial.on && app.session) {
+          const sen = app.session.sensors();
+          Object.assign(s.trial, { course: Math.round(sen.cog) % 360, speed: Math.round(sen.sog * 2) / 2 });
+          panel.querySelector('[name="trialCourse"]').value = String(s.trial.course);
+          panel.querySelector('[name="trialSpeed"]').value = String(s.trial.speed);
+        }
+        break;
+      }
     }
     syncRadarButtons();
   });
+  for (const [name, key, lo, hi] of [['trialCourse', 'course', 0, 359], ['trialSpeed', 'speed', 0, 30], ['trialDelay', 'delayMin', 0, 10]]) {
+    const input = panel.querySelector(`[name="${name}"]`);
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      if (Number.isFinite(v)) r.state.trial[key] = key === 'course' ? norm360(v) : Math.max(lo, Math.min(hi, v));
+    });
+  }
   for (const name of ['gain', 'sea']) {
     const input = panel.querySelector(`[name="${name}"]`);
     input.value = String(Math.round(r.state[name] * 100));
@@ -431,6 +546,8 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="acq"]').setAttribute('aria-pressed', String(s.acq));
   panel.querySelector('[data-radar="auto"]').setAttribute('aria-pressed', String(!!app.session?.tt.auto));
   panel.querySelector('[data-radar="vector"]').textContent = `VECT ${s.vector}`;
+  panel.querySelector('[data-radar="trial"]').setAttribute('aria-pressed', String(s.trial.on));
+  panel.querySelector('#trial-set').hidden = !s.trial.on;
 }
 
 /** Cancels the selected track, or with no track selected, every track. */
@@ -447,9 +564,44 @@ function cancelTrack() {
 
 /** Target data readout under the PPI. */
 let radarTgtHtml = '';
+/**
+ * Trial manoeuvre on the radar: each target's CPA and TCPA if own ship came to the trial
+ * course and speed after the delay. The targets are copies marked dangerous by the trial,
+ * so the live alarms are not touched.
+ */
+function trialPicture(s, targets) {
+  const T = app.radar.state.trial;
+  if (!T.on) return null;
+  const now = s.ownNow();
+  const c = now.cog * Math.PI / 180;
+  const own = { e: now.e, n: now.n, ve: Math.sin(c) * now.sog, vn: Math.cos(c) * now.sog };
+  const trial = { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 };
+  let danger = 0;
+  const list = targets.map((t) => {
+    if (t.kind === 'tt' && t.state === 'acquiring') return t;
+    const a = trialApproach(own, trial, t);
+    const dangerous = isDangerous(a);
+    if (dangerous) danger++;
+    return { ...t, dangerous, trialCpa: a.cpa, trialTcpa: a.tcpa };
+  });
+  const tc = T.course * Math.PI / 180;
+  return {
+    targets: list, course: T.course, speedKn: T.speed, ve: Math.sin(tc) * trial.speed, vn: Math.cos(tc) * trial.speed,
+    label: `TRIAL ${pad3(T.course)}° ${T.speed.toFixed(1)} kn${T.delayMin ? ` in ${T.delayMin} min` : ''} · ${danger ? `${danger} dangerous` : 'none dangerous'}`,
+    danger
+  };
+}
+
 function paintRadarTarget() {
   const t = app.sensorTargets.find((x) => x.id === app.selected) ?? null;
-  const html = targetData(t).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const rows = targetData(t);
+  const T = app.radar.state.trial;
+  if (t && T.on && app.session && !(t.kind === 'tt' && t.state === 'acquiring')) {
+    const now = app.session.ownNow(), c = now.cog * Math.PI / 180;
+    const a = trialApproach({ e: now.e, n: now.n, ve: Math.sin(c) * now.sog, vn: Math.cos(c) * now.sog }, { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 }, t);
+    rows.push(['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
+  }
+  const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
   $('#radar-tgt').classList.toggle('is-danger', !!t?.dangerous);
 }
@@ -480,6 +632,8 @@ function conditions(session, targets) {
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   if (ahead && ahead.dist > 0) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
+  // Heading control: off the set heading and not coming back to it.
+  if (session.steering.offHeading) out.push({ id: 'off-heading', level: 'warning', text: `Off heading: ${Math.abs(session.steering.error).toFixed(0)}° from the set ${pad3(session.steering.setHeading)}° (exercise guide: ${STEERING_GUIDE.offHeadingDeg}° for ${STEERING_GUIDE.offHeadingS} s)` });
   // Targets from the sensors (AIS and radar tracks), as IEC 62388 alerts on them: a dangerous
   // target is an alarm, a lost tracked or activated target a warning.
   for (const t of targets) {
@@ -541,7 +695,10 @@ function frame(now) {
   if (radarOn) {
     const env = radarEnv(s);
     app.radar.update(radarDt, env);
-    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: targets, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin });
+    const trial = showRadar ? trialPicture(s, targets) : null;
+    app.trial = trial;
+    if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
+    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: trial ? trial.targets : targets, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
   }
   if (!s.paused) app.bamClock += dt;
   readoutClock -= dt;
@@ -595,7 +752,26 @@ function updateConning(s, list) {
   set('c-stw', `${sen.stw.toFixed(1)} kn`);
   set('c-rot', `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`);
   set('c-rudder', `${Math.abs(sen.rudder).toFixed(0)}° ${sen.rudder > 0.5 ? 'STBD' : sen.rudder < -0.5 ? 'PORT' : 'MID'}`);
-  set('c-helm', `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
+  const st = s.steering;
+  set('c-helm', st.mode === 'auto' ? 'AUTO'
+    : st.mode === 'nfu' ? `NFU${st.tiller < 0 ? ' ◀' : st.tiller > 0 ? ' ▶' : ''}`
+    : `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
+  for (const b of document.querySelectorAll('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
+  const auto = st.mode === 'auto';
+  if ($('#autopilot').hidden === auto) { $('#autopilot').hidden = !auto; $('#helm-steps').hidden = auto; }
+  $('#helm').disabled = st.mode === 'nfu';
+  set('ap-set', `SET ${pad3(st.setHeading)}°`);
+  set('ap-limit', `LIM ${st.rudderLimit}°`);
+  for (const b of document.querySelectorAll('#helm-steps [data-helm]')) b.setAttribute('aria-pressed', String(st.mode === 'hand' && Number(b.dataset.helm) === sen.helm));
+  // Engine order against output, as fractions of full (ahead +, astern −).
+  const pct = (f) => `${f < 0 ? '−' : ''}${Math.round(Math.abs(f) * 100)}%`;
+  set('eng-order', pct(sen.engineOrder));
+  set('eng-out', pct(sen.engine));
+  $('#eng-order-bar').style.setProperty('--v', sen.engineOrder.toFixed(3));
+  $('#eng-out-bar').style.setProperty('--v', sen.engine.toFixed(3));
+  // Bearing of the view's centre.
+  const v3 = app.view3d;
+  set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);

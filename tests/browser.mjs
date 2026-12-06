@@ -22,6 +22,8 @@ const SLOW = Number(process.env.BROWSER_TIMEOUT_SCALE ?? (process.env.CI ? 4 : 1
 const T = (ms) => ms * SLOW;
 
 async function step(name, fn) {
+  // ONLY=<text> runs just the steps whose name contains it (each must open its own page).
+  if (process.env.ONLY && !name.includes(process.env.ONLY) && name !== 'no page errors') return;
   const t0 = Date.now();
   try {
     await fn();
@@ -564,6 +566,72 @@ try {
     await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
     assert.equal(await page.evaluate(() => bridge3d.session.seed), 3, 'run again keeps the seed');
     await page.click('#brief-start');
+  });
+
+  await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
+    await ready(page);
+    await page.click('#c-hdg');
+    // Graded helm orders.
+    await page.click('#helm-steps [data-helm="20"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 20);
+    await page.waitForSelector('#helm-steps [data-helm="20"][aria-pressed="true"]', { timeout: T(5000) });
+    await page.click('#helm-steps [data-helm="0"]');
+    // Non-follow-up: the rudder moves while D is held and stays when let go.
+    await page.keyboard.press('n');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.mode), 'nfu');
+    await page.waitForSelector('#helm:disabled', { timeout: T(5000) });
+    await page.keyboard.down('d');
+    await page.waitForFunction(() => bridge3d.session.own.rudder > 4, null, { timeout: T(10000) });
+    await page.keyboard.up('d');
+    const r = await page.evaluate(() => bridge3d.session.own.rudder);
+    await page.waitForTimeout(T(600));
+    assert.equal(await page.evaluate(() => bridge3d.session.own.rudder), r, 'stays where it was let go');
+    // Autopilot: P, then the arrows change the set heading.
+    await page.keyboard.press('p');
+    await page.waitForSelector('#autopilot', { state: 'visible', timeout: T(5000) });
+    await page.waitForSelector('#helm-steps', { state: 'hidden', timeout: T(5000) });
+    const set0 = await page.evaluate(() => bridge3d.session.steering.setHeading);
+    await page.keyboard.press('ArrowRight');
+    await page.click('#autopilot [data-ap="10"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.setHeading), (set0 + 15) % 360);
+    await page.waitForFunction((s) => document.querySelector('#ap-set').textContent === `SET ${String(s).padStart(3, '0')}°`, (set0 + 15) % 360, { timeout: T(5000) });
+    await page.click('#ap-limit');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.rudderLimit), 35);
+    // A helm order takes over in hand steering.
+    await page.keyboard.press('x');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.mode), 'hand');
+    // Engine order against output: the output lags a new order.
+    await page.click('#telegraph [data-order="4"]');
+    await page.waitForFunction(() => document.querySelector('#eng-order').textContent === '100%', null, { timeout: T(5000) });
+    assert.notEqual(await page.textContent('#eng-out'), '100%', 'the engine has not caught up yet');
+    // Bearing of the view's centre: Q looks 15° to port; T takes the bearing.
+    await page.keyboard.press('q');
+    await page.waitForFunction(() => /^BRG \d{3}\.\d° T$/.test(document.querySelector('#look-brg').textContent), null, { timeout: T(10000) });
+    await page.keyboard.press('t');
+    assert.match(await page.textContent('#status'), /^Bearing \d{3}\.\d° T \(15° to port\)$/);
+    assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => e.id === 'bearing')));
+    // Trial manoeuvre on the radar: the head-on case is dangerous now, not after a bold alteration.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 20 * 60 && !s.sensorTargets().some((t) => t.dangerous)) s.step(); s.paused = false; });
+    await page.click('#radar-panel [data-radar="trial"]');
+    await page.waitForSelector('#trial-set', { state: 'visible', timeout: T(5000) });
+    const crs = Number(await page.inputValue('#trial-set [name="trialCourse"]'));
+    await page.fill('#trial-set [name="trialCourse"]', String((crs + 60) % 360));
+    await page.waitForFunction((c) => bridge3d.trial?.course === c, (crs + 60) % 360, { timeout: T(5000) });
+    const trial = await page.evaluate(() => ({ label: bridge3d.trial.label, danger: bridge3d.trial.danger, now: bridge3d.session.sensorTargets().filter((t) => t.dangerous).length }));
+    assert.ok(trial.now >= 1 && trial.danger < trial.now, JSON.stringify(trial));
+    assert.match(trial.label, /^TRIAL \d{3}° /);
+    await page.waitForFunction(() => /^(none|\d+) dangerous$/.test(document.querySelector('#trial-out').textContent), null, { timeout: T(5000) });
+    assert.ok((await canvasStats(page, '#radar-canvas')).colours > 3);
+    await page.click('#radar-panel [data-radar="trial"]');
+    await page.waitForSelector('#trial-set', { state: 'hidden', timeout: T(5000) });
+    // Keys sheet (F1).
+    await page.click('#c-hdg');
+    await page.keyboard.press('F1');
+    await page.waitForSelector('#help[open]', { timeout: T(5000) });
+    assert.ok(await page.locator('#help-keys kbd').count() >= 15);
+    await page.click('#help button[type="submit"]');
+    await page.keyboard.press('1');
   });
 
   await step('no page errors', async () => {

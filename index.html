@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.6.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.7.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -56,6 +56,7 @@
       <button type="button" id="btn-begin" class="primary" hidden>Start exercise</button>
       <button type="button" id="btn-brief" title="The briefing for this run">Briefing</button>
       <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
+      <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
     </div>
   </header>
@@ -70,7 +71,9 @@
         <button type="button" data-look="90" title="Look to starboard (E turns right)">Stbd</button>
         <button type="button" data-look="180" title="Look astern">Astern</button>
         <button type="button" data-look="bino" title="Binoculars (B)">Binoculars</button>
+        <output id="look-brg" class="look-brg" title="True bearing of the view's centre; T takes it as a bearing">BRG —</output>
       </div>
+      <div id="bearing-mark" class="bearing-mark" aria-hidden="true"></div>
     </section>
 
     <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>
@@ -97,6 +100,13 @@
         <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM">AUTO ACQ</button>
         <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); with none selected, every track">CNCL TT</button>
         <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
+        <button type="button" data-radar="trial" aria-pressed="false" title="Trial manoeuvre: CPA and TCPA of every target if own ship took a trial course and speed">TRIAL</button>
+        <span id="trial-set" class="trial-set" hidden>
+          <label>CRS <input name="trialCourse" type="number" min="0" max="359" step="1" value="0"></label>
+          <label>SPD <input name="trialSpeed" type="number" min="0" max="30" step="0.5" value="10"></label>
+          <label>DELAY <input name="trialDelay" type="number" min="0" max="10" step="0.5" value="0"> min</label>
+          <output id="trial-out" class="trial-out" aria-live="polite"></output>
+        </span>
         <span id="radar-cursor" class="mono">CURSOR ***</span>
       </div>
       <dl id="radar-tgt" class="radar-tgt mono" aria-label="Target data" aria-live="off"></dl>
@@ -106,16 +116,43 @@
       <div class="helm-block">
         <div class="helm-head">
           <label for="helm" class="clabel">Helm order <b id="c-helm">0° MID</b></label>
-          <button type="button" id="midships">Midships</button>
+          <div id="steer-mode" class="steer-mode" role="group" aria-label="Steering mode">
+            <button type="button" data-steer="hand" aria-pressed="true" title="Hand steering, follow-up (H)">HAND</button>
+            <button type="button" data-steer="nfu" aria-pressed="false" title="Non-follow-up: hold A or D to move the rudder (N)">NFU</button>
+            <button type="button" data-steer="auto" aria-pressed="false" title="Autopilot: steers to the set heading (P)">AUTO</button>
+          </div>
         </div>
         <input id="helm" type="range" min="-35" max="35" step="1" value="0" aria-describedby="helm-hint">
         <div class="rudder" aria-hidden="true"><span id="rudder-needle" class="needle"></span></div>
         <div class="rudder-marks" aria-hidden="true"><span class="rm-port">35°P</span><span class="rm-p20">20°</span><span class="rm-mid">0°</span><span class="rm-s20">20°</span><span class="rm-stbd">35°S</span></div>
-        <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships</p>
+        <div id="helm-steps" class="helm-steps" role="group" aria-label="Helm orders">
+          <button type="button" data-helm="-35" title="Hard a-port">H.P</button>
+          <button type="button" data-helm="-20">20 P</button>
+          <button type="button" data-helm="-10">10 P</button>
+          <button type="button" data-helm="-5">5 P</button>
+          <button type="button" id="midships" data-helm="0" title="Midships (X)">MID</button>
+          <button type="button" data-helm="5">5 S</button>
+          <button type="button" data-helm="10">10 S</button>
+          <button type="button" data-helm="20">20 S</button>
+          <button type="button" data-helm="35" title="Hard a-starboard">H.S</button>
+        </div>
+        <div id="autopilot" class="autopilot" role="group" aria-label="Autopilot" hidden>
+          <button type="button" data-ap="-10">−10</button>
+          <button type="button" data-ap="-1">−1</button>
+          <output id="ap-set" class="ap-set" title="Set heading">SET 000°</output>
+          <button type="button" data-ap="1">+1</button>
+          <button type="button" data-ap="10">+10</button>
+          <button type="button" id="ap-limit" title="Rudder limit">LIM 20°</button>
+        </div>
+        <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships · F1 keys</p>
       </div>
       <div class="telegraph-block">
         <span class="clabel">Engine <b id="c-engine">Stop</b></span>
         <div id="telegraph" class="telegraph" role="group" aria-label="Engine telegraph"></div>
+        <div class="engine-io" aria-label="Engine order and output">
+          <div class="eio"><span>ORDER</span><i class="eio-bar"><i id="eng-order-bar"></i></i><b id="eng-order">0%</b></div>
+          <div class="eio"><span>OUTPUT</span><i class="eio-bar"><i id="eng-out-bar"></i></i><b id="eng-out">0%</b></div>
+        </div>
       </div>
       <dl class="readouts">
         <div class="ro ro-primary ro-hdg"><dt>HDG</dt><dd id="c-hdg">—</dd></div>
@@ -197,6 +234,13 @@
       <p class="fine">Hull form coefficients, KG and the allowances are this exercise's assumptions; squat after Barrass (2009) with ICORELS (PIANC 2014) for comparison. Not for navigation or stability calculations.</p>
       <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
     </footer>
+  </dialog>
+
+  <dialog id="help" class="help" aria-labelledby="help-title">
+    <h2 id="help-title">Keys and controls</h2>
+    <div id="help-keys" class="help-keys"></div>
+    <p class="fine">Keys work when no field or dialog has the focus. In the ECDIS settings and Chart 1 panels only K and M act, so the arrows can scroll there.</p>
+    <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
   </dialog>
 
   <dialog id="briefing" class="briefing" aria-labelledby="briefing-title">
