@@ -6,7 +6,7 @@
  * moment with a short trail, and the alert events along own track. Colours
  * come from the page's CSS custom properties, so the day and night palettes
  * both work. It runs when the trainee scrubs the timeline or plays the replay,
- * not every frame of the bridge, so it may allocate.
+ * not every frame of the bridge; the palette and the static layer are cached.
  */
 
 const NM = 1852;
@@ -28,47 +28,15 @@ export function replayView(record, w, h, marginM = 0.8 * NM) {
   return { e0: ce - we / 2, n0: cn - wn / 2, scale: w / we, w, h };
 }
 
+/** The palette and the static layer, kept between draws. */
+const cache = { theme: '', C: null, key: '', area: null, route: null, layer: null };
+
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-/**
- * @param {HTMLCanvasElement} canvas
- * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
- * @returns the view used, to reuse for the next draw
- */
-export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null }) {
-  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
-  const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
-  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
-  }
-  const v = view && view.w === cw && view.h === ch ? view : replayView(record, cw, ch);
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const night = document.documentElement.dataset.daylight === 'night';
-  const C = {
-    sea: css('--rp-sea', css('--well', '#08111c')),
-    grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
-    land: css('--rp-land', night ? '#141914' : '#232a21'),
-    landEdge: css('--rp-land-edge', css('--line-hi', '#485b4e')),
-    contour20: css('--rp-contour-20', css('--line', '#1e3750')),
-    contour10: css('--rp-contour-10', css('--line-hi', '#2d5375')),
-    route: css('--rp-route', night ? '#8a447c' : '#cf63b8'),
-    own: css('--rp-own', css('--accent', '#56c2ff')),
-    ship: css('--rp-ship', css('--muted', '#93a8c0')),
-    shipFill: css('--rp-ship-fill', night ? '#0d141d' : '#162231'),
-    text: css('--rp-text', css('--text', '#dce5f2')),
-    muted: css('--rp-muted', css('--muted', '#8292ab')),
-    hudBg: css('--rp-hud-bg', night ? 'rgba(4, 7, 12, 0.88)' : 'rgba(7, 13, 21, 0.84)'),
-    hudBorder: css('--rp-hud-border', css('--line', '#24364d')),
-    alarm: css('--rp-alarm', css('--alarm', '#ff5454')),
-    warning: css('--rp-warning', css('--warning', '#ffa23a')),
-    caution: css('--rp-caution', css('--caution', '#f5d442'))
-  };
+/** The picture that does not move: sea, nautical-mile grid, contours, land and the planned route. */
+function paintStatic(ctx, { C, v, cw, ch, area, route }) {
   const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
-  const monoFont = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-  const labelFont = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
-  const dashContour20 = [4, 4], dashRoute = [8, 5], dashAhead = [3, 4], dashNone = [];
-
+  const dashContour20 = [4, 4], dashRoute = [8, 5], dashNone = [];
   ctx.fillStyle = C.sea;
   ctx.fillRect(0, 0, cw, ch);
 
@@ -124,6 +92,70 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       ctx.strokeStyle = C.route; ctx.stroke();
     }
   }
+}
+
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
+ * @returns the view used, to reuse for the next draw
+ */
+export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null }) {
+  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+  const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
+  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  }
+  const v = view && view.w === cw && view.h === ch ? view : replayView(record, cw, ch);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const root = document.documentElement;
+  const night = root.dataset.daylight === 'night';
+  // The palette is read from the page's CSS once per theme, not on every draw.
+  const themeKey = `${root.dataset.daylight ?? ''}|${root.className}`;
+  if (cache.theme !== themeKey) {
+    cache.theme = themeKey;
+    cache.key = '';
+    cache.C = {
+      sea: css('--rp-sea', css('--well', '#08111c')),
+      grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
+      land: css('--rp-land', night ? '#141914' : '#232a21'),
+      landEdge: css('--rp-land-edge', css('--line-hi', '#485b4e')),
+      contour20: css('--rp-contour-20', css('--line', '#1e3750')),
+      contour10: css('--rp-contour-10', css('--line-hi', '#2d5375')),
+      route: css('--rp-route', night ? '#8a447c' : '#cf63b8'),
+      own: css('--rp-own', css('--accent', '#56c2ff')),
+      ship: css('--rp-ship', css('--muted', '#93a8c0')),
+      shipFill: css('--rp-ship-fill', night ? '#0d141d' : '#162231'),
+      text: css('--rp-text', css('--text', '#dce5f2')),
+      muted: css('--rp-muted', css('--muted', '#8292ab')),
+      hudBg: css('--rp-hud-bg', night ? 'rgba(4, 7, 12, 0.88)' : 'rgba(7, 13, 21, 0.84)'),
+      hudBorder: css('--rp-hud-border', css('--line', '#24364d')),
+      alarm: css('--rp-alarm', css('--alarm', '#ff5454')),
+      warning: css('--rp-warning', css('--warning', '#ffa23a')),
+      caution: css('--rp-caution', css('--caution', '#f5d442'))
+    };
+  }
+  const C = cache.C;
+  const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
+  const monoFont = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const labelFont = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const dashAhead = [3, 4], dashNone = [];
+
+  // The static layer (sea, grid, contours, land, route) is drawn once per view, size, theme,
+  // chart and route, and copied in on each draw; only the moving picture is drawn again.
+  const key = `${themeKey}|${canvas.width}x${canvas.height}|${v.e0}|${v.n0}|${v.scale}`;
+  if (cache.key !== key || cache.area !== area || cache.route !== route) {
+    cache.key = key; cache.area = area; cache.route = route;
+    const layer = cache.layer ??= canvas.ownerDocument.createElement('canvas');
+    layer.width = canvas.width; layer.height = canvas.height;
+    const lctx = layer.getContext('2d');
+    lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    paintStatic(lctx, { C, v, cw, ch, area, route });
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(cache.layer, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setLineDash(dashNone);
 
   const S = record.samples;
   const now = record.at(t);

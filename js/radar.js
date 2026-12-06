@@ -512,11 +512,13 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         return [cx + (de * upC - dn * upS) * k, cy - (de * upS + dn * upC) * k];
       };
       const cog0 = (info.sensors?.cog ?? own.heading) * RAD, sog0 = (info.sensors?.sog ?? 0) * 0.514444;
-      // On a trial manoeuvre the vectors are relative to the trial motion, so they show where each target would pass.
+      // On a trial manoeuvre the vectors are relative to the trial motion (after the present motion
+      // until a delayed manoeuvre), so they show where each target would pass.
       const tr = info.trial;
       const opts = {
         toScreen, up, pxPerM: k, vectorMin: info.vectorMin ?? 6, dpr, relative: tr ? true : state.vector === 'R',
-        ownV: tr ? [tr.ve, tr.vn] : [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' }
+        ownV: tr ? [tr.ve, tr.vn] : [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' },
+        trialDelayS: tr?.delayS ?? 0, presentV: tr?.presentV ?? null
       };
       for (let i = 0; i < tracked.length; i++) {
         const t = tracked[i];

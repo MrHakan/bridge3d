@@ -16,7 +16,7 @@ import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
-import { createEncounterLog, noteOrders, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
+import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
 
 export const STEP = 0.25;
@@ -170,7 +170,8 @@ export function createSession(area, opts = {}) {
     /** AIS and radar tracks as one picture (associated pairs once). */
     sensorTargets: () => fuseTargets(tt.list(s.time, s.ownNow()), ais.list(s.time, s.ownNow())),
     /** Acquires the radar echo nearest (e, n) for tracking. */
-    acquire: (e, n, pickM) => tt.acquire(e, n, s.time, pickM),
+    // On standby the last scan's echoes are gone from the screen: nothing can be acquired from them.
+    acquire: (e, n, pickM) => (s.radarTx ? tt.acquire(e, n, s.time, pickM) : { error: 'Radar on standby: no echoes to acquire' }),
     /** CPA/TCPA of every live target against own ship (the truth, for the debrief). */
     targets() {
       return traffic.ships.filter((t) => t.alive !== false).map((t) => {
@@ -180,6 +181,49 @@ export function createSession(area, opts = {}) {
       });
     }
   };
+
+  // The trainee's orders, as the encounter log reads them (js/colreg/debrief.js knows helm and
+  // engine orders): in HAND the helm order; in NFU the rudder angle the tiller was let go at,
+  // timed from when it was put over; on the autopilot a new set heading, as a helm order to that
+  // side (`label` names it for the debrief). The autopilot's own rudder orders are not the trainee's.
+  const trainee = { helm: null, telegraph: null, set: null, heldSince: null, mode: null };
+  function noteTraineeOrders() {
+    const log = s.encounters, st = s.steering, time = s.time;
+    const first = trainee.telegraph === null;
+    const push = (kind, value, from, at = time, label = null) => {
+      if (first) return;
+      const prev = log.orders[log.orders.length - 1];
+      log.orders.push({ index: log.orders.length, time: Math.max(at, prev?.time ?? at), kind, value, from, ...(label ? { label } : {}) });
+    };
+    if (own.telegraph !== trainee.telegraph) { push('engine', own.telegraph, trainee.telegraph); trainee.telegraph = own.telegraph; }
+    if (st.mode === 'hand') {
+      const h = Math.round(own.helm ?? 0);
+      // Taking over in hand keeps the rudder she has: the trainee's first order is the next one.
+      if (trainee.mode !== 'hand') trainee.helm = h;
+      else if (h !== trainee.helm) { push('helm', h, trainee.helm); trainee.helm = h; }
+    } else if (st.mode === 'nfu') {
+      if (st.tiller) trainee.heldSince ??= time;
+      else if (trainee.heldSince !== null) {
+        const h = Math.round(own.rudder ?? 0);
+        if (h !== trainee.helm) push('helm', h, trainee.helm, trainee.heldSince, `NFU, rudder ${h === 0 ? 'midships' : `${Math.abs(h)}° ${h > 0 ? 'starboard' : 'port'}`}`);
+        trainee.helm = h;
+        trainee.heldSince = null;
+      }
+    } else {
+      trainee.set ??= st.setHeading;
+      const d = Math.round(((st.setHeading - trainee.set) % 360 + 540) % 360 - 180);
+      if (d) {
+        const h = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, d));
+        push('helm', h, trainee.helm, time, `Autopilot to ${String(Math.round(st.setHeading)).padStart(3, '0')}° (${Math.abs(d)}° to ${d > 0 ? 'starboard' : 'port'})`);
+        trainee.helm = h;
+        trainee.set = st.setHeading;
+      }
+    }
+    if (st.mode !== 'auto') trainee.set = null;
+    if (st.mode !== 'nfu') trainee.heldSince = null;
+    trainee.mode = st.mode;
+    log.last = { helm: trainee.helm ?? 0, telegraph: own.telegraph };
+  }
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
   // keeps its own `ship.prev`, so this lives in a field of its own.
@@ -197,6 +241,13 @@ export function createSession(area, opts = {}) {
       const xs = b.line.filter((_, k) => k % 2 === 0), ys = b.line.filter((_, k) => k % 2 === 1);
       return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
+
+  function hullCharted(charted) {
+    const h = own.heading * RAD, L = own.spec.L / 2, half = own.spec.B * 0.45;
+    const fe = Math.sin(h) * L, fn = Math.cos(h) * L, be = Math.cos(h) * half, bn = -Math.sin(h) * half;
+    return charted(own.e, own.n) && charted(own.e + fe, own.n + fn) && charted(own.e - fe, own.n - fn)
+      && charted(own.e + be, own.n + bn) && charted(own.e - be, own.n - bn);
+  }
 
   function bridgeStruck(ship) {
     const h = ship.heading * RAD, L = ship.spec.L / 2, reach = ship.spec.L / 2 + ship.spec.B;
@@ -216,7 +267,7 @@ export function createSession(area, opts = {}) {
     const e0 = own.e, n0 = own.n;
     remember(own);
     for (const t of traffic.ships) remember(t);
-    noteOrders(s.encounters, own, s.time);
+    noteTraineeOrders();
     s.steering.step(dt);
     stepOwnShip(own, dt);
     traffic.step(dt, own, overtakingView(s.encounters));
@@ -255,8 +306,9 @@ export function createSession(area, opts = {}) {
     const charted = (e, n) => area.covers?.(e, n) !== false;
     const aground = groundingPoints(own, (e, n) => charted(e, n) && scenario.isLand(e, n));
     if (aground.length) return finish('grounding', `Aground — ${aground.join(' and ')} on the shore.`);
-    // Off the chart's coverage the depth is unknown: no reading rather than an invented one.
-    if (!charted(own.e, own.n)) s.ukc = null;
+    // Off the chart's coverage the depth is unknown: no reading rather than an invented one, at
+    // any of the hull points the clearance is worked out at (bow, stern, both bilges, amidships).
+    if (!hullCharted(charted)) s.ukc = null;
     else {
       const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea });
       s.ukc = k;

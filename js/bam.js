@@ -78,7 +78,7 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
   function list(t = 0) {
     return [...alerts.values()]
       .map((a) => ({
-        id: a.id, level: a.level, text: a.text, state: a.state, active: a.active, category: a.category,
+        id: a.id, level: a.level, text: a.text, state: a.state, active: a.active, category: a.category, source: a.source,
         flashing: a.state === 'unack', audible: a.state === 'unack' && a.active && audibleFor(a, t), since: a.raised, announced: a.announced
       }))
       .sort((x, y) => (Number(y.state === 'unack') - Number(x.state === 'unack')) || PRIORITY[y.level] - PRIORITY[x.level] || alerts.get(x.id).seq - alerts.get(y.id).seq);

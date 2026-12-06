@@ -13,7 +13,7 @@ import { AREA_LIST, loadArea } from './areas/areas.js';
 import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS } from './sim.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
-import { lookAhead, ROUTE_GUIDE } from './route.js';
+import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
@@ -22,12 +22,12 @@ import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
-import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAlert } from './exercise.js';
+import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -46,7 +46,7 @@ const app = {
   layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
   frames: 0, lastFrame: 0, ready: false,
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
-  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: { maxXtd: 0 },
+  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: newRouteStats(),
   // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data.
   sensorTargets: [], selected: null,
   // The exercise: the options of the run (for Run again), its mode and phase, and the coach.
@@ -93,6 +93,11 @@ function buildSetup() {
  * Starts a run. With `brief` the briefing opens first and the simulation waits, paused.
  * opts.familiarise starts the unscored familiarisation run (no traffic).
  */
+/** Cross-track error over the run: the largest, and the worst excursion past its own leg's limit. */
+function newRouteStats() {
+  return { monitored: false, max: 0, maxAt: null, breach: null };
+}
+
 async function startSession(opts, { brief = false } = {}) {
   status('Loading chart…');
   let area = app.areas.get(opts.area);
@@ -114,14 +119,14 @@ async function startSession(opts, { brief = false } = {}) {
     familiarise: !!opts.familiarise
   });
   app.session = session;
-  session.radarTx = !app.radar.state.standby;
-  // Run again repeats this run: same options, same seed.
+  // Run again repeats this run: same options, same seed (and the plan it was briefed with).
   app.opts = { ...opts, seed: String(session.seed), familiarise: false };
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
   app.voice = opts.voice !== false && opts.voice !== 'off';
   app.coach = createCoach();
   app.spoken = 0;
-  app.routeStats = { maxXtd: 0, maxXtdAt: null, xtdLimit: null };
+  app.routeStats = newRouteStats();
+  app.debriefPaused = null;
   $('#coach').hidden = true;
   app.selected = null;
   app.sensorTargets = [];
@@ -129,6 +134,13 @@ async function startSession(opts, { brief = false } = {}) {
   app.lastAlerts = [];
   app.ecdis.setArea(area);
   app.ecdis.setSession(session);
+  // Each run starts with the radar transmitting, no trial and nothing armed; AUTO ACQ shows the
+  // new tracker's state. The trainee's own plan, made before a familiarisation run, is put back.
+  const rs = app.radar.state;
+  rs.standby = false; rs.acq = false; rs.trial.on = false;
+  session.radarTx = true;
+  syncRadarButtons();
+  if (opts.plan) app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map((w) => ({ ...w })), { name: opts.plan.name }));
   app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
   app.radar.setPalette(opts.daylight === 'day' ? 'day' : 'night');
   app.radar.clear();
@@ -189,7 +201,13 @@ async function beginExercise() {
 
 function bindExercise() {
   $('#brief-plan').addEventListener('click', () => { $('#briefing').close(); if (app.phase === 'run') pause(false); });
-  $('#brief-familiarise').addEventListener('click', async () => { $('#briefing').close(); await startSession({ ...app.opts, familiarise: true }); });
+  // The plan made in the planning phase is kept for the scored run; edits made while familiarising are practice.
+  $('#brief-familiarise').addEventListener('click', async () => {
+    $('#briefing').close();
+    const r = app.ecdis.state.plan.route;
+    app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map((w) => ({ ...w })) } : null };
+    await startSession({ ...app.opts, familiarise: true });
+  });
   $('#brief-start').addEventListener('click', () => beginExercise());
   $('#btn-begin').addEventListener('click', () => beginExercise());
   $('#btn-brief').addEventListener('click', () => { if (app.session) { pause(true); showBriefing(); } });
@@ -199,12 +217,17 @@ function bindExercise() {
   $('#btn-debrief').addEventListener('click', () => {
     const s = app.session;
     if (!s) return;
-    app.debriefPaused = !s.paused && !s.result;
+    // The run this debrief paused: only that one runs on when it closes.
+    app.debriefPaused = !s.paused && !s.result ? s : null;
     pause(true);
     showDebrief();
   });
-  $('#result').addEventListener('close', () => { if (app.debriefPaused) { app.debriefPaused = false; pause(false); } });
-  $('#btn-again').addEventListener('click', async () => { $('#result').close(); await startSession(app.opts, { brief: true }); });
+  $('#result').addEventListener('close', () => {
+    const paused = app.debriefPaused;
+    app.debriefPaused = null;
+    if (paused && paused === app.session && !paused.result) pause(false);
+  });
+  $('#btn-again').addEventListener('click', async () => { app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   bindReplay();
 }
 
@@ -229,12 +252,10 @@ function coach(s, list) {
 
 /** Training mode: new alarms and warnings read aloud (the alert sound still plays). */
 function speakNew(s) {
-  const ev = s.record.events;
-  const from = app.spoken;
-  app.spoken = ev.length;
+  const fresh = s.record.since(app.spoken);
+  app.spoken = s.record.total;
   if (!(MODES[app.mode].hints && app.voice) || !globalThis.speechSynthesis) return;
-  for (let i = from; i < ev.length; i++) {
-    const e = ev[i];
+  for (const e of fresh) {
     if (e.kind !== 'alert' || (e.level !== 'alarm' && e.level !== 'warning')) continue;
     const u = new SpeechSynthesisUtterance(spokenAlert(e));
     u.lang = 'en-GB'; u.rate = 1.05;
@@ -407,7 +428,7 @@ function bindKeys(win = window) {
     else if (k === 'q') look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 });
     else if (k === 'e') look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 });
     else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
-    else if (k === 'k') acknowledge();
+    else if (k === 'k') { if (!ev.repeat) acknowledge(); }
     else if (k === 'm') { app.bam.silence(app.bamClock); readoutClock = 0; }
     else if (k === 'Delete') cancelTrack(ev.shiftKey);
     else return;
@@ -486,7 +507,7 @@ function bindRadar() {
       case 'pres': r.setPresentation(PRESENTATIONS[(PRESENTATIONS.indexOf(s.presentation) + 1) % PRESENTATIONS.length], app.session?.own); break;
       case 'ebl': s.ebl.on = !s.ebl.on; break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
-      case 'stby': s.standby = !s.standby; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
+      case 'stby': s.standby = !s.standby; if (s.standby) s.acq = false; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
       case 'acq': s.acq = !s.acq; break;
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
@@ -593,7 +614,8 @@ function cancelTrack(all = false) {
 let radarTgtHtml = '';
 /**
  * Trial manoeuvre on the radar: each target's CPA and TCPA if own ship came to the trial
- * course and speed after the delay. The targets are copies marked dangerous by the trial,
+ * course and speed after the delay. A what-if at constant velocities: the turn and the speed
+ * change are taken as instant, and the delay is counted from now. The targets are copies marked dangerous by the trial,
  * so the live alarms are not touched.
  */
 function trialPicture(s, targets) {
@@ -607,13 +629,14 @@ function trialPicture(s, targets) {
   const list = targets.map((t) => {
     if ((t.kind === 'tt' && t.state === 'acquiring') || t.state === 'lost') return t;
     const a = trialApproach(own, trial, t);
-    const dangerous = isDangerous(a);
+    const dangerous = isDangerous(a);   // within the guide's TCPA window, on either leg
     if (dangerous) danger++;
     return { ...t, dangerous, trialCpa: a.cpa, trialTcpa: a.tcpa };
   });
   const tc = T.course * Math.PI / 180;
   return {
     targets: list, course: T.course, speedKn: T.speed, ve: Math.sin(tc) * trial.speed, vn: Math.cos(tc) * trial.speed,
+    delayS: trial.delay, presentV: [own.ve, own.vn],
     label: `TRIAL ${pad3(T.course)}° ${T.speed.toFixed(1)} kn${T.delayMin ? ` in ${T.delayMin} min` : ''} · ${danger ? `${danger} dangerous` : 'none dangerous'}`,
     danger
   };
@@ -658,19 +681,24 @@ function conditions(session, targets) {
   const minutes = app.ecdis.state.lookAheadMin;
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   // A hit at zero distance is a shoal already abeam: still an alarm.
-  if (ahead) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
+  if (ahead) out.push({ id: 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
-  // Heading control: off the set heading and not coming back to it.
-  if (session.steering.offHeading) out.push({ id: 'off-heading', level: 'warning', text: `Off heading: ${Math.abs(session.steering.error).toFixed(0)}° from the set ${pad3(session.steering.setHeading)}° (exercise guide: ${STEERING_GUIDE.offHeadingDeg}° for ${STEERING_GUIDE.offHeadingS} s)` });
+  // Heading control: off the set heading. A warning; not acknowledged in escalateS, an alarm.
+  if (session.steering.offHeading) {
+    const prev = app.bam.list(app.bamClock).find((a) => a.id === 'off-heading');
+    const escalate = prev && prev.state === 'unack' && (prev.level === 'alarm' || app.bamClock - prev.since >= STEERING_GUIDE.escalateS);
+    out.push({ id: 'off-heading', level: escalate ? 'alarm' : 'warning', text: `Off heading: ${Math.abs(session.steering.error).toFixed(0)}° from the set ${pad3(session.steering.setHeading)}° (exercise guide: ${STEERING_GUIDE.offHeadingDeg}° for ${STEERING_GUIDE.offHeadingS} s${escalate ? `, not acknowledged in ${STEERING_GUIDE.escalateS} s` : ''})` });
+  }
   // Targets from the sensors (AIS and radar tracks), as IEC 62388 alerts on them: a dangerous
   // target is an alarm, a lost tracked or activated target a warning.
   for (const t of targets) {
     const name = targetName(t);
     if (t.dangerous) {
-      out.push({ id: `cpa-${t.id}`, level: 'alarm', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+      // Category A (MSC.302(87)): acknowledged where the target is shown, the radar or the ECDIS.
+      out.push({ id: `cpa-${t.id}`, level: 'alarm', category: 'A', source: 'target', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
     }
     // An automatically acquired target is announced until acknowledged (its symbol flashes meanwhile).
-    if (t.kind === 'tt' && t.auto && t.state === 'acquiring') {
+    if (t.kind === 'tt' && t.announce) {
       out.push({ id: `new-${t.id}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
@@ -680,9 +708,15 @@ function conditions(session, targets) {
   // Route monitoring.
   const r = app.ecdis.monitorRoute(own, { sog, cog: sen.cog });
   if (r) {
+    // Each excursion is judged against the limit of the leg it happens on, while the route is monitored.
     const rs = app.routeStats;
-    rs.xtdLimit = r.xtdLimit;
-    if (Math.abs(r.xtd) > rs.maxXtd) { rs.maxXtd = Math.abs(r.xtd); rs.maxXtdAt = session.time; }
+    const x = Math.abs(r.xtd);
+    if (!r.finished && !session.familiarise) {
+      rs.monitored = true;
+      if (x > rs.max) { rs.max = x; rs.maxAt = session.time; }
+      const over = x - r.xtdLimit;
+      if (over > 0 && (!rs.breach || over > rs.breach.xtd - rs.breach.limit)) rs.breach = { xtd: x, limit: r.xtdLimit, leg: r.leg, at: session.time };
+    }
     // MSC.530(106) appendix 5: deviation from route is an alarm, approach to a critical point a warning.
     if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'alarm', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
     if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'warning', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
@@ -695,11 +729,36 @@ function conditions(session, targets) {
 
 const targetName = (t) => t.kind === 'ais' ? `${t.static.name || t.mmsi}${t.tt ? ` (TT ${t.tt})` : ''}` : `TT ${t.number}`;
 
-/** Acknowledges the named alert, or the most important one; an acknowledged loss drops the lost target. */
-function acknowledge(id = null) {
-  const done = app.bam.acknowledge(id, app.bamClock);
+/** Whether a category A alert's information is on a screen now: its target on the radar or the ECDIS, the chart on the ECDIS. */
+function shownFor(a) {
+  const ecdis = app.layout === 'bridge' || app.layout === 'ecdis' || !!app.panes?.isOut('ecdis');
+  const radar = app.layout === 'bridge' || app.layout === 'radar' || !!app.panes?.isOut('radar');
+  return a.source === 'ecdis' ? ecdis : a.source === 'target' ? ecdis || radar : true;
+}
+
+/**
+ * Acknowledges the named alert, or the most important one. A category A alert is acknowledged
+ * only where its information is shown (from the ECDIS alert panel, or by key with that station
+ * on a screen). An acknowledged loss drops the lost target; an acknowledged new target stops
+ * being announced. The acknowledgement is recorded as it is given.
+ * @param {string|null} id
+ * @param {{at?: 'key'|'ecdis'}} [o] where the acknowledgement came from
+ */
+function acknowledge(id = null, { at = 'key' } = {}) {
+  const before = app.bam.list(app.bamClock);
+  const waiting = before.filter((a) => (id === null || a.id === id) && (a.state === 'unack' || a.state === 'rectified'));
+  const pick = waiting.find((a) => a.category !== 'A' || at === 'ecdis' || shownFor(a));
+  if (!pick) {
+    const a = waiting[0];
+    if (a) status(`Category A alert: acknowledge it at the ${a.source === 'ecdis' ? 'ECDIS' : 'radar or ECDIS'}, where it is shown`);
+    return;
+  }
+  const done = app.bam.acknowledge(pick.id, app.bamClock);
   readoutClock = 0;
   const s = app.session;
+  if (s && done && !s.familiarise) noteAck(s.record, pick, s.time, app.bamClock);
+  const n = /^new-tt(\d+)$/.exec(done ?? '');
+  if (s && n) s.tt.confirm(Number(n[1]));
   const m = /^lost-(tt|ais)(\d+)$/.exec(done ?? '');
   if (!s || !m) return;
   const t = app.sensorTargets.find((x) => x.id === `${m[1]}${m[2]}`);
@@ -751,7 +810,8 @@ function frame() {
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
     if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: trial ? trial.targets : targets, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
   }
-  if (!s.paused) app.bamClock += dt;
+  // The alert clock stops with the run: at a pause, and for good once it has a result.
+  if (!s.paused && !s.result) app.bamClock += dt;
   readoutClock -= dt;
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
   if (list) {
@@ -876,11 +936,17 @@ function showDebrief() {
     <dt>Distance run</dt><dd>${(s.stats.distance / NM).toFixed(2)} NM</dd>
     <dt>Closest ship</dt><dd>${Number.isFinite(s.stats.closest) ? `${(s.stats.closest / NM).toFixed(2)} NM` : '—'}</dd>
     <dt>Least UKC</dt><dd>${minUkc}</dd>
-    <dt>Largest XTD</dt><dd>${app.routeStats.maxXtd.toFixed(0)} m</dd>`;
-  const encounters = s.familiarise ? [] : summariseEncounters(s.encounters);
-  const rows = s.familiarise ? [] : assess(s, { ...app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock).length });
+    <dt>Largest XTD</dt><dd>${app.routeStats.monitored ? `${app.routeStats.max.toFixed(0)} m` : '—'}</dd>`;
+  // An order given on the autopilot or in NFU is named as given (js/sim.js records it as a helm order).
+  const encounters = s.familiarise ? [] : summariseEncounters(s.encounters)
+    .map((r) => (r.action && s.encounters.orders[r.action.index]?.label ? { ...r, action: { ...r.action, text: s.encounters.orders[r.action.index].label } } : r));
+  const rows = s.familiarise ? [] : assess(s, { xtd: app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock), pendingAlarms: pendingAlarms(s.record, app.bamClock) });
   const mark = (p) => (p === true ? '<span class="crit-ok" aria-label="met">✓</span>' : p === false ? '<span class="crit-no" aria-label="not met">✗</span>' : '<span class="crit-na" aria-label="not judged">–</span>');
-  const show = (t) => (t == null ? '' : `<button type="button" class="jump" data-jump="${t}" title="Show this moment in the replay">${clock(t)}</button>`);
+  // On a long run the replay keeps only its latest part: earlier moments are named, not jumped to.
+  const kept = s.record.start;
+  const show = (t) => (t == null ? '' : t < kept - 1
+    ? `<button type="button" class="jump" disabled title="Before the replay's kept interval (from ${clock(kept)})">${clock(t)}</button>`
+    : `<button type="button" class="jump" data-jump="${t}" title="Show this moment in the replay">${clock(t)}</button>`);
   $('#criteria tbody').innerHTML = rows.map((c) => `<tr data-crit="${c.id}" data-pass="${c.pass}"><td>${mark(c.pass)}</td><th scope="row">${esc(c.label)}</th><td>${esc(c.value)}</td><td>${show(c.at)}</td></tr>`).join('')
     || '<tr><td colspan="4">Not scored.</td></tr>';
   $('#encounters').innerHTML = encounters.slice(0, 6).map((e) => `
@@ -891,9 +957,10 @@ function showDebrief() {
       ${e.notes.slice(0, 2).map((n) => `<p class="enc-note">${esc(n)}</p>`).join('')}
     </li>`).join('') || '<li class="enc-none">No encounter with a risk of collision.</li>';
   const ev = s.record.events.filter((e) => e.kind !== 'ack' || e.after > 0).slice(-80);
-  $('#replay-events').innerHTML = ev.map((e) => `<li data-kind="${e.kind}" data-level="${e.level ?? ''}"><button type="button" class="jump" data-jump="${e.t}">${clock(e.t)}</button> ${esc(e.text)}</li>`).join('')
+  $('#replay-events').innerHTML = ev.map((e) => `<li data-kind="${e.kind}" data-level="${e.level ?? ''}">${show(e.t)} ${esc(e.text)}</li>`).join('')
     || '<li>No events recorded.</li>';
   const slider = $('#replay-time');
+  slider.min = String(Math.floor(kept));
   slider.max = String(Math.ceil(s.record.duration));
   if (!dlg.open) dlg.showModal();
   replay.view = null;
@@ -909,7 +976,7 @@ function setReplayTime(t) {
   const s = app.session;
   if (!s) return;
   const max = s.record.duration;
-  const v = Math.max(0, Math.min(max, t));
+  const v = Math.max(s.record.start, Math.min(max, t));
   $('#replay-time').value = String(Math.round(v));
   $('#replay-clock').textContent = clock(v);
   replay.t = v;
@@ -921,7 +988,7 @@ function playReplay(on) {
   $('#replay-play').setAttribute('aria-pressed', String(on));
   $('#replay-play').textContent = on ? 'Pause' : 'Play';
   if (!on) return;
-  if (replay.t >= (app.session?.record.duration ?? 0) - 1) setReplayTime(0);
+  if (replay.t >= (app.session?.record.duration ?? 0) - 1) setReplayTime(app.session?.record.start ?? 0);
   replay.last = performance.now();
   const tick = (now) => {
     if (!replay.playing || !$('#result').open) { playReplay(false); return; }
@@ -1279,7 +1346,7 @@ async function boot() {
     app.entries = rules.entries;
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'), {
-  onAck: () => acknowledge(),
+  onAck: () => acknowledge(null, { at: 'ecdis' }),
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; }
 });

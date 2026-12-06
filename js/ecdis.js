@@ -266,7 +266,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     p.checks = checkRoute(p.route, st.area, st.settings);
     out.check.innerHTML = p.checks.length
       ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
-      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: every leg's corridor clears the ${st.settings.safetyContour} m safety contour, land and the separation zones.</span></li>`;
+      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: no land, ${st.settings.safetyContour} m safety contour or separation zone found at the points checked across each leg's corridor (every ${ROUTE_GUIDE.checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
   }
 
   function syncForm() {

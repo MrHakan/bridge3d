@@ -116,11 +116,13 @@ test('the assessment judges late acknowledgements and the XTD limit, and leaves 
   for (let i = 0; i < 40; i++) s.step();
   s.record.event(5, 'alert', 'Dangerous target Y', { level: 'alarm', id: 'cpa-9' });
   s.record.event(90, 'ack', 'Acknowledged after 85 s', { level: 'alarm', id: 'cpa-9', after: 85 });
-  const rows = Object.fromEntries(assess(s, { maxXtd: 140, maxXtdAt: 33, xtdLimit: 110 }).map((r) => [r.id, r]));
+  const xtd = { monitored: true, max: 140, maxAt: 33, breach: { xtd: 140, leg: 1, limit: 110, at: 33 } };
+  const rows = Object.fromEntries(assess(s, { xtd }).map((r) => [r.id, r]));
   assert.equal(rows.ack.pass, false);
   assert.equal(rows.ack.at, 90);
   assert.equal(rows.xtd.pass, false);
   assert.equal(rows.xtd.at, 33);
+  assert.match(rows.xtd.value, /140 m on leg 2 \(limit 110 m\)/);
   assert.equal(rows.encounters.pass, null);
   const open = Object.fromEntries(assess(s, {}).map((r) => [r.id, r]));
   assert.equal(open.xtd.pass, null, 'no route, not judged');

@@ -24,8 +24,10 @@ export const STEER_MODES = Object.freeze({
 export const STEERING_GUIDE = Object.freeze({
   /** Off-heading alert: further off the set heading than this (°)… */
   offHeadingDeg: 10,
-  /** …for this long without turning back towards it (s). */
+  /** …for this long (s); in a commanded turn, for this long without turning towards it. */
   offHeadingS: 20,
+  /** An off-heading warning not acknowledged for this long becomes an alarm (s). */
+  escalateS: 30,
   /** Rudder limits the autopilot may be set to (°). */
   rudderLimits: Object.freeze([10, 20, 35]),
   defaultLimit: 20
@@ -46,22 +48,24 @@ export function createSteering(own) {
     rudderLimit: STEERING_GUIDE.defaultLimit,
     /** NFU tiller: −1 to port, 0 let go, +1 to starboard. */
     tiller: 0,
-    /** Seconds off heading without coming back. */
+    /** Seconds off heading (in a commanded turn: without turning towards it). */
     offClock: 0,
+    /** A commanded turn: from a new set heading until she first comes within the limit of it. */
+    turning: false,
     get offHeading() { return st.mode === 'auto' && st.offClock >= STEERING_GUIDE.offHeadingS; },
     get error() { return norm180(st.setHeading - own.heading); },
 
     setMode(mode) {
       if (!STEER_MODES[mode] || mode === st.mode) return;
-      if (mode === 'auto') { st.setHeading = Math.round(norm360(own.heading)); st.offClock = 0; }
+      if (mode === 'auto') { st.setHeading = Math.round(norm360(own.heading)); st.offClock = 0; st.turning = false; }
       // Back to hand: the helm order takes the rudder angle she has, so nothing jumps.
       if (mode === 'hand') own.helm = Math.round(clamp(own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX));
       if (mode === 'nfu') st.tiller = 0;
       st.mode = mode;
     },
     /** Changes the set heading by delta degrees (autopilot). */
-    turnBy(delta) { st.setHeading = norm360(Math.round(st.setHeading + delta)); },
-    setTo(deg) { st.setHeading = norm360(Math.round(deg)); },
+    turnBy(delta) { st.setHeading = norm360(Math.round(st.setHeading + delta)); st.turning = true; },
+    setTo(deg) { st.setHeading = norm360(Math.round(deg)); st.turning = true; },
     setLimit(deg) { st.rudderLimit = clamp(Math.round(deg), 5, RUDDER_MAX); },
 
     /** Runs before the ship model's step. */
@@ -81,9 +85,12 @@ export function createSteering(own) {
       const wantRot = clamp(err * 0.06, -0.55 * rotMax, 0.55 * rotMax);
       const order = clamp((wantRot - rot) / rotMax * RUDDER_MAX * 2.2 + err * 0.4, -st.rudderLimit, st.rudderLimit);
       own.helm = order;
-      // Off heading: well off, and not turning back towards the set heading.
+      // Off heading: holding a heading, any time beyond the limit counts, whichever way she is
+      // turning; in a turn the trainee ordered, only time spent not turning towards it does.
+      const off = Math.abs(err) > STEERING_GUIDE.offHeadingDeg;
+      if (!off) { st.turning = false; st.offClock = 0; return; }
       const comingBack = Math.sign(rot) === Math.sign(err) && Math.abs(rot) > 0.03;
-      st.offClock = Math.abs(err) > STEERING_GUIDE.offHeadingDeg && !comingBack ? st.offClock + dt : 0;
+      st.offClock = st.turning && comingBack ? 0 : st.offClock + dt;
     }
   };
   return st;

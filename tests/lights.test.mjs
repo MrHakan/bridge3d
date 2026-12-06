@@ -250,8 +250,15 @@ test('sector labels: longest-range colour first, charted ranges only', () => {
 
 test('review: rhythms keep their class, their groups and their colours within the charted period', () => {
   const steps = (t, seq) => parseLight(t, seq).steps;
-  // A long flash stays at least 2 s in a short period; a continuous quick light has no long period.
-  assert.ok(steps('LFl W 3s')[0].d >= 2 - 1e-9);
+  // A long flash stays at least 2 s, and dark for longer than it is lit: a 3 s or 4 s period is refused.
+  assert.ok(steps('LFl W 5s')[0].d >= 2 - 1e-9);
+  for (const short of ['LFl W 3s', 'LFl W 4s']) assert.throws(() => parseLight(short), /dark for longer than it is lit/, short);
+  // Every flashing class: less light than dark in the period.
+  for (const ok of ['Fl W 2.5s', 'Fl(2) G 5s', 'Fl(3) R 10s', 'LFl W 10s', 'Fl(2+1) R 4s']) {
+    const p = steps(ok), lit = p.reduce((a, x) => a + (x.on ? x.d : 0), 0), all = p.reduce((a, x) => a + x.d, 0);
+    assert.ok(lit < all - lit, `${ok}: ${lit} s lit in ${all} s`);
+  }
+  // A continuous quick light has no long period.
   assert.throws(() => parseLight('Q W 5s'), /no 5 s period/);
   // Composite groups: a longer light between the occulting subgroups, the longest at the end.
   const oc = steps('Oc(2+1) W 12s').filter((p) => p.on);
