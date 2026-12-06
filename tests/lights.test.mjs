@@ -206,7 +206,7 @@ test('unsupported characters are refused; Morse and fixed-and-flashing are shown
   assert.ok(near(j.cycle, 8));
   const ffl = parseLight('FFl G 5s');
   assert.ok(ffl.steps.every((p) => p.on), 'never dark');
-  assert.deepEqual(ffl.steps.map((p) => p.level), [TIMING.fixedPart, 1]);
+  assert.deepEqual(ffl.steps.map((p) => p.level), [1, TIMING.fixedPart]);
   assert.ok(near(ffl.cycle, 5));
   assert.match(describeLight(lightRecord({ chart: 'FFl G 5s' }, 'minor')), /fixed and flashing/);
 });
@@ -245,4 +245,34 @@ test('sector labels: longest-range colour first, charted ranges only', () => {
   const assumed = lightRecord({ chart: 'Fl WR 3s', sectors: [{ from: 0, to: 30, colour: 'white', chart: 'Fl W 3s' }, { from: 30, to: 0, colour: 'red', chart: 'Fl R 3s' }] }, 'minor');
   assert.equal(chartLabel(assumed), 'Fl.WR.3s', 'no range is charted, so none is printed');
   assert.ok(assumed.sectors.every((s) => s.range === null && s.rangeUsed > 0));
+});
+
+
+test('review: rhythms keep their class, their groups and their colours within the charted period', () => {
+  const steps = (t, seq) => parseLight(t, seq).steps;
+  // A long flash stays at least 2 s in a short period; a continuous quick light has no long period.
+  assert.ok(steps('LFl W 3s')[0].d >= 2 - 1e-9);
+  assert.throws(() => parseLight('Q W 5s'), /no 5 s period/);
+  // Composite groups: a longer light between the occulting subgroups, the longest at the end.
+  const oc = steps('Oc(2+1) W 12s').filter((p) => p.on);
+  assert.ok(oc[1].d > oc[0].d && oc[2].d > oc[1].d, JSON.stringify(oc));
+  // Fl(2+1) R 4s: the closing eclipse is longer than the gap between the subgroups.
+  const fl = steps('Fl(2+1) R 4s').filter((p) => !p.on).map((p) => p.d);
+  assert.ok(fl[2] > fl[1] && fl[1] > fl[0], JSON.stringify(fl));
+  // Grouped fixed and flashing: two flashes over a steady light; a listed sequence stays steady.
+  const ffl = steps('FFl(2) R 5s');
+  assert.equal(ffl.filter((p) => p.on && (p.level ?? 1) === 1).length, 2);
+  assert.ok(ffl.every((p) => p.on), 'never dark');
+  assert.ok(steps('FFl W 5s', '0.5+(4.5)').every((p) => p.on));
+  // Colours that cannot repeat within the charted period are refused.
+  assert.throws(() => parseLight('Al.IQ WR 8s'), /cannot repeat/);
+  const al = parseLight('Al.Fl(2) WR 10s');
+  assert.ok(near(al.cycle, 10));
+});
+
+test('review: a light seen over a long frame counts whole cycles and the remainder', () => {
+  assert.ok(near(lightLevel(parseLight('UQ W'), 0, 0.35).level, 4 / 7, 0.02));
+  const fl = parseLight('Fl W 5s');
+  // 12.5 s: two whole cycles (0.5 s lit each) and 2.5 s more starting with a flash.
+  assert.ok(near(lightLevel(fl, 0, 12.5).level, 1.5 / 12.5));
 });

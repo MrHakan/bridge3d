@@ -26,7 +26,7 @@ import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAle
 import { drawReplay } from './replay.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.7.1';
+export const APP_VERSION = '0.7.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);

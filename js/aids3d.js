@@ -14,7 +14,7 @@
    instanced mesh each; one glow sprite per light.
    ========================================================================== */
 
-import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange } from './chart/lights.js';
+import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange, drawnElevation } from './chart/lights.js';
 import { markColours, markPattern, markTopmark, topmarkColour } from './chart/iala.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
 
@@ -510,7 +510,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     // error) is reported rather than drawn as a tower of that height.
     const charted = kind === 'light' ? src.light.height : null;
     if (charted !== null && Math.abs(built.lightY - charted) > 10) {
-      owner.heightNote = `charted ${charted} m; the lamp is drawn ${Math.round(built.lightY)} m up on the modelled ground (${Math.round(ground)} m), so check the source`;
+      drawnElevation.set(src.src, { charted, drawn: built.lightY, ground });
     }
     owner.lit = light ?? null;
     owners.push(owner);
@@ -618,9 +618,10 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
      */
     update(t, view) {
       // Each light shows what it did over the simulation time since the last frame, so a
-      // flash shorter than a frame is not missed; a jump or a pause gives the instant.
+      // flash shorter than a frame is not missed, at any time warp; a pause, a restart (time
+      // going back) or a jump of more than a minute gives the instant.
       const span = lastT === null ? 0 : t - lastT;
-      const t0 = span > 0 && span < 1 ? lastT : t;
+      const t0 = span > 0 && span <= 60 ? lastT : t;
       lastT = t;
       // Floating marks ride the swell.
       for (let oi = 0; oi < owners.length; oi++) {
