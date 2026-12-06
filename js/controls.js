@@ -139,28 +139,40 @@ export function bindControls(dlg, { input, onChange }) {
   });
 
   // While the dialog is open: the controller's status, its axes, and a button press being awaited.
+  // Each frame only writes what changed, into elements found once (nothing built per frame).
+  const status = $('#pad-status');
+  const rows = Array.from(dlg.querySelectorAll('.pad-axis'), (row) => ({ row, out: row.querySelector('output'), v: NaN }));
+  let shownPad = undefined, shownAxes = -1, shownButtons = -1;
   function tick() {
     raf = dlg.open ? view.requestAnimationFrame(tick) : 0;
     const pad = firstPad(view.navigator);
-    $('#pad-status').textContent = pad
-      ? `Controller: ${pad.id} (${pad.axes.length} axes, ${pad.buttons.length} buttons)`
-      : 'No controller found: connect one and press any of its buttons.';
-    for (const row of dlg.querySelectorAll('.pad-axis')) {
-      const i = Number(row.dataset.axis);
-      const v = pad?.axes[i];
-      row.hidden = v === undefined;
-      if (v === undefined) continue;
-      row.style.setProperty('--v', v.toFixed(3));
-      row.querySelector('output').textContent = v.toFixed(2);
+    const id = pad ? pad.id : null, na = pad ? pad.axes.length : 0, nb = pad ? pad.buttons.length : 0;
+    if (id !== shownPad || na !== shownAxes || nb !== shownButtons) {
+      shownPad = id; shownAxes = na; shownButtons = nb;
+      status.textContent = pad
+        ? `Controller: ${id} (${na} axes, ${nb} buttons)`
+        : 'No controller found: connect one and press any of its buttons.';
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const v = i < na ? pad.axes[i] : undefined;
+      if (r.row.hidden !== (v === undefined)) r.row.hidden = v === undefined;
+      if (v === undefined) { r.v = NaN; continue; }
+      const q = Math.round(v * 100) / 100;
+      if (q === r.v) continue;
+      r.v = q;
+      r.row.style.setProperty('--v', q.toFixed(2));
+      r.out.textContent = q.toFixed(2);
     }
     if (capture?.kind === 'pad' && pad) {
-      const i = pad.buttons.findIndex((b, n) => b.pressed && !capture.held.has(n));
-      for (const n of [...capture.held]) if (!pad.buttons[n]?.pressed) capture.held.delete(n);
+      let i = -1;
+      for (let n = 0; n < nb; n++) if (pad.buttons[n].pressed && !capture.held.has(n)) { i = n; break; }
+      for (const n of capture.held) if (!pad.buttons[n]?.pressed) capture.held.delete(n);
       if (i >= 0) {
-        const { id } = capture;
+        const { id: action } = capture;
         capture = null;
-        const r = input.bindButton(id, i);
-        changed(r.moved ? `Pad ${i} moved here from "${label(r.moved)}".` : `Pad ${i}: ${label(id)}.`);
+        const r = input.bindButton(action, i);
+        changed(r.moved ? `Pad ${i} moved here from "${label(r.moved)}".` : `Pad ${i}: ${label(action)}.`);
       }
     }
   }
