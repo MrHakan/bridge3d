@@ -2366,27 +2366,326 @@ html[data-daylight="night"] .area-name { color: var(--text); }
 }
 .update[hidden] { display: none; }
 
-/* Panes: dividers in the bridge layout, panels in their own windows */
+/* Panes: dividers in the bridge layout, POP OUT / DOCK, panels in their own windows */
 #stations { position: relative; }
-.pane-split { position: absolute; z-index: 6; touch-action: none; border-radius: 2px; }
+
+/* Dividers: 10 px pointer strip, centred hairline + 3-tick grip via pseudo-elements */
+.pane-split {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+  background: transparent;
+  user-select: none;
+}
 .pane-split[hidden] { display: none; }
 .pane-split-col { cursor: col-resize; }
 .pane-split-row { cursor: row-resize; }
-.pane-split:hover, .pane-split:focus-visible { background: var(--accent); outline: none; }
+.pane-split:focus-visible { outline: none; }
+
+.pane-split::before {
+  content: "";
+  position: absolute;
+  background: var(--line-hi);
+  opacity: 0.28;
+  border-radius: 1px;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.pane-split-col::before {
+  left: 50%;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  transform: translateX(-50%);
+}
+.pane-split-row::before {
+  top: 50%;
+  left: 2px;
+  right: 2px;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.pane-split::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  color: var(--line-hi);
+  background: currentColor;
+  opacity: 0.75;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.pane-split-col::after {
+  width: 4px;
+  height: 2px;
+  box-shadow: 0 -6px 0 currentColor, 0 6px 0 currentColor;
+}
+.pane-split-row::after {
+  width: 2px;
+  height: 4px;
+  box-shadow: -6px 0 0 currentColor, 6px 0 0 currentColor;
+}
+
+.pane-split:hover::before { background: var(--accent); opacity: 0.78; }
+.pane-split:active::before,
+.pane-split:focus-visible::before { background: var(--accent); opacity: 1; }
+.pane-split-col:hover::before,
+.pane-split-col:active::before,
+.pane-split-col:focus-visible::before { width: 2px; }
+.pane-split-row:hover::before,
+.pane-split-row:active::before,
+.pane-split-row:focus-visible::before { height: 2px; }
+
+.pane-split:hover::after { color: var(--on); opacity: 0.95; }
+.pane-split:active::after,
+.pane-split:focus-visible::after { color: var(--on); opacity: 1; }
+
+html[data-daylight="night"] .pane-split::before { opacity: 0.18; }
+html[data-daylight="night"] .pane-split::after { opacity: 0.55; }
+html[data-daylight="night"] .pane-split:hover::before { background: var(--sheet-accent); opacity: 0.7; }
+html[data-daylight="night"] .pane-split:active::before,
+html[data-daylight="night"] .pane-split:focus-visible::before { background: var(--sheet-accent); opacity: 0.92; }
+html[data-daylight="night"] .pane-split:hover::after { color: var(--sheet-link); opacity: 0.85; }
+html[data-daylight="night"] .pane-split:active::after,
+html[data-daylight="night"] .pane-split:focus-visible::after { color: var(--sheet-link); opacity: 1; }
+
+/* POP OUT / DOCK buttons */
 .pop-slot { display: contents; }
-.pop-btn { padding: 2px 6px; font: 600 10px/1.2 var(--mono); letter-spacing: 0.04em; }
-.pop-float { position: absolute; right: 6px; bottom: 6px; z-index: 7; }
+.pop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  font: 600 10px/1.2 var(--mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex: none;
+}
+.pop-btn::before {
+  content: "⧉";
+  font-size: 1em;
+  line-height: 1;
+  opacity: 0.85;
+}
+.pop-btn:hover::before,
+body.popout .pop-btn::before { opacity: 1; }
+html[data-daylight="night"] .pop-btn:focus-visible { outline-color: var(--sheet-accent); }
+
+/* ECDIS status bar: matches .ec-toggle (no filter or gradient over canvas) */
+.ec-status .pop-btn {
+  padding: 2px 7px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-hi);
+  color: var(--ec-btn-text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+.ec-status .pop-btn:hover {
+  filter: none;
+  background: var(--ec-btn-hi);
+  border-color: var(--on);
+  color: var(--text);
+}
+.ecdis[data-palette="night"] .ec-status .pop-btn:hover {
+  border-color: var(--ec-on-border);
+  color: var(--ec-on-text);
+}
+body.popout .ec-status .pop-btn {
+  background: color-mix(in srgb, var(--accent) 72%, var(--ec-on-border));
+  border-color: var(--ec-on-border);
+  color: var(--ec-on-text);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%);
+}
+body.popout .ec-status .pop-btn:hover {
+  filter: none;
+  background: var(--ec-on-border);
+  border-color: var(--ec-on-border);
+  color: var(--ec-on-text);
+}
+body.popout .ecdis[data-palette="dusk"] .ec-status .pop-btn {
+  background: color-mix(in srgb, var(--ec-on-border) 68%, var(--ec-bar));
+}
+body.popout .ecdis[data-palette="dusk"] .ec-status .pop-btn:hover {
+  background: color-mix(in srgb, var(--ec-on-border) 80%, var(--ec-bar));
+}
+body.popout .ecdis[data-palette="night"] .ec-status .pop-btn {
+  background: color-mix(in srgb, var(--ec-on-border) 38%, var(--ec-bar));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+body.popout .ecdis[data-palette="night"] .ec-status .pop-btn:hover {
+  background: color-mix(in srgb, var(--ec-on-border) 48%, var(--ec-bar));
+}
+
+/* Radar control bar: matches .radar-ctl button family, aligned with #radar-cursor */
+.radar-ctl .pop-btn {
+  gap: 3px;
+  padding: 2px 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  background: color-mix(in srgb, var(--panel-2) 65%, var(--trial-bg));
+  border: 1px solid var(--trial-border);
+  color: color-mix(in srgb, var(--trial-fg) 75%, var(--trial-label));
+}
+.radar-ctl .pop-btn:hover {
+  background: color-mix(in srgb, var(--panel-3) 65%, var(--trial-border));
+  border-color: var(--trial-label);
+  color: var(--trial-fg);
+}
+body.popout .radar-ctl .pop-btn {
+  background: color-mix(in srgb, var(--ahead) 36%, var(--trial-bg));
+  border-color: var(--stbd);
+  color: var(--trial-fg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 15%);
+}
+body.popout .radar-ctl .pop-btn:hover {
+  background: color-mix(in srgb, var(--ahead) 48%, var(--trial-bg));
+  border-color: var(--trial-fg);
+}
+html[data-daylight="night"] body.popout .radar-ctl .pop-btn {
+  background: color-mix(in srgb, var(--ahead) 24%, var(--trial-bg));
+  border-color: var(--trial-label);
+  color: var(--trial-fg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+html[data-daylight="night"] body.popout .radar-ctl .pop-btn:hover {
+  background: color-mix(in srgb, var(--ahead) 34%, var(--trial-bg));
+  border-color: var(--trial-fg);
+}
+@container (max-width: 880px) {
+  .radar-ctl .pop-btn { padding: 1.5px 5px; }
+}
+
+/* Conning corner button: aligned with Ship's condition row, quiet until hover */
+.pop-float {
+  position: absolute;
+  right: 18px;
+  bottom: 13px;
+  z-index: 7;
+  padding: 2.5px 7px;
+  font-size: 9.5px;
+  line-height: 1.35;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--dim);
+  opacity: 0.78;
+}
+.pop-float:hover,
+.pop-float:focus-visible {
+  opacity: 1;
+  background: var(--panel-2);
+  border-color: var(--line-hi);
+  color: var(--text);
+}
+html[data-daylight="night"] .pop-float { opacity: 0.68; }
+html[data-daylight="night"] .pop-float:hover,
+html[data-daylight="night"] .pop-float:focus-visible { opacity: 0.95; }
+
+/* Station note when a single-station layout's panel is open in its own window */
 #pane-note {
   grid-area: note;
+  place-self: center;
+  width: min(360px, calc(100% - 32px));
+  padding: 22px 26px;
   display: grid;
-  place-content: center;
   justify-items: center;
-  gap: 10px;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--line-hi);
+  border-radius: 4px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 38%);
   color: var(--muted);
 }
+#pane-note::before {
+  content: "⧉";
+  font-size: 18px;
+  line-height: 1;
+  color: var(--dim);
+}
 #pane-note[hidden] { display: none; }
+[data-fx="lite"] #pane-note { box-shadow: none; }
+.pane-note-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+.pane-note-back {
+  padding: 5px 15px;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 44%, var(--well));
+  border-color: var(--accent);
+  color: var(--text);
+}
+.pane-note-back:hover {
+  background: color-mix(in srgb, var(--accent) 55%, var(--well));
+  border-color: var(--on);
+  color: var(--text);
+}
+html[data-daylight="night"] .pane-note-back {
+  background: color-mix(in srgb, var(--sheet-accent) 36%, var(--well));
+  border-color: var(--sheet-accent);
+  color: var(--text);
+}
+html[data-daylight="night"] .pane-note-back:hover {
+  background: color-mix(in srgb, var(--sheet-accent) 46%, var(--well));
+  border-color: var(--sheet-link);
+}
+
+/* Popout windows: panel fills edge to edge; conning stays natural height at top */
 body.popout #stations { padding: 0; gap: 0; }
-body.popout #stations > .panel { border-radius: 0; }
+body.popout #stations > .panel { border: 0; border-radius: 0; box-shadow: none; }
+#stations[data-popout="conning"] > #conning {
+  grid-template-columns: minmax(210px, 1.05fr) minmax(228px, 1.08fr) minmax(300px, 1.45fr) minmax(230px, 1.32fr);
+  align-content: start;
+  align-items: stretch;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--panel);
+}
+#stations[data-popout="conning"] .pop-float {
+  position: static;
+  grid-column: 1 / -1;
+  justify-self: end;
+  margin-top: 2px;
+  opacity: 0.92;
+  background: var(--panel-2);
+  border-color: var(--line-hi);
+  color: var(--text);
+}
+#stations[data-popout="conning"] .pop-float:hover,
+#stations[data-popout="conning"] .pop-float:focus-visible {
+  opacity: 1;
+  border-color: var(--accent);
+}
+html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:hover,
+html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-visible {
+  border-color: var(--sheet-accent);
+}
+@media (max-width: 1000px) {
+  #stations[data-popout="conning"] > #conning {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  #stations[data-popout="conning"] > #conning {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 
 @media (max-width: 1100px) {
