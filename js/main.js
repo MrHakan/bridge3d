@@ -27,7 +27,7 @@ import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.8.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
