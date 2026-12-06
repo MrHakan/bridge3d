@@ -161,7 +161,7 @@ test('a tracked target shows a trend after a minute and a steady vector by three
   });
   const e3 = err(180);
   // At three minutes, at 95 % (nearest rank over 61 runs), the figures MSC.192(79) gives for
-  // tracked targets (table 8, used here as the exercise's guide): relative course 3°, relative
+  // tracked targets (§5.25.4.7.1, Table 3, used here as the exercise's guide): relative course 3°, relative
   // speed 0.8 kn, CPA 0.3 NM, TCPA 0.5 min, true course 5°, true speed 0.5 kn.
   const p95 = (xs) => { const v = [...xs].sort((a, b) => a - b); return v[Math.ceil(0.95 * v.length) - 1]; };
   for (const [k, lim] of [['relCourse', 3], ['relSpeed', 0.8], ['cpa', 0.3], ['tcpa', 0.5], ['cog', 5], ['sog', 0.5]]) {
