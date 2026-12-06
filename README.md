@@ -119,6 +119,32 @@ Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
 a loading computer or stability booklet.
 
+## Exercise: briefing, familiarisation, debrief
+
+A run follows the brief → familiarise → run → debrief shape that STCW Code
+A-I/12 asks of simulator training.
+
+- **Briefing.** A session from the setup dialog opens with its briefing: the
+  objective, the tasks, the performance criteria, the ship's particulars and
+  the conditions. The simulation waits, paused, until you start it; *Plan on
+  the chart* closes the briefing so you can plan first. **Briefing** in the
+  bar opens it again.
+- **Familiarisation.** The same ship in the same waters with nobody else
+  about, unscored. **Start exercise** then starts the scored run with the same
+  seed.
+- **Training and assessment.** In training mode, short hints appear on
+  triggers (each once per run) and new alarms and warnings are also read
+  aloud; assessment mode has neither.
+- **Debrief.** At the end of a run, or with **Debrief** at any time, the
+  debrief shows each criterion with its value and the moment it refers to,
+  each encounter scored with colreg3d's rubric, and a bird's-eye replay of
+  the run: scrub the timeline, play it back, or jump to an alert, the closest
+  approach, the least clearance or the end. **Run again** repeats the run with
+  the same seed.
+
+The criteria are this exercise's guides, not STCW, COLREG or IMO numbers, and
+the debrief is formative feedback, not a validated assessment of competence.
+
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. See [docs/CHARTS.md](docs/CHARTS.md) for how both charts are built, what is
@@ -147,7 +173,9 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | Path | Contents |
 |---|---|
 | `js/main.js` | App shell: setup, layouts, conning, frame loop |
-| `js/sim.js` | Session: fixed 0.25 s steps, own ship, traffic, results (no DOM) |
+| `js/sim.js` | Session: fixed 0.25 s steps, own ship, traffic, results, the run's recording (no DOM) |
+| `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
+| `js/replay.js` | The debrief's bird's-eye replay |
 | `js/areas/areas.js` | Area loading, the Istanbul scenario (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
@@ -162,7 +190,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 2. **M2** — IALA buoyage and lights in full, Chart 1 symbol browser.
 3. **M3** — Route planning, cross-track distance, ECDIS alarms.
 4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters.
-5. **M5** — Loading and stability, squat and dynamic UKC (this release).
+5. **M5** — Loading and stability, squat and dynamic UKC.
+6. **M6** — Exercise flow: briefing, familiarisation, training and assessment modes, debrief with replay (this release).
 
 ## License
 

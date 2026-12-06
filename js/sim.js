@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import {
-  KN, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
+  KN, NM, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
   colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
@@ -14,6 +14,9 @@ import { markWarnings } from './chart/iala.js';
 import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
+import { createRecorder } from './exercise.js';
+import { createEncounterLog, noteOrders, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
+import { safeDistance } from './colreg/domain.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -85,6 +88,8 @@ export function createSession(area, opts = {}) {
     isLand: (e, n) => scenario.isLand(e, n)
   };
   const traffic = createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
+  if (o.familiarise) { traffic.ships.length = 0; traffic.step = () => {}; }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
   // whose name is taken gets another (the shared traffic draws names from a short list).
   const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
@@ -108,10 +113,12 @@ export function createSession(area, opts = {}) {
 
   const s = {
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, keel,
-    time: 0, acc: 0, warpIndex: 0, paused: false, result: null,
+    time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
+    // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
+    record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
-    stats: { distance: 0, closest: Infinity, minUkc: Infinity },
+    stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
     seabed,
     /** Advance by real elapsed seconds × warp; returns the number of steps run. */
     advance(frameDt) {
@@ -202,8 +209,9 @@ export function createSession(area, opts = {}) {
     const e0 = own.e, n0 = own.n;
     remember(own);
     for (const t of traffic.ships) remember(t);
+    noteOrders(s.encounters, own, s.time);
     stepOwnShip(own, dt);
-    traffic.step(dt, own);
+    traffic.step(dt, own, overtakingView(s.encounters));
     nameShips();
     s.time += dt;
     ais.step(s.time, own, traffic.ships);
@@ -220,10 +228,16 @@ export function createSession(area, opts = {}) {
       s.track.push({ e: own.e, n: own.n, t: s.time });
       if (s.track.length > TRACK_POINTS) s.track.shift();
     }
+    s.encounterClock += dt;
+    if (s.encounterClock >= 1) { s.encounterClock = 0; trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext()); }
+    s.record.sample(s, overGround(own)[1] / KN);
     for (const t of traffic.ships) {
       const d = distance(own, t);
-      if (d < s.stats.closest) s.stats.closest = d;
-      if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) return finish('collision', `Collision with ${t.spec.name}.`);
+      if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
+      if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
+        recordCollision(s.encounters, own, t, s.time, assessContext());
+        return finish('collision', `Collision with ${t.spec.name}.`);
+      }
     }
     const struck = bridgeStruck(own);
     if (struck) return finish('collision', `Struck ${struck.name} — no clearance for her air draught of ${air.toFixed(0)} m.`);
@@ -236,6 +250,7 @@ export function createSession(area, opts = {}) {
       const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea });
       s.ukc = k;
       s.stats.minUkc = Math.min(s.stats.minUkc, k.ukc);
+      if (k.net < s.stats.minNet) { s.stats.minNet = k.net; s.stats.minNetAt = s.time; }
       if (k.ukc <= 0) {
         const p = k.points.find((x) => x.at === k.at);
         return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
@@ -247,8 +262,21 @@ export function createSession(area, opts = {}) {
     return null;
   }
 
+  // As colreg3d judges encounters: narrow water shrinks the risk CPA and own ship's domain.
+  function assessContext() {
+    const narrow = scenario.narrowAt ? !!scenario.narrowAt(own.e, own.n) : !!scenario.narrow;
+    const narrowness = scenario.narrowness ? scenario.narrowness(own.e, own.n) : narrow;
+    return {
+      narrow, visualRange: s.vis.restricted ? s.vis.nm * NM : 0, riskCpa: narrow ? 250 : 926,
+      safeDistance: safeDistance(own.spec, { narrow: narrowness, fixed: scenario.safeDistance }),
+      pickup: scenario.pickup, overtaking: overtakingView(s.encounters)
+    };
+  }
+
   function finish(kind, text) {
     s.result = { kind, text, time: s.time };
+    s.record.sample(s, overGround(own)[1] / KN, true);
+    s.record.event(s.time, 'result', text, { level: kind === 'success' ? 'info' : 'alarm' });
     if (kind !== 'success') { own.speed = 0; own.rot = 0; }
     return s.result;
   }
