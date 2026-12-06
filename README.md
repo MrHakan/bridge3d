@@ -46,6 +46,15 @@ pop-ups asks to allow them for the site).
 | Q E | Look 15° left / right |
 | B | Binoculars |
 | 1 2 3 4 | Bridge / ECDIS / Radar / Window layout |
+
+These are the defaults. **Change keys and controller…** in the keys sheet
+puts each order on two keys of your choice and on a controller button, and
+takes a controller's axes: a wheel or stick for the helm (orders to 35° each
+side) and a lever for the engine telegraph (centre STOP, forward ahead, back
+astern), each with invert and a centre dead zone. An axis gives an order only
+when it moves, so the keys and the screen still work. The settings are kept
+in this browser. While a dialog is open, neither keys nor the controller give
+orders.
 | K | Acknowledge the top unacknowledged alert (or click an alert) |
 | M | Silence the alert sound for 30 s |
 | Delete | Cancel the selected track (with none selected, every track) |
@@ -201,6 +210,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
+| `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul scenario (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
@@ -218,7 +228,9 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 4. **M4** — AIS reports, target tracking (TT/ARPA), Imazu encounters.
 5. **M5** — Loading and stability, squat and dynamic UKC.
 6. **M6** — Exercise flow: briefing, familiarisation, training and assessment modes, debrief with replay.
-7. **M7** — Controls: graded helm orders, NFU and autopilot, engine order against output, bearings from the window, radar trial manoeuvre, BAM alert sounds, keys sheet (this release).
+7. **M7** — Controls: graded helm orders, NFU and autopilot, engine order against output, bearings from the window, radar trial manoeuvre, BAM alert sounds, keys sheet.
+8. **M8** — Resizable panes, and the ECDIS, radar and conning panels in their own windows.
+9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons (this release).
 
 ## License
 

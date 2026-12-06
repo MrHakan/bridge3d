@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.8.3</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.9.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -243,8 +243,47 @@
     </header>
     <div id="help-keys" class="help-keys"></div>
     <footer class="help-foot">
-      <p class="fine">Keys work when no field or dialog has the focus. In the ECDIS settings and Chart 1 panels only K and M act, so the arrows can scroll there.</p>
-      <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+      <p class="fine">Keys work when no field or dialog has the focus. In the ECDIS settings and Chart 1 panels only the alert keys act, so the arrows can scroll there.</p>
+      <div class="actions">
+        <button type="button" id="btn-controls" title="Put the orders on other keys, or on a controller (wheel, lever, gamepad)">Change keys and controller…</button>
+        <form method="dialog"><button type="submit" class="primary">Close</button></form>
+      </div>
+    </footer>
+  </dialog>
+
+  <dialog id="controls" class="controls" aria-labelledby="controls-title">
+    <header class="controls-head">
+      <h2 id="controls-title">Keys and controller</h2>
+      <p class="fine">Click a key to change it, then press the new key. Every change is kept in this browser.</p>
+    </header>
+    <div class="controls-body">
+      <table id="controls-table" class="controls-table">
+        <thead><tr><th scope="col">Order</th><th scope="col">Key</th><th scope="col">Other key</th><th scope="col">Controller</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <fieldset id="pad-form" class="pad-form">
+        <legend>Controller</legend>
+        <p id="pad-status" class="fine" aria-live="polite">No controller found: connect one and press any of its buttons.</p>
+        <label class="check"><input type="checkbox" name="padEnabled"> Use the controller</label>
+        <div class="pad-row">
+          <label>Helm axis <select name="helmAxis"></select></label>
+          <label class="check"><input type="checkbox" name="helmInvert"> Invert</label>
+        </div>
+        <div class="pad-row">
+          <label>Engine lever axis <select name="engineAxis"></select></label>
+          <label class="check"><input type="checkbox" name="engineInvert"> Invert</label>
+        </div>
+        <label class="pad-dz">Centre dead zone <input type="range" name="deadZone" min="0" max="0.3" step="0.01"> <output id="pad-dz">10 %</output></label>
+        <p class="fine">A wheel or stick on the helm axis gives helm orders to 35° each side. A lever on the engine axis gives telegraph orders: its centre is STOP, forward steps through the ahead orders and back through the astern orders. Use a lever that stays where it is put, not a self-centring stick. An axis acts only when it moves, so the keys and the screen still work.</p>
+        <div id="pad-axes" class="pad-axes" aria-label="Controller axes"></div>
+      </fieldset>
+    </div>
+    <footer class="controls-foot">
+      <p id="controls-note" class="fine" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" id="controls-reset">Reset to defaults</button>
+        <form method="dialog"><button type="submit" class="primary">Done</button></form>
+      </div>
     </footer>
   </dialog>
 

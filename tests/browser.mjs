@@ -748,6 +748,78 @@ try {
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
+  await step('controls: an order on a key of the trainee\'s choice, and a controller\'s wheel and lever', async () => {
+    await page.evaluate(() => localStorage.removeItem('bridge3d.input'));
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    // A fake controller: axis 0 a wheel, axis 1 a lever; button 0 free.
+    await page.evaluate(() => {
+      const pad = { id: 'Test wheel', connected: true, axes: [0, 0], buttons: [{ pressed: false }, { pressed: false }] };
+      globalThis.testPad = pad;
+      navigator.getGamepads = () => [pad];
+    });
+    await page.keyboard.press('F1');
+    await page.click('#btn-controls');
+    await page.waitForSelector('#controls[open]');
+    assert.equal(await page.evaluate(() => document.querySelector('#help').open), false);
+    // Put "acknowledge" on G: the key field shows it, G acknowledges and K no longer does.
+    await page.click('.key-slot[data-action="ack"][data-slot="0"]');
+    assert.match(await page.textContent('#controls-note'), /Press a key for "Acknowledge the top alert"/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.querySelector('#controls').open), true, 'Escape cancels the capture, not the dialog');
+    await page.click('.key-slot[data-action="ack"][data-slot="0"]');
+    await page.keyboard.press('G');
+    assert.equal((await page.textContent('.key-slot[data-action="ack"][data-slot="0"]')).trim(), 'G');
+    // A key on another order moves.
+    await page.click('.key-slot[data-action="ack"][data-slot="1"]');
+    await page.keyboard.press('x');
+    assert.match(await page.textContent('#controls-note'), /X moved here from "Midships/);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.action), 'ack', 'focus stays on the slot');
+    // The controller: use it, with the lever on axis 1.
+    await page.check('#pad-form [name="padEnabled"]');
+    await page.selectOption('#pad-form [name="engineAxis"]', '1');
+    await page.waitForFunction(() => /Test wheel/.test(document.querySelector('#pad-status').textContent), null, { timeout: T(3000) });
+    await page.click('.pad-slot[data-action="pause"]');
+    await page.evaluate(() => { testPad.buttons[0].pressed = true; });
+    await page.waitForFunction(() => /Pad 0/.test(document.querySelector('.pad-slot[data-action="pause"]').textContent), null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[0].pressed = false; });
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false, 'trying the controller out in the dialog gives no orders');
+    await page.click('#controls .controls-foot button.primary');
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('bridge3d.input')));
+    assert.deepEqual(kept.keys.ack, ['g', 'x']);
+    assert.equal(kept.buttons.pause, 0);
+    // The keys sheet shows the new keys.
+    await page.keyboard.press('F1');
+    assert.match(await page.textContent('#help-keys'), /G or X\s*Acknowledge/);
+    assert.match(await page.textContent('#help-keys'), /Space or Pad 0\s*Pause/);
+    await page.keyboard.press('Escape');
+    // The new keys and the controller act on the ship.
+    const st = () => page.evaluate(() => ({ helm: bridge3d.session.own.helm, tel: bridge3d.session.own.telegraph, paused: bridge3d.session.paused, mode: bridge3d.session.steering.mode }));
+    await page.evaluate(() => { bridge3d.session.own.helm = 10; });
+    await page.keyboard.press('x');
+    assert.equal((await st()).helm, 10, 'X is no longer midships');
+    await page.evaluate(() => { testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
+    await page.waitForFunction(() => bridge3d.session.own.helm === 18 && bridge3d.session.own.telegraph === 2, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.axes[1] = 0; });
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 0, null, { timeout: T(3000) });
+    // The axes act only when they move: a key order stands while the wheel rests.
+    await page.keyboard.press('ArrowLeft');
+    assert.equal((await st()).helm, 13);
+    await page.evaluate(() => { testPad.buttons[0].pressed = true; });
+    await page.waitForFunction(() => bridge3d.session.paused, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[0].pressed = false; });
+    await page.keyboard.press(' ');
+    assert.equal((await st()).paused, false);
+    // Reset brings the defaults back.
+    await page.keyboard.press('F1');
+    await page.click('#btn-controls');
+    await page.click('#controls-reset');
+    await page.click('#controls .controls-foot button.primary');
+    await page.keyboard.press('x');
+    assert.equal((await st()).helm, 0);
+    await page.evaluate(() => { localStorage.removeItem('bridge3d.input'); delete navigator.getGamepads; });
+  });
+
   await step('no page errors', async () => {
     assert.deepEqual(errors, []);
   });
