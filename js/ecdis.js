@@ -2,7 +2,7 @@
    Bridge 3D — ECDIS station
    --------------------------------------------------------------------------
    Screen layout after a type-approved ECDIS: status bar across the top,
-   InstantAccess tool bar down the left, the chart in the middle, and the
+   chart toolbar down the left, the chart in the middle, and the
    sensor / own ship / route / cursor / alert boxes down the right with the
    permanent warning beneath. The chart engine is chart/render.js.
    ========================================================================== */
@@ -36,7 +36,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       <span class="ec-clock" data-out="clock">00:00:00</span>
     </div>
     <div class="ec-body">
-      <nav class="ec-instant" aria-label="InstantAccess bar">
+      <nav class="ec-instant" aria-label="Chart toolbar">
         <button type="button" data-act="zoomIn" title="Range in (smaller range)" aria-label="Range in">−</button>
         <button type="button" data-act="zoomOut" title="Range out (larger range)" aria-label="Range out">+</button>
         <button type="button" data-act="centre" title="Centre on own ship" aria-pressed="true">OS</button>
@@ -348,6 +348,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
 
   form.addEventListener('change', () => {
     const S = st.settings, f = form.elements;
+    const contourWas = S.safetyContour;
     S.safetyContour = Number(f.safetyContour.value);
     S.shallowContour = Math.min(Number(f.shallowContour.value), S.safetyContour);
     S.deepContour = Math.max(Number(f.deepContour.value), S.safetyContour);
@@ -357,6 +358,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     S.graticule = f.graticule.checked;
     st.vectorMin = Number(f.vectorMin.value);
     st.lookAheadMin = Number(f.lookAheadMin.value);
+    // A route check shown against the old safety contour no longer holds: check again.
+    if (S.safetyContour !== contourWas && out.check.childElementCount) runCheck();
     syncForm();
   });
 
@@ -375,7 +378,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
     panel.hidden = !open;
     if (open && name !== 'settings') panel.focus({ preventScroll: true });
-    if (name === 'plan' && !open) st.plan.editing = false;
+    // Editing is armed only while PLAN is on screen: a click on the chart must not add a waypoint unseen.
+    if (out.plan.hidden) st.plan.editing = false;
     if (name === 'plan' && open) paintPlan();
     syncForm();
     if (!open && name !== 'settings') {
@@ -585,7 +589,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       : '<li class="ec-quiet">No alerts</li>';
     // Rewritten only on change, so the flashing of unacknowledged alerts keeps its rhythm.
     if (alertHtml !== lastAlertHtml) { out.alerts.innerHTML = alertHtml; lastAlertHtml = alertHtml; }
-    buttons.ack.disabled = !alerts.some((a) => a.flashing);
+    // ACK is offered whenever an alert can be acknowledged, cleared-but-unacknowledged ones included.
+    buttons.ack.disabled = !alerts.some((a) => a.state === 'unack' || a.state === 'rectified');
   }
 
   let lastAlertHtml = '';

@@ -2558,7 +2558,7 @@ dialog.condition h2 {
 .condition .result-stats dd:last-of-type {
   border-bottom: 0;
 }
-/* Group breaks: Stability (7–8) and Under way (9–14) */
+/* Group breaks: Stability (7–8) and Under way (9–15) */
 .condition .result-stats dt:nth-of-type(7),
 .condition .result-stats dd:nth-of-type(7),
 .condition .result-stats dt:nth-of-type(9),
@@ -2583,8 +2583,8 @@ dialog.condition h2 {
 .condition .result-stats dt:nth-of-type(7)::before { content: "Stability"; }
 .condition .result-stats dt:nth-of-type(9)::before { content: "Under way"; }
 .condition .result-stats dd:nth-of-type(8),
-.condition .result-stats dd:nth-of-type(13),
-.condition .result-stats dd:nth-of-type(14) {
+.condition .result-stats dd:nth-of-type(14),
+.condition .result-stats dd:nth-of-type(15) {
   font-weight: 600;
 }
 .squat-fig {

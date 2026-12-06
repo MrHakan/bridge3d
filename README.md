@@ -18,8 +18,8 @@ makes no third-party requests and runs offline once loaded.
 | Station | What it does |
 |---|---|
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
-| ECDIS | Status bar, InstantAccess bar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
-| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel a track (CNCL TT or Delete), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion and the target data adds TRIAL CPA and TCPA. The live alarms are not touched. |
+| ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
+| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion and the target data adds TRIAL CPA and TCPA. The live alarms are not touched. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
@@ -54,26 +54,32 @@ effects for slower machines (also the Lite FX button).
 Alerts are managed after the bridge alert management (BAM) idea:
 
 - **Alarm** (act now: under-keel clearance, the safety contour inside the
-  anti-grounding look-ahead along COG) flashes and sounds three short signals
-  every 7 s until acknowledged; silenced, it sounds again after 30 s.
+  anti-grounding look-ahead along COG, off track beyond the XTD limit) flashes
+  and sounds three short signals every 7 s until acknowledged; SILENCE quiets
+  the alerts sounding then for 30 s, and an alert raised meanwhile still sounds.
 - **Alarm** also for a **dangerous target**: an AIS target or radar track
   whose CPA and TCPA fall inside the guides.
-- **Warning** (act soon: a lost tracked or activated target, inside the safety
-  contour, off track beyond the XTD limit, off the autopilot's set heading)
-  flashes until acknowledged, with two short signals when it is raised and
-  again after 5 min unacknowledged.
+- **Warning** (act soon: a lost tracked or activated target, a target acquired
+  automatically, inside the safety contour, wheel-over within 60 s, off the
+  autopilot's set heading) flashes until acknowledged, with two short signals
+  when it is raised and again after 5 min unacknowledged. Acknowledging a lost
+  target's warning removes the lost symbol.
 - **Warning** also when the depth Froude number reaches 0.7 (squat climbing
-  steeply); a **caution** from 0.6, and for heel beyond 5°.
-- **Caution** (be aware: wheel-over within 60 s, arrival, end of route, traffic
-  rules) is steady, silent and clears itself.
+  steeply); a **caution** from 0.6 (an alert that eases drops to the lower
+  level), and for heel beyond 5°.
+- **Caution** (be aware: arrival, end of route, traffic rules) is steady,
+  silent and clears itself.
+
+The priorities follow MSC.530(106) appendix 5 for the ECDIS alerts (deviation
+from route an alarm, approach to a critical point a warning).
 
 The sound patterns follow the IEC TC80 bridge alert management guide for
 mariners (Table 2).
 
 An alert whose condition clears before it is acknowledged stays listed, dimmed,
 until acknowledged. The UKC alarm watches the least clearance at the bow, the
-stern or the low bilge after squat and heel, less a wave allowance for the sea
-state. The limits (CPA 0.5 NM within 12 min, UKC 2 m, XTD 110 m
+stern, the keel amidships and both bilges (each over the seabed under it,
+after squat and heel), less a wave allowance for the sea state. The limits (CPA 0.5 NM within 12 min, UKC 2 m, XTD 110 m
 narrowed where the lane is tight, look-ahead 3 min, wheel-over 60 s, off
 heading 10° for 20 s) are this
 exercise's guides, not figures from COLREG, IMO or a type-approval standard.
@@ -91,8 +97,12 @@ Two sensors, kept apart as on a real bridge:
 - **Radar tracking (TT)**: the radar plots each echo once a scan with range and
   bearing noise; an alpha-beta filter over the plots gives course and speed, a
   trend after one minute and a steady vector by three, with the lag after a
-  target alters course that real trackers show. Up to 40 tracks; a track missed
-  for several scans is lost.
+  target alters course that real trackers show (the steady clock restarts
+  after a manoeuvre). Up to 40 tracks; a track missed for several scans is
+  lost. On standby the radar plots nothing, so tracks are lost and nothing can
+  be acquired; AIS goes on.
+- A lost target stays at its last measured or reported position, without CPA
+  or TCPA, until its loss is acknowledged.
 
 An AIS target and the track of the same ship are shown once, as the AIS target
 with the track's number. Symbols follow IEC 62288 and SN.1/Circ.243 on both

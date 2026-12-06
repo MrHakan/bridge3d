@@ -176,9 +176,9 @@ function inRing(ring, e, n) {
 }
 
 /**
- * Checks every leg's corridor: the track and both XTD limits, every
- * `checkStepM` metres. Reports at most one finding of each kind per leg, at
- * its first point.
+ * Checks every leg's whole corridor (out to both XTD limits) on a grid of
+ * `checkStepM` metres along it and half that across it. Reports at most one finding of
+ * each kind per leg, at its first point.
  * @param {object} route from buildRoute
  * @param {{depthAt:(e:number,n:number)=>number, chart:object}} area
  * @param {{safetyContour:number}} settings
@@ -191,16 +191,19 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
     const legNo = el.leg + 1;
     const found = new Set(out.filter((f) => f.leg === el.leg).map((f) => f.kind));
     const steps = Math.max(1, Math.ceil(el.length / guide.checkStepM));
+    // The whole corridor, not three lines along it: across it at half the spacing along it.
+    const across = Math.max(2, Math.ceil((4 * el.xtdM) / guide.checkStepM));
     for (let k = 0; k <= steps; k++) {
       const s = (el.length * k) / steps;
       const centre = pointOn(el, s), c = courseOn(el, s) * RAD;
-      for (const off of [0, -el.xtdM, el.xtdM]) {
+      for (let j = 0; j <= across; j++) {
+        const off = -el.xtdM + (2 * el.xtdM * j) / across;
         const e = centre.e + Math.cos(c) * off, n = centre.n - Math.sin(c) * off;
         const depth = area.depthAt(e, n);
         let kind = null, text = '';
         if (depth <= 0) { kind = 'land'; text = `Leg ${legNo} crosses land`; }
         else if (depth < settings.safetyContour) { kind = 'safety'; text = `Leg ${legNo} corridor crosses the ${settings.safetyContour} m safety contour (${depth.toFixed(1)} m)`; }
-        else if (off === 0 && zones.some((r) => inRing(r, e, n))) { kind = 'zone'; text = `Leg ${legNo} runs through a traffic separation zone`; }
+        else if (zones.some((r) => inRing(r, e, n))) { kind = 'zone'; text = `Leg ${legNo} corridor runs into a traffic separation zone`; }
         if (kind && !found.has(kind)) { found.add(kind); out.push({ leg: el.leg, kind, e, n, text }); }
       }
     }
@@ -292,9 +295,10 @@ export function simplify(points, tol) {
 /**
  * The passage plan the exercise starts with: own ship's position, then the
  * centre line of the charted traffic lane for `direction`, simplified to
- * waypoints, from abeam own ship to the lane's end and `extM` beyond. With a
- * safety contour, each leg's XTD limit is narrowed (down `guide.xtdSteps`)
- * until its corridor clears the contour, as a planner would.
+ * waypoints, from abeam own ship to the lane's end and `extM` beyond. Each
+ * leg's XTD limit is narrowed (down `guide.xtdSteps`) until its corridor
+ * clears land and the separation zones, and with a safety contour the
+ * contour too, as a planner would.
  */
 export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
   const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
@@ -313,9 +317,9 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   const wps = path.map(([e, n], i) => ({ e, n, name: i === 0 ? 'START' : `WP${i}` }));
   const name = lane ? `${area.label} ${direction}bound lane` : `${area.label} planned track`;
   let route = buildRoute(wps, { name, guide });
-  if (safetyContour === null) return route;
+  const contour = safetyContour ?? -Infinity;
   for (const step of guide.xtdSteps.slice(1)) {
-    const bad = new Set(checkRoute(route, area, { safetyContour }, { guide }).filter((f) => f.kind !== 'zone').map((f) => f.leg + 1));
+    const bad = new Set(checkRoute(route, area, { safetyContour: contour }, { guide }).map((f) => f.leg + 1));
     if (!bad.size) break;
     for (const i of bad) wps[i].xtdM = Math.min(wps[i].xtdM ?? guide.xtdM, step);
     route = buildRoute(wps, { name, guide });

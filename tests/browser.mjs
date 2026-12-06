@@ -282,7 +282,7 @@ try {
     // Monitoring: the route box follows own ship.
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
-    // Off track: an unacknowledged warning that flashes until acknowledged, then clears when back on track.
+    // Off track: an unacknowledged alarm that flashes until acknowledged, then clears when back on track.
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="xtd"]'), /^\d+ m S$/);
@@ -445,10 +445,19 @@ try {
     await page.keyboard.press('k');
     await page.waitForFunction((ids) => ids.some((id) => !document.querySelector(`#c-alerts [data-alert="${id}"].is-unack`)), before, { timeout: T(5000) });
     await shot(page, 'imazu-targets.png');
-    // Delete cancels the selected track.
-    await page.evaluate(() => { bridge3d.selected = 'tt1'; });
+    // Delete cancels the selected track only; with Shift, every track.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true;
+      const free = s.plots.find((p) => !s.tt.tracks.some((t) => Math.hypot(t.e - p.e, t.n - p.n) < 300));
+      if (free) s.tt.acquire(free.e, free.n, s.time);
+      bridge3d.selected = 'tt1';
+    });
+    const others = await page.evaluate(() => bridge3d.session.tt.tracks.filter((t) => t.id !== 1).length);
+    assert.ok(others >= 1, 'a second track to keep');
     await page.keyboard.press('Delete');
     assert.equal(await page.evaluate(() => bridge3d.session.tt.tracks.some((t) => t.id === 1)), false);
+    assert.equal(await page.evaluate(() => bridge3d.session.tt.tracks.length), others, 'the other tracks stay');
+    await page.keyboard.press('Shift+Delete');
+    assert.equal(await page.evaluate(() => bridge3d.session.tt.tracks.length), 0);
   });
 
   await step('setup offers the Imazu case only for the open sea', async () => {

@@ -5,8 +5,8 @@
    the same symbols, after IEC 62288 (SN/Circ.243):
      AIS sleeping   small triangle on heading (COG when HDG is missing)
      AIS activated  triangle, heading line with a turn flag, dashed COG/SOG vector
-     TT acquiring   broken circle
-     TT tracked     circle, solid vector, past positions
+     TT acquiring   broken circle; acquired automatically: bold, red, flashing until acknowledged
+     TT tracked     circle, dashed vector, past positions
      dangerous      red and bold, flashing until the alert is acknowledged
      lost           the symbol crossed through, no vector
      selected       corner brackets
@@ -44,10 +44,11 @@ export function drawTargetSymbol(ctx, t, o) {
   const x = pt[0], y = pt[1];
   const danger = !!t.dangerous;
   const lost = t.state === 'lost';
-  // Dangerous and lost targets flash (half the time hidden) until acknowledged.
-  if (o.blink && (danger || lost)) return pt;
+  const autoNew = t.kind === 'tt' && t.auto && t.state === 'acquiring';
+  // Dangerous, lost and automatically acquired targets flash (half the time hidden) until acknowledged.
+  if (o.blink && (danger || lost || autoNew)) return pt;
   syncDpr(dpr);
-  const colour = danger ? o.colours.danger : lost ? (o.colours.lost ?? o.colours.normal) : o.colours.normal;
+  const colour = danger || autoNew ? o.colours.danger : lost ? (o.colours.lost ?? o.colours.normal) : o.colours.normal;
   const up = o.up;
   ctx.save();
   ctx.strokeStyle = colour;
@@ -64,11 +65,11 @@ export function drawTargetSymbol(ctx, t, o) {
     const sleeping = t.state === 'sleeping';
     const h = (sleeping ? 11.5 : danger ? 18 : 16.5) * dpr;
     const b = (sleeping ? 6.8 : danger ? 10.4 : 9.5) * dpr;
-    half = (2 * h) / 3;
+    half = h / 2;
     const a = ((t.hdg ?? t.cog) - up) * RAD;
     const s = Math.sin(a), c = Math.cos(a);
-    // Acute isosceles triangle: apex ahead by 2/3 height, base behind by 1/3.
-    const fwApex = half, fwBase = -h / 3, hb = b * 0.5;
+    // Acute isosceles triangle with the reported position at half its height (SN.1/Circ.243/Rev.2, table 3).
+    const fwApex = half, fwBase = -half, hb = b * 0.5;
     const ax = x + s * fwApex, ay = y - c * fwApex;
     const bx = x + s * fwBase + c * hb, by = y - c * fwBase + s * hb;
     const cx = x + s * fwBase - c * hb, cy = y - c * fwBase - s * hb;
@@ -128,8 +129,8 @@ export function drawTargetSymbol(ctx, t, o) {
     }
     let hasVec = false, vsx = 0, vsy = 0;
     if (t.state === 'acquiring') {
-      // Broken circle: four crisp arcs with square ends.
-      ctx.lineWidth = 1.45 * dpr;
+      // Broken circle: four crisp arcs with square ends (bold when acquired automatically).
+      ctx.lineWidth = (autoNew ? 2.4 : 1.45) * dpr;
       ctx.lineCap = 'butt';
       const gap = 0.28;
       for (let q = 0; q < 4; q++) {
@@ -143,7 +144,8 @@ export function drawTargetSymbol(ctx, t, o) {
         vsx = Math.sin(va);
         vsy = -Math.cos(va);
         hasVec = true;
-        strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, false, danger);
+        // Dashed, as the AIS vector (SN.1/Circ.243/Rev.2, table 2).
+        strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, true, danger);
       }
       ctx.lineWidth = (danger ? 2.6 : 1.5) * dpr;
       ctx.lineCap = 'round';
@@ -255,6 +257,9 @@ export function targetData(t) {
   rows.push(['BRG', `${pad3(t.bearing)}°T`], ['RNG', nm(t.range)]);
   if (t.kind === 'tt' && t.state === 'acquiring') {
     rows.push(['COG', '***'], ['SOG', '***'], ['CPA', '***'], ['TCPA', '***']);
+  } else if (t.state === 'lost') {
+    // Last known motion; no CPA or TCPA from a target that is no longer seen.
+    rows.push(['COG', `${t.cog.toFixed(1).padStart(5, '0')}°`], ['SOG', `${t.sog.toFixed(1)} kn`], ['CPA', 'LOST'], ['TCPA', 'LOST']);
   } else {
     rows.push(['COG', `${t.cog.toFixed(1).padStart(5, '0')}°`], ['SOG', `${t.sog.toFixed(1)} kn`]);
     rows.push(['CPA', nm(t.cpa)], ['TCPA', t.tcpa >= 0 ? mins(t.tcpa) : `−${mins(t.tcpa)}`]);

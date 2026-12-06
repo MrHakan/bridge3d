@@ -113,7 +113,7 @@ export function createSession(area, opts = {}) {
   const marks = [...(area.chart?.buoys ?? []), ...(area.chart?.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, height: 4, id: 'mark' }));
 
   const s = {
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, keel,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
     // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
@@ -228,7 +228,8 @@ export function createSession(area, opts = {}) {
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
-      s.plots = radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4 });
+      // On standby the radar transmits nothing: no plots, so tracks go lost and nothing can be acquired.
+      s.plots = s.radarTx ? radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4 }) : [];
       tt.scan(s.time, s.plots, own);
     }
     s.stats.distance += Math.hypot(own.e - e0, own.n - n0);
