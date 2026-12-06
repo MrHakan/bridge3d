@@ -49,16 +49,18 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
       live.add(c.id);
       let a = alerts.get(c.id);
       if (!a || a.state === 'cleared') {
-        a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++ };
+        a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++, silencedUntil: -Infinity };
         alerts.set(c.id, a);
         log(a, 'raised', t);
         continue;
       }
       a.text = c.text;
       // A condition that returns while its rectified alert still waits for acknowledgement is unacknowledged again.
-      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = t; log(a, 'raised', t); } }
-      // Escalation in level re-announces.
-      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = t; log(a, 'raised', t); }
+      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = t; a.silencedUntil = -Infinity; log(a, 'raised', t); } }
+      // Escalation in level re-announces, audibly even inside an earlier silence.
+      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = t; a.silencedUntil = -Infinity; log(a, 'raised', t); }
+      // A condition that eases takes the lower level; a caution needs no acknowledgement.
+      else if (PRIORITY[c.level] < PRIORITY[a.level]) { a.level = c.level; if (c.level === 'caution') a.state = 'active'; log(a, 'lowered', t); }
       // An unacknowledged warning is repeated after warningRepeatS.
       if (a.level === 'warning' && a.state === 'unack' && t - a.announced >= timing.warningRepeatS) { a.announced = t; log(a, 'repeated', t); }
     }
@@ -84,7 +86,7 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
 
   function audibleFor(a, t) {
     if (a.level === 'caution') return false;
-    if (t < silencedUntil) return false;
+    if (t < a.silencedUntil) return false;
     // A warning sounds once (momentary) when announced; an alarm sounds until acknowledged.
     if (a.level === 'warning') return t - a.announced < 1.5;
     return true;
@@ -102,8 +104,14 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
     return target.id;
   }
 
-  /** Silences every audible signal for silenceS; unacknowledged alarms sound again after it. */
-  function silence(t) { silencedUntil = t + timing.silenceS; }
+  /**
+   * Silences the alerts sounding now for silenceS; unacknowledged alarms sound again after it.
+   * An alert raised (or escalated) later sounds at once.
+   */
+  function silence(t) {
+    silencedUntil = t + timing.silenceS;
+    for (const a of alerts.values()) if (a.state === 'unack' && a.active && a.level !== 'caution') a.silencedUntil = t + timing.silenceS;
+  }
 
   const audible = (t) => list(t).some((a) => a.audible);
   const reset = () => { alerts.clear(); history.length = 0; silencedUntil = -Infinity; };

@@ -26,7 +26,7 @@ import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAle
 import { drawReplay } from './replay.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.7.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -111,6 +111,7 @@ async function startSession(opts, { brief = false } = {}) {
     familiarise: !!opts.familiarise
   });
   app.session = session;
+  session.radarTx = !app.radar.state.standby;
   // Run again repeats this run: same options, same seed.
   app.opts = { ...opts, seed: String(session.seed), familiarise: false };
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
@@ -263,7 +264,7 @@ function bindConning() {
   helm.addEventListener('input', () => app.session?.setHelm(Number(helm.value)));
   $('#c-alerts').addEventListener('click', (ev) => {
     const li = ev.target.closest('[data-alert]');
-    if (li) { app.bam.acknowledge(li.dataset.alert, app.bamClock); readoutClock = 0; }
+    if (li) acknowledge(li.dataset.alert);
   });
   // Graded helm orders (the MID button is one of them); in NFU or AUTO they take over in hand steering.
   $('#helm-steps').addEventListener('click', (ev) => {
@@ -340,7 +341,7 @@ const KEY_HELP = Object.freeze([
   ['Radar', [
     ['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'],
     ['ACQ, then click', 'Acquire an echo'],
-    ['Delete', 'Cancel the selected track']
+    ['Delete', 'Cancel the selected track (Shift: every track)']
   ]],
   ['Simulation', [
     ['Space', 'Pause or resume'],
@@ -375,6 +376,8 @@ function bindKeys() {
     if (!s) return;
     const k = ev.key;
     if (ev.target.closest('.ec-settings') && k !== 'k' && k !== 'm') return;
+    // Space and Enter on a focused button press that button.
+    if ((k === ' ' || k === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
     const step = ev.shiftKey ? 1 : 5;
     const kl = k.length === 1 ? k.toLowerCase() : k;
     const side = k === 'ArrowLeft' || kl === 'a' ? -1 : k === 'ArrowRight' || kl === 'd' ? 1 : 0;
@@ -398,7 +401,7 @@ function bindKeys() {
     else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
     else if (k === 'k') acknowledge();
     else if (k === 'm') { app.bam.silence(app.bamClock); readoutClock = 0; }
-    else if (k === 'Delete') cancelTrack();
+    else if (k === 'Delete') cancelTrack(ev.shiftKey);
     else return;
     ev.preventDefault();
     readoutClock = 0;
@@ -461,10 +464,10 @@ function bindRadar() {
       case 'pres': r.setPresentation(PRESENTATIONS[(PRESENTATIONS.indexOf(s.presentation) + 1) % PRESENTATIONS.length], app.session?.own); break;
       case 'ebl': s.ebl.on = !s.ebl.on; break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
-      case 'stby': s.standby = !s.standby; r.clear(); break;
+      case 'stby': s.standby = !s.standby; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
       case 'acq': s.acq = !s.acq; break;
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
-      case 'cancel': cancelTrack(); break;
+      case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
@@ -550,15 +553,17 @@ function syncRadarButtons() {
   panel.querySelector('#trial-set').hidden = !s.trial.on;
 }
 
-/** Cancels the selected track, or with no track selected, every track. */
-function cancelTrack() {
+/** Cancels the selected track; every track only when asked for explicitly (`all`). */
+function cancelTrack(all = false) {
   const s = app.session;
   if (!s) return;
-  const t = app.sensorTargets.find((x) => x.id === app.selected);
-  const id = t?.kind === 'tt' ? t.number : t?.ttId ?? null;
-  if (t && id === null) return;   // an AIS target without a track: nothing to cancel
+  // A selected track may now be shown as the AIS target it is associated with.
+  const t = app.sensorTargets.find((x) => x.id === app.selected) ?? app.sensorTargets.find((x) => x.ttId === app.selected);
+  if (!all && !t) { status('Select a track to cancel (Shift+Delete or Shift+CNCL TT cancels every track)'); return; }
+  const id = all ? null : t.kind === 'tt' ? t.number : t.tt ?? null;
+  if (!all && id === null) { status('No track on this target to cancel'); return; }
   s.tt.cancel(id);
-  if (t) app.selected = null;
+  if (t && !all) app.selected = null;
   status(id === null ? 'All tracks cancelled' : `TT ${id} cancelled`);
 }
 
@@ -578,7 +583,7 @@ function trialPicture(s, targets) {
   const trial = { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 };
   let danger = 0;
   const list = targets.map((t) => {
-    if (t.kind === 'tt' && t.state === 'acquiring') return t;
+    if ((t.kind === 'tt' && t.state === 'acquiring') || t.state === 'lost') return t;
     const a = trialApproach(own, trial, t);
     const dangerous = isDangerous(a);
     if (dangerous) danger++;
@@ -596,7 +601,7 @@ function paintRadarTarget() {
   const t = app.sensorTargets.find((x) => x.id === app.selected) ?? null;
   const rows = targetData(t);
   const T = app.radar.state.trial;
-  if (t && T.on && app.session && !(t.kind === 'tt' && t.state === 'acquiring')) {
+  if (t && T.on && app.session && t.state !== 'lost' && !(t.kind === 'tt' && t.state === 'acquiring')) {
     const now = app.session.ownNow(), c = now.cog * Math.PI / 180;
     const a = trialApproach({ e: now.e, n: now.n, ve: Math.sin(c) * now.sog, vn: Math.cos(c) * now.sog }, { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 }, t);
     rows.push(['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
@@ -630,7 +635,8 @@ function conditions(session, targets) {
   const sog = sen.sog * KN;
   const minutes = app.ecdis.state.lookAheadMin;
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
-  if (ahead && ahead.dist > 0) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
+  // A hit at zero distance is a shoal already abeam: still an alarm.
+  if (ahead) out.push({ id: 'antigrounding', level: 'alarm', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading and not coming back to it.
   if (session.steering.offHeading) out.push({ id: 'off-heading', level: 'warning', text: `Off heading: ${Math.abs(session.steering.error).toFixed(0)}° from the set ${pad3(session.steering.setHeading)}° (exercise guide: ${STEERING_GUIDE.offHeadingDeg}° for ${STEERING_GUIDE.offHeadingS} s)` });
@@ -640,6 +646,10 @@ function conditions(session, targets) {
     const name = targetName(t);
     if (t.dangerous) {
       out.push({ id: `cpa-${t.id}`, level: 'alarm', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+    }
+    // An automatically acquired target is announced until acknowledged (its symbol flashes meanwhile).
+    if (t.kind === 'tt' && t.auto && t.state === 'acquiring') {
+      out.push({ id: `new-${t.id}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
       out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
@@ -651,8 +661,9 @@ function conditions(session, targets) {
     const rs = app.routeStats;
     rs.xtdLimit = r.xtdLimit;
     if (Math.abs(r.xtd) > rs.maxXtd) { rs.maxXtd = Math.abs(r.xtd); rs.maxXtdAt = session.time; }
-    if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'warning', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
-    if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'caution', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
+    // MSC.530(106) appendix 5: deviation from route is an alarm, approach to a critical point a warning.
+    if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'alarm', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
+    if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'warning', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
     if (r.finished) out.push({ id: 'route-end', level: 'caution', text: `End of route: ${r.wpName} passed` });
     else if (r.lastLeg && r.element === 'leg' && r.dist < ROUTE_GUIDE.arrivalM) out.push({ id: 'arrival', level: 'caution', text: `Arriving at the last waypoint ${r.wpName}` });
   }
@@ -662,9 +673,17 @@ function conditions(session, targets) {
 
 const targetName = (t) => t.kind === 'ais' ? `${t.static.name || t.mmsi}${t.tt ? ` (TT ${t.tt})` : ''}` : `TT ${t.number}`;
 
-function acknowledge() {
-  app.bam.acknowledge(null, app.bamClock);
+/** Acknowledges the named alert, or the most important one; an acknowledged loss drops the lost target. */
+function acknowledge(id = null) {
+  const done = app.bam.acknowledge(id, app.bamClock);
   readoutClock = 0;
+  const s = app.session;
+  const m = /^lost-(tt|ais)(\d+)$/.exec(done ?? '');
+  if (!s || !m) return;
+  const t = app.sensorTargets.find((x) => x.id === `${m[1]}${m[2]}`);
+  if (m[1] === 'tt') s.tt.dismissLost(Number(m[2]));
+  else s.ais.dismissLost(Number(m[2]));
+  if (t?.tt) s.tt.dismissLost(t.tt);
 }
 
 /* ── Frame loop ───────────────────────────────────────────────────────── */
@@ -686,11 +705,11 @@ function frame(now) {
   const showRadar = app.layout === 'bridge' || app.layout === 'radar';
   const targets = s.sensorTargets();
   app.sensorTargets = targets;
-  // A selected track that is now shown as its AIS target stays selected through the association.
-  if (app.selected && !targets.some((t) => t.id === app.selected)) app.selected = targets.find((t) => t.ttId !== undefined && `tt${t.ttId}` === app.selected)?.id ?? null;
+  // A selected track that has been associated with an AIS target is selected on the fused target.
+  if (app.selected && !targets.some((t) => t.id === app.selected)) app.selected = targets.find((t) => t.ttId === app.selected)?.id ?? null;
   // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
   const blink = new Set();
-  if ((now / 500 | 0) % 2) for (const a of app.lastAlerts ?? []) if (a.flashing) blink.add(String(a.id).replace(/^(cpa|lost)-/, ''));
+  if ((now / 500 | 0) % 2) for (const a of app.lastAlerts ?? []) if (a.flashing) blink.add(String(a.id).replace(/^(cpa|lost|new)-/, ''));
   const radarOn = showRadar || app.ecdis.state.overlay;
   if (radarOn) {
     const env = radarEnv(s);
@@ -903,12 +922,14 @@ function showCondition() {
     <dt>KM / KG</dt><dd>${f2(c.km)} / ${f2(c.kg)} m</dd>
     <dt>GM fluid</dt><dd>${f2(c.gmFluid)} m</dd>
     <dt>Speed through the water</dt><dd>${f1(sen.stw)} kn</dd>
-    <dt>Depth / depth Froude no.</dt><dd>${k ? `${f1(k.depth)} m / ${f2(k.fnh)}` : 'off the chart'}</dd>
+    <dt>Mean depth / depth Froude no.</dt><dd>${k ? `${f1(k.modelDepth)} m / ${f2(k.fnh)}` : 'off the chart'}</dd>
+    <dt>Least depth under her</dt><dd>${k ? `${f1(k.depth)} m` : '—'}</dd>
     <dt>Squat bow / stern</dt><dd>${k ? `${f2(k.squatBow)} / ${f2(k.squatStern)} m` : '—'}</dd>
     <dt>Heel (turn + wind)</dt><dd>${k ? `${f1(Math.abs(k.heel.total))}°, bilge ${f2(k.heelSink)} m` : '—'}</dd>
     <dt>UKC now (least, at the ${k?.at ?? '—'})</dt><dd>${k ? `${f1(k.ukc)} m` : '—'}</dd>
     <dt>Wave allowance / net UKC</dt><dd>${k ? `${f1(k.allowance)} / ${f1(k.net)} m` : '—'}</dd>`;
-  drawSquatCurve($('#squat-curve'), c, k ? k.depth : null, sen.stw);
+  // The curve uses the same depth and speed magnitude as the live squat.
+  drawSquatCurve($('#squat-curve'), c, k ? k.modelDepth : null, Math.abs(sen.stw));
   $('#condition').showModal();
 }
 
@@ -1104,7 +1125,7 @@ function drawSquatCurve(canvas, c, depth, stw) {
   ctx.restore();
 
   // Own speed vertical guide, dot on primary curve, and value badge
-  const actualStw = Number.isFinite(stw) ? Math.max(0, stw) : 0;
+  const actualStw = Number.isFinite(stw) ? Math.abs(stw) : 0;
   const ownKn = Math.min(maxKn, actualStw);
   const i0 = Math.min(pts.length - 1, Math.floor(ownKn / 0.5));
   const i1 = Math.min(pts.length - 1, i0 + 1);
@@ -1167,7 +1188,7 @@ function drawSquatCurve(canvas, c, depth, stw) {
   ctx.textBaseline = 'middle';
   ctx.fillText(tag, bx + 5, by + bh / 2);
 
-  $('#squat-caption').textContent = `Squat at ${depth.toFixed(1)} m depth: solid, Barrass ${primaryKey}; dotted, ${otherKey}; dashed, ICORELS bow. Shaded from Fnh ${KEEL_GUIDE.fnhCaution.toFixed(1)}.`;
+  $('#squat-caption').textContent = `Squat at ${depth.toFixed(1)} m depth: solid, Barrass ${primaryKey}; dotted, ${otherKey}; dashed, ICORELS bow. Shaded from Fnh ${KEEL_GUIDE.fnhCaution.toFixed(1)} (exercise guide).`;
 }
 
 function status(text, kind = 'info') {

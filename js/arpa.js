@@ -31,8 +31,8 @@ export const TT_GUIDE = Object.freeze({
   alpha: 0.06,
   /** Gate radius (m): a floor, a share of the range, and wider while acquiring. */
   gateM: 120, gateShare: 0.012, acquireGateM: 350,
-  /** Missed scans that make a track lost; lost tracks are dropped after `lostHoldS`. */
-  lostScans: 5, lostHoldS: 60,
+  /** Missed scans that make a track lost; a lost track stays, at its last position, until its loss is acknowledged. */
+  lostScans: 5,
   /** Trend after this time, steady-state vector after that (s). */
   trendS: 60, steadyS: 180,
   /** A track restarts its gains after this many scans with the plot far off the prediction. */
@@ -116,6 +116,7 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
   const tracks = [];
   let auto = false;
   let lastPlots = [];
+  let lastScanTime = null;
   let pending = [];             // unassociated plots in the auto zone, from the last scan
   const betaOf = (a) => (a * a) / (2 - a);
 
@@ -124,10 +125,19 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
     return null;
   }
 
-  function start(plot, time) {
+  /**
+   * @param {object} plot
+   * @param {number} time the plot's scan time
+   * @param {number} [acquired] when the operator acquired it (defaults to the scan time)
+   * @param {boolean} [isAuto] acquired automatically
+   */
+  function start(plot, time, acquired = time, isAuto = false) {
     const id = freeId();
     if (id === null) return null;
-    const t = { id, e: plot.e, n: plot.n, ve: 0, vn: 0, k: 1, born: time, last: time, missed: 0, outliers: 0, lostAt: null, history: [], histClock: time, source: plot.source };
+    const t = {
+      id, e: plot.e, n: plot.n, ve: 0, vn: 0, k: 1, born: acquired, settled: acquired, last: time, missed: 0, outliers: 0,
+      lostAt: null, history: [], histClock: time, source: plot.source, auto: isAuto
+    };
     tracks.push(t);
     return t;
   }
@@ -149,16 +159,25 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
       }
       if (!best) return { error: 'No echo there to acquire' };
       if (tracks.some((t) => t.lostAt === null && Math.hypot(t.e - best.e, t.n - best.n) < guide.gateM)) return { error: 'Already tracked' };
-      const t = start(best, time);
+      // The plot was measured at its scan, not at the click: the filter runs on scan times,
+      // the operator's acquisition time is kept apart for the track's age.
+      const t = start(best, lastScanTime ?? time, time);
       return t ? { track: t } : { error: `Tracking capacity full (${guide.capacity})` };
     },
-    /** Cancels one track, or every track. */
+    /** Cancels one track (by number), or every track with `null`. */
     cancel(id = null) {
       for (let i = tracks.length - 1; i >= 0; i--) if (id === null || tracks[i].id === id) tracks.splice(i, 1);
+    },
+    /** Drops a lost track once its loss has been acknowledged. */
+    dismissLost(id) {
+      const i = tracks.findIndex((t) => t.id === id && t.lostAt !== null);
+      if (i >= 0) tracks.splice(i, 1);
+      return i >= 0;
     },
     /** One antenna revolution. */
     scan(time, plots, own) {
       lastPlots = plots;
+      lastScanTime = time;
       const dt = guide.scanS;
       // Predict, then gate: every (track, plot) pair inside the gate, nearest first.
       const pairs = [];
@@ -183,7 +202,8 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
         // A plot far off the prediction on consecutive scans means the target is manoeuvring: restart the gains.
         if (t.k >= 6 && d > guide.manoeuvreSigma * sigmaAt(r)) {
           t.outliers++;
-          if (t.outliers >= guide.manoeuvreScans) { t.k = Math.min(t.k, 4); t.outliers = 0; }
+          // The new motion has to settle again before the track is called steady.
+          if (t.outliers >= guide.manoeuvreScans) { t.k = Math.min(t.k, 4); t.outliers = 0; t.settled = time; }
         } else t.outliers = 0;
         t.k++;
         let a, b;
@@ -201,16 +221,12 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
       for (const t of tracks) {
         if (t.lostAt !== null || usedT.has(t)) continue;
         t.missed++;
-        if (t.missed >= guide.lostScans) {
-          t.lostAt = time;
-          const span = time - t.last;
-          t.e += t.ve * span; t.n += t.vn * span; t.last = time;
-        }
+        // Lost: the symbol stays at the last position the radar measured.
+        if (t.missed >= guide.lostScans) t.lostAt = time;
       }
       // Past positions, and the hold on lost tracks.
       for (let i = tracks.length - 1; i >= 0; i--) {
         const t = tracks[i];
-        if (t.lostAt !== null && time - t.lostAt > guide.lostHoldS) { tracks.splice(i, 1); continue; }
         if (t.lostAt === null && time - t.histClock >= guide.historyS) {
           t.histClock = time;
           t.history.push({ e: t.e, n: t.n });
@@ -225,7 +241,7 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
         };
         const fresh = plots.filter((p, i) => !usedP.has(i) && inZone(p));
         for (const p of fresh) {
-          if (pending.some((q) => Math.hypot(q.e - p.e, q.n - p.n) < guide.acquireGateM)) start(p, time);
+          if (pending.some((q) => Math.hypot(q.e - p.e, q.n - p.n) < guide.acquireGateM)) start(p, time, time, true);
         }
         pending = fresh;
       }
@@ -236,16 +252,18 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
       const ownV = { e: ownNow.e, n: ownNow.n, ve: ove, vn: ovn };
       return tracks.map((t) => {
         const lost = t.lostAt !== null;
-        const span = (lost ? t.lostAt : time) - t.last;
+        const span = lost ? 0 : time - t.last;
         const e = t.e + t.ve * span, n = t.n + t.vn * span;
         const age = time - t.born;
         const trend = !lost && age >= guide.trendS;
         const [cog, sogMs] = courseSpeed(t.ve, t.vn);
         const a = approach(ownV, { e, n, ve: t.ve, vn: t.vn });
+        // A lost track's CPA and TCPA would be guesses: they are not shown.
+        if (lost) { a.cpa = null; a.tcpa = null; a.bcr = null; a.bct = null; }
         return {
           kind: 'tt', id: `tt${t.id}`, number: t.id, e, n, ve: t.ve, vn: t.vn, cog, sog: sogMs / KN, age,
-          state: lost ? 'lost' : trend ? 'tracking' : 'acquiring', steady: !lost && age >= guide.steadyS,
-          dangerous: trend && isDangerous(a, tguide), history: t.history, source: t.source, ...a
+          state: lost ? 'lost' : trend ? 'tracking' : 'acquiring', steady: !lost && time - t.settled >= guide.steadyS,
+          dangerous: !lost && trend && isDangerous(a, tguide), history: t.history, source: t.source, auto: t.auto, ...a
         };
       });
     }

@@ -34,7 +34,7 @@ export const AIS_GUIDE = Object.freeze({
   vhfK: 2.5,
   /** A target is lost when this many nominal intervals pass without a report (at least `lostMinS`). */
   lostReports: 5, lostMinS: 30,
-  /** Lost targets stay drawn this long at their last dead-reckoned position (s). */
+  /** Lost sleeping targets stay drawn this long at their last reported position (s); activated ones until acknowledged. */
   lostHoldS: 60,
   /** Sleeping targets inside this range are activated automatically (NM). */
   activateNm: 3,
@@ -110,7 +110,8 @@ function staticData(ship, cls, rng, localMid) {
 /** The antenna's position: `dims.a` back from the bow, on the centre line give or take `c`/`d`. */
 function antennaPosition(ship, dims) {
   const h = ship.heading * Math.PI / 180;
-  const back = dims.a - ship.spec.L / 2, side = (dims.d - dims.c) / 2;
+  // c is the distance to port, d to starboard: an antenna nearer the starboard side has c > d.
+  const back = dims.a - ship.spec.L / 2, side = (dims.c - dims.d) / 2;
   return [ship.e - Math.sin(h) * back + Math.cos(h) * side, ship.n - Math.cos(h) * back - Math.sin(h) * side];
 }
 
@@ -152,7 +153,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     return {
       t: time, e: pe + gauss() * guide.gnssSigmaM, n: pn + gauss() * guide.gnssSigmaM,
       // SOG to 0.1 kn, COG to 0.1°, HDG to 1°, ROT to 1°/min, as the message carries them.
-      cog: Math.round(cog * 10) / 10, sog: Math.round((sog / KN) * 10) / 10,
+      cog: (Math.round(cog * 10) / 10) % 360, sog: Math.round((sog / KN) * 10) / 10,
       hdg: st.hasHeading ? Math.round(ship.heading) % 360 : null,
       rot: st.hasRot ? Math.round(rot) : null,
       nav: st.cls === 'A' ? nav : null, navText: st.cls === 'A' ? navText : null, status: ship.status
@@ -208,8 +209,17 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
       for (const [mmsi, tgt] of targets) {
         const silent = time - tgt.report.t;
         if (tgt.lostAt === null && silent > Math.max(guide.lostMinS, guide.lostReports * tgt.interval)) tgt.lostAt = time;
-        if (tgt.lostAt !== null && time - tgt.lostAt > guide.lostHoldS) targets.delete(mmsi);
+        // An activated target's loss is an alert: it stays at its last reported position until
+        // the loss is acknowledged (or reports resume). A sleeping one is dropped after the hold.
+        if (tgt.lostAt !== null && !tgt.activated && time - tgt.lostAt > guide.lostHoldS) targets.delete(mmsi);
       }
+    },
+    /** Drops a lost target once its loss has been acknowledged. */
+    dismissLost(mmsi) {
+      const t = targets.get(mmsi);
+      if (!t || t.lostAt === null) return false;
+      targets.delete(mmsi);
+      return true;
     },
     /** Activates or puts to sleep a target (the user's choice). */
     activate(mmsi, on = true) {
@@ -228,10 +238,12 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
       for (const tgt of targets.values()) {
         const rep = tgt.report;
         const lost = tgt.lostAt !== null;
-        const dt = (lost ? tgt.lostAt : time) - rep.t;
+        // Lost: the last reported position, not a prediction from it.
+        const dt = lost ? 0 : time - rep.t;
         const [ve, vn] = velocity(rep.cog, rep.sog * KN);
         const e = rep.e + ve * dt, n = rep.n + vn * dt;
         const a = approach(ownV, { e, n, ve, vn });
+        if (lost) { a.cpa = null; a.tcpa = null; a.bcr = null; a.bct = null; }
         const dangerous = !lost && isDangerous(a, tguide);
         // Sleeping targets that come close or become dangerous are activated (and stay so).
         if (!lost && !tgt.activated && (dangerous || a.range < guide.activateNm * NM)) tgt.activated = true;

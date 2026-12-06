@@ -92,12 +92,14 @@ export function loadingCondition(spec, loading = 'loaded', rho = RHO_SW) {
   const kg = hull.kg[loading] ?? hull.kg.loaded;
   const KG = spec.D * kg;
   const at = hydrostatics({ L: spec.L, B: spec.B, T: mean, cb: hull.cb, cw: hull.cw, rho });
+  // The same ship in lighter water: her mass is unchanged, her immersed volume grows.
+  const disp = hs.disp, vol = disp / rho;
   const gm = at.km - KG;
   return {
     loading: LOADINGS[loading] ? loading : 'loaded', label: cond.label, rho,
     cb: hull.cb, cw: hull.cw, L: spec.L, B: spec.B, D: spec.D,
     mean, fwd: mean - trim / 2, aft: mean + trim / 2, trim, dwa,
-    disp: at.disp, vol: at.vol, tpc: at.tpc, fwa: hs.fwa,
+    disp, vol, tpc: at.tpc, fwa: hs.fwa,
     kb: at.kb, bm: at.bm, km: at.km, kg: KG, fsc: hull.fsc, gm, gmFluid: gm - hull.fsc,
     above: hull.above
   };
@@ -145,7 +147,8 @@ export function heel(c, { speed, rot, heading }, windFrom = 0, windKn = 0) {
   const gm = Math.max(0.05, c.gmFluid);
   const T = c.mean;
   // Turning to starboard (rot > 0) heels her to port.
-  const turn = -Math.atan((speed * ((rot ?? 0) * RAD) * (c.kg - T / 2)) / (G * gm)) / RAD;   // rot in °/s
+  // Each as a heeling moment over the righting moment per radian (Δ g GM); rot in °/s.
+  const turnRatio = -(speed * ((rot ?? 0) * RAD) * (c.kg - T / 2)) / (G * gm);
   const vw = windKn * KN;
   const beam = Math.sin((windFrom - heading) * RAD);   // wind on the starboard side heels her to port
   const height = c.D - T + c.above;
@@ -153,8 +156,9 @@ export function heel(c, { speed, rot, heading }, windFrom = 0, windKn = 0) {
   const lever = height / 2 + T / 2;
   const p = 0.5 * 1.225 * vw * vw * 1.2;   // N/m²
   // Heeling moment (N m) over the righting moment per radian, Δ g GM (Δ in kg).
-  const wind = -Math.atan((p * area * beam * lever) / (c.disp * 1000 * G * gm)) / RAD;
-  return { turn, wind, total: turn + wind };
+  const windRatio = -(p * area * beam * lever) / (c.disp * 1000 * G * gm);
+  // The two moments add before one arctangent: the angles themselves do not.
+  return { turn: Math.atan(turnRatio) / RAD, wind: Math.atan(windRatio) / RAD, total: Math.atan(turnRatio + windRatio) / RAD };
 }
 
 /** Extra draught at the low bilge for a heel φ (Barrass: ½ B sin φ). */
@@ -186,16 +190,22 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   const dStern = -depthAt(stern[0], stern[1]);
   const dMid = -depthAt(ship.e, ship.n);
   const heelNow = heel(c, ship, env.windFrom ?? 0, env.windKn ?? 0);
-  // The low side is the side she heels to.
-  const low = heelNow.total >= 0 ? 1 : -1;
-  const dBilge = -depthAt(ship.e + sx * low, ship.n + sy * low);
-  const depthMid = Math.min(dMid, dBilge);
-  const sq = squat(c, c.mean, Math.max(0.1, (dBow + dStern + dMid) / 3), ship.speed);
+  // Both bilges, each over the seabed under it: the side she heels to sinks by
+  // ½ B sin φ and the other side rises by as much, but on a bank the high side
+  // can still have the least water under it.
+  const dPort = -depthAt(ship.e - sx, ship.n - sy);
+  const dStbd = -depthAt(ship.e + sx, ship.n + sy);
+  // Squat is worked out over the mean depth along her length (the depth the model uses).
+  const modelDepth = Math.max(0.1, (dBow + dStern + dMid) / 3);
+  const sq = squat(c, c.mean, modelDepth, ship.speed);
   const sink = heelSinkage(c.B, heelNow.total);
+  const side = Math.sign(heelNow.total);   // +1 heeled to starboard
   const points = [
     { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0 },
     { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0 },
-    { at: 'bilge', depth: depthMid, draft: c.mean, squat: sq.mid, heel: sink }
+    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0 },
+    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink },
+    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink }
   ];
   let worst = null;
   for (const p of points) {
@@ -204,7 +214,7 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   }
   const allowance = waveAllowance(env.sea, c.L);
   return {
-    depth: Math.min(dBow, dStern, depthMid), squat: sq.max, ukc: worst.clearance, net: worst.clearance - allowance,
+    depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max, ukc: worst.clearance, net: worst.clearance - allowance,
     at: worst.at, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
     squatBow: sq.bow, squatStern: sq.stern, icorels: sq.icorels
   };
