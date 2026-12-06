@@ -89,7 +89,7 @@ export function createChartRenderer(canvas) {
   let w = 0, h = 0, dpr = 1;
 
   function resize() {
-    dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     w = canvas.clientWidth || canvas.width || 1;
     h = canvas.clientHeight || canvas.height || 1;
     const W = Math.round(w * dpr), H = Math.round(h * dpr);

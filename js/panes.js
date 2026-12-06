@@ -72,6 +72,8 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
   const view = doc.defaultView;
   const narrowQuery = view.matchMedia(NARROW);
   const wins = new Map(); // name -> { w, mark, panel }
+  const instance = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  let inert = false;
   let layout = host.dataset.layout || 'bridge';
   let split = { ...SPLIT_DEFAULT };
   try {
@@ -141,16 +143,17 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     d.addEventListener('pointerup', end);
     d.addEventListener('pointercancel', end);
     d.addEventListener('dblclick', () => setSplit(key, SPLIT_DEFAULT[key]));
-    // Arrow keys steer the ship everywhere else: here they move the divider, and stop.
+    // Arrow keys steer the ship everywhere else: on a divider they move it (along its own axis)
+    // and none of them reaches the helm or the telegraph.
     d.addEventListener('keydown', (ev) => {
       const k = ev.key;
+      if (!(k === 'Home' || k.startsWith('Arrow'))) return;
+      ev.preventDefault();
+      ev.stopPropagation();
       const v = split[key];
       const next = k === 'Home' ? SPLIT_DEFAULT[key]
         : (key === 'col' ? { ArrowLeft: v - STEP, ArrowRight: v + STEP } : { ArrowUp: v - STEP, ArrowDown: v + STEP })[k];
-      if (next === undefined) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      setSplit(key, next);
+      if (next !== undefined) setSplit(key, next);
     });
     return d;
   }
@@ -223,7 +226,9 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     if (wins.has(name)) { wins.get(name).w.focus(); return wins.get(name).w; }
     const panel = doc.getElementById(PANEL_ID[name]);
     const r = panel.getBoundingClientRect();
-    const w = view.open('', `bridge3d-${name}`, `popup,width=${Math.round(Math.max(520, r.width))},height=${Math.round(Math.max(380, r.height))}`);
+    // A name of this page's own, so the browser never hands back a window another page (or a
+    // reloaded one) still owns.
+    const w = view.open('', `bridge3d-${name}-${instance}`, `popup,width=${Math.round(Math.max(520, r.width))},height=${Math.round(Math.max(380, r.height))}`);
     if (!w) { onBlocked(name); return null; }
     const d = w.document;
     d.title = `Bridge 3D — ${TITLE[name]}`;
@@ -247,11 +252,15 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     panel.before(mark);
     stations.append(panel);
     wins.set(name, { w, mark, panel });
+    panel.inert = inert;
     bindWindow(w);
     w.addEventListener('pagehide', () => dock(name));
     label(name);
     apply();
     onChange();
+    // The focus goes with the panel, to its DOCK button.
+    w.focus();
+    popButton(name)?.focus({ preventScroll: true });
     return w;
   }
 
@@ -259,11 +268,15 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     const p = wins.get(name);
     if (!p) return;
     wins.delete(name);
+    const hadFocus = !p.w.closed && p.w.document.hasFocus();
+    p.panel.inert = false;
     p.mark.replaceWith(p.panel);
     label(name);
     if (!p.w.closed) p.w.close();
     apply();
     onChange();
+    // Back in the page, the focus lands on the panel's POP OUT button (not lost on the body).
+    if (hadFocus || doc.activeElement === doc.body || !doc.activeElement) popButton(name)?.focus({ preventScroll: true });
   }
 
   // The panel's window wears the page's palette and effects setting.
@@ -282,6 +295,19 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
   return {
     get split() { return { ...split }; },
     get out() { return [...wins.keys()]; },
+    /** Whether a panel is in its own window. */
+    isOut: (name) => wins.has(name),
+    /** Whether a panel's window is shown (on another screen while the page is hidden). */
+    shown() {
+      for (const p of wins.values()) if (!p.w.closed && !p.w.document.hidden) return true;
+      return false;
+    },
+    /** While a dialog holds the page, the panels' windows take no clicks either. */
+    setInert(v) {
+      if (inert === v) return;
+      inert = v;
+      for (const p of wins.values()) p.panel.inert = v;
+    },
     setLayout(name) { layout = name; apply(); },
     setSplit,
     popOut,

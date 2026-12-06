@@ -378,6 +378,8 @@ function bindKeys(win = window) {
     // Keys typed in a field or a dialog are not orders. In an ECDIS panel (Chart 1 scrolls with
     // the arrows) only the alert keys work, so an alarm can be acknowledged from anywhere.
     if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
+    // A dialog open in the page (briefing, debrief, keys) holds the keys of the panels' windows too.
+    if (document.querySelector('dialog[open]')) return;
     const s = app.session;
     if (!s) return;
     const k = ev.key;
@@ -427,6 +429,14 @@ function bindKeys(win = window) {
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
 function bindPanelWindow(w) {
   bindKeys(w);
+  // A hidden page (minimised, or behind a full-screen app) gets no frames: a panel's window
+  // shown on another screen then drives the simulation, so its instrument stays live.
+  const tick = () => {
+    if (w.closed) return;
+    w.requestAnimationFrame(tick);
+    if (document.hidden) frame();
+  };
+  w.requestAnimationFrame(tick);
   for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => app.sound.unlock(), { capture: true });
 }
 
@@ -701,21 +711,30 @@ function acknowledge(id = null) {
 /* ── Frame loop ───────────────────────────────────────────────────────── */
 
 let readoutClock = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
+function loop() {
+  requestAnimationFrame(loop);
+  frame();
+}
+
+/** One frame; driven by the page, or by a panel's window while the page is hidden. */
+function frame() {
+  const now = performance.now();
+  // Two drivers at once (in a hand-over) give one frame.
+  if (app.lastFrame && now - app.lastFrame < 4) return;
   const dt = app.lastFrame ? Math.min(0.1, (now - app.lastFrame) / 1000) : 0;
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
-  if (!s || document.hidden) return;
+  if (!s || (document.hidden && !app.panes?.shown())) return;
   app.frames++;
   s.advance(dt);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
   const radarDt = app.radarSession === s ? Math.max(0, simNow - app.radarTime) : 0;
   app.radarSession = s; app.radarTime = simNow;
-  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis';
-  const showRadar = app.layout === 'bridge' || app.layout === 'radar';
+  // A panel in its own window is drawn whatever the page shows.
+  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis' || !!app.panes?.isOut('ecdis');
+  const showRadar = app.layout === 'bridge' || app.layout === 'radar' || !!app.panes?.isOut('radar');
   const targets = s.sensorTargets();
   app.sensorTargets = targets;
   // A selected track that has been associated with an AIS target is selected on the fused target.
@@ -775,9 +794,19 @@ function radarEnv(s) {
   };
 }
 
+// The readouts' elements, found once: they keep their identity when the panel moves to its own window.
+const readoutEls = new Map();
+function readout(id) {
+  let el = readoutEls.get(id);
+  if (!el?.isConnected) { el = $(`#${id}`); readoutEls.set(id, el); }
+  return el;
+}
+
 function updateConning(s, list) {
   const sen = s.sensors();
-  const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
+  const set = (id, v) => { const el = readout(id); if (el && el.textContent !== v) el.textContent = v; };
+  // A dialog in the page holds the panels' windows too.
+  app.panes?.setInert(!!document.querySelector('dialog[open]'));
   set('c-hdg', `${sen.hdg.toFixed(1).padStart(5, '0')}°`);
   set('c-cog', `${sen.cog.toFixed(1).padStart(5, '0')}°`);
   set('c-sog', `${sen.sog.toFixed(1)} kn`);
@@ -815,7 +844,7 @@ function updateConning(s, list) {
   set('btn-warp', `×${WARPS[s.warpIndex]}`);
   for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
   const helm = $('#helm');
-  if (document.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
+  if (helm.ownerDocument.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
   $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));
   const box = $('#c-alerts');
   if (list) {
@@ -1269,7 +1298,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
     onChange: () => { app.radar?.clear(); readoutClock = 0; },
   });
   setLayout(params.get('layout') ?? 'bridge');
-  requestAnimationFrame(frame);
+  requestAnimationFrame(loop);
   if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });
   registerWorker();
   const quick = params.get('area');
