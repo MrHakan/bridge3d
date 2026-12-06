@@ -21,8 +21,11 @@ import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE } from './targets.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
+import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAlert } from './exercise.js';
+import { drawReplay } from './replay.js';
+import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -41,7 +44,9 @@ const app = {
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
   bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: { maxXtd: 0 },
   // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data.
-  sensorTargets: [], selected: null
+  sensorTargets: [], selected: null,
+  // The exercise: the options of the run (for Run again), its mode and phase, and the coach.
+  opts: null, mode: 'training', voice: true, phase: 'run', coach: null, spoken: 0
 };
 globalThis.bridge3d = app;   // for tests and the console
 
@@ -71,15 +76,20 @@ function buildSetup() {
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f));
+    data.voice = data.voice === 'on';
     dlg.close();
-    await startSession(data);
+    await startSession(data, { brief: true });
   });
   $('#btn-new').addEventListener('click', () => { pause(true); dlg.showModal(); });
   $('#setup-cancel').addEventListener('click', () => { if (app.session) { dlg.close(); pause(false); } });
   dlg.addEventListener('cancel', (ev) => { if (!app.session) ev.preventDefault(); });
 }
 
-async function startSession(opts) {
+/**
+ * Starts a run. With `brief` the briefing opens first and the simulation waits, paused.
+ * opts.familiarise starts the unscored familiarisation run (no traffic).
+ */
+async function startSession(opts, { brief = false } = {}) {
   status('Loading chart…');
   let area = app.areas.get(opts.area);
   if (!area) {
@@ -96,13 +106,21 @@ async function startSession(opts) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, seed: opts.seed ? Number(opts.seed) : undefined
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, seed: opts.seed ? Number(opts.seed) : undefined,
+    familiarise: !!opts.familiarise
   });
   app.session = session;
+  // Run again repeats this run: same options, same seed.
+  app.opts = { ...opts, seed: String(session.seed), familiarise: false };
+  app.mode = MODES[opts.mode] ? opts.mode : 'training';
+  app.voice = opts.voice !== false && opts.voice !== 'off';
+  app.coach = createCoach();
+  app.spoken = 0;
+  app.routeStats = { maxXtd: 0, maxXtdAt: null, xtdLimit: null };
+  $('#coach').hidden = true;
   app.selected = null;
   app.sensorTargets = [];
   app.bam.reset();
-  app.routeStats = { maxXtd: 0 };
   app.lastAlerts = [];
   app.ecdis.setArea(area);
   app.ecdis.setSession(session);
@@ -118,8 +136,105 @@ async function startSession(opts) {
   }
   $('#result').close?.();
   buildTelegraph();
-  pause(false);
   status(`${area.label}: ${area.scenario.objective ?? ''}`);
+  if (session.familiarise) { setPhase('familiarise'); pause(false); }
+  else if (brief) { setPhase('planning'); pause(true); showBriefing(); }
+  else { setPhase('run'); pause(false); }
+}
+
+/* ── Exercise: briefing, phases, coaching ─────────────────────────────── */
+
+/** planning: briefed, paused, not yet started · familiarise: unscored run · run: the exercise. */
+function setPhase(phase) {
+  app.phase = phase;
+  const badge = $('#phase');
+  badge.hidden = phase === 'run';
+  badge.dataset.phase = phase;
+  badge.textContent = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused' : '';
+  $('#btn-begin').hidden = phase === 'run';
+  document.documentElement.dataset.phase = phase;
+}
+
+function showBriefing() {
+  const s = app.session;
+  if (!s) return;
+  const b = briefing(s, { mode: app.mode, daylight: document.documentElement.dataset.daylight, route: !!app.ecdis.state.plan.route });
+  const li = (t) => `<li>${esc(t)}</li>`;
+  const kv = (rows) => rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  $('#briefing-title').textContent = b.title;
+  $('#briefing-mode').textContent = `${b.modeLabel} mode. ${b.modeNote}`;
+  $('#briefing-objective').textContent = b.objective;
+  $('#briefing-tasks').innerHTML = b.tasks.map(li).join('');
+  $('#briefing-criteria').innerHTML = b.criteria.map(li).join('');
+  $('#briefing-ship').innerHTML = kv(b.ship);
+  $('#briefing-conditions').innerHTML = kv(b.conditions);
+  $('#briefing-fine').textContent = b.fine;
+  $('#brief-familiarise').hidden = s.familiarise;
+  $('#brief-start').textContent = app.phase === 'run' ? 'Resume' : 'Start exercise';
+  $('#briefing').showModal();
+}
+
+/** Starts the scored run: from planning it just runs on; from familiarisation it starts afresh. */
+async function beginExercise() {
+  $('#briefing').close();
+  if (app.session?.familiarise) { await startSession(app.opts); return; }
+  setPhase('run');
+  pause(false);
+}
+
+function bindExercise() {
+  $('#brief-plan').addEventListener('click', () => { $('#briefing').close(); if (app.phase === 'run') pause(false); });
+  $('#brief-familiarise').addEventListener('click', async () => { $('#briefing').close(); await startSession({ ...app.opts, familiarise: true }); });
+  $('#brief-start').addEventListener('click', () => beginExercise());
+  $('#btn-begin').addEventListener('click', () => beginExercise());
+  $('#btn-brief').addEventListener('click', () => { if (app.session) { pause(true); showBriefing(); } });
+  $('#briefing').addEventListener('cancel', (ev) => { ev.preventDefault(); $('#briefing').close(); if (app.phase === 'run') pause(false); });
+  $('#coach-ok').addEventListener('click', () => { $('#coach').hidden = true; });
+  // A debrief opened mid-run pauses it; closing it runs on.
+  $('#btn-debrief').addEventListener('click', () => {
+    const s = app.session;
+    if (!s) return;
+    app.debriefPaused = !s.paused && !s.result;
+    pause(true);
+    showDebrief();
+  });
+  $('#result').addEventListener('close', () => { if (app.debriefPaused) { app.debriefPaused = false; pause(false); } });
+  $('#btn-again').addEventListener('click', async () => { $('#result').close(); await startSession(app.opts, { brief: true }); });
+  bindReplay();
+}
+
+/** Training mode: one coaching hint at a time, each given once per run. */
+function coach(s, list) {
+  if (!MODES[app.mode].hints || s.paused || s.result) return;
+  // A hint stays up at least 12 s before the next one replaces it.
+  if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
+  const hint = app.coach.update({
+    time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
+    ttCount: s.tt.tracks.length, ukc: s.ukc
+  });
+  if (!hint) return;
+  $('#coach-text').textContent = hint.text;
+  $('#coach').hidden = false;
+  app.coachShown = performance.now();
+  clearTimeout(app.coachTimer);
+  app.coachTimer = setTimeout(() => { $('#coach').hidden = true; }, 30000);
+  $('#coach').dataset.hint = hint.id;
+  s.record.event(s.time, 'note', `Hint: ${hint.text}`, { level: 'info', id: `hint-${hint.id}` });
+}
+
+/** Training mode: new alarms and warnings read aloud (the alert sound still plays). */
+function speakNew(s) {
+  const ev = s.record.events;
+  const from = app.spoken;
+  app.spoken = ev.length;
+  if (!(MODES[app.mode].hints && app.voice) || !globalThis.speechSynthesis) return;
+  for (let i = from; i < ev.length; i++) {
+    const e = ev[i];
+    if (e.kind !== 'alert' || (e.level !== 'alarm' && e.level !== 'warning')) continue;
+    const u = new SpeechSynthesisUtterance(spokenAlert(e));
+    u.lang = 'en-GB'; u.rate = 1.05;
+    speechSynthesis.speak(u);
+  }
 }
 
 /* ── Layout ───────────────────────────────────────────────────────────── */
@@ -167,6 +282,7 @@ function bindConning() {
 
 function pause(on) {
   if (!app.session) return;
+  if (!on && app.phase === 'planning') setPhase('run');
   app.session.paused = !!on;
   $('#btn-pause').setAttribute('aria-pressed', String(!!on));
   $('#btn-pause').textContent = on ? 'Resume' : 'Pause';
@@ -378,7 +494,9 @@ function conditions(session, targets) {
   // Route monitoring.
   const r = app.ecdis.monitorRoute(own, { sog, cog: sen.cog });
   if (r) {
-    app.routeStats.maxXtd = Math.max(app.routeStats.maxXtd, Math.abs(r.xtd));
+    const rs = app.routeStats;
+    rs.xtdLimit = r.xtdLimit;
+    if (Math.abs(r.xtd) > rs.maxXtd) { rs.maxXtd = Math.abs(r.xtd); rs.maxXtdAt = session.time; }
     if (!r.finished && Math.abs(r.xtd) > r.xtdLimit) out.push({ id: 'xtd', level: 'warning', text: `Off track: XTD ${Math.abs(r.xtd).toFixed(0)} m to ${r.xtd >= 0 ? 'starboard' : 'port'} (limit ${r.xtdLimit} m, exercise guide)` });
     if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'caution', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
     if (r.finished) out.push({ id: 'route-end', level: 'caution', text: `End of route: ${r.wpName} passed` });
@@ -428,14 +546,19 @@ function frame(now) {
   if (!s.paused) app.bamClock += dt;
   readoutClock -= dt;
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
-  if (list) app.sound.update(list);
+  if (list) {
+    app.sound.update(list);
+    if (!s.familiarise) noteAlerts(s.record, list, s.time, app.bamClock);
+    speakNew(s);
+    if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
+  }
   if (showEcdis) {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
-  if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showResult(s.result); }
+  if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showDebrief(); }
 }
 
 const echoCache = new WeakMap();
@@ -498,17 +621,91 @@ function updateConning(s, list) {
 
 const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60].map((v) => String(v).padStart(2, '0')).join(':');
 
-function showResult(r) {
+const ROLE_WORDS = { giveway: 'give-way', standon: 'stand-on', none: 'no set role', radar: 'radar only' };
+
+/** The debrief: what happened, the criteria, the encounters, and the replay to go back over it. */
+function showDebrief() {
   const s = app.session;
-  $('#result-title').textContent = r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : 'Grounding';
-  $('#result-text').textContent = r.text;
+  if (!s) return;
+  const r = s.result;
+  const dlg = $('#result');
+  dlg.dataset.kind = r?.kind ?? 'running';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : 'Grounding';
+  $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
+  $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
+  const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';
   $('#result-stats').innerHTML = `
-    <dt>Time</dt><dd>${clock(r.time)}</dd>
+    <dt>Time</dt><dd>${clock(r?.time ?? s.time)}</dd>
     <dt>Distance run</dt><dd>${(s.stats.distance / NM).toFixed(2)} NM</dd>
     <dt>Closest ship</dt><dd>${Number.isFinite(s.stats.closest) ? `${(s.stats.closest / NM).toFixed(2)} NM` : '—'}</dd>
-    <dt>Least UKC</dt><dd>${Number.isFinite(s.stats.minUkc) ? `${s.stats.minUkc.toFixed(1)} m` : '—'}</dd>
+    <dt>Least UKC</dt><dd>${minUkc}</dd>
     <dt>Largest XTD</dt><dd>${app.routeStats.maxXtd.toFixed(0)} m</dd>`;
-  $('#result').showModal();
+  const encounters = s.familiarise ? [] : summariseEncounters(s.encounters);
+  const rows = s.familiarise ? [] : assess(s, { ...app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock).length });
+  const mark = (p) => (p === true ? '<span class="crit-ok" aria-label="met">✓</span>' : p === false ? '<span class="crit-no" aria-label="not met">✗</span>' : '<span class="crit-na" aria-label="not judged">–</span>');
+  const show = (t) => (t == null ? '' : `<button type="button" class="jump" data-jump="${t}" title="Show this moment in the replay">${clock(t)}</button>`);
+  $('#criteria tbody').innerHTML = rows.map((c) => `<tr data-crit="${c.id}" data-pass="${c.pass}"><td>${mark(c.pass)}</td><th scope="row">${esc(c.label)}</th><td>${esc(c.value)}</td><td>${show(c.at)}</td></tr>`).join('')
+    || '<tr><td colspan="4">Not scored.</td></tr>';
+  $('#encounters').innerHTML = encounters.slice(0, 6).map((e) => `
+    <li data-outcome="${e.outcome}">
+      <div class="enc-head"><b>${esc(e.name)}</b> <span>${esc(e.rule ?? '')}${e.role ? ` · ${esc(ROLE_WORDS[e.role] ?? e.role)}` : ''}</span>
+        ${e.score ? `<span class="enc-score">${e.score.total}</span>` : ''} ${show(e.firstRisk)}</div>
+      <p>Passed at ${e.passing != null ? `${(e.passing / NM).toFixed(2)} NM` : '—'}${e.action ? `; first order ${esc(e.action.text)} at ${clock(e.action.time)}` : '; no order'}.</p>
+      ${e.notes.slice(0, 2).map((n) => `<p class="enc-note">${esc(n)}</p>`).join('')}
+    </li>`).join('') || '<li class="enc-none">No encounter with a risk of collision.</li>';
+  const ev = s.record.events.filter((e) => e.kind !== 'ack' || e.after > 0).slice(-80);
+  $('#replay-events').innerHTML = ev.map((e) => `<li data-kind="${e.kind}" data-level="${e.level ?? ''}"><button type="button" class="jump" data-jump="${e.t}">${clock(e.t)}</button> ${esc(e.text)}</li>`).join('')
+    || '<li>No events recorded.</li>';
+  const slider = $('#replay-time');
+  slider.max = String(Math.ceil(s.record.duration));
+  if (!dlg.open) dlg.showModal();
+  replay.view = null;
+  setReplayTime(s.record.duration);
+}
+
+/* ── Debrief replay ───────────────────────────────────────────────────── */
+
+const replay = { view: null, playing: false, last: 0, t: 0 };
+app.replay = replay;   // for tests
+
+function setReplayTime(t) {
+  const s = app.session;
+  if (!s) return;
+  const max = s.record.duration;
+  const v = Math.max(0, Math.min(max, t));
+  $('#replay-time').value = String(Math.round(v));
+  $('#replay-clock').textContent = clock(v);
+  replay.t = v;
+  replay.view = drawReplay($('#replay-canvas'), { area: s.area, record: s.record, t: v, route: app.ecdis.state.plan.route, view: replay.view });
+}
+
+function playReplay(on) {
+  replay.playing = on;
+  $('#replay-play').setAttribute('aria-pressed', String(on));
+  $('#replay-play').textContent = on ? 'Pause' : 'Play';
+  if (!on) return;
+  if (replay.t >= (app.session?.record.duration ?? 0) - 1) setReplayTime(0);
+  replay.last = performance.now();
+  const tick = (now) => {
+    if (!replay.playing || !$('#result').open) { playReplay(false); return; }
+    // A minute of the run in a second.
+    const t = replay.t + (now - replay.last) / 1000 * 60;
+    replay.last = now;
+    setReplayTime(t);
+    if (t >= app.session.record.duration) { playReplay(false); return; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function bindReplay() {
+  $('#replay-time').addEventListener('input', (ev) => { playReplay(false); setReplayTime(Number(ev.target.value)); });
+  $('#replay-play').addEventListener('click', () => playReplay(!replay.playing));
+  $('#result').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-jump]');
+    if (b) { playReplay(false); setReplayTime(Number(b.dataset.jump)); }
+  });
+  $('#result').addEventListener('close', () => playReplay(false));
 }
 
 /* ── Ship's condition: loading, stability, squat ───────────────────────── */
@@ -854,6 +1051,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   bindRadar();
   bindConning();
   bindKeys();
+  bindExercise();
   buildSetup();
   setLayout(params.get('layout') ?? 'bridge');
   requestAnimationFrame(frame);
@@ -863,8 +1061,9 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   if (quick && AREA_LIST.some((a) => a.id === quick)) {
     await startSession({
       ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '',
-      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill, loading: params.get('loading') ?? SESSION_DEFAULTS.loading
-    });
+      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill, loading: params.get('loading') ?? SESSION_DEFAULTS.loading,
+      mode: params.get('mode') ?? 'training', voice: params.get('voice') !== 'off'
+    }, { brief: params.get('brief') === '1' });
   } else $('#setup').showModal();
   app.ready = true;
 }

@@ -2650,3 +2650,85 @@ dialog.condition h2 {
   .condition .result-stats { grid-template-columns: minmax(0, 1fr) auto; }
   .condition .result-stats dt { white-space: normal; }
 }
+
+
+/* ── Exercise flow (M6): phase badge, coach, briefing, debrief and replay ── */
+.phase {
+  padding: 2px 8px;
+  border: 1px solid var(--caution);
+  border-radius: 3px;
+  color: var(--caution);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.phase[data-phase="planning"] { border-color: var(--accent); color: var(--accent); }
+.coach {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  z-index: 20;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--line-hi);
+  border-left: 3px solid var(--accent);
+  border-radius: 3px;
+  background: var(--panel-2);
+  pointer-events: none;
+}
+.coach[hidden] { display: none; }
+.coach p { margin: 0; font-size: 13px; line-height: 1.4; }
+.coach button { padding: 1px 8px; font-size: 11px; pointer-events: auto; }
+.setup-grid label.check { display: flex; align-items: center; gap: 8px; align-self: end; height: 28px; }
+.setup-grid label.check input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
+
+dialog.briefing { width: min(980px, 96vw); }
+.briefing-grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 6px 24px; }
+.briefing h3, .debrief h3 {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.briefing-grid section > h3:first-child, .debrief-side > h3:first-child { margin-top: 0; }
+.briefing ol, .briefing ul { margin: 0; padding-left: 18px; }
+.briefing li { margin: 2px 0; }
+.briefing-head p, .debrief-head p { margin: 0 0 6px; }
+
+dialog.debrief { width: min(1180px, 97vw); max-height: 96vh; }
+.debrief-grid { display: grid; grid-template-columns: minmax(420px, 1.25fr) 1fr; gap: 14px; align-items: start; }
+.replay { margin: 0; display: grid; gap: 6px; }
+#replay-canvas { width: 100%; height: 340px; display: block; border: 1px solid var(--line); border-radius: 3px; background: var(--well); }
+.replay-bar { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+.replay-bar input { width: 100%; }
+.replay-events { list-style: none; margin: 0; padding: 0; max-height: 150px; overflow: auto; font-size: 12px; border-top: 1px solid var(--line); }
+.replay-events li { padding: 2px 0; border-bottom: 1px solid var(--line); }
+.replay-events li[data-level="alarm"] { color: var(--alarm); }
+.replay-events li[data-level="warning"] { color: var(--warning); }
+.replay-events li[data-kind="note"] { color: var(--muted); }
+.jump { padding: 0 5px; font-family: var(--mono); font-size: 11px; }
+.debrief-side { max-height: calc(96vh - 190px); overflow: auto; padding-right: 4px; }
+.criteria { width: 100%; border-collapse: collapse; font-size: 12px; }
+.criteria th, .criteria td { padding: 3px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: normal; }
+.criteria td:nth-child(3) { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.crit-ok { color: var(--stbd); }
+.crit-no { color: var(--alarm); }
+.crit-na { color: var(--dim); }
+.encounters { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.encounters li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.encounters p { margin: 2px 0 0; }
+.enc-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.enc-head span { color: var(--muted); }
+.enc-score { margin-left: auto; font-family: var(--mono); color: var(--text) !important; }
+.enc-note { color: var(--muted); }
+@media (max-width: 900px) {
+  .briefing-grid, .debrief-grid { grid-template-columns: 1fr; }
+  .debrief-side { max-height: none; }
+}

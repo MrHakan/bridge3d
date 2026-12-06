@@ -45,6 +45,13 @@ const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready &&
 // Opens a URL from a blank page and waits for the DOM only: on a slow CI runner the outgoing
 // page's 3D render loop (SwiftShader) can hold the load event past Playwright's 30 s default.
 // Each caller then waits for the app itself with ready().
+// A session started from the setup dialog opens with its briefing; start the exercise from it.
+async function startBriefed(page) {
+  await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+  await page.click('#brief-start');
+  await page.waitForFunction(() => bridge3d.session && !bridge3d.session.paused && bridge3d.phase === 'run', null, { timeout: T(10000) });
+}
+
 async function open(page, url) {
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -80,6 +87,7 @@ try {
     await page.selectOption('select[name="daylight"]', 'day');
     await page.click('#setup button[type="submit"]');
     await ready(page);
+    await startBriefed(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, ship: bridge3d.session.shipLabel, name: document.querySelector('#area-name').textContent }));
     assert.equal(s.area, 'istanbul');
     assert.equal(s.name, 'Istanbul Strait');
@@ -429,10 +437,11 @@ try {
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 20 * 60 && !s.sensorTargets().some((t) => t.dangerous)) s.step(); s.paused = false; });
     await page.waitForSelector('#c-alerts li.al-alarm', { timeout: T(10000) });
     assert.match(await page.textContent('#c-alerts li.al-alarm'), /Dangerous target/);
-    const unack = () => page.evaluate(() => document.querySelectorAll('#c-alerts .is-unack').length);
-    const before = await unack();
+    // K acknowledges the top unacknowledged alert (both ships of the case may turn dangerous within a step).
+    const before = await page.evaluate(() => [...document.querySelectorAll('#c-alerts .is-unack')].map((li) => li.dataset.alert));
+    assert.ok(before.length >= 1);
     await page.keyboard.press('k');
-    await page.waitForFunction((n) => document.querySelectorAll('#c-alerts .is-unack').length < n, before, { timeout: T(5000) });
+    await page.waitForFunction((ids) => ids.some((id) => !document.querySelector(`#c-alerts [data-alert="${id}"].is-unack`)), before, { timeout: T(5000) });
     await shot(page, 'imazu-targets.png');
     // Delete cancels the selected track.
     await page.evaluate(() => { bridge3d.selected = 'tt1'; });
@@ -450,6 +459,7 @@ try {
     await page.selectOption('select[name="drill"]', '22');
     await page.selectOption('select[name="ais"]', 'none');
     await page.click('#setup button[type="submit"]');
+    await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.options.drill === 22 || bridge3d.session?.options.drill === '22', null, { timeout: T(10000) });
     assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 3);
     await page.evaluate(() => { const s = bridge3d.session; while (s.time < 60) s.step(); });
@@ -463,6 +473,7 @@ try {
     await page.selectOption('select[name="ship"]', 'container');
     await page.selectOption('select[name="loading"]', 'ballast');
     await page.click('#setup button[type="submit"]');
+    await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.options.loading === 'ballast' && bridge3d.session.area.id === 'istanbul', null, { timeout: 60000 });
     const keel = await page.evaluate(() => { const c = bridge3d.session.keel; return { fwd: c.fwd, aft: c.aft, rho: c.rho, dwa: c.dwa }; });
     assert.equal(keel.rho, 1.014);
@@ -481,6 +492,78 @@ try {
     await page.screenshot({ path: 'test-results/condition.png' });
     await page.click('#condition button[type="submit"]');
     assert.equal(await page.isVisible('#condition'), false);
+  });
+
+  await step('exercise flow: briefing, familiarisation, then the scored run with the same seed', async () => {
+    await page.click('#btn-new');
+    await page.waitForSelector('#setup[open]');
+    await page.click('.area-card:has(input[value="fictional"])');
+    await page.selectOption('select[name="mode"]', 'assessment');
+    await page.fill('input[name="seed"]', '21');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), true, 'paused while briefed');
+    assert.match(await page.textContent('#briefing-title'), /Fictional strait — assessment run/);
+    assert.match(await page.textContent('#briefing-objective'), /northbound/i);
+    assert.equal(await page.locator('#briefing-criteria li').count(), 6);
+    assert.match(await page.textContent('#briefing-ship'), /Draught fwd \/ aft/);
+    await page.click('#brief-familiarise');
+    await page.waitForFunction(() => bridge3d.session?.familiarise === true && !bridge3d.session.paused, null, { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 0);
+    assert.match(await page.textContent('#phase'), /Familiarisation/);
+    assert.equal(await page.isVisible('#btn-begin'), true);
+    await page.click('#btn-begin');
+    await page.waitForFunction(() => bridge3d.session && !bridge3d.session.familiarise && bridge3d.phase === 'run', null, { timeout: T(10000) });
+    const run = await page.evaluate(() => ({ seed: bridge3d.session.seed, ships: bridge3d.session.traffic.ships.length, paused: bridge3d.session.paused, mode: bridge3d.mode }));
+    assert.deepEqual([run.seed, run.paused, run.mode], [21, false, 'assessment']);
+    assert.ok(run.ships > 0);
+    assert.equal(await page.isVisible('#phase'), false);
+  });
+
+  await step('training mode: a coaching hint and spoken alarms', async () => {
+    await page.addInitScript(() => {
+      const spoken = (globalThis.__spoken = []);
+      Object.defineProperty(globalThis, 'speechSynthesis', { configurable: true, value: { speak: (u) => spoken.push(u.text), cancel() {} } });
+    });
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=3&no3d=1&mode=training`);
+    await ready(page);
+    await page.waitForSelector('#coach:not([hidden])', { timeout: T(20000) });
+    assert.match(await page.textContent('#coach-text'), /Engine orders with W and S/, 'the Imazu case starts under way');
+    assert.equal(await page.getAttribute('#coach', 'data-hint'), 'start');
+    await page.click('#coach-ok');
+    // The head-on Imazu case becomes a dangerous target once AIS and the radar picture settle.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 20 * 60 && !s.sensorTargets().some((t) => t.dangerous)) s.step(); s.paused = false; });
+    await page.waitForFunction(() => globalThis.__spoken.some((t) => /^Alarm\. Dangerous target/.test(t)), null, { timeout: T(20000) });
+    assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => e.kind === 'alert' && e.level === 'alarm')));
+  });
+
+  await step('debrief: criteria, encounters and the replay of the run', async () => {
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      const end = s.time + 60;
+      while (s.time < end && !s.result) s.step();
+      if (!s.result) { const t = s.traffic.ships[0]; t.e = s.own.e; t.n = s.own.n + 40; s.step(); }
+    });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.textContent('#result-title'), 'Collision');
+    assert.equal(await page.locator('#criteria tr[data-crit]').count(), 7);
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="safe"]', 'data-pass'), 'false');
+    assert.ok(await page.locator('#encounters li[data-outcome]').count() >= 1);
+    const max = Number(await page.getAttribute('#replay-time', 'max'));
+    assert.ok(max >= 400, `replay covers the run (${max} s)`);
+    const st = await canvasStats(page, '#replay-canvas');
+    assert.ok(st.colours > 4, `the replay draws (${st.colours} colours)`);
+    await page.click('#replay-events li[data-kind="alert"] .jump');
+    const at = await page.textContent('#replay-clock');
+    assert.notEqual(at, await page.evaluate((m) => { const s = Math.round(m); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':'); }, max));
+    await page.click('#replay-play');
+    assert.equal(await page.getAttribute('#replay-play', 'aria-pressed'), 'true');
+    await page.waitForFunction((a) => document.querySelector('#replay-clock').textContent !== a, at, { timeout: T(5000) })
+      .catch(async (e) => { throw new Error(`playing moves the replay on: ${await page.evaluate(() => JSON.stringify({ ...bridge3d.replay, view: null, d: bridge3d.session.record.duration, open: document.querySelector('#result').open }))} ${e.message}`); });
+    await page.click('#btn-again');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.seed), 3, 'run again keeps the seed');
+    await page.click('#brief-start');
   });
 
   await step('no page errors', async () => {

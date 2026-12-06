@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.6.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -30,6 +30,8 @@ const APP_SHELL = [
   './js/bam.js',
   './js/targets.js',
   './js/keel.js',
+  './js/exercise.js',
+  './js/replay.js',
   './js/ais.js',
   './js/arpa.js',
   './js/target-symbols.js',
@@ -41,6 +43,8 @@ const APP_SHELL = [
   './js/colreg/lights.js',
   './js/colreg/scene.js',
   './js/colreg/ship-models.js',
+  './js/colreg/debrief.js',
+  './js/colreg/domain.js',
   './data/colreg-rules.json',
   './data/areas/fictional.json',
   './data/areas/fictional-grid.bin',
