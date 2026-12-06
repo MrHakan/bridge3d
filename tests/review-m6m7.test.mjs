@@ -114,6 +114,32 @@ test('a leg opening now does not hide a dangerous pass on the trial leg', () => 
   assert.equal(isDangerous(a), true);
 });
 
+test('a wheel turned to one side is one order, to where it stopped', () => {
+  const s = createSession(fictional, { seed: 4 });
+  s.step();
+  for (let h = 1; h <= 20; h++) { s.setHelm(h); s.step(); }      // a sweep, a degree a step
+  s.setHelm(-10); s.step();                                        // over to the other side
+  for (let i = 0; i < 8; i++) s.step();
+  s.setHelm(-15); s.step();                                        // a new order, later
+  const helm = s.encounters.orders.filter((o) => o.kind === 'helm');
+  assert.deepEqual(helm.map((o) => o.value), [20, -10, -15]);
+  assert.equal(helm[0].from, 0);
+  assert.equal(helm[0].label, 'Starboard 20°');
+});
+
+test('a wheel turned at a time warp is still one order: the settle time is the trainee\'s', () => {
+  const sweep = (warpIndex) => {
+    const s = createSession(fictional, { seed: 4 });
+    s.setWarp(warpIndex);
+    s.step();
+    // A degree every 2 s of simulated time: an eighth of a second each at ×16.
+    for (let h = 1; h <= 20; h++) { s.setHelm(h); for (let i = 0; i < 8; i++) s.step(); }
+    return s.encounters.orders.filter((o) => o.kind === 'helm').length;
+  };
+  assert.equal(sweep(4), 1, '×16: one order');
+  assert.equal(sweep(0), 20, '×1: a degree every 2 s is twenty orders');
+});
+
 test('orders given in the step a steering mode changes are kept', () => {
   const s = createSession(fictional, { seed: 4 });
   s.step();

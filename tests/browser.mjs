@@ -546,7 +546,8 @@ try {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&no3d=1&mode=training`);
     await ready(page);
     await page.waitForSelector('#coach:not([hidden])', { timeout: T(20000) });
-    assert.match(await page.textContent('#coach-text'), /Engine orders with W and S/, 'the Imazu case starts under way');
+    // The hint names the keys as set (here the defaults, ↑ and W ahead).
+    assert.match(await page.textContent('#coach-text'), /Engine orders with ↑ \(or W\) and ↓ \(or S\)/, 'the Imazu case starts under way');
     assert.equal(await page.getAttribute('#coach', 'data-hint'), 'start');
     await page.click('#coach-ok');
     // The head-on Imazu case becomes a dangerous target once AIS and the radar picture settle.
@@ -746,6 +747,108 @@ try {
     await page.dblclick('.pane-split-col');
     assert.ok(Math.abs(await width('#ecdis-panel') - e0) < 4, 'double-click resets');
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
+  });
+
+  await step('controls: an order on a key of the trainee\'s choice, and a controller\'s wheel and lever', async () => {
+    await page.evaluate(() => localStorage.removeItem('bridge3d.input'));
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    // A fake controller: axis 0 a wheel, axis 1 a lever; button 0 free.
+    await page.evaluate(() => {
+      const pad = { id: 'Test wheel', connected: true, axes: [0, 0], buttons: [{ pressed: false }, { pressed: false }] };
+      globalThis.testPad = pad;
+      navigator.getGamepads = () => [pad];
+    });
+    await page.keyboard.press('F1');
+    await page.click('#btn-controls');
+    await page.waitForSelector('#controls[open]');
+    assert.equal(await page.evaluate(() => document.querySelector('#help').open), false);
+    // Put "acknowledge" on G: the key field shows it, G acknowledges and K no longer does.
+    await page.click('.key-slot[data-action="ack"][data-slot="0"]');
+    assert.match(await page.textContent('#controls-note'), /Press a key for "Acknowledge the top alert"/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.querySelector('#controls').open), true, 'Escape cancels the capture, not the dialog');
+    await page.click('.key-slot[data-action="ack"][data-slot="0"]');
+    await page.keyboard.press('G');
+    assert.equal((await page.textContent('.key-slot[data-action="ack"][data-slot="0"]')).trim(), 'G');
+    // A key on another order moves.
+    await page.click('.key-slot[data-action="ack"][data-slot="1"]');
+    await page.keyboard.press('x');
+    assert.match(await page.textContent('#controls-note'), /X moved here from "Midships/);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.action), 'ack', 'focus stays on the slot');
+    // The controller: use it, with the lever on axis 1.
+    await page.check('#pad-form [name="padEnabled"]');
+    await page.selectOption('#pad-form [name="engineAxis"]', '1');
+    await page.waitForFunction(() => /Test wheel/.test(document.querySelector('#pad-status').textContent), null, { timeout: T(3000) });
+    await page.click('.pad-slot[data-action="pause"]');
+    await page.evaluate(() => { testPad.buttons[0].pressed = true; });
+    await page.waitForFunction(() => /Pad 0/.test(document.querySelector('.pad-slot[data-action="pause"]').textContent), null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[0].pressed = false; });
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false, 'trying the controller out in the dialog gives no orders');
+    await page.click('#controls .controls-foot button.primary');
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('bridge3d.input')));
+    assert.deepEqual(kept.keys.ack, ['g', 'x']);
+    assert.equal(kept.buttons.pause, 0);
+    // The keys sheet shows the new keys.
+    await page.keyboard.press('F1');
+    assert.match(await page.textContent('#help-keys'), /G or X\s*Acknowledge/);
+    assert.match(await page.textContent('#help-keys'), /Space or Pad 0\s*Pause/);
+    await page.keyboard.press('Escape');
+    // The new keys and the controller act on the ship.
+    const st = () => page.evaluate(() => ({ helm: bridge3d.session.own.helm, tel: bridge3d.session.own.telegraph, paused: bridge3d.session.paused, mode: bridge3d.session.steering.mode }));
+    await page.evaluate(() => { bridge3d.session.own.helm = 10; });
+    await page.keyboard.press('x');
+    assert.equal((await st()).helm, 10, 'X is no longer midships');
+    await page.evaluate(() => { testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
+    await page.waitForFunction(() => bridge3d.session.own.helm === 18 && bridge3d.session.own.telegraph === 2, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.axes[1] = 0; });
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 0, null, { timeout: T(3000) });
+    // The axes act only when they move: a key order stands while the wheel rests.
+    await page.keyboard.press('ArrowLeft');
+    assert.equal((await st()).helm, 13);
+    await page.evaluate(() => { testPad.buttons[0].pressed = true; });
+    await page.waitForFunction(() => bridge3d.session.paused, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[0].pressed = false; });
+    await page.keyboard.press(' ');
+    assert.equal((await st()).paused, false);
+    // NFU on a held button: a dialog opened while it is held lets the tiller go.
+    await page.evaluate(() => { bridge3d.input.bindButton('port', 1); bridge3d.session.steering.setMode('nfu'); testPad.buttons[1].pressed = true; });
+    await page.waitForFunction(() => bridge3d.session.steering.tiller === -1, null, { timeout: T(3000) });
+    await page.keyboard.press('F1');
+    await page.waitForFunction(() => bridge3d.session.steering.tiller === 0, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[1].pressed = false; });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 0, 'the tiller stays let go');
+    // NFU on a key typed with Shift: let go of Shift first, then the key, and the tiller stops.
+    await page.evaluate(() => { bridge3d.input.bindKey('stbd', 1, '?'); bridge3d.session.steering.setMode('nfu'); });
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('?');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 1);
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('?');
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 0, 'released with the modifier let go first');
+    await page.evaluate(() => bridge3d.input.bindKey('stbd', 1, 'd'));
+    // Another controller taking over gives nothing for where it rests or what it already holds.
+    await page.evaluate(() => {
+      bridge3d.session.steering.setMode('hand');
+      bridge3d.session.setHelm(0);
+      bridge3d.session.setTelegraph(1);
+      const other = { id: 'Second wheel', index: 1, connected: true, axes: [1, -1], buttons: [{ pressed: true }, { pressed: false }] };
+      navigator.getGamepads = () => [null, other];
+    });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    const after = await st();
+    assert.deepEqual([after.helm, after.tel, after.paused], [0, 1, false], 'no orders from the new controller at rest');
+    await page.evaluate(() => { navigator.getGamepads = () => [testPad]; bridge3d.input.bindButton('port', null); });
+    // Reset brings the defaults back.
+    await page.keyboard.press('F1');
+    await page.click('#btn-controls');
+    await page.click('#controls-reset');
+    await page.click('#controls .controls-foot button.primary');
+    await page.keyboard.press('x');
+    assert.equal((await st()).helm, 0);
+    await page.evaluate(() => { localStorage.removeItem('bridge3d.input'); delete navigator.getGamepads; });
   });
 
   await step('no page errors', async () => {

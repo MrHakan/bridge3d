@@ -25,9 +25,11 @@ import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
+import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
+import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.8.3';
+export const APP_VERSION = '0.9.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -53,6 +55,13 @@ const app = {
   opts: null, mode: 'training', voice: true, phase: 'run', coach: null, spoken: 0
 };
 globalThis.bridge3d = app;   // for tests and the console
+
+const INPUT_STORE = 'bridge3d.input';
+function loadInput() {
+  try { return createInput(JSON.parse(localStorage.getItem(INPUT_STORE) ?? 'null')); }
+  catch { return createInput(); }
+}
+app.input = loadInput();
 
 /* ── Setup dialog ─────────────────────────────────────────────────────── */
 
@@ -243,7 +252,7 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -312,11 +321,20 @@ function bindConning() {
   $('#ap-limit').addEventListener('click', () => {
     const st = app.session?.steering;
     if (!st) return;
-    const L = STEERING_GUIDE.rudderLimits;
-    st.setLimit(L[(L.indexOf(st.rudderLimit) + 1) % L.length] ?? STEERING_GUIDE.defaultLimit);
+    nextRudderLimit(st);
     readoutClock = 0;
   });
   $('#btn-help').addEventListener('click', () => showHelp());
+  const controls = bindControls($('#controls'), {
+    input: app.input,
+    onChange: () => {
+      try { localStorage.setItem(INPUT_STORE, JSON.stringify(app.input.toJSON())); } catch { /* storage off: kept for this visit */ }
+      $('#help-keys').replaceChildren();
+      keyHints();
+    },
+  });
+  keyHints();
+  $('#btn-controls').addEventListener('click', () => { $('#help').close(); controls.open(); });
   $('#telegraph').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-order]');
     if (b) app.session?.setTelegraph(Number(b.dataset.order));
@@ -361,40 +379,81 @@ function takeBearing() {
 }
 
 /** Every key, for the help sheet (F1). */
-const KEY_HELP = Object.freeze([
-  ['Steering', [
-    ['← → or A D', 'Helm 5° (Shift: 1°). On the autopilot: set heading 5° (Shift: 1°). In NFU: hold to move the rudder'],
-    ['X', 'Midships (takes over in hand steering)'],
-    ['H · N · P', 'Hand steering · non-follow-up · autopilot']
-  ]],
-  ['Engine', [['↑ ↓ or W S', 'Telegraph one step ahead or astern']]],
-  ['Lookout', [
-    ['Q E', 'Look 15° to port or starboard (drag the window to look round, wheel to zoom)'],
-    ['B', 'Binoculars'],
-    ['T', 'Take the bearing of the view\'s centre']
-  ]],
-  ['Alerts', [['K', 'Acknowledge the top alert (or click an alert)'], ['M', 'Silence the sound for 30 s']]],
-  ['Radar', [
-    ['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'],
-    ['ACQ, then click', 'Acquire an echo'],
-    ['Delete', 'Cancel the selected track (Shift: every track)']
-  ]],
-  ['Simulation', [
-    ['Space', 'Pause or resume'],
-    ['[ ]', 'Time warp down or up'],
-    ['1 2 3 4', 'Bridge · ECDIS · radar · window layout'],
+// Mouse and on-screen controls listed in the keys sheet beside the orders on keys.
+const MOUSE_HELP = Object.freeze({
+  Lookout: [['Drag · wheel', 'Look round · zoom, in the window']],
+  Radar: [['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'], ['ACQ, then click', 'Acquire an echo']],
+  Simulation: [
     ['Drag a divider', 'Resize the bridge layout\'s panes (arrows on a focused divider; double-click resets)'],
-    ['POP OUT', 'Open the ECDIS, radar or conning in its own window, for a second screen (DOCK or closing it brings it back)'],
-    ['F1 or ?', 'This sheet']
-  ]]
-]);
+    ['POP OUT', 'Open the ECDIS, radar or conning in its own window, for a second screen (DOCK or closing it brings it back)']
+  ]
+});
+
+/** The keys sheet's groups from the trainee's key map: [group, [[keys, what], …]]. */
+/** The keys (and controller button) an order is on, in words: "A (or ←)"; none set says so. */
+function keyFor(id) {
+  const keys = app.input.keysOf(id).filter(Boolean).map(keyLabel);
+  const b = app.input.buttonOf(id);
+  if (app.input.pad.enabled && b !== null) keys.push(`Pad ${b}`);
+  return !keys.length ? 'its key (none set: see Controls)' : keys.length === 1 ? keys[0] : `${keys[0]} (or ${keys.slice(1).join(', ')})`;
+}
+
+/** An order's keys in a title: "A or ←", or "no key". */
+const keysIn = (id) => app.input.keysOf(id).filter(Boolean).map(keyLabel).join(' or ') || 'no key';
+
+/**
+ * Titles and hints that name keys, with the words around them: found once (a panel can move to
+ * its own window later), rewritten whenever the key map changes.
+ */
+let keyTitled = null;
+function keyHints() {
+  keyTitled ??= [
+    ['[data-layout-btn="bridge"]', () => `Window, ECDIS, radar and conning (${keysIn('layoutBridge')})`],
+    ['[data-layout-btn="ecdis"]', () => `ECDIS full screen (${keysIn('layoutEcdis')})`],
+    ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
+    ['[data-layout-btn="window"]', () => `Bridge window full screen (${keysIn('layoutWindow')})`],
+    ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
+    ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
+    ['[data-look="90"]', () => `Look to starboard (${keysIn('lookStbd')} turns right)`],
+    ['#btn-pause', () => `Pause (${keysIn('pause')})`],
+    ['#btn-help', () => `Keys and controls (${keysIn('help')})`],
+    ['[data-look="bino"]', () => `Binoculars (${keysIn('binoculars')})`],
+    ['#look-brg', () => `True bearing of the view's centre; ${keysIn('bearing')} takes it as a bearing`],
+    ['[data-radar="cancel"]', () => `Cancel the selected track (${keysIn('cancelTrack')}); Shift-click, or Shift with that key, cancels every track`],
+    ['[data-steer="hand"]', () => `Hand steering, follow-up (${keysIn('hand')})`],
+    ['[data-steer="nfu"]', () => `Non-follow-up: hold ${keysIn('port')} or ${keysIn('stbd')} to move the rudder (${keysIn('nfu')})`],
+    ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
+    ['#midships', () => `Midships (${keysIn('midships')})`],
+  ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
+  for (const [el, f] of keyTitled) el.title = f();
+  $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
+}
+
+function helpSheet() {
+  const groups = new Map();
+  for (const a of ACTIONS) {
+    const keys = app.input.keysOf(a.id).filter(Boolean).map(keyLabel);
+    const b = app.input.buttonOf(a.id);
+    if (app.input.pad.enabled && b !== null) keys.push(`Pad ${b}`);
+    if (!groups.has(a.group)) groups.set(a.group, []);
+    groups.get(a.group).push([keys.length ? keys.join(' or ') : 'none', a.label]);
+  }
+  for (const [g, rows] of Object.entries(MOUSE_HELP)) groups.get(g)?.push(...rows);
+  return [...groups];
+}
 
 function showHelp() {
   const dlg = $('#help');
   if (!$('#help-keys').childElementCount) {
-    $('#help-keys').innerHTML = KEY_HELP.map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl>${rows.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join('')}</dl></section>`).join('');
+    $('#help-keys').innerHTML = helpSheet().map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl>${rows.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join('')}</dl></section>`).join('');
   }
   if (!dlg.open) dlg.showModal();
+}
+
+/** The autopilot's next rudder limit. */
+function nextRudderLimit(st) {
+  const L = STEERING_GUIDE.rudderLimits;
+  st.setLimit(L[(L.indexOf(st.rudderLimit) + 1) % L.length] ?? STEERING_GUIDE.defaultLimit);
 }
 
 function pause(on) {
@@ -405,57 +464,93 @@ function pause(on) {
   $('#btn-pause').textContent = on ? 'Resume' : 'Pause';
 }
 
+/**
+ * Gives an order from a key or a controller button (see `ACTIONS` in js/input.js).
+ * @param {string} action
+ * @param {{fine?:boolean, all?:boolean}} [o] fine: 1° helm steps; all: every track
+ * @returns {boolean} whether the order was given
+ */
+function order(action, { fine = false, all = false } = {}) {
+  const s = app.session;
+  if (!s) return false;
+  const step = fine ? 1 : 5;
+  const side = action === 'port' ? -1 : action === 'stbd' ? 1 : 0;
+  const mode = s.steering.mode;
+  if (side && mode === 'auto') s.steering.turnBy(side * step);
+  else if (side && mode === 'nfu') s.steering.tiller = side;
+  else if (side) s.setHelm((s.own.helm ?? 0) + side * step);
+  else {
+    switch (action) {
+      case 'midships': s.setHelm(0); break;
+      case 'hardPort': s.setHelm(-RUDDER_MAX); break;
+      case 'hardStbd': s.setHelm(RUDDER_MAX); break;
+      case 'rudderLimit': nextRudderLimit(s.steering); break;
+      case 'stop': s.setTelegraph(0); break;
+      case 'hand': steerMode('hand'); break;
+      case 'nfu': steerMode('nfu'); break;
+      case 'auto': steerMode('auto'); break;
+      case 'ahead': s.setTelegraph(s.own.telegraph + 1); break;
+      case 'astern': s.setTelegraph(s.own.telegraph - 1); break;
+      case 'lookPort': look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 }); break;
+      case 'lookStbd': look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 }); break;
+      case 'binoculars': look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 }); break;
+      case 'bearing': takeBearing(); break;
+      case 'ack': acknowledge(); break;
+      case 'silence': app.bam.silence(app.bamClock); break;
+      case 'cancelTrack': cancelTrack(all); break;
+      case 'pause': pause(!s.paused); break;
+      case 'warpDown':
+      case 'warpUp': s.setWarp(s.warpIndex + (action === 'warpUp' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
+      case 'layoutBridge': setLayout('bridge'); break;
+      case 'layoutEcdis': setLayout('ecdis'); break;
+      case 'layoutRadar': setLayout('radar'); break;
+      case 'layoutWindow': setLayout('window'); break;
+      case 'help': showHelp(); break;
+      default: return false;
+    }
+  }
+  readoutClock = 0;
+  if (s.own.helm != null) $('#helm').value = String(Math.round(s.own.helm));
+  return true;
+}
+
 function bindKeys(win = window) {
+  // The keys down in this window (by the physical key, so a release reads the same with or
+  // without Shift or Option) and the order each gave when pressed: a key's repeats and its
+  // release belong to that press (not to whatever the key is on by the time it comes up).
+  const down = new Map();
+  const held = (ev) => ev.code || keyOf(ev);
   win.addEventListener('keydown', (ev) => {
+    // A key a panel took for itself (the chart's zoom keys) is not an order too.
+    if (ev.defaultPrevented) return;
     // Keys typed in a field or a dialog are not orders. In an ECDIS panel (Chart 1 scrolls with
     // the arrows) only the alert keys work, so an alarm can be acknowledged from anywhere.
-    if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey) return;
+    if (ev.target.closest('input, select, textarea, dialog[open]') || !plainKey(ev)) return;
     // A dialog open in the page (briefing, debrief, keys) holds the keys of the panels' windows too.
     if (document.querySelector('dialog[open]')) return;
-    const s = app.session;
-    if (!s) return;
-    const k = ev.key;
-    if (ev.target.closest('.ec-settings') && k !== 'k' && k !== 'm') return;
+    if (!app.session) return;
+    const k = keyOf(ev);
+    // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
+    if (ev.repeat && !down.has(held(ev))) return;
+    const action = ev.repeat ? down.get(held(ev)) : app.input.actionOf(k);
+    if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
     // Space and Enter on a focused button press that button.
-    if ((k === ' ' || k === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
-    const step = ev.shiftKey ? 1 : 5;
-    const kl = k.length === 1 ? k.toLowerCase() : k;
-    const side = k === 'ArrowLeft' || kl === 'a' ? -1 : k === 'ArrowRight' || kl === 'd' ? 1 : 0;
-    const mode = s.steering.mode;
-    if (side && mode === 'auto') s.steering.turnBy(side * step);
-    else if (side && mode === 'nfu') s.steering.tiller = side;
-    else if (side) s.setHelm((s.own.helm ?? 0) + side * step);
-    else if (kl === 'h') steerMode('hand');
-    else if (kl === 'n') steerMode('nfu');
-    else if (kl === 'p') steerMode('auto');
-    else if (kl === 't') takeBearing();
-    else if (k === 'F1' || k === '?') showHelp();
-    else if (k === 'ArrowUp' || k === 'w') s.setTelegraph(s.own.telegraph + 1);
-    else if (k === 'ArrowDown' || k === 's') s.setTelegraph(s.own.telegraph - 1);
-    else if (k === 'x') s.setHelm(0);
-    else if (k === ' ') pause(!s.paused);
-    else if (k === ']' || k === '[') { s.setWarp(s.warpIndex + (k === ']' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; }
-    else if (k >= '1' && k <= '4') setLayout(LAYOUTS[Number(k) - 1]);
-    else if (k === 'q') look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 });
-    else if (k === 'e') look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 });
-    else if (k === 'b') look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 });
-    else if (k === 'k') { if (!ev.repeat) acknowledge(); }
-    else if (k === 'm') { app.bam.silence(app.bamClock); readoutClock = 0; }
-    else if (k === 'Delete') cancelTrack(ev.shiftKey);
-    else return;
-    ev.preventDefault();
-    readoutClock = 0;
-    if (s.own.helm != null) $('#helm').value = String(Math.round(s.own.helm));
+    if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
+    if (!ev.repeat) down.set(held(ev), action);
+    // A held key acknowledges one alert, not each alert in turn.
+    if (action === 'ack' && ev.repeat) { ev.preventDefault(); return; }
+    const mod = ev.shiftKey && shiftModifies(k);
+    if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
   });
   // Non-follow-up: the rudder stops where it is when the tiller is let go.
   const letGo = (ev) => {
+    const k = held(ev), a = down.get(k);
+    down.delete(k);
     const st = app.session?.steering;
-    if (!st || st.mode !== 'nfu') return;
-    const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-    if (!ev.key || ['ArrowLeft', 'ArrowRight', 'a', 'd'].includes(k)) st.tiller = 0;
+    if (st && st.mode === 'nfu' && (a === 'port' || a === 'stbd')) st.tiller = 0;
   };
   win.addEventListener('keyup', letGo);
-  win.addEventListener('blur', () => { if (app.session) app.session.steering.tiller = 0; });
+  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; });
 }
 
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
@@ -617,7 +712,7 @@ function cancelTrack(all = false) {
   if (!s) return;
   // A selected track may now be shown as the AIS target it is associated with.
   const t = app.sensorTargets.find((x) => x.id === app.selected) ?? app.sensorTargets.find((x) => x.ttId === app.selected);
-  if (!all && !t) { status('Select a track to cancel (Shift+Delete or Shift+CNCL TT cancels every track)'); return; }
+  if (!all && !t) { status(`Select a track to cancel (Shift with ${keysIn('cancelTrack')}, or Shift-click CNCL TT, cancels every track)`); return; }
   const id = all ? null : t.kind === 'tt' ? t.number : t.tt ?? null;
   if (!all && id === null) { status('No track on this target to cancel'); return; }
   s.tt.cancel(id);
@@ -792,6 +887,78 @@ function acknowledge(id = null, { at = 'key' } = {}) {
   if (t?.tt) s.tt.dismissLost(t.tt);
 }
 
+/* ── Controller ───────────────────────────────────────────────────────── */
+
+// The controller being read (its index and name), the last helm and engine orders its axes gave
+// (null: not read yet), the buttons held, and the order each held button gave when pressed.
+const padLast = { key: '', helm: null, engine: null, held: [], acts: [] };
+/** An axis reading holds its order until it is this far past the next (axis units): noise is not an order. */
+const HELM_MARGIN = 0.5 / RUDDER_MAX, ENGINE_MARGIN = 0.03;
+/** From the autopilot or NFU, the wheel takes over only once turned this far (°). */
+const WHEEL_TAKEOVER = 3;
+
+/** Lets go of every button the controller holds: the NFU tiller it moves stops. */
+function padRelease(s) {
+  for (let i = 0; i < padLast.acts.length; i++) {
+    const a = padLast.acts[i];
+    padLast.acts[i] = null;
+    if ((a === 'port' || a === 'stbd') && s?.steering.mode === 'nfu') s.steering.tiller = 0;
+  }
+}
+
+/**
+ * Reads the controller: an axis gives its order when it moves (so the keys and the screen
+ * still work while it rests), a button its order when pressed. A controller new to the page
+ * (connected, or another taking over) is read first: where its axes rest and the buttons already
+ * down give nothing until they change. While a dialog is open (the controls being set, a
+ * briefing, a debrief) it gives no orders and holds nothing.
+ */
+function pollPad(s) {
+  const p = app.input.pad;
+  const pad = p.enabled ? firstPad() : null;
+  if (!pad) {
+    if (padLast.key) { padRelease(s); padLast.key = ''; padLast.helm = padLast.engine = null; }
+    return;
+  }
+  const key = `${pad.index}|${pad.id}`;
+  const fresh = key !== padLast.key;
+  if (fresh) { padRelease(s); padLast.key = key; padLast.helm = padLast.engine = null; }
+  let live = !document.querySelector('dialog[open]');
+  if (!live) padRelease(s);
+  if (p.helmAxis >= 0 && p.helmAxis < pad.axes.length) {
+    const v = axisValue(pad.axes[p.helmAxis], p.deadZone, p.helmInvert);
+    const h = steadyStep(helmFromAxis, v, padLast.helm, HELM_MARGIN);
+    if (padLast.helm === null) padLast.helm = h;
+    else if (h !== padLast.helm && (s.steering.mode === 'hand' || Math.abs(v * RUDDER_MAX - padLast.helm) >= WHEEL_TAKEOVER)) {
+      padLast.helm = h;
+      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; }
+    }
+  }
+  if (p.engineAxis >= 0 && p.engineAxis < pad.axes.length) {
+    const v = axisValue(pad.axes[p.engineAxis], p.deadZone, p.engineInvert);
+    const e = steadyStep(telegraphFromAxis, v, padLast.engine, ENGINE_MARGIN);
+    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; }
+    padLast.engine = e;
+  }
+  const n = pad.buttons.length;
+  for (let i = 0; i < n; i++) {
+    const isDown = pad.buttons[i].pressed;
+    if (fresh) { padLast.held[i] = isDown; continue; }
+    if (isDown === !!padLast.held[i]) continue;
+    padLast.held[i] = isDown;
+    if (isDown) {
+      const action = live ? app.input.actionOfButton(i) : null;
+      padLast.acts[i] = action;
+      // An order that opens a dialog (help) holds the rest of this reading too.
+      if (action) { order(action); live = !document.querySelector('dialog[open]'); }
+    } else {
+      const a = padLast.acts[i];
+      padLast.acts[i] = null;
+      if ((a === 'port' || a === 'stbd') && s.steering.mode === 'nfu') s.steering.tiller = 0;
+    }
+  }
+}
+
 /* ── Frame loop ───────────────────────────────────────────────────────── */
 
 let readoutClock = 0;
@@ -813,6 +980,7 @@ function frame() {
   app.panes?.check();
   if (!s || (document.hidden && !app.panes?.shown())) return;
   app.frames++;
+  pollPad(s);
   s.advance(dt);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;

@@ -51,7 +51,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       <div class="ec-chart">
         <canvas aria-label="Electronic chart" tabindex="0"></canvas>
         <div class="ec-scale" data-out="scale"></div>
-        <form class="ec-settings" data-out="settings" hidden aria-label="Chart display settings">
+        <form class="ec-settings" data-out="settings" hidden aria-label="Chart display settings" tabindex="-1">
           <h3>Chart display</h3>
           <label>Safety contour <select name="safetyContour"></select> m</label>
           <label>Shallow contour <select name="shallowContour"></select> m</label>
@@ -378,7 +378,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
 
   /** One settings panel at a time over the chart. */
   /*
-   * One overlay panel at a time. Opening Chart 1 or PLAN moves focus into it;
+   * One overlay panel at a time. Opening one moves focus into it;
    * closing gives focus back to whatever opened it (or its button).
    */
   let panelOpener = null;
@@ -391,8 +391,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     }
     for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
     panel.hidden = !open;
-    // Chart 1 focuses its scrolling list, so the arrow and page keys scroll it.
-    if (open && name !== 'settings') (name === 'chart1' ? out.chart1List : panel).focus({ preventScroll: true });
+    // Chart 1 focuses its scrolling list, so the arrow and page keys scroll it; the settings
+    // take the focus too, so a key pressed next goes to them and does not steer the ship.
+    if (open) (name === 'chart1' ? out.chart1List : panel).focus({ preventScroll: true });
     // Editing is armed only while PLAN is on screen: a click on the chart must not add a waypoint unseen.
     if (out.plan.hidden) st.plan.editing = false;
     if (name === 'plan' && open) paintPlan();
