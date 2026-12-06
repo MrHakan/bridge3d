@@ -409,7 +409,9 @@ try {
     await page.waitForFunction(() => bridge3d.sensorTargets.filter((t) => t.kind === 'ais').length === 2, null, { timeout: T(10000) });
     // ECDIS at 24 NM: a click on an AIS target fills the target data box.
     await page.evaluate(() => { while (bridge3d.ecdis.state.rangeIndex < 7) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
-    await page.waitForTimeout(200);
+    // Two frames drawn at the new range (a slow or throttled renderer can take a while).
+    const f0 = await page.evaluate(() => bridge3d.frames);
+    await page.waitForFunction((f) => bridge3d.frames >= f + 2, f0, { timeout: T(10000) });
     const at = await page.evaluate(() => {
       const t = bridge3d.sensorTargets.find((x) => x.kind === 'ais');
       const c = document.querySelector('#ecdis-panel canvas').getBoundingClientRect();
@@ -646,6 +648,103 @@ try {
     assert.ok(await page.locator('#help-keys kbd').count() >= 15);
     await page.click('#help button[type="submit"]');
     await page.keyboard.press('1');
+  });
+
+  await step('panes: dividers size the bridge layout, a panel opens in its own window and comes back', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    const width = (sel) => page.evaluate((s) => document.querySelector(s).getBoundingClientRect().width, sel);
+    // Drag the divider between the chart and the radar (from its default: a double-click).
+    await page.dblclick('.pane-split-col');
+    const e0 = await width('#ecdis-panel');
+    const d = await page.locator('.pane-split-col').boundingBox();
+    await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(d.x + d.width / 2 - 200, d.y + d.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const e1 = await width('#ecdis-panel');
+    assert.ok(Math.abs(e0 - 200 - e1) < 8, `chart ${e0} → ${e1}`);
+    // Arrows on a divider move it and leave the helm alone.
+    const helm = () => page.evaluate(() => [bridge3d.session.own.helm, bridge3d.session.steering.mode]);
+    const h0 = await helm();
+    await page.focus('.pane-split-col');
+    await page.keyboard.press('ArrowRight');
+    assert.ok(await width('#ecdis-panel') > e1 + 10);
+    assert.deepEqual(await helm(), h0);
+    // The other axis's arrows do nothing there either: no telegraph order.
+    const tel0 = await page.evaluate(() => bridge3d.session.own.telegraph);
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), tel0);
+    // The radar in its own window: drawn there and answering its buttons and the keys,
+    // while the chart takes its room in the page.
+    const [pop] = await Promise.all([page.waitForEvent('popup'), page.click('#radar-panel .pop-btn')]);
+    pop.on('pageerror', (e) => errors.push(`popup pageerror: ${e.message}`));
+    await pop.waitForSelector('#radar-canvas');
+    // The focus went with the panel, to its DOCK button.
+    assert.equal(await pop.evaluate(() => document.activeElement?.textContent.trim()), 'DOCK');
+    assert.equal(await page.$('#stations > #radar-panel'), null);
+    assert.ok(await width('#ecdis-panel') > 1500, 'the chart spans the lower row');
+    await pop.waitForFunction(() => {
+      const c = document.querySelector('#radar-canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let lit = 0;
+      for (let i = 0; i < d.length; i += 4 * 101) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++;
+      return c.clientWidth > 200 && lit > 50;
+    }, null, { timeout: T(10000) });
+    await pop.click('[data-radar="out"]');
+    await pop.waitForFunction(() => document.querySelector('[data-out="rrange"]').textContent.trim() === '6 NM', null, { timeout: T(5000) });
+    await page.evaluate(() => { bridge3d.session.own.helm = 10; });
+    await pop.keyboard.press('x');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 0, 'midships from the radar window');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+    await pop.waitForFunction(() => document.documentElement.dataset.daylight === 'night', null, { timeout: T(5000) });
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+    // The radar station layout, with the radar away, says where it is.
+    await page.keyboard.press('3');
+    assert.match(await page.textContent('#pane-note'), /radar is open in its own window/);
+    // The page showing the window alone: the radar in its own window is still drawn.
+    await page.keyboard.press('4');
+    const picture = () => pop.evaluate(() => {
+      const c = document.querySelector('#radar-canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let h = 0;
+      for (let i = 0; i < d.length; i += 4 * 97) h = (h * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0;
+      return h;
+    });
+    const p0 = await picture();
+    await page.waitForTimeout(T(1200));
+    assert.notEqual(await picture(), p0, 'the sweep still turns');
+    await page.keyboard.press('1');
+    // A dialog in the page holds the window's keys: no orders behind the keys sheet.
+    await page.keyboard.press('F1');
+    await page.waitForSelector('#help[open]');
+    const tel1 = await page.evaluate(() => bridge3d.session.own.telegraph);
+    await pop.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), tel1);
+    await page.waitForFunction(() => bridge3d.panes.find('#radar-panel')?.inert === true, null, { timeout: T(3000) });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => bridge3d.panes.find('#radar-panel')?.inert === false, null, { timeout: T(3000) });
+    // Closing the window brings the radar back.
+    await pop.close();
+    await page.waitForSelector('#stations > #radar-panel', { state: 'attached', timeout: T(5000) });
+    assert.equal((await page.textContent('#radar-panel .pop-btn')).trim(), 'POP OUT');
+    // The conning panel in its own window: its readouts keep up with the ship.
+    const [cpop] = await Promise.all([page.waitForEvent('popup'), page.click('#conning .pop-btn')]);
+    cpop.on('pageerror', (e) => errors.push(`popup pageerror: ${e.message}`));
+    await cpop.waitForSelector('#c-helm');
+    await page.evaluate(() => bridge3d.session.setHelm(10));
+    await cpop.waitForFunction(() => document.querySelector('#c-helm').textContent === '10° STBD', null, { timeout: T(3000) });
+    await page.evaluate(() => bridge3d.session.setHelm(0));
+    await cpop.waitForFunction(() => document.querySelector('#c-helm').textContent === '0° MID', null, { timeout: T(3000) });
+    await cpop.click('.pop-btn');
+    await page.waitForSelector('#stations > #conning', { state: 'attached', timeout: T(5000) });
+    // The split stays over a reload; a double-click resets it.
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    assert.ok(await width('#ecdis-panel') < e0 - 100, 'the split is kept');
+    await page.dblclick('.pane-split-col');
+    assert.ok(Math.abs(await width('#ecdis-panel') - e0) < 4, 'double-click resets');
+    await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
   await step('no page errors', async () => {

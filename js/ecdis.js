@@ -34,6 +34,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
       <span class="ec-spacer"></span>
       <span class="ec-clock" data-out="clock">00:00:00</span>
+      <span class="pop-slot" data-pop-slot></span>
     </div>
     <div class="ec-body">
       <nav class="ec-instant" aria-label="Chart toolbar">
@@ -250,7 +251,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
   }
   out.wpts.addEventListener('change', (ev) => {
     const el = ev.target;
-    if (!(el instanceof HTMLInputElement)) return;
+    // By selector, not instanceof: in a panel's own window the inputs belong to that window's realm.
+    if (!el.matches('input[data-i]')) return;
     const i = Number(el.dataset.i), v = Number(el.value);
     if (!Number.isFinite(v)) return;
     editWaypoints((wps) => {
@@ -380,8 +382,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
   function togglePanel(name) {
     const panel = out[name], open = panel.hidden;
     if (open) {
-      const a = document.activeElement;
-      panelOpener = a instanceof HTMLElement && a !== document.body && !out[name].contains(a) ? a : buttons[name === 'settings' ? 'charts' : name];
+      const d = root.ownerDocument;
+      const a = d.activeElement;
+      panelOpener = a && a.nodeType === 1 && a !== d.body && !out[name].contains(a) ? a : buttons[name === 'settings' ? 'charts' : name];
     }
     for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
     panel.hidden = !open;

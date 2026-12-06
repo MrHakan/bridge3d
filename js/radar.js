@@ -324,7 +324,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     if ((!cw || !ch) && size) return;
     const w = cw || 640, h = ch || 640;
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
@@ -435,7 +435,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   function draw(info) {
     layout();
     const W = canvas.width, H = canvas.height;
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     syncDprCache(dpr);
     const P = palette;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -673,7 +673,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   /** Screen (CSS px) → {bearing, range} from own ship, or null outside the PPI. */
   function measure(x, y, own) {
     layout();
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     const cx = canvas.width / 2 / dpr, cy = canvas.height / 2 / dpr, R = size / 2 / dpr;
     const dx = x - cx, dy = cy - y;
     const r = Math.hypot(dx, dy);
@@ -686,7 +686,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   /** World (e, n) → screen (CSS px) on the PPI, for picking targets. */
   function screenOf(e, n, own) {
     layout();
-    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     const cx = canvas.width / 2 / dpr, cy = canvas.height / 2 / dpr, R = size / 2 / dpr;
     const k = R / (RADAR_RANGES[state.range].nm * NM);
     const up = upBearing(own) * RAD, de = e - own.e, dn = n - own.n;
