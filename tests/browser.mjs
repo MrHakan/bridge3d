@@ -736,7 +736,8 @@ try {
     await cpop.waitForFunction(() => document.querySelector('#c-helm').textContent === '10° STBD', null, { timeout: T(3000) });
     await page.evaluate(() => bridge3d.session.setHelm(0));
     await cpop.waitForFunction(() => document.querySelector('#c-helm').textContent === '0° MID', null, { timeout: T(3000) });
-    await cpop.click('.pop-btn');
+    // DOCK closes the window it is in: pressed from a task, so the press does not wait on a closed page.
+    await Promise.all([cpop.waitForEvent('close'), cpop.evaluate(() => { setTimeout(() => document.querySelector('.pop-btn').click(), 0); })]);
     await page.waitForSelector('#stations > #conning', { state: 'attached', timeout: T(5000) });
     // The split stays over a reload; a double-click resets it.
     await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);

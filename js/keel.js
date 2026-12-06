@@ -176,10 +176,12 @@ export function waveAllowance(sea, L) {
  * amidships (mean draught, mean squat and heel sinkage), each over the depth
  * below that point. `clearance` is the physical gap (zero means aground);
  * `net` takes the wave allowance off it and is what the UKC alarm watches.
+ * With `covers`, only the points the chart covers count: `known` is false when any
+ * point is off the chart, and `ukc`, `net` and `at` are null when none is on it.
  * @param {object} ship own ship (e, n, heading, speed, rot, spec)
  * @param {object} c loading condition
  * @param {(e:number, n:number) => number} depthAt seabed height (negative under water)
- * @param {{windFrom?:number, windKn?:number, sea?:string}} env
+ * @param {{windFrom?:number, windKn?:number, sea?:string, covers?:(e:number, n:number) => boolean}} env
  */
 export function keelClearance(ship, c, depthAt, env = {}) {
   const { bow, stern } = footprint(ship);
@@ -195,27 +197,38 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   // can still have the least water under it.
   const dPort = -depthAt(ship.e - sx, ship.n - sy);
   const dStbd = -depthAt(ship.e + sx, ship.n + sy);
-  // Squat is worked out over the mean depth along her length (the depth the model uses).
-  const modelDepth = Math.max(0.1, (dBow + dStern + dMid) / 3);
+  const covers = env.covers;
+  const cBow = covers ? covers(bow[0], bow[1]) : true, cStern = covers ? covers(stern[0], stern[1]) : true;
+  const cMid = covers ? covers(ship.e, ship.n) : true;
+  const cPort = covers ? covers(ship.e - sx, ship.n - sy) : true, cStbd = covers ? covers(ship.e + sx, ship.n + sy) : true;
+  // Squat is worked out over the mean depth along her length (the depth the model uses), over
+  // the points the chart covers: a depth off the chart is unknown and decides nothing.
+  // With no centreline point charted, the charted bilges stand in for the depth amidships.
+  const nLen = (cBow ? 1 : 0) + (cStern ? 1 : 0) + (cMid ? 1 : 0);
+  const sumLen = (cBow ? dBow : 0) + (cStern ? dStern : 0) + (cMid ? dMid : 0);
+  const nB = (cPort ? 1 : 0) + (cStbd ? 1 : 0), sumB = (cPort ? dPort : 0) + (cStbd ? dStbd : 0);
+  const modelDepth = Math.max(0.1, nLen ? sumLen / nLen : nB ? sumB / nB : (dBow + dStern + dMid) / 3);
   const sq = squat(c, c.mean, modelDepth, ship.speed);
   const sink = heelSinkage(c.B, heelNow.total);
   const side = Math.sign(heelNow.total);   // +1 heeled to starboard
   const points = [
-    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0 },
-    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0 },
-    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0 },
-    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink },
-    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink }
+    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0, charted: cBow },
+    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0, charted: cStern },
+    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0, charted: cMid },
+    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink, charted: cPort },
+    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink, charted: cStbd }
   ];
+  // The least clearance over the points the chart covers; off its coverage the depth is unknown.
   let worst = null;
   for (const p of points) {
     p.clearance = p.depth - p.draft - p.squat - p.heel;
-    if (!worst || p.clearance < worst.clearance) worst = p;
+    if (p.charted && (!worst || p.clearance < worst.clearance)) worst = p;
   }
   const allowance = waveAllowance(env.sea, c.L);
   return {
-    depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max, ukc: worst.clearance, net: worst.clearance - allowance,
-    at: worst.at, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
+    depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max,
+    ukc: worst ? worst.clearance : null, net: worst ? worst.clearance - allowance : null, at: worst?.at ?? null,
+    known: cBow && cStern && cMid && cPort && cStbd, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
     squatBow: sq.bow, squatStern: sq.stern, icorels: sq.icorels
   };
 }

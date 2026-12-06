@@ -49,16 +49,16 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
       live.add(c.id);
       let a = alerts.get(c.id);
       if (!a || a.state === 'cleared') {
-        a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++, silencedUntil: -Infinity };
+        a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, unackSince: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++, silencedUntil: -Infinity };
         alerts.set(c.id, a);
         log(a, 'raised', t);
         continue;
       }
       a.text = c.text;
       // A condition that returns while its rectified alert still waits for acknowledgement is unacknowledged again.
-      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = t; a.silencedUntil = -Infinity; log(a, 'raised', t); } }
+      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); } }
       // Escalation in level re-announces, audibly even inside an earlier silence.
-      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = t; a.silencedUntil = -Infinity; log(a, 'raised', t); }
+      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); }
       // A condition that eases takes the lower level; a caution needs no acknowledgement.
       else if (PRIORITY[c.level] < PRIORITY[a.level]) { a.level = c.level; if (c.level === 'caution') a.state = 'active'; log(a, 'lowered', t); }
       // An unacknowledged warning is repeated after warningRepeatS.
@@ -78,8 +78,9 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
   function list(t = 0) {
     return [...alerts.values()]
       .map((a) => ({
-        id: a.id, level: a.level, text: a.text, state: a.state, active: a.active, category: a.category,
-        flashing: a.state === 'unack', audible: a.state === 'unack' && a.active && audibleFor(a, t), since: a.raised, announced: a.announced
+        id: a.id, level: a.level, text: a.text, state: a.state, active: a.active, category: a.category, source: a.source,
+        flashing: a.state === 'unack', audible: a.state === 'unack' && a.active && audibleFor(a, t), since: a.raised, announced: a.announced,
+        unackSince: a.unackSince
       }))
       .sort((x, y) => (Number(y.state === 'unack') - Number(x.state === 'unack')) || PRIORITY[y.level] - PRIORITY[x.level] || alerts.get(x.id).seq - alerts.get(y.id).seq);
   }

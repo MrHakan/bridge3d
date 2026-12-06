@@ -191,20 +191,25 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
     const legNo = el.leg + 1;
     const found = new Set(out.filter((f) => f.leg === el.leg).map((f) => f.kind));
     const steps = Math.max(1, Math.ceil(el.length / guide.checkStepM));
-    // The whole corridor, not three lines along it: across it at half the spacing along it.
-    const across = Math.max(2, Math.ceil((4 * el.xtdM) / guide.checkStepM));
+    // Across the corridor at half the spacing along it, and always on the track itself
+    // (an even number of steps across puts one on the centreline).
+    const across = 2 * Math.max(1, Math.ceil((2 * el.xtdM) / guide.checkStepM));
     for (let k = 0; k <= steps; k++) {
       const s = (el.length * k) / steps;
       const centre = pointOn(el, s), c = courseOn(el, s) * RAD;
       for (let j = 0; j <= across; j++) {
         const off = -el.xtdM + (2 * el.xtdM * j) / across;
         const e = centre.e + Math.cos(c) * off, n = centre.n - Math.sin(c) * off;
-        const depth = area.depthAt(e, n);
-        let kind = null, text = '';
-        if (depth <= 0) { kind = 'land'; text = `Leg ${legNo} crosses land`; }
-        else if (depth < settings.safetyContour) { kind = 'safety'; text = `Leg ${legNo} corridor crosses the ${settings.safetyContour} m safety contour (${depth.toFixed(1)} m)`; }
-        else if (zones.some((r) => inRing(r, e, n))) { kind = 'zone'; text = `Leg ${legNo} corridor runs into a traffic separation zone`; }
-        if (kind && !found.has(kind)) { found.add(kind); out.push({ leg: el.leg, kind, e, n, text }); }
+        const note = (kind, text) => { if (!found.has(kind)) { found.add(kind); out.push({ leg: el.leg, kind, e, n, text }); } };
+        // Off the chart's coverage the depth is unknown, not safe.
+        if (area.covers?.(e, n) === false) note('uncharted', `Leg ${legNo} corridor runs off the chart's coverage: depth unknown`);
+        else {
+          const depth = area.depthAt(e, n);
+          if (depth <= 0) note('land', `Leg ${legNo} crosses land`);
+          else if (depth < settings.safetyContour) note('safety', `Leg ${legNo} corridor crosses the ${settings.safetyContour} m safety contour (${depth.toFixed(1)} m)`);
+        }
+        // A separation zone is checked on its own: shallow water does not hide it.
+        if (zones.some((r) => inRing(r, e, n))) note('zone', `Leg ${legNo} corridor runs into a traffic separation zone`);
       }
     }
   });

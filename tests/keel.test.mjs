@@ -102,6 +102,34 @@ test('heel: the turn heels her outward, a beam wind to leeward; the bilge sinks 
   near(heelSinkage(30, 5), 15 * Math.sin(5 * Math.PI / 180), 1e-12);
 });
 
+test('keel clearance on the chart\'s coverage: the points sampled decide, and a known shoal still counts', () => {
+  const spec = specOf('coaster');
+  const c = loadingCondition(spec, 'ballast');
+  const ship = { e: 0, n: 0, heading: 0, speed: 0, rot: 0, spec: { ...spec, T: c.mean } };
+  const deep = () => -40;
+  // The chart's edge at half a length ahead, just past the bow point: every point sampled is charted.
+  const k = keelClearance(ship, c, deep, { sea: 'calm', covers: (e, n) => n <= 0.5 * spec.L });
+  assert.equal(k.known, true);
+  assert.ok(k.ukc > 25, `${k.ukc}`);
+  // The bow off the chart: no clearance reading, but a shoal under the stern is still met.
+  const shoalAft = (e, n) => (n < 0 ? -1 : -40);
+  const g = keelClearance(ship, c, shoalAft, { sea: 'calm', covers: (e, n) => n < spec.L * 0.3 });
+  assert.equal(g.known, false);
+  assert.equal(g.at, 'stern');
+  assert.ok(g.ukc <= 0, 'touched bottom where the chart is known');
+  // An off-chart depth decides nothing: the squat, and so the stern's clearance, is the same.
+  const fast = { ...ship, speed: 6 };
+  const bowAt = (bowDepth) => (e, n) => (n > spec.L * 0.3 ? -bowDepth : -3.5);
+  const a2 = keelClearance(fast, c, bowAt(2), { sea: 'calm', covers: (e, n) => n < spec.L * 0.3 });
+  const a40 = keelClearance(fast, c, bowAt(40), { sea: 'calm', covers: (e, n) => n < spec.L * 0.3 });
+  assert.equal(a2.ukc, a40.ukc);
+  assert.equal(a2.squat, a40.squat);
+  // Nothing charted: nothing known.
+  const none = keelClearance(ship, c, deep, { sea: 'calm', covers: () => false });
+  assert.equal(none.ukc, null);
+  assert.equal(none.net, null);
+});
+
 test('keel clearance: bow, stern and bilge against a sloping seabed', () => {
   const spec = specOf('coaster');
   const c = loadingCondition(spec, 'ballast');

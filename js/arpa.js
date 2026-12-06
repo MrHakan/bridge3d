@@ -136,7 +136,9 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
     if (id === null) return null;
     const t = {
       id, e: plot.e, n: plot.n, ve: 0, vn: 0, k: 1, born: acquired, settled: acquired, last: time, missed: 0, outliers: 0,
-      lostAt: null, history: [], histClock: time, source: plot.source, auto: isAuto
+      lostAt: null, history: [], histClock: time, source: plot.source, auto: isAuto,
+      // An automatically acquired target is announced until the operator acknowledges it.
+      announce: isAuto
     };
     tracks.push(t);
     return t;
@@ -167,6 +169,12 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
     /** Cancels one track (by number), or every track with `null`. */
     cancel(id = null) {
       for (let i = tracks.length - 1; i >= 0; i--) if (id === null || tracks[i].id === id) tracks.splice(i, 1);
+    },
+    /** The operator has acknowledged an automatically acquired target. */
+    confirm(id) {
+      const t = tracks.find((x) => x.id === id);
+      if (t) t.announce = false;
+      return !!t;
     },
     /** Drops a lost track once its loss has been acknowledged. */
     dismissLost(id) {
@@ -263,7 +271,7 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
         return {
           kind: 'tt', id: `tt${t.id}`, number: t.id, e, n, ve: t.ve, vn: t.vn, cog, sog: sogMs / KN, age,
           state: lost ? 'lost' : trend ? 'tracking' : 'acquiring', steady: !lost && time - t.settled >= guide.steadyS,
-          dangerous: !lost && trend && isDangerous(a, tguide), history: t.history, source: t.source, auto: t.auto, ...a
+          dangerous: !lost && trend && isDangerous(a, tguide), history: t.history, source: t.source, auto: t.auto, announce: !lost && t.announce, ...a
         };
       });
     }
@@ -299,7 +307,8 @@ export function associate(tts, aisTargets, guide = TT_GUIDE) {
  * not an AIS target already. An associated pair is shown once, as the AIS
  * target (IEC 62388's default), carrying the track's number; it is judged
  * dangerous on the AIS data it shows, so the alert and the readout agree, and
- * a sleeping AIS target that the radar tracks counts as activated.
+ * a sleeping AIS target that the radar tracks counts as activated. A track
+ * acquired automatically stays announced through the pair until acknowledged.
  */
 export function fuseTargets(tts, aisTargets, guide = TT_GUIDE) {
   const pairs = associate(tts, aisTargets, guide);
@@ -311,7 +320,7 @@ export function fuseTargets(tts, aisTargets, guide = TT_GUIDE) {
     // Reports stopped but the radar still has it: the track stands in.
     if (a.state === 'lost') { pairs.delete(tt.id); continue; }
     out.push({
-      ...a, tt: tt.number, ttId: tt.id,
+      ...a, tt: tt.number, ttId: tt.id, announce: !!tt.announce,
       state: a.state === 'sleeping' ? 'activated' : a.state
     });
   }

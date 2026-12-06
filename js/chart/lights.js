@@ -224,7 +224,12 @@ function modelSteps(kind, group, extra, period, text = kind, colourCount = 1) {
     if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap;
   });
   const grouped = parts.length > 1 || parts[0] > 1;
-  return fit(grouped ? gapLen * T.groupGap : gapLen, sum() + (kind === 'LFl' ? 6 : 4) - gapLen, false, kind === 'LFl');
+  fit(grouped ? gapLen * T.groupGap : gapLen, sum() + (kind === 'LFl' ? 6 : 4) - gapLen, false, kind === 'LFl');
+  // A flashing light is lit for clearly less of its period than it is dark (else it reads as
+  // occulting): a period too short for that is refused rather than squeezed.
+  const lit = steps.reduce((a, p) => a + (p.on ? p.d : 0), 0);
+  if (lit >= sum() - lit) throw new SyntaxError(`${text}: a flashing light must be dark for longer than it is lit in ${fmt(sum())} s`);
+  return steps;
 }
 
 /** Gives each lit step its colour; repeats the pattern until alternating colours line up again. */

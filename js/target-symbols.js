@@ -36,7 +36,10 @@ function syncDpr(dpr) {
  * @param {object} t a target from the AIS list or the tracker
  * @param {{toScreen:(e:number,n:number)=>[number,number], up:number, pxPerM:number, vectorMin:number,
  *          dpr?:number, colours:{normal:string, danger:string, lost?:string}, relative?:boolean,
- *          ownV?:[number,number], selected?:boolean, blink?:boolean, past?:boolean, label?:boolean}} o
+ *          ownV?:[number,number], selected?:boolean, blink?:boolean, past?:boolean, label?:boolean,
+ *          trialDelayS?:number, presentV?:[number,number]}} o
+ *   On a delayed trial (`trialDelayS`), relative vectors bend: own ship's present velocity
+ *   (`presentV`) until the manoeuvre, then the trial velocity (`ownV`).
  */
 export function drawTargetSymbol(ctx, t, o) {
   const dpr = o.dpr ?? 1;
@@ -44,7 +47,8 @@ export function drawTargetSymbol(ctx, t, o) {
   const x = pt[0], y = pt[1];
   const danger = !!t.dangerous;
   const lost = t.state === 'lost';
-  const autoNew = t.kind === 'tt' && t.auto && t.state === 'acquiring';
+  // Announced (acquired automatically, not yet acknowledged), whatever the filter's age.
+  const autoNew = !!t.announce;
   // Dangerous, lost and automatically acquired targets flash (half the time hidden) until acknowledged.
   if (o.blink && (danger || lost || autoNew)) return pt;
   syncDpr(dpr);
@@ -74,7 +78,8 @@ export function drawTargetSymbol(ctx, t, o) {
     const bx = x + s * fwBase + c * hb, by = y - c * fwBase + s * hb;
     const cx = x + s * fwBase - c * hb, cy = y - c * fwBase - s * hb;
     if (!sleeping && !lost) {
-      if (vecLen >= 2 * dpr) {
+      // On a delayed trial the bent vector is drawn even when the trial leg itself is short.
+      if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger) && vecLen >= 2 * dpr) {
         const va = Math.atan2(ve, vn) - up * RAD;
         strokeVector(ctx, x, y, Math.sin(va), -Math.cos(va), vecLen, dpr, true, danger);
       }
@@ -139,13 +144,15 @@ export function drawTargetSymbol(ctx, t, o) {
         ctx.stroke();
       }
     } else {
-      if (t.state === 'tracking' && vecLen >= 2 * dpr) {
-        const va = Math.atan2(ve, vn) - up * RAD;
-        vsx = Math.sin(va);
-        vsy = -Math.cos(va);
-        hasVec = true;
-        // Dashed, as the AIS vector (SN.1/Circ.243/Rev.2, table 2).
-        strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, true, danger);
+      if (t.state === 'tracking') {
+        if (vecLen >= 2 * dpr) {
+          const va = Math.atan2(ve, vn) - up * RAD;
+          vsx = Math.sin(va);
+          vsy = -Math.cos(va);
+          hasVec = true;
+        }
+        // Dashed, as the AIS vector (SN.1/Circ.243/Rev.2, table 2); bent on a delayed trial.
+        if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger) && hasVec) strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, true, danger);
       }
       ctx.lineWidth = (danger ? 2.6 : 1.5) * dpr;
       ctx.lineCap = 'round';
@@ -179,6 +186,29 @@ export function drawTargetSymbol(ctx, t, o) {
   if (o.selected) brackets(ctx, x, y, half + 5.5 * dpr, dpr);
   ctx.restore();
   return pt;
+}
+
+/**
+ * A relative vector on a delayed trial: the present relative motion until the manoeuvre, then
+ * the trial's, as targets.js trialApproach works out the CPA. False when there is no bend to draw.
+ */
+function trialBend(ctx, x, y, t, o, ve, vn, dpr, danger) {
+  const T = o.vectorMin * 60;
+  if (!o.relative || !o.presentV || !(o.trialDelayS > 0)) return false;
+  const td = Math.min(o.trialDelayS, T);
+  const upR = o.up * RAD, c = Math.cos(upR), s = Math.sin(upR), k = o.pxPerM;
+  const e1 = (t.ve - o.presentV[0]) * td, n1 = (t.vn - o.presentV[1]) * td;
+  const e2 = e1 + ve * (T - td), n2 = n1 + vn * (T - td);
+  ctx.lineWidth = (danger ? 1.85 : 1.15) * dpr;
+  ctx.lineCap = 'butt';
+  ctx.setLineDash(danger ? dashDanger : dashNormal);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + (e1 * c - n1 * s) * k, y - (e1 * s + n1 * c) * k);
+  ctx.lineTo(x + (e2 * c - n2 * s) * k, y - (e2 * s + n2 * c) * k);
+  ctx.stroke();
+  ctx.setLineDash(EMPTY_DASH);
+  return true;
 }
 
 function strokeVector(ctx, x, y, vx, vy, len, dpr, dashed, danger) {

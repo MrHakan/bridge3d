@@ -151,7 +151,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   let palette = null;
   let isLite = !!lite;
 
-  const state = {
+  const initial = () => ({
     range: 4, presentation: 'H UP', gain: 0.6, sea: 0.4, rain: 0, offCentre: false,
     ebl: { on: true, bearing: 45 }, vrm: { on: true, range: NM }, cursor: null,
     // Target vectors true or relative; ACQ armed: the next click on the PPI acquires.
@@ -159,7 +159,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Trial manoeuvre: course (°), speed (kn) and delay (min) to try against every target.
     trial: { on: false, course: 0, speed: 10, delayMin: 0 },
     trails: false, palette: 'night', standby: false
-  };
+  });
+  const state = initial();
 
   const COLOURS = {
     night: {
@@ -512,11 +513,13 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         return [cx + (de * upC - dn * upS) * k, cy - (de * upS + dn * upC) * k];
       };
       const cog0 = (info.sensors?.cog ?? own.heading) * RAD, sog0 = (info.sensors?.sog ?? 0) * 0.514444;
-      // On a trial manoeuvre the vectors are relative to the trial motion, so they show where each target would pass.
+      // On a trial manoeuvre the vectors are relative to the trial motion (after the present motion
+      // until a delayed manoeuvre), so they show where each target would pass.
       const tr = info.trial;
       const opts = {
         toScreen, up, pxPerM: k, vectorMin: info.vectorMin ?? 6, dpr, relative: tr ? true : state.vector === 'R',
-        ownV: tr ? [tr.ve, tr.vn] : [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' }
+        ownV: tr ? [tr.ve, tr.vn] : [Math.sin(cog0) * sog0, Math.cos(cog0) * sog0], colours: { normal: P.target, danger: P.danger ?? '#ff4d4d' },
+        trialDelayS: tr?.delayS ?? 0, presentV: tr?.presentV ?? null
       };
       for (let i = 0; i < tracked.length; i++) {
         const t = tracked[i];
@@ -530,14 +533,19 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const len = sog * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
     const ca = (cog - up) * RAD;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ca) * len, cy - Math.cos(ca) * len); ctx.stroke();
-    // Trial manoeuvre: own ship's trial vector, dashed, and the word TRIAL across the top of the picture.
+    // Trial manoeuvre: own ship's trial vector, dashed (her present motion until a delayed
+    // manoeuvre, then the trial's), and the word TRIAL across the top of the picture.
     const tr = info.trial;
     if (tr) {
-      const tl = tr.speedKn * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
-      const ta = (tr.course - up) * RAD;
+      const T = 60 * (info.vectorMin ?? 6), td = Math.min(Math.max(0, tr.delayS ?? 0), T);
+      const pv = tr.presentV, uc = Math.cos(up * RAD), us = Math.sin(up * RAD);
+      const e1 = pv ? pv[0] * td : 0, n1 = pv ? pv[1] * td : 0;
+      const e2 = e1 + tr.ve * (T - td), n2 = n1 + tr.vn * (T - td);
       ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.6 * dpr;
       ctx.setLineDash(dashes.vrm);
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ta) * tl, cy - Math.cos(ta) * tl); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      if (td > 0) ctx.lineTo(cx + (e1 * uc - n1 * us) * k, cy - (e1 * us + n1 * uc) * k);
+      ctx.lineTo(cx + (e2 * uc - n2 * us) * k, cy - (e2 * us + n2 * uc) * k); ctx.stroke();
       ctx.setLineDash(EMPTY_DASH);
       ctx.fillStyle = P.vrm; ctx.font = fonts.range; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.fillText('TRIAL', cx, cy - R + 14 * dpr);
@@ -705,6 +713,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
 
   return {
     state, update, draw, measure, screenOf, layout, overlay,
+    /** Back to the settings a run starts with (the palette is the run's own). */
+    reset() { const p = state.palette; Object.assign(state, initial(), { palette: p }); clearImage(); },
     setPalette(p) { state.palette = p; setPalette(); clearImage(); },
     setRange(i) { state.range = Math.max(0, Math.min(RADAR_RANGES.length - 1, i)); clearImage(); },
     setPresentation(p, own) { state.presentation = p; if (p === 'C UP') lastPresent = { courseUp: own?.heading ?? 0 }; clearImage(); },

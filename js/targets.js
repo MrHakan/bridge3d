@@ -64,6 +64,9 @@ export function approach(own, tgt) {
   return { range: Math.hypot(de, dn), bearing: norm360(Math.atan2(de, dn) * DEG), cpa, tcpa, bcr, bct };
 }
 
+/** No pass inside the window (shared, read-only). */
+const NO_PASS = Object.freeze({ cpa: Infinity, tcpa: Infinity });
+
 /**
  * Trial manoeuvre: CPA and TCPA of a target if own ship came to a trial course and
  * speed after a delay, the target holding hers. Until the delay runs out own ship
@@ -72,26 +75,37 @@ export function approach(own, tgt) {
  * @param {{course:number, speed:number, delay?:number}} trial speed in m/s, delay in s
  * @param {{e:number, n:number, ve:number, vn:number}} tgt
  */
-export function trialApproach(own, trial, tgt) {
+export function trialApproach(own, trial, tgt, { horizon = TARGET_GUIDE.tcpaMin * 60 } = {}) {
   const td = Math.max(0, trial.delay ?? 0);
   const c = trial.course * Math.PI / 180;
   const tve = Math.sin(c) * trial.speed, tvn = Math.cos(c) * trial.speed;
-  let de = tgt.e - own.e, dn = tgt.n - own.n;
-  let best = null;
-  if (td > 0) {
-    // Before the manoeuvre: the present relative motion, inside [0, td].
-    const rve = tgt.ve - own.ve, rvn = tgt.vn - own.vn;
-    const v2 = rve * rve + rvn * rvn;
-    const t = v2 < 1e-9 ? 0 : Math.min(td, Math.max(0, -(de * rve + dn * rvn) / v2));
-    best = { cpa: Math.hypot(de + rve * t, dn + rvn * t), tcpa: t };
-    de += rve * td; dn += rvn * td;
-  }
-  const rve = tgt.ve - tve, rvn = tgt.vn - tvn;
-  const v2 = rve * rve + rvn * rvn;
-  const t = v2 < 1e-9 ? 0 : Math.max(0, -(de * rve + dn * rvn) / v2);
-  const after = { cpa: Math.hypot(de + rve * t, dn + rvn * t), tcpa: td + t };
-  return !best || after.cpa <= best.cpa ? after : best;
+  const de = tgt.e - own.e, dn = tgt.n - own.n;
+  // The two legs of relative motion: the present one until the delay runs out, then the trial one.
+  const r1e = tgt.ve - own.ve, r1n = tgt.vn - own.vn;
+  const r2e = tgt.ve - tve, r2n = tgt.vn - tvn;
+  const d2e = de + r1e * td, d2n = dn + r1n * td;
+  // The closest approach over [t0, t1] of a leg that starts at (pe, pn) at t0.
+  const closest = (pe, pn, ve, vn, t0, t1) => {
+    const v2 = ve * ve + vn * vn;
+    const u = v2 < 1e-9 ? 0 : Math.min(t1 - t0, Math.max(0, -(pe * ve + pn * vn) / v2));
+    return { cpa: Math.hypot(pe + ve * u, pn + vn * u), tcpa: t0 + u, u };
+  };
+  // On equal distances the earlier time stands, so a delay alone never moves the answer.
+  const nearer = (a, b) => (!a ? b : !b ? a : b.cpa < a.cpa - 1e-6 ? b : a);
+  const leg1 = td > 0 ? closest(de, dn, r1e, r1n, 0, td) : null;
+  const leg2 = closest(d2e, d2n, r2e, r2n, td, Infinity);
+  // The closest approach of all, and each leg's own approach judged inside the guide's time
+  // window: a pass inside the window is dangerous even if a closer one comes after it. A leg
+  // counts only if the target closes on it (its closest point is not where the leg starts), so a
+  // leg opening now does not hide a closer pass on the next, and a delay alone changes nothing.
+  const inWindow = (a) => (a && a.u > 1e-9 && a.tcpa < horizon ? a : null);
+  const w = nearer(inWindow(leg1), inWindow(leg2));
+  const all = nearer(leg1, leg2);
+  return { cpa: all.cpa, tcpa: all.tcpa, window: w ?? NO_PASS };
 }
 
-/** Whether a CPA/TCPA pair is inside the guide limits. */
-export const isDangerous = (a, guide = TARGET_GUIDE) => a.tcpa > 0 && a.tcpa < guide.tcpaMin * 60 && a.cpa < guide.cpaNm * NM;
+/** Whether a CPA/TCPA pair is inside the guide limits (a trial is judged on its own time window). */
+export const isDangerous = (a, guide = TARGET_GUIDE) => {
+  const w = a.window ?? a;
+  return w.tcpa > 0 && w.tcpa < guide.tcpaMin * 60 && w.cpa < guide.cpaNm * NM;
+};

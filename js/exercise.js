@@ -38,8 +38,10 @@ export const EXERCISE_GUIDE = Object.freeze({
   sampleS: 5,
   /** At most this many samples are kept (four hours at 5 s). */
   maxSamples: 2880,
-  /** At most this many events are kept. */
-  maxEvents: 600
+  /** At most this many events are kept for the list and the replay (alarm outcomes are kept apart). */
+  maxEvents: 600,
+  /** Encounters: a mean score on the exercise's rubric at or above this passes. */
+  encounterPass: 50
 });
 
 // No "-0.0": a value that rounds to zero is shown as zero.
@@ -48,6 +50,21 @@ export const clock = (t) => {
   const s = Math.max(0, Math.round(t));
   return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
+
+/* ── Criteria ─────────────────────────────────────────────────────────── */
+
+/**
+ * The criteria, as briefed and as judged: the briefing's list and the debrief's rows come from
+ * these, so the trainee is judged on what was briefed. Rows without a `brief` are informational.
+ */
+export const CRITERIA = Object.freeze([
+  { id: 'safe', brief: () => 'No collision and no grounding.' },
+  { id: 'encounters', brief: () => `Encounters with a risk of collision handled: a mean score of at least ${EXERCISE_GUIDE.encounterPass} of 100 on the exercise's rubric (early, substantial and readily apparent action, by the rule that applies; a close pass you could have avoided costs points).` },
+  { id: 'ukc', brief: () => `Net under-keel clearance at or above ${KEEL_GUIDE.ukcM} m.` },
+  { id: 'xtd', brief: (ctx) => (ctx.route ? `Within each leg's cross-track limit (${ROUTE_GUIDE.xtdM} m unless the leg says otherwise) while the route is monitored.` : 'No route is loaded: cross-track error is not judged.') },
+  { id: 'ack', brief: () => `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.` },
+  { id: 'done', brief: () => 'The passage completed.' }
+]);
 
 /* ── Briefing ─────────────────────────────────────────────────────────── */
 
@@ -69,14 +86,7 @@ export function briefing(session, ctx = {}) {
   ];
   if (session.vis.restricted) tasks.splice(2, 0, 'Visibility is restricted: proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
-  const criteria = [
-    'No collision and no grounding.',
-    `No ship inside a CPA of ${TARGET_GUIDE.cpaNm} NM where you could have kept her out (encounters are scored in the debrief).`,
-    `Net under-keel clearance at or above ${KEEL_GUIDE.ukcM} m.`,
-    ctx.route ? `Within the route's cross-track limit (${ROUTE_GUIDE.xtdM} m unless the leg says otherwise).` : 'No route is loaded: cross-track error is not judged.',
-    `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.`,
-    'The passage completed.'
-  ];
+  const criteria = CRITERIA.map((c) => c.brief(ctx));
   const ship = [
     ['Ship', session.shipLabel],
     ['Loading', c.label],
@@ -113,6 +123,10 @@ export function briefing(session, ctx = {}) {
 export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
   const rec = {
     samples: [], events: [], next: 0,
+    /** Every event ever recorded (the list keeps the latest maxEvents): a cursor that only grows. */
+    total: 0,
+    /** Alarm raised and acknowledged events, kept apart from the capped list for the assessment. */
+    alarms: [],
     /** Ships ever seen, by id: name and size for the replay. */
     ships: new Map(),
     /** @param {number} sogKn own ship's speed over the ground (kn) */
@@ -128,16 +142,30 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
       }
       rec.samples.push({
         t: s.time, e: own.e, n: own.n, hdg: own.heading, stw: own.speed / KN, sog: sogKn,
-        helm: own.helm ?? 0, telegraph: own.telegraph, ukc: s.ukc?.net ?? null, traffic
+        // The helm order (in NFU and on the autopilot the rudder angle), the rudder angle, the
+        // steering mode and the autopilot's set heading.
+        helm: s.steering?.mode === 'hand' ? own.helm ?? 0 : own.rudder ?? 0, rudder: own.rudder ?? 0, steer: s.steering?.mode ?? 'hand',
+        set: s.steering?.mode === 'auto' ? s.steering.setHeading : null,
+        telegraph: own.telegraph, ukc: s.ukc?.net ?? null, traffic
       });
       if (rec.samples.length > guide.maxSamples) rec.samples.splice(0, rec.samples.length - guide.maxSamples);
     },
     /** A timed event: kind is 'alert' | 'ack' | 'order' | 'result' | 'note'. */
     event(t, kind, text, extra = {}) {
-      rec.events.push({ t, kind, text, ...extra });
+      const e = { t, kind, text, ...extra };
+      rec.events.push(e);
+      rec.total++;
+      if ((kind === 'alert' || kind === 'ack') && e.level === 'alarm') rec.alarms.push(e);
       if (rec.events.length > guide.maxEvents) rec.events.splice(0, rec.events.length - guide.maxEvents);
     },
+    /** Events recorded since the cursor `from` (a former `total`) that are still in the list. */
+    since(from) {
+      const n = Math.min(rec.events.length, Math.max(0, rec.total - from));
+      return rec.events.slice(rec.events.length - n);
+    },
     get duration() { return rec.samples.length ? rec.samples[rec.samples.length - 1].t : 0; },
+    /** The earliest time the replay still holds (older samples are dropped on a long run). */
+    get start() { return rec.samples.length ? rec.samples[0].t : 0; },
     /** The sample at or just before time t (binary search). */
     at(t) {
       const a = rec.samples;
@@ -165,38 +193,76 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
  * @param {number} t simulated time, for the replay
  * @param {number} clockNow the alert clock, for response times
  */
+function ackOpen(rec, m, id, t, clockNow) {
+  m.acked = true;
+  const after = Math.max(0, clockNow - m.since);
+  rec.event(t, 'ack', `Acknowledged after ${Math.round(after)} s: ${m.text}`, { level: m.level, id, after, raisedAt: m.t });
+}
+
+function openAlert(rec, a, t, clockNow) {
+  // Timed from when it last began to wait for acknowledgement (an acknowledged warning that
+  // later escalates waits from the escalation, not from the warning's first raise).
+  const m = { level: a.level, since: a.unackSince ?? a.since ?? clockNow, text: a.text, acked: false, rectified: false, t };
+  rec.open.set(a.id, m);
+  rec.event(t, 'alert', a.text, { level: a.level, id: a.id });
+  return m;
+}
+
 export function noteAlerts(rec, list, t, clockNow) {
   const open = rec.open ??= new Map();
   const now = new Set();
-  const ack = (m, id) => {
-    m.acked = true;
-    const after = Math.max(0, clockNow - m.since);
-    rec.event(t, 'ack', `Acknowledged after ${Math.round(after)} s: ${m.text}`, { level: m.level, id, after });
-  };
   for (const a of list) {
     if (a.level === 'caution') continue;
     now.add(a.id);
     let m = open.get(a.id);
-    if (!m || (m.acked && a.state === 'unack')) {
-      m = { level: a.level, since: a.since ?? clockNow, text: a.text, acked: false, rectified: false, t };
-      open.set(a.id, m);
-      rec.event(t, 'alert', a.text, { level: a.level, id: a.id });
+    if (!m || (m.acked && a.state === 'unack')) m = openAlert(rec, a, t, clockNow);
+    // A warning escalated to an alarm is an alarm from then on: recorded, and timed from then.
+    // An alert waiting for acknowledgement keeps the highest level it reached, and its clock, if
+    // its condition eases or clears and comes back: it is the same alert, still unacknowledged.
+    if (a.level === 'alarm' && m.level !== 'alarm' && a.state === 'unack') {
+      m.since = clockNow; m.t = t; m.level = 'alarm';
+      rec.event(t, 'alert', `Escalated to an alarm: ${a.text}`, { level: 'alarm', id: a.id });
     }
-    if (a.level !== m.level && a.state === 'unack') m.level = a.level;
     m.rectified = a.state === 'rectified';
-    if (!m.acked && a.state === 'ack') ack(m, a.id);
+    if (!m.acked && a.state === 'ack') ackOpen(rec, m, a.id, t, clockNow);
   }
   for (const [id, m] of open) {
     if (now.has(id)) continue;
     // Only an acknowledgement takes a rectified alert off the list.
-    if (!m.acked && m.rectified) ack(m, id);
+    if (!m.acked && m.rectified) ackOpen(rec, m, id, t, clockNow);
+    // An alarm that leaves the list unacknowledged (its condition eased to a caution, which needs
+    // none) keeps its outcome: late if it had waited past the guide, else eased in time.
+    else if (!m.acked && m.level === 'alarm') {
+      m.endedAt = clockNow;
+      if (clockNow - m.since > EXERCISE_GUIDE.ackAlarmS) (rec.missed ??= []).push(m);
+      else rec.eased = (rec.eased ?? 0) + 1;
+    }
     open.delete(id);
   }
 }
 
+/**
+ * An acknowledgement, recorded when it is given: the alert can clear before the next look at
+ * the alert list, and its acknowledgement must not be lost with it.
+ * @param {{id:string, level:string, text:string, since?:number}} a the alert as listed just before
+ */
+export function noteAck(rec, a, t, clockNow) {
+  if (!a || a.level === 'caution') return;
+  const open = rec.open ??= new Map();
+  const m = open.get(a.id) ?? openAlert(rec, a, t, clockNow);
+  if (!m.acked) ackOpen(rec, m, a.id, t, clockNow);
+}
+
 /** Alarms still waiting for acknowledgement longer than the guide (at the alert clock's now). */
 export function lateAlarms(rec, clockNow) {
-  return [...(rec.open ?? new Map()).values()].filter((m) => m.level === 'alarm' && !m.acked && clockNow - m.since > EXERCISE_GUIDE.ackAlarmS);
+  const open = [...(rec.open ?? new Map()).values()].filter((m) => m.level === 'alarm' && !m.acked && clockNow - m.since > EXERCISE_GUIDE.ackAlarmS);
+  // With those that left the list unacknowledged after the guide's time.
+  return rec.missed ? [...rec.missed, ...open] : open;
+}
+
+/** Alarms waiting for acknowledgement, still inside the guide's time: neither met nor missed yet. */
+export function pendingAlarms(rec, clockNow) {
+  return [...(rec.open ?? new Map()).values()].filter((m) => m.level === 'alarm' && !m.acked && clockNow - m.since <= EXERCISE_GUIDE.ackAlarmS);
 }
 
 /* ── Assessment ───────────────────────────────────────────────────────── */
@@ -205,7 +271,8 @@ export function lateAlarms(rec, clockNow) {
  * The criteria with the value reached and the time the value refers to.
  * `pass` is true, false, or null when the criterion did not apply.
  * @param {object} session
- * @param {{maxXtd?: number, maxXtdAt?: number, xtdLimit?: number|null, encounters?: object[], lateAlarms?: number}} ctx
+ * @param {{xtd?: {monitored: boolean, max: number, maxAt: number|null, breach: {xtd: number, limit: number, leg: number, at: number}|null},
+ *          encounters?: object[], lateAlarms?: object[], pendingAlarms?: object[]}} ctx
  */
 export function assess(session, ctx = {}) {
   const { stats, result } = session;
@@ -221,15 +288,19 @@ export function assess(session, ctx = {}) {
   const enc = ctx.encounters ?? [];
   const scored = enc.filter((r) => r.score && Number.isFinite(r.score.total));
   const worst = scored.length ? scored.reduce((a, b) => (b.score.total < a.score.total ? b : a)) : null;
+  // Judged on the mean itself, and shown to a tenth where it is not whole (49.5 is not 50).
+  const meanRaw = scored.length ? scored.reduce((a, r) => a + r.score.total, 0) / scored.length : null;
+  const mean = meanRaw === null ? null : Number.isInteger(meanRaw) ? String(meanRaw) : (Math.floor(meanRaw * 10) / 10).toFixed(1);
   rows.push({
-    id: 'encounters', label: 'Encounters handled (mean score, exercise rubric)',
-    pass: scored.length ? Math.round(scored.reduce((a, r) => a + r.score.total, 0) / scored.length) >= 50 : null,
-    value: scored.length ? `${Math.round(scored.reduce((a, r) => a + r.score.total, 0) / scored.length)} / 100 over ${scored.length}; lowest ${worst.score.total} (${worst.name})` : 'No encounter to judge',
+    id: 'encounters', label: `Encounters handled (mean score, exercise rubric; pass at ${EXERCISE_GUIDE.encounterPass})`,
+    pass: meanRaw === null ? null : meanRaw >= EXERCISE_GUIDE.encounterPass,
+    value: scored.length ? `${mean} / 100 over ${scored.length}; lowest ${worst.score.total} (${worst.name})` : 'No encounter to judge',
     at: worst ? worst.firstRisk : null
   });
+  // For information: every close pass shows here, avoidable or not (the encounters judge that).
   rows.push({
-    id: 'closest', label: `Closest ship (guide: CPA ${TARGET_GUIDE.cpaNm} NM)`,
-    pass: Number.isFinite(stats.closest) ? stats.closest >= TARGET_GUIDE.cpaNm * NM : null,
+    id: 'closest', label: `Closest ship (for information; guide CPA ${TARGET_GUIDE.cpaNm} NM)`,
+    pass: null,
     value: Number.isFinite(stats.closest) ? `${(stats.closest / NM).toFixed(2)} NM${stats.closestName ? ` — ${stats.closestName}` : ''}` : 'No ship',
     at: Number.isFinite(stats.closest) ? stats.closestAt ?? null : null
   });
@@ -239,22 +310,33 @@ export function assess(session, ctx = {}) {
     value: Number.isFinite(stats.minNet) ? `${f1(stats.minNet)} m` : 'Off the chart',
     at: Number.isFinite(stats.minNet) ? stats.minNetAt ?? null : null
   });
-  const lim = ctx.xtdLimit ?? null;
+  // Cross-track error: each excursion against the limit of the leg it happened on.
+  const x = ctx.xtd ?? null;
+  const breach = x?.breach ?? null;
   rows.push({
-    id: 'xtd', label: lim ? `Largest XTD (limit ${lim} m)` : 'Largest XTD',
-    pass: lim && ctx.maxXtd != null ? ctx.maxXtd <= lim : null,
-    value: lim ? `${Math.round(ctx.maxXtd ?? 0)} m` : 'No route monitored',
-    at: lim ? ctx.maxXtdAt ?? null : null
+    id: 'xtd', label: 'Cross-track error (each leg\'s limit)',
+    pass: x?.monitored ? !breach : null,
+    value: !x?.monitored ? 'No route monitored'
+      : breach ? `${Math.round(breach.xtd)} m on leg ${breach.leg + 1} (limit ${breach.limit} m)`
+        : `Largest ${Math.round(x.max)} m, inside each leg's limit`,
+    at: !x?.monitored ? null : breach ? breach.at : x.maxAt
   });
-  const acks = rec ? rec.events.filter((e) => e.kind === 'ack' && e.level === 'alarm') : [];
-  const alarms = rec ? rec.events.filter((e) => e.kind === 'alert' && e.level === 'alarm') : [];
-  const late = acks.filter((e) => e.after > EXERCISE_GUIDE.ackAlarmS).length + (ctx.lateAlarms ?? 0);
+  // Alarms: met (acknowledged in time), late (acknowledged late, or still waiting past the
+  // guide) and pending (still waiting, inside the guide, when the debrief is drawn).
+  const log = rec?.alarms ?? [];
+  const acks = log.filter((e) => e.kind === 'ack');
+  const alarms = log.filter((e) => e.kind === 'alert');
+  const lateAcks = acks.filter((e) => e.after > EXERCISE_GUIDE.ackAlarmS);
+  const waiting = ctx.lateAlarms ?? [];
+  const pending = ctx.pendingAlarms ?? [];
+  const late = lateAcks.length + waiting.length;
   const slowest = acks.length ? acks.reduce((a, b) => (b.after > a.after ? b : a)) : null;
+  const firstLate = [...lateAcks.map((e) => e.raisedAt ?? e.t), ...waiting.map((m) => m.t)].sort((a, b) => a - b)[0];
   rows.push({
     id: 'ack', label: `Alarms acknowledged (guide: within ${EXERCISE_GUIDE.ackAlarmS} s)`,
-    pass: alarms.length ? late === 0 : null,
-    value: alarms.length ? `${acks.length} of ${alarms.length} acknowledged${slowest ? `; slowest ${Math.round(slowest.after)} s` : ''}${late ? `; ${late} late` : ''}` : 'No alarm',
-    at: slowest && slowest.after > EXERCISE_GUIDE.ackAlarmS ? slowest.t : alarms[0]?.t ?? null
+    pass: !alarms.length ? null : late ? false : pending.length ? null : true,
+    value: alarms.length ? `${acks.length} of ${alarms.length} acknowledged${slowest ? `; slowest ${Math.round(slowest.after)} s` : ''}${late ? `; ${late} late` : ''}${pending.length ? `; ${pending.length} still within the ${EXERCISE_GUIDE.ackAlarmS} s` : ''}${rec?.eased ? `; ${rec.eased} eased before acknowledgement` : ''}` : 'No alarm',
+    at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push({
     id: 'done', label: 'Passage completed',
