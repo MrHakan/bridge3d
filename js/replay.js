@@ -38,7 +38,7 @@ export function replayView(record, w, h, marginM = 0.8 * NM) {
 /** The palette and the static layer, kept between draws; the ships' trails, kept per sample. */
 const cache = {
   daylight: null, cls: null, C: null, w: 0, h: 0, e0: NaN, n0: NaN, scale: NaN, area: null, route: null, layer: null,
-  trailRecord: null, trailIdx: -1, trailN: 0, trailLen: new Int32Array(0), trailXY: new Float64Array(0)
+  trailRecord: null, trailSample: null, trailN: 0, trailLen: new Int32Array(0), trailXY: new Float64Array(0)
 };
 
 /** The view the moving picture is drawn in (set at the start of each draw). */
@@ -75,8 +75,9 @@ const sideWords = (v) => { const r = Math.round(v); return r > 0 ? `${r}° S` : 
  * (in world metres; the draw maps them): one pass over the traffic entries.
  */
 function gatherTrails(record, idx) {
-  if (cache.trailRecord === record && cache.trailIdx === idx) return;
-  cache.trailRecord = record; cache.trailIdx = idx;
+  // Keyed on the sample itself: once the recorder drops its oldest samples an index is another one.
+  if (cache.trailRecord === record && cache.trailSample === record.samples[idx]) return;
+  cache.trailRecord = record; cache.trailSample = record.samples[idx];
   const S = record.samples, tr = S[idx].traffic, n = tr.length / 4, from = Math.max(0, idx - TRAIL);
   if (cache.trailLen.length < n) cache.trailLen = new Int32Array(n);
   if (cache.trailXY.length < n * (TRAIL + 1) * 2) cache.trailXY = new Float64Array(n * (TRAIL + 1) * 2);

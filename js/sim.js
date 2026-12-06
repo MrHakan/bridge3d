@@ -217,7 +217,9 @@ export function createSession(area, opts = {}) {
     } else if (st.mode === 'nfu') {
       // An order once the rudder has moved (a tap that does not move it is none), never withdrawn.
       const h = Math.round(own.rudder ?? 0);
-      if (st.tiller && !trainee.nfu && h !== trainee.helm) trainee.nfu = push('helm', h, trainee.helm, nfuLabel(h));
+      // The tiller put the other way while held is a new order: the rudder's side is what is graded.
+      if (trainee.nfu && st.tiller && Math.sign(st.tiller) !== trainee.nfu.tiller) { trainee.helm = trainee.nfu.value; trainee.nfu = null; }
+      if (st.tiller && !trainee.nfu && h !== trainee.helm) { trainee.nfu = push('helm', h, trainee.helm, nfuLabel(h)); trainee.nfu.tiller = Math.sign(st.tiller); }
       else if (trainee.nfu && trainee.nfu.value !== h) { trainee.nfu.value = h; trainee.nfu.label = nfuLabel(h); }
       if (!st.tiller && trainee.nfu) { trainee.helm = trainee.nfu.value; trainee.nfu = null; }
     } else {

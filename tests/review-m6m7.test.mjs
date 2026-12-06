@@ -85,6 +85,22 @@ test('an NFU hold is credited as the rudder it moved, and a tap that moves nothi
   assert.equal(last.index, s.encounters.orders.length - 1);
 });
 
+test('an NFU tiller put the other way while held is a new order', () => {
+  const s = createSession(fictional, { seed: 2 });
+  s.step();
+  s.steering.setMode('nfu');
+  s.steering.tiller = 1;
+  for (let i = 0; i < 24; i++) s.step();
+  s.steering.tiller = -1;
+  for (let i = 0; i < 80; i++) s.step();
+  s.steering.tiller = 0;
+  s.step();
+  const helm = s.encounters.orders.filter((o) => o.kind === 'helm');
+  assert.equal(helm.length, 2);
+  assert.ok(helm[0].value > 0, 'the first order stays to starboard');
+  assert.ok(helm[1].value < 0, 'the second goes to port');
+});
+
 test('a leg opening now does not hide a dangerous pass on the trial leg', () => {
   // 100 m now and opening on the present motion; after a 60 s delay the trial brings her back
   // to 120 m: the closest of all is now, the dangerous pass the later one.

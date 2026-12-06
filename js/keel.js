@@ -203,9 +203,11 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   const cPort = covers ? covers(ship.e - sx, ship.n - sy) : true, cStbd = covers ? covers(ship.e + sx, ship.n + sy) : true;
   // Squat is worked out over the mean depth along her length (the depth the model uses), over
   // the points the chart covers: a depth off the chart is unknown and decides nothing.
+  // With no centreline point charted, the charted bilges stand in for the depth amidships.
   const nLen = (cBow ? 1 : 0) + (cStern ? 1 : 0) + (cMid ? 1 : 0);
   const sumLen = (cBow ? dBow : 0) + (cStern ? dStern : 0) + (cMid ? dMid : 0);
-  const modelDepth = Math.max(0.1, nLen ? sumLen / nLen : (dBow + dStern + dMid) / 3);
+  const nB = (cPort ? 1 : 0) + (cStbd ? 1 : 0), sumB = (cPort ? dPort : 0) + (cStbd ? dStbd : 0);
+  const modelDepth = Math.max(0.1, nLen ? sumLen / nLen : nB ? sumB / nB : (dBow + dStern + dMid) / 3);
   const sq = squat(c, c.mean, modelDepth, ship.speed);
   const sink = heelSinkage(c.B, heelNow.total);
   const side = Math.sign(heelNow.total);   // +1 heeled to starboard

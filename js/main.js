@@ -846,7 +846,7 @@ function frame() {
   if (!s.paused && !s.result) app.bamClock += dt;
   readoutClock -= dt;
   // The frame the run ends on is read at once: its alerts are the record's last.
-  if (s.result && !s.recordClosed) readoutClock = 0;
+  if (s.result && !s.recordClosed && !s.familiarise) readoutClock = 0;
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
   if (list) {
     app.sound.update(list);
