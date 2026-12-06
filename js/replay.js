@@ -32,10 +32,10 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 
 /**
  * @param {HTMLCanvasElement} canvas
- * @param {{area:object, record:object, t:number, route?:object, view?:object}} o
+ * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
  * @returns the view used, to reuse for the next draw
  */
-export function drawReplay(canvas, { area, record, t, route = null, view = null }) {
+export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null }) {
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -46,14 +46,47 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const night = document.documentElement.dataset.daylight === 'night';
   const C = {
-    sea: css('--well', '#090d14'), land: night ? '#1a1d16' : '#2a2c22', landEdge: css('--line-hi', '#34455e'),
-    contour: css('--line', '#232f42'), route: night ? '#9a4d8e' : '#d65fc0', own: css('--accent', '#52b8f5'),
-    ship: css('--muted', '#8292ab'), text: css('--text', '#dce5f2'), muted: css('--muted', '#8292ab'),
-    alarm: css('--alarm', '#ff5454'), warning: css('--warning', '#ffa23a'), caution: css('--caution', '#f5d442')
+    sea: css('--rp-sea', css('--well', '#08111c')),
+    grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
+    land: css('--rp-land', night ? '#141914' : '#232a21'),
+    landEdge: css('--rp-land-edge', css('--line-hi', '#485b4e')),
+    contour20: css('--rp-contour-20', css('--line', '#1e3750')),
+    contour10: css('--rp-contour-10', css('--line-hi', '#2d5375')),
+    route: css('--rp-route', night ? '#8a447c' : '#cf63b8'),
+    own: css('--rp-own', css('--accent', '#56c2ff')),
+    ship: css('--rp-ship', css('--muted', '#93a8c0')),
+    shipFill: css('--rp-ship-fill', night ? '#0d141d' : '#162231'),
+    text: css('--rp-text', css('--text', '#dce5f2')),
+    muted: css('--rp-muted', css('--muted', '#8292ab')),
+    hudBg: css('--rp-hud-bg', night ? 'rgba(4, 7, 12, 0.88)' : 'rgba(7, 13, 21, 0.84)'),
+    hudBorder: css('--rp-hud-border', css('--line', '#24364d')),
+    alarm: css('--rp-alarm', css('--alarm', '#ff5454')),
+    warning: css('--rp-warning', css('--warning', '#ffa23a')),
+    caution: css('--rp-caution', css('--caution', '#f5d442'))
   };
   const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
+  const monoFont = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const labelFont = '10px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const dashContour20 = [4, 4], dashRoute = [8, 5], dashAhead = [3, 4], dashNone = [];
+
   ctx.fillStyle = C.sea;
   ctx.fillRect(0, 0, cw, ch);
+
+  // Subtle nautical-mile grid.
+  const worldNm = (cw / v.scale) / NM;
+  const gridStep = (worldNm > 14 ? 2 : worldNm > 5 ? 1 : 0.5) * NM;
+  ctx.strokeStyle = C.grid;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let e = Math.ceil(v.e0 / gridStep) * gridStep; e < v.e0 + cw / v.scale; e += gridStep) {
+    const px = Math.round(X(e)) + 0.5;
+    ctx.moveTo(px, 0); ctx.lineTo(px, ch);
+  }
+  for (let n = Math.ceil(v.n0 / gridStep) * gridStep; n < v.n0 + ch / v.scale; n += gridStep) {
+    const py = Math.round(Y(n)) + 0.5;
+    ctx.moveTo(0, py); ctx.lineTo(cw, py);
+  }
+  ctx.stroke();
 
   // Land and the 10 m / 20 m contours.
   const rings = (list, close) => {
@@ -66,65 +99,114 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null 
     }
   };
   const chart = area?.chart ?? {};
-  ctx.lineWidth = 1;
-  for (const lvl of [20, 10]) {
-    rings(chart.contours?.[lvl], false);
-    ctx.strokeStyle = C.contour;
-    ctx.setLineDash(lvl === 20 ? [3, 3] : []);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  rings(chart.contours?.[20], false);
+  ctx.strokeStyle = C.contour20; ctx.lineWidth = 1; ctx.setLineDash(dashContour20); ctx.stroke();
+  rings(chart.contours?.[10], false);
+  ctx.strokeStyle = C.contour10; ctx.lineWidth = 1.15; ctx.setLineDash(dashNone); ctx.stroke();
+
   rings(chart.land, true);
   ctx.fillStyle = C.land; ctx.fill('evenodd');
-  ctx.strokeStyle = C.landEdge; ctx.stroke();
+  ctx.strokeStyle = C.landEdge; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.stroke();
 
-  // Planned route.
+  // Planned route (dashed) with open waypoint rings.
   if (route?.waypoints?.length > 1) {
     ctx.beginPath();
-    route.waypoints.forEach((w, i) => (i ? ctx.lineTo(X(w.e), Y(w.n)) : ctx.moveTo(X(w.e), Y(w.n))));
-    ctx.strokeStyle = C.route; ctx.lineWidth = 1.5; ctx.setLineDash([8, 4]); ctx.stroke(); ctx.setLineDash([]);
+    for (let i = 0; i < route.waypoints.length; i++) {
+      const w = route.waypoints[i];
+      if (i) ctx.lineTo(X(w.e), Y(w.n)); else ctx.moveTo(X(w.e), Y(w.n));
+    }
+    ctx.strokeStyle = C.route; ctx.lineWidth = 1.5; ctx.setLineDash(dashRoute); ctx.stroke(); ctx.setLineDash(dashNone);
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < route.waypoints.length; i++) {
+      const wx = X(route.waypoints[i].e), wy = Y(route.waypoints[i].n);
+      ctx.beginPath(); ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = C.sea; ctx.fill();
+      ctx.strokeStyle = C.route; ctx.stroke();
+    }
   }
 
   const S = record.samples;
   const now = record.at(t);
-  // Own track: sailed so far solid, the rest faint.
+  const nowX = now ? X(now.e) : -999, nowY = now ? Y(now.n) : -999;
+
+  // Own track: faint dashed ahead, bold solid where sailed, plus time ticks.
   if (S.length > 1) {
-    ctx.lineWidth = 2;
-    ctx.beginPath();
     let k = 0;
-    for (; k < S.length && S[k].t <= t; k++) (k ? ctx.lineTo(X(S[k].e), Y(S[k].n)) : ctx.moveTo(X(S[k].e), Y(S[k].n)));
-    ctx.strokeStyle = C.own; ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(X(S[Math.max(0, k - 1)].e), Y(S[Math.max(0, k - 1)].n));
-    for (; k < S.length; k++) ctx.lineTo(X(S[k].e), Y(S[k].n));
-    ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
+    while (k < S.length && S[k].t <= t) k++;
+    if (k < S.length) {
+      ctx.beginPath();
+      const s0 = S[Math.max(0, k - 1)];
+      ctx.moveTo(X(s0.e), Y(s0.n));
+      for (let i = k; i < S.length; i++) ctx.lineTo(X(S[i].e), Y(S[i].n));
+      ctx.strokeStyle = C.own; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.1; ctx.setLineDash(dashAhead);
+      ctx.stroke(); ctx.setLineDash(dashNone); ctx.globalAlpha = 1;
+    }
+    if (k > 1) {
+      ctx.beginPath();
+      ctx.moveTo(X(S[0].e), Y(S[0].n));
+      for (let i = 1; i < k; i++) ctx.lineTo(X(S[i].e), Y(S[i].n));
+      ctx.strokeStyle = C.own; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+    }
+    // Start marker.
+    ctx.beginPath(); ctx.arc(X(S[0].e), Y(S[0].n), 3, 0, Math.PI * 2);
+    ctx.fillStyle = C.sea; ctx.fill();
+    ctx.strokeStyle = C.own; ctx.lineWidth = 1.4; ctx.stroke();
+
+    // Time ticks along the sailed track.
+    const dur = record.duration;
+    const tickS = dur <= 600 ? 60 : dur <= 1500 ? 120 : dur <= 3600 ? 300 : 600;
+    let lastTx = -999, lastTy = -999;
+    ctx.font = '9.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    ctx.textBaseline = 'middle';
+    for (let i = 1; i < k; i++) {
+      const bucket = Math.floor(S[i].t / tickS);
+      if (bucket <= Math.floor(S[i - 1].t / tickS)) continue;
+      const tx = X(S[i].e), ty = Y(S[i].n);
+      if (Math.hypot(tx - lastTx, ty - lastTy) < 34 || Math.hypot(tx - nowX, ty - nowY) < 28) continue;
+      lastTx = tx; lastTy = ty;
+      const hr = S[i].hdg * RAD;
+      const px = Math.cos(hr), py = Math.sin(hr);
+      ctx.strokeStyle = C.own; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.moveTo(tx - px * 4, ty - py * 4); ctx.lineTo(tx + px * 4, ty + py * 4); ctx.stroke();
+      ctx.globalAlpha = 1;
+      const sec = bucket * tickS;
+      const mm = Math.floor(sec / 60), hh = Math.floor(mm / 60);
+      const stamp = hh > 0
+        ? `${String(hh).padStart(2, '0')}:${String(mm % 60).padStart(2, '0')}`
+        : `${String(mm).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      ctx.fillStyle = C.muted;
+      ctx.textAlign = px >= 0 ? 'left' : 'right';
+      ctx.fillText(stamp, tx + px * 7, ty + py * 7);
+    }
   }
 
-  // Alert events along the track, up to now.
-  for (const ev of record.events) {
-    if (ev.t > t || ev.kind !== 'alert') continue;
-    const p = record.at(ev.t);
-    if (!p) continue;
-    const x = X(p.e), y = Y(p.n);
-    ctx.fillStyle = ev.level === 'alarm' ? C.alarm : ev.level === 'warning' ? C.warning : C.caution;
-    ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x + 4, y); ctx.lineTo(x, y + 4); ctx.lineTo(x - 4, y); ctx.closePath(); ctx.fill();
-  }
-
-  // Ships at this moment, each with a trail over the last minute or so.
-  const hull = (x, y, hdg, L, B, fill, stroke) => {
-    const len = Math.max(9, L * v.scale), wid = Math.max(4, B * v.scale);
+  // Ships at this moment, each with a muted trail and scaled hull symbol.
+  const hull = (x, y, hdg, L, B, fill, stroke, vecScale, vecColor) => {
+    const len = Math.max(10, Math.min(34, L * v.scale));
+    const wid = Math.max(4.5, Math.min(11, B * v.scale));
     ctx.save();
     ctx.translate(x, y); ctx.rotate(hdg * RAD);
+    if (vecScale > 0) {
+      ctx.beginPath(); ctx.moveTo(0, -len / 2); ctx.lineTo(0, -len / 2 - len * vecScale);
+      ctx.strokeStyle = vecColor || stroke || fill; ctx.lineWidth = 1.1; ctx.globalAlpha = 0.72; ctx.stroke(); ctx.globalAlpha = 1;
+    }
     ctx.beginPath();
-    ctx.moveTo(0, -len / 2); ctx.lineTo(wid / 2, -len / 6); ctx.lineTo(wid / 2, len / 2); ctx.lineTo(-wid / 2, len / 2); ctx.lineTo(-wid / 2, -len / 6); ctx.closePath();
+    ctx.moveTo(0, -len / 2);
+    ctx.lineTo(wid / 2, -len / 5);
+    ctx.lineTo(wid / 2, len / 2);
+    ctx.lineTo(-wid / 2, len / 2);
+    ctx.lineTo(-wid / 2, -len / 5);
+    ctx.closePath();
     if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.25; ctx.stroke(); }
     ctx.restore();
   };
   if (now) {
     const idx = S.indexOf(now);
     const trail = new Map();
-    for (let j = Math.max(0, idx - 12); j <= idx; j++) {
+    for (let j = Math.max(0, idx - 48); j <= idx; j++) {
       const tr = S[j].traffic;
       for (let i = 0; i < tr.length; i += 4) {
         let a = trail.get(tr[i]);
@@ -132,7 +214,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null 
         a.push(tr[i + 1], tr[i + 2]);
       }
     }
-    ctx.font = '11px system-ui, sans-serif';
+    ctx.font = labelFont;
     ctx.textBaseline = 'middle';
     const tr = now.traffic;
     for (let i = 0; i < tr.length; i += 4) {
@@ -141,29 +223,88 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null 
       const a = trail.get(id);
       if (a && a.length > 2) {
         ctx.beginPath();
-        for (let k = 0; k < a.length; k += 2) (k ? ctx.lineTo(X(a[k]), Y(a[k + 1])) : ctx.moveTo(X(a[k]), Y(a[k + 1])));
-        ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
+        for (let m = 0; m < a.length; m += 2) (m ? ctx.lineTo(X(a[m]), Y(a[m + 1])) : ctx.moveTo(X(a[m]), Y(a[m + 1])));
+        ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
       }
-      hull(X(e), Y(n), h, info.L, info.B, null, C.ship);
+      const sx = X(e), sy = Y(n);
+      hull(sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
         ctx.fillStyle = C.muted; ctx.textAlign = 'left';
-        ctx.fillText(info.name, X(e) + 8, Y(n) - 8);
+        ctx.fillText(info.name, sx + 9, sy - 8);
       }
     }
-    hull(X(now.e), Y(now.n), now.hdg, 0, 0, C.own, null);
   }
 
-  // Scale bar, north mark and the time.
-  const bar = NM * v.scale, x0 = 12, y0 = ch - 14;
-  ctx.strokeStyle = C.text; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(x0, y0 - 4); ctx.lineTo(x0, y0); ctx.lineTo(x0 + bar, y0); ctx.lineTo(x0 + bar, y0 - 4); ctx.stroke();
-  ctx.fillStyle = C.text; ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-  ctx.fillText('1 NM', x0 + bar + 6, y0 + 1);
-  ctx.textAlign = 'right'; ctx.textBaseline = 'top';
-  ctx.fillText('N ↑', cw - 10, 8);
-  if (now) {
-    ctx.textAlign = 'left';
-    ctx.fillText(`HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  helm ${now.helm > 0 ? `${now.helm}° S` : now.helm < 0 ? `${-now.helm}° P` : 'MID'}`, 10, 8);
+  // Alert marks along own track up to now: small triangles in the alert colour.
+  for (const ev of record.events) {
+    if (ev.t > t || ev.kind !== 'alert') continue;
+    const p = record.at(ev.t);
+    if (!p) continue;
+    const x = X(p.e), y = Y(p.n);
+    ctx.fillStyle = ev.level === 'alarm' ? C.alarm : ev.level === 'warning' ? C.warning : C.caution;
+    ctx.strokeStyle = C.sea;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 5.5);
+    ctx.lineTo(x + 5, y + 3.5);
+    ctx.lineTo(x - 5, y + 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
+
+  // Own ship symbol drawn above track and alerts.
+  if (now) hull(nowX, nowY, now.hdg, own?.L ?? 0, own?.B ?? 0, C.own, C.sea, 0.8, C.own);
+
+  // Corner HUD: telemetry (top-left), north arrow (top-right), scale bar (bottom-left).
+  if (now) {
+    const helmStr = now.helm > 0 ? `${now.helm}° S` : now.helm < 0 ? `${-now.helm}° P` : 'MID';
+    const hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  HELM ${helmStr}`;
+    ctx.font = monoFont;
+    const hw = Math.ceil(ctx.measureText(hud).width) + 14;
+    ctx.fillStyle = C.hudBg;
+    ctx.fillRect(8.5, 8.5, hw, 20);
+    ctx.strokeStyle = C.hudBorder; ctx.lineWidth = 1;
+    ctx.strokeRect(8.5, 8.5, hw, 20);
+    ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(hud, 15, 19);
+  }
+
+  // North arrow (top-right corner).
+  const nBoxX = cw - 34.5, nBoxY = 8.5, nCx = cw - 21;
+  ctx.fillStyle = C.hudBg; ctx.fillRect(nBoxX, nBoxY, 26, 38);
+  ctx.strokeStyle = C.hudBorder; ctx.lineWidth = 1; ctx.strokeRect(nBoxX, nBoxY, 26, 38);
+  ctx.fillStyle = C.text; ctx.font = '700 9.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillText('N', nCx, 11);
+  // Right half filled, left half outlined.
+  ctx.beginPath(); ctx.moveTo(nCx, 22); ctx.lineTo(nCx + 5, 41); ctx.lineTo(nCx, 37.5); ctx.closePath();
+  ctx.fillStyle = C.text; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(nCx, 22); ctx.lineTo(nCx - 5, 41); ctx.lineTo(nCx, 37.5); ctx.closePath();
+  ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.stroke();
+
+  // Scale bar in NM (bottom-left corner).
+  const nmPx = NM * v.scale;
+  const scaleNm = nmPx > 260 ? 0.25 : nmPx > 130 ? 0.5 : nmPx > 55 ? 1 : nmPx > 26 ? 2 : 5;
+  const barW = scaleNm * nmPx;
+  const sLabel = `${scaleNm} NM`;
+  ctx.font = monoFont;
+  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
+  const sBoxW = Math.round(barW) + sLabW + 22;
+  const sx0 = 14, sy0 = ch - 16;
+  ctx.fillStyle = C.hudBg; ctx.fillRect(8.5, ch - 29.5, sBoxW, 21);
+  ctx.strokeStyle = C.hudBorder; ctx.lineWidth = 1; ctx.strokeRect(8.5, ch - 29.5, sBoxW, 21);
+  const halfW = barW / 2;
+  ctx.fillStyle = C.text; ctx.fillRect(sx0, sy0 - 3, halfW, 3.5);
+  ctx.strokeStyle = C.text; ctx.lineWidth = 1;
+  ctx.strokeRect(sx0 + 0.5, sy0 - 3, barW, 3.5);
+  ctx.beginPath();
+  ctx.moveTo(sx0 + 0.5, sy0 - 6); ctx.lineTo(sx0 + 0.5, sy0 + 0.5);
+  ctx.moveTo(sx0 + halfW + 0.5, sy0 - 5); ctx.lineTo(sx0 + halfW + 0.5, sy0 + 0.5);
+  ctx.moveTo(sx0 + barW + 0.5, sy0 - 6); ctx.lineTo(sx0 + barW + 0.5, sy0 + 0.5);
+  ctx.stroke();
+  ctx.fillStyle = C.text; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(sLabel, sx0 + barW + 7, sy0 - 2.5);
+
   return v;
 }

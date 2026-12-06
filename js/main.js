@@ -26,7 +26,7 @@ import { MODES, briefing, noteAlerts, lateAlarms, assess, createCoach, spokenAle
 import { drawReplay } from './replay.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.7.2';
+export const APP_VERSION = '0.7.3';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -871,7 +871,7 @@ function setReplayTime(t) {
   $('#replay-time').value = String(Math.round(v));
   $('#replay-clock').textContent = clock(v);
   replay.t = v;
-  replay.view = drawReplay($('#replay-canvas'), { area: s.area, record: s.record, t: v, route: app.ecdis.state.plan.route, view: replay.view });
+  replay.view = drawReplay($('#replay-canvas'), { area: s.area, record: s.record, t: v, route: app.ecdis.state.plan.route, view: replay.view, own: s.own.spec });
 }
 
 function playReplay(on) {
