@@ -176,10 +176,12 @@ export function waveAllowance(sea, L) {
  * amidships (mean draught, mean squat and heel sinkage), each over the depth
  * below that point. `clearance` is the physical gap (zero means aground);
  * `net` takes the wave allowance off it and is what the UKC alarm watches.
+ * With `covers`, only the points the chart covers count: `known` is false when any
+ * point is off the chart, and `ukc`, `net` and `at` are null when none is on it.
  * @param {object} ship own ship (e, n, heading, speed, rot, spec)
  * @param {object} c loading condition
  * @param {(e:number, n:number) => number} depthAt seabed height (negative under water)
- * @param {{windFrom?:number, windKn?:number, sea?:string}} env
+ * @param {{windFrom?:number, windKn?:number, sea?:string, covers?:(e:number, n:number) => boolean}} env
  */
 export function keelClearance(ship, c, depthAt, env = {}) {
   const { bow, stern } = footprint(ship);
@@ -200,22 +202,25 @@ export function keelClearance(ship, c, depthAt, env = {}) {
   const sq = squat(c, c.mean, modelDepth, ship.speed);
   const sink = heelSinkage(c.B, heelNow.total);
   const side = Math.sign(heelNow.total);   // +1 heeled to starboard
+  const covers = env.covers ?? (() => true);
   const points = [
-    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0 },
-    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0 },
-    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0 },
-    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink },
-    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink }
+    { at: 'bow', depth: dBow, draft: c.fwd, squat: sq.bow, heel: 0, charted: covers(bow[0], bow[1]) },
+    { at: 'stern', depth: dStern, draft: c.aft, squat: sq.stern, heel: 0, charted: covers(stern[0], stern[1]) },
+    { at: 'keel amidships', depth: dMid, draft: c.mean, squat: sq.mid, heel: 0, charted: covers(ship.e, ship.n) },
+    { at: 'port bilge', depth: dPort, draft: c.mean, squat: sq.mid, heel: -side * sink, charted: covers(ship.e - sx, ship.n - sy) },
+    { at: 'starboard bilge', depth: dStbd, draft: c.mean, squat: sq.mid, heel: side * sink, charted: covers(ship.e + sx, ship.n + sy) }
   ];
+  // The least clearance over the points the chart covers; off its coverage the depth is unknown.
   let worst = null;
   for (const p of points) {
     p.clearance = p.depth - p.draft - p.squat - p.heel;
-    if (!worst || p.clearance < worst.clearance) worst = p;
+    if (p.charted && (!worst || p.clearance < worst.clearance)) worst = p;
   }
   const allowance = waveAllowance(env.sea, c.L);
   return {
-    depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max, ukc: worst.clearance, net: worst.clearance - allowance,
-    at: worst.at, points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
+    depth: Math.min(dBow, dStern, dMid, dPort, dStbd), modelDepth, squat: sq.max,
+    ukc: worst ? worst.clearance : null, net: worst ? worst.clearance - allowance : null, at: worst?.at ?? null,
+    known: points.every((p) => p.charted), points, allowance, heel: heelNow, heelSink: sink, fnh: sq.fnh, blockage: sq.blockage,
     squatBow: sq.bow, squatStern: sq.stern, icorels: sq.icorels
   };
 }

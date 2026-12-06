@@ -142,8 +142,9 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
       }
       rec.samples.push({
         t: s.time, e: own.e, n: own.n, hdg: own.heading, stw: own.speed / KN, sog: sogKn,
-        // The helm order; in NFU (no order) the rudder angle. The steering mode and the autopilot's set heading with it.
-        helm: own.helm ?? own.rudder ?? 0, rudder: own.rudder ?? 0, steer: s.steering?.mode ?? 'hand',
+        // The helm order (in NFU and on the autopilot the rudder angle), the rudder angle, the
+        // steering mode and the autopilot's set heading.
+        helm: s.steering?.mode === 'hand' ? own.helm ?? 0 : own.rudder ?? 0, rudder: own.rudder ?? 0, steer: s.steering?.mode ?? 'hand',
         set: s.steering?.mode === 'auto' ? s.steering.setHeading : null,
         telegraph: own.telegraph, ukc: s.ukc?.net ?? null, traffic
       });
@@ -213,10 +214,12 @@ export function noteAlerts(rec, list, t, clockNow) {
     now.add(a.id);
     let m = open.get(a.id);
     if (!m || (m.acked && a.state === 'unack')) m = openAlert(rec, a, t, clockNow);
-    if (a.level !== m.level && a.state === 'unack') {
-      // A warning escalated to an alarm is an alarm from then on: recorded, and timed from then.
-      if (a.level === 'alarm') { m.since = clockNow; m.t = t; rec.event(t, 'alert', `Escalated to an alarm: ${a.text}`, { level: 'alarm', id: a.id }); }
-      m.level = a.level;
+    // A warning escalated to an alarm is an alarm from then on: recorded, and timed from then.
+    // An alert waiting for acknowledgement keeps the highest level it reached, and its clock, if
+    // its condition eases or clears and comes back: it is the same alert, still unacknowledged.
+    if (a.level === 'alarm' && m.level !== 'alarm' && a.state === 'unack') {
+      m.since = clockNow; m.t = t; m.level = 'alarm';
+      rec.event(t, 'alert', `Escalated to an alarm: ${a.text}`, { level: 'alarm', id: a.id });
     }
     m.rectified = a.state === 'rectified';
     if (!m.acked && a.state === 'ack') ackOpen(rec, m, a.id, t, clockNow);
@@ -274,10 +277,12 @@ export function assess(session, ctx = {}) {
   const enc = ctx.encounters ?? [];
   const scored = enc.filter((r) => r.score && Number.isFinite(r.score.total));
   const worst = scored.length ? scored.reduce((a, b) => (b.score.total < a.score.total ? b : a)) : null;
-  const mean = scored.length ? Math.round(scored.reduce((a, r) => a + r.score.total, 0) / scored.length) : null;
+  // Judged on the mean itself; the rounded figure is only what the row shows.
+  const meanRaw = scored.length ? scored.reduce((a, r) => a + r.score.total, 0) / scored.length : null;
+  const mean = meanRaw === null ? null : Math.round(meanRaw);
   rows.push({
     id: 'encounters', label: `Encounters handled (mean score, exercise rubric; pass at ${EXERCISE_GUIDE.encounterPass})`,
-    pass: mean === null ? null : mean >= EXERCISE_GUIDE.encounterPass,
+    pass: meanRaw === null ? null : meanRaw >= EXERCISE_GUIDE.encounterPass,
     value: scored.length ? `${mean} / 100 over ${scored.length}; lowest ${worst.score.total} (${worst.name})` : 'No encounter to judge',
     at: worst ? worst.firstRisk : null
   });

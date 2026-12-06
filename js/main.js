@@ -134,10 +134,15 @@ async function startSession(opts, { brief = false } = {}) {
   app.lastAlerts = [];
   app.ecdis.setArea(area);
   app.ecdis.setSession(session);
-  // Each run starts with the radar transmitting, no trial and nothing armed; AUTO ACQ shows the
-  // new tracker's state. The trainee's own plan, made before a familiarisation run, is put back.
-  const rs = app.radar.state;
-  rs.standby = false; rs.acq = false; rs.trial.on = false;
+  // Each run starts from the radar's own settings (range, presentation, gain, clutter, vectors,
+  // transmitting, no trial and nothing armed), not what the practice left them at; AUTO ACQ shows
+  // the new tracker's state. The trainee's own plan, made before a familiarisation run, is put back.
+  app.radar.reset();
+  const rs = app.radar.state, rp = $('#radar-panel');
+  for (const name of ['gain', 'sea']) rp.querySelector(`[name="${name}"]`).value = String(Math.round(rs[name] * 100));
+  rp.querySelector('[name="trialCourse"]').value = String(rs.trial.course);
+  rp.querySelector('[name="trialSpeed"]').value = String(rs.trial.speed);
+  rp.querySelector('[name="trialDelay"]').value = String(rs.trial.delayMin);
   session.radarTx = true;
   syncRadarButtons();
   if (opts.plan) app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map((w) => ({ ...w })), { name: opts.plan.name }));
@@ -225,7 +230,7 @@ function bindExercise() {
   $('#result').addEventListener('close', () => {
     const paused = app.debriefPaused;
     app.debriefPaused = null;
-    if (paused && paused === app.session && !paused.result) pause(false);
+    if (paused && paused === app.session && !paused.result && !document.querySelector('dialog[open]')) pause(false);
   });
   $('#btn-again').addEventListener('click', async () => { app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   bindReplay();
@@ -323,7 +328,13 @@ function bindConning() {
     $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
   });
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
-  $('#btn-restart').addEventListener('click', () => { $('#result').close(); $('#setup').showModal(); });
+  // New session: the run (and any debrief's resume) holds while the setup is open.
+  $('#btn-restart').addEventListener('click', () => {
+    app.debriefPaused = null;
+    $('#result').close();
+    if (app.session) pause(true);
+    $('#setup').showModal();
+  });
   $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
 }
 
@@ -450,6 +461,10 @@ function bindKeys(win = window) {
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
 function bindPanelWindow(w) {
   bindKeys(w);
+  // From the moment a dialog opens in the page, the panel's window takes no clicks or edits
+  // (before the next frame makes it inert).
+  const hold = (ev) => { if (document.querySelector('dialog[open]')) { ev.preventDefault(); ev.stopPropagation(); } };
+  for (const type of ['pointerdown', 'click', 'input', 'change', 'wheel']) w.addEventListener(type, hold, { capture: true, passive: false });
   // A hidden page (minimised, or behind a full-screen app) gets no frames: a panel's window
   // shown on another screen then drives the simulation, so its instrument stays live.
   const tick = () => {
@@ -683,10 +698,11 @@ function conditions(session, targets) {
   // A hit at zero distance is a shoal already abeam: still an alarm.
   if (ahead) out.push({ id: 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
-  // Heading control: off the set heading. A warning; not acknowledged in escalateS, an alarm.
+  // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
+  // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
   if (session.steering.offHeading) {
     const prev = app.bam.list(app.bamClock).find((a) => a.id === 'off-heading');
-    const escalate = prev && prev.state === 'unack' && (prev.level === 'alarm' || app.bamClock - prev.since >= STEERING_GUIDE.escalateS);
+    const escalate = prev && (prev.level === 'alarm' || (prev.state === 'unack' && app.bamClock - prev.unackSince >= STEERING_GUIDE.escalateS));
     out.push({ id: 'off-heading', level: escalate ? 'alarm' : 'warning', text: `Off heading: ${Math.abs(session.steering.error).toFixed(0)}° from the set ${pad3(session.steering.setHeading)}° (exercise guide: ${STEERING_GUIDE.offHeadingDeg}° for ${STEERING_GUIDE.offHeadingS} s${escalate ? `, not acknowledged in ${STEERING_GUIDE.escalateS} s` : ''})` });
   }
   // Targets from the sensors (AIS and radar tracks), as IEC 62388 alerts on them: a dangerous
@@ -698,8 +714,9 @@ function conditions(session, targets) {
       out.push({ id: `cpa-${t.id}`, level: 'alarm', category: 'A', source: 'target', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
     }
     // An automatically acquired target is announced until acknowledged (its symbol flashes meanwhile).
-    if (t.kind === 'tt' && t.announce) {
-      out.push({ id: `new-${t.id}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
+    // The alert follows the track, also once it is shown as the AIS target it is paired with.
+    if (t.announce) {
+      out.push({ id: `new-tt${t.kind === 'tt' ? t.number : t.tt}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
       out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
@@ -711,7 +728,8 @@ function conditions(session, targets) {
     // Each excursion is judged against the limit of the leg it happens on, while the route is monitored.
     const rs = app.routeStats;
     const x = Math.abs(r.xtd);
-    if (!r.finished && !session.familiarise) {
+    // Not while planning (paused before the start): an edit to the plan is not a breach.
+    if (!r.finished && !session.familiarise && app.phase === 'run') {
       rs.monitored = true;
       if (x > rs.max) { rs.max = x; rs.maxAt = session.time; }
       const over = x - r.xtdLimit;
@@ -731,8 +749,12 @@ const targetName = (t) => t.kind === 'ais' ? `${t.static.name || t.mmsi}${t.tt ?
 
 /** Whether a category A alert's information is on a screen now: its target on the radar or the ECDIS, the chart on the ECDIS. */
 function shownFor(a) {
-  const ecdis = app.layout === 'bridge' || app.layout === 'ecdis' || !!app.panes?.isOut('ecdis');
-  const radar = app.layout === 'bridge' || app.layout === 'radar' || !!app.panes?.isOut('radar');
+  // On a screen: in the page's layout while the page is shown, or in its own window while that
+  // is shown; the radar's targets only while it transmits.
+  const page = !document.hidden;
+  const on = (name) => (app.panes?.isOut(name) ? app.panes.isOutShown(name) : page && (app.layout === 'bridge' || app.layout === name));
+  const ecdis = on('ecdis');
+  const radar = on('radar') && !app.radar.state.standby;
   return a.source === 'ecdis' ? ecdis : a.source === 'target' ? ecdis || radar : true;
 }
 
@@ -756,7 +778,8 @@ function acknowledge(id = null, { at = 'key' } = {}) {
   const done = app.bam.acknowledge(pick.id, app.bamClock);
   readoutClock = 0;
   const s = app.session;
-  if (s && done && !s.familiarise) noteAck(s.record, pick, s.time, app.bamClock);
+  // Once the run has a result its record is closed: the debrief's grades do not change after it.
+  if (s && done && !s.familiarise && !s.result) noteAck(s.record, pick, s.time, app.bamClock);
   const n = /^new-tt(\d+)$/.exec(done ?? '');
   if (s && n) s.tt.confirm(Number(n[1]));
   const m = /^lost-(tt|ais)(\d+)$/.exec(done ?? '');
@@ -780,6 +803,8 @@ function frame() {
   const now = performance.now();
   // Two drivers at once (in a hand-over) give one frame.
   if (app.lastFrame && now - app.lastFrame < 4) return;
+  // A dialog in the page holds the panels' windows too.
+  app.panes?.setInert(!!document.querySelector('dialog[open]'));
   const dt = app.lastFrame ? Math.min(0.1, (now - app.lastFrame) / 1000) : 0;
   app.lastFrame = now;
   const s = app.session;
@@ -816,7 +841,7 @@ function frame() {
   const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
   if (list) {
     app.sound.update(list);
-    if (!s.familiarise) noteAlerts(s.record, list, s.time, app.bamClock);
+    if (!s.familiarise && !s.result) noteAlerts(s.record, list, s.time, app.bamClock);
     speakNew(s);
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
@@ -865,8 +890,6 @@ function readout(id) {
 function updateConning(s, list) {
   const sen = s.sensors();
   const set = (id, v) => { const el = readout(id); if (el && el.textContent !== v) el.textContent = v; };
-  // A dialog in the page holds the panels' windows too.
-  app.panes?.setInert(!!document.querySelector('dialog[open]'));
   set('c-hdg', `${sen.hdg.toFixed(1).padStart(5, '0')}°`);
   set('c-cog', `${sen.cog.toFixed(1).padStart(5, '0')}°`);
   set('c-sog', `${sen.sog.toFixed(1)} kn`);
@@ -943,9 +966,10 @@ function showDebrief() {
   const rows = s.familiarise ? [] : assess(s, { xtd: app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock), pendingAlarms: pendingAlarms(s.record, app.bamClock) });
   const mark = (p) => (p === true ? '<span class="crit-ok" aria-label="met">✓</span>' : p === false ? '<span class="crit-no" aria-label="not met">✗</span>' : '<span class="crit-na" aria-label="not judged">–</span>');
   // On a long run the replay keeps only its latest part: earlier moments are named, not jumped to.
-  const kept = s.record.start;
-  const show = (t) => (t == null ? '' : t < kept - 1
-    ? `<button type="button" class="jump" disabled title="Before the replay's kept interval (from ${clock(kept)})">${clock(t)}</button>`
+  const kept = s.record.start, last = s.record.duration;
+  // A moment outside the samples kept is named, not jumped to (the replay would show the edge).
+  const show = (t) => (t == null ? '' : t < kept - 0.01 || t > last + 0.01
+    ? `<button type="button" class="jump" disabled title="Outside the replay's kept interval (${clock(kept)} to ${clock(last)})">${clock(t)}</button>`
     : `<button type="button" class="jump" data-jump="${t}" title="Show this moment in the replay">${clock(t)}</button>`);
   $('#criteria tbody').innerHTML = rows.map((c) => `<tr data-crit="${c.id}" data-pass="${c.pass}"><td>${mark(c.pass)}</td><th scope="row">${esc(c.label)}</th><td>${esc(c.value)}</td><td>${show(c.at)}</td></tr>`).join('')
     || '<tr><td colspan="4">Not scored.</td></tr>';

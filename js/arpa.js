@@ -307,7 +307,8 @@ export function associate(tts, aisTargets, guide = TT_GUIDE) {
  * not an AIS target already. An associated pair is shown once, as the AIS
  * target (IEC 62388's default), carrying the track's number; it is judged
  * dangerous on the AIS data it shows, so the alert and the readout agree, and
- * a sleeping AIS target that the radar tracks counts as activated.
+ * a sleeping AIS target that the radar tracks counts as activated. A track
+ * acquired automatically stays announced through the pair until acknowledged.
  */
 export function fuseTargets(tts, aisTargets, guide = TT_GUIDE) {
   const pairs = associate(tts, aisTargets, guide);
@@ -319,7 +320,7 @@ export function fuseTargets(tts, aisTargets, guide = TT_GUIDE) {
     // Reports stopped but the radar still has it: the track stands in.
     if (a.state === 'lost') { pairs.delete(tt.id); continue; }
     out.push({
-      ...a, tt: tt.number, ttId: tt.id,
+      ...a, tt: tt.number, ttId: tt.id, announce: !!tt.announce,
       state: a.state === 'sleeping' ? 'activated' : a.state
     });
   }

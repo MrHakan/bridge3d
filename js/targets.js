@@ -85,17 +85,20 @@ export function trialApproach(own, trial, tgt, { horizon = TARGET_GUIDE.tcpaMin 
   const closest = (pe, pn, ve, vn, t0, t1) => {
     const v2 = ve * ve + vn * vn;
     const u = v2 < 1e-9 ? 0 : Math.min(t1 - t0, Math.max(0, -(pe * ve + pn * vn) / v2));
-    return { cpa: Math.hypot(pe + ve * u, pn + vn * u), tcpa: t0 + u };
+    return { cpa: Math.hypot(pe + ve * u, pn + vn * u), tcpa: t0 + u, u };
   };
   // On equal distances the earlier time stands, so a delay alone never moves the answer.
   const nearer = (a, b) => (!a ? b : !b ? a : b.cpa < a.cpa - 1e-6 ? b : a);
   const leg1 = td > 0 ? closest(de, dn, r1e, r1n, 0, td) : null;
   const leg2 = closest(d2e, d2n, r2e, r2n, td, Infinity);
-  // The closest approach of all, and each leg's own closest approach judged inside the guide's
-  // time window: a pass inside the window is dangerous even if a closer one comes after it.
-  const inWindow = (a) => (a && a.tcpa < horizon ? a : null);
-  const window = nearer(inWindow(leg1), inWindow(leg2)) ?? { cpa: Infinity, tcpa: Infinity };
-  return { ...nearer(leg1, leg2), window };
+  // The closest approach of all, and each leg's own approach judged inside the guide's time
+  // window: a pass inside the window is dangerous even if a closer one comes after it. A leg
+  // counts only if the target closes on it (its closest point is not where the leg starts), so a
+  // leg opening now does not hide a closer pass on the next, and a delay alone changes nothing.
+  const inWindow = (a) => (a && a.u > 1e-9 && a.tcpa < horizon ? a : null);
+  const w = nearer(inWindow(leg1), inWindow(leg2));
+  const all = nearer(leg1, leg2);
+  return { cpa: all.cpa, tcpa: all.tcpa, window: w ? { cpa: w.cpa, tcpa: w.tcpa } : { cpa: Infinity, tcpa: Infinity } };
 }
 
 /** Whether a CPA/TCPA pair is inside the guide limits (a trial is judged on its own time window). */

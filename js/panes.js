@@ -275,8 +275,13 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     if (!p.w.closed) p.w.close();
     apply();
     onChange();
-    // Back in the page, the focus lands on the panel's POP OUT button (not lost on the body).
-    if (hadFocus || doc.activeElement === doc.body || !doc.activeElement) popButton(name)?.focus({ preventScroll: true });
+    // Back in the page, the focus lands on the panel's POP OUT button (not lost on the body), or,
+    // when the layout does not show the panel, on the layout button that does.
+    if (hadFocus || doc.activeElement === doc.body || !doc.activeElement) {
+      const b = popButton(name);
+      const to = b && b.getClientRects().length ? b : doc.querySelector(`[data-layout-btn="${name}"]`);
+      to?.focus({ preventScroll: true });
+    }
   }
 
   // The panel's window wears the page's palette and effects setting.
@@ -297,6 +302,8 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     get out() { return [...wins.keys()]; },
     /** Whether a panel is in its own window. */
     isOut: (name) => wins.has(name),
+    /** Whether a panel in its own window is on a screen (not closed or minimised). */
+    isOutShown(name) { const p = wins.get(name); return !!p && !p.w.closed && !p.w.document.hidden; },
     /** Whether a panel's window is shown (on another screen while the page is hidden). */
     shown() {
       for (const p of wins.values()) if (!p.w.closed && !p.w.document.hidden) return true;

@@ -39,8 +39,9 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
  * @param {object} own own ship's state (heading, rot in °/s, rudder, helm, spec, handling)
+ * @param {{onMode?: (mode: string) => void}} [o] told of each change of mode, once it is made
  */
-export function createSteering(own) {
+export function createSteering(own, { onMode = null } = {}) {
   const st = {
     mode: 'hand',
     /** Autopilot: set heading (°) and rudder limit (°). */
@@ -62,6 +63,7 @@ export function createSteering(own) {
       if (mode === 'hand') own.helm = Math.round(clamp(own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX));
       if (mode === 'nfu') st.tiller = 0;
       st.mode = mode;
+      onMode?.(mode);
     },
     /** Changes the set heading by delta degrees (autopilot). */
     turnBy(delta) { st.setHeading = norm360(Math.round(st.setHeading + delta)); st.turning = true; },

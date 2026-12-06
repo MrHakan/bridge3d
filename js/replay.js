@@ -13,6 +13,8 @@ const NM = 1852;
 const RAD = Math.PI / 180;
 
 /** The world box the plot shows: own track plus a margin, at the canvas's aspect. */
+const DEFAULT_SHIP = Object.freeze({ L: 100, B: 16, name: '' });
+
 export function replayView(record, w, h, marginM = 0.8 * NM) {
   let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity;
   for (const s of record.samples) {
@@ -236,28 +238,25 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
     ctx.restore();
   };
   if (now) {
-    const idx = S.indexOf(now);
-    const trail = new Map();
-    for (let j = Math.max(0, idx - 48); j <= idx; j++) {
-      const tr = S[j].traffic;
-      for (let i = 0; i < tr.length; i += 4) {
-        let a = trail.get(tr[i]);
-        if (!a) trail.set(tr[i], (a = []));
-        a.push(tr[i + 1], tr[i + 2]);
-      }
-    }
+    const idx = S.indexOf(now), from = Math.max(0, idx - 48);
     ctx.font = labelFont;
     ctx.textBaseline = 'middle';
     const tr = now.traffic;
     for (let i = 0; i < tr.length; i += 4) {
       const id = tr[i], e = tr[i + 1], n = tr[i + 2], h = tr[i + 3];
-      const info = record.ships.get(id) ?? { L: 100, B: 16, name: '' };
-      const a = trail.get(id);
-      if (a && a.length > 2) {
-        ctx.beginPath();
-        for (let m = 0; m < a.length; m += 2) (m ? ctx.lineTo(X(a[m]), Y(a[m + 1])) : ctx.moveTo(X(a[m]), Y(a[m + 1])));
-        ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1;
+      const info = record.ships.get(id) ?? DEFAULT_SHIP;
+      // Its trail over the last samples, straight from the record (nothing built per frame).
+      let points = 0;
+      ctx.beginPath();
+      for (let j = from; j <= idx; j++) {
+        const st = S[j].traffic;
+        for (let m = 0; m < st.length; m += 4) {
+          if (st[m] !== id) continue;
+          if (points++) ctx.lineTo(X(st[m + 1]), Y(st[m + 2])); else ctx.moveTo(X(st[m + 1]), Y(st[m + 2]));
+          break;
+        }
       }
+      if (points > 1) { ctx.strokeStyle = C.ship; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1; }
       const sx = X(e), sy = Y(n);
       hull(sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
@@ -269,7 +268,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
 
   // Alert marks along own track up to now: small triangles in the alert colour.
   for (const ev of record.events) {
-    if (ev.t > t || ev.kind !== 'alert') continue;
+    if (ev.t > t || ev.t < record.start || ev.kind !== 'alert') continue;
     const p = record.at(ev.t);
     if (!p) continue;
     const x = X(p.e), y = Y(p.n);
@@ -290,8 +289,12 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
 
   // Corner HUD: telemetry (top-left), north arrow (top-right), scale bar (bottom-left).
   if (now) {
-    const helmStr = now.helm > 0 ? `${now.helm}° S` : now.helm < 0 ? `${-now.helm}° P` : 'MID';
-    const hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  HELM ${helmStr}`;
+    // The trainee's order as it was given: the helm order in hand steering, the rudder angle in
+    // NFU, the set heading on the autopilot (its rudder is the autopilot's, not an order).
+    const side = (v) => { const r = Math.round(v); return r > 0 ? `${r}° S` : r < 0 ? `${-r}° P` : 'MID'; };
+    const order = now.steer === 'auto' && now.set !== null ? `AUTO ${String(Math.round(now.set) % 360).padStart(3, '0')}°`
+      : now.steer === 'nfu' ? `NFU RUDDER ${side(now.rudder)}` : `HELM ${side(now.helm)}`;
+    const hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  ${order}`;
     ctx.font = monoFont;
     const hw = Math.ceil(ctx.measureText(hud).width) + 14;
     ctx.fillStyle = C.hudBg;

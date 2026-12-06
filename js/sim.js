@@ -117,7 +117,7 @@ export function createSession(area, opts = {}) {
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
     // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
-    steering: createSteering(own),
+    steering: createSteering(own, { onMode: (mode) => onSteerMode(mode) }),
     vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
     stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
@@ -183,46 +183,61 @@ export function createSession(area, opts = {}) {
   };
 
   // The trainee's orders, as the encounter log reads them (js/colreg/debrief.js knows helm and
-  // engine orders): in HAND the helm order; in NFU the rudder angle the tiller was let go at,
-  // timed from when it was put over; on the autopilot a new set heading, as a helm order to that
-  // side (`label` names it for the debrief). The autopilot's own rudder orders are not the trainee's.
-  const trainee = { helm: null, telegraph: null, set: null, heldSince: null, mode: null };
+  // engine orders): in HAND the helm order; in NFU the rudder angle, from when the tiller is put
+  // over (kept up to date while it is held, so a hold through the end of the run still counts);
+  // on the autopilot a new set heading, as a helm order to that side (`label` names it for the
+  // debrief). The autopilot's own rudder orders are not the trainee's. A change of steering mode
+  // takes its baseline at once (see `onSteerMode`), so an order in the same step still counts.
+  const trainee = { helm: null, telegraph: null, set: null, nfu: null };
+  const nfuLabel = (h) => `NFU, rudder ${h === 0 ? 'midships' : `${Math.abs(h)}° ${h > 0 ? 'starboard' : 'port'}`}`;
+  function closeNfu() {
+    const o = trainee.nfu;
+    if (!o) return;
+    trainee.nfu = null;
+    const orders = s.encounters.orders;
+    // A tap that did not move the rudder is not an order.
+    if (o.value === o.from && orders[orders.length - 1] === o) orders.pop();
+    else trainee.helm = o.value;
+  }
+  function onSteerMode(mode) {
+    if (trainee.telegraph === null) return;   // before the first step: the first look takes them all
+    closeNfu();
+    if (mode === 'hand') trainee.helm = Math.round(own.helm ?? 0);
+    else if (mode === 'nfu') trainee.helm = Math.round(own.rudder ?? 0);
+    else trainee.set = s.steering.setHeading;
+  }
   function noteTraineeOrders() {
     const log = s.encounters, st = s.steering, time = s.time;
-    const first = trainee.telegraph === null;
-    const push = (kind, value, from, at = time, label = null) => {
-      if (first) return;
-      const prev = log.orders[log.orders.length - 1];
-      log.orders.push({ index: log.orders.length, time: Math.max(at, prev?.time ?? at), kind, value, from, ...(label ? { label } : {}) });
-    };
-    if (own.telegraph !== trainee.telegraph) { push('engine', own.telegraph, trainee.telegraph); trainee.telegraph = own.telegraph; }
-    if (st.mode === 'hand') {
-      const h = Math.round(own.helm ?? 0);
-      // Taking over in hand keeps the rudder she has: the trainee's first order is the next one.
-      if (trainee.mode !== 'hand') trainee.helm = h;
-      else if (h !== trainee.helm) { push('helm', h, trainee.helm); trainee.helm = h; }
-    } else if (st.mode === 'nfu') {
-      if (st.tiller) trainee.heldSince ??= time;
-      else if (trainee.heldSince !== null) {
-        const h = Math.round(own.rudder ?? 0);
-        if (h !== trainee.helm) push('helm', h, trainee.helm, trainee.heldSince, `NFU, rudder ${h === 0 ? 'midships' : `${Math.abs(h)}° ${h > 0 ? 'starboard' : 'port'}`}`);
-        trainee.helm = h;
-        trainee.heldSince = null;
-      }
+    if (trainee.telegraph === null) {
+      trainee.telegraph = own.telegraph;
+      trainee.helm = Math.round((st.mode === 'hand' ? own.helm : own.rudder) ?? 0);
+      trainee.set = st.setHeading;
     } else {
-      trainee.set ??= st.setHeading;
-      const d = Math.round(((st.setHeading - trainee.set) % 360 + 540) % 360 - 180);
-      if (d) {
-        const h = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, d));
-        push('helm', h, trainee.helm, time, `Autopilot to ${String(Math.round(st.setHeading)).padStart(3, '0')}° (${Math.abs(d)}° to ${d > 0 ? 'starboard' : 'port'})`);
-        trainee.helm = h;
-        trainee.set = st.setHeading;
+      const push = (kind, value, from, label = null) => {
+        const o = { index: log.orders.length, time, kind, value, from, ...(label ? { label } : {}) };
+        log.orders.push(o);
+        return o;
+      };
+      if (own.telegraph !== trainee.telegraph) { push('engine', own.telegraph, trainee.telegraph); trainee.telegraph = own.telegraph; }
+      if (st.mode === 'hand') {
+        const h = Math.round(own.helm ?? 0);
+        if (h !== trainee.helm) { push('helm', h, trainee.helm); trainee.helm = h; }
+      } else if (st.mode === 'nfu') {
+        const h = Math.round(own.rudder ?? 0);
+        if (st.tiller && !trainee.nfu) trainee.nfu = push('helm', h, trainee.helm, nfuLabel(h));
+        else if (trainee.nfu && trainee.nfu.value !== h) { trainee.nfu.value = h; trainee.nfu.label = nfuLabel(h); }
+        if (!st.tiller) closeNfu();
+      } else {
+        const d = Math.round(((st.setHeading - trainee.set) % 360 + 540) % 360 - 180);
+        if (d) {
+          const h = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, d));
+          push('helm', h, trainee.helm, `Autopilot to ${String(Math.round(st.setHeading)).padStart(3, '0')}° (${Math.abs(d)}° to ${d > 0 ? 'starboard' : 'port'})`);
+          trainee.helm = h;
+          trainee.set = st.setHeading;
+        }
       }
     }
-    if (st.mode !== 'auto') trainee.set = null;
-    if (st.mode !== 'nfu') trainee.heldSince = null;
-    trainee.mode = st.mode;
-    log.last = { helm: trainee.helm ?? 0, telegraph: own.telegraph };
+    log.last = { helm: trainee.nfu ? trainee.nfu.value : trainee.helm ?? 0, telegraph: own.telegraph };
   }
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -241,13 +256,6 @@ export function createSession(area, opts = {}) {
       const xs = b.line.filter((_, k) => k % 2 === 0), ys = b.line.filter((_, k) => k % 2 === 1);
       return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
-
-  function hullCharted(charted) {
-    const h = own.heading * RAD, L = own.spec.L / 2, half = own.spec.B * 0.45;
-    const fe = Math.sin(h) * L, fn = Math.cos(h) * L, be = Math.cos(h) * half, bn = -Math.sin(h) * half;
-    return charted(own.e, own.n) && charted(own.e + fe, own.n + fn) && charted(own.e - fe, own.n - fn)
-      && charted(own.e + be, own.n + bn) && charted(own.e - be, own.n - bn);
-  }
 
   function bridgeStruck(ship) {
     const h = ship.heading * RAD, L = ship.spec.L / 2, reach = ship.spec.L / 2 + ship.spec.B;
@@ -306,18 +314,18 @@ export function createSession(area, opts = {}) {
     const charted = (e, n) => area.covers?.(e, n) !== false;
     const aground = groundingPoints(own, (e, n) => charted(e, n) && scenario.isLand(e, n));
     if (aground.length) return finish('grounding', `Aground — ${aground.join(' and ')} on the shore.`);
-    // Off the chart's coverage the depth is unknown: no reading rather than an invented one, at
-    // any of the hull points the clearance is worked out at (bow, stern, both bilges, amidships).
-    if (!hullCharted(charted)) s.ukc = null;
-    else {
-      const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea });
-      s.ukc = k;
+    // Off the chart's coverage the depth is unknown: no clearance reading while any of the hull
+    // points it is worked out at (bow, stern, both bilges, amidships) is off the chart, but the
+    // bottom where the chart is known still counts.
+    const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea, covers: charted });
+    s.ukc = k.known ? k : null;
+    if (k.known) {
       s.stats.minUkc = Math.min(s.stats.minUkc, k.ukc);
       if (k.net < s.stats.minNet) { s.stats.minNet = k.net; s.stats.minNetAt = s.time; }
-      if (k.ukc <= 0) {
-        const p = k.points.find((x) => x.at === k.at);
-        return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
-      }
+    }
+    if (k.ukc !== null && k.ukc <= 0) {
+      const p = k.points.find((x) => x.at === k.at);
+      return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
     }
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }

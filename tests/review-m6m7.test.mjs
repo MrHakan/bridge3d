@@ -48,6 +48,42 @@ test('on equal distances the earlier time stands: a delay alone does not move th
   assert.equal(isDangerous(now), isDangerous(later));
 });
 
+test('a leg opening now does not hide a dangerous pass on the trial leg', () => {
+  // 100 m now and opening on the present motion; after a 60 s delay the trial brings her back
+  // to 120 m: the closest of all is now, the dangerous pass the later one.
+  const own = { e: 0, n: 0, ve: 0, vn: 0 };
+  const tgt = { e: 100, n: 0, ve: 2, vn: 2 };
+  const trial = { course: Math.atan2(4, 2) * 180 / Math.PI, speed: Math.hypot(4, 2), delay: 60 };
+  const a = trialApproach(own, trial, tgt);
+  assert.ok(Math.abs(a.cpa - 100) < 1e-6 && a.tcpa === 0, 'the closest of all is now');
+  assert.ok(Math.abs(a.window.cpa - 120) < 1e-6 && Math.abs(a.window.tcpa - 170) < 1e-6);
+  assert.ok(a.window.tcpa > 60 && a.window.cpa < TARGET_GUIDE.cpaNm * NM, JSON.stringify(a.window));
+  assert.equal(isDangerous(a), true);
+});
+
+test('orders given in the step a steering mode changes are kept', () => {
+  const s = createSession(fictional, { seed: 4 });
+  s.step();
+  s.steering.setMode('auto');
+  s.steering.turnBy(20);
+  s.step();
+  s.setHelm(-20);
+  s.step();
+  const helm = s.encounters.orders.filter((o) => o.kind === 'helm');
+  assert.deepEqual(helm.map((o) => o.value), [20, -20]);
+  // An NFU hold counts from when the tiller is put over, before it is let go.
+  s.steering.setMode('nfu');
+  s.steering.tiller = -1;
+  for (let i = 0; i < 8; i++) s.step();
+  const held = s.encounters.orders.at(-1);
+  assert.match(held.label, /^NFU, rudder \d+° port$/);
+  assert.ok(held.value < 0);
+  s.setTelegraph(s.own.telegraph + 1);
+  s.step();
+  const times = s.encounters.orders.map((o) => o.time);
+  assert.deepEqual(times, [...times].sort((x, y) => x - y), 'in the order given');
+});
+
 test("NFU and autopilot orders are recorded as the trainee's; the autopilot's rudder is not", () => {
   const s = createSession(fictional, { seed: 4 });
   s.setTelegraph(3);
@@ -165,6 +201,24 @@ test('a warning escalated to an alarm is recorded as an alarm and timed from the
   assert.equal(rec.alarms.filter((e) => e.kind === 'alert').length, 1);
   assert.equal(lateAlarms(rec, 30 + EXERCISE_GUIDE.ackAlarmS - 1).length, 0);
   assert.equal(lateAlarms(rec, 30 + EXERCISE_GUIDE.ackAlarmS + 1).length, 1);
+});
+
+test('an unacknowledged alarm that clears and comes back is the same alarm, on its first clock', () => {
+  const rec = createRecorder();
+  const bam = createAlertManager();
+  const off = (level) => [{ id: 'off-heading', level, text: 'Off heading' }];
+  noteAlerts(rec, bam.update(off('warning'), 0), 0, 0);
+  noteAlerts(rec, bam.update(off('alarm'), 30), 30, 30);
+  noteAlerts(rec, bam.update([], 31), 31, 31);                 // rectified, not acknowledged
+  const r = 31 + EXERCISE_GUIDE.ackAlarmS;                      // the condition returns, past the guide
+  const back = bam.update(off('alarm'), r);
+  assert.equal(back[0].unackSince, r);
+  noteAlerts(rec, back, r, r);
+  assert.equal(rec.alarms.filter((e) => e.kind === 'alert' && e.level === 'alarm').length, 1, 'one alarm');
+  assert.equal(lateAlarms(rec, r).length, 1, 'late from its first escalation');
+  // A warning that eases while waiting keeps the level it reached.
+  noteAlerts(rec, bam.update(off('warning'), r + 1), r + 1, r + 1);
+  assert.equal(lateAlarms(rec, r + 1).length, 1);
 });
 
 test('the briefing lists the criteria the debrief judges, with the encounter pass mark', () => {

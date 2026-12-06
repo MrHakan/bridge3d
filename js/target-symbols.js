@@ -48,7 +48,7 @@ export function drawTargetSymbol(ctx, t, o) {
   const danger = !!t.dangerous;
   const lost = t.state === 'lost';
   // Announced (acquired automatically, not yet acknowledged), whatever the filter's age.
-  const autoNew = t.kind === 'tt' && !!t.announce;
+  const autoNew = !!t.announce;
   // Dangerous, lost and automatically acquired targets flash (half the time hidden) until acknowledged.
   if (o.blink && (danger || lost || autoNew)) return pt;
   syncDpr(dpr);
@@ -78,9 +78,10 @@ export function drawTargetSymbol(ctx, t, o) {
     const bx = x + s * fwBase + c * hb, by = y - c * fwBase + s * hb;
     const cx = x + s * fwBase - c * hb, cy = y - c * fwBase - s * hb;
     if (!sleeping && !lost) {
-      if (vecLen >= 2 * dpr) {
+      // On a delayed trial the bent vector is drawn even when the trial leg itself is short.
+      if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger) && vecLen >= 2 * dpr) {
         const va = Math.atan2(ve, vn) - up * RAD;
-        if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger)) strokeVector(ctx, x, y, Math.sin(va), -Math.cos(va), vecLen, dpr, true, danger);
+        strokeVector(ctx, x, y, Math.sin(va), -Math.cos(va), vecLen, dpr, true, danger);
       }
       // Heading line from the apex with a sharp 90° turn flag when turning.
       if (t.hdg !== null) {
@@ -143,13 +144,15 @@ export function drawTargetSymbol(ctx, t, o) {
         ctx.stroke();
       }
     } else {
-      if (t.state === 'tracking' && vecLen >= 2 * dpr) {
-        const va = Math.atan2(ve, vn) - up * RAD;
-        vsx = Math.sin(va);
-        vsy = -Math.cos(va);
-        hasVec = true;
-        // Dashed, as the AIS vector (SN.1/Circ.243/Rev.2, table 2).
-        if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger)) strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, true, danger);
+      if (t.state === 'tracking') {
+        if (vecLen >= 2 * dpr) {
+          const va = Math.atan2(ve, vn) - up * RAD;
+          vsx = Math.sin(va);
+          vsy = -Math.cos(va);
+          hasVec = true;
+        }
+        // Dashed, as the AIS vector (SN.1/Circ.243/Rev.2, table 2); bent on a delayed trial.
+        if (!trialBend(ctx, x, y, t, o, ve, vn, dpr, danger) && hasVec) strokeVector(ctx, x, y, vsx, vsy, vecLen, dpr, true, danger);
       }
       ctx.lineWidth = (danger ? 2.6 : 1.5) * dpr;
       ctx.lineCap = 'round';
