@@ -37,6 +37,12 @@ export const TT_GUIDE = Object.freeze({
   trendS: 60, steadyS: 180,
   /** A track restarts its gains after this many scans with the plot far off the prediction. */
   manoeuvreScans: 2, manoeuvreSigma: 3.5,
+  /**
+   * A slower manoeuvre shows in the filtered vector instead: from shortly
+   * before the track is steady, a course change over this (deg) or a speed
+   * change over this (kn) within `historyS` restarts the steady clock.
+   */
+  steadyCourseDeg: 5, steadySpeedKn: 1,
   /** Past positions: one every `historyS`, `historyN` kept. */
   historyS: 30, historyN: 6,
   /** Tracks at once (IEC 62388, category 1 ships: 40). */
@@ -136,7 +142,7 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
     if (id === null) return null;
     const t = {
       id, e: plot.e, n: plot.n, ve: 0, vn: 0, k: 1, born: acquired, settled: acquired, last: time, missed: 0, outliers: 0,
-      lostAt: null, history: [], histClock: time, source: plot.source, auto: isAuto,
+      lostAt: null, history: [], histClock: time, vRef: null, source: plot.source, auto: isAuto,
       // An automatically acquired target is announced until the operator acknowledges it.
       announce: isAuto
     };
@@ -239,6 +245,16 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
           t.histClock = time;
           t.history.push({ e: t.e, n: t.n });
           if (t.history.length > guide.historyN) t.history.shift();
+          // Close to steady or steady: the filtered vector turning or changing speed restarts the clock.
+          if (time - t.settled < guide.steadyS - guide.historyS) t.vRef = null;
+          else {
+            if (t.vRef) {
+              const s0 = Math.hypot(t.vRef.ve, t.vRef.vn), s1 = Math.hypot(t.ve, t.vn);
+              const dc = s0 > 1 && s1 > 1 ? Math.abs(((Math.atan2(t.ve, t.vn) - Math.atan2(t.vRef.ve, t.vRef.vn)) * 180 / Math.PI + 540) % 360 - 180) : 0;
+              if (dc > guide.steadyCourseDeg || Math.abs(s1 - s0) > guide.steadySpeedKn * KN) t.settled = Math.max(t.settled, time);
+            }
+            t.vRef = { ve: t.ve, vn: t.vn };
+          }
         }
       }
       // Automatic acquisition: a plot in the zone, not tracked, seen on two scans running.

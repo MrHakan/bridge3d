@@ -121,26 +121,30 @@ function trackRun(seed, { turnAt = null, newHeading = null, until = 240 } = {}) 
   const tgt = runner(1, 6 * NM, 2 * NM, 250, 15);
   const tr = createTracker();
   const snaps = [];
-  let acquired = false;
+  let acquired = false, acqT = null;
   for (let t = TT_GUIDE.scanS; t <= until; t += TT_GUIDE.scanS) {
     if (turnAt !== null && t >= turnAt) tgt.heading = newHeading;
     moveAll([own, tgt], TT_GUIDE.scanS);
     const plots = radarPlots(own, [tgt], { rng });
     tr.scan(t, plots, own);
-    if (!acquired && plots.length) { assert.ok(tr.acquire(tgt.e, tgt.n, t).track); acquired = true; }
+    if (!acquired && plots.length) { assert.ok(tr.acquire(tgt.e, tgt.n, t).track); acquired = true; acqT = t; }
     const L = tr.list(t, { e: own.e, n: own.n, cog: 0, sog: own.speed })[0];
     const truth = approach(ship(own.e, own.n, 0, 12), ship(tgt.e, tgt.n, tgt.heading, 15));
-    if (L) snaps.push({ t, L, truth, heading: tgt.heading });
+    // `since`: time since acquisition, which the tracker's trend and steady times count from.
+    if (L) snaps.push({ t, since: t - acqT, L, truth, heading: tgt.heading });
   }
   return snaps;
 }
 
 test('a tracked target shows a trend after a minute and a steady vector by three', () => {
-  const at = (snaps, t) => snaps.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b));
-  const runs = Array.from({ length: 21 }, (_, i) => trackRun(i + 1));
+  // Times from acquisition.
+  const at = (snaps, t) => snaps.reduce((b, s) => (Math.abs(s.since - t) < Math.abs(b.since - t) ? s : b));
+  const runs = Array.from({ length: 61 }, (_, i) => trackRun(i + 1, { until: 260 }));
   for (const r of runs) {
     assert.equal(at(r, 40).L.state, 'acquiring', 'no vector before the trend time');
     assert.equal(at(r, 70).L.state, 'tracking');
+    assert.equal(at(r, 170).L.steady, false, 'not steady before three minutes');
+    assert.equal(at(r, 185).L.steady, true, 'steady from three minutes');
   }
   const err = (t) => runs.map((r) => {
     const s = at(r, t);
@@ -155,17 +159,28 @@ test('a tracked target shows a trend after a minute and a steady vector by three
   assert.ok(median(e3.map((e) => e.sog)) < 0.4, `SOG ${median(e3.map((e) => e.sog))}`);
   assert.ok(median(e3.map((e) => e.cpa)) < 0.1, `CPA ${median(e3.map((e) => e.cpa))}`);
   assert.ok(median(e3.map((e) => e.tcpa)) < 0.5, `TCPA ${median(e3.map((e) => e.tcpa))}`);
-  assert.ok(e3.filter((e) => e.cpa < 0.3).length >= 20, 'CPA within 0.3 NM in at least 20 of 21 runs');
+  assert.ok(e3.filter((e) => e.cpa < 0.3).length >= 58, 'CPA within 0.3 NM in at least 95 % of the runs');
+  // And at 95 %, the figures IEC 62388 gives for a steady vector (the exercise's guide here).
+  const p95 = (xs) => { const v = [...xs].sort((a, b) => a - b); return v[Math.ceil(0.95 * v.length) - 1]; };
+  for (const [k, lim] of [['cog', 3], ['sog', 0.5], ['cpa', 0.3], ['tcpa', 1]]) {
+    const v = p95(e3.map((e) => e[k]));
+    assert.ok(v < lim, `${k} at 95 %: ${v.toFixed(3)} (guide ${lim})`);
+  }
 });
 
 test('a manoeuvring target is followed: the vector settles within three minutes of the turn', () => {
-  const runs = Array.from({ length: 11 }, (_, i) => trackRun(40 + i, { turnAt: 200, newHeading: 190, until: 420 }));
+  const runs = Array.from({ length: 11 }, (_, i) => trackRun(40 + i, { turnAt: 200, newHeading: 190, until: 700 }));
   const errAfter = (dt) => median(runs.map((r) => {
     const s = r.reduce((b, x) => (Math.abs(x.t - (200 + dt)) < Math.abs(b.t - (200 + dt)) ? x : b));
     return Math.abs(((s.L.cog - 190 + 540) % 360) - 180);
   }));
   assert.ok(errAfter(30) > 20, 'the trend lags the turn at first');
   assert.ok(errAfter(180) < 4, `COG settles: ${errAfter(180)}`);
+  // Steady before the turn, not while the vector turns, steady again once it has settled.
+  const steadyAt = (t) => runs.filter((r) => r.reduce((b, x) => (Math.abs(x.t - t) < Math.abs(b.t - t) ? x : b)).L.steady).length;
+  assert.equal(steadyAt(199), runs.length, 'steady before the turn');
+  assert.equal(steadyAt(300), 0, 'not steady while the vector turns');
+  assert.equal(steadyAt(600), runs.length, 'steady again after the turn');
 });
 
 test('tracks are lost after missed scans, and capacity is limited', () => {
