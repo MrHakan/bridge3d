@@ -3,7 +3,7 @@
  * and on a controller button, and picks the controller's helm and engine
  * axes. Changes apply at once and are kept (see js/input.js for the map).
  */
-import { ACTIONS, keyLabel } from './input.js';
+import { ACTIONS, keyLabel, keyOf } from './input.js';
 
 const AXES = 8;
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -34,7 +34,7 @@ export function bindControls(dlg, { input, onChange }) {
   for (const name of ['helmAxis', 'engineAxis']) {
     form.elements[name].innerHTML = `<option value="-1">None</option>${Array.from({ length: AXES }, (_, i) => `<option value="${i}">Axis ${i}</option>`).join('')}`;
   }
-  $('#pad-axes').innerHTML = Array.from({ length: AXES }, (_, i) => `<div class="pad-axis" data-axis="${i}" hidden><span>Axis ${i}</span><i class="pad-axis-bar"><b></b></i><output>0.00</output></div>`).join('');
+  $('#pad-axes').innerHTML = Array.from({ length: AXES }, (_, i) => `<div class="pad-axis" data-axis="${i}" hidden><span>Axis ${i}</span><i class="pad-axis-bar"><b></b></i><output aria-live="off">0.00</output></div>`).join('');
 
   // The slot awaiting a key or button, drawn pressed; focus returns to it after a redraw.
   const slotSel = (c) => `.key-slot${c.kind === 'pad' ? '.pad-slot' : `:not(.pad-slot)[data-slot="${c.slot}"]`}[data-action="${c.id}"]`;
@@ -47,8 +47,8 @@ export function bindControls(dlg, { input, onChange }) {
       const head = a.group !== group ? `<tr class="controls-group"><th colspan="4" scope="colgroup">${esc((group = a.group))}</th></tr>` : '';
       const keys = input.keysOf(a.id);
       const b = input.buttonOf(a.id);
-      const slot = (i) => `<td><button type="button" class="key-slot" data-action="${a.id}" data-slot="${i}" aria-label="${esc(a.label)}: key ${i + 1}, ${esc(keys[i] ? keyLabel(keys[i]) : 'none')}"><kbd>${esc(keyLabel(keys[i]))}</kbd></button></td>`;
-      return `${head}<tr><th scope="row">${esc(a.label)}</th>${slot(0)}${slot(1)}<td><button type="button" class="key-slot pad-slot" data-action="${a.id}" aria-label="${esc(a.label)}: controller button, ${b === null ? 'none' : b}"><kbd>${b === null ? '—' : `Pad ${b}`}</kbd></button></td></tr>`;
+      const slot = (i) => `<td><button type="button" class="key-slot" data-action="${a.id}" data-slot="${i}" aria-pressed="false" aria-label="${esc(a.label)}: key ${i + 1}, ${esc(keys[i] ? keyLabel(keys[i]) : 'none')}"><kbd>${esc(keyLabel(keys[i]))}</kbd></button></td>`;
+      return `${head}<tr><th scope="row">${esc(a.label)}</th>${slot(0)}${slot(1)}<td><button type="button" class="key-slot pad-slot" data-action="${a.id}" aria-pressed="false" aria-label="${esc(a.label)}: controller button, ${b === null ? 'none' : b}"><kbd>${b === null ? '—' : `Pad ${b}`}</kbd></button></td></tr>`;
     }).join('');
     const p = input.pad;
     form.elements.padEnabled.checked = p.enabled;
@@ -108,12 +108,16 @@ export function bindControls(dlg, { input, onChange }) {
       changed(`"${label(id)}" cleared.`);
       return;
     }
-    if (capture.kind !== 'key' || ['Shift', 'Control', 'Alt', 'Meta'].includes(k)) return;
+    if (capture.kind !== 'key' || ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(k)) return;
+    // Orders are plain keys (Shift only for 1° steps and every track): Ctrl, Alt and Cmd belong
+    // to the browser, so a key pressed with them is not taken.
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) { note.textContent = 'Keys with Ctrl, Alt or Cmd are kept for the browser: press a key on its own.'; return; }
     const { id, slot } = capture;
-    const r = input.bindKey(id, slot, k);
+    const name = keyOf(ev);
+    const r = input.bindKey(id, slot, name);
     capture = null;
     if (r.error) { note.textContent = r.error; render(); return; }
-    changed(r.moved ? `${keyLabel(k)} moved here from "${label(r.moved)}".` : `${keyLabel(k)}: ${label(id)}.`);
+    changed(r.moved ? `${keyLabel(name)} moved here from "${label(r.moved)}".` : `${keyLabel(name)}: ${label(id)}.`);
   }, true);
   // Escape while a key is awaited cancels the capture, not the dialog.
   dlg.addEventListener('cancel', (ev) => { if (capture) ev.preventDefault(); });

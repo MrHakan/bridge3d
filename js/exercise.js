@@ -353,15 +353,22 @@ export function assess(session, ctx = {}) {
  * Hints on triggers, each given once per run. `update(ctx)` returns the next
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
+/** The default keys, in the coach's words, when the page does not say which are set. */
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', help: 'F1' });
+
 export function createCoach() {
   const given = new Set();
   const since = new Map();
   const rules = [
     {
       id: 'start', when: (c) => c.time > 2 && c.time < 120,
-      text: c0 => c0.sensors.telegraph === 0
-        ? 'Ring the engine ahead with W (or ↑) and steer with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert; F1 lists every key.'
-        : 'Engine orders with W and S (or ↑ ↓); helm with A and D, 5° a press (Shift for 1°). X puts the helm amidships; K acknowledges an alert; F1 lists every key.'
+      // The keys as the trainee has set them (c.keyFor), or the defaults.
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        return c0.sensors.telegraph === 0
+          ? `Ring the engine ahead with ${k('ahead')} and steer with ${k('port')} and ${k('stbd')}, 5° a press (Shift for 1°). ${k('midships')} puts the helm amidships; ${k('ack')} acknowledges an alert; ${k('help')} lists every key.`
+          : `Engine orders with ${k('ahead')} and ${k('astern')}; helm with ${k('port')} and ${k('stbd')}, 5° a press (Shift for 1°). ${k('midships')} puts the helm amidships; ${k('ack')} acknowledges an alert; ${k('help')} lists every key.`;
+      }
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,

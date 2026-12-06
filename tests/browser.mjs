@@ -546,7 +546,8 @@ try {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&no3d=1&mode=training`);
     await ready(page);
     await page.waitForSelector('#coach:not([hidden])', { timeout: T(20000) });
-    assert.match(await page.textContent('#coach-text'), /Engine orders with W and S/, 'the Imazu case starts under way');
+    // The hint names the keys as set (here the defaults, ↑ and W ahead).
+    assert.match(await page.textContent('#coach-text'), /Engine orders with ↑ \(or W\) and ↓ \(or S\)/, 'the Imazu case starts under way');
     assert.equal(await page.getAttribute('#coach', 'data-hint'), 'start');
     await page.click('#coach-ok');
     // The head-on Imazu case becomes a dangerous target once AIS and the radar picture settle.
@@ -810,6 +811,27 @@ try {
     await page.evaluate(() => { testPad.buttons[0].pressed = false; });
     await page.keyboard.press(' ');
     assert.equal((await st()).paused, false);
+    // NFU on a held button: a dialog opened while it is held lets the tiller go.
+    await page.evaluate(() => { bridge3d.input.bindButton('port', 1); bridge3d.session.steering.setMode('nfu'); testPad.buttons[1].pressed = true; });
+    await page.waitForFunction(() => bridge3d.session.steering.tiller === -1, null, { timeout: T(3000) });
+    await page.keyboard.press('F1');
+    await page.waitForFunction(() => bridge3d.session.steering.tiller === 0, null, { timeout: T(3000) });
+    await page.evaluate(() => { testPad.buttons[1].pressed = false; });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => bridge3d.session.steering.tiller), 0, 'the tiller stays let go');
+    // Another controller taking over gives nothing for where it rests or what it already holds.
+    await page.evaluate(() => {
+      bridge3d.session.steering.setMode('hand');
+      bridge3d.session.setHelm(0);
+      bridge3d.session.setTelegraph(1);
+      const other = { id: 'Second wheel', index: 1, connected: true, axes: [1, -1], buttons: [{ pressed: true }, { pressed: false }] };
+      navigator.getGamepads = () => [null, other];
+    });
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+    const after = await st();
+    assert.deepEqual([after.helm, after.tel, after.paused], [0, 1, false], 'no orders from the new controller at rest');
+    await page.evaluate(() => { navigator.getGamepads = () => [testPad]; bridge3d.input.bindButton('port', null); });
     // Reset brings the defaults back.
     await page.keyboard.press('F1');
     await page.click('#btn-controls');

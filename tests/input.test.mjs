@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTIONS, RESERVED, createInput, axisValue, helmFromAxis, telegraphFromAxis, keyLabel } from '../js/input.js';
+import { ACTIONS, RESERVED, createInput, axisValue, helmFromAxis, telegraphFromAxis, keyLabel, keyOf, shiftModifies, steadyStep } from '../js/input.js';
 
 test('the default map gives every order, and no key twice', () => {
   const input = createInput();
@@ -97,4 +97,55 @@ test('key labels', () => {
   assert.equal(keyLabel('ArrowLeft'), '←');
   assert.equal(keyLabel('q'), 'Q');
   assert.equal(keyLabel(null), '—');
+});
+
+test('the keypad keys are their own keys, not the ones above the letters', () => {
+  assert.equal(keyOf({ key: '1', code: 'Numpad1', location: 3 }), 'Numpad1');
+  assert.equal(keyOf({ key: '1', code: 'Digit1', location: 0 }), '1');
+  assert.equal(keyOf({ key: 'G', code: 'KeyG', location: 0 }), 'g');
+  const input = createInput();
+  input.bindKey('ack', 1, 'Numpad1');
+  assert.equal(input.actionOf('Numpad1'), 'ack');
+  assert.equal(input.actionOf('1'), 'layoutBridge', 'the top-row 1 keeps its order');
+  assert.equal(keyLabel('Numpad1'), 'Num 1');
+  assert.equal(keyLabel('NumpadAdd'), 'Num +');
+});
+
+test('Shift is a modifier for letters and named keys, not for a character typed with it', () => {
+  assert.equal(shiftModifies('a'), true);
+  assert.equal(shiftModifies('A'), true);
+  assert.equal(shiftModifies('ArrowLeft'), true);
+  assert.equal(shiftModifies('Delete'), true);
+  assert.equal(shiftModifies('?'), false);
+  assert.equal(shiftModifies('+'), false);
+});
+
+test('an axis resting on a step boundary holds its order; a real move gives the next', () => {
+  const at = (raw) => axisValue(raw, 0.1);
+  let h = steadyStep(helmFromAxis, at(0.549), null, 0.5 / 35);
+  const first = h;
+  for (const raw of [0.551, 0.549, 0.551, 0.549, 0.551]) h = steadyStep(helmFromAxis, at(raw), h, 0.5 / 35);
+  assert.equal(h, first, 'no flicker between 17° and 18°');
+  h = steadyStep(helmFromAxis, at(0.58), h, 0.5 / 35);
+  assert.equal(h, helmFromAxis(at(0.58)));
+  let e = steadyStep(telegraphFromAxis, at(-0.549), null, 0.03);
+  const e0 = e;
+  for (const raw of [-0.551, -0.549, -0.551]) e = steadyStep(telegraphFromAxis, at(raw), e, 0.03);
+  assert.equal(e, e0);
+  assert.equal(steadyStep(telegraphFromAxis, at(1), e, 0.03), 4, 'full ahead when the lever is right forward');
+});
+
+test('a button stored on two orders stays on the first; the controller settings are read without copying', () => {
+  const input = createInput({ buttons: { port: 0, ack: 0, stbd: 1 } });
+  assert.equal(input.buttonOf('port'), 0);
+  assert.equal(input.buttonOf('ack'), null);
+  assert.equal(input.buttonOf('stbd'), 1);
+  assert.equal(input.pad, input.pad);
+  assert.ok(Object.isFrozen(input.pad));
+  input.setPad({ enabled: true });
+  assert.equal(input.pad.enabled, true);
+});
+
+test('every order on the screen can be put on a key: hard over, stop, the rudder limit', () => {
+  for (const id of ['hardPort', 'hardStbd', 'stop', 'rudderLimit']) assert.ok(ACTIONS.some((a) => a.id === id), id);
 });

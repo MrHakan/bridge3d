@@ -10,11 +10,15 @@ export const ACTIONS = Object.freeze([
   { id: 'port', group: 'Steering', label: 'Helm 5° to port (Shift: 1°). Autopilot: set heading. NFU: hold to move the rudder', keys: ['ArrowLeft', 'a'] },
   { id: 'stbd', group: 'Steering', label: 'Helm 5° to starboard (Shift: 1°). Autopilot: set heading. NFU: hold to move the rudder', keys: ['ArrowRight', 'd'] },
   { id: 'midships', group: 'Steering', label: 'Midships (takes over in hand steering)', keys: ['x'] },
+  { id: 'hardPort', group: 'Steering', label: 'Hard a-port (takes over in hand steering)', keys: [] },
+  { id: 'hardStbd', group: 'Steering', label: 'Hard a-starboard (takes over in hand steering)', keys: [] },
   { id: 'hand', group: 'Steering', label: 'Hand steering (follow-up)', keys: ['h'] },
   { id: 'nfu', group: 'Steering', label: 'Non-follow-up', keys: ['n'] },
   { id: 'auto', group: 'Steering', label: 'Autopilot', keys: ['p'] },
+  { id: 'rudderLimit', group: 'Steering', label: "Autopilot rudder limit: the next one", keys: [] },
   { id: 'ahead', group: 'Engine', label: 'Telegraph one step ahead', keys: ['ArrowUp', 'w'] },
   { id: 'astern', group: 'Engine', label: 'Telegraph one step astern', keys: ['ArrowDown', 's'] },
+  { id: 'stop', group: 'Engine', label: 'Telegraph to Stop', keys: [] },
   { id: 'lookPort', group: 'Lookout', label: 'Look 15° to port', keys: ['q'] },
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
@@ -38,10 +42,25 @@ export const RESERVED = Object.freeze(['Escape', 'Tab', 'Enter', 'Shift', 'Contr
 /** The key's name as the map stores it: letters lower-case, so Shift+A is A. */
 export const keyName = (key) => (key && key.length === 1 ? key.toLowerCase() : key);
 
+/**
+ * The key a keyboard event is for, as the map stores it: the keypad's keys by their own names
+ * (Numpad1 is not the 1 above the letters), every other key by what it types.
+ * @param {{key:string, code?:string, location?:number}} ev
+ */
+export const keyOf = (ev) => (ev.location === 3 && /^Numpad/.test(ev.code ?? '') ? ev.code : keyName(ev.key));
+
+/**
+ * Whether Shift held with this key is the order's modifier (1° steps, every track) and not part
+ * of the key itself: it is for letters and named keys, not for a character typed with Shift (?).
+ */
+export const shiftModifies = (key) => !!key && (key.length > 1 || key.toLowerCase() !== key.toUpperCase());
+
 /** How a key is shown in the sheet. */
 export function keyLabel(key) {
   if (!key) return '—';
   const names = { ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Delete: 'Delete' };
+  const pad = { NumpadAdd: '+', NumpadSubtract: '−', NumpadMultiply: '×', NumpadDivide: '/', NumpadDecimal: '.', NumpadEnter: 'Enter', NumpadEqual: '=', NumpadComma: ',' };
+  if (/^Numpad/.test(key)) return `Num ${pad[key] ?? key.slice(6)}`;
   return names[key] ?? (key.length === 1 ? key.toUpperCase() : key);
 }
 
@@ -56,13 +75,14 @@ export const INPUT_DEFAULTS = Object.freeze({
 export function createInput(stored = null) {
   const keys = new Map();
   const buttons = new Map();
-  let pad = { ...INPUT_DEFAULTS.pad };
+  // The controller settings, frozen: read every frame, copied only when they change.
+  let pad = INPUT_DEFAULTS.pad;
 
   function reset() {
     keys.clear();
     buttons.clear();
     for (const a of ACTIONS) keys.set(a.id, [a.keys[0] ?? null, a.keys[1] ?? null]);
-    pad = { ...INPUT_DEFAULTS.pad };
+    pad = INPUT_DEFAULTS.pad;
   }
   reset();
   if (stored && typeof stored === 'object') {
@@ -74,17 +94,23 @@ export function createInput(stored = null) {
     }
     const p = stored.pad ?? {};
     const axis = (v, d) => (Number.isInteger(v) && v >= -1 && v < 16 ? v : d);
-    pad = {
+    pad = Object.freeze({
       enabled: p.enabled === true,
       helmAxis: axis(p.helmAxis, pad.helmAxis),
       helmInvert: p.helmInvert === true,
       engineAxis: axis(p.engineAxis, pad.engineAxis),
       engineInvert: p.engineInvert !== false,
       deadZone: Number.isFinite(p.deadZone) ? Math.min(0.5, Math.max(0, p.deadZone)) : pad.deadZone,
-    };
-    // A key stored on two orders (an edited file) stays on the first only.
+    });
+    // A key or a button stored on two orders (an edited file) stays on the first only.
     const seen = new Set();
     for (const a of ACTIONS) keys.set(a.id, keys.get(a.id).map((k) => (k && !seen.has(k) ? (seen.add(k), k) : null)));
+    const seenB = new Set();
+    for (const a of ACTIONS) {
+      const b = buttons.get(a.id);
+      if (b === undefined) continue;
+      if (seenB.has(b)) buttons.delete(a.id); else seenB.add(b);
+    }
   }
 
   return {
@@ -127,8 +153,9 @@ export function createInput(stored = null) {
       else buttons.set(id, index);
       return { moved };
     },
-    get pad() { return { ...pad }; },
-    setPad(p) { pad = { ...createInput({ pad: { ...pad, ...p } }).pad }; },
+    /** The controller settings (frozen; setPad replaces them). */
+    get pad() { return pad; },
+    setPad(p) { pad = createInput({ pad: { ...pad, ...p } }).pad; },
     reset,
     toJSON() {
       return { keys: Object.fromEntries(keys), buttons: Object.fromEntries(buttons), pad };
@@ -147,6 +174,21 @@ export function axisValue(raw, deadZone = 0, invert = false) {
 
 /** The helm order (whole degrees) for an axis value; full travel is hard over. */
 export const helmFromAxis = (v, max = 35) => Math.round(v * max) || 0;
+
+/**
+ * An axis order that holds until the reading is clearly past the next step: `step(v)` is read
+ * `margin` either side of v, and the last order stays while either reading still gives it. So a
+ * reading resting on a boundary does not flick between two orders.
+ * @param {(v:number) => number} step
+ * @param {number} v the axis value
+ * @param {number|null} last the order the axis last gave (null: none yet)
+ * @param {number} margin in axis units
+ */
+export function steadyStep(step, v, last, margin) {
+  if (last === null) return step(v);
+  const lo = step(v - margin), hi = step(v + margin);
+  return lo === last || hi === last ? last : step(v);
+}
 
 /**
  * The telegraph order for a lever: the centre (inside the dead zone) is STOP,
