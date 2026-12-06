@@ -121,51 +121,90 @@ function trackRun(seed, { turnAt = null, newHeading = null, until = 240 } = {}) 
   const tgt = runner(1, 6 * NM, 2 * NM, 250, 15);
   const tr = createTracker();
   const snaps = [];
-  let acquired = false;
+  let acquired = false, acqT = null;
   for (let t = TT_GUIDE.scanS; t <= until; t += TT_GUIDE.scanS) {
     if (turnAt !== null && t >= turnAt) tgt.heading = newHeading;
     moveAll([own, tgt], TT_GUIDE.scanS);
     const plots = radarPlots(own, [tgt], { rng });
     tr.scan(t, plots, own);
-    if (!acquired && plots.length) { assert.ok(tr.acquire(tgt.e, tgt.n, t).track); acquired = true; }
+    if (!acquired && plots.length) { assert.ok(tr.acquire(tgt.e, tgt.n, t).track); acquired = true; acqT = t; }
     const L = tr.list(t, { e: own.e, n: own.n, cog: 0, sog: own.speed })[0];
     const truth = approach(ship(own.e, own.n, 0, 12), ship(tgt.e, tgt.n, tgt.heading, 15));
-    if (L) snaps.push({ t, L, truth, heading: tgt.heading });
+    // `since`: time since acquisition, which the tracker's trend and steady times count from.
+    if (L) snaps.push({ t, since: t - acqT, L, truth, heading: tgt.heading });
   }
   return snaps;
 }
 
 test('a tracked target shows a trend after a minute and a steady vector by three', () => {
-  const at = (snaps, t) => snaps.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b));
-  const runs = Array.from({ length: 21 }, (_, i) => trackRun(i + 1));
+  // Times from acquisition.
+  const at = (snaps, t) => snaps.reduce((b, s) => (Math.abs(s.since - t) < Math.abs(b.since - t) ? s : b));
+  const runs = Array.from({ length: 61 }, (_, i) => trackRun(i + 1, { until: 260 }));
   for (const r of runs) {
     assert.equal(at(r, 40).L.state, 'acquiring', 'no vector before the trend time');
     assert.equal(at(r, 70).L.state, 'tracking');
+    assert.equal(at(r, 170).L.steady, false, 'not steady before three minutes');
+    assert.equal(at(r, 185).L.steady, true, 'steady from three minutes');
   }
+  // Relative and true motion against the truth: own ship 000° at 12 kn, the target 250° at 15 kn.
+  const tv = [Math.sin(250 * Math.PI / 180) * 15 * KN, Math.cos(250 * Math.PI / 180) * 15 * KN], ov = [0, 12 * KN];
+  const rc = Math.atan2(tv[0] - ov[0], tv[1] - ov[1]) * 180 / Math.PI, rs = Math.hypot(tv[0] - ov[0], tv[1] - ov[1]) / KN;
+  const ang = (a) => Math.abs(((a + 540) % 360) - 180);
   const err = (t) => runs.map((r) => {
     const s = at(r, t);
+    const re = s.L.ve - ov[0], rn = s.L.vn - ov[1];
     return {
-      cog: Math.abs(((s.L.cog - s.heading + 540) % 360) - 180), sog: Math.abs(s.L.sog - 15),
+      relCourse: ang(Math.atan2(re, rn) * 180 / Math.PI - rc), relSpeed: Math.abs(Math.hypot(re, rn) / KN - rs),
+      cog: ang(s.L.cog - s.heading), sog: Math.abs(s.L.sog - 15),
       cpa: Math.abs(s.L.cpa - s.truth.cpa) / NM, tcpa: Math.abs(s.L.tcpa - s.truth.tcpa) / 60
     };
   });
   const e3 = err(180);
-  // Medians at three minutes (the exercise's tracker: IEC 62388 asks 3° / 0.5 kn / 0.3 NM / 1 min at 95 %).
-  assert.ok(median(e3.map((e) => e.cog)) < 2, `COG ${median(e3.map((e) => e.cog))}`);
-  assert.ok(median(e3.map((e) => e.sog)) < 0.4, `SOG ${median(e3.map((e) => e.sog))}`);
-  assert.ok(median(e3.map((e) => e.cpa)) < 0.1, `CPA ${median(e3.map((e) => e.cpa))}`);
-  assert.ok(median(e3.map((e) => e.tcpa)) < 0.5, `TCPA ${median(e3.map((e) => e.tcpa))}`);
-  assert.ok(e3.filter((e) => e.cpa < 0.3).length >= 20, 'CPA within 0.3 NM in at least 20 of 21 runs');
+  // At three minutes, at 95 % (nearest rank over 61 runs), the figures MSC.192(79) gives for
+  // tracked targets (§5.25.4.7.1, Table 3, used here as the exercise's guide): relative course 3°, relative
+  // speed 0.8 kn, CPA 0.3 NM, TCPA 0.5 min, true course 5°, true speed 0.5 kn.
+  const p95 = (xs) => { const v = [...xs].sort((a, b) => a - b); return v[Math.ceil(0.95 * v.length) - 1]; };
+  for (const [k, lim] of [['relCourse', 3], ['relSpeed', 0.8], ['cpa', 0.3], ['tcpa', 0.5], ['cog', 5], ['sog', 0.5]]) {
+    const v = p95(e3.map((e) => e[k]));
+    assert.ok(v < lim, `${k} at 95 %: ${v.toFixed(3)} (guide ${lim})`);
+  }
+});
+
+test('acquired between scans, a turning target is not called steady before the vector is compared', () => {
+  // Acquired one second after a scan: the past-position ticks fall one second short of the
+  // steady time's checks. The target turns steadily at 30°/min, too slowly for the plot gate;
+  // below about 20°/min the filtered vector turns less than the guide's 5° between ticks.
+  for (let seed = 1; seed <= 11; seed++) {
+    const rng = mulberry32(seed);
+    const own = runner('own', 0, 0, 0, 12, 200);
+    const tgt = runner(1, 6 * NM, 2 * NM, 250, 15);
+    const tr = createTracker();
+    let acqT = null;
+    for (let t = TT_GUIDE.scanS; t <= 320; t += TT_GUIDE.scanS) {
+      if (acqT !== null) tgt.heading = (250 + 0.5 * (t - acqT)) % 360;
+      moveAll([own, tgt], TT_GUIDE.scanS);
+      const plots = radarPlots(own, [tgt], { rng });
+      tr.scan(t, plots, own);
+      if (acqT === null && plots.length) { assert.ok(tr.acquire(tgt.e, tgt.n, t + 1).track); acqT = t + 1; }
+      const L = tr.list(t, { e: own.e, n: own.n, cog: 0, sog: own.speed })[0];
+      if (L && t > acqT) assert.equal(L.steady, false, `seed ${seed}: steady at ${t - acqT} s while turning`);
+    }
+  }
 });
 
 test('a manoeuvring target is followed: the vector settles within three minutes of the turn', () => {
-  const runs = Array.from({ length: 11 }, (_, i) => trackRun(40 + i, { turnAt: 200, newHeading: 190, until: 420 }));
+  const runs = Array.from({ length: 11 }, (_, i) => trackRun(40 + i, { turnAt: 200, newHeading: 190, until: 700 }));
   const errAfter = (dt) => median(runs.map((r) => {
     const s = r.reduce((b, x) => (Math.abs(x.t - (200 + dt)) < Math.abs(b.t - (200 + dt)) ? x : b));
     return Math.abs(((s.L.cog - 190 + 540) % 360) - 180);
   }));
   assert.ok(errAfter(30) > 20, 'the trend lags the turn at first');
   assert.ok(errAfter(180) < 4, `COG settles: ${errAfter(180)}`);
+  // Steady before the turn, not while the vector turns, steady again once it has settled.
+  const steadyAt = (t) => runs.filter((r) => r.reduce((b, x) => (Math.abs(x.t - t) < Math.abs(b.t - t) ? x : b)).L.steady).length;
+  assert.equal(steadyAt(199), runs.length, 'steady before the turn');
+  assert.equal(steadyAt(300), 0, 'not steady while the vector turns');
+  assert.equal(steadyAt(600), runs.length, 'steady again after the turn');
 });
 
 test('tracks are lost after missed scans, and capacity is limited', () => {
