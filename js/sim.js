@@ -22,7 +22,7 @@ import { safeDistance } from './colreg/domain.js';
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
 export const TRACK_INTERVAL = 10;       // s between past-track points
-/** Helm changes on one side within this time of the last are one order (s); the exercise's guide. */
+/** Helm changes on one side within this time of the last are one order (s of the trainee's time, so scaled by the time warp); the exercise's guide. */
 export const ORDER_SETTLE_S = 1;
 export const TRACK_POINTS = 1080;       // three hours
 
@@ -219,7 +219,7 @@ export function createSession(area, opts = {}) {
         // A wheel turned (or the helm stepped) on one side within a moment of the last change
         // is one order, to where it stopped: not one order per degree swept.
         const o = trainee.hand, side = Math.sign(h);
-        if (o && log.orders[log.orders.length - 1] === o && time - o.lastAt <= ORDER_SETTLE_S && side !== 0
+        if (o && log.orders[log.orders.length - 1] === o && time - o.lastAt <= ORDER_SETTLE_S * WARPS[s.warpIndex] && side !== 0
           && side === Math.sign(o.value) && Math.sign(h - trainee.helm) === Math.sign(o.value - o.from)) {
           o.value = h; o.lastAt = time;
           o.label = `${side > 0 ? 'Starboard' : 'Port'} ${Math.abs(h)}°`;

@@ -3,7 +3,7 @@
  * and on a controller button, and picks the controller's helm and engine
  * axes. Changes apply at once and are kept (see js/input.js for the map).
  */
-import { ACTIONS, keyLabel, keyOf } from './input.js';
+import { ACTIONS, keyLabel, keyOf, plainKey } from './input.js';
 
 const AXES = 8;
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -110,8 +110,9 @@ export function bindControls(dlg, { input, onChange }) {
     }
     if (capture.kind !== 'key' || ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(k)) return;
     // Orders are plain keys (Shift only for 1° steps and every track): Ctrl, Alt and Cmd belong
-    // to the browser, so a key pressed with them is not taken.
-    if (ev.ctrlKey || ev.altKey || ev.metaKey) { note.textContent = 'Keys with Ctrl, Alt or Cmd are kept for the browser: press a key on its own.'; return; }
+    // to the browser, so a key pressed with them is not taken (a character typed with Option or
+    // AltGr is a key of its own).
+    if (!plainKey(ev)) { note.textContent = 'Keys with Ctrl, Alt or Cmd are kept for the browser: press a key on its own.'; return; }
     const { id, slot } = capture;
     const name = keyOf(ev);
     const r = input.bindKey(id, slot, name);

@@ -55,6 +55,19 @@ export const keyOf = (ev) => (ev.location === 3 && /^Numpad/.test(ev.code ?? '')
  */
 export const shiftModifies = (key) => !!key && (key.length > 1 || key.toLowerCase() !== key.toUpperCase());
 
+/**
+ * Whether a key event is a plain key that can be an order: not with Cmd or Ctrl (the browser's),
+ * nor Alt with a letter, digit or named key. Option (macOS) and AltGr type characters on many
+ * layouts ([ and ] on a Turkish or German one): such a character is a key of its own.
+ * @param {{key:string, altKey?:boolean, ctrlKey?:boolean, metaKey?:boolean, getModifierState?:(k:string)=>boolean}} ev
+ */
+export function plainKey(ev) {
+  if (ev.metaKey) return false;
+  const alt = ev.altKey || !!ev.getModifierState?.('AltGraph');
+  if (!alt) return !ev.ctrlKey;
+  return typeof ev.key === 'string' && ev.key.length === 1 && !/^[a-z0-9 ]$/i.test(ev.key);
+}
+
 /** How a key is shown in the sheet. */
 export function keyLabel(key) {
   if (!key) return '—';
@@ -185,7 +198,10 @@ export const helmFromAxis = (v, max = 35) => Math.round(v * max) || 0;
  * @param {number} margin in axis units
  */
 export function steadyStep(step, v, last, margin) {
-  if (last === null) return step(v);
+  // The centre and the ends are always their own order (STOP, midships, hard over); from the
+  // centre an axis moves off only once clearly past it, so the dead zone's edge does not flicker.
+  if (last === null || v === 0 || Math.abs(v) >= 1) return step(v);
+  if (last === 0 && Math.abs(v) < margin) return 0;
   const lo = step(v - margin), hi = step(v + margin);
   return lo === last || hi === last ? last : step(v);
 }

@@ -25,7 +25,7 @@ import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
-import { ACTIONS, keyLabel, keyOf, shiftModifies, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
+import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
@@ -398,12 +398,28 @@ function keyFor(id) {
   return !keys.length ? 'its key (none set: see Controls)' : keys.length === 1 ? keys[0] : `${keys[0]} (or ${keys.slice(1).join(', ')})`;
 }
 
-/** The helm's hint and the midships button's title follow the keys as set. */
+/** An order's keys in a title: "A or ←", or "no key". */
+const keysIn = (id) => app.input.keysOf(id).filter(Boolean).map(keyLabel).join(' or ') || 'no key';
+
+/**
+ * Titles and hints that name keys, with the words around them: found once (a panel can move to
+ * its own window later), rewritten whenever the key map changes.
+ */
+let keyTitled = null;
 function keyHints() {
-  const one = (id) => app.input.keysOf(id).filter(Boolean).map(keyLabel).join(' ') || 'no key';
-  $('#helm-hint').textContent = `${one('port')} / ${one('stbd')}: 5° (Shift 1°) · ${one('midships')} midships · ${one('help')} keys`;
-  const m = app.input.keysOf('midships').find(Boolean);
-  $('#midships').title = m ? `Midships (${keyLabel(m)})` : 'Midships';
+  keyTitled ??= [
+    ['#btn-pause', () => `Pause (${keysIn('pause')})`],
+    ['#btn-help', () => `Keys and controls (${keysIn('help')})`],
+    ['[data-look="bino"]', () => `Binoculars (${keysIn('binoculars')})`],
+    ['#look-brg', () => `True bearing of the view's centre; ${keysIn('bearing')} takes it as a bearing`],
+    ['[data-radar="cancel"]', () => `Cancel the selected track (${keysIn('cancelTrack')}); Shift-click, or Shift with that key, cancels every track`],
+    ['[data-steer="hand"]', () => `Hand steering, follow-up (${keysIn('hand')})`],
+    ['[data-steer="nfu"]', () => `Non-follow-up: hold ${keysIn('port')} or ${keysIn('stbd')} to move the rudder (${keysIn('nfu')})`],
+    ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
+    ['#midships', () => `Midships (${keysIn('midships')})`],
+  ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
+  for (const [el, f] of keyTitled) el.title = f();
+  $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
 }
 
 function helpSheet() {
@@ -500,7 +516,7 @@ function bindKeys(win = window) {
     if (ev.defaultPrevented) return;
     // Keys typed in a field or a dialog are not orders. In an ECDIS panel (Chart 1 scrolls with
     // the arrows) only the alert keys work, so an alarm can be acknowledged from anywhere.
-    if (ev.target.closest('input, select, textarea, dialog[open]') || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.target.closest('input, select, textarea, dialog[open]') || !plainKey(ev)) return;
     // A dialog open in the page (briefing, debrief, keys) holds the keys of the panels' windows too.
     if (document.querySelector('dialog[open]')) return;
     if (!app.session) return;
@@ -514,7 +530,7 @@ function bindKeys(win = window) {
     if (!ev.repeat) down.set(k, action);
     // A held key acknowledges one alert, not each alert in turn.
     if (action === 'ack' && ev.repeat) { ev.preventDefault(); return; }
-    const mod = ev.shiftKey && shiftModifies(ev.key);
+    const mod = ev.shiftKey && shiftModifies(k);
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
   });
   // Non-follow-up: the rudder stops where it is when the tiller is let go.
@@ -687,7 +703,7 @@ function cancelTrack(all = false) {
   if (!s) return;
   // A selected track may now be shown as the AIS target it is associated with.
   const t = app.sensorTargets.find((x) => x.id === app.selected) ?? app.sensorTargets.find((x) => x.ttId === app.selected);
-  if (!all && !t) { status('Select a track to cancel (Shift+Delete or Shift+CNCL TT cancels every track)'); return; }
+  if (!all && !t) { status(`Select a track to cancel (Shift with ${keysIn('cancelTrack')}, or Shift-click CNCL TT, cancels every track)`); return; }
   const id = all ? null : t.kind === 'tt' ? t.number : t.tt ?? null;
   if (!all && id === null) { status('No track on this target to cancel'); return; }
   s.tt.cancel(id);

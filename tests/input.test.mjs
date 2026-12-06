@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTIONS, RESERVED, createInput, axisValue, helmFromAxis, telegraphFromAxis, keyLabel, keyOf, shiftModifies, steadyStep } from '../js/input.js';
+import { ACTIONS, RESERVED, createInput, axisValue, helmFromAxis, telegraphFromAxis, keyLabel, keyOf, shiftModifies, steadyStep, plainKey } from '../js/input.js';
 
 test('the default map gives every order, and no key twice', () => {
   const input = createInput();
@@ -148,4 +148,38 @@ test('a button stored on two orders stays on the first; the controller settings 
 
 test('every order on the screen can be put on a key: hard over, stop, the rudder limit', () => {
   for (const id of ['hardPort', 'hardStbd', 'stop', 'rudderLimit']) assert.ok(ACTIONS.some((a) => a.id === id), id);
+});
+
+test('the lever back at the centre rings STOP; the wheel at the centre and the ends gives midships and hard over', () => {
+  const ramp = (step, from, to, margin) => {
+    let last = null;
+    for (let i = 0; i <= 60; i++) last = steadyStep(step, axisValue(from + (to - from) * i / 60, 0.1), last, margin);
+    return last;
+  };
+  let e = ramp(telegraphFromAxis, 0, 1, 0.03);
+  assert.equal(e, 4);
+  let last = e;
+  for (let i = 0; i <= 60; i++) last = steadyStep(telegraphFromAxis, axisValue(1 - i / 60, 0.1), last, 0.03);
+  assert.equal(last, 0, 'ahead and back: STOP');
+  last = ramp(telegraphFromAxis, 0, -1, 0.03);
+  for (let i = 0; i <= 60; i++) last = steadyStep(telegraphFromAxis, axisValue(-1 + i / 60, 0.1), last, 0.03);
+  assert.equal(last, 0, 'astern and back: STOP');
+  let h = ramp(helmFromAxis, 0, 1, 0.5 / 35);
+  assert.equal(h, 35);
+  for (let i = 0; i <= 60; i++) h = steadyStep(helmFromAxis, axisValue(1 - i / 60, 0.1), h, 0.5 / 35);
+  assert.equal(h, 0, 'hard a-starboard and back: midships');
+  assert.equal(ramp(helmFromAxis, 0, -1, 0.5 / 35), -35, 'full port travel is hard a-port');
+  // Just past the dead zone's edge is still the centre.
+  assert.equal(steadyStep(telegraphFromAxis, 0.01, 0, 0.03), 0);
+});
+
+test('a character typed with Option or AltGr is a key of its own; Ctrl, Cmd and Alt with letters are not orders', () => {
+  assert.equal(plainKey({ key: 'g' }), true);
+  assert.equal(plainKey({ key: 'g', ctrlKey: true }), false);
+  assert.equal(plainKey({ key: 'g', metaKey: true }), false);
+  assert.equal(plainKey({ key: 'g', altKey: true }), false);
+  assert.equal(plainKey({ key: 'ArrowLeft', altKey: true }), false);
+  assert.equal(plainKey({ key: '[', altKey: true }), true, 'Option+8 on a Turkish Mac');
+  assert.equal(plainKey({ key: '[', altKey: true, ctrlKey: true }), true, 'AltGr on Windows');
+  assert.equal(shiftModifies(keyOf({ key: '4', code: 'Numpad4', location: 3 })), true, 'Shift with a keypad key is the modifier');
 });

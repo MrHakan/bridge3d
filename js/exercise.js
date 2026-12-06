@@ -354,7 +354,7 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', help: 'F1' });
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1' });
 
 export function createCoach() {
   const given = new Set();
@@ -389,7 +389,10 @@ export function createCoach() {
         if (!since.has('ack')) since.set('ack', c.time);
         return c.time - since.get('ack') > 20;
       },
-      text: 'An alarm is waiting for acknowledgement: click it in the alert list or press K. M silences the sound for 30 s, but the cause still needs your action.'
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        return `An alarm is waiting for acknowledgement: click it in the alert list or press ${k('ack')}. ${k('silence')} silences the sound for 30 s, but the cause still needs your action.`;
+      }
     },
     {
       id: 'squat', when: (c) => c.ukc && (c.ukc.net < KEEL_GUIDE.ukcM || c.ukc.fnh >= KEEL_GUIDE.fnhCaution),
