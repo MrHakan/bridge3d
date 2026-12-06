@@ -16,7 +16,7 @@
 
 import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
-import { chartLights, chartLabel, describeLight } from './lights.js';
+import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
 
 const RAD = Math.PI / 180;
@@ -1200,7 +1200,12 @@ export function createChartRenderer(canvas) {
     const near = (e, n, r = 14) => { const p = ws(e, n); const d = Math.hypot(p[0] - x, p[1] - y); return d < r ? d : null; };
     const add = (d, item) => { if (d !== null) out.push({ d, ...item }); };
     const lightOf = new Map(litAids.filter((l) => l.aid).map((l) => [l.aid, l]));
-    for (const l of litAids) if (l.kind === 'light') add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.label} — ${describeLight(l.light)}` });
+    for (const l of litAids) {
+      if (l.kind !== 'light') continue;
+      const off = l.src && drawnElevation.get(l.src);
+      const note = off ? `; elevation charted ${off.charted} m, drawn ${Math.round(off.drawn)} m up on the modelled ground (${Math.round(off.ground)} m), so check the source` : '';
+      add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.label} — ${describeLight(l.light)}${note}` });
+    }
     const markDetail = (b, platform) => {
       const l = lightOf.get(b);
       const parts = [describeMark(b, platform), `colours ${markColours(b).join('-')}`];

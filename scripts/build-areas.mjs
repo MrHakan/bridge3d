@@ -517,7 +517,9 @@ function buildIstanbul(src) {
       const c = lightCharacter(t, `seamark:light:${s}:`);
       if (c) sectors.push({ ...c, from: Number(t[`seamark:light:${s}:sector_start`]), to: Number(t[`seamark:light:${s}:sector_end`]) });
     }
-    const light = lightCharacter(t, 'seamark:light:', southQuick ? { extra: '+LFl' } : {}) ?? (sectors.length ? { ...sectors[0], sectors: undefined } : null);
+    // A sector-only light: the parent takes the first sector's character, but not its range,
+    // which would look charted for every sector that has none of its own.
+    const light = lightCharacter(t, 'seamark:light:', southQuick ? { extra: '+LFl' } : {}) ?? (sectors.length ? { ...sectors[0], range: null, sectors: undefined } : null);
     if (light && sectors.length) {
       light.sectors = sectors.map(({ chart, colour, range, height, sequence, from, to }) => ({ chart, colour, range, from, to, ...(sequence ? { sequence } : {}) }));
       light.height ??= sectors[0].height;

@@ -99,10 +99,18 @@ export function parseLight(text, sequence = null) {
   // pattern per `repeat` colours, so each pass takes period / repeat.
   const passes = (steps) => flashColours.length / gcd(Math.max(1, steps.filter((p) => p.on).length), flashColours.length);
   let steps = fromSequence(sequence, period);
+  // A fixed and flashing light's listed eclipses are its steady part, not darkness.
+  if (steps && kind === 'FFl') steps = steps.map((p) => (p.on ? p : { on: true, d: p.d, level: TIMING.fixedPart }));
   if (steps) steps = scaleSteps(steps, 1 / passes(steps));
   else {
-    const repeat = passes(modelSteps(kind, group, extra, 0, text));
-    steps = modelSteps(kind, group, extra, period / repeat, text, flashColours.length);
+    // The pattern at the charted period; if the colours need several passes of it, each pass
+    // takes period / passes, and the pattern fitted to that must need the same number of passes.
+    steps = modelSteps(kind, group, extra, period, text, flashColours.length);
+    const repeat = passes(steps);
+    if (repeat > 1) {
+      steps = modelSteps(kind, group, extra, period / repeat, text, flashColours.length);
+      if (passes(steps) !== repeat) throw new SyntaxError(`${text}: the colours cannot repeat within the charted period`);
+    }
   }
   steps = colourSteps(steps, flashColours, period);
   const cycle = steps.reduce((sum, p) => sum + p.d, 0);
@@ -133,37 +141,53 @@ function modelSteps(kind, group, extra, period, text = kind, colourCount = 1) {
   const off = (d) => steps.push({ on: false, d });
   const sum = () => steps.reduce((a, p) => a + p.d, 0);
   /**
-   * Fits the pattern to the period: the closing eclipse (the last step) is at
-   * least `minClose`; a pattern too long for the period is shortened in
-   * proportion, so its group gap stays longer than its inner eclipses. Quick
-   * rhythms have a fixed rate and cannot be shortened.
+   * Fits the pattern to the period: the closing step (the last) is at least
+   * `minClose` and longer than every separator inside the pattern, so the
+   * group still reads as a group. A pattern too long for the period is
+   * shortened in proportion (`keepOn`: only its eclipses, so a long flash
+   * stays long). Quick rhythms have a fixed rate and cannot be shortened.
    */
-  const fit = (minClose, fallbackTotal, rigid = false) => {
+  const fit = (minClose, fallbackTotal, rigid = false, keepOn = false) => {
     const last = steps[steps.length - 1];
-    last.d = Math.max(last.d, minClose);
+    let inner = 0;
+    for (let i = 0; i < steps.length - 1; i++) if (steps[i].on === last.on && (steps[i].level ?? 1) === (last.level ?? 1)) inner = Math.max(inner, steps[i].d);
+    last.d = Math.max(last.d, minClose, inner * 1.25);
     const want = period || Math.max(sum(), fallbackTotal);
     const used = sum();
     if (used > want + 1e-9) {
       if (rigid) throw new SyntaxError(`${text}: the rhythm does not fit in ${fmt(want)} s`);
-      const k = want / used;
-      for (const p of steps) p.d *= k;
+      if (keepOn) {
+        const lit = steps.reduce((a, p) => a + (p.on ? p.d : 0), 0);
+        if (lit >= want - 0.2) throw new SyntaxError(`${text}: the flashes do not fit in ${fmt(want)} s`);
+        const k = (want - lit) / (used - lit);
+        for (const p of steps) if (!p.on) p.d *= k;
+      } else {
+        const k = want / used;
+        for (const p of steps) p.d *= k;
+      }
     } else last.d += want - used;
     return steps;
   };
   const parts = (group ?? '1').split('+').map(Number);
   if (kind === 'F') { on(1); return steps; }
   if (kind === 'FFl') {
-    // A steady light with a brighter flash.
-    const p = period || 5;
-    on(Math.max(0, p - T.flash), T.fixedPart);
-    on(Math.min(T.flash, p));
-    return steps;
+    // A steady light with brighter flashes: a group's flashes are parted by short steady
+    // spells, and a long steady spell closes the group.
+    parts.forEach((n, k) => {
+      for (let i = 0; i < n; i++) { on(T.flash); on(T.flashGap, T.fixedPart); }
+      if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap;
+    });
+    return fit(T.flashGap * T.groupGap, Math.max(5, sum() + 3));
   }
   if (kind === 'Iso') { const p = period || 4; on(p / 2); off(p / 2); return steps; }
   if (kind === 'Oc') {
     const n = parts.reduce((a, b) => a + b, 0);
     if (n <= 1) { const p = period || 4; const dark = Math.min(T.occultation, p * 0.25); on(p - dark); off(dark); return steps; }
-    for (let i = 0; i < n; i++) { off(T.occultation); on(T.occultation); }
+    // Each subgroup's occultations, a longer light between subgroups ("Oc(2+1)"), the longest at the end.
+    parts.forEach((m, k) => {
+      for (let i = 0; i < m; i++) { off(T.occultation); on(T.occultation); }
+      if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap;
+    });
     return fit(T.occultation * T.groupGap, sum() + 3);
   }
   if (kind === 'Mo') {
@@ -183,7 +207,8 @@ function modelSteps(kind, group, extra, period, text = kind, colourCount = 1) {
       return fit(b, p, true);
     }
     if (!group && !extra) {
-      // Continuous quick; a charted period is the time one flash and eclipse take.
+      // Continuous quick: its rate is its class; a charted period can only be one flash and eclipse.
+      if (period && Math.abs(period - (a + b)) > 0.15 * (a + b)) throw new SyntaxError(`${text}: a continuous ${QUICK[kind] === 'quick' ? 'quick' : QUICK[kind]} light has no ${fmt(period)} s period`);
       if (!period) { on(a); off(b); return steps; }
       on(period * a / (a + b)); off(period * b / (a + b));
       return steps;
@@ -199,7 +224,7 @@ function modelSteps(kind, group, extra, period, text = kind, colourCount = 1) {
     if (k < parts.length - 1) steps[steps.length - 1].d = T.compositeGap;
   });
   const grouped = parts.length > 1 || parts[0] > 1;
-  return fit(grouped ? gapLen * T.groupGap : gapLen, sum() + (kind === 'LFl' ? 6 : 4) - gapLen);
+  return fit(grouped ? gapLen * T.groupGap : gapLen, sum() + (kind === 'LFl' ? 6 : 4) - gapLen, false, kind === 'LFl');
 }
 
 /** Gives each lit step its colour; repeats the pattern until alternating colours line up again. */
@@ -251,25 +276,38 @@ export function lightLevel(character, t0, t1 = t0) {
     }
     return { level: 0, colour: null };
   }
-  const len = Math.min(span, cycle);
-  const x = (((t1 - len) % cycle) + cycle) % cycle;
-  let i = 0, acc = 0;
-  while (i < steps.length - 1 && acc + steps[i].d <= x) acc += steps[i++].d;
-  let into = x - acc, left = len, lit = 0, best = null, bestT = 0;
+  // Whole cycles count in full; only the remainder is walked step by step.
+  const whole = Math.floor(span / cycle);
+  const rest = span - whole * cycle;
   const byColour = {};
-  while (left > 1e-9) {
-    const p = steps[i];
-    const take = Math.max(0, Math.min(left, p.d - into));
-    if (take > 0 && p.on) {
-      lit += take * (p.level ?? 1);
-      byColour[p.colour] = (byColour[p.colour] ?? 0) + take;
-      if (byColour[p.colour] > bestT) { bestT = byColour[p.colour]; best = p.colour; }
+  let lit = 0;
+  if (whole > 0) {
+    for (const p of steps) {
+      if (!p.on) continue;
+      lit += whole * p.d * (p.level ?? 1);
+      byColour[p.colour] = (byColour[p.colour] ?? 0) + whole * p.d;
     }
-    left -= take;
-    into = 0;
-    i = (i + 1) % steps.length;
   }
-  return { level: lit / len, colour: best };
+  if (rest > 1e-9) {
+    const x = (((t1 - rest) % cycle) + cycle) % cycle;
+    let i = 0, acc = 0;
+    while (i < steps.length - 1 && acc + steps[i].d <= x) acc += steps[i++].d;
+    let into = x - acc, left = rest;
+    while (left > 1e-9) {
+      const p = steps[i];
+      const take = Math.max(0, Math.min(left, p.d - into));
+      if (take > 0 && p.on) {
+        lit += take * (p.level ?? 1);
+        byColour[p.colour] = (byColour[p.colour] ?? 0) + take;
+      }
+      left -= take;
+      into = 0;
+      i = (i + 1) % steps.length;
+    }
+  }
+  let best = null, bestT = 0;
+  for (const c in byColour) if (byColour[c] > bestT) { bestT = byColour[c]; best = c; }
+  return { level: lit / span, colour: best };
 }
 
 /* ── Sectors ───────────────────────────────────────────────────────────── */
@@ -347,10 +385,17 @@ export function lightRecord(src, platform) {
   };
 }
 
-/** Every lit aid of a chart, as {e, n, name, kind, light} with one light record each. */
+/**
+ * Lights whose lamp the 3D scene drew far from the charted elevation (a coarse
+ * terrain model, or a source error), keyed by the chart's light: {charted,
+ * drawn, ground} in metres. Set by the scene, read by the pick report.
+ */
+export const drawnElevation = new WeakMap();
+
+/** Every lit aid of a chart, as {e, n, name, kind, light} with one light record each (`src`: the chart's own light). */
 export function chartLights(chart) {
   const out = [];
-  for (const l of chart.lights ?? []) out.push({ e: l.e, n: l.n, name: l.name, kind: 'light', major: !!l.major, structure: l.structure ?? null, light: lightRecord(l, l.major ? 'major' : 'minor') });
+  for (const l of chart.lights ?? []) out.push({ e: l.e, n: l.n, name: l.name, kind: 'light', src: l, major: !!l.major, structure: l.structure ?? null, light: lightRecord(l, l.major ? 'major' : 'minor') });
   for (const b of chart.buoys ?? []) if (b.light) out.push({ e: b.e, n: b.n, name: b.name, kind: 'buoy', aid: b, light: lightRecord(b.light, 'buoy') });
   for (const b of chart.beacons ?? []) if (b.light) out.push({ e: b.e, n: b.n, name: b.name, kind: 'beacon', aid: b, light: lightRecord(b.light, 'beacon') });
   return out;

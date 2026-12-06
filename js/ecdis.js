@@ -73,7 +73,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
             <button type="button" class="ec-c1-close" data-act="chart1Close">Close</button>
           </header>
           <p class="ec-note ec-c1-note">IALA Region A marks and light characters as this chart draws them. Light rhythms show one full cycle on a 1 s grid.</p>
-          <div class="ec-chart1-list" data-out="chart1List"></div>
+          <div class="ec-chart1-list" data-out="chart1List" tabindex="-1" aria-label="Chart 1 symbol list"></div>
         </section>
         <section class="ec-settings ec-plan" data-out="plan" hidden aria-label="Route planning" tabindex="-1">
           <header class="ec-plan-head">
@@ -304,7 +304,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
   let chart1 = null, chart1Time = null;
   const chart1Seen = new Set();
   const chart1Observer = typeof IntersectionObserver === 'function'
-    ? new IntersectionObserver((entries) => { for (const e of entries) (e.isIntersecting ? chart1Seen.add(e.target) : chart1Seen.delete(e.target)); }, { root: out.chart1List })
+    ? new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) { chart1Seen.delete(e.target); continue; }
+        chart1Seen.add(e.target);
+        // A strip scrolled into view is painted at the current time, even while paused.
+        const c = chart1?.find((x) => x.el === e.target);
+        if (c && chart1Time !== null) c.r.drawRhythm(c.entry.record.character, st.settings.palette, chart1Time);
+      }
+    }, { root: out.chart1List })
     : null;
   function buildChart1() {
     chart1 = [];
@@ -377,7 +385,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     }
     for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
     panel.hidden = !open;
-    if (open && name !== 'settings') panel.focus({ preventScroll: true });
+    // Chart 1 focuses its scrolling list, so the arrow and page keys scroll it.
+    if (open && name !== 'settings') (name === 'chart1' ? out.chart1List : panel).focus({ preventScroll: true });
     // Editing is armed only while PLAN is on screen: a click on the chart must not add a waypoint unseen.
     if (out.plan.hidden) st.plan.editing = false;
     if (name === 'plan' && open) paintPlan();

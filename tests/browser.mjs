@@ -126,34 +126,32 @@ try {
     });
     assert.equal(a.owners, a.marks, 'one 3D mark per charted buoy, beacon and light');
     assert.equal(a.lights, a.lit, 'one light per lit aid');
-    // The quickest-flashing light in sight and in range, held at set simulation times (the session
-    // paused, so a slow renderer sees the same instants): shown in the middle of every lit step,
-    // hidden in the middle of every eclipse.
+    // A known light, timed from its chart text rather than from the code's own steps: a TSS buoy's
+    // "Fl Y 4s" is one yellow flash (0.5 s, the exercise's guide) every 4 s. Held at set simulation
+    // times (the session paused, so a slow renderer sees the same instants), into the next cycle.
     const seen = await page.evaluate(async () => {
       const s = bridge3d.session, aids = bridge3d.view3d.aids;
       const cam = bridge3d.view3d.scene.camera.position;
-      const inRange = (l) => l.sight && l.luminousNm * 1852 * 0.8 > Math.hypot(l.sprite.position.x - cam.x, l.sprite.position.z - cam.z);
-      const l = aids.lights.filter((x) => inRange(x) && !x.light.sectors.length && x.light.character.steps.length > 1)
-        .sort((a, b) => a.light.character.cycle - b.light.character.cycle)[0];
-      if (!l) return { chart: null };
+      const dist = (l) => Math.hypot(l.sprite.position.x - cam.x, l.sprite.position.z - cam.z);
+      const l = aids.lights.filter((x) => x.sight && x.light.chart === 'Fl Y 4s' && x.luminousNm * 1852 * 0.8 > dist(x)).sort((a, b) => dist(a) - dist(b))[0];
+      if (!l) return { found: false };
       const frames = (n) => new Promise((done) => { const f = () => (--n > 0 ? requestAnimationFrame(f) : done()); requestAnimationFrame(f); });
-      const c = l.light.character, out = [];
+      const probe = [[0.1, true], [0.4, true], [0.6, false], [2, false], [3.9, false], [4.1, true], [4.4, true], [4.6, false]];
+      const out = [];
       s.paused = true;
-      const base = Math.ceil((s.time + s.acc) / c.cycle + 2) * c.cycle;
-      let acc = 0;
-      for (const p of c.steps) {
-        s.time = base + acc + p.d / 2 - l.owner.phase - s.acc;
-        acc += p.d;
+      const base = Math.ceil((s.time + s.acc) / 4 + 2) * 4;
+      for (const [at, lit] of probe) {
+        s.time = base + at - l.owner.phase - s.acc;
         await frames(3);
-        out.push({ lit: p.on, shown: l.sprite.visible, at: Math.round((acc - p.d / 2) * 100) / 100 });
+        const c = l.sprite.material.color;
+        out.push({ at, lit, shown: l.sprite.visible, yellow: c.r > 0.7 && c.g > 0.5 && c.b < 0.5 });
       }
       s.paused = false;
-      return { chart: l.light.chart, out };
+      return { found: true, out };
     });
-    assert.ok(seen.chart, 'a flashing light is in sight and in range');
-    const wrong = seen.out.filter((p) => p.lit !== p.shown);
-    assert.equal(wrong.length, 0, `${seen.chart}: ${wrong.map((p) => `${p.lit ? 'dark while lit' : 'shown while eclipsed'} at ${p.at} s`).join(', ')}`);
-    assert.ok(seen.out.some((p) => p.lit) && seen.out.some((p) => !p.lit));
+    assert.ok(seen.found, 'a TSS buoy light is in sight and in range');
+    const wrong = seen.out.filter((p) => p.lit !== p.shown || (p.lit && !p.yellow));
+    assert.equal(wrong.length, 0, `Fl Y 4s: ${wrong.map((p) => `${p.lit ? (p.shown ? 'not yellow' : 'dark while lit') : 'shown while eclipsed'} at ${p.at} s`).join(', ')}`);
   });
 
   await step('helm and telegraph answer the keyboard', async () => {
@@ -234,6 +232,13 @@ try {
     const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
     await page.keyboard.press('ArrowLeft');
     assert.equal(await page.evaluate(() => bridge3d.session.own.helm), helm0, 'arrow keys in Chart 1 leave the helm alone');
+    // Focus is on the list itself, so the page and arrow keys scroll it, not the telegraph.
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.out), 'chart1List');
+    const tel0 = await page.evaluate(() => bridge3d.session.own.telegraph);
+    await page.keyboard.press('PageDown');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="chart1List"]').scrollTop > 0, null, { timeout: T(3000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), tel0, 'arrow keys in Chart 1 leave the telegraph alone');
     await page.keyboard.press('Escape');
     assert.ok(!(await page.isVisible('#ecdis-panel [data-out="chart1"]')));
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1', 'focus is back on the CHART 1 button');
