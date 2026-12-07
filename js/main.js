@@ -399,7 +399,8 @@ function fogProgrammeKey() {
   const from = fogPick?.id ?? s.fog.programme;
   const id = PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(from) + 1) % PROGRAMME_ORDER.length];
   if (fogPick) clearTimeout(fogPick.timer);
-  fogPick = { id, timer: setTimeout(() => { fogPick = null; if (app.session === s) fogProgramme(id); }, FOG_KEY_SETTLE_MS) };
+  // fogProgramme() clears the pick itself, so it knows a choice was pending when the run has ended.
+  fogPick = { id, timer: setTimeout(() => { if (app.session === s) fogProgramme(id); else fogPick = null; }, FOG_KEY_SETTLE_MS) };
   status(`Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()} (set when the key rests)`);
   readoutClock = 0;
 }

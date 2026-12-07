@@ -113,8 +113,9 @@ beyond the visibility) follow it as it changes.
   one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
   it sounds them every 100 s (the exercise's guide, inside Rule 35's 2
   minutes). Key **F** steps the programme and sets it once the key rests, so
-  passing a programme on the way to another does not sound it. **WHISTLE** gives a prolonged blast by hand and
-  **•** a short one (or Shift+G); blasts close together make one signal.
+  passing a programme on the way to another does not sound it. **WHISTLE**
+  gives a prolonged blast by hand and **•** a short one (or Shift+G); blasts
+  close together make one signal.
   Rule 34's signals — short blasts alone, and the overtaking signals of Rule
   34(c) — are recorded with their meaning but not judged as fog signals. The
   WHISTLE button lights while own ship's whistle sounds. Rule 32's blasts: a
@@ -128,19 +129,18 @@ beyond the visibility) follow it as it changes.
   Annex III 1(c): 2, 1.5, 1 or 0.5 nm), a bell or gong out to 0.4 nm (the
   exercise's guide), at a pitch inside her length's band (Annex III 1(b)),
   through the speakers panned to her side and quieter with range (at time
-  warps up to ×2). Vessels under
-  12 m stay silent here (Rule 35(j) asks them for some other efficient sound
-  signal: a simplification). The **sound reception** indicator lights the
-  sector it came from (8 sectors) and shows the latest signal's side and
-  blasts (▬ prolonged, • short); its full wording is read out to screen
-  readers once per signal.
+  warps up to ×2). Vessels under 12 m stay silent here (Rule 35(j) asks them
+  for some other efficient sound signal: a simplification). The **sound
+  reception** indicator lights the sector it came from (8 sectors) and shows
+  the latest signal's side and blasts (▬ prolonged, • short); its full wording
+  is read out to screen readers once per signal.
 - **Debrief.** In restricted visibility the debrief judges the fog signals
   (none overdue past Rule 35's 2 minutes, none wrong for making way or
   stopped; between the two speeds, and for 2 minutes after she starts or
   stops making way, either is right) and Rule 19(e): after a signal heard
   forward of the beam from a ship with a risk of collision, the telegraph at
-  Slow ahead or less within 3 minutes. For information it compares the stopping distance on a crash stop
-  at the speed held with the visibility.
+  Slow ahead or less within 3 minutes. For information it compares the
+  stopping distance on a crash stop at the speed held with the visibility.
 
 Rule 35's 2 minutes, Rule 32's blast lengths and Annex III's whistle ranges
 and bands are COLREG figures. Everything else here — the 2 nm at which a fog

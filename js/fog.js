@@ -425,7 +425,11 @@ const RULE34 = Object.freeze({
   PPSS: 'Rule 34(c)(i): I intend to overtake you on your port side',
   PSPS: 'Rule 34(c)(ii): agreement to be overtaken'
 });
-/** What a Rule 34 signal means, or null when the pattern is not one (five or more short: Rule 34(d)). */
+/**
+ * The bracket text for a whistle signal that is not judged as a fog signal: a Rule 34 signal's
+ * meaning (five or more short: Rule 34(d)), or a note for other short blasts alone; null for a
+ * pattern that is judged.
+ */
 export const rule34 = (pattern) => {
   const r = RULE34[pattern] ?? (/^S{5,}$/.test(pattern) ? 'Rule 34(d): doubt about the other vessel\'s intentions' : null);
   if (r) return `${r}; a Rule 34 signal, not a fog signal`;
