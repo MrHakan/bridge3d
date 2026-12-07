@@ -87,6 +87,11 @@ test('route check finds land, the safety contour and separation zones; the lane 
   const midE = (sides[0] + sides[1]) / 2;
   const through = buildRoute([{ e: midE, n: -3100 }, { e: midE, n: -2900 }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
   assert.ok(checkRoute(through, area, { safetyContour: 10 }).some((f) => f.kind === 'zone'), 'separation zone found');
+  // In the Çanakkale Strait the lanes are divided by a line: a plan along it is flagged too.
+  const sepLine = dar.chart.tss.lines[0], mid = 2 * Math.floor(sepLine.length / 4);
+  const along = buildRoute([{ e: sepLine[mid], n: sepLine[mid + 1] }, { e: sepLine[mid + 2], n: sepLine[mid + 3] }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
+  const onLine = checkRoute(along, dar, { safetyContour: 10 });
+  assert.ok(onLine.some((f) => f.kind === 'zone' && /separation line/.test(f.text)), JSON.stringify(onLine));
   // With a safety contour the lane plan narrows its XTD limits where the corridor would cross it.
   const ist = load('istanbul');
   const deep = laneRoute(ist, ist.scenario.start({ L: 220 }), { safetyContour: 20 });

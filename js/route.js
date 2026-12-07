@@ -25,7 +25,7 @@ const norm360 = (a) => ((a % 360) + 360) % 360;
 const turnOf = (a, b) => ((b - a + 540) % 360) - 180;
 
 /** Planning guides for a new route (exercise values). */
-export const ROUTE_GUIDE = Object.freeze({ xtdM: 110, radiusM: 400, wopWarnS: 60, arrivalM: 300, lookAheadMin: 3, checkStepM: 40, xtdSteps: [110, 80, 60, 40] });
+export const ROUTE_GUIDE = Object.freeze({ xtdM: 110, radiusM: 400, wopWarnS: 60, arrivalM: 300, lookAheadMin: 3, checkStepM: 40, xtdSteps: [110, 80, 60, 40], separationM: 40 });
 
 /**
  * Builds the track geometry: legs and arcs in sailing order.
@@ -175,6 +175,18 @@ function inRing(ring, e, n) {
   return inside;
 }
 
+/** Whether (e, n) lies within `d` metres of a flat [e, n, e, n, …] polyline. */
+function nearPolyline(line, e, n, d) {
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const ax = line[i], ay = line[i + 1], dx = line[i + 2] - ax, dy = line[i + 3] - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / len2)) : 0;
+    const px = ax + t * dx - e, py = ay + t * dy - n;
+    if (px * px + py * py < d * d) return true;
+  }
+  return false;
+}
+
 /**
  * Checks every leg's whole corridor (out to both XTD limits) on a grid of
  * `checkStepM` metres along it and half that across it. Reports at most one finding of
@@ -187,6 +199,8 @@ function inRing(ring, e, n) {
 export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
   const out = [];
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
+  // A scheme divided by a line only (no zones drawn) has the line checked, as the lane rule reads it.
+  const lines = zones.length ? [] : area.chart.tss?.lines ?? [];
   route.elements.forEach((el) => {
     const legNo = el.leg + 1;
     const found = new Set(out.filter((f) => f.leg === el.leg).map((f) => f.kind));
@@ -210,6 +224,8 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         }
         // A separation zone is checked on its own: shallow water does not hide it.
         if (zones.some((r) => inRing(r, e, n))) note('zone', `Leg ${legNo} corridor runs into a traffic separation zone`);
+        // A separation line counts as a zone this many metres either side, as the lane rule reads it.
+        else if (lines.some((l) => nearPolyline(l, e, n, guide.separationM))) note('zone', `Leg ${legNo} corridor runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
       }
     }
   });
