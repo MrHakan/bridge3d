@@ -927,6 +927,14 @@ try {
     assert.notEqual(tel[0], 4, 'no engine order after the result');
     await page.keyboard.press('Space');
     assert.match(await page.textContent('#status'), /The run is over/);
+    // The conning's controls are off too, and the briefing offers a fresh run, not the ended one.
+    assert.equal(await page.isDisabled('#helm'), true);
+    assert.equal(await page.isDisabled('#telegraph button >> nth=0'), true);
+    await page.click('#btn-brief');
+    assert.equal(await page.textContent('#brief-start'), 'Run again');
+    await page.click('#brief-start');
+    await page.waitForFunction(() => bridge3d.session && !bridge3d.session.result && document.documentElement.dataset.phase === 'run');
+    assert.equal(await page.isDisabled('#helm'), false);
   });
 
   await step('keys after a mouse click, the palette for both displays, a link with unknown options', async () => {
@@ -942,12 +950,24 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.warpIndex), warp, 'the warp button not pressed again');
     await page.keyboard.press('Space');
     assert.equal(await page.evaluate(() => bridge3d.session.paused), false);
+    // Enter after a click does not press the button again either.
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => bridge3d.session.warpIndex), warp, 'Enter does not press the warp button again');
+    // Nor after a dialog round trip: focus handed back to the Keys button is still the mouse's.
+    await page.click('#btn-help');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => document.querySelector('#help').open), false, 'Space does not reopen the keys');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), true, 'Space is the pause key');
+    await page.keyboard.press('Space');
     // A button reached with Tab is still pressed by Space.
     await page.click('#fog-prog [data-fog="off"]');
-    await page.focus('#btn-pause');
+    await page.keyboard.press('Tab');
+    await page.focus('#btn-warp');
+    const warp2 = await page.evaluate(() => bridge3d.session.warpIndex);
     await page.keyboard.press('Space');
-    assert.equal(await page.evaluate(() => bridge3d.session.paused), true, 'Space on the focused Pause button');
-    await page.keyboard.press('Space');
+    assert.notEqual(await page.evaluate(() => bridge3d.session.warpIndex), warp2, 'Space on the Tab-focused warp button');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false, 'and not the pause key');
     // The ECDIS palette button sets the radar's too.
     await page.click('#ecdis-panel [data-act="palette"]');
     const pal = await page.evaluate(() => [bridge3d.ecdis.state.settings.palette, bridge3d.radar.state.palette]);

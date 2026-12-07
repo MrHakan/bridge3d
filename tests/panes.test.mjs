@@ -39,3 +39,11 @@ test('the split sets the shares; a narrow page stacks the panes', () => {
   assert.equal(c.areas, '"window" "ecdis" "radar"');
   assert.equal(c.rows, '260px 420px 420px');
 });
+
+test('on a narrow page a single station keeps a usable height over the conning', () => {
+  const g = paneGrid('ecdis', none, SPLIT_DEFAULT, true);
+  assert.equal(g.areas, '"ecdis" "conning"');
+  assert.equal(g.rows, 'minmax(420px, 1fr) max-content');
+  // Wide, it shares the height as before.
+  assert.equal(paneGrid('radar', none, SPLIT_DEFAULT, false).rows, 'minmax(0, 1fr) auto');
+});

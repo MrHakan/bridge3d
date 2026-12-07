@@ -30,7 +30,7 @@ import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisVal
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.10.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -187,6 +187,8 @@ function setPhase(phase) {
   // Once the run is over the clock stops for good: nothing to pause or speed up.
   $('#btn-pause').disabled = phase === 'ended';
   $('#btn-warp').disabled = phase === 'ended';
+  // The conning's own controls too: refused orders would otherwise move the slider or say nothing.
+  for (const el of $$('#helm, #helm-steps button, #telegraph button')) el.disabled = phase === 'ended';
   if (phase === 'ended') $('#coach').hidden = true;
   document.documentElement.dataset.phase = phase;
 }
@@ -206,14 +208,14 @@ function showBriefing() {
   $('#briefing-conditions').innerHTML = kv(b.conditions);
   $('#briefing-fine').textContent = b.fine;
   $('#brief-familiarise').hidden = s.familiarise;
-  $('#brief-start').textContent = app.phase === 'run' ? 'Resume' : 'Start exercise';
+  $('#brief-start').textContent = s.result ? 'Run again' : app.phase === 'run' ? 'Resume' : 'Start exercise';
   $('#briefing').showModal();
 }
 
-/** Starts the scored run: from planning it just runs on; from familiarisation it starts afresh. */
+/** Starts the scored run: from planning it just runs on; from familiarisation, or once the run is over, it starts afresh. */
 async function beginExercise() {
   $('#briefing').close();
-  if (app.session?.familiarise) { await startSession(app.opts); return; }
+  if (app.session?.familiarise || app.session?.result) { await startSession(app.opts); return; }
   setPhase('run');
   pause(false);
 }
@@ -515,7 +517,11 @@ function showHelpIn(w) {
       <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div></footer>`;
     d.body.append(dlg);
   }
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) {
+    // Keys rebound in the page since the last look show here too.
+    dlg.querySelector('.help-keys').innerHTML = helpKeysHtml();
+    dlg.showModal();
+  }
 }
 
 /** The autopilot's next rudder limit. */
@@ -595,11 +601,14 @@ function bindKeys(win = window) {
   // release belong to that press (not to whatever the key is on by the time it comes up).
   const down = new Map();
   const held = (ev) => ev.code || keyOf(ev);
-  // A button the mouse (or a touch) last focused: Space and Enter on it are orders, not a second
-  // press of that button. One reached with Tab is pressed by Space and Enter, as usual.
-  let pointed = null;
-  win.addEventListener('pointerdown', (ev) => { pointed = ev.target.closest?.('button, a, [role="button"]') ?? null; }, true);
-  win.addEventListener('focusin', (ev) => { if (pointed && ev.target !== pointed) pointed = null; }, true);
+  // Whether focus last moved by the pointer (a click or a touch) or by Tab. On a button the mouse
+  // focused, Space and Enter are orders, never a second press of it; on one reached with Tab they
+  // press it, as usual. Focus a dialog hands back to its opener keeps how it last moved.
+  let byPointer = false;
+  win.addEventListener('pointerdown', () => { byPointer = true; }, true);
+  win.addEventListener('keydown', (ev) => { if (ev.key === 'Tab') byPointer = false; }, true);
+  // A slider let go after a drag gives the keys back to the orders.
+  win.addEventListener('change', (ev) => { if (byPointer && ev.target.matches?.('input[type="range"]')) ev.target.blur(); }, true);
   win.addEventListener('keydown', (ev) => {
     // A key a panel took for itself (the chart's zoom keys) is not an order too.
     if (ev.defaultPrevented) return;
@@ -613,10 +622,12 @@ function bindKeys(win = window) {
     // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
     if (ev.repeat && !down.has(held(ev))) return;
     const action = ev.repeat ? down.get(held(ev)) : app.input.actionOf(k);
-    if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
-    // Space and Enter on a button reached with the keyboard press that button.
+    // Space and Enter on a button reached with the keyboard press that button; on one the mouse
+    // focused they do not press it again (Enter is no order, so it does nothing there).
     const btn = (ev.key === ' ' || ev.key === 'Enter') ? ev.target.closest('button, a, [role="button"]') : null;
-    if (btn && (btn !== pointed || !action)) return;
+    if (btn && !byPointer) return;
+    if (btn) ev.preventDefault();
+    if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
     if (!ev.repeat) down.set(held(ev), action);
     // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
     if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme') && ev.repeat) { ev.preventDefault(); return; }
@@ -855,7 +866,9 @@ function paintRadarTarget() {
   if (t && T.on && app.session && t.state !== 'lost' && !(t.kind === 'tt' && t.state === 'acquiring')) {
     const now = app.session.ownNow(), c = now.cog * Math.PI / 180;
     const a = trialApproach({ e: now.e, n: now.n, ve: Math.sin(c) * now.sog, vn: Math.cos(c) * now.sog }, { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 }, t);
-    rows.push(['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
+    // Right after the present CPA and TCPA, so the trial's answer is never the row a short box cuts off.
+    const at = rows.findIndex(([k]) => k === 'TCPA');
+    rows.splice(at < 0 ? rows.length : at + 1, 0, ['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
   }
   const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
@@ -888,7 +901,7 @@ function conditions(session, targets) {
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   // A hit at zero distance is a shoal already abeam: still an alarm.
   if (ahead) out.push({ id: 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
-  if (session.offChartS > 0) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
+  if (session.offChartS > 0 && !session.result) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
   // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
@@ -1259,7 +1272,7 @@ function updateConning(s, list) {
   for (const b of $$('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
   const auto = st.mode === 'auto';
   if ($('#autopilot').hidden === auto) { $('#autopilot').hidden = !auto; $('#helm-steps').hidden = auto; }
-  $('#helm').disabled = st.mode === 'nfu';
+  $('#helm').disabled = st.mode === 'nfu' || app.phase === 'ended';
   set('ap-set', `SET ${pad3(st.setHeading)}°`);
   set('ap-limit', `LIM ${st.rudderLimit}°`);
   for (const b of $$('#helm-steps [data-helm]')) b.setAttribute('aria-pressed', String(st.mode === 'hand' && Number(b.dataset.helm) === sen.helm));

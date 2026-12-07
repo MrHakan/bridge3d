@@ -59,7 +59,10 @@ export function paneGrid(layout, out, split, narrow) {
     if (cols !== 'minmax(0, 1fr)') for (const r of rows) if (!r[0].includes(' ')) r[0] = `${r[0]} ${r[0]}`;
   } else {
     note = out.has(layout);
-    rows.push([note ? 'note' : layout, 'minmax(0, 1fr)']);
+    // On a phone the panel keeps a usable height and the page scrolls to the conning under it,
+    // as in the bridge layout.
+    rows.push([note ? 'note' : layout, narrow && !note ? 'minmax(420px, 1fr)' : 'minmax(0, 1fr)']);
+    if (narrow && conning) { rows.push(['conning', 'max-content']); conning = false; }
   }
   if (conning) rows.push([cols === 'minmax(0, 1fr)' ? 'conning' : 'conning conning', 'auto']);
   return { areas: rows.map((r) => `"${r[0]}"`).join(' '), rows: rows.map((r) => r[1]).join(' '), cols, note };

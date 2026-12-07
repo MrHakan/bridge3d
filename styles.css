@@ -1640,9 +1640,10 @@ html[data-daylight="night"] .al-caution {
 #stations[data-layout="radar"] .radar-tgt { bottom: 80px; }
 /* Above the toolbar however tall it grows (TRIAL adds a row): --radar-ctl-h comes from main.js. */
 #radar-panel[style*="--radar-ctl-h"] .radar-tgt {
-  bottom: calc(var(--radar-ctl-h) + 8px);
-  max-height: calc(100% - var(--radar-ctl-h) - 16px);
-  overflow: hidden;
+  bottom: calc(var(--radar-ctl-h) + 4px);
+  max-height: calc(100% - var(--radar-ctl-h) - 12px);
+  overflow-y: auto;
+  pointer-events: auto;
 }
 .radar-tgt:empty { display: none; }
 .radar-tgt dt {
@@ -2748,12 +2749,19 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
     grid-template-areas: "window" "conning" "ecdis" "radar";
     overflow: auto;
   }
+  /* A single station keeps at least 420 px over the conning; on a phone the page scrolls to it. */
+  #stations:not([data-layout="bridge"]) { overflow: auto; }
   .radar-ctl { flex-wrap: wrap; }
   .conning { grid-template-columns: 1fr 1fr; }
 }
 
-@media (max-width: 680px) {
+/* Up to a tablet's portrait width the app bar wraps rather than run off the screen. */
+@media (max-width: 905px) {
   .appbar { flex-wrap: wrap; gap: 8px; }
+  .simctl { flex-wrap: wrap; min-width: 0; }
+}
+
+@media (max-width: 680px) {
   /* A phone: nothing wider than the screen. */
   .simctl { flex-wrap: wrap; min-width: 0; }
   .ec-status { flex-wrap: wrap; }
@@ -3386,8 +3394,8 @@ html[data-daylight="night"] dialog.controls button.primary:hover {
 
 /* Briefing dialog */
 dialog.briefing {
-  width: min(1040px, 95vw);
-  max-width: min(1040px, 95vw);
+  width: min(1040px, 95vw, calc(100vw - 16px));
+  max-width: min(1040px, 95vw, calc(100vw - 16px));
   overflow: auto;
 }
 .briefing-head {
