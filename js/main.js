@@ -10,7 +10,7 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS } from './sim.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE } from './sim.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
@@ -176,14 +176,18 @@ async function startSession(opts, { brief = false } = {}) {
 
 /* ── Exercise: briefing, phases, coaching ─────────────────────────────── */
 
-/** planning: briefed, paused, not yet started · familiarise: unscored run · run: the exercise. */
+/** planning: briefed, paused, not yet started · familiarise: unscored run · run: the exercise · ended: a result came. */
 function setPhase(phase) {
   app.phase = phase;
   const badge = $('#phase');
   badge.hidden = phase === 'run';
   badge.dataset.phase = phase;
-  badge.textContent = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused' : '';
-  $('#btn-begin').hidden = phase === 'run';
+  badge.textContent = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused' : phase === 'ended' ? 'Run over · see the Debrief' : '';
+  $('#btn-begin').hidden = phase === 'run' || phase === 'ended';
+  // Once the run is over the clock stops for good: nothing to pause or speed up.
+  $('#btn-pause').disabled = phase === 'ended';
+  $('#btn-warp').disabled = phase === 'ended';
+  if (phase === 'ended') $('#coach').hidden = true;
   document.documentElement.dataset.phase = phase;
 }
 
@@ -323,11 +327,11 @@ function bindConning() {
   $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
-    if (b && app.session) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
+    if (b && app.session && !app.session.result) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
   });
   $('#ap-limit').addEventListener('click', () => {
     const st = app.session?.steering;
-    if (!st) return;
+    if (!st || app.session.result) return;
     nextRudderLimit(st);
     readoutClock = 0;
   });
@@ -365,7 +369,7 @@ function bindConning() {
 
 function steerMode(mode) {
   const s = app.session;
-  if (!s || !STEER_MODES[mode]) return;
+  if (!s || s.result || !STEER_MODES[mode]) return;
   s.steering.setMode(mode);
   status(mode === 'auto' ? `Autopilot: steering ${pad3(s.steering.setHeading)}°, rudder limit ${s.steering.rudderLimit}°` : STEER_MODES[mode].title);
   readoutClock = 0;
@@ -483,10 +487,28 @@ function helpSheet() {
   return [...groups];
 }
 
+const helpKeysHtml = () => helpSheet().map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl>${rows.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join('')}</dl></section>`).join('');
+
 function showHelp() {
   const dlg = $('#help');
-  if (!$('#help-keys').childElementCount) {
-    $('#help-keys').innerHTML = helpSheet().map(([group, rows]) => `<section><h3>${esc(group)}</h3><dl>${rows.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join('')}</dl></section>`).join('');
+  if (!$('#help-keys').childElementCount) $('#help-keys').innerHTML = helpKeysHtml();
+  if (!dlg.open) dlg.showModal();
+}
+
+/** The keys sheet in a panel's own window (F1 pressed there), to read; changing keys is in the page. */
+function showHelpIn(w) {
+  const d = w.document;
+  let dlg = d.getElementById('help');
+  if (!dlg) {
+    dlg = d.createElement('dialog');
+    dlg.id = 'help';
+    dlg.className = 'help';
+    dlg.setAttribute('aria-labelledby', 'help-title');
+    dlg.innerHTML = `<header class="help-head"><h2 id="help-title">Keys and controls</h2></header>
+      <div class="help-keys">${helpKeysHtml()}</div>
+      <footer class="help-foot"><p class="fine">Keys and the controller are changed in the main window (Keys and controls).</p>
+      <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div></footer>`;
+    d.body.append(dlg);
   }
   if (!dlg.open) dlg.showModal();
 }
@@ -498,12 +520,15 @@ function nextRudderLimit(st) {
 }
 
 function pause(on) {
-  if (!app.session) return;
+  if (!app.session || app.session.result) return;
   if (!on && app.phase === 'planning') setPhase('run');
   app.session.paused = !!on;
   $('#btn-pause').setAttribute('aria-pressed', String(!!on));
   $('#btn-pause').textContent = on ? 'Resume' : 'Pause';
 }
+
+/** Orders to the ship and the clock: none once the run has its result. */
+const SHIP_ORDERS = new Set(['port', 'stbd', 'midships', 'hardPort', 'hardStbd', 'rudderLimit', 'stop', 'fogProgramme', 'whistle', 'hand', 'nfu', 'auto', 'ahead', 'astern', 'pause', 'warpUp', 'warpDown', 'bearing']);
 
 /**
  * Gives an order from a key or a controller button (see `ACTIONS` in js/input.js).
@@ -514,6 +539,8 @@ function pause(on) {
 function order(action, { fine = false, all = false } = {}) {
   const s = app.session;
   if (!s) return false;
+  // After the result the ship takes no more orders; looking round, layouts and alerts still work.
+  if (s.result && SHIP_ORDERS.has(action)) { status('The run is over: Debrief to review it, Run again or New session.', 'warning'); return true; }
   const step = fine ? 1 : 5;
   const side = action === 'port' ? -1 : action === 'stbd' ? 1 : 0;
   const mode = s.steering.mode;
@@ -563,6 +590,11 @@ function bindKeys(win = window) {
   // release belong to that press (not to whatever the key is on by the time it comes up).
   const down = new Map();
   const held = (ev) => ev.code || keyOf(ev);
+  // A button the mouse (or a touch) last focused: Space and Enter on it are orders, not a second
+  // press of that button. One reached with Tab is pressed by Space and Enter, as usual.
+  let pointed = null;
+  win.addEventListener('pointerdown', (ev) => { pointed = ev.target.closest?.('button, a, [role="button"]') ?? null; }, true);
+  win.addEventListener('focusin', (ev) => { if (pointed && ev.target !== pointed) pointed = null; }, true);
   win.addEventListener('keydown', (ev) => {
     // A key a panel took for itself (the chart's zoom keys) is not an order too.
     if (ev.defaultPrevented) return;
@@ -577,12 +609,14 @@ function bindKeys(win = window) {
     if (ev.repeat && !down.has(held(ev))) return;
     const action = ev.repeat ? down.get(held(ev)) : app.input.actionOf(k);
     if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
-    // Space and Enter on a focused button press that button.
-    if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
+    // Space and Enter on a button reached with the keyboard press that button.
+    const btn = (ev.key === ' ' || ev.key === 'Enter') ? ev.target.closest('button, a, [role="button"]') : null;
+    if (btn && (btn !== pointed || !action)) return;
     if (!ev.repeat) down.set(held(ev), action);
     // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
     if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme') && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
+    if (action === 'help' && win !== window) { ev.preventDefault(); showHelpIn(win); return; }
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
   });
   // Non-follow-up: the rudder stops where it is when the tiller is let go.
@@ -650,6 +684,12 @@ function bindRadar() {
   const canvas = $('#radar-canvas');
   const r = app.radar;
   const panel = $('#radar-panel');
+  // The target box keeps above the toolbar: how far the toolbar's top is from the panel's foot.
+  const ctl = panel.querySelector('.radar-ctl');
+  new ResizeObserver(() => {
+    const h = Math.round(panel.getBoundingClientRect().bottom - ctl.getBoundingClientRect().top);
+    if (h > 0) panel.style.setProperty('--radar-ctl-h', `${h}px`);
+  }).observe(ctl);
   panel.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-radar]');
     if (!b) return;
@@ -679,12 +719,20 @@ function bindRadar() {
     }
     syncRadarButtons();
   });
-  for (const [name, key, lo, hi] of [['trialCourse', 'course', 0, 359], ['trialSpeed', 'speed', 0, 30], ['trialDelay', 'delayMin', 0, 10]]) {
+  // A trial value as the trial uses it: the course whole degrees, 0–359; speed and delay in their
+  // ranges, in the fields' 0.5 steps. The field shows that value once the entry is done.
+  for (const [name, key, lo, hi, stepBy] of [['trialCourse', 'course', 0, 359, 1], ['trialSpeed', 'speed', 0, 30, 0.5], ['trialDelay', 'delayMin', 0, 10, 0.5]]) {
     const input = panel.querySelector(`[name="${name}"]`);
+    const valueOf = (raw) => {
+      if (raw.trim() === '' || !Number.isFinite(Number(raw))) return null;
+      const v = Math.round(Number(raw) / stepBy) * stepBy;
+      return key === 'course' ? Math.round(norm360(v)) % 360 : Math.max(lo, Math.min(hi, v));
+    };
     input.addEventListener('input', () => {
-      const v = Number(input.value);
-      if (Number.isFinite(v)) r.state.trial[key] = key === 'course' ? norm360(v) : Math.max(lo, Math.min(hi, v));
+      const v = valueOf(input.value);
+      if (v !== null) r.state.trial[key] = v;
     });
+    input.addEventListener('change', () => { input.value = String(valueOf(input.value) ?? r.state.trial[key]); });
   }
   for (const name of ['gain', 'sea']) {
     const input = panel.querySelector(`[name="${name}"]`);
@@ -835,6 +883,7 @@ function conditions(session, targets) {
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   // A hit at zero distance is a shoal already abeam: still an alarm.
   if (ahead) out.push({ id: 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `Safety contour ${S.safetyContour} m ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
+  if (session.offChartS > 0) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
   // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
@@ -1076,7 +1125,36 @@ function frame() {
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
-  if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showDebrief(); }
+  if (s.result && app.shownResult !== s.result) {
+    app.shownResult = s.result;
+    setPhase('ended');
+    status(`${s.result.text} The run is over: Debrief to review it, Run again or New session.`, s.result.kind === 'success' ? 'info' : 'warning');
+    showDebrief();
+  }
+}
+
+/**
+ * A quick-start link's session options, each checked against the setup form's choices: what is
+ * not one of them is left at its default and named in `ignored`.
+ */
+function linkOptions(params, area) {
+  const f = $('#setup-form');
+  const choices = (name) => [...f.elements[name].options].map((o) => o.value);
+  const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
+  const ignored = [];
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill']) {
+    const v = params.get(name);
+    if (v === null) continue;
+    if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
+    if (choices(name).includes(v)) opts[name] = v;
+    else ignored.push(`${name}=${v}`);
+  }
+  const seed = params.get('seed');
+  if (seed !== null && seed !== '') {
+    if (/^\d{1,10}$/.test(seed) && Number(seed) < 2 ** 32) opts.seed = seed;
+    else ignored.push(`seed=${seed}`);
+  }
+  return { opts, ignored };
 }
 
 /** Fog signals given and heard since the last frame, through the speakers (not above ×2: they would overlap). */
@@ -1226,7 +1304,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';
@@ -1648,7 +1726,8 @@ async function boot() {
   app.ecdis = createEcdis($('#ecdis-panel'), {
   onAck: () => acknowledge(null, { at: 'ecdis' }),
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
-  onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; }
+  onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
+  onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); }
 });
 // Browsers only start audio from a user gesture.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
@@ -1670,12 +1749,9 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   registerWorker();
   const quick = params.get('area');
   if (quick && AREA_LIST.some((a) => a.id === quick)) {
-    await startSession({
-      ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '',
-      visibility: VISIBILITY[params.get('visibility')] ? params.get('visibility') : SESSION_DEFAULTS.visibility,
-      ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill, loading: params.get('loading') ?? SESSION_DEFAULTS.loading,
-      mode: params.get('mode') ?? 'training', voice: params.get('voice') !== 'off'
-    }, { brief: params.get('brief') === '1' });
+    const { opts, ignored } = linkOptions(params, quick);
+    await startSession(opts, { brief: params.get('brief') === '1' });
+    if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');
   } else $('#setup').showModal();
   app.ready = true;
 }

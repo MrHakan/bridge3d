@@ -39,11 +39,16 @@ export function paneGrid(layout, out, split, narrow) {
   const rows = [];
   const fr = (v) => `minmax(0, ${v.toFixed(4)}fr)`;
   let cols = 'minmax(0, 1fr)', note = false;
-  const conning = !out.has('conning');
+  let conning = !out.has('conning');
   if (layout === 'bridge') {
     const lower = ['ecdis', 'radar'].filter((p) => !out.has(p));
     if (narrow) {
-      rows.push(['window', '280px'], ...lower.map((p) => [p, '420px']));
+      // The conning (helm, telegraph) right under the window and at its full height
+      // (max-content: an auto row in an overflowing column was squeezed to a strip).
+      rows.push(['window', '260px']);
+      if (conning) rows.push(['conning', 'max-content']);
+      conning = false;
+      rows.push(...lower.map((p) => [p, '420px']));
     } else {
       rows.push(['window', lower.length ? fr(split.row) : fr(1)]);
       if (lower.length === 2) {
@@ -231,7 +236,6 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     const w = view.open('', `bridge3d-${name}-${instance}`, `popup,width=${Math.round(Math.max(520, r.width))},height=${Math.round(Math.max(380, r.height))}`);
     if (!w) { onBlocked(name); return null; }
     const d = w.document;
-    d.title = `Bridge 3D — ${TITLE[name]}`;
     d.head.replaceChildren();
     d.body.replaceChildren();
     const meta = d.createElement('meta');
@@ -239,7 +243,10 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     const css = d.createElement('link');
     css.rel = 'stylesheet';
     css.href = new URL('styles.css', doc.baseURI).href;
-    d.head.append(meta, css);
+    // The title after the head is rebuilt (setting it first, the rebuild took its <title> away).
+    const title = d.createElement('title');
+    title.textContent = `Bridge 3D — ${TITLE[name]}`;
+    d.head.append(meta, title, css);
     syncRoot(d);
     d.body.className = 'popout';
     const stations = d.createElement('main');

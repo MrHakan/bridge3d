@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
-import { createSession } from '../js/sim.js';
+import { createSession, AREA_GUIDE } from '../js/sim.js';
 import { briefing, createRecorder, noteAlerts, lateAlarms, assess, createCoach, spokenAlert, EXERCISE_GUIDE, MODES } from '../js/exercise.js';
 import { summariseEncounters } from '../js/colreg/debrief.js';
 import { createAlertManager } from '../js/bam.js';
@@ -149,4 +149,35 @@ test('the coach gives each hint once, on its trigger', () => {
 test('spoken alerts say the priority and the head of the text', () => {
   assert.equal(spokenAlert({ level: 'alarm', text: 'Dangerous target MELTEM: CPA 0.12 NM in 4.0 min' }), 'Alarm. Dangerous target MELTEM.');
   assert.equal(spokenAlert({ level: 'warning', text: 'Off track: XTD 140 m' }), 'Warning. Off track.');
+});
+
+test('off the chart: counted, back on resets it, and the run ends after the guide time', () => {
+  const s = createSession(fictional, { seed: 3, density: 'none' });
+  // South of the chart, away from the finish line in the north.
+  const e0 = s.own.e, off = () => { s.own.e = e0; s.own.n = -1e6; };
+  off();
+  for (let i = 0; i < 40; i++) { off(); s.step(); }
+  assert.ok(s.offChartS > 0 && !s.result, 'counting, not over yet');
+  const s2 = createSession(fictional, { seed: 3, density: 'none' });
+  s2.step();
+  assert.equal(s2.offChartS, 0, 'on the chart: nothing counted');
+  while (!s.result && s.time < AREA_GUIDE.offChartS + 60) { off(); s.step(); }
+  assert.equal(s.result?.kind, 'left');
+  assert.match(s.result.text, /Left the exercise area/);
+});
+
+test('after the result the ship and the clock take no orders', () => {
+  const s = createSession(fictional, { seed: 3, density: 'none' });
+  s.step();
+  s.result = { kind: 'collision', text: 'test', time: s.time };
+  const before = [s.own.telegraph, s.own.helm, s.warpIndex, s.fog.programme];
+  s.setTelegraph(4); s.setHelm(20); s.setWarp(3); s.setFogProgramme('way'); s.whistle('P');
+  assert.deepEqual([s.own.telegraph, s.own.helm, s.warpIndex, s.fog.programme], before);
+  assert.equal(s.fog.blasts.length, 0);
+});
+
+test('the debrief at the start of a run does not call charted water off the chart', () => {
+  const s = createSession(fictional, { seed: 3 });
+  const row = assess(s).find((r) => r.id === 'ukc');
+  assert.equal(row.value, 'Not sampled yet');
 });

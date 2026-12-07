@@ -1150,6 +1150,7 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 }
 
 .ec-side {
+  position: relative;
   overflow: auto;
   background: var(--ec-side);
   border-left: 1px solid var(--ec-border);
@@ -1637,6 +1638,12 @@ html[data-daylight="night"] .al-caution {
 }
 #stations[data-layout="bridge"] .radar-tgt { bottom: 56px; }
 #stations[data-layout="radar"] .radar-tgt { bottom: 80px; }
+/* Above the toolbar however tall it grows (TRIAL adds a row): --radar-ctl-h comes from main.js. */
+#radar-panel[style*="--radar-ctl-h"] .radar-tgt {
+  bottom: calc(var(--radar-ctl-h) + 8px);
+  max-height: calc(100% - var(--radar-ctl-h) - 16px);
+  overflow: hidden;
+}
 .radar-tgt:empty { display: none; }
 .radar-tgt dt {
   font-family: var(--sans);
@@ -2733,10 +2740,12 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
 
 
 @media (max-width: 1100px) {
+  /* One column that scrolls: the window, the conning, the ECDIS and the radar (js/panes.js
+     paneGrid() sets the same grid with the panels' windows taken out). */
   #stations[data-layout="bridge"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 280px 420px 420px auto;
-    grid-template-areas: "window" "ecdis" "radar" "conning";
+    grid-template-rows: 260px max-content 420px 420px;
+    grid-template-areas: "window" "conning" "ecdis" "radar";
     overflow: auto;
   }
   .radar-ctl { flex-wrap: wrap; }
@@ -2745,6 +2754,12 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
 
 @media (max-width: 680px) {
   .appbar { flex-wrap: wrap; gap: 8px; }
+  /* A phone: nothing wider than the screen. */
+  .simctl { flex-wrap: wrap; min-width: 0; }
+  .ec-status { flex-wrap: wrap; }
+  .ec-body { grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .ec-body > .ec-side { grid-column: 1 / -1; max-height: 220px; border-left: 0; border-top: 1px solid var(--ec-border); }
+  dialog { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
   .voyage { border-left: 0; padding-left: 0; }
   .conning { grid-template-columns: 1fr; }
   .area-cards, .setup-grid { grid-template-columns: 1fr; }
@@ -3236,6 +3251,13 @@ html[data-daylight="night"] {
   border-color: var(--ph-plan-border);
   color: var(--ph-plan-fg);
 }
+.phase[data-phase="ended"] {
+  background: var(--panel-3);
+  border-color: var(--line-hi);
+  color: var(--text);
+}
+/* The run is over: the ship's controls take no orders. */
+html[data-phase="ended"] #conning :is(.helm-block, .telegraph-block, .fog-block) { opacity: 0.55; }
 #btn-begin[hidden] { display: none; }
 #btn-begin, #btn-brief, #btn-debrief, #btn-help { white-space: nowrap; }
 html[data-daylight="night"] .simctl button.primary {
