@@ -20,7 +20,7 @@ makes no third-party requests and runs offline once loaded.
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
 | ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
-| Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
+| Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
 (**ECDIS**, **Radar**, **Window**); keys 1–4. In the bridge layout the
@@ -58,10 +58,13 @@ orders.
 | K | Acknowledge the top unacknowledged alert (or click an alert) |
 | M | Silence the alert sound for 30 s |
 | Delete | Cancel the selected track (with none selected, every track) |
+| F | Fog signal programme: off, making way, stopped |
+| G | Whistle: one prolonged blast (Shift: one short blast) |
 
 URL options: `?area=istanbul`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
-for the Imazu case, `&ais=none` for radar only); `?fx=lite` uses fewer 3D
+for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
+`bank` for a fog bank that closes in during the run); `?fx=lite` uses fewer 3D
 effects for slower machines (also the Lite FX button).
 
 ## Alerts
@@ -98,6 +101,55 @@ after squat and heel), less a wave allowance for the sea state. The limits (CPA 
 narrowed where the lane is tight, look-ahead 3 min, wheel-over 60 s, off
 heading 10° for 20 s) are this
 exercise's guides, not figures from COLREG, IMO or a type-approval standard.
+
+## Restricted visibility
+
+Visibility is clear, haze (about 2 nm), fog (about 0.3 nm) or a **fog bank**
+that closes in from clear to fog a few minutes into the run (the seed sets
+when). The window, the light ranges and the encounter judge (Rule 19 for ships
+beyond the visibility) follow it as it changes.
+
+- **Fog signals (Rule 35).** The conning panel's fog signal programme sounds
+  one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
+  it sounds them every 100 s (the exercise's guide, inside Rule 35's 2
+  minutes). Key **F** steps the programme and sets it once the key rests, so
+  passing a programme on the way to another does not sound it. **WHISTLE**
+  gives a prolonged blast by hand and **•** a short one (or Shift+G); blasts
+  close together make one signal.
+  Rule 34's signals — short blasts alone, and the overtaking signals of Rule
+  34(c) — are recorded with their meaning but not judged as fog signals. The
+  WHISTLE button lights while own ship's whistle sounds. Rule 32's blasts: a
+  short one about 1 s, a prolonged one 5 s.
+- **Signals heard.** Traffic sounds its own Rule 35 signal: power-driven
+  making way or stopped, one prolonged and two short (not under command,
+  restricted in her ability to manoeuvre, constrained by her draught, sailing,
+  fishing, towing), one prolonged and three short (towed), the bell (and gong,
+  100 m or more) at anchor, the pilot's four short in addition. A signal is
+  heard within the whistle's range of audibility for the ship's length (COLREG
+  Annex III 1(c): 2, 1.5, 1 or 0.5 nm), a bell or gong out to 0.4 nm (the
+  exercise's guide), at a pitch inside her length's band (Annex III 1(b)),
+  through the speakers panned to her side and quieter with range (at time
+  warps up to ×2). Vessels under 12 m stay silent here (Rule 35(j) asks them
+  for some other efficient sound signal: a simplification). The **sound
+  reception** indicator lights the sector it came from (8 sectors) and shows
+  the latest signal's side and blasts (▬ prolonged, • short); its full wording
+  is read out to screen readers once per signal.
+- **Debrief.** In restricted visibility the debrief judges the fog signals
+  (none overdue past Rule 35's 2 minutes, none wrong for making way or
+  stopped; between the two speeds, and for 2 minutes after she starts or
+  stops making way, either is right) and Rule 19(e): after a signal heard
+  forward of the beam from a ship with a risk of collision, the telegraph at
+  Slow ahead or less within 3 minutes. For information it compares the
+  stopping distance on a crash stop at the speed held with the visibility.
+
+Rule 35's 2 minutes, Rule 32's blast lengths and Annex III's whistle ranges
+and bands are COLREG figures. Everything else here — the 2 nm at which a fog
+bank counts as restricted visibility, making way above 0.5 kn and stopped
+again under 0.05 kn through the water, both judged on the STW readout to
+0.1 kn (so 0.5 is not making way and 0.0 is stopped), either signal right
+between the two and for 2 minutes after that changes, the 100 s programme, the
+bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
+8 sectors — is this exercise's guide.
 
 ## Targets
 
@@ -230,7 +282,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 6. **M6** — Exercise flow: briefing, familiarisation, training and assessment modes, debrief with replay.
 7. **M7** — Controls: graded helm orders, NFU and autopilot, engine order against output, bearings from the window, radar trial manoeuvre, BAM alert sounds, keys sheet.
 8. **M8** — Resizable panes, and the ECDIS, radar and conning panels in their own windows.
-9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons (this release).
+9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons.
+10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief (this release).
 
 ## License
 

@@ -18,6 +18,7 @@ import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
+import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -30,7 +31,9 @@ export const VISIBILITY = Object.freeze({
   // nm: meteorological visibility for light ranges (js/chart/lights.js); fog planes for the 3D view.
   clear: { label: 'Clear', nm: 15, fogNear: 1500, fogFar: 14000, restricted: false, haze: 0 },
   haze: { label: 'Haze — about 2 nm', nm: 2, fogNear: 500, fogFar: 4800, restricted: true, haze: 0.6 },
-  fog: { label: 'Fog — about 0.3 nm', nm: 0.3, fogNear: 30, fogFar: 750, restricted: true, haze: 1 }
+  fog: { label: 'Fog — about 0.3 nm', nm: 0.3, fogNear: 30, fogFar: 750, restricted: true, haze: 1 },
+  // Clear at the start; a fog bank closes in to `bank` during the run (js/fog.js).
+  bank: { label: 'Fog bank closing in', brief: 'Clear at first; fog expected', nm: 15, fogNear: 1500, fogFar: 14000, restricted: false, haze: 0, bank: 'fog' }
 });
 export const SEA_STATES = Object.freeze({
   calm: { label: 'Calm', chop: 0.35, clouds: 0.2, windKn: 6 },
@@ -121,7 +124,7 @@ export function createSession(area, opts = {}) {
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
     // A change of mode: what the old mode was given is noted first, then the new one's baseline.
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
-    vis: VISIBILITY[o.visibility] ?? VISIBILITY.clear, sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
+    vis: createVisibility(VISIBILITY[o.visibility] ?? VISIBILITY.clear, VISIBILITY[VISIBILITY[o.visibility]?.bank], seed), sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
     stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
     seabed,
@@ -151,6 +154,10 @@ export function createSession(area, opts = {}) {
       noteTraineeOrders();
     },
     setThruster(v) { own.thruster = Math.max(-1, Math.min(1, v)); },
+    /** Own ship's fog signal programme: 'off', 'way' (making way) or 'stopped' (js/fog.js). */
+    setFogProgramme(id) { if (!s.result) s.fog.setProgramme(id, s.time); },
+    /** One blast on the whistle: 'P' prolonged or 'S' short. */
+    whistle(kind = 'P') { if (!s.result) s.fog.whistle(kind === 'S' ? 'S' : 'P', s.time); },
     setWarp(i) { s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },
     /** Sensor values as the ECDIS would receive them. */
     sensors() {
@@ -252,6 +259,9 @@ export function createSession(area, opts = {}) {
   }
   baseline(s.steering.mode);
   if (s.steering.mode !== 'hand') trainee.helm = Math.round(own.rudder ?? 0);
+  // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
+  s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
+  let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
   // keeps its own `ship.prev`, so this lives in a field of its own.
@@ -296,6 +306,14 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();
     s.time += dt;
+    if (s.vis.step(s.time) && s.vis.restricted !== wasRestricted) {
+      wasRestricted = s.vis.restricted;
+      if (!s.familiarise) s.record.event(s.time, 'note', s.vis.restricted ? `Visibility closing in: under ${FOG_GUIDE.restrictedNm} nm.` : 'Visibility clear again.');
+    }
+    s.fog.step(dt, {
+      time: s.time, own, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM,
+      riskCpa: s.vis.restricted && (scenario.narrowAt ? scenario.narrowAt(own.e, own.n) : scenario.narrow) ? 250 : 926
+    });
     ais.step(s.time, own, traffic.ships);
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {

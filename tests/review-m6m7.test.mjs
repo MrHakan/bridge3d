@@ -329,10 +329,18 @@ test('an alarm that eases to a caution unacknowledged keeps its outcome; an ackn
 test('the briefing lists the criteria the debrief judges, with the encounter pass mark', () => {
   const s = createSession(fictional, { seed: 3 });
   const b = briefing(s, { mode: 'assessment', route: true });
-  assert.equal(b.criteria.length, CRITERIA.length);
+  // In clear visibility every criterion but the fog signals' (js/fog.js).
+  const briefed = CRITERIA.filter((c) => c.id !== 'fog');
+  assert.equal(b.criteria.length, briefed.length);
   assert.ok(b.criteria.some((c) => c.includes(`at least ${EXERCISE_GUIDE.encounterPass} of 100`)));
   const rows = assess(s, { encounters: [] });
-  for (const c of CRITERIA) assert.ok(rows.some((r) => r.id === c.id), `${c.id} is judged`);
+  for (const c of briefed) assert.ok(rows.some((r) => r.id === c.id), `${c.id} is judged`);
+  assert.ok(!rows.some((r) => r.id === 'fog'), 'no fog, no fog signals judged');
+  // In fog they are briefed, and judged once she has been in it.
+  const f = createSession(fictional, { seed: 3, visibility: 'fog' });
+  assert.equal(briefing(f, { route: true }).criteria.length, CRITERIA.length);
+  f.step();
+  assert.ok(assess(f, { encounters: [] }).some((r) => r.id === 'fog'));
   assert.equal(rows.find((r) => r.id === 'closest').pass, null, 'the closest ship is for information');
 });
 

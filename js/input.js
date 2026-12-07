@@ -19,6 +19,8 @@ export const ACTIONS = Object.freeze([
   { id: 'ahead', group: 'Engine', label: 'Telegraph one step ahead', keys: ['ArrowUp', 'w'] },
   { id: 'astern', group: 'Engine', label: 'Telegraph one step astern', keys: ['ArrowDown', 's'] },
   { id: 'stop', group: 'Engine', label: 'Telegraph to Stop', keys: [] },
+  { id: 'fogProgramme', group: 'Signals', label: 'Fog signal programme: the next (off, making way, stopped)', keys: ['f'] },
+  { id: 'whistle', group: 'Signals', label: 'Whistle: one prolonged blast (Shift: one short blast)', keys: ['g'] },
   { id: 'lookPort', group: 'Lookout', label: 'Look 15° to port', keys: ['q'] },
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
@@ -115,6 +117,11 @@ export function createInput(stored = null) {
       engineInvert: p.engineInvert !== false,
       deadZone: Number.isFinite(p.deadZone) ? Math.min(0.5, Math.max(0, p.deadZone)) : pad.deadZone,
     });
+    // An order added since the map was stored keeps its default keys only where the stored map
+    // does not use them: the trainee's own keys win.
+    const mine = new Set();
+    for (const a of ACTIONS) if (Array.isArray(stored.keys?.[a.id])) for (const k of keys.get(a.id)) if (k) mine.add(k);
+    for (const a of ACTIONS) if (!Array.isArray(stored.keys?.[a.id])) keys.set(a.id, keys.get(a.id).map((k) => (k && mine.has(k) ? null : k)));
     // A key or a button stored on two orders (an edited file) stays on the first only.
     const seen = new Set();
     for (const a of ACTIONS) keys.set(a.id, keys.get(a.id).map((k) => (k && !seen.has(k) ? (seen.add(k), k) : null)));

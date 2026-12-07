@@ -248,6 +248,8 @@ export async function createView3d({ host, entries, lite = false }) {
     return near < dist;
   }
 
+  // The fog as last set: a fog bank (js/fog.js) changes it during the run.
+  let shownFogFar = NaN;
   let sightCursor = 0;
   const sightPoint = [0, 0, 0];
   const owners = [];
@@ -378,6 +380,11 @@ export async function createView3d({ host, entries, lite = false }) {
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     updateCamera();
+    if (session.vis.fogFar !== shownFogFar) {
+      shownFogFar = session.vis.fogFar;
+      scene.setFog(session.vis.fogNear, session.vis.fogFar);
+      scene.setHaze?.(session.vis.haze ?? 0);
+    }
     updateShipLights();
     world?.update(session.time, {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
@@ -864,6 +871,7 @@ export async function createView3d({ host, entries, lite = false }) {
 
   function setConditions() {
     if (!session) return;
+    shownFogFar = session.vis.fogFar;
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     scene.setHaze?.(session.vis.haze ?? 0);

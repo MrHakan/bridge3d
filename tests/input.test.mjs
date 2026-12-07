@@ -183,3 +183,11 @@ test('a character typed with Option or AltGr is a key of its own; Ctrl, Cmd and 
   assert.equal(plainKey({ key: '[', altKey: true, ctrlKey: true }), true, 'AltGr on Windows');
   assert.equal(shiftModifies(keyOf({ key: '4', code: 'Numpad4', location: 3 })), true, 'Shift with a keypad key is the modifier');
 });
+
+test('an order added since the map was stored does not take a key the stored map uses', () => {
+  const input = createInput({ keys: { pause: ['f', null], binoculars: ['g', null] } });
+  assert.equal(input.actionOf('f'), 'pause');
+  assert.equal(input.actionOf('g'), 'binoculars');
+  assert.deepEqual(input.keysOf('fogProgramme').filter(Boolean), []);
+  assert.deepEqual(input.keysOf('whistle').filter(Boolean), []);
+});

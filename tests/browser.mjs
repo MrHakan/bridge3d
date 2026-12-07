@@ -851,6 +851,73 @@ try {
     await page.evaluate(() => { localStorage.removeItem('bridge3d.input'); delete navigator.getGamepads; });
   });
 
+  await step('restricted visibility: fog signal programme, whistle, a signal heard and the debrief', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1&visibility=fog&mode=assessment`);
+    await ready(page);
+    assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), true);
+    assert.equal(await page.textContent('#sound-rx-text'), 'Nothing heard');
+    // F, F inside the settle time: set to Stopped once the key rests; Making way is passed, not sounded.
+    await page.keyboard.press('f');
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Stopped', null, { timeout: T(5000) });
+    assert.deepEqual(await page.evaluate(() => { const s = bridge3d.session; s.step(); return s.fog.sounds.filter((x) => x.own).map((x) => x.pattern); }), ['PP']);
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Off', null, { timeout: T(5000) });
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Making way', null, { timeout: T(5000) });
+    assert.equal(await page.getAttribute('#fog-prog [data-fog="way"]', 'aria-pressed'), 'true');
+    assert.match(await page.getAttribute('#fog-prog [data-fog="way"]', 'title'), /^Making way: one prolonged blast, Rule 35\(a\); sounded every 100 s, the exercise's guide within Rule 35's 2 minutes\. F steps the programme\.$/);
+    // The status line stays short: the interval and its guide are in the tooltip.
+    assert.ok((await page.textContent('#status')).length <= 80, await page.textContent('#status'));
+    await page.click('#fog-prog [data-fog="stopped"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.fog.programme), 'stopped');
+    await page.click('#fog-prog [data-fog="way"]');
+    // A held key gives one blast, not one per repeat.
+    await page.keyboard.down('g');
+    await page.keyboard.down('g');
+    await page.keyboard.up('g');
+    assert.equal(await page.evaluate(() => bridge3d.session.fog.blasts.length), 1);
+    // The WHISTLE button lights while own whistle sounds; • and Shift+G add short blasts.
+    await page.waitForFunction(() => document.querySelector('#btn-whistle').hasAttribute('data-sounding'), null, { timeout: T(5000) });
+    await page.click('#btn-short');
+    await page.keyboard.press('Shift+G');
+    assert.deepEqual(await page.evaluate(() => bridge3d.session.fog.blasts.map((b) => b.kind).join('')), 'PSS');
+    // A ship 0.8 nm ahead sounds within two minutes: heard ahead on the sound reception system.
+    await page.evaluate(() => {
+      const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway');
+      t.e = s.own.e; t.n = s.own.n + 1500; t.heading = 180;
+      const end = s.time + 130;
+      while (s.time < end && !s.result && !s.fog.heard.some((h) => h.id === t.id)) s.step();
+    });
+    await page.waitForFunction(() => document.querySelector('#sound-rx-text').textContent !== 'Nothing heard', null, { timeout: T(5000) });
+    assert.ok(await page.locator('#sound-rx [data-sector][data-on]').count() >= 1);
+    // The screen reader's live text changes with every signal heard, the same signal again included.
+    const said1 = await page.textContent('#sound-rx-say');
+    assert.match(said1, /^\d\d:\d\d:\d\d fog signal heard: one prolonged blast, ahead\.$/);
+    await page.evaluate(() => {
+      const s = bridge3d.session, n = s.fog.heardTotal, end = s.time + 130;
+      while (s.time < end && !s.result && s.fog.heardTotal === n) s.step();
+    });
+    await page.waitForFunction((was) => document.querySelector('#sound-rx-say').textContent !== was, said1, { timeout: T(5000) });
+    assert.match(await page.textContent('#sound-rx-say'), /fog signal heard: one prolonged blast, ahead\.$/);
+    // The debrief judges the fog signals.
+    await page.evaluate(() => { const s = bridge3d.session; const t = s.traffic.ships[0]; t.e = s.own.e; t.n = s.own.n + 40; s.step(); });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.locator('#criteria tr[data-crit="fog"]').count(), 1);
+    assert.match(await page.textContent('#criteria tr[data-crit="fog"]'), /Rule 35/);
+    assert.ok(await page.locator('#replay-events li', { hasText: 'Fog signal programme: making way' }).count() >= 1);
+    // F and G do nothing while a dialog is open, nor after the result.
+    const before = await page.evaluate(() => ({ prog: bridge3d.session.fog.programme, blasts: bridge3d.session.fog.blasts.length, sounds: bridge3d.session.fog.soundsTotal, status: document.querySelector('#status').textContent }));
+    await page.keyboard.press('f');
+    await page.keyboard.press('g');
+    await page.waitForTimeout(T(1000));
+    const after = await page.evaluate(() => ({ prog: bridge3d.session.fog.programme, blasts: bridge3d.session.fog.blasts.length, sounds: bridge3d.session.fog.soundsTotal, status: document.querySelector('#status').textContent }));
+    assert.deepEqual(after, before);
+    await page.keyboard.press('Escape');
+    await page.click('#fog-prog [data-fog="stopped"]');
+    assert.equal(await page.evaluate(() => document.querySelector('#status').textContent), before.status, 'no programme set after the result');
+  });
+
   await step('no page errors', async () => {
     assert.deepEqual(errors, []);
   });
