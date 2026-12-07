@@ -52,6 +52,37 @@ node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
 node scripts/build-areas.mjs fictional
 ```
 
+## Çanakkale Strait
+
+Built by the same pipeline as the Istanbul Strait (`buildStrait` with the
+`CANAKKALE` settings in `scripts/build-areas.mjs`), with these differences:
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights, wrecks | OpenStreetMap (ODbL) | As for Istanbul. OSM has few buoys here; the lights and beacons are charted. |
+| Bridges | OpenStreetMap `man_made=bridge` (ODbL) | The 1915 Çanakkale Bridge, a fixed span with the published 70 m vertical clearance. |
+| Traffic separation scheme | **The exercise's** | OpenStreetMap charts only the scheme's northern end, so the exercise lays its own along the strait axis: the axis is the separation line and each lane's centre line runs 40 % of the local half-width off it (150–1000 m), from 1 km after the axis starts to 3.5 km before it ends. It is not the charted scheme. |
+| Offshore depths | EMODnet Bathymetry DTM (CC BY 4.0) | Most of the channel is wide enough that EMODnet's depths carry across it. |
+| Depths near the shore | **Modelled** | An axis depth profile (about 60 m at the entrances, 80–105 m in the Narrows and off Nara Burnu), shaped by the distance to the shore within about 2.6 km of it. |
+
+The axis runs 65.8 km from the Aegean entrance to off Gelibolu; the narrowest
+half-width, about 690 m, is in the Narrows between Çanakkale and Kilitbahir.
+The runtime grid is 75 m (Istanbul: 50 m) to keep the files small.
+
+The exercise's passage runs from 14 km to 38 km along the axis: from about
+10 km below the Narrows, through them and round Nara Burnu. The surface current
+sets south-west towards the Aegean: about 1.5 kn in the open reaches, up to
+3.5 kn in the Narrows and off Nara Burnu (kn = 1.5 × 1800 m / half-width,
+1.0–3.5 kn), slacker by the banks and fading out beyond the entrances. The
+real flow is two-layered and wind-driven; this is a training approximation.
+
+To rebuild:
+
+```sh
+scripts/fetch-canakkale.sh                        # into ~/Projects/bridge3d-work/src-canakkale
+node scripts/build-areas.mjs canakkale --src ~/Projects/bridge3d-work/src-canakkale
+```
+
 ## Presentation
 
 `js/chart/s52.js` holds the S-52 day, dusk and night colour tables and the

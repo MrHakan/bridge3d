@@ -61,7 +61,7 @@ test('route monitoring: XTD sign, waypoint switching, wheel-over time, end of ro
 });
 
 test('route check finds land, the safety contour and separation zones; the lane plans pass', () => {
-  for (const id of ['fictional', 'istanbul']) {
+  for (const id of ['fictional', 'istanbul', 'canakkale']) {
     const area = load(id);
     const own = area.scenario.start({ L: 120 });
     const plan = laneRoute(area, own, { direction: 'north' });

@@ -3,12 +3,13 @@
 //
 //   node scripts/build-areas.mjs fictional
 //   node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
+//   node scripts/build-areas.mjs canakkale --src ~/Projects/bridge3d-work/src-canakkale
 //
-// The Istanbul sources come from scripts/fetch-istanbul.sh (OSM coastline and
-// seamarks, EMODnet DTM). Depths inside the strait are MODELLED from the
-// distance to the OSM coastline and an along-strait axis depth profile, then
-// blended into the EMODnet DTM offshore: they are approximate and must never
-// be used for navigation.
+// The Istanbul and Çanakkale sources come from scripts/fetch-istanbul.sh and
+// scripts/fetch-canakkale.sh (OSM coastline and seamarks, EMODnet DTM). Depths
+// inside each strait are MODELLED from the distance to the OSM coastline and an
+// along-strait axis depth profile, then blended into the EMODnet DTM offshore:
+// they are approximate and must never be used for navigation.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readTiff } from './tiff.mjs';
@@ -210,11 +211,77 @@ function axisDepth(lat, lon) {
   return d;
 }
 
-function buildIstanbul(src) {
-  const origin = { lat: 41.10, lon: 29.06 };
+/** The Istanbul Strait: the Bosphorus from the Sea of Marmara to the Black Sea. */
+const ISTANBUL = {
+  id: 'istanbul', label: 'Istanbul Strait',
+  origin: { lat: 41.10, lon: 29.06 },
+  bounds: { e0: -10900, e1: 10900, n0: -16650, n1: 22200 },
+  axisDepth,
+  axisEnds: [[40.99, 29.005], [41.245, 29.135]],
+  // Bridges over navigable water, with published vertical clearances where known.
+  bridges: { '15 Temmuz Şehitler Köprüsü': 64, 'Fatih Sultan Mehmet Köprüsü': 64, 'Yavuz Sultan Selim Köprüsü': 64, 'Galata Köprüsü': 0, 'Atatürk Köprüsü': 0 },
+  tss: 'charted', gridFactor: 2,
+  notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths modelled and approximate. Not for navigation.'
+};
+
+/* ── Çanakkale Strait (the same pipeline) ────────────────────────────────── */
+
+/** Along-strait axis depth (m) by latitude: approximate, from published descriptions of the Dardanelles channel. */
+const CANAKKALE_AXIS = [[40.00, 65], [40.04, 62], [40.07, 58], [40.10, 62], [40.13, 80], [40.15, 92], [40.17, 85], [40.19, 95],
+  [40.205, 105], [40.22, 92], [40.25, 75], [40.29, 68], [40.33, 62], [40.37, 58], [40.41, 60], [40.44, 62]];
+function canakkaleAxisDepth(lat) {
+  if (lat <= CANAKKALE_AXIS[0][0]) return CANAKKALE_AXIS[0][1];
+  for (let k = 1; k < CANAKKALE_AXIS.length; k++) {
+    if (lat <= CANAKKALE_AXIS[k][0]) return lerp(CANAKKALE_AXIS[k - 1][1], CANAKKALE_AXIS[k][1], (lat - CANAKKALE_AXIS[k - 1][0]) / (CANAKKALE_AXIS[k][0] - CANAKKALE_AXIS[k - 1][0]));
+  }
+  return CANAKKALE_AXIS[CANAKKALE_AXIS.length - 1][1];
+}
+
+/** The Çanakkale Strait (Dardanelles): from the Aegean entrance to Gelibolu and the Sea of Marmara. */
+const CANAKKALE = {
+  id: 'canakkale', label: 'Çanakkale Strait',
+  origin: { lat: 40.22, lon: 26.44 },
+  bounds: { e0: -24000, e1: 23000, n0: -25000, n1: 23500 },
+  axisDepth: canakkaleAxisDepth,
+  axisEnds: [[40.015, 26.17], [40.40, 26.70]],
+  bridges: { '1915 Çanakkale Köprüsü': 70 },
+  // OpenStreetMap charts only the scheme's northern end here, so the exercise lays its own lanes on the
+  // strait axis (axisScheme) rather than mixing them with a fragment of the charted one.
+  tss: 'axis', gridFactor: 3,
+  notice: 'Coastline and aids from OpenStreetMap; depths modelled and approximate; the traffic separation scheme is the exercise\'s, laid along the mid-channel axis, not the charted one. Not for navigation.'
+};
+
+/**
+ * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
+ * south to north): the axis is the separation line, and each lane's centre line runs 40 % of the
+ * local half-width off it (150 m to 1000 m), smoothed over about 3 km, from 1 km after the axis starts to
+ * 3.5 km before it ends, so a plan carried on past either end stays on the chart: the exercise's guide.
+ */
+export function axisScheme(axis) {
+  const K = axis.length, at = (k) => axis[Math.min(K - 1, Math.max(0, k))];
+  const narrow = axis.map((_, k) => { let h = Infinity; for (let q = k - 4; q <= k + 4; q++) h = Math.min(h, at(q)[2]); return h; });
+  const raw = narrow.map((h) => Math.min(1000, Math.max(150, 0.4 * h)));
+  const off = raw.map((_, k) => { let s = 0, c = 0; for (let q = Math.max(0, k - 6); q <= Math.min(K - 1, k + 6); q++) { s += raw[q]; c++; } return s / c; });
+  const right = (k) => {
+    const a = at(k - 1), b = at(k + 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
+  };
+  const north = [], south = [], centre = [];
+  for (let k = 4; k < K - 14; k += 2) {
+    const [e, n] = axis[k], [re, rn] = right(k);
+    north.push(Math.round(e + re * off[k]), Math.round(n + rn * off[k]));
+    south.push(Math.round(e - re * off[k]), Math.round(n - rn * off[k]));
+    if (k % 4 === 0) centre.push(e, n);
+  }
+  const back = [];
+  for (let k = south.length - 2; k >= 0; k -= 2) back.push(south[k], south[k + 1]);
+  return { zones: [], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
+}
+
+function buildStrait(src, cfg) {
+  const { id, origin, bounds } = cfg;
   const P = createProjection(origin.lat, origin.lon);
   const step = 25;
-  const bounds = { e0: -10900, e1: 10900, n0: -16650, n1: 22200 };
   const cols = Math.round((bounds.e1 - bounds.e0) / step) + 1, rows = Math.round((bounds.n1 - bounds.n0) / step) + 1;
   const grid = { e0: bounds.e0, n0: bounds.n0, cols, rows };
   const N = cols * rows;
@@ -323,9 +390,9 @@ function buildIstanbul(src) {
     for (let k = 0; k < N; k++) {
       if (comp[k] >= 0 && !touches[comp[k]] && sizes[comp[k]] < 4000) { land[k] = -step; removed++; }
     }
-    console.log(`istanbul: ${sizes.length} water components, ${removed} nodes of inland pockets set to land`);
+    console.log(`${id}: ${sizes.length} water components, ${removed} nodes of inland pockets set to land`);
   }
-  console.log(`istanbul: signed distance ${cols}×${rows} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`${id}: signed distance ${cols}×${rows} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
   // Local half-width: the largest distance from shore within ±1200 m (separable sliding max).
   const R = Math.round(1200 / step);
@@ -373,7 +440,7 @@ function buildIstanbul(src) {
       const em = emod(lat, lon);
       if (land[k] > 0) {
         const d = land[k];
-        const ax = axisDepth(lat, lon);
+        const ax = cfg.axisDepth(lat, lon);
         const x = Math.min(1, d / Math.max(half[k], 120));
         let depth = 1.2 + (ax - 1.2) * (1 - (1 - x) ** 2.2);
         depth *= 1 + 0.14 * valueNoise(e / 380, n / 380) + 0.05 * valueNoise(e / 95, n / 95);
@@ -386,11 +453,11 @@ function buildIstanbul(src) {
       }
     }
   }
-  console.log(`istanbul: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`${id}: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   const chart = chartFrom({ grid, seabed, land, step });
 
-  // Strait axis: the cheapest water path from the Sea of Marmara to the Black
-  // Sea when every step costs more the closer it runs to the shore, so it
+  // Strait axis: the cheapest water path from the southern end of the strait to
+  // the northern when every step costs more the closer it runs to the shore, so it
   // follows the middle of the channel. Smoothed, resampled every 250 m, with
   // the local half-width (distance to the shore) at each point.
   const axis = (() => {
@@ -406,7 +473,7 @@ function buildIstanbul(src) {
       }
       return best.j * ac + best.i;
     };
-    const from = snap(40.99, 29.005), to = snap(41.245, 29.135);
+    const from = snap(...cfg.axisEnds[0]), to = snap(...cfg.axisEnds[1]);
     const cost = new Float64Array(ac * ar).fill(Infinity), prev = new Int32Array(ac * ar).fill(-1);
     const heap = [];
     const push = (k, c) => { heap.push([c, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
@@ -457,7 +524,7 @@ function buildIstanbul(src) {
     };
     return out.map(([e, n]) => [Math.round(e), Math.round(n), Math.round(halfAt(e, n))]);
   })();
-  console.log(`istanbul: strait axis ${axis.length} points, ${(axis.length * 0.25).toFixed(1)} km, narrowest half-width ${Math.min(...axis.slice(20, -20).map((p) => p[2]))} m`);
+  console.log(`${id}: strait axis ${axis.length} points, ${(axis.length * 0.25).toFixed(1)} km, narrowest half-width ${Math.min(...axis.slice(20, -20).map((p) => p[2]))} m`);
 
   // Seamarks, structures.
   const seamarks = JSON.parse(readFileSync(`${src}/seamarks.json`, 'utf8')).elements;
@@ -479,7 +546,7 @@ function buildIstanbul(src) {
     const at = centreOf(el);
     if (!type) continue;
     if (type.startsWith('separation_') || type === 'recommended_track') {
-      if (!el.geometry) continue;
+      if (!el.geometry || cfg.tss !== 'charted') continue;
       const pts = line(el);
       if (type === 'separation_zone') tss.zones.push(pts.slice(0, -2));
       else if (type === 'separation_boundary') tss.boundaries.push(pts);
@@ -550,14 +617,14 @@ function buildIstanbul(src) {
     if (lit) { lit.name = t.name; lit.structure = 'lighthouse'; lit.major = true; }
     else landmarks.push({ kind: 'lighthouse', name: t.name, e: at[0], n: at[1] });
   }
-  // Bridges over navigable water, with published vertical clearances where known.
-  const CLEAR = { '15 Temmuz Şehitler Köprüsü': 64, 'Fatih Sultan Mehmet Köprüsü': 64, 'Yavuz Sultan Selim Köprüsü': 64, 'Galata Köprüsü': 0, 'Atatürk Köprüsü': 0 };
+  if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis));
+  const CLEAR = cfg.bridges;
   const bridges = structures.filter((el) => el.tags?.man_made === 'bridge' && el.tags.name in CLEAR && el.geometry)
     .map((el) => ({ name: el.tags.name, line: line(el), clearance: CLEAR[el.tags.name], opening: CLEAR[el.tags.name] === 0 }));
 
   const json = {
-    id: 'istanbul', label: 'Istanbul Strait', kind: 'real', origin,
-    notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths modelled and approximate. Not for navigation.',
+    id, label: cfg.label, kind: 'real', origin,
+    notice: cfg.notice,
     attribution: [
       'Coastline, seamarks, bridges: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).',
       'Offshore depths and land heights: EMODnet Bathymetry Consortium, EMODnet Digital Bathymetry (DTM), CC BY 4.0.',
@@ -567,7 +634,7 @@ function buildIstanbul(src) {
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
     lights, buoys, beacons, wrecks, anchorages, landmarks, tss, bridges, axis
   };
-  write('istanbul', json, runtimeGrid({ grid, seabed, step }, 2));
+  write(id, json, runtimeGrid({ grid, seabed, step }, cfg.gridFactor));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -575,9 +642,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/bridge3d-work/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  for (const id of which.length ? which : ['fictional', 'istanbul']) {
+  for (const id of which.length ? which : ['fictional', 'istanbul', 'canakkale']) {
     if (id === 'fictional') buildFictional();
-    else if (id === 'istanbul') buildIstanbul(src);
+    else if (id === 'istanbul') buildStrait(src, ISTANBUL);
+    else if (id === 'canakkale') buildStrait(srcAt >= 0 ? src : `${src}-canakkale`, CANAKKALE);
     else throw new Error(`Unknown area ${id}`);
   }
 }

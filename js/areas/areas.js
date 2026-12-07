@@ -6,8 +6,9 @@
    traffic (sim-core) and 3D world (sim-world) expect.
 
    The fictional strait IS colreg3d's strait scenario; its chart is drawn
-   from the same geography at build time. The Istanbul Strait is built here
-   on the strait axis that scripts/build-areas.mjs traces mid-channel.
+   from the same geography at build time. The Istanbul and Çanakkale Straits
+   are built here on the strait axis that scripts/build-areas.mjs traces
+   mid-channel.
    ========================================================================== */
 
 import {
@@ -25,6 +26,7 @@ const between = (rng, a, b) => a + (b - a) * rng();
 export const AREA_LIST = Object.freeze([
   { id: 'fictional', label: 'Fictional strait', brief: 'A winding strait with a traffic separation scheme, crossing ferries, a suspension bridge and four lighthouses. Geography and aids exist only in this simulator.' },
   { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
+  { id: 'canakkale', label: 'Çanakkale Strait', brief: 'The Dardanelles from the Aegean to Gelibolu: through the Narrows and round Nara Burnu against a south-westerly surface current. OpenStreetMap coastline and aids, modelled depths, the exercise\'s own traffic lanes. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -81,7 +83,7 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
 export function makeArea(chart, gridData) {
   const sample = createSampler(chart.grid, gridData);
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
-  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : chart.id === 'imazu' ? SCENARIOS.imazu : istanbulScenario(chart, sample);
+  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
@@ -165,7 +167,7 @@ export function createAxis(points) {
   return { points, length, at, locate, lane };
 }
 
-/* ── Istanbul Strait ─────────────────────────────────────────────────── */
+/* ── Istanbul and Çanakkale Straits ──────────────────────────────────── */
 
 // Water a ferry keeps under her along a crossing and at the piers (m): the exercise's guide.
 const FERRY_DEPTH = 7;
@@ -179,12 +181,51 @@ const FERRIES = [
   [[41.1681, 29.0566], [41.1738, 29.0883]]
 ];
 
-function istanbulScenario(chart, sample) {
+// Çanakkale ferry crossings, pier to pier (lat, lon; approximate, snapped to water): Kilitbahir and
+// Eceabat across the Narrows from Çanakkale, and Gelibolu–Lapseki at the northern end.
+const CANAKKALE_FERRIES = [
+  [[40.1478, 26.3795], [40.1525, 26.4035]],
+  [[40.1840, 26.3575], [40.1530, 26.4040]],
+  [[40.4078, 26.6713], [40.3458, 26.6858]]
+];
+
+/**
+ * What differs between the straits. `start` and `end` are distances along the axis (m): the
+ * exercise's passage. `current` is the exercise's surface current model (kn = clamp(kn × ref /
+ * half-width, min, max)), not a tidal-stream prediction; `waterDensity` the exercise's assumption.
+ */
+const STRAITS = {
+  istanbul: {
+    label: 'Istanbul Strait',
+    // Brackish Black Sea water in the southbound surface current (exercise assumption for the whole strait).
+    waterDensity: 1.014,
+    objective: 'Transit northbound in the eastern lane and clear the Black Sea entrance.',
+    start: () => 1500, end: (length) => length - 900,
+    // About 2 kn in mid-channel, faster where the strait narrows (to 3.8 kn).
+    current: { kn: 2.0, ref: 420, min: 0.8, max: 3.8 },
+    ferries: FERRIES, terrainStep: 175
+  },
+  canakkale: {
+    label: 'Çanakkale Strait',
+    // Marmara surface water in the south-westerly outflow (exercise assumption for the whole strait).
+    waterDensity: 1.018,
+    objective: 'Transit northbound in the eastern lane through the Narrows and round Nara Burnu.',
+    // From 10 km below the Narrows to the open reach past Nara Burnu (about 24 km).
+    start: () => 14000, end: () => 38000,
+    // About 1.5 kn in the open reaches, to 3.5 kn in the Narrows and off Nara Burnu.
+    current: { kn: 1.5, ref: 1800, min: 1.0, max: 3.5 },
+    ferries: CANAKKALE_FERRIES, terrainStep: 220
+  }
+};
+
+function straitScenario(chart, sample) {
+  const cfg = STRAITS[chart.id];
+  if (!cfg) throw new Error(`No scenario for area ${chart.id}`);
   const P = createProjection(chart.origin.lat, chart.origin.lon);
   const axis = createAxis(chart.axis);
   const isLand = (e, n) => sample(e, n) > 0;
   const { e0, e1, n0, n1 } = chart.bounds;
-  const START = 1500, END = axis.length - 900;
+  const START = cfg.start(axis.length), END = cfg.end(axis.length);
 
   /** Whether a circle of `clear` m round (e, n) is all at least `depth` m deep. */
   function deepAround(e, n, depth, clear) {
@@ -233,7 +274,7 @@ function istanbulScenario(chart, sample) {
     return null;
   }
 
-  const ferryRoutes = FERRIES.map(([a, b]) => {
+  const ferryRoutes = cfg.ferries.map(([a, b]) => {
     const pa = snapWater(...P.toEN(...a)), pb = snapWater(...P.toEN(...b));
     return pa && pb ? ferryPath(pa, pb) : null;
   }).filter(Boolean);
@@ -248,7 +289,8 @@ function istanbulScenario(chart, sample) {
     return inside;
   };
 
-  /* The charted traffic separation scheme drives both the lane rule and the traffic. */
+  /* The traffic separation scheme drives both the lane rule and the traffic: the charted one, or
+     where the chart has none the exercise's own along the axis (tss.source 'exercise'). */
   const tss = chart.tss ?? { zones: [], lines: [], lanes: [] };
 
   /** Distance from (e, n) to a flat polyline, and the direction of the nearest segment. */
@@ -290,13 +332,14 @@ function istanbulScenario(chart, sample) {
     return run.length > best.length ? run : best;
   }
 
+  const separationLine = tss.source === 'exercise' ? 'the exercise\'s separation line' : 'the charted separation line';
+
   return {
-    id: 'istanbul',
-    label: 'Istanbul Strait',
-    // Brackish Black Sea water in the southbound surface current (exercise assumption for the whole strait).
-    waterDensity: 1.014,
-    brief: AREA_LIST[1].brief,
-    objective: 'Transit northbound in the eastern lane and clear the Black Sea entrance.',
+    id: chart.id,
+    label: cfg.label,
+    waterDensity: cfg.waterDensity,
+    brief: AREA_LIST.find((a) => a.id === chart.id).brief,
+    objective: cfg.objective,
     narrow: true,
     axis,
     narrowAt(e, n) {
@@ -312,21 +355,22 @@ function istanbulScenario(chart, sample) {
     heightAt: (e, n) => sample(e, n),
     seabedAt: (e, n) => sample(e, n),
     /**
-     * Surface current setting south towards the Sea of Marmara: about 2 kn in
-     * mid-channel, faster where the strait narrows (to 3.8 kn), slacker by the
-     * banks, fading out in the open sea beyond either entrance. An exercise
-     * model, not a tidal-stream prediction.
+     * Surface current setting against the axis, out of the strait's northern end (south towards
+     * the Sea of Marmara in the Istanbul Strait, south-west towards the Aegean in the Çanakkale
+     * Strait): faster where the strait narrows, slacker by the banks, fading out in the open sea
+     * beyond either entrance. An exercise model (STRAITS[id].current), not a tidal-stream prediction.
      */
     current(e, n) {
       const p = axis.locate(e, n);
       const off = Math.abs(p.lateral) / Math.max(p.half, 1);
       if (off >= 1.05) return [0, 0];
       const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / 2500, 0, 1);
-      const kn = clamp(2.0 * (420 / Math.max(p.half, 200)), 0.8, 3.8) * (0.35 + 0.65 * (1 - Math.min(1, off) ** 2)) * fade;
+      const c = cfg.current;
+      const kn = clamp(c.kn * (c.ref / Math.max(p.half, 200)), c.min, c.max) * (0.35 + 0.65 * (1 - Math.min(1, off) ** 2)) * fade;
       const h = p.heading * RAD;
       return [-Math.sin(h) * kn * KN, -Math.cos(h) * kn * KN];
     },
-    terrain: { e0, e1, n0, n1, step: 175 },
+    terrain: { e0, e1, n0, n1, step: cfg.terrainStep },
     progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
     done: (own) => axis.locate(own.e, own.n).dist > END,
     tss,
@@ -335,9 +379,9 @@ function istanbulScenario(chart, sample) {
     /** Lane rule against the charted scheme: the nearest lane line gives the lane and its flow. */
     warnings(own) {
       const sep = Math.min(Infinity, ...tss.lines.map((l) => nearLine(l, own.e, own.n).d));
-      // Charted separation zones, and 40 m either side of the charted separation line (this exercise's guide).
+      // Charted separation zones, and 40 m either side of the separation line (this exercise's guide).
       if (sep < 40 || tss.zones.some((z) => inRing(z, own.e, own.n))) {
-        return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: 'In the separation zone — keep clear of it (exercise guide: 40 m either side of the charted separation line).' }];
+        return [{ id: 'zone', rule: 'Rule 10(b)(ii)', text: `In the separation zone — keep clear of it (exercise guide: 40 m either side of ${separationLine}).` }];
       }
       if (!tss.lanes.length) return [];
       let lane = null;

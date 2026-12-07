@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.10.0';
+const APP_VERSION = '0.11.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -55,6 +55,8 @@ const APP_SHELL = [
   './data/areas/fictional-grid.bin',
   './data/areas/istanbul.json',
   './data/areas/istanbul-grid.bin',
+  './data/areas/canakkale.json',
+  './data/areas/canakkale-grid.bin',
   './THIRD_PARTY_NOTICES',
   './LICENSE'
 ];

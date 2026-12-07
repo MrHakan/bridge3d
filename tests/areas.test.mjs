@@ -13,11 +13,14 @@ function load(id) {
 }
 const fictional = load('fictional');
 const istanbul = load('istanbul');
+const canakkale = load('canakkale');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'imazu']);
   assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
+  assert.equal(canakkale.scenario.id, 'canakkale');
+  assert.equal(canakkale.scenario.label, 'Çanakkale Strait');
 });
 
 test('sampler interpolates bilinearly and clamps at the edges', () => {
@@ -47,6 +50,57 @@ test('Istanbul geography: landmarks on land, the strait navigable end to end', (
   // Narrowest near Rumelihisarı: about 700 m between the shores.
   const narrow = Math.min(...ax.points.map((p) => p[2]));
   assert.ok(narrow > 250 && narrow < 450, `narrowest half-width ${narrow}`);
+});
+
+test('Çanakkale geography: towns on land, the strait navigable end to end, the bridge clear above', () => {
+  const P = canakkale.projection, d = (lat, lon) => canakkale.depthAt(...P.toEN(lat, lon));
+  for (const [lat, lon, name] of [[40.146, 26.412, 'Çanakkale'], [40.185, 26.350, 'Eceabat'], [40.1475, 26.376, 'Kilitbahir'], [40.343, 26.690, 'Lapseki']]) {
+    assert.ok(d(lat, lon) < 0, `${name} is land`);
+  }
+  for (const [lat, lon, name] of [[40.150, 26.389, 'the Narrows'], [40.200, 26.395, 'off Nara Burnu'], [40.025, 26.200, 'the Aegean entrance'], [40.390, 26.700, 'off Gelibolu']]) {
+    assert.ok(d(lat, lon) > 30, `${name} is deep water (${d(lat, lon).toFixed(1)} m)`);
+  }
+  // The axis runs the whole strait (63–69 km) in deep water; narrowest in the Narrows, about 1.4 km between the shores.
+  const ax = canakkale.scenario.axis;
+  assert.ok(ax.length > 63000 && ax.length < 69000, `axis ${ax.length} m`);
+  for (let s = 0; s <= ax.length; s += 250) {
+    const p = ax.at(s);
+    assert.ok(canakkale.depthAt(p.e, p.n) > 25, `axis at ${s} m: ${canakkale.depthAt(p.e, p.n).toFixed(1)} m`);
+  }
+  const narrow = Math.min(...ax.points.map((p) => p[2]));
+  assert.ok(narrow > 550 && narrow < 850, `narrowest half-width ${narrow}`);
+  const narrowAt = ax.at(ax.points.findIndex((p) => p[2] === narrow) * (ax.length / (ax.points.length - 1)));
+  const [lat] = P.toLatLon(narrowAt.e, narrowAt.n);
+  assert.ok(lat > 40.13 && lat < 40.21, `narrowest at ${lat.toFixed(3)}° N, the Narrows or Nara Burnu`);
+  // The 1915 Çanakkale Bridge: a fixed span 70 m clear above the water; a laden tanker passes under it.
+  assert.equal(canakkale.chart.bridges.length, 1);
+  const bridge = canakkale.chart.bridges[0];
+  assert.equal(bridge.clearance, 70);
+  assert.equal(bridge.opening, false);
+  const s = createSession(canakkale, { seed: 2, density: 'light' });
+  let k = 0;
+  while (k < bridge.line.length && canakkale.depthAt(bridge.line[k], bridge.line[k + 1]) < 40) k += 2;
+  assert.ok(k < bridge.line.length, 'the bridge spans deep water');
+  Object.assign(s.own, { e: bridge.line[k], n: bridge.line[k + 1], speed: 6 * KN });
+  s.step();
+  assert.notEqual(s.result?.kind, 'collision', 'no strike under a 70 m span');
+  // The scheme is the exercise's, not the charted one, and the chart says so.
+  assert.equal(canakkale.chart.tss.source, 'exercise');
+  assert.match(canakkale.chart.notice, /exercise's.*not the charted one.*Not for navigation/);
+});
+
+test('Çanakkale current sets south-west out of the strait, strongest in the Narrows', () => {
+  const sc = canakkale.scenario, ax = sc.axis;
+  const at = (s) => { const p = ax.at(s), [ce, cn] = sc.current(p.e, p.n); return { kn: Math.hypot(ce, cn) / KN, along: (ce * p.ue + cn * p.un) / KN }; };
+  const narrowS = ax.points.reduce((best, pt, i) => (pt[2] < ax.points[best][2] ? i : best), 0) * (ax.length / (ax.points.length - 1));
+  assert.ok(at(narrowS).along < -3, `sets against northbound travel in the Narrows: ${at(narrowS).along.toFixed(2)} kn`);
+  assert.ok(at(narrowS).kn <= 3.5 + 1e-9);
+  for (let s = 2000; s < ax.length - 2000; s += 2000) assert.ok(at(s).along < -0.9 && at(s).kn <= 3.5 + 1e-9, `${s} m: ${at(s).along.toFixed(2)} kn`);
+  // The exercise's passage starts 10 km below the Narrows and ends past Nara Burnu.
+  const own = createSession(canakkale, { seed: 4 }).own, p = ax.locate(own.e, own.n);
+  assert.ok(Math.abs(p.dist - 14000) < 50 && p.lateral > 0, `starts at ${p.dist.toFixed(0)} m, ${p.lateral.toFixed(0)} m right of the axis`);
+  assert.equal(sc.done({ ...ax.at(37000) }), false);
+  assert.equal(sc.done({ ...ax.at(38500) }), true);
 });
 
 test('axis helpers: locate inverts at and lanes keep to the right of travel', () => {
@@ -84,76 +138,90 @@ test('Istanbul current sets south, strongest in the narrows, slack beyond the en
   assert.ok(ax.locate(p0.e - p0.ue * 1000, p0.n - p0.un * 1000).dist < -990, 'distance runs negative before the start');
 });
 
-test('Istanbul lane warnings follow the charted scheme and name the exercise guide', () => {
-  const sc = istanbul.scenario;
-  const lane = (dir) => sc.tss.lanes.find((l) => l.direction === dir).line;
-  const onLine = (line, k) => {
-    const e = line[2 * k], n = line[2 * k + 1], heading = (Math.atan2(line[2 * k + 2] - e, line[2 * k + 3] - n) * 180 / Math.PI + 360) % 360;
-    return { e, n, heading };
-  };
-  for (const dir of ['north', 'south']) {
-    const line = lane(dir);
-    for (let k = 2; k < line.length / 2 - 2; k += 3) {
-      const p = onLine(line, k);
-      assert.deepEqual(sc.warnings(p), [], `${dir} lane point ${k} with the flow`);
-      assert.equal(sc.warnings({ ...p, heading: (p.heading + 180) % 360 })[0]?.id, 'lane', `${dir} lane point ${k} against the flow`);
+const onLine = (line, k) => {
+  const e = line[2 * k], n = line[2 * k + 1], heading = (Math.atan2(line[2 * k + 2] - e, line[2 * k + 3] - n) * 180 / Math.PI + 360) % 360;
+  return { e, n, heading };
+};
+
+for (const area of [istanbul, canakkale]) {
+  test(`${area.id}: lane warnings follow the scheme`, () => {
+    const sc = area.scenario;
+    for (const dir of ['north', 'south']) {
+      const line = sc.tss.lanes.find((l) => l.direction === dir).line;
+      for (let k = 2; k < line.length / 2 - 2; k += 3) {
+        const p = onLine(line, k);
+        assert.deepEqual(sc.warnings(p), [], `${dir} lane point ${k} with the flow`);
+        assert.equal(sc.warnings({ ...p, heading: (p.heading + 180) % 360 })[0]?.id, 'lane', `${dir} lane point ${k} against the flow`);
+      }
     }
-  }
+  });
+
+  test(`${area.id}: lane traffic keeps to the lanes`, () => {
+    const sc = area.scenario;
+    for (const [dir, other] of [['north', 'south'], ['south', 'north']]) {
+      for (const off of [-90, 0, 90]) {
+        const r = sc.chartLane(dir, off);
+        for (let k = 1; k < r.length; k++) {
+          const [a, b] = [r[k - 1], r[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          for (let d = 0; d <= L; d += 20) assert.ok(area.depthAt(a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L) >= 13.9, `${dir} ${off}: leg ${k} crosses shoal water or land`);
+        }
+      }
+      const route = sc.chartLane(dir, 0);
+      assert.ok(route.length > 80, `${dir}: ${route.length} points`);
+      // Inside the scheme every point is nearer its own lane line than the opposite one.
+      const own = sc.tss.lanes.find((l) => l.direction === dir).line, opp = sc.tss.lanes.find((l) => l.direction === other).line;
+      const near = (line, e, n) => { let d = Infinity; for (let k = 0; k < line.length; k += 2) d = Math.min(d, Math.hypot(line[k] - e, line[k + 1] - n)); return d; };
+      const inside = route.filter(([e, n]) => near(own, e, n) < 600);
+      assert.ok(inside.every(([e, n]) => near(own, e, n) <= near(opp, e, n) + 50), `${dir} lane route strays to the other lane`);
+    }
+  });
+
+  test(`${area.id}: ferries cross in water deep enough all the way and start afloat`, () => {
+    const sc = area.scenario;
+    assert.ok(sc.ferryRoutes.length >= (area.id === 'istanbul' ? 4 : 3), `${sc.ferryRoutes.length} routes`);
+    for (const route of sc.ferryRoutes) {
+      for (const [e, n] of [route[0], route[route.length - 1]]) {
+        for (let y = -50; y <= 50; y += 5) for (let x = -50; x <= 50; x += 5) {
+          if (x * x + y * y <= 2500) assert.ok(area.depthAt(e + x, n + y) >= 6.9, `pier berth shoal ${x},${y}`);
+        }
+      }
+      for (let k = 1; k < route.length; k++) {
+        const [a, b] = [route[k - 1], route[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let d = 0; d <= L; d += 20) {
+          const t = d / L;
+          assert.ok(area.depthAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) >= 6.5, 'ferry leg over shoal water or land');
+        }
+      }
+    }
+    for (const seed of [0, 11, 23]) {
+      const s = createSession(area, { seed, density: 'heavy' });
+      for (const f of s.traffic.ships.filter((t) => t.ferry)) {
+        assert.ok(underKeel(f, (e, n) => area.sample(e, n)).ukc > 0, `seed ${seed}: ${f.spec.name} starts aground`);
+      }
+    }
+  });
+}
+
+test('Istanbul separation zones and line are charted; the exercise guide is named', () => {
+  const sc = istanbul.scenario;
   // A point on the charted separation line, where the strait's centre axis is far away.
   const zone = sc.warnings({ e: -134, n: 5296, heading: 0 })[0];
   assert.equal(zone?.id, 'zone');
-  assert.match(zone.text, /exercise guide/);
+  assert.match(zone.text, /exercise guide: 40 m either side of the charted separation line/);
   // Inside the charted southern separation zone, far from both lane lines.
   assert.equal(sc.warnings({ e: -6990, n: -15738, heading: 0 })[0]?.id, 'zone');
 });
 
-test('Istanbul lane traffic keeps to the charted lanes', () => {
-  const sc = istanbul.scenario;
-  for (const [dir, other] of [['north', 'south'], ['south', 'north']]) {
-    for (const off of [-90, 0, 90]) {
-      const r = sc.chartLane(dir, off);
-      for (let k = 1; k < r.length; k++) {
-        const [a, b] = [r[k - 1], r[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        for (let d = 0; d <= L; d += 20) assert.ok(istanbul.depthAt(a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L) >= 13.9, `${dir} ${off}: leg ${k} crosses shoal water or land`);
-      }
-    }
-    const route = sc.chartLane(dir, 0);
-    assert.ok(route.length > 80, `${dir}: ${route.length} points`);
-    // Inside the scheme every point is nearer its own lane line than the opposite one.
-    const own = sc.tss.lanes.find((l) => l.direction === dir).line, opp = sc.tss.lanes.find((l) => l.direction === other).line;
-    const near = (line, e, n) => { let d = Infinity; for (let k = 0; k < line.length; k += 2) d = Math.min(d, Math.hypot(line[k] - e, line[k + 1] - n)); return d; };
-    const inside = route.filter(([e, n]) => near(own, e, n) < 600);
-    assert.ok(inside.every(([e, n]) => near(own, e, n) <= near(opp, e, n) + 50), `${dir} lane route strays to the other lane`);
-  }
-});
-
-test('Istanbul ferries cross in water deep enough all the way and start afloat', () => {
-  const sc = istanbul.scenario;
-  assert.ok(sc.ferryRoutes.length >= 4, `${sc.ferryRoutes.length} routes`);
-  for (const route of sc.ferryRoutes) {
-    for (const [e, n] of [route[0], route[route.length - 1]]) {
-      for (let y = -50; y <= 50; y += 5) for (let x = -50; x <= 50; x += 5) {
-        if (x * x + y * y <= 2500) assert.ok(istanbul.depthAt(e + x, n + y) >= 6.9, `pier berth shoal ${x},${y}`);
-      }
-    }
-    for (let k = 1; k < route.length; k++) {
-      const [a, b] = [route[k - 1], route[k]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      for (let d = 0; d <= L; d += 20) {
-        const t = d / L;
-        assert.ok(istanbul.depthAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) >= 6.5, 'ferry leg over shoal water or land');
-      }
-    }
-  }
-  for (const seed of [0, 11, 23]) {
-    const s = createSession(istanbul, { seed, density: 'heavy' });
-    for (const f of s.traffic.ships.filter((t) => t.ferry)) {
-      assert.ok(underKeel(f, (e, n) => istanbul.sample(e, n)).ukc > 0, `seed ${seed}: ${f.spec.name} starts aground`);
-    }
-  }
+test('Çanakkale: the exercise\'s separation line is the axis, and the warning says whose it is', () => {
+  const sc = canakkale.scenario, p = sc.axis.at(30000);
+  const zone = sc.warnings({ e: p.e + p.un * 20, n: p.n - p.ue * 20, heading: p.heading })[0];
+  assert.equal(zone?.id, 'zone');
+  assert.match(zone.text, /exercise guide: 40 m either side of the exercise's separation line/);
+  assert.equal(sc.tss.zones.length, 0);
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [fictional, istanbul]) {
+  for (const area of [fictional, istanbul, canakkale]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -182,7 +250,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [fictional, istanbul]) {
+for (const area of [fictional, istanbul, canakkale]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });
