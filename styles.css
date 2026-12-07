@@ -1857,7 +1857,7 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 /* Conning */
 .conning {
   display: grid;
-  grid-template-columns: minmax(210px, 1.05fr) minmax(228px, 1.08fr) minmax(300px, 1.45fr) minmax(230px, 1.32fr);
+  grid-template-columns: minmax(200px, 1.15fr) minmax(214px, 1fr) minmax(120px, 0.66fr) minmax(314px, 1.45fr) minmax(200px, 0.9fr);
   gap: 8px;
   padding: 6px 8px;
   align-items: stretch;
@@ -1973,6 +1973,46 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 
 /* Engine Order Telegraph */
 .telegraph-block { display: flex; flex-direction: column; }
+
+/* Fog signals and sound reception (M10): a narrow column after the telegraph */
+.fog-block {
+  background: var(--well);
+  border: 1px solid #1c2638;
+  border-radius: 3px;
+  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-areas: "label label" "prog prog" "dial text";
+  align-content: start;
+  align-items: center;
+  column-gap: 7px;
+  row-gap: 5px;
+  min-width: 0;
+}
+.fog-block .clabel { grid-area: label; margin-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fog-prog { grid-area: prog; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.fog-prog button { min-width: 0; padding: 2.5px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
+.fog-prog button[aria-pressed="true"] { background: var(--accent); color: #04121c; border-color: var(--accent); }
+.fog-prog .whistle { grid-column: 1 / -1; }
+.sound-rx { display: contents; }
+.srx-dial { grid-area: dial; position: relative; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; }
+.srx-dial i {
+  position: absolute; left: 50%; top: 50%;
+  width: 4px; height: 13px; margin: -13px 0 0 -2px;
+  transform-origin: 50% 13px; border-radius: 2px; background: var(--line);
+}
+.srx-dial i[data-sector="1"] { transform: rotate(45deg); }
+.srx-dial i[data-sector="2"] { transform: rotate(90deg); }
+.srx-dial i[data-sector="3"] { transform: rotate(135deg); }
+.srx-dial i[data-sector="4"] { transform: rotate(180deg); }
+.srx-dial i[data-sector="5"] { transform: rotate(225deg); }
+.srx-dial i[data-sector="6"] { transform: rotate(270deg); }
+.srx-dial i[data-sector="7"] { transform: rotate(315deg); }
+.srx-dial i[data-on] { background: var(--caution); }
+.srx-text {
+  grid-area: text; font-size: 10px; line-height: 1.25; color: var(--muted); min-width: 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}
 .telegraph {
   flex: 1;
   display: grid;
@@ -2650,7 +2690,7 @@ html[data-daylight="night"] .pane-note-back:hover {
 body.popout #stations { padding: 0; gap: 0; }
 body.popout #stations > .panel { border: 0; border-radius: 0; box-shadow: none; }
 #stations[data-popout="conning"] > #conning {
-  grid-template-columns: minmax(210px, 1.05fr) minmax(228px, 1.08fr) minmax(300px, 1.45fr) minmax(230px, 1.32fr);
+  grid-template-columns: minmax(200px, 1.15fr) minmax(214px, 1fr) minmax(120px, 0.66fr) minmax(314px, 1.45fr) minmax(200px, 0.9fr);
   align-content: start;
   align-items: stretch;
   overflow: auto;

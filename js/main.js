@@ -23,13 +23,14 @@ import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
+import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.10.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -48,7 +49,7 @@ const app = {
   layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
   frames: 0, lastFrame: 0, ready: false,
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
-  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), routeStats: newRouteStats(),
+  bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), fogSound: createFogSound(), routeStats: newRouteStats(),
   // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data.
   sensorTargets: [], selected: null,
   // The exercise: the options of the run (for Run again), its mode and phase, and the coach.
@@ -252,7 +253,7 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -314,6 +315,11 @@ function bindConning() {
     const b = ev.target.closest('[data-steer]');
     if (b) steerMode(b.dataset.steer);
   });
+  $('#fog-prog').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-fog]');
+    if (b) fogProgramme(b.dataset.fog);
+  });
+  $('#btn-whistle').addEventListener('click', (ev) => { app.session?.whistle(ev.shiftKey ? 'S' : 'P'); readoutClock = 0; });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
     if (b && app.session) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
@@ -361,6 +367,15 @@ function steerMode(mode) {
   if (!s || !STEER_MODES[mode]) return;
   s.steering.setMode(mode);
   status(mode === 'auto' ? `Autopilot: steering ${pad3(s.steering.setHeading)}°, rudder limit ${s.steering.rudderLimit}°` : STEER_MODES[mode].title);
+  readoutClock = 0;
+}
+
+/** Sets own ship's fog signal programme (js/fog.js). */
+function fogProgramme(id) {
+  const s = app.session, p = PROGRAMMES[id];
+  if (!s || !p) return;
+  s.setFogProgramme(id);
+  status(`Fog signal: ${p.label.toLowerCase()}${p.signal ? `, ${p.signal.label} every ${FOG_GUIDE.programmeS} s (${p.signal.rule})` : ''}`);
   readoutClock = 0;
 }
 
@@ -424,6 +439,10 @@ function keyHints() {
     ['[data-steer="nfu"]', () => `Non-follow-up: hold ${keysIn('port')} or ${keysIn('stbd')} to move the rudder (${keysIn('nfu')})`],
     ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
     ['#midships', () => `Midships (${keysIn('midships')})`],
+    ['[data-fog="off"]', () => `No fog signal (${keysIn('fogProgramme')} steps the programme)`],
+    ['[data-fog="way"]', () => `Making way: ${PROGRAMMES.way.signal.label} every ${FOG_GUIDE.programmeS} s, ${PROGRAMMES.way.signal.rule} (${keysIn('fogProgramme')} steps the programme)`],
+    ['[data-fog="stopped"]', () => `Stopped: ${PROGRAMMES.stopped.signal.label} every ${FOG_GUIDE.programmeS} s, ${PROGRAMMES.stopped.signal.rule} (${keysIn('fogProgramme')} steps the programme)`],
+    ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
   for (const [el, f] of keyTitled) el.title = f();
   $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
@@ -486,6 +505,8 @@ function order(action, { fine = false, all = false } = {}) {
       case 'hardStbd': s.setHelm(RUDDER_MAX); break;
       case 'rudderLimit': nextRudderLimit(s.steering); break;
       case 'stop': s.setTelegraph(0); break;
+      case 'fogProgramme': fogProgramme(PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(s.fog.programme) + 1) % PROGRAMME_ORDER.length]); break;
+      case 'whistle': s.whistle(fine ? 'S' : 'P'); break;
       case 'hand': steerMode('hand'); break;
       case 'nfu': steerMode('nfu'); break;
       case 'auto': steerMode('auto'); break;
@@ -537,8 +558,8 @@ function bindKeys(win = window) {
     // Space and Enter on a focused button press that button.
     if ((ev.key === ' ' || ev.key === 'Enter') && ev.target.closest('button, a, [role="button"]')) return;
     if (!ev.repeat) down.set(held(ev), action);
-    // A held key acknowledges one alert, not each alert in turn.
-    if (action === 'ack' && ev.repeat) { ev.preventDefault(); return; }
+    // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
+    if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme') && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
   });
@@ -568,7 +589,7 @@ function bindPanelWindow(w) {
     if (document.hidden) frame();
   };
   w.requestAnimationFrame(tick);
-  for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => app.sound.unlock(), { capture: true });
+  for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
@@ -982,6 +1003,7 @@ function frame() {
   app.frames++;
   pollPad(s);
   s.advance(dt);
+  playFog(s);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
   const radarDt = app.radarSession === s ? Math.max(0, simNow - app.radarTime) : 0;
@@ -1033,6 +1055,31 @@ function frame() {
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) { app.shownResult = s.result; showDebrief(); }
+}
+
+/** Fog signals given and heard since the last frame, through the speakers (not above ×2: they would overlap). */
+function playFog(s) {
+  const f = s.fog;
+  if (app.fogFor !== s) { app.fogFor = s; app.fogCursor = f.soundsTotal; }
+  if (f.soundsTotal === app.fogCursor) return;
+  const n = Math.min(f.sounds.length, f.soundsTotal - app.fogCursor);
+  app.fogCursor = f.soundsTotal;
+  const warp = WARPS[s.warpIndex];
+  if (warp > 2) return;
+  for (let i = f.sounds.length - n; i < f.sounds.length; i++) app.fogSound.play(f.sounds[i], Math.max(0, (f.sounds[i].at - s.time) / warp));
+}
+
+/** The sound reception system: the sectors heard lately, and the latest signal in words. */
+function updateSoundRx(s) {
+  const f = s.fog, h = f.heard, now = s.time;
+  const lit = app.rxLit ??= new Array(FOG_GUIDE.receptionSectors).fill(false);
+  lit.fill(false);
+  for (let i = h.length - 1; i >= 0 && now - h[i].t <= FOG_GUIDE.rxShowS; i--) lit[h[i].sector] = true;
+  for (const el of $$('#sound-rx [data-sector]')) el.toggleAttribute('data-on', lit[Number(el.dataset.sector)]);
+  const last = h[h.length - 1];
+  const txt = !last || now - last.t > FOG_GUIDE.rxTextS ? 'Nothing heard' : `${last.label[0].toUpperCase()}${last.label.slice(1)}, ${sideWords(last.rel)} (${Math.max(0, Math.round(now - last.t))} s ago)`;
+  const el = readout('sound-rx-text');
+  if (el && el.textContent !== txt) el.textContent = txt;
 }
 
 const echoCache = new WeakMap();
@@ -1104,6 +1151,9 @@ function updateConning(s, list) {
   set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
   set('c-engine', telegraphEntry(sen.telegraph).label);
+  set('c-fog', PROGRAMMES[s.fog.programme].label);
+  for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
+  updateSoundRx(s);
   set('sim-time', clock(s.time));
   set('btn-warp', `×${WARPS[s.warpIndex]}`);
   for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
@@ -1556,7 +1606,7 @@ async function boot() {
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; }
 });
 // Browsers only start audio from a user gesture.
-for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => app.sound.unlock(), { capture: true });
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });
   app.radar.lite = app.lite;
   bindRadar();
@@ -1577,6 +1627,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => a
   if (quick && AREA_LIST.some((a) => a.id === quick)) {
     await startSession({
       ...SESSION_DEFAULTS, area: quick, daylight: params.get('daylight') ?? 'day', seed: params.get('seed') ?? '',
+      visibility: VISIBILITY[params.get('visibility')] ? params.get('visibility') : SESSION_DEFAULTS.visibility,
       ais: params.get('ais') ?? SESSION_DEFAULTS.ais, drill: params.get('drill') ?? SESSION_DEFAULTS.drill, loading: params.get('loading') ?? SESSION_DEFAULTS.loading,
       mode: params.get('mode') ?? 'training', voice: params.get('voice') !== 'off'
     }, { brief: params.get('brief') === '1' });

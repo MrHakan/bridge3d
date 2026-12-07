@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.9.1';
+const APP_VERSION = '0.10.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -31,6 +31,7 @@ const APP_SHELL = [
   './js/targets.js',
   './js/keel.js',
   './js/exercise.js',
+  './js/fog.js',
   './js/replay.js',
   './js/panes.js',
   './js/input.js',

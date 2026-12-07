@@ -21,6 +21,8 @@
 import { TARGET_GUIDE } from './targets.js';
 import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
+import { fogRows, FOG_GUIDE } from './fog.js';
+import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -63,6 +65,9 @@ export const CRITERIA = Object.freeze([
   { id: 'ukc', brief: () => `Net under-keel clearance at or above ${KEEL_GUIDE.ukcM} m.` },
   { id: 'xtd', brief: (ctx) => (ctx.route ? `Within each leg's cross-track limit (${ROUTE_GUIDE.xtdM} m unless the leg says otherwise) while the route is monitored.` : 'No route is loaded: cross-track error is not judged.') },
   { id: 'ack', brief: () => `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.` },
+  {
+    id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
+  },
   { id: 'done', brief: () => 'The passage completed.' }
 ]);
 
@@ -84,9 +89,11 @@ export function briefing(session, ctx = {}) {
     `Keep a safe under-keel clearance: squat grows with speed in shallow water (guide: ${KEEL_GUIDE.ukcM} m net).`,
     'Acknowledge alerts and deal with their cause.'
   ];
-  if (session.vis.restricted) tasks.splice(2, 0, 'Visibility is restricted: proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
+  const fog = !!(session.vis.restricted || session.vis.bank);
+  if (session.vis.restricted) tasks.splice(2, 0, 'Visibility is restricted: sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
+  else if (session.vis.bank) tasks.splice(2, 0, 'Fog is expected: when visibility closes in, sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
-  const criteria = CRITERIA.map((c) => c.brief(ctx));
+  const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
     ['Loading', c.label],
@@ -99,7 +106,7 @@ export function briefing(session, ctx = {}) {
   const conditions = [
     ['Area', area.label],
     ['Light', ctx.daylight === 'day' ? 'Day' : 'Night'],
-    ['Visibility', session.vis.label],
+    ['Visibility', session.vis.brief ?? session.vis.label],
     ['Sea', session.sea.label],
     ['Wind', windKn ? `${String(windFrom).padStart(3, '0')}° ${Math.round(windKn)} kn` : 'Calm'],
     ['Traffic', o.density[0].toUpperCase() + o.density.slice(1)],
@@ -338,6 +345,7 @@ export function assess(session, ctx = {}) {
     value: alarms.length ? `${acks.length} of ${alarms.length} acknowledged${slowest ? `; slowest ${Math.round(slowest.after)} s` : ''}${late ? `; ${late} late` : ''}${pending.length ? `; ${pending.length} still within the ${EXERCISE_GUIDE.ackAlarmS} s` : ''}${rec?.eased ? `; ${rec.eased} eased before acknowledgement` : ''}` : 'No alarm',
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
+  rows.push(...fogRows(session.fog));
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',
@@ -354,7 +362,7 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1' });
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G' });
 
 export function createCoach() {
   const given = new Set();
@@ -372,7 +380,14 @@ export function createCoach() {
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
-      text: 'Visibility is restricted. Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.'
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
+      }
+    },
+    {
+      id: 'heard-forward', when: (c) => !!c.fog && [...c.fog.cases.values()].some((k) => k.met === null),
+      text: 'A fog signal is heard forward of the beam. Unless you have determined that there is no risk of collision, reduce to the least speed at which she keeps her course, and take all way off if need be (Rule 19(e)).'
     },
     {
       id: 'radar-only', when: (c) => c.options.ais === 'none' && c.time > 90 && c.ttCount === 0,

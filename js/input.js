@@ -19,6 +19,8 @@ export const ACTIONS = Object.freeze([
   { id: 'ahead', group: 'Engine', label: 'Telegraph one step ahead', keys: ['ArrowUp', 'w'] },
   { id: 'astern', group: 'Engine', label: 'Telegraph one step astern', keys: ['ArrowDown', 's'] },
   { id: 'stop', group: 'Engine', label: 'Telegraph to Stop', keys: [] },
+  { id: 'fogProgramme', group: 'Signals', label: 'Fog signal programme: the next (off, making way, stopped)', keys: ['f'] },
+  { id: 'whistle', group: 'Signals', label: 'Whistle: one prolonged blast (Shift: one short blast)', keys: ['g'] },
   { id: 'lookPort', group: 'Lookout', label: 'Look 15° to port', keys: ['q'] },
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
