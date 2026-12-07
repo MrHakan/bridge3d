@@ -314,7 +314,7 @@ test('making way with a gap between the speeds, and either signal right just aft
 });
 
 test('stopping from speed: either signal is right while the STW still reads between the two figures', () => {
-  // Way coming off slowly: 0.4 kn down to 0.06 kn over 10 minutes, never under the stopped figure.
+  // Way coming off slowly: 0.4 kn down to about 0.09 kn over 10 minutes, never under the stopped figure.
   const b = bareLog(0.6);
   b.to(1);
   assert.equal(b.log.makingWay, true);
@@ -324,7 +324,7 @@ test('stopping from speed: either signal is right while the STW still reads betw
     b.log.whistle('P', b.time); b.log.whistle('P', b.time);
     b.to(t + 30);
   }
-  assert.equal(b.log.makingWay, true, 'not yet stopped at 0.06 kn');
+  assert.equal(b.log.makingWay, true, 'not yet stopped at 0.09 kn');
   assert.equal(b.log.wrong.length, 0, 'two prolonged blasts while the way comes off are right');
   assert.equal(b.log.ok, 10);
   // Over 0.5 kn: making way, and two prolonged blasts are wrong once the grace has run out.
@@ -334,7 +334,33 @@ test('stopping from speed: either signal is right while the STW still reads betw
   b.to(720);
   assert.equal(b.log.wrong.length, 1);
   assert.equal(fogRows(b.log)[0].pass, false);
-  assert.match(fogRows(b.log)[0].label, /guide: making way over 0\.5 kn, stopped under 0\.05 kn, either signal between them and for 2 min after a change/);
+  assert.match(fogRows(b.log)[0].label, /Rule 35, at most 2 min apart; guide: making way over 0\.5 kn, stopped under 0\.05 kn, either between and 2 min after a change/);
+});
+
+test('a speed the STW readout shows as 0.5 kn is not making way: either signal is right there', () => {
+  // 0.54 kn reads 0.5, the guide's making-way figure is over 0.5 kn.
+  const b = bareLog(0.54);
+  b.to(1);
+  assert.equal(b.log.makingWay, false);
+  assert.equal(b.log.between, true);
+  b.log.whistle('P', b.time); b.log.whistle('P', b.time);
+  b.to(40);
+  b.log.whistle('P', b.time);
+  b.to(80);
+  assert.equal(b.log.wrong.length, 0, 'both signals right at a reading of 0.5 kn');
+  // 0.56 kn reads 0.6: making way.
+  const c = bareLog(0.56);
+  c.to(1);
+  assert.equal(c.log.makingWay, true);
+});
+
+test('four short blasts are neither a Rule 34 signal nor a fog signal: recorded, not judged', () => {
+  const b = bareLog(8);
+  b.to(1);
+  for (let k = 0; k < 4; k++) { b.log.whistle('S', b.time); b.to(b.time + 1.5); }
+  b.to(30);
+  assert.equal(b.log.wrong.length, 0);
+  assert.ok(b.record.events.some((e) => /four short blasts \(not a Rule 34 signal or a fog signal; not judged\)/.test(e.text)), JSON.stringify(b.record.events));
 });
 
 test('Rule 34 signals are recorded with their meaning, not judged; other patterns are judged in the order sounded', () => {

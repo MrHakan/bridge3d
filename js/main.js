@@ -377,9 +377,13 @@ function steerMode(mode) {
 
 /** Sets own ship's fog signal programme (js/fog.js). */
 function fogProgramme(id) {
-  const s = app.session, p = PROGRAMMES[id];
+  const s = app.session, p = PROGRAMMES[id], pending = fogPick;
   if (fogPick) { clearTimeout(fogPick.timer); fogPick = null; }
-  if (!s || !p || s.result) return;
+  if (!s || !p || s.result) {
+    // A key choice still settling when the run ended: say what stands, not what was being picked.
+    if (pending && s) status(`Fog signal: ${PROGRAMMES[s.fog.programme].label.toLowerCase()}`);
+    return;
+  }
   s.setFogProgramme(id);
   // Short, so the alerts block keeps its height: the interval and its guide are in the tooltip.
   status(`Fog signal: ${p.label.toLowerCase()}${p.signal ? `, ${p.signal.label} (${p.signal.rule})` : ''}`);
@@ -399,7 +403,8 @@ function fogProgrammeKey() {
   const from = fogPick?.id ?? s.fog.programme;
   const id = PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(from) + 1) % PROGRAMME_ORDER.length];
   if (fogPick) clearTimeout(fogPick.timer);
-  fogPick = { id, timer: setTimeout(() => { fogPick = null; if (app.session === s) fogProgramme(id); }, FOG_KEY_SETTLE_MS) };
+  // fogProgramme() clears the pick itself, so it knows a choice was pending when the run has ended.
+  fogPick = { id, timer: setTimeout(() => { if (app.session === s) fogProgramme(id); else fogPick = null; }, FOG_KEY_SETTLE_MS) };
   status(`Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()} (set when the key rests)`);
   readoutClock = 0;
 }

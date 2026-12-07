@@ -323,7 +323,8 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   log.step = (dt, ctx) => {
     const { time, own } = ctx;
     // Making way, with a gap between the two speeds so the state does not flip at one figure.
-    const kn = Math.abs(own.speed) / KN;
+    // Judged on the speed the STW readout shows (to 0.1 kn), so a reading of 0.5 is not making way.
+    const kn = Math.round((Math.abs(own.speed) / KN) * 10) / 10;
     const way = log.makingWay === null ? kn > FOG_GUIDE.makingWayKn
       : log.makingWay ? kn >= FOG_GUIDE.stoppedKn : kn > FOG_GUIDE.makingWayKn;
     if (log.makingWay !== null && way !== log.makingWay) log.flipAt = time;
@@ -343,7 +344,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       const pattern = g.map((b) => b.kind).join('');
       const r34 = rule34(pattern);
       if (r34) {
-        record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (${r34}; a Rule 34 signal, not a fog signal).`);
+        record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (${r34}).`);
         if (grp?.held) { log.overdueS += grp.held; log.firstOverdue ??= time - grp.held; }
       } else if (given(pattern, g[0].t, 'whistle', ctx, grp?.makingWay ?? way, grp?.between ?? log.between)) {
         // Right: the gap ended at its first blast, and the time held aside was never overdue.
@@ -424,8 +425,17 @@ const RULE34 = Object.freeze({
   PPSS: 'Rule 34(c)(i): I intend to overtake you on your port side',
   PSPS: 'Rule 34(c)(ii): agreement to be overtaken'
 });
-/** What a Rule 34 signal means, or null when the pattern is not one (five or more short: Rule 34(d)). */
-export const rule34 = (pattern) => RULE34[pattern] ?? (/^S{5,}$/.test(pattern) ? 'Rule 34(d): doubt about the other vessel\'s intentions' : /^S+$/.test(pattern) ? 'short blasts, Rule 34' : null);
+/**
+ * The bracket text for a whistle signal that is not judged as a fog signal: a Rule 34 signal's
+ * meaning (five or more short: Rule 34(d)), or a note for other short blasts alone; null for a
+ * pattern that is judged.
+ */
+export const rule34 = (pattern) => {
+  const r = RULE34[pattern] ?? (/^S{5,}$/.test(pattern) ? 'Rule 34(d): doubt about the other vessel\'s intentions' : null);
+  if (r) return `${r}; a Rule 34 signal, not a fog signal`;
+  // Short blasts alone that Rule 34 does not define (four): no fog signal either, so not judged.
+  return /^S+$/.test(pattern) ? 'not a Rule 34 signal or a fog signal; not judged' : null;
+};
 
 const mmss = (s) => { const r = Math.round(s); return r >= 60 ? `${Math.floor(r / 60)} min${r % 60 ? ` ${r % 60} s` : ''}` : `${r} s`; };
 
@@ -438,7 +448,7 @@ export function fogRows(log) {
   const rows = [];
   const late = log.overdueS > 0, wrong = log.wrong.length;
   rows.push({
-    id: 'fog', label: `Fog signals (Rule 35: at intervals of not more than 2 minutes; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either signal between them and for ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
+    id: 'fog', label: `Fog signals (Rule 35, at most 2 min apart; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either between and ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
     pass: !late && !wrong,
     value: `${log.ok} right signal${log.ok === 1 ? '' : 's'} in ${mmss(log.restrictedS)} of restricted visibility; longest gap ${mmss(log.maxGap)}`
       + (late ? `; overdue for ${mmss(log.overdueS)}` : '') + (wrong ? `; ${wrong} wrong (${describe(log.wrong[0].pattern)} for ${describe(log.wrong[0].want)})` : ''),
