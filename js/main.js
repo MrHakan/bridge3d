@@ -373,9 +373,13 @@ function steerMode(mode) {
 
 /** Sets own ship's fog signal programme (js/fog.js). */
 function fogProgramme(id) {
-  const s = app.session, p = PROGRAMMES[id];
+  const s = app.session, p = PROGRAMMES[id], pending = fogPick;
   if (fogPick) { clearTimeout(fogPick.timer); fogPick = null; }
-  if (!s || !p || s.result) return;
+  if (!s || !p || s.result) {
+    // A key choice still settling when the run ended: say what stands, not what was being picked.
+    if (pending && s) status(`Fog signal: ${PROGRAMMES[s.fog.programme].label.toLowerCase()}`);
+    return;
+  }
   s.setFogProgramme(id);
   // Short, so the alerts block keeps its height: the interval and its guide are in the tooltip.
   status(`Fog signal: ${p.label.toLowerCase()}${p.signal ? `, ${p.signal.label} (${p.signal.rule})` : ''}`);

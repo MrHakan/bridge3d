@@ -914,7 +914,7 @@ try {
     const after = await page.evaluate(() => ({ prog: bridge3d.session.fog.programme, blasts: bridge3d.session.fog.blasts.length, sounds: bridge3d.session.fog.soundsTotal, status: document.querySelector('#status').textContent }));
     assert.deepEqual(after, before);
     await page.keyboard.press('Escape');
-    await page.click('#fog-prog [data-fog="stopped"]', { force: true }).catch(() => {});
+    await page.click('#fog-prog [data-fog="stopped"]');
     assert.equal(await page.evaluate(() => document.querySelector('#status').textContent), before.status, 'no programme set after the result');
   });
 
