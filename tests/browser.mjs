@@ -859,7 +859,7 @@ try {
     await page.keyboard.press('f');
     await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Making way', null, { timeout: T(5000) });
     assert.equal(await page.getAttribute('#fog-prog [data-fog="way"]', 'aria-pressed'), 'true');
-    assert.match(await page.getAttribute('#fog-prog [data-fog="way"]', 'title'), /one prolonged blast every 100 s, Rule 35\(a\) \(F steps the programme\)/);
+    assert.match(await page.getAttribute('#fog-prog [data-fog="way"]', 'title'), /one prolonged blast, Rule 35\(a\); sounded every 100 s, the exercise's guide within Rule 35's 2 minutes\) \(F steps the programme\)/);
     await page.click('#fog-prog [data-fog="stopped"]');
     assert.equal(await page.evaluate(() => bridge3d.session.fog.programme), 'stopped');
     await page.click('#fog-prog [data-fog="way"]');
@@ -868,6 +868,11 @@ try {
     await page.keyboard.down('g');
     await page.keyboard.up('g');
     assert.equal(await page.evaluate(() => bridge3d.session.fog.blasts.length), 1);
+    // The WHISTLE button lights while own whistle sounds; • and Shift+G add short blasts.
+    await page.waitForFunction(() => document.querySelector('#btn-whistle').hasAttribute('data-sounding'), null, { timeout: T(5000) });
+    await page.click('#btn-short');
+    await page.keyboard.press('Shift+G');
+    assert.deepEqual(await page.evaluate(() => bridge3d.session.fog.blasts.map((b) => b.kind).join('')), 'PSS');
     // A ship 0.8 nm ahead sounds within two minutes: heard ahead on the sound reception system.
     await page.evaluate(() => {
       const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway');

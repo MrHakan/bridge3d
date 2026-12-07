@@ -23,7 +23,7 @@ import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
-import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords } from './fog.js';
+import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
@@ -319,7 +319,8 @@ function bindConning() {
     const b = ev.target.closest('[data-fog]');
     if (b) fogProgramme(b.dataset.fog);
   });
-  $('#btn-whistle').addEventListener('click', (ev) => { app.session?.whistle(ev.shiftKey ? 'S' : 'P'); readoutClock = 0; });
+  $('#btn-whistle').addEventListener('click', (ev) => { if (!app.session?.result) app.session?.whistle(ev.shiftKey ? 'S' : 'P'); readoutClock = 0; });
+  $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
     if (b && app.session) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
@@ -374,8 +375,27 @@ function steerMode(mode) {
 function fogProgramme(id) {
   const s = app.session, p = PROGRAMMES[id];
   if (!s || !p) return;
+  if (fogPick) { clearTimeout(fogPick.timer); fogPick = null; }
   s.setFogProgramme(id);
-  status(`Fog signal: ${p.label.toLowerCase()}${p.signal ? `, ${p.signal.label} every ${FOG_GUIDE.programmeS} s (${p.signal.rule})` : ''}`);
+  status(`Fog signal: ${p.label.toLowerCase()}${programmeWords(p)}`);
+  readoutClock = 0;
+}
+
+/** Wall-clock time (ms) after the last press of the programme key before its choice is set. */
+const FOG_KEY_SETTLE_MS = 800;
+let fogPick = null;
+/**
+ * The programme key steps a choice that is set once the key rests: passing through a programme
+ * on the way to another does not sound it (each programme's first signal is at once).
+ */
+function fogProgrammeKey() {
+  const s = app.session;
+  if (!s) return;
+  const from = fogPick?.id ?? s.fog.programme;
+  const id = PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(from) + 1) % PROGRAMME_ORDER.length];
+  if (fogPick) clearTimeout(fogPick.timer);
+  fogPick = { id, timer: setTimeout(() => { fogPick = null; if (app.session === s) fogProgramme(id); }, FOG_KEY_SETTLE_MS) };
+  status(`Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()} (set when the key rests)`);
   readoutClock = 0;
 }
 
@@ -440,9 +460,10 @@ function keyHints() {
     ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
     ['#midships', () => `Midships (${keysIn('midships')})`],
     ['[data-fog="off"]', () => `No fog signal (${keysIn('fogProgramme')} steps the programme)`],
-    ['[data-fog="way"]', () => `Making way: ${PROGRAMMES.way.signal.label} every ${FOG_GUIDE.programmeS} s, ${PROGRAMMES.way.signal.rule} (${keysIn('fogProgramme')} steps the programme)`],
-    ['[data-fog="stopped"]', () => `Stopped: ${PROGRAMMES.stopped.signal.label} every ${FOG_GUIDE.programmeS} s, ${PROGRAMMES.stopped.signal.rule} (${keysIn('fogProgramme')} steps the programme)`],
+    ['[data-fog="way"]', () => `Making way:${programmeWords(PROGRAMMES.way)} (${keysIn('fogProgramme')} steps the programme)`],
+    ['[data-fog="stopped"]', () => `Stopped:${programmeWords(PROGRAMMES.stopped)} (${keysIn('fogProgramme')} steps the programme)`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
+    ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
   for (const [el, f] of keyTitled) el.title = f();
   $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
@@ -505,7 +526,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'hardStbd': s.setHelm(RUDDER_MAX); break;
       case 'rudderLimit': nextRudderLimit(s.steering); break;
       case 'stop': s.setTelegraph(0); break;
-      case 'fogProgramme': fogProgramme(PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(s.fog.programme) + 1) % PROGRAMME_ORDER.length]); break;
+      case 'fogProgramme': fogProgrammeKey(); break;
       case 'whistle': s.whistle(fine ? 'S' : 'P'); break;
       case 'hand': steerMode('hand'); break;
       case 'nfu': steerMode('nfu'); break;
@@ -1076,11 +1097,28 @@ function updateSoundRx(s) {
   lit.fill(false);
   for (let i = h.length - 1; i >= 0 && now - h[i].t <= FOG_GUIDE.rxShowS; i--) lit[h[i].sector] = true;
   for (const el of $$('#sound-rx [data-sector]')) el.toggleAttribute('data-on', lit[Number(el.dataset.sector)]);
+  // The live text changes only with a new signal (a screen reader reads each change); its age
+  // is a separate, hidden figure. Direction first, then the signal as marks: it fits three lines.
   const last = h[h.length - 1];
-  const txt = !last || now - last.t > FOG_GUIDE.rxTextS ? 'Nothing heard' : `${last.label[0].toUpperCase()}${last.label.slice(1)}, ${sideWords(last.rel)} (${Math.max(0, Math.round(now - last.t))} s ago)`;
+  const live = !last || now - last.t > FOG_GUIDE.rxTextS;
+  const txt = live ? 'Nothing heard' : `${sideWords(last.rel, true)} · ${patternMarks(last.pattern)}`;
   const el = readout('sound-rx-text');
-  if (el && el.textContent !== txt) el.textContent = txt;
+  if (el && el.textContent !== txt) {
+    el.textContent = txt;
+    el.parentElement.title = live ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
+    readout('sound-rx-say').textContent = live ? 'Nothing heard' : `Fog signal heard: ${last.label}, ${sideWords(last.rel)}.`;
+  }
+  const age = live ? '' : `${Math.max(0, Math.round(now - last.t))} s`;
+  const ageEl = readout('sound-rx-age');
+  if (ageEl && ageEl.textContent !== age) ageEl.textContent = age;
+  // Own whistle sounding now: the WHISTLE button lit (a light as well as the sound).
+  let sounding = false;
+  for (const x of s.fog.sounds) if (x.own && now >= x.at && now <= x.at + signalSpan(x.pattern)) { sounding = true; break; }
+  const wb = readout('btn-whistle');
+  if (wb && wb.hasAttribute('data-sounding') !== sounding) wb.toggleAttribute('data-sounding', sounding);
 }
+const spanCache = new Map();
+const signalSpan = (p) => spanCache.get(p) ?? (spanCache.set(p, signalLength(p)), spanCache.get(p));
 
 const echoCache = new WeakMap();
 function radarEnv(s) {

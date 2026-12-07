@@ -117,6 +117,11 @@ export function createInput(stored = null) {
       engineInvert: p.engineInvert !== false,
       deadZone: Number.isFinite(p.deadZone) ? Math.min(0.5, Math.max(0, p.deadZone)) : pad.deadZone,
     });
+    // An order added since the map was stored keeps its default keys only where the stored map
+    // does not use them: the trainee's own keys win.
+    const mine = new Set();
+    for (const a of ACTIONS) if (Array.isArray(stored.keys?.[a.id])) for (const k of keys.get(a.id)) if (k) mine.add(k);
+    for (const a of ACTIONS) if (!Array.isArray(stored.keys?.[a.id])) keys.set(a.id, keys.get(a.id).map((k) => (k && mine.has(k) ? null : k)));
     // A key or a button stored on two orders (an edited file) stays on the first only.
     const seen = new Set();
     for (const a of ACTIONS) keys.set(a.id, keys.get(a.id).map((k) => (k && !seen.has(k) ? (seen.add(k), k) : null)));

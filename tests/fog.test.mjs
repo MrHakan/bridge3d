@@ -6,7 +6,7 @@ import { createSession, VISIBILITY } from '../js/sim.js';
 import { KN, NM } from '../js/colreg/sim-core.js';
 import {
   audibleNm, whistleBand, whistleHz, signalFor, timeline, signalLength, describe, sideWords, sectorOf, stopDistance,
-  createVisibility, fogRows, FOG_GUIDE, RULE35, SIGNALS, BLAST_S
+  createVisibility, createFogLog, fogRows, forwardOfBeam, patternMarks, FOG_GUIDE, RULE35, SIGNALS, BLAST_S
 } from '../js/fog.js';
 import { briefing, assess, createCoach } from '../js/exercise.js';
 
@@ -24,7 +24,7 @@ const run = (s, secs) => { const end = s.time + secs; while (s.time < end - 1e-6
 function alone(opts, place) {
   const s = createSession(openSea, { seed: 5, visibility: 'fog', ...opts });
   const t = s.traffic.ships[0];
-  t.spec.L = Math.max(t.spec.L, 200);
+  t.spec = { ...t.spec, L: Math.max(t.spec.L, 200) };
   s.traffic.ships.length = 0;
   s.traffic.step = () => {};
   if (place) {
@@ -58,7 +58,7 @@ test('Rule 35: the signal for each status, in time and in words', () => {
   assert.equal(signalFor('anchored', false, 80).pattern, 'B');
   assert.equal(signalFor('anchored', false, 150).pattern, 'BG');
   assert.equal(signalFor('moored', false, 150), null);
-  assert.equal(signalFor('underway', true, 10), null, 'under 12 m: Rule 35(i)');
+  assert.equal(signalFor('underway', true, 10), null, 'under 12 m: silent here (Rule 35(j), simplified)');
   // About 2 s between prolonged blasts (Rule 35(b)).
   const pp = timeline('PP');
   assert.equal(pp[1].at - (pp[0].at + pp[0].len), 2);
@@ -197,6 +197,12 @@ test('Rule 19(e): a fog signal forward of the beam with a risk of collision asks
   run(astern, 300);
   assert.ok(astern.fog.heard.length >= 1);
   assert.equal(astern.fog.cases.size, 0);
+  // Forward of the beam but drawing away (no risk of collision): no case either.
+  const away = alone({}, { rel: 30, range: 1.2 * NM, kn: 20, heading: 0 });
+  away.t.heading = away.s.own.heading;
+  run(away.s, FOG_GUIDE.trafficWhistleS[1] + 5);
+  assert.ok(away.s.fog.heard.length >= 1, 'heard');
+  assert.equal(away.s.fog.cases.size, 0);
 });
 
 test('safe speed for information: the stopping distance against the visibility', () => {
@@ -226,4 +232,122 @@ test('coaching: the fog signal hint names the key; a signal heard forward of the
   assert.equal(coach.update({ ...base, time: 31 }), null);
   run(s, FOG_GUIDE.trafficWhistleS[1] + 5);
   assert.equal(coach.update({ ...base, time: s.time }).id, 'heard-forward');
+});
+
+/** The fog log on its own: own ship at the origin heading north at `kn`, nobody about. */
+function bareLog(kn = 10, restricted = true) {
+  const log = createFogLog();
+  const own = alone().s.own;
+  Object.assign(own, { e: 0, n: 0, heading: 0, speed: kn * KN });
+  let time = 0;
+  const to = (t) => { while (time < t - 1e-9) { time += 0.25; log.step(0.25, { time, own, ships: [], restricted, visM: 500, riskCpa: 1000 }); } };
+  return { log, own, to, get time() { return time; } };
+}
+
+test('the bell and gong carry the guide\'s range, not the whistle\'s', () => {
+  const still = (s) => { s.setTelegraph(0); s.own.speed = 0; };
+  const far = alone({}, { rel: 0, range: 0.6 * NM, kn: 0, status: 'anchored' });
+  still(far.s);
+  run(far.s, FOG_GUIDE.trafficBellS[1] * 3);
+  assert.equal(far.s.fog.heard.length, 0, 'a bell 0.6 nm off is not heard');
+  const near = alone({}, { rel: 0, range: 0.3 * NM, kn: 0, status: 'anchored' });
+  still(near.s);
+  run(near.s, FOG_GUIDE.trafficBellS[1] * 3);
+  assert.ok(near.s.fog.heard.length >= 1 && near.s.fog.heard[0].pattern === 'BG', 'heard at 0.3 nm');
+});
+
+test('short blasts alone are Rule 34 signals: recorded, not judged as fog signals', () => {
+  const { s } = alone();
+  s.whistle('S');
+  run(s, 10);
+  s.whistle('S'); s.whistle('S');
+  run(s, 10);
+  assert.equal(s.fog.wrong.length, 0);
+  assert.ok(s.record.events.some((e) => /one short blast \(a Rule 34 signal/.test(e.text)));
+  assert.ok(s.record.events.some((e) => /two short blasts \(a Rule 34 signal/.test(e.text)));
+});
+
+test('forward of the beam: one test for the words and for Rule 19(e)', () => {
+  assert.equal(forwardOfBeam(89.9), true);
+  assert.equal(forwardOfBeam(-89.9), true);
+  assert.equal(forwardOfBeam(90), false);
+  assert.equal(sideWords(85), 'forward of the starboard beam', 'what can open a Rule 19(e) case says forward');
+  assert.equal(sideWords(90), 'abeam to starboard');
+  assert.equal(sideWords(-85, true), 'Fwd of port beam');
+  assert.equal(patternMarks('PSS'), '▬ • •');
+  // A ship at 85° on a collision course opens a case; the record says forward of the beam.
+  // On a collision course the bearing holds: her velocity is own ship's plus one straight at her.
+  const { s, t } = alone({}, { rel: 85, range: 0.8 * NM, kn: 10, heading: 270 });
+  const vo = s.own.speed, b = (s.own.heading + 85) * Math.PI / 180;
+  const vh = [Math.sin(s.own.heading * Math.PI / 180) * vo - Math.sin(b) * vo, Math.cos(s.own.heading * Math.PI / 180) * vo - Math.cos(b) * vo];
+  t.speed = Math.hypot(vh[0], vh[1]);
+  t.heading = (Math.atan2(vh[0], vh[1]) * 180 / Math.PI + 360) % 360;
+  run(s, FOG_GUIDE.trafficWhistleS[1] + 5);
+  assert.equal(s.fog.cases.size, 1, 'a Rule 19(e) case');
+  assert.ok(s.record.events.some((e) => /Fog signal heard: .*forward of the starboard beam/.test(e.text)));
+});
+
+test('making way with a gap between the speeds, and either signal right just after it changes', () => {
+  const b = bareLog(0.35);
+  b.to(1);
+  assert.equal(b.log.makingWay, false, '0.35 kn from the start: not yet making way');
+  b.own.speed = 0.6 * KN; b.to(2);
+  assert.equal(b.log.makingWay, true);
+  b.own.speed = 0.3 * KN; b.to(3);
+  assert.equal(b.log.makingWay, true, 'still making way above the stopped figure');
+  b.own.speed = 0.1 * KN; b.to(4);
+  assert.equal(b.log.makingWay, false);
+  const flip = b.log.flipAt;
+  assert.ok(flip > 3 && flip <= 4);
+  // One prolonged blast 60 s after she stopped: either signal is still right.
+  b.to(flip + 60);
+  b.log.whistle('P', b.time);
+  b.to(flip + 75);
+  assert.equal(b.log.wrong.length, 0);
+  assert.equal(b.log.ok, 1);
+  // After the grace, one prolonged blast while stopped is wrong.
+  b.to(flip + FOG_GUIDE.switchGraceS + 30);
+  b.log.whistle('P', b.time);
+  b.to(flip + FOG_GUIDE.switchGraceS + 45);
+  assert.equal(b.log.wrong.length, 1);
+});
+
+test('a hand signal begun inside the 2 minutes is not overdue while it sounds; one begun after is', () => {
+  const b = bareLog(10);
+  b.to(115);
+  b.log.whistle('P', b.time);
+  b.to(135);
+  assert.equal(b.log.overdueS, 0, 'begun at 115 s: on time');
+  assert.ok(Math.abs(b.log.maxGap - 115) < 0.5, `longest gap ${b.log.maxGap}`);
+  assert.ok(b.log.gap < 21, 'the gap runs from the first blast');
+  const late = bareLog(10);
+  late.to(125);
+  late.log.whistle('P', late.time);
+  late.to(145);
+  assert.ok(Math.abs(late.log.overdueS - 5) < 0.5, `overdue ${late.log.overdueS}`);
+  // A wrong signal does not stop the gap: the time held aside counts.
+  const wrong = bareLog(10);
+  wrong.to(115);
+  wrong.log.whistle('P', wrong.time); wrong.log.whistle('P', wrong.time);
+  wrong.to(140);
+  assert.equal(wrong.log.wrong.length, 1);
+  assert.ok(wrong.log.overdueS > 15, `overdue ${wrong.log.overdueS}`);
+});
+
+test('blasts pressed together sound one after the other, with the usual pause between', () => {
+  const b = bareLog(0);
+  b.to(1);
+  b.log.whistle('P', b.time); b.log.whistle('P', b.time); b.log.whistle('S', b.time);
+  const [p1, p2, s1] = b.log.blasts;
+  assert.equal(p2.t - (p1.t + p1.len), 2);
+  assert.equal(s1.t - (p2.t + p2.len), 2);
+});
+
+test('after the result the fog programme stays as it was', () => {
+  const { s } = alone();
+  s.result = { kind: 'collision', text: 'test', time: s.time };
+  s.setFogProgramme('way');
+  s.whistle('P');
+  assert.equal(s.fog.programme, 'off');
+  assert.equal(s.fog.blasts.length, 0);
 });

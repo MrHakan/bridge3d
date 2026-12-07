@@ -1857,7 +1857,7 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 /* Conning */
 .conning {
   display: grid;
-  grid-template-columns: minmax(200px, 1.15fr) minmax(214px, 1fr) minmax(120px, 0.66fr) minmax(314px, 1.45fr) minmax(200px, 0.9fr);
+  grid-template-columns: minmax(196px, 1.15fr) minmax(214px, 1fr) minmax(112px, 0.66fr) minmax(314px, 1.45fr) minmax(192px, 0.9fr);
   gap: 8px;
   padding: 6px 8px;
   align-items: stretch;
@@ -1991,9 +1991,12 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 }
 .fog-block .clabel { grid-area: label; margin-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fog-prog { grid-area: prog; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
-.fog-prog button { min-width: 0; padding: 2.5px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
+.fog-prog button { min-width: 0; padding: 2.5px 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.03em; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.fog-prog .whistle-short { font-size: 13px; line-height: 1; }
 .fog-prog button[aria-pressed="true"] { background: var(--accent); color: #04121c; border-color: var(--accent); }
-.fog-prog .whistle { grid-column: 1 / -1; }
+.fog-prog .whistle { grid-column: span 2; }
+.fog-prog .whistle[data-sounding] { background: var(--caution); color: #1a1500; border-color: var(--caution); }
+.srx-age { color: var(--muted); opacity: 0.75; white-space: nowrap; }
 .sound-rx { display: contents; }
 .srx-dial { grid-area: dial; position: relative; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; }
 .srx-dial i {
@@ -2690,7 +2693,7 @@ html[data-daylight="night"] .pane-note-back:hover {
 body.popout #stations { padding: 0; gap: 0; }
 body.popout #stations > .panel { border: 0; border-radius: 0; box-shadow: none; }
 #stations[data-popout="conning"] > #conning {
-  grid-template-columns: minmax(200px, 1.15fr) minmax(214px, 1fr) minmax(120px, 0.66fr) minmax(314px, 1.45fr) minmax(200px, 0.9fr);
+  grid-template-columns: minmax(196px, 1.15fr) minmax(214px, 1fr) minmax(112px, 0.66fr) minmax(314px, 1.45fr) minmax(192px, 0.9fr);
   align-content: start;
   align-items: stretch;
   overflow: auto;
@@ -2716,7 +2719,8 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:hover,
 html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-visible {
   border-color: var(--sheet-accent);
 }
-@media (max-width: 1000px) {
+/* Under the five columns' least width (about 1080 px with the gaps), two columns. */
+@media (max-width: 1100px) {
   #stations[data-popout="conning"] > #conning {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

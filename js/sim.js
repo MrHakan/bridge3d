@@ -155,7 +155,7 @@ export function createSession(area, opts = {}) {
     },
     setThruster(v) { own.thruster = Math.max(-1, Math.min(1, v)); },
     /** Own ship's fog signal programme: 'off', 'way' (making way) or 'stopped' (js/fog.js). */
-    setFogProgramme(id) { s.fog.setProgramme(id, s.time); },
+    setFogProgramme(id) { if (!s.result) s.fog.setProgramme(id, s.time); },
     /** One blast on the whistle: 'P' prolonged or 'S' short. */
     whistle(kind = 'P') { if (!s.result) s.fog.whistle(kind === 'S' ? 'S' : 'P', s.time); },
     setWarp(i) { s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },

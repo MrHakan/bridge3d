@@ -28,8 +28,15 @@ export const FOG_GUIDE = Object.freeze({
   bankOnsetS: Object.freeze([300, 600]),
   /** …and takes this long to close to its least visibility (s). */
   bankCloseS: 180,
-  /** Under this speed through the water a ship is not making way (kn). */
-  makingWayKn: 0.3,
+  /** Own ship is making way above this speed through the water (kn), and stopped again only
+   *  under `stoppedKn`: the gap between keeps the signal from flipping at one figure. Traffic is
+   *  making way above `makingWayKn`. */
+  makingWayKn: 0.5, stoppedKn: 0.2,
+  /** For this long after own ship starts or stops making way (s) either signal is right. */
+  switchGraceS: 120,
+  /** A bell or a gong is heard out to this range (nm). Annex III 1(c) gives ranges for whistles
+   *  only; for a bell it gives a sound pressure (110 dB at 1 m), under the smallest whistle's. */
+  bellNm: 0.4,
   /** The fog signal programme sounds every this many seconds (Rule 35: not more than 2 minutes). */
   programmeS: 100,
   /** Blasts more than this far apart (s) are separate signals, not one. */
@@ -75,10 +82,11 @@ export const PROGRAMMES = Object.freeze({
 });
 export const PROGRAMME_ORDER = Object.freeze(['off', 'way', 'stopped']);
 
-/** Annex III 1(c): range of audibility (nm) of the whistle by the ship's length (m). */
+/** Annex III 1(c): range of audibility (nm) of the whistle by the ship's length (m). A bell or a
+ *  gong carries `FOG_GUIDE.bellNm` (the exercise's guide). */
 export const audibleNm = (L) => (L >= 200 ? 2 : L >= 75 ? 1.5 : L >= 20 ? 1 : 0.5);
 
-/** Annex III 1(a): the whistle's fundamental frequency range (Hz) by the ship's length (m). */
+/** Annex III 1(b): the whistle's fundamental frequency range (Hz) by the ship's length (m). */
 export const whistleBand = (L) => (L >= 200 ? [70, 200] : L >= 75 ? [130, 350] : [250, 700]);
 
 /** A ship's whistle pitch (Hz): fixed for her, inside her band. */
@@ -88,7 +96,11 @@ export function whistleHz(L, id = 0) {
   return Math.round(lo + (hi - lo) * (0.25 + 0.5 * f));
 }
 
-/** The signal a ship gives under Rule 35, or null (moored, or a small craft under 12 m: Rule 35(i)). */
+/**
+ * The signal a ship gives under Rule 35, or null: moored, or under 12 m. Rule 35(j) asks a vessel
+ * under 12 m for "some other efficient sound signal"; leaving her silent is this simulator's
+ * simplification.
+ */
 export function signalFor(status, makingWay, L) {
   if (L < 12 || status === 'moored') return null;
   switch (status) {
@@ -120,15 +132,25 @@ export const signalLength = (pattern) => {
   return t.length ? t[t.length - 1].at + t[t.length - 1].len : 0;
 };
 
-/** Which way a sound came from, in words: ahead, forward of the beam, abeam, abaft the beam, astern. */
-export function sideWords(rel) {
-  const r = norm180(rel), a = Math.abs(r), side = r >= 0 ? 'starboard' : 'port';
-  if (a <= 11.25) return 'ahead';
-  if (a >= 168.75) return 'astern';
-  if (a < 78.75) return `forward of the ${side} beam`;
-  if (a <= 101.25) return `abeam to ${side}`;
-  return `abaft the ${side} beam`;
+/** Rule 19(e): a sound from this relative bearing (°) is forward of the beam. */
+export const forwardOfBeam = (rel) => Math.abs(norm180(rel)) < 90;
+
+/**
+ * Which way a sound came from, in words: ahead, forward of the beam, abeam, abaft the beam,
+ * astern. Everything `forwardOfBeam` counts is ahead or forward of the beam; abeam starts at 90°.
+ * `short` gives the sound reception display's form ('Fwd of stbd beam').
+ */
+export function sideWords(rel, short = false) {
+  const r = norm180(rel), a = Math.abs(r), side = r >= 0 ? (short ? 'stbd' : 'starboard') : 'port';
+  if (a <= 11.25) return short ? 'Ahead' : 'ahead';
+  if (a >= 168.75) return short ? 'Astern' : 'astern';
+  if (forwardOfBeam(r)) return short ? `Fwd of ${side} beam` : `forward of the ${side} beam`;
+  if (a <= 101.25) return short ? `Abeam ${side}` : `abeam to ${side}`;
+  return short ? `Abaft ${side} beam` : `abaft the ${side} beam`;
 }
+
+/** A pattern as marks for a small display: ▬ prolonged, • short, BELL, GONG. */
+export const patternMarks = (pattern) => [...pattern].map((k) => (k === 'P' ? '▬' : k === 'S' ? '•' : k === 'B' ? 'BELL' : 'GONG')).join(' ');
 
 /** The sound reception system's sector (0 = ahead, clockwise) for a relative bearing. */
 export const sectorOf = (rel, n = FOG_GUIDE.receptionSectors) => Math.floor(norm360(rel + 180 / n) / (360 / n)) % n;
@@ -202,6 +224,11 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   const firstHeard = new Set();
   const log = {
     programme: 'off', programmeNext: 0,
+    /** Own ship making way (with the guide's hysteresis) and when that last changed (s). */
+    makingWay: null, flipAt: -Infinity,
+    /** The manual signal being given: the gap and the making-way state at its first blast, and
+     *  the overdue time held aside until it is judged. */
+    group: null,
     /** Own signals as given: {t, pattern, by: 'programme'|'whistle'}; manual blasts gather in `blasts`. */
     blasts: [], given: 0,
     /** Signals heard, newest last (`heardTotal` is a cursor that only grows). */
@@ -219,14 +246,19 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       if (!PROGRAMMES[id] || id === log.programme) return;
       log.programme = id;
       log.programmeNext = time;   // the first signal at once
-      record?.event(time, 'note', `Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()}${PROGRAMMES[id].signal ? ` (${PROGRAMMES[id].signal.label} every ${FOG_GUIDE.programmeS} s, ${PROGRAMMES[id].signal.rule})` : ''}.`);
+      record?.event(time, 'note', `Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()}${programmeWords(PROGRAMMES[id])}.`);
     },
-    /** One blast on the whistle: 'P' prolonged or 'S' short. Blasts close together are one signal. */
+    /**
+     * One blast on the whistle: 'P' prolonged or 'S' short. Blasts close together are one signal;
+     * one pressed while another sounds follows it after the usual pause (about 2 s after a
+     * prolonged blast, 1 s after a short one).
+     */
     whistle(kind, time) {
       const len = kind === 'S' ? BLAST_S.short : BLAST_S.prolonged;
       const g = log.blasts;
-      const end = g.length ? g[g.length - 1].t + g[g.length - 1].len : -Infinity;
-      const at = Math.max(time, end);
+      const last = g[g.length - 1];
+      const at = last ? Math.max(time, last.t + last.len + (last.kind === 'P' ? 2 : 1)) : time;
+      if (!g.length) log.group = { gap0: log.gap, makingWay: log.makingWay, held: 0 };
       g.push({ kind, t: at, len });
       sound({ pattern: kind, at, own: true });
     }
@@ -238,33 +270,39 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     if (log.sounds.length > 40) log.sounds.splice(0, log.sounds.length - 40);
   }
 
-  /** A whole signal given: judged against what she should sound now. */
-  function given(pattern, time, by, ctx) {
+  /**
+   * A whole signal given: judged against what she should sound (making way or stopped as when it
+   * began). Just after she starts or stops making way either signal is right. True when right.
+   */
+  function given(pattern, time, by, ctx, makingWay) {
     log.given++;
-    if (!ctx.restricted) return;
-    const want = ctx.makingWay ? SIGNALS.way : SIGNALS.stopped;
-    if (pattern === want.pattern) { log.gap = 0; log.ok++; return; }
+    if (!ctx.restricted) return false;
+    const want = makingWay ? SIGNALS.way : SIGNALS.stopped;
+    const other = makingWay ? SIGNALS.stopped : SIGNALS.way;
+    if (pattern === want.pattern || (pattern === other.pattern && time - log.flipAt <= FOG_GUIDE.switchGraceS)) { log.gap = 0; log.ok++; return true; }
     if (log.wrong.length < 20) log.wrong.push({ t: time, pattern, want: want.pattern, by });
-    record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${ctx.makingWay ? 'making way' : 'stopped'}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
+    record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${makingWay ? 'making way' : 'stopped'}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
+    return false;
   }
 
   function hear(ship, sig, time, own, ctx) {
     const de = ship.e - own.e, dn = ship.n - own.n;
     const range = Math.hypot(de, dn);
-    if (range > audibleNm(ship.spec.L) * NM) return;
+    const audible = (sig.pattern[0] === 'B' ? FOG_GUIDE.bellNm : audibleNm(ship.spec.L)) * NM;
+    if (range > audible) return;
     const brg = norm360(Math.atan2(de, dn) / RAD);
     const rel = norm180(brg - own.heading);
     const h = { t: time, id: ship.id, pattern: sig.pattern, label: sig.label, rule: sig.rule, rel, sector: sectorOf(rel), range, L: ship.spec.L, hz: whistleHz(ship.spec.L, ship.id) };
     log.heard.push(h);
     log.heardTotal++;
     if (log.heard.length > HEARD_KEEP) log.heard.splice(0, log.heard.length - HEARD_KEEP);
-    sound({ pattern: sig.pattern, at: time, rel, range, hz: h.hz, audible: audibleNm(ship.spec.L) * NM });
+    sound({ pattern: sig.pattern, at: time, rel, range, hz: h.hz, audible });
     if (!firstHeard.has(ship.id)) {
       firstHeard.add(ship.id);
       record?.event(time, 'note', `Fog signal heard: ${sig.label}, ${sideWords(rel)}.`, { heard: ship.id });
     }
     // Rule 19(e): heard apparently forward of her beam, and a risk of collision not ruled out.
-    if (Math.abs(rel) < 90 && !log.cases.has(ship.id)) {
+    if (forwardOfBeam(rel) && !log.cases.has(ship.id)) {
       const { cpa, tcpa } = closestApproach(own, ship);
       if (cpa < ctx.riskCpa && tcpa > 0 && tcpa < FOG_GUIDE.riskTcpaS) {
         const c = { id: ship.id, name: ship.spec.name, t: time, rel, cpa, met: null, at: null };
@@ -280,27 +318,46 @@ export function createFogLog({ seed = 0, record = null } = {}) {
    */
   log.step = (dt, ctx) => {
     const { time, own } = ctx;
-    const makingWay = Math.abs(own.speed) > FOG_GUIDE.makingWayKn * KN;
-    const c = { ...ctx, makingWay };
+    // Making way, with a gap between the two speeds so the state does not flip at one figure.
+    const kn = Math.abs(own.speed) / KN;
+    const way = log.makingWay === null ? kn > FOG_GUIDE.makingWayKn
+      : log.makingWay ? kn >= FOG_GUIDE.stoppedKn : kn > FOG_GUIDE.makingWayKn;
+    if (log.makingWay !== null && way !== log.makingWay) log.flipAt = time;
+    log.makingWay = way;
     // Own programme.
     const prog = PROGRAMMES[log.programme];
     if (prog.signal && time >= log.programmeNext) {
       log.programmeNext = time + FOG_GUIDE.programmeS;
       sound({ pattern: prog.signal.pattern, at: time, own: true });
-      given(prog.signal.pattern, time, 'programme', c);
+      given(prog.signal.pattern, time, 'programme', ctx, way);
     }
-    // Manual blasts: a signal once the next blast is late.
-    const g = log.blasts;
+    // Manual blasts: a signal once the next blast is late. Short blasts alone are Rule 34
+    // signals (vessels in sight of one another), not fog signals: recorded, not judged.
+    const g = log.blasts, grp = log.group;
     if (g.length && time > g[g.length - 1].t + g[g.length - 1].len + FOG_GUIDE.signalGapS) {
-      given(g.map((b) => b.kind).join(''), g[0].t, 'whistle', c);
+      const pattern = g.map((b) => b.kind).join('');
+      if (pattern[0] !== 'P') {
+        record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (a Rule 34 signal, not a fog signal).`);
+        if (grp?.held) { log.overdueS += grp.held; log.firstOverdue ??= time - grp.held; }
+      } else if (given(pattern, g[0].t, 'whistle', ctx, grp?.makingWay ?? way)) {
+        // Right: the gap ended at its first blast, and the time held aside was never overdue.
+        log.gap = time - g[0].t;
+        if (grp && grp.gap0 > log.maxGap) { log.maxGap = grp.gap0; log.maxGapEnd = g[0].t; }
+      } else if (grp?.held) { log.overdueS += grp.held; log.firstOverdue ??= time - grp.held; }
       g.length = 0;
+      log.group = null;
     }
-    // Rule 35: the gap since the last right signal, while visibility is restricted.
+    // Rule 35: the gap since the last right signal, while visibility is restricted. While a
+    // signal is being given, time past the 2 minutes is held aside until it is judged.
     if (ctx.restricted) {
       log.restrictedS += dt;
       log.gap += dt;
-      if (log.gap > log.maxGap) { log.maxGap = log.gap; log.maxGapEnd = time; }
-      if (log.gap > RULE35.whistleS) { log.overdueS += dt; log.firstOverdue ??= time; }
+      const open = g.length ? log.group : null;
+      if (!open && log.gap > log.maxGap) { log.maxGap = log.gap; log.maxGapEnd = time; }
+      if (log.gap > RULE35.whistleS) {
+        if (open) open.held += dt;
+        else { log.overdueS += dt; log.firstOverdue ??= time; }
+      }
     } else log.gap = 0;
     // Traffic signals, and what own ship hears.
     if (ctx.restricted) {
@@ -322,7 +379,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       else if (k.met === null && time - k.t > FOG_GUIDE.minSpeedS) k.met = false;
     }
     // Safe speed (information): the stopping distance against the visibility.
-    if (ctx.restricted && own.speed > FOG_GUIDE.makingWayKn * KN) {
+    if (ctx.restricted && way) {
       log.movingS += dt;
       log.stopClock -= dt;
       if (log.stopClock <= 0) {
@@ -337,6 +394,11 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   };
   return log;
 }
+
+/** A programme's signal in words, with its rule and the programme's interval kept apart. */
+export const programmeWords = (p) => (p.signal
+  ? ` (${p.signal.label}, ${p.signal.rule}; sounded every ${FOG_GUIDE.programmeS} s, the exercise's guide within Rule 35's 2 minutes)`
+  : '');
 
 /** A pattern in words: 'PSS' → 'one prolonged and two short blasts'. */
 export function describe(pattern) {
