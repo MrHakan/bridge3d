@@ -299,10 +299,11 @@ export function simplify(points, tol) {
 
 /**
  * The passage plan the exercise starts with: own ship's position, then the
- * centre line of the charted traffic lane for `direction`, simplified to
- * waypoints, from abeam own ship to the lane's end and `extM` beyond. Each
- * leg's XTD limit is narrowed (down `guide.xtdSteps`) until its corridor
- * clears land and the separation zones, and with a safety contour the
+ * centre line of the scheme's traffic lane for `direction`, simplified to
+ * waypoints, from abeam own ship to the lane's end (or the exercise's passage
+ * end, if that comes first) and `extM` beyond. Each leg's XTD limit is
+ * narrowed (down `guide.xtdSteps`) until its corridor clears land and the
+ * separation zones, and with a safety contour the
  * contour too, as a planner would.
  */
 export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
@@ -315,6 +316,12 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   let bestK = 0, bestD = Infinity;
   pts.forEach(([e, n], k) => { const d = Math.hypot(e - own.e, n - own.n); if (d < bestD) { bestD = d; bestK = k; } });
   let path = pts.slice(Math.min(bestK + 1, pts.length - 1));
+  // Stop at the first point past the passage end: the plan goes no further than the exercise.
+  const done = area.scenario?.done;
+  if (done) {
+    const past = path.findIndex(([e, n]) => done({ e, n }));
+    if (past >= 1) path = path.slice(0, past + 1);
+  }
   const [le, ln] = path[path.length - 1], [pe, pn] = path.length > 1 ? path[path.length - 2] : [own.e, own.n];
   const L = Math.hypot(le - pe, ln - pn) || 1;
   path.push([le + ((le - pe) / L) * extM, ln + ((ln - pn) / L) * extM]);

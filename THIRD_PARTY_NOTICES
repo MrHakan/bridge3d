@@ -87,7 +87,7 @@ lighthouses, bridges, and in the Istanbul area the traffic separation scheme):
   © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
 OpenStreetMap data is available under the Open Database License 1.0
-(https://opendatacommons.org/licenses/odbl/1-0/). These two files are a
+(https://opendatacommons.org/licenses/odbl/1-0/). These four files are a
 derivative database and are themselves made available under the ODbL 1.0;
 scripts/fetch-istanbul.sh, scripts/fetch-canakkale.sh and
 scripts/build-areas.mjs reproduce them. The

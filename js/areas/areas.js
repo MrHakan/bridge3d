@@ -306,7 +306,7 @@ function straitScenario(chart, sample) {
   }
 
   /**
-   * A route along the charted lane for `direction` ('north' | 'south'), `off` m
+   * A route along the scheme's lane for `direction` ('north' | 'south'), `off` m
    * to the right of its centre line, extended `ext` m beyond both ends, keeping
    * only points with `depth` m of water. Lane lines run in the direction of traffic flow.
    */
@@ -376,7 +376,7 @@ function straitScenario(chart, sample) {
     tss,
     chartLane,
     ferryRoutes,
-    /** Lane rule against the charted scheme: the nearest lane line gives the lane and its flow. */
+    /** Lane rule against the scheme (charted, or the exercise's): the nearest lane line gives the lane and its flow. */
     warnings(own) {
       const sep = Math.min(Infinity, ...tss.lines.map((l) => nearLine(l, own.e, own.n).d));
       // Charted separation zones, and 40 m either side of the separation line (this exercise's guide).
@@ -452,7 +452,7 @@ function straitScenario(chart, sample) {
     /** One lane ship; `initial` scatters it along the lane, else it enters out of sight. */
     spawnLane(ctx, own, add, northbound, initial) {
       const { rng } = ctx;
-      // Along the charted lane, up to 90 m either side of its centre line.
+      // Along the scheme's lane, up to 90 m either side of its centre line.
       const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90));
       if (route.length < 2) return null;
       const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : pointInWindow(route, own, 6000, 10500);

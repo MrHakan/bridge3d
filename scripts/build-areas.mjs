@@ -237,12 +237,28 @@ function canakkaleAxisDepth(lat) {
   return CANAKKALE_AXIS[CANAKKALE_AXIS.length - 1][1];
 }
 
+/** The Gelibolu peninsula's Aegean coast, south to north (lat, lon): water west of it is open sea. */
+const AEGEAN_COAST = [[39.90, 26.172], [40.045, 26.172], [40.12, 26.215], [40.21, 26.268], [40.26, 26.255], [40.31, 26.232], [40.50, 26.232]];
+function aegeanSide(lat, lon) {
+  for (let k = 1; k < AEGEAN_COAST.length; k++) {
+    const [la, lo] = AEGEAN_COAST[k - 1], [lb, lob] = AEGEAN_COAST[k];
+    if (lat <= lb || k === AEGEAN_COAST.length - 1) return lon < lerp(lo, lob, Math.min(1, Math.max(0, (lat - la) / (lb - la))));
+  }
+  return false;
+}
+
 /** The Çanakkale Strait (Dardanelles): from the Aegean entrance to Gelibolu and the Sea of Marmara. */
 const CANAKKALE = {
   id: 'canakkale', label: 'Çanakkale Strait',
   origin: { lat: 40.22, lon: 26.44 },
-  bounds: { e0: -24000, e1: 23000, n0: -25000, n1: 23500 },
+  // West bound 27 km out, so traffic routes carried 4 km past the Aegean end stay on the chart.
+  bounds: { e0: -27000, e1: 23000, n0: -25000, n1: 23500 },
   axisDepth: canakkaleAxisDepth,
+  // West of the Gelibolu peninsula's Aegean coast the strait's depth profile does not apply.
+  outside: aegeanSide,
+  // The reaches are 5–7 km wide: pull the axis harder towards mid-channel and smooth it over
+  // about 2 km (Istanbul keeps the defaults, 400 m and 400 m).
+  axisCentreM: 1500, axisSmoothW: 20,
   axisEnds: [[40.015, 26.17], [40.40, 26.70]],
   bridges: { '1915 Çanakkale Köprüsü': 70 },
   // OpenStreetMap charts only the scheme's northern end here, so the exercise lays its own lanes on the
@@ -253,9 +269,10 @@ const CANAKKALE = {
 
 /**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
- * south to north): the axis is the separation line, and each lane's centre line runs 40 % of the
- * local half-width off it (150 m to 1000 m), smoothed over about 3 km, from 1 km after the axis starts to
- * 3.5 km before it ends, so a plan carried on past either end stays on the chart: the exercise's guide.
+ * south to north): the axis is the separation line inside a zone 40 m either side, and each lane's
+ * centre line runs 40 % of the local half-width off it (150 m to 1000 m), smoothed over about 3 km,
+ * from 1 km after the axis starts to 3.5 km before it ends, so a plan carried on past either end
+ * stays on the chart: the exercise's guide.
  */
 export function axisScheme(axis) {
   const K = axis.length, at = (k) => axis[Math.min(K - 1, Math.max(0, k))];
@@ -266,16 +283,22 @@ export function axisScheme(axis) {
     const a = at(k - 1), b = at(k + 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
   };
-  const north = [], south = [], centre = [];
+  const north = [], south = [], centre = [], zoneR = [], zoneL = [];
   for (let k = 4; k < K - 14; k += 2) {
     const [e, n] = axis[k], [re, rn] = right(k);
     north.push(Math.round(e + re * off[k]), Math.round(n + rn * off[k]));
     south.push(Math.round(e - re * off[k]), Math.round(n - rn * off[k]));
-    if (k % 4 === 0) centre.push(e, n);
+    if (k % 4 === 0) {
+      centre.push(e, n);
+      // The separation zone: 40 m either side of the line, as the lane rule reads it.
+      zoneR.push(Math.round(e + re * 40), Math.round(n + rn * 40));
+      zoneL.push(Math.round(e - re * 40), Math.round(n - rn * 40));
+    }
   }
-  const back = [];
+  const back = [], zone = [...zoneR];
   for (let k = south.length - 2; k >= 0; k -= 2) back.push(south[k], south[k + 1]);
-  return { zones: [], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
+  for (let k = zoneL.length - 2; k >= 0; k -= 2) zone.push(zoneL[k], zoneL[k + 1]);
+  return { zones: [zone], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
 }
 
 function buildStrait(src, cfg) {
@@ -438,7 +461,10 @@ function buildStrait(src, cfg) {
       const k = j * cols + i, e = bounds.e0 + i * step;
       const [lat, lon] = P.toLatLon(e, n);
       const em = emod(lat, lon);
-      if (land[k] > 0) {
+      if (land[k] > 0 && cfg.outside?.(lat, lon)) {
+        // Open sea outside the strait: EMODnet, with a shore taper where its coarse cells read too shallow.
+        seabed[k] = -Math.max(1.2 + 0.02 * Math.min(land[k], 1000), em < 0 ? -em : 0);
+      } else if (land[k] > 0) {
         const d = land[k];
         const ax = cfg.axisDepth(lat, lon);
         const x = Math.min(1, d / Math.max(half[k], 120));
@@ -490,7 +516,7 @@ function buildStrait(src, cfg) {
         if (ii < 0 || jj < 0 || ii >= ac || jj >= ar) continue;
         const d = dAt(ii, jj);
         if (d < 30) continue;
-        const kk = jj * ac + ii, nc = c + len * AS * (1 + (400 / d) ** 2);
+        const kk = jj * ac + ii, nc = c + len * AS * (1 + ((cfg.axisCentreM ?? 400) / d) ** 2);
         if (nc < cost[kk]) { cost[kk] = nc; prev[kk] = k; push(kk, nc); }
       }
     }
@@ -498,7 +524,7 @@ function buildStrait(src, cfg) {
     const raw = [];
     for (let k = to; k >= 0; k = prev[k]) { const i = k % ac, j = (k - i) / ac; raw.push([bounds.e0 + i * AS, bounds.n0 + j * AS]); }
     raw.reverse();
-    const W = 8;
+    const W = cfg.axisSmoothW ?? 8;
     const smoothPts = raw.map((_, k) => {
       let se = 0, sn = 0, c = 0;
       for (let q = Math.max(0, k - W); q <= Math.min(raw.length - 1, k + W); q++) { se += raw[q][0]; sn += raw[q][1]; c++; }
@@ -642,6 +668,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/bridge3d-work/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
+  if (srcAt >= 0 && which.filter((id) => id === 'istanbul' || id === 'canakkale').length !== 1) {
+    throw new Error('--src names the sources of one strait: give exactly one of istanbul or canakkale with it');
+  }
   for (const id of which.length ? which : ['fictional', 'istanbul', 'canakkale']) {
     if (id === 'fictional') buildFictional();
     else if (id === 'istanbul') buildStrait(src, ISTANBUL);

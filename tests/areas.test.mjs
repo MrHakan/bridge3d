@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea, createAxis, createSampler, AREA_LIST } from '../js/areas/areas.js';
 import { createSession, STEP, airDraught } from '../js/sim.js';
-import { KN, underKeel } from '../js/colreg/sim-core.js';
+import { KN, underKeel, OWN_SHIPS } from '../js/colreg/sim-core.js';
+import { LOADINGS } from '../js/keel.js';
 
-function load(id) {
-  const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
+function load(id, patch = {}) {
+  const chart = { ...JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url))), ...patch };
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
 }
@@ -72,18 +73,37 @@ test('Çanakkale geography: towns on land, the strait navigable end to end, the 
   const narrowAt = ax.at(ax.points.findIndex((p) => p[2] === narrow) * (ax.length / (ax.points.length - 1)));
   const [lat] = P.toLatLon(narrowAt.e, narrowAt.n);
   assert.ok(lat > 40.13 && lat < 40.21, `narrowest at ${lat.toFixed(3)}° N, the Narrows or Nara Burnu`);
-  // The 1915 Çanakkale Bridge: a fixed span 70 m clear above the water; a laden tanker passes under it.
+  // The 1915 Çanakkale Bridge: a fixed span 70 m clear above the water.
   assert.equal(canakkale.chart.bridges.length, 1);
   const bridge = canakkale.chart.bridges[0];
   assert.equal(bridge.clearance, 70);
   assert.equal(bridge.opening, false);
-  const s = createSession(canakkale, { seed: 2, density: 'light' });
   let k = 0;
   while (k < bridge.line.length && canakkale.depthAt(bridge.line[k], bridge.line[k + 1]) < 40) k += 2;
   assert.ok(k < bridge.line.length, 'the bridge spans deep water');
-  Object.assign(s.own, { e: bridge.line[k], n: bridge.line[k + 1], speed: 6 * KN });
-  s.step();
-  assert.notEqual(s.result?.kind, 'collision', 'no strike under a 70 m span');
+  // Every own ship in every loading has less air draught than the span's clearance.
+  for (const ship of Object.keys(OWN_SHIPS)) {
+    for (const loading of Object.keys(LOADINGS)) {
+      const air = airDraught(createSession(canakkale, { seed: 2, density: 'light', ship, loading }).own.spec);
+      assert.ok(air < bridge.clearance, `${ship} ${loading}: air draught ${air.toFixed(1)} m`);
+    }
+  }
+  // Sailing up the strait across the span (past the passage end, so the end is lifted here): no
+  // strike at 70 m, a strike with the clearance lowered.
+  const cross = (area) => {
+    area.scenario.done = () => false;
+    const s = createSession(area, { seed: 2, density: 'light', ship: 'container', loading: 'ballast' });
+    s.traffic.ships.length = 0;
+    const p = area.scenario.axis.at(area.scenario.axis.locate(bridge.line[k], bridge.line[k + 1]).dist);
+    for (let d = -400; d <= 400 && !s.result; d += 10) {
+      Object.assign(s.own, { e: bridge.line[k] + p.ue * d, n: bridge.line[k + 1] + p.un * d, heading: p.heading, speed: 6 * KN });
+      s.step();
+    }
+    return s.result;
+  };
+  assert.equal(cross(load('canakkale'))?.kind, undefined, 'no strike under a 70 m span');
+  const low = load('canakkale', { bridges: [{ ...bridge, clearance: 30 }] });
+  assert.equal(cross(low)?.kind, 'collision', 'a span lower than her air draught is struck');
   // The scheme is the exercise's, not the charted one, and the chart says so.
   assert.equal(canakkale.chart.tss.source, 'exercise');
   assert.match(canakkale.chart.notice, /exercise's.*not the charted one.*Not for navigation/);
@@ -217,7 +237,52 @@ test('Çanakkale: the exercise\'s separation line is the axis, and the warning s
   const zone = sc.warnings({ e: p.e + p.un * 20, n: p.n - p.ue * 20, heading: p.heading })[0];
   assert.equal(zone?.id, 'zone');
   assert.match(zone.text, /exercise guide: 40 m either side of the exercise's separation line/);
-  assert.equal(sc.tss.zones.length, 0);
+  // The zone is drawn on the chart as the band the warning uses.
+  assert.equal(sc.tss.zones.length, 1);
+  const ring = sc.tss.zones[0];
+  const inside = (e, n) => {
+    let c = false;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      if ((ring[i + 1] > n) !== (ring[j + 1] > n) && e < ((ring[j] - ring[i]) * (n - ring[i + 1])) / (ring[j + 1] - ring[i + 1]) + ring[i]) c = !c;
+    }
+    return c;
+  };
+  assert.ok(inside(p.e + p.un * 20, p.n - p.ue * 20), '20 m off the line is inside the drawn zone');
+  assert.ok(!inside(p.e + p.un * 80, p.n - p.ue * 80), '80 m off the line is outside it');
+  // Keep to starboard: the northbound lane lies right of the axis (looking north), the southbound left,
+  // and the lane routes the traffic and the plan follow stay on the chart.
+  const side = (line) => {
+    const s = new Set();
+    for (let k = 0; k < line.length; k += 2) s.add(Math.sign(sc.axis.locate(line[k], line[k + 1]).lateral));
+    return [...s];
+  };
+  assert.deepEqual(side(sc.tss.lanes.find((l) => l.direction === 'north').line), [1]);
+  assert.deepEqual(side(sc.tss.lanes.find((l) => l.direction === 'south').line), [-1]);
+  const b = canakkale.chart.bounds;
+  for (const dir of ['north', 'south']) {
+    for (const off of [-90, 0, 90]) {
+      const off_ = sc.chartLane(dir, off).filter(([e, n]) => e < b.e0 || e > b.e1 || n < b.n0 || n > b.n1);
+      assert.equal(off_.length, 0, `${dir} lane ${off} m: points off the chart`);
+    }
+  }
+});
+
+test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open sea', () => {
+  const sc = canakkale.scenario, P = canakkale.projection;
+  // Along the reaches the axis lies within 15 % of the width of the middle between the shores,
+  // measured square to it.
+  let worst = 0;
+  for (let d = 2000; d <= 60000; d += 1000) {
+    const p = sc.axis.at(d), re = p.un, rn = -p.ue;
+    let r = 0, l = 0;
+    while (r < 12000 && canakkale.depthAt(p.e + re * r, p.n + rn * r) > 0) r += 25;
+    while (l < 12000 && canakkale.depthAt(p.e - re * l, p.n - rn * l) > 0) l += 25;
+    worst = Math.max(worst, Math.abs(r - l) / 2 / (r + l));
+  }
+  assert.ok(worst < 0.15, `worst off-centre ${(worst * 100).toFixed(1)} % of the width`);
+  // Off Kabatepe the open sea deepens away from the beach, not to the strait's 90 m profile.
+  const near = canakkale.depthAt(...P.toEN(40.20, 26.255));
+  assert.ok(near > 5 && near < 40, `1 km off Kabatepe: ${near} m`);
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {

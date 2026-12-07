@@ -72,6 +72,11 @@ test('route check finds land, the safety contour and separation zones; the lane 
     const found = checkRoute(across, area, { safetyContour: 10 });
     assert.ok(found.some((f) => f.kind === 'land'), `${id}: ${JSON.stringify(found.map((f) => f.kind))}`);
   }
+  // The Çanakkale plan stops at the passage end and does not run on beyond it.
+  const dar = load('canakkale');
+  const darPlan = laneRoute(dar, dar.scenario.start({ L: 120 }), { direction: 'north' });
+  const ends = darPlan.waypoints.filter((w) => dar.scenario.done(w)).length;
+  assert.ok(ends <= 2, `waypoints past the passage end: ${ends}`);
   // The fictional strait's separation zone runs up the middle.
   const area = load('fictional');
   const zone = area.chart.tss.zones[0];
