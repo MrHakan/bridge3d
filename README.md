@@ -111,12 +111,13 @@ beyond the visibility) follow it as it changes.
 
 - **Fog signals (Rule 35).** The conning panel's fog signal programme sounds
   one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
-  it sounds them every 100 s, inside Rule 35's 2 minutes. Key **F** steps the
+  it sounds them every 100 s (the exercise's guide, inside Rule 35's 2
+  minutes). Key **F** steps the
   programme and sets it once the key rests, so passing a programme on the way
   to another does not sound it. **WHISTLE** gives a prolonged blast by hand and
-  **•** a short one (or Shift+G); blasts close together make one signal,
-  and short blasts alone are Rule 34 signals, recorded but not judged as fog
-  signals. The WHISTLE button lights while own ship's whistle sounds. Rule 32's
+  **•** a short one (or Shift+G); blasts close together make one signal.
+  Rule 34's signals — short blasts alone, and the overtaking signals of Rule
+  34(c) — are recorded with their meaning but not judged as fog signals. The WHISTLE button lights while own ship's whistle sounds. Rule 32's
   blasts: a short one about 1 s, a prolonged one 5 s.
 - **Signals heard.** Traffic sounds its own Rule 35 signal: power-driven
   making way or stopped, one prolonged and two short (not under command,
@@ -124,7 +125,8 @@ beyond the visibility) follow it as it changes.
   fishing, towing), one prolonged and three short (towed), the bell (and gong,
   100 m or more) at anchor, the pilot's four short in addition. A signal is
   heard within the whistle's range of audibility for the ship's length (COLREG
-  Annex III 1(c): 2, 1.5, 1 or 0.5 nm; a bell or gong out to 0.4 nm) at a
+  Annex III 1(c): 2, 1.5, 1 or 0.5 nm), a bell or gong out to 0.4 nm (the
+  exercise's guide), at a
   pitch inside her length's band (Annex III 1(b)), through the speakers panned
   to her side and quieter with range (at time warps up to ×2). Vessels under
   12 m stay silent here (Rule 35(j) asks them for some other efficient sound
@@ -134,8 +136,8 @@ beyond the visibility) follow it as it changes.
   readers once per signal.
 - **Debrief.** In restricted visibility the debrief judges the fog signals
   (none overdue past Rule 35's 2 minutes, none wrong for making way or
-  stopped; for 2 minutes after she starts or stops making way either is
-  right) and Rule 19(e): after a signal heard forward of the beam from a ship
+  stopped; between the two speeds, and for 2 minutes after she starts or
+  stops making way, either is right) and Rule 19(e): after a signal heard forward of the beam from a ship
   with a risk of collision, the telegraph at Slow ahead or less within 3
   minutes. For information it compares the stopping distance on a crash stop
   at the speed held with the visibility.
@@ -143,8 +145,8 @@ beyond the visibility) follow it as it changes.
 Rule 35's 2 minutes, Rule 32's blast lengths and Annex III's whistle ranges
 and bands are COLREG figures. Everything else here — the 2 nm at which a fog
 bank counts as restricted visibility, making way above 0.5 kn and stopped
-again under 0.2 kn through the water, the 2 minutes' grace after that
-changes, the 100 s programme, the bell's 0.4 nm, Slow ahead within 3 minutes,
+again under 0.05 kn through the water (where the STW readout shows 0.0), either
+signal right between the two and for 2 minutes after that changes, the 100 s programme, the bell's 0.4 nm, Slow ahead within 3 minutes,
 stopping within the visibility, the 8 sectors — is this exercise's guide.
 
 ## Targets

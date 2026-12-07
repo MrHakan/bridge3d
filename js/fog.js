@@ -29,10 +29,10 @@ export const FOG_GUIDE = Object.freeze({
   /** …and takes this long to close to its least visibility (s). */
   bankCloseS: 180,
   /** Own ship is making way above this speed through the water (kn), and stopped again only
-   *  under `stoppedKn`: the gap between keeps the signal from flipping at one figure. Traffic is
-   *  making way above `makingWayKn`. */
-  makingWayKn: 0.5, stoppedKn: 0.2,
-  /** For this long after own ship starts or stops making way (s) either signal is right. */
+   *  under `stoppedKn`, where the STW readout shows 0.0. Between the two either signal is right,
+   *  and the state does not flip at one figure. Traffic is making way above `makingWayKn`. */
+  makingWayKn: 0.5, stoppedKn: 0.05,
+  /** For this long after own ship starts or stops making way (s) either signal is right too. */
   switchGraceS: 120,
   /** A bell or a gong is heard out to this range (nm). Annex III 1(c) gives ranges for whistles
    *  only; for a bell it gives a sound pressure (110 dB at 1 m), under the smallest whistle's. */
@@ -224,8 +224,9 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   const firstHeard = new Set();
   const log = {
     programme: 'off', programmeNext: 0,
-    /** Own ship making way (with the guide's hysteresis) and when that last changed (s). */
-    makingWay: null, flipAt: -Infinity,
+    /** Own ship making way (with the guide's hysteresis) and when that last changed (s); `between`
+     *  while her speed is between the two figures, where either signal is right. */
+    makingWay: null, flipAt: -Infinity, between: false,
     /** The manual signal being given: the gap and the making-way state at its first blast, and
      *  the overdue time held aside until it is judged. */
     group: null,
@@ -246,7 +247,8 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       if (!PROGRAMMES[id] || id === log.programme) return;
       log.programme = id;
       log.programmeNext = time;   // the first signal at once
-      record?.event(time, 'note', `Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()}${programmeWords(PROGRAMMES[id])}.`);
+      const words = programmeWords(PROGRAMMES[id]);
+      record?.event(time, 'note', `Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()}${words ? ` (${words})` : ''}.`);
     },
     /**
      * One blast on the whistle: 'P' prolonged or 'S' short. Blasts close together are one signal;
@@ -258,7 +260,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       const g = log.blasts;
       const last = g[g.length - 1];
       const at = last ? Math.max(time, last.t + last.len + (last.kind === 'P' ? 2 : 1)) : time;
-      if (!g.length) log.group = { gap0: log.gap, makingWay: log.makingWay, held: 0 };
+      if (!g.length) log.group = { gap0: log.gap, makingWay: log.makingWay, between: log.between, held: 0 };
       g.push({ kind, t: at, len });
       sound({ pattern: kind, at, own: true });
     }
@@ -272,16 +274,18 @@ export function createFogLog({ seed = 0, record = null } = {}) {
 
   /**
    * A whole signal given: judged against what she should sound (making way or stopped as when it
-   * began). Just after she starts or stops making way either signal is right. True when right.
+   * began). Between the two speeds, and just after she starts or stops making way, either signal
+   * is right. True when right.
    */
-  function given(pattern, time, by, ctx, makingWay) {
+  function given(pattern, time, by, ctx, makingWay, between) {
     log.given++;
     if (!ctx.restricted) return false;
     const want = makingWay ? SIGNALS.way : SIGNALS.stopped;
     const other = makingWay ? SIGNALS.stopped : SIGNALS.way;
-    if (pattern === want.pattern || (pattern === other.pattern && time - log.flipAt <= FOG_GUIDE.switchGraceS)) { log.gap = 0; log.ok++; return true; }
+    if (pattern === want.pattern || (pattern === other.pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))) { log.gap = 0; log.ok++; return true; }
     if (log.wrong.length < 20) log.wrong.push({ t: time, pattern, want: want.pattern, by });
-    record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${makingWay ? 'making way' : 'stopped'}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
+    const state = makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
+    record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${state}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
     return false;
   }
 
@@ -324,22 +328,24 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       : log.makingWay ? kn >= FOG_GUIDE.stoppedKn : kn > FOG_GUIDE.makingWayKn;
     if (log.makingWay !== null && way !== log.makingWay) log.flipAt = time;
     log.makingWay = way;
+    log.between = kn >= FOG_GUIDE.stoppedKn && kn <= FOG_GUIDE.makingWayKn;
     // Own programme.
     const prog = PROGRAMMES[log.programme];
     if (prog.signal && time >= log.programmeNext) {
       log.programmeNext = time + FOG_GUIDE.programmeS;
       sound({ pattern: prog.signal.pattern, at: time, own: true });
-      given(prog.signal.pattern, time, 'programme', ctx, way);
+      given(prog.signal.pattern, time, 'programme', ctx, way, log.between);
     }
-    // Manual blasts: a signal once the next blast is late. Short blasts alone are Rule 34
-    // signals (vessels in sight of one another), not fog signals: recorded, not judged.
+    // Manual blasts: a signal once the next blast is late. Rule 34's manoeuvring and warning
+    // signals (for vessels in sight of one another) are not fog signals: recorded, not judged.
     const g = log.blasts, grp = log.group;
     if (g.length && time > g[g.length - 1].t + g[g.length - 1].len + FOG_GUIDE.signalGapS) {
       const pattern = g.map((b) => b.kind).join('');
-      if (pattern[0] !== 'P') {
-        record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (a Rule 34 signal, not a fog signal).`);
+      const r34 = rule34(pattern);
+      if (r34) {
+        record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (${r34}; a Rule 34 signal, not a fog signal).`);
         if (grp?.held) { log.overdueS += grp.held; log.firstOverdue ??= time - grp.held; }
-      } else if (given(pattern, g[0].t, 'whistle', ctx, grp?.makingWay ?? way)) {
+      } else if (given(pattern, g[0].t, 'whistle', ctx, grp?.makingWay ?? way, grp?.between ?? log.between)) {
         // Right: the gap ended at its first blast, and the time held aside was never overdue.
         log.gap = time - g[0].t;
         if (grp && grp.gap0 > log.maxGap) { log.maxGap = grp.gap0; log.maxGapEnd = g[0].t; }
@@ -395,20 +401,31 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   return log;
 }
 
-/** A programme's signal in words, with its rule and the programme's interval kept apart. */
+/** A programme's signal in words, with its rule and the programme's interval kept apart (no brackets: callers punctuate). */
 export const programmeWords = (p) => (p.signal
-  ? ` (${p.signal.label}, ${p.signal.rule}; sounded every ${FOG_GUIDE.programmeS} s, the exercise's guide within Rule 35's 2 minutes)`
+  ? `${p.signal.label}, ${p.signal.rule}; sounded every ${FOG_GUIDE.programmeS} s, the exercise's guide within Rule 35's 2 minutes`
   : '');
 
-/** A pattern in words: 'PSS' → 'one prolonged and two short blasts'. */
+/** A pattern in words, in the order sounded: 'PPS' → 'two prolonged blasts and one short blast'. */
 export function describe(pattern) {
   const known = Object.values(SIGNALS).find((s) => s.pattern === pattern);
   if (known) return known.label;
   const words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
-  const p = (pattern.match(/P/g) ?? []).length, s = (pattern.match(/S/g) ?? []).length;
-  const part = (n, w) => `${words[n] ?? n} ${w} blast${n === 1 ? '' : 's'}`;
-  return p && s ? `${part(p, 'prolonged')} and ${part(s, 'short')}` : p ? part(p, 'prolonged') : part(s, 'short');
+  const parts = (pattern.match(/P+|S+/g) ?? []).map((run) => `${words[run.length] ?? run.length} ${run[0] === 'P' ? 'prolonged' : 'short'} blast${run.length === 1 ? '' : 's'}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? 'no blasts';
 }
+
+/** Rule 34's whistle signals by pattern (vessels in sight of one another). */
+const RULE34 = Object.freeze({
+  S: 'Rule 34(a): I am altering my course to starboard',
+  SS: 'Rule 34(a): I am altering my course to port',
+  SSS: 'Rule 34(a): I am operating astern propulsion',
+  PPS: 'Rule 34(c)(i): I intend to overtake you on your starboard side',
+  PPSS: 'Rule 34(c)(i): I intend to overtake you on your port side',
+  PSPS: 'Rule 34(c)(ii): agreement to be overtaken'
+});
+/** What a Rule 34 signal means, or null when the pattern is not one (five or more short: Rule 34(d)). */
+export const rule34 = (pattern) => RULE34[pattern] ?? (/^S{5,}$/.test(pattern) ? 'Rule 34(d): doubt about the other vessel\'s intentions' : /^S+$/.test(pattern) ? 'short blasts, Rule 34' : null);
 
 const mmss = (s) => { const r = Math.round(s); return r >= 60 ? `${Math.floor(r / 60)} min${r % 60 ? ` ${r % 60} s` : ''}` : `${r} s`; };
 
@@ -421,7 +438,7 @@ export function fogRows(log) {
   const rows = [];
   const late = log.overdueS > 0, wrong = log.wrong.length;
   rows.push({
-    id: 'fog', label: 'Fog signals (Rule 35: at intervals of not more than 2 minutes)',
+    id: 'fog', label: `Fog signals (Rule 35: at intervals of not more than 2 minutes; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either signal between them and for ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
     pass: !late && !wrong,
     value: `${log.ok} right signal${log.ok === 1 ? '' : 's'} in ${mmss(log.restrictedS)} of restricted visibility; longest gap ${mmss(log.maxGap)}`
       + (late ? `; overdue for ${mmss(log.overdueS)}` : '') + (wrong ? `; ${wrong} wrong (${describe(log.wrong[0].pattern)} for ${describe(log.wrong[0].want)})` : ''),

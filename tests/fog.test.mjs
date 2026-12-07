@@ -131,7 +131,7 @@ test('Rule 35: the stopped signal while making way is wrong; the whistle by hand
   run(s, 30);
   assert.equal(s.fog.wrong.length, 1);
   assert.equal(s.fog.wrong[0].pattern, 'PP');
-  assert.ok(s.record.events.some((e) => /two prolonged blasts given while making way: Rule 35\(a\)/.test(e.text)));
+  assert.ok(s.record.events.some((e) => /two prolonged blasts given while making way \(the exercise's guide: over 0\.5 kn\): Rule 35\(a\)/.test(e.text)));
   s.setFogProgramme('off');
   const m = alone().s;
   for (let k = 0; k < 4; k++) { m.whistle('P'); run(m, 110); }
@@ -236,12 +236,13 @@ test('coaching: the fog signal hint names the key; a signal heard forward of the
 
 /** The fog log on its own: own ship at the origin heading north at `kn`, nobody about. */
 function bareLog(kn = 10, restricted = true) {
-  const log = createFogLog();
+  const record = { events: [], event(t, kind, text) { this.events.push({ t, kind, text }); } };
+  const log = createFogLog({ record });
   const own = alone().s.own;
   Object.assign(own, { e: 0, n: 0, heading: 0, speed: kn * KN });
   let time = 0;
   const to = (t) => { while (time < t - 1e-9) { time += 0.25; log.step(0.25, { time, own, ships: [], restricted, visM: 500, riskCpa: 1000 }); } };
-  return { log, own, to, get time() { return time; } };
+  return { log, own, to, record, get time() { return time; } };
 }
 
 test('the bell and gong carry the guide\'s range, not the whistle\'s', () => {
@@ -263,8 +264,8 @@ test('short blasts alone are Rule 34 signals: recorded, not judged as fog signal
   s.whistle('S'); s.whistle('S');
   run(s, 10);
   assert.equal(s.fog.wrong.length, 0);
-  assert.ok(s.record.events.some((e) => /one short blast \(a Rule 34 signal/.test(e.text)));
-  assert.ok(s.record.events.some((e) => /two short blasts \(a Rule 34 signal/.test(e.text)));
+  assert.ok(s.record.events.some((e) => /one short blast \(Rule 34\(a\): I am altering my course to starboard; a Rule 34 signal/.test(e.text)));
+  assert.ok(s.record.events.some((e) => /two short blasts \(Rule 34\(a\): I am altering my course to port; a Rule 34 signal/.test(e.text)));
 });
 
 test('forward of the beam: one test for the words and for Rule 19(e)', () => {
@@ -293,10 +294,10 @@ test('making way with a gap between the speeds, and either signal right just aft
   assert.equal(b.log.makingWay, false, '0.35 kn from the start: not yet making way');
   b.own.speed = 0.6 * KN; b.to(2);
   assert.equal(b.log.makingWay, true);
-  b.own.speed = 0.3 * KN; b.to(3);
+  b.own.speed = 0.1 * KN; b.to(3);
   assert.equal(b.log.makingWay, true, 'still making way above the stopped figure');
-  b.own.speed = 0.1 * KN; b.to(4);
-  assert.equal(b.log.makingWay, false);
+  b.own.speed = 0.04 * KN; b.to(4);
+  assert.equal(b.log.makingWay, false, 'stopped under 0.05 kn, where the STW readout shows 0.0');
   const flip = b.log.flipAt;
   assert.ok(flip > 3 && flip <= 4);
   // One prolonged blast 60 s after she stopped: either signal is still right.
@@ -305,11 +306,68 @@ test('making way with a gap between the speeds, and either signal right just aft
   b.to(flip + 75);
   assert.equal(b.log.wrong.length, 0);
   assert.equal(b.log.ok, 1);
-  // After the grace, one prolonged blast while stopped is wrong.
+  // After the grace, one prolonged blast while stopped is wrong, and the note names the guide.
   b.to(flip + FOG_GUIDE.switchGraceS + 30);
   b.log.whistle('P', b.time);
   b.to(flip + FOG_GUIDE.switchGraceS + 45);
   assert.equal(b.log.wrong.length, 1);
+});
+
+test('stopping from speed: either signal is right while the STW still reads between the two figures', () => {
+  // Way coming off slowly: 0.4 kn down to 0.06 kn over 10 minutes, never under the stopped figure.
+  const b = bareLog(0.6);
+  b.to(1);
+  assert.equal(b.log.makingWay, true);
+  for (let t = 2; t <= 600; t += 60) {
+    b.own.speed = Math.max(0.06, 0.4 - (0.34 * t) / 600) * KN;
+    b.to(t);
+    b.log.whistle('P', b.time); b.log.whistle('P', b.time);
+    b.to(t + 30);
+  }
+  assert.equal(b.log.makingWay, true, 'not yet stopped at 0.06 kn');
+  assert.equal(b.log.wrong.length, 0, 'two prolonged blasts while the way comes off are right');
+  assert.equal(b.log.ok, 10);
+  // Over 0.5 kn: making way, and two prolonged blasts are wrong once the grace has run out.
+  b.own.speed = 3 * KN;
+  b.to(700);
+  b.log.whistle('P', b.time); b.log.whistle('P', b.time);
+  b.to(720);
+  assert.equal(b.log.wrong.length, 1);
+  assert.equal(fogRows(b.log)[0].pass, false);
+  assert.match(fogRows(b.log)[0].label, /guide: making way over 0\.5 kn, stopped under 0\.05 kn, either signal between them and for 2 min after a change/);
+});
+
+test('Rule 34 signals are recorded with their meaning, not judged; other patterns are judged in the order sounded', () => {
+  const cases = [['S', /Rule 34\(a\): I am altering my course to starboard/], ['SSS', /astern propulsion/], ['SSSSS', /Rule 34\(d\)/],
+    ['PPS', /two prolonged blasts and one short blast \(Rule 34\(c\)\(i\): I intend to overtake you on your starboard side/],
+    ['PPSS', /on your port side/], ['PSPS', /one prolonged blast, one short blast, one prolonged blast and one short blast \(Rule 34\(c\)\(ii\)/]];
+  for (const [pattern, words] of cases) {
+    const b = bareLog(10);
+    b.to(10);
+    for (const k of pattern) b.log.whistle(k, b.time);
+    b.to(60);
+    assert.equal(b.log.wrong.length, 0, pattern);
+    assert.equal(b.log.ok, 0, pattern);
+    assert.ok(b.record.events.some((e) => words.test(e.text) && /not a fog signal/.test(e.text)), `${pattern}: ${b.record.events.map((e) => e.text).join(' | ')}`);
+  }
+  // A short blast then a prolonged one is no Rule 34 signal: judged, and wrong, in the order sounded.
+  const sp = bareLog(10);
+  sp.to(10);
+  sp.log.whistle('S', sp.time); sp.log.whistle('P', sp.time);
+  sp.to(60);
+  assert.equal(sp.log.wrong.length, 1);
+  assert.equal(describe('SP'), 'one short blast and one prolonged blast');
+  assert.equal(describe('PSS'), 'one prolonged and two short blasts');
+});
+
+test('a Rule 19(e) case still within its time at the end is neither passed nor failed', () => {
+  const { s, t } = alone({}, { rel: 0, range: 0.8 * NM, kn: 10, heading: 180 });
+  run(s, FOG_GUIDE.trafficWhistleS[1] + 5);
+  assert.equal(s.fog.cases.size, 1);
+  const row = fogRows(s.fog).find((r) => r.id === 'r19e');
+  assert.equal(row.pass, null);
+  assert.match(row.value, /1 still within the time/);
+  assert.ok(t);
 });
 
 test('a hand signal begun inside the 2 minutes is not overdue while it sounds; one begun after is', () => {

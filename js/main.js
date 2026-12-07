@@ -374,10 +374,11 @@ function steerMode(mode) {
 /** Sets own ship's fog signal programme (js/fog.js). */
 function fogProgramme(id) {
   const s = app.session, p = PROGRAMMES[id];
-  if (!s || !p) return;
   if (fogPick) { clearTimeout(fogPick.timer); fogPick = null; }
+  if (!s || !p || s.result) return;
   s.setFogProgramme(id);
-  status(`Fog signal: ${p.label.toLowerCase()}${programmeWords(p)}`);
+  // Short, so the alerts block keeps its height: the interval and its guide are in the tooltip.
+  status(`Fog signal: ${p.label.toLowerCase()}${p.signal ? `, ${p.signal.label} (${p.signal.rule})` : ''}`);
   readoutClock = 0;
 }
 
@@ -390,7 +391,7 @@ let fogPick = null;
  */
 function fogProgrammeKey() {
   const s = app.session;
-  if (!s) return;
+  if (!s || s.result) return;
   const from = fogPick?.id ?? s.fog.programme;
   const id = PROGRAMME_ORDER[(PROGRAMME_ORDER.indexOf(from) + 1) % PROGRAMME_ORDER.length];
   if (fogPick) clearTimeout(fogPick.timer);
@@ -460,8 +461,8 @@ function keyHints() {
     ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
     ['#midships', () => `Midships (${keysIn('midships')})`],
     ['[data-fog="off"]', () => `No fog signal (${keysIn('fogProgramme')} steps the programme)`],
-    ['[data-fog="way"]', () => `Making way:${programmeWords(PROGRAMMES.way)} (${keysIn('fogProgramme')} steps the programme)`],
-    ['[data-fog="stopped"]', () => `Stopped:${programmeWords(PROGRAMMES.stopped)} (${keysIn('fogProgramme')} steps the programme)`],
+    ['[data-fog="way"]', () => `Making way: ${programmeWords(PROGRAMMES.way)}. ${keysIn('fogProgramme')} steps the programme.`],
+    ['[data-fog="stopped"]', () => `Stopped: ${programmeWords(PROGRAMMES.stopped)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
@@ -1097,8 +1098,7 @@ function updateSoundRx(s) {
   lit.fill(false);
   for (let i = h.length - 1; i >= 0 && now - h[i].t <= FOG_GUIDE.rxShowS; i--) lit[h[i].sector] = true;
   for (const el of $$('#sound-rx [data-sector]')) el.toggleAttribute('data-on', lit[Number(el.dataset.sector)]);
-  // The live text changes only with a new signal (a screen reader reads each change); its age
-  // is a separate, hidden figure. Direction first, then the signal as marks: it fits three lines.
+  // Direction first, then the signal as marks: it fits three lines. Its age is a separate figure.
   const last = h[h.length - 1];
   const live = !last || now - last.t > FOG_GUIDE.rxTextS;
   const txt = live ? 'Nothing heard' : `${sideWords(last.rel, true)} · ${patternMarks(last.pattern)}`;
@@ -1106,7 +1106,14 @@ function updateSoundRx(s) {
   if (el && el.textContent !== txt) {
     el.textContent = txt;
     el.parentElement.title = live ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
-    readout('sound-rx-say').textContent = live ? 'Nothing heard' : `Fog signal heard: ${last.label}, ${sideWords(last.rel)}.`;
+  }
+  // The hidden live region changes once per signal heard, with its time, so a screen reader
+  // reads every one, the same signal again included.
+  const said = live ? -1 : f.heardTotal;
+  if (app.rxSaid !== said) {
+    app.rxSaid = said;
+    const say = readout('sound-rx-say');
+    if (say) say.textContent = live ? 'Nothing heard' : `${clock(last.t)} fog signal heard: ${last.label}, ${sideWords(last.rel)}.`;
   }
   const age = live ? '' : `${Math.max(0, Math.round(now - last.t))} s`;
   const ageEl = readout('sound-rx-age');
