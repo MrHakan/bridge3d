@@ -234,7 +234,7 @@ the debrief is formative feedback, not a validated assessment of competence.
 
 ## Areas and data
 
-[docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
+[docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
 modelled and how to rebuild them. Istanbul and Çanakkale data © OpenStreetMap
 contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The Çanakkale
 Strait's traffic separation scheme is the exercise's own, laid along the

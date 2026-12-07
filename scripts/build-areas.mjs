@@ -269,10 +269,10 @@ const CANAKKALE = {
 
 /**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
- * south to north): the axis is the separation line inside a zone 40 m either side, and each lane's
- * centre line runs 40 % of the local half-width off it (150 m to 1000 m), smoothed over about 3 km,
- * from 1 km after the axis starts to 3.5 km before it ends, so a plan carried on past either end
- * stays on the chart: the exercise's guide.
+ * south to north): the axis is the separation line (a line, as in the real scheme inside the
+ * strait), and each lane's centre line runs 40 % of the local half-width off it (150 m to 1000 m),
+ * smoothed over about 3 km, from 1 km after the axis starts to 3.5 km before it ends, so a plan
+ * carried on past either end stays on the chart: the exercise's guide.
  */
 export function axisScheme(axis) {
   const K = axis.length, at = (k) => axis[Math.min(K - 1, Math.max(0, k))];
@@ -283,22 +283,18 @@ export function axisScheme(axis) {
     const a = at(k - 1), b = at(k + 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
   };
-  const north = [], south = [], centre = [], zoneR = [], zoneL = [];
+  const north = [], south = [], centre = [];
   for (let k = 4; k < K - 14; k += 2) {
     const [e, n] = axis[k], [re, rn] = right(k);
     north.push(Math.round(e + re * off[k]), Math.round(n + rn * off[k]));
     south.push(Math.round(e - re * off[k]), Math.round(n - rn * off[k]));
-    if (k % 4 === 0) {
-      centre.push(e, n);
-      // The separation zone: 40 m either side of the line, as the lane rule reads it.
-      zoneR.push(Math.round(e + re * 40), Math.round(n + rn * 40));
-      zoneL.push(Math.round(e - re * 40), Math.round(n - rn * 40));
-    }
+    if (k % 4 === 0) centre.push(e, n);
   }
-  const back = [], zone = [...zoneR];
+  const back = [];
   for (let k = south.length - 2; k >= 0; k -= 2) back.push(south[k], south[k + 1]);
-  for (let k = zoneL.length - 2; k >= 0; k -= 2) zone.push(zoneL[k], zoneL[k + 1]);
-  return { zones: [zone], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
+  // A separation line, not a zone: inside the Çanakkale Strait the regulation divides the lanes by a
+  // centre line (Turkish Straits Maritime Traffic Regulation 2019, Annex 1.4).
+  return { zones: [], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
 }
 
 function buildStrait(src, cfg) {

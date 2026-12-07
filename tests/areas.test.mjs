@@ -237,18 +237,9 @@ test('Çanakkale: the exercise\'s separation line is the axis, and the warning s
   const zone = sc.warnings({ e: p.e + p.un * 20, n: p.n - p.ue * 20, heading: p.heading })[0];
   assert.equal(zone?.id, 'zone');
   assert.match(zone.text, /exercise guide: 40 m either side of the exercise's separation line/);
-  // The zone is drawn on the chart as the band the warning uses.
-  assert.equal(sc.tss.zones.length, 1);
-  const ring = sc.tss.zones[0];
-  const inside = (e, n) => {
-    let c = false;
-    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-      if ((ring[i + 1] > n) !== (ring[j + 1] > n) && e < ((ring[j] - ring[i]) * (n - ring[i + 1])) / (ring[j + 1] - ring[i + 1]) + ring[i]) c = !c;
-    }
-    return c;
-  };
-  assert.ok(inside(p.e + p.un * 20, p.n - p.ue * 20), '20 m off the line is inside the drawn zone');
-  assert.ok(!inside(p.e + p.un * 80, p.n - p.ue * 80), '80 m off the line is outside it');
+  // Inside the strait the lanes are divided by a line, not a zone, as in the regulation's scheme.
+  assert.equal(sc.tss.zones.length, 0);
+  assert.equal(sc.tss.lines.length, 1);
   // Keep to starboard: the northbound lane lies right of the axis (looking north), the southbound left,
   // and the lane routes the traffic and the plan follow stay on the chart.
   const side = (line) => {
