@@ -611,6 +611,158 @@ try {
     await page.click('#brief-start');
   });
 
+  await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
+    await ready(page);
+    assert.equal(await page.isHidden('#mob-block'), true, 'the panel waits for the fall');
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; while (s.mob.state === 'idle' && s.time < 400) s.step(); });
+    await page.waitForSelector('#mob-block:not([hidden])', { timeout: T(10000) });
+    assert.match(await page.textContent('#mob-status'), /Person in the water/);
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-alert="mob"]')].length > 0, null, { timeout: T(10000) });
+    // Too fast for the boat: refused, with the reason.
+    await page.click('#btn-boat');
+    await page.waitForFunction(() => /Too fast to launch/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.keyboard.press('o');
+    await page.waitForSelector('#btn-mob[data-set]', { timeout: T(5000) });
+    await page.waitForFunction(() => /^\d{3}\.\d° \d+\.\d\d NM$/.test(document.querySelector('[data-out="mob"]')?.textContent ?? ''), null, { timeout: T(5000) });
+    // A Williamson turn, then stop and launch.
+    await page.evaluate(() => {
+      const s = bridge3d.session, side = s.mob.side, h0 = s.mob.h0;
+      const d = (b) => ((b - h0) % 360 + 540) % 360 - 180;
+      const until = (c) => { const end = s.time + 1500; while (!c() && s.time < end && !s.result) s.step(); };
+      s.setHelm(side * 35); until(() => side * d(s.own.heading) >= 60);
+      s.setHelm(-side * 35); until(() => Math.abs(d(s.own.heading - 180)) <= 20);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5);
+    });
+    await page.click('#btn-boat');
+    await page.waitForFunction(() => bridge3d.session.mob.boat.state !== 'stowed', null, { timeout: T(5000) });
+    await page.waitForSelector('#btn-boat:disabled', { timeout: T(5000) });
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 3600; while (!s.result && s.time < end) s.step(); });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.textContent('#result-title'), 'Person recovered');
+    for (const id of ['mob-mark', 'mob-rudder', 'mob-turn', 'mob-recovered']) assert.ok(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), id);
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="mob-turn"]', 'data-pass'), 'true');
+    assert.equal(await page.locator('#criteria tr[data-crit="done"]').count(), 0);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      const d = (a, b) => ((b - a) % 360 + 540) % 360 - 180;
+      const until = (c, lim = 3600) => { const end = s.time + lim; while (!c() && s.time < end && !s.result) s.step(); };
+      until(() => s.mob.state === 'overboard', 400);
+      s.mob.markPosition(s.time);
+      const side = s.mob.side, h0 = s.mob.h0;
+      s.setHelm(side * 35); until(() => side * d(h0, s.own.heading) >= 60, 600);
+      s.setHelm(-side * 35); until(() => Math.abs(d(h0 + 180, s.own.heading)) <= 20, 900);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5, 1800);
+      s.mob.launch(s.time, s.sensors().stw);
+      until(() => !!s.result, 3600);
+    });
+    await page.waitForSelector('#mob-cinematic:not([hidden])', { timeout: T(15000) });
+    assert.equal(await page.evaluate(() => bridge3d.view3d.mobCinematic.active), true);
+    assert.equal(await page.isVisible('#result'), false, 'debrief waits for the cinematic');
+    // Jump into the title card beat and check its contents.
+    await page.evaluate(() => bridge3d.view3d.mobCinematic.seek(7.0));
+    await page.waitForSelector('#mob-cine-card:not([hidden])', { timeout: T(5000) });
+    assert.equal(await page.textContent('.mob-cine-title'), 'PERSON RECOVERED');
+    assert.match(await page.textContent('#mob-cine-time'), /^Time in the water \d{2}:\d{2}$/);
+    assert.match(await page.textContent('#mob-cine-turn'), /Williamson turn/);
+    // Esc skips straight to the debrief and it never replays for the same result.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    assert.equal(await page.isHidden('#mob-cinematic'), true);
+    await page.click('#result button[type="submit"]');
+    await page.waitForTimeout(300);
+    assert.equal(await page.isHidden('#mob-cinematic'), true, 'cinematic does not replay for the same result');
+    // Run again starts cleanly.
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    await page.click('#btn-again');
+    await page.waitForSelector('#briefing[open]', { timeout: T(15000) });
+    await page.click('#brief-start');
+    await page.waitForFunction(() => bridge3d.session && !bridge3d.session.result && bridge3d.phase === 'run', null, { timeout: T(10000) });
+    // mob-lost opens the debrief directly with no cinematic.
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      while (s.mob.state === 'idle' && s.time < 400) s.step();
+      s.mob.step(1, s.mob.fallTime + 3600, {});
+      s.result = { kind: 'mob-lost', text: s.mob.lostText, time: s.time };
+    });
+    await page.waitForSelector('#result[open]', { timeout: T(15000) });
+    assert.equal(await page.isHidden('#mob-cinematic'), true, 'no cinematic on mob-lost');
+    await page.keyboard.press('Escape');
+    // Reduced motion: still shot with title card immediately visible, Skip button opens debrief.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=night&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      const d = (a, b) => ((b - a) % 360 + 540) % 360 - 180;
+      const until = (c, lim = 3600) => { const end = s.time + lim; while (!c() && s.time < end && !s.result) s.step(); };
+      until(() => s.mob.state === 'overboard', 400);
+      const side = s.mob.side, h0 = s.mob.h0;
+      s.setHelm(side * 35); until(() => side * d(h0, s.own.heading) >= 60, 600);
+      s.setHelm(-side * 35); until(() => Math.abs(d(h0 + 180, s.own.heading)) <= 20, 900);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5, 1800);
+      s.mob.launch(s.time, s.sensors().stw);
+      until(() => !!s.result, 3600);
+    });
+    await page.waitForSelector('#mob-cine-card:not([hidden])', { timeout: T(15000) });
+    assert.equal(await page.evaluate(() => bridge3d.view3d.mobCinematic.reduced), true);
+    await page.click('#mob-cine-skip');
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    await page.keyboard.press('Escape');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // A layout key during the cinematic ends it and the debrief comes; recovered on the ECDIS layout,
+    // the debrief comes straight away.
+    const recover = () => page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      const d = (a, b) => ((b - a) % 360 + 540) % 360 - 180;
+      const until = (c, lim = 3600) => { const end = s.time + lim; while (!c() && s.time < end && !s.result) s.step(); };
+      until(() => s.mob.state === 'overboard', 400);
+      const side = s.mob.side, h0 = s.mob.h0;
+      s.setHelm(side * 35); until(() => side * d(h0, s.own.heading) >= 60, 600);
+      s.setHelm(-side * 35); until(() => Math.abs(d(h0 + 180, s.own.heading)) <= 20, 900);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5, 1800);
+      s.mob.launch(s.time, s.sensors().stw);
+      until(() => !!s.result, 3600);
+    });
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await recover();
+    await page.waitForSelector('#mob-cinematic:not([hidden])', { timeout: T(15000) });
+    await page.keyboard.press('2');
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.mobCinematic ?? null), null, 'the cinematic let go of the page');
+    assert.equal(await page.evaluate(() => bridge3d.view3d.mobCinematic.active), false);
+    await page.keyboard.press('Escape');
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await page.keyboard.press('2');
+    await page.evaluate(() => {
+      globalThis.cineSeen = false;
+      new MutationObserver(() => { if (document.documentElement.dataset.mobCinematic) globalThis.cineSeen = true; })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-mob-cinematic'] });
+    });
+    await recover();
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => globalThis.cineSeen), false, 'no cinematic where the window is not shown');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('1');
+  });
+
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);

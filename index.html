@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.11.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.12.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -74,6 +74,15 @@
         <output id="look-brg" class="look-brg" title="True bearing of the view's centre; T takes it as a bearing">BRG —</output>
       </div>
       <div id="bearing-mark" class="bearing-mark" aria-hidden="true"></div>
+      <div id="mob-cinematic" class="mob-cinematic" hidden role="region" aria-label="Recovery cinematic">
+        <div id="mob-cine-card" class="mob-cine-card" aria-live="polite" hidden>
+          <p class="mob-cine-eyebrow">Man overboard</p>
+          <h2 class="mob-cine-title">PERSON RECOVERED</h2>
+          <p id="mob-cine-time" class="mob-cine-time">Time in the water 00:00</p>
+          <p id="mob-cine-turn" class="mob-cine-turn"></p>
+        </div>
+        <button type="button" id="mob-cine-skip" class="mob-cine-skip" title="Skip to debrief (Esc)">Skip</button>
+      </div>
     </section>
 
     <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>
@@ -206,6 +215,16 @@
     <button type="button" id="coach-ok">Got it</button>
   </div>
 
+  <!-- Man overboard (M12): from the fall until the run ends. -->
+  <div id="mob-block" class="mob-block" role="group" aria-label="Man overboard" hidden>
+    <span class="mob-title">Man overboard <b id="mob-side"></b></span>
+    <div class="mob-buttons">
+      <button type="button" id="btn-mob" class="mob-mark" title="Put in the MOB mark: the ship's position now (O)">MOB</button>
+      <button type="button" id="btn-boat" class="mob-boat" title="Launch the rescue boat: the ship at 5 kn or less through the water, SOLAS III/17.3 (L)">LAUNCH BOAT</button>
+    </div>
+    <span id="mob-status" class="mob-status" role="status" aria-live="polite"></span>
+  </div>
+
   <dialog id="setup" aria-labelledby="setup-title">
     <form id="setup-form" method="dialog">
       <h2 id="setup-title">New session</h2>
@@ -221,6 +240,7 @@
         <label>Sea <select name="sea"></select></label>
         <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
         <label>AIS <select name="ais"></select></label>
+        <label>Man overboard <select name="mob"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>

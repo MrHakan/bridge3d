@@ -20,6 +20,7 @@ import { createSteering } from './steering.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
+import { createMob } from './mob.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -44,7 +45,9 @@ export const SEA_STATES = Object.freeze({
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** The exercise's guide (not a COLREG or IMO figure): the run ends after this long off the chart (s). */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180 });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded', mob: 'off' });
+/** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
+export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
@@ -266,6 +269,8 @@ export function createSession(area, opts = {}) {
   if (s.steering.mode !== 'hand') trainee.helm = Math.round(own.rudder ?? 0);
   // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
+  // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`).
+  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -390,7 +395,10 @@ export function createSession(area, opts = {}) {
     }
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
-    if (scenario.done(own)) finish('success', `${area.label}: transit complete.`);
+    // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
+    const mob = s.mob.step(dt, s.time, own.env);
+    if (mob) return finish(mob.kind, mob.text);
+    if (s.mob.state === 'idle' && !s.mob.drill && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
     return null;
   }
 
@@ -409,7 +417,7 @@ export function createSession(area, opts = {}) {
     s.result = { kind, text, time: s.time };
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'result', text, { level: kind === 'success' ? 'info' : 'alarm' });
-    if (kind !== 'success') { own.speed = 0; own.rot = 0; }
+    if (kind !== 'success' && kind !== 'mob-lost') { own.speed = 0; own.rot = 0; }
     return s.result;
   }
 
