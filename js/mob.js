@@ -42,7 +42,8 @@ export const MOB_GUIDE = Object.freeze({
   /** Lowering and letting go, after the order (s): the exercise's figure. */
   lowerS: 60,
   /** She launches only with the ship making no more than this through the water, ahead or astern
-   *  (kn; SOLAS III/17.3: a rescue boat launched with the ship making up to 5 kn in calm water). */
+   *  (kn; SOLAS III/17.3: a rescue boat launched with the ship making headway of up to 5 kn in calm
+   *  water; applied astern too). */
   launchMaxKn: 5,
   /** The boat's speed through the water (kn; the LSA Code asks 6 kn for a rescue boat). */
   boatKn: 6,
@@ -62,6 +63,8 @@ export const MOB_GUIDE = Object.freeze({
 
 /** The swing (°) that tells the side of the turn, and the most an Anderson turn swings (°). */
 const SIDE_DEG = 45, ANDERSON_MAX = 310;
+/** An Anderson turn is done when the helm has been within 10° of midships this long (s). */
+const ANDERSON_QUIET_S = 15;
 
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -73,10 +76,15 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
  *   side +1 starboard, −1 port; counterAt the swing (°) when the rudder went the other way; turned the net change
  */
 export function classifyTurn(trace, h0) {
-  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null, turned = 0;
+  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null, turned = 0, quietFrom = null;
   const out = (kind, label) => ({ kind, side, counterAt, turned, label });
+  const anderson = () => out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
   // The helm order when the trace has it (the rudder lags the order, more on a big ship).
   const order = (p) => p.helm ?? p.rudder;
+  // One turn of about 250°, the helm the other way at most to check the swing.
+  const andersonLike = () => peak >= 200 && peak <= ANDERSON_MAX && (counterAt === null || counterAt >= 200);
+  // Each turn is done, and latched, when she has made it: what she does after it (a lee, the boat,
+  // stopping) is not part of it.
   for (const p of trace) {
     c += angleDelta(prev, p.heading);
     prev = p.heading;
@@ -88,15 +96,22 @@ export function classifyTurn(trace, h0) {
     if (counterAt === null) {
       peak = Math.max(peak, turned);
       if (Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10 && peak >= 20) counterAt = peak;
-    } else if (Math.abs(angleDelta(180, norm360(turned))) <= 35) {
-      // Back on the reciprocal after a counter: the turn is done, whatever she does after it.
-      if (counterAt >= 40 && counterAt <= 110) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
-      if (counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
+    }
+    if (counterAt !== null && Math.abs(angleDelta(180, norm360(turned))) <= 35) {
+      // Williamson: swung back across the original heading to the reciprocal on the other side.
+      if (turned < 0 && counterAt >= 40 && counterAt <= 90) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
+      // Scharnow: on round, and back to the reciprocal from beyond it.
+      if (turned > 0 && counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
+    }
+    // Anderson: done once the helm is near midships for a while, or the engine is stopped.
+    if (andersonLike()) {
+      const quiet = Math.abs(order(p)) <= 10;
+      quietFrom = quiet ? quietFrom ?? p.t : null;
+      if (p.stop || (quiet && p.t - quietFrom >= ANDERSON_QUIET_S)) return anderson();
     }
   }
   if (!side || peak < SIDE_DEG) return out('none', 'No turn');
-  // One turn of about 250°: the helm the other way only to check the swing, never back to the reciprocal.
-  if (peak >= 200 && peak <= ANDERSON_MAX && (counterAt === null || counterAt >= 200)) return out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
+  if (andersonLike()) return anderson();
   if (counterAt === null && peak > ANDERSON_MAX) return out('other', `A round turn of ${Math.round(peak)}°`);
   return out('other', counterAt === null ? `A turn of ${Math.round(peak)}° one way` : `A turn the other way at ${Math.round(counterAt)}°`);
 }
@@ -109,9 +124,10 @@ export function classifyTurn(trace, h0) {
  *   boat       {e, n, heading, speed, state} state 'stowed' | 'lowering' | 'out' | 'pickup' | 'returning' | 'hoisting' | 'aboard'
  *   mark       {e, n, t} the MOB mark the bridge put in, or null
  *   side       +1 starboard, −1 port
- * @param {{seed:number, drill?:boolean, own:object, record?:object, clock?:() => number}} o clock: the run time (s)
+ * @param {{seed:number, drill?:boolean, own:object, record?:object, clock?:() => number, steerMode?:() => string}} o
+ *   clock: the run time (s); steerMode: 'hand', 'nfu' or 'auto' (the autopilot's rudder orders are not the trainee's)
  */
-export function createMob({ seed, drill = false, own, record = null, clock = () => 0 }) {
+export function createMob({ seed, drill = false, own, record = null, clock = () => 0, steerMode = () => 'hand' }) {
   const rng = mulberry32((seed ^ 0x30b) >>> 0);
   const fallAt = drill ? MOB_GUIDE.fallS[0] + (MOB_GUIDE.fallS[1] - MOB_GUIDE.fallS[0]) * rng() : null;
   const drillSide = rng() < 0.5 ? 1 : -1;
@@ -123,6 +139,8 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     recoveredAt: null, lostText: null,
     /** The trainee's first rudder order of at least MOB_GUIDE.rudderDeg after the report: {t, side}. */
     firstRudder: null,
+    /** The helm order already on (at the report, or when the autopilot was left): not an order for the person. */
+    baseHelm: null,
     /** Lowered and holding on the falls: the ship is making too much way to let go (kn), or null. */
     falls: null,
     /** Someone goes over the side now: +1 starboard, −1 port (an instructor's inject, or the drill). */
@@ -137,6 +155,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       m.fallTime = time;
       m.reportAt = time;
       m.h0 = own.heading;
+      m.baseHelm = steerMode() === 'auto' ? null : own.helm ?? own.rudder ?? 0;
       m.boat.readyAt = time + MOB_GUIDE.readyS;
       // The lookout's report; the MOB alarm itself is the bridge's alert (recorded once, by BAM).
       record?.event(time, 'note', `Man overboard, ${m.side > 0 ? 'starboard' : 'port'} side! (lookout)`);
@@ -180,9 +199,12 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
           : `Rescue boat lowering: in the water in ${mmss(Math.max(0, b.launchAt - time))}.`;
         case 'out': return `Rescue boat on the way: ${Math.round(d)} m to the person.`;
         case 'pickup': return 'Rescue boat alongside the person: getting them in.';
-        case 'returning': return Math.abs(own.speed) > MOB_GUIDE.boatKn * KN - 0.5
-          ? `Rescue boat returning with the person: the ship is too fast for the boat to come alongside, take the way off.`
-          : `Rescue boat returning with the person: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go.`;
+        case 'returning': {
+          const v = Math.abs(own.speed) / KN;
+          if (v >= MOB_GUIDE.boatKn) return `Rescue boat returning with the person: the ship is faster than the boat (${MOB_GUIDE.boatKn} kn), take the way off.`;
+          const togo = `Rescue boat returning with the person: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go`;
+          return v > MOB_GUIDE.launchMaxKn ? `${togo}; slow down for the boat.` : `${togo}.`;
+        }
         case 'hoisting': return 'Rescue boat alongside: hooking on and hoisting.';
         default: return '';
       }
@@ -197,12 +219,16 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       if (m.drill && m.state === 'idle' && time >= m.fallAt) m.start({ side: drillSide, time });
       if (m.state !== 'overboard') return null;
       const since = time - m.reportAt;
-      // The turn is the ship's manoeuvre until the boat is ordered away: what she does for the boat after
-      // that (a lee, stopping) is not part of it.
-      if (m.boat.state === 'stowed') trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0, helm: own.helm ?? own.rudder ?? 0 });
       // The rudder order, not the rudder: a big ship's rudder takes seconds to get there.
       const helm = own.helm ?? own.rudder ?? 0;
-      if (!m.firstRudder && Math.abs(helm) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(helm) };
+      // The turn (classifyTurn latches each kind once it is made, so the trace runs on).
+      trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0, helm, stop: own.telegraph === 0 });
+      // The first rudder order for the person: a change from what was on at the report, and not the
+      // autopilot's (taking hand steering puts on what the rudder had, which is not an order either).
+      const mode = steerMode();
+      if (mode === 'auto') m.baseHelm = null;
+      else if (m.baseHelm === null) m.baseHelm = helm;
+      else if (!m.firstRudder && helm !== m.baseHelm && Math.abs(helm) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(helm) };
       // The person and the lifebuoy drift: the current, and downwind with the leeway (the buoy after the
       // person is picked up too).
       const p = m.person;
@@ -315,7 +341,7 @@ export function mobRows(mob, { over = false } = {}) {
   rows.push({
     id: 'mob-recovered', label: `Person recovered (guide: within ${MOB_GUIDE.recoverGuideS / 60} min of the fall)`,
     pass: mob.state === 'recovered' ? mob.recoveredAt - fell <= MOB_GUIDE.recoverGuideS : mob.state === 'lost' || over ? false : null,
-    value: mob.state === 'recovered' ? `${mmss(mob.recoveredAt - fell)} after the fall` : mob.state === 'lost' ? mob.lostText : over ? 'Still in the water when the run ended' : 'Still in the water',
+    value: mob.state === 'recovered' ? `${mmss(mob.recoveredAt - fell)} after the fall` : mob.state === 'lost' ? mob.lostText : over ? (mob.person?.inBoat ? 'In the rescue boat, not yet hoisted, when the run ended' : 'Still in the water when the run ended') : 'Still in the water',
     at: mob.recoveredAt ?? null
   });
   return rows;

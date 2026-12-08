@@ -107,6 +107,54 @@ test('man overboard: the recovery turns told apart from the heading trace', () =
   // The counter is the helm order: on a slow rudder the order goes over at 60°, the rudder some 15° later.
   const lag = trace([[60, 35], [75, 35], [-180, -35]]).map((p) => ({ ...p, helm: p.heading >= 60 && p.heading <= 75 && p.t > 25 ? -35 : p.rudder }));
   assert.equal(classifyTurn(lag, 0).counterAt, 60);
+  // A round turn of 180° with a little opposite helm from 100° is not a Williamson: she never swung back.
+  assert.notEqual(classifyTurn(trace([[100, 35], [180, -10]]), 0).kind, 'williamson');
+  // An Anderson is done at midships for 15 s, or the engine stopped: steering on for the person after it
+  // (on round past 310°) does not undo it.
+  const quiet = trace([[250, 35], [290, 0], [420, 25]]);
+  assert.equal(classifyTurn(quiet, 0).kind, 'anderson');
+  const stopped = trace([[255, 35], [410, 35]]).map((p, i) => ({ ...p, stop: i >= 127 }));
+  assert.equal(classifyTurn(stopped, 0).kind, 'anderson');
+  assert.equal(classifyTurn(trace([[255, 35], [410, 35]]), 0).kind, 'other');
+});
+
+test('man overboard: the boat ordered away early does not cut the Williamson short', () => {
+  for (const ship of ['ferry', 'tug']) {
+    const s = createSession(openSea, { mob: 'drill', density: 'light', seed: 7, drill: 1, ship });
+    s.traffic.ships.length = 0;
+    assert.ok(until(s, () => s.mob.state === 'overboard', MOB_GUIDE.fallS[1] + 5));
+    const side = s.mob.side, h0 = s.mob.h0;
+    // Williamson, Stop rung as she swings back through the original heading, the boat ordered as soon as it can be.
+    const tryLaunch = () => { if (s.mob.boat.state === 'stowed' && s.sensors().stw <= MOB_GUIDE.launchMaxKn) s.mob.launch(s.time, s.sensors().stw); };
+    s.setHelm(side * 35);
+    until(s, () => side * delta(h0, s.own.heading) >= 60, 600);
+    s.setHelm(-side * 35);
+    until(s, () => side * delta(h0, s.own.heading) <= 0, 900);
+    s.setTelegraph(0);
+    until(s, () => { tryLaunch(); return Math.abs(delta(h0 + 180, s.own.heading)) <= 20; }, 900);
+    s.setHelm(0);
+    until(s, () => { tryLaunch(); return false; }, 120);
+    assert.notEqual(s.mob.boat.state, 'stowed', `${ship}: the boat is away`);
+    assert.equal(s.mob.turn().kind, 'williamson', `${ship}: ${s.mob.turn().label}`);
+  }
+});
+
+test('man overboard: the rudder row counts the first order for the person, not one already on or the autopilot\'s', () => {
+  const own = { e: 0, n: 0, heading: 0, speed: 8 * KN, engine: 0.5, rudder: 20, helm: 20, telegraph: 3, spec: { L: 200, B: 32 } };
+  let mode = 'auto';
+  const m = createMob({ seed: 1, own, steerMode: () => mode });
+  m.start({ side: -1, time: 0 });
+  m.step(1, 1, {});
+  assert.equal(m.firstRudder, null, 'the autopilot\'s 20° is not an order');
+  mode = 'hand'; m.step(1, 2, {});
+  assert.equal(m.firstRudder, null, 'taking hand steering keeps what was on');
+  own.helm = -35; m.step(1, 3, {});
+  assert.deepEqual(m.firstRudder, { t: 3, side: -1 });
+  const h = { ...own, helm: 25, rudder: 25 };
+  const m2 = createMob({ seed: 1, own: h });
+  m2.start({ side: -1, time: 0 });
+  m2.step(1, 1, {});
+  assert.equal(m2.firstRudder, null, '25° on at the report is not an order');
 });
 
 test('man overboard: an Anderson turn in a session, checked with the helm the other way', () => {
@@ -161,7 +209,12 @@ test('man overboard: the boat comes back alongside a ship still making 4 kn', ()
   const m2 = createMob({ seed: 1, own: fast });
   m2.start({ side: 1, time: 0 });
   m2.boat.state = 'returning'; m2.person.inBoat = true; m2.boat.e = 200; m2.boat.n = -300;
-  assert.match(m2.status(10), /too fast for the boat/);
+  assert.match(m2.status(10), /faster than the boat \(6 kn\), take the way off/);
+  // Between 5 and 6 kn it still closes: the distance, and slow down.
+  const m3 = createMob({ seed: 1, own: { ...own, speed: 5.5 * KN } });
+  m3.start({ side: 1, time: 0 });
+  m3.boat.state = 'returning'; m3.person.inBoat = true; m3.boat.e = 200; m3.boat.n = -300;
+  assert.match(m3.status(10), /m to go; slow down for the boat\./);
 });
 
 test('man overboard: the lifebuoy drifts on after the person is picked up; a run over with the person in the water fails the recovery', () => {
@@ -178,6 +231,8 @@ test('man overboard: the lifebuoy drifts on after the person is picked up; a run
   assert.equal(rows['mob-recovered'].pass, false);
   assert.match(rows['mob-recovered'].value, /when the run ended/);
   assert.equal(Object.fromEntries(mobRows(m2).map((r) => [r.id, r]))['mob-recovered'].pass, null);
+  m2.person.inBoat = true;
+  assert.match(Object.fromEntries(mobRows(m2, { over: true }).map((r) => [r.id, r]))['mob-recovered'].value, /In the rescue boat, not yet hoisted/);
 });
 
 test('man overboard: the rescue boat waits for 5 kn, goes for the person and brings them home', () => {

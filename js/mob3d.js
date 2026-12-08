@@ -6,6 +6,8 @@
    Scene frame (js/colreg/scene.js): x = −east, y = up, z = north.
    ========================================================================== */
 
+import { MOB_GUIDE } from './mob.js';
+
 const RAD = Math.PI / 180;
 
 /**
@@ -97,8 +99,9 @@ export function createMobVisual(THREE, parent) {
       if (!boat.visible) return;
       // On the falls: lowered over a minute, and hoisted back up.
       let y = bob(t, 3.1, chop) * 0.6;
-      if (b.state === 'lowering') y = Math.max(0, Math.min(1, (b.launchAt - t) / 60)) * deckY;
-      if (b.state === 'hoisting') y = Math.max(0, Math.min(1, 1 - (b.at - t) / 120)) * deckY;
+      // Holding on the falls (the ship too fast to let go), it hangs just clear of the water.
+      if (b.state === 'lowering') y = (mob.falls != null ? 0.12 : Math.max(0, Math.min(1, (b.launchAt - t) / MOB_GUIDE.lowerS))) * deckY;
+      if (b.state === 'hoisting') y = Math.max(0, Math.min(1, 1 - (b.at - t) / MOB_GUIDE.hoistS)) * deckY;
       toScene(boat, b.e, b.n, y);
       boat.rotation.y = -b.heading * RAD;
       rescued.visible = p.inBoat || b.state === 'hoisting';
