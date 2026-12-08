@@ -23,6 +23,7 @@ import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
+import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -67,7 +68,7 @@ export const CRITERIA = Object.freeze([
   { id: 'xtd', brief: (ctx) => (ctx.route ? `Within each leg's cross-track limit (${ROUTE_GUIDE.xtdM} m unless the leg says otherwise) while the route is monitored.` : 'No route is loaded: cross-track error is not judged.') },
   { id: 'ack', brief: () => `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.` },
   {
-    id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
+    id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes, and at anchor the bell (and the gong) every minute (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
   },
   { id: 'done', brief: () => 'The passage completed.' }
 ]);
@@ -95,6 +96,11 @@ export function briefing(session, ctx = {}) {
   else if (session.vis.bank) tasks.splice(2, 0, 'Fog is expected: when visibility closes in, sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
+  const berth = session.anchorBerth;
+  if (berth) {
+    const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
+    tasks.splice(1, 0, `Anchor in ${berth.name} (${berth.depth} m, within ${berth.r} m of its centre): about ${sh} shackles of cable there, and brought up, the anchor holding for ${ANCHOR_GUIDE.holdS / 60} minutes.${anchorShortWords(session.anchors, berth)}`);
+  }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
@@ -349,9 +355,12 @@ export function assess(session, ctx = {}) {
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push(...fogRows(session.fog));
+  // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
+  rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
+  if (session.anchorBerth) return rows;
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',
@@ -368,7 +377,11 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L' });
+/** In this sea all her cable is short of the guide's scope at the berth: the other anchor ready. */
+const anchorShortWords = (anchors, berth) => (anchors.scopeShort(berth.depth)
+  ? ' All her cable is short of the guide\'s scope here: have the other anchor ready to let go if she drags.' : '');
+
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L', anchors: 'J' });
 
 export function createCoach() {
   const given = new Set();
@@ -393,6 +406,18 @@ export function createCoach() {
       }
     },
     {
+      id: 'anchor-drag', when: (c) => !!(c.anchors?.dragging || c.anchors?.draggingNow),
+      text: () => 'The anchor is dragging: pay out more cable, or let go the other anchor, or heave up and anchor again. Have the engine ready.'
+    },
+    {
+      id: 'anchor', when: (c) => !!c.anchorBerth && c.time > 125 && !Object.values(c.anchors?.anchors ?? {}).some((a) => a.state !== 'stowed'),
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        const b = c0.anchorBerth, sh = Math.round(c0.anchors.scopeGuide(b.depth) / 27.5);
+        return `Anchor in ${b.name}, ${b.depth} m of water: about ${sh} shackles of cable here. Come up to the berth slowly, head to wind or current, and take the way off near it. Stand by an anchor in the forecastle panel (${k('anchors')}), let go with a little sternway, lay the cable out with the engine astern, and hold on: she is brought up when the cable checks her.${b.depth > 25 ? ' This deep, walk the anchor back to near the bottom before letting go.' : ''}${anchorShortWords(c0.anchors, b)}`;
+      }
+    },
+    {
       id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) >= MOB_GUIDE.boatKn,
       text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
@@ -400,7 +425,7 @@ export function createCoach() {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
       text: (c0) => {
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
-        return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
+        return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes; stopped: two; at anchor: the bell rung rapidly every minute, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
       }
     },
     {

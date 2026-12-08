@@ -532,6 +532,7 @@ export function createChartRenderer(canvas) {
       }
     }
     if (st.mob) drawMobMark(st.mob, st.own, P, ws);
+    if (st.anchor) drawAnchor(st.anchor, P, ws);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
       const c = ws(st.own.e, st.own.n);
@@ -1142,6 +1143,44 @@ export function createChartRenderer(canvas) {
     ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
     ctx.font = 'bold 11px ui-monospace, Menlo, monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText('MOB', x + 13, y);
+    ctx.restore();
+  }
+
+  /**
+   * The anchoring: the drill's berth (a dashed circle), each anchor on the bottom (the anchor symbol)
+   * and the swinging circle the anchor watch keeps her in.
+   */
+  function drawAnchor(an, P, ws) {
+    const px = (e, n, r) => { const [a, b] = ws(e, n), [c, d] = ws(e + r, n); return Math.hypot(c - a, d - b); };
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    if (an.berth) {
+      const [x, y] = ws(an.berth.e, an.berth.n);
+      ctx.strokeStyle = P.CHMGD; ctx.fillStyle = P.CHMGD;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.arc(x, y, Math.max(4, px(an.berth.e, an.berth.n, an.berth.r)), 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    if (an.watch) {
+      const [x, y] = ws(an.watch.e, an.watch.n);
+      ctx.strokeStyle = an.dragging ? P.DNGHL : P.SHIPS;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.arc(x, y, Math.max(4, px(an.watch.e, an.watch.n, an.watch.r)), 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    for (const a of an.down) {
+      const [x, y] = ws(a.e, a.n);
+      ctx.strokeStyle = an.dragging ? P.DNGHL : P.SHIPS;
+      ctx.lineWidth = 1.5;
+      // The anchor symbol: ring, shank, stock and arms.
+      ctx.beginPath();
+      ctx.arc(x, y - 7, 2, 0, Math.PI * 2);
+      ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 6);
+      ctx.moveTo(x - 4, y - 3); ctx.lineTo(x + 4, y - 3);
+      ctx.moveTo(x - 6, y + 2); ctx.quadraticCurveTo(x - 5, y + 7, x, y + 6); ctx.quadraticCurveTo(x + 5, y + 7, x + 6, y + 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
