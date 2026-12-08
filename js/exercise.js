@@ -348,7 +348,7 @@ export function assess(session, ctx = {}) {
   });
   rows.push(...fogRows(session.fog));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
-  const mob = mobRows(session.mob);
+  const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
   rows.push({
     id: 'done', label: 'Passage completed',
@@ -389,6 +389,10 @@ export function createCoach() {
         const side = c0.mob.side > 0 ? 'starboard' : 'port';
         return `Man overboard, ${side} side! Rudder hard over to ${side} to swing the stern clear, put in the MOB mark (${k('mobMark')}) and keep the person in sight. Turn back: a Williamson turn (at 60° off the course, hard over the other way; midships 20° short of the reciprocal) or an Anderson turn. Launch the rescue boat (${k('launchBoat')}) at 5 kn or less.`;
       }
+    },
+    {
+      id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) > 5.5,
+      text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
