@@ -479,7 +479,9 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) {
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
-      if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
+      // In a multiplayer exercise the host judges collisions between ships (s.strike), so two stations
+      // a snapshot apart never disagree on who hit whom.
+      if (!net && d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
         recordCollision(s.encounters, own, t, s.time, assessContext());
         return finish('collision', `Collision with ${t.spec.name}.`);
       }
@@ -539,6 +541,25 @@ export function createSession(area, opts = {}) {
       pickup: scenario.pickup, overtaking: overtakingView(s.encounters)
     };
   }
+
+  /** The host's verdict in a multiplayer exercise: a collision with the ship `withId` (wire id). */
+  s.strike = (withId, text) => {
+    if (s.result) return s.result;
+    const t = traffic.byId?.(withId) ?? traffic.ships.find((x) => x.id === withId);
+    if (t) recordCollision(s.encounters, own, t, s.time, assessContext());
+    return finish('collision', text);
+  };
+  /**
+   * Takes her back from the host, which steered her while her station was away: her pose and engine as
+   * the host left them, and the autopilot on her present heading.
+   */
+  s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }) => {
+    Object.assign(own, { e, n, heading, speed, rot, drift: [drift[0], drift[1]] });
+    if (Number.isInteger(telegraph)) own.telegraph = telegraph;
+    own.rudder = 0;
+    s.steering.setMode('auto');
+    s.record.event(s.time, 'note', 'Taken back from the instructor, on the autopilot.');
+  };
 
   function finish(kind, text) {
     s.result = { kind, text, time: s.time };

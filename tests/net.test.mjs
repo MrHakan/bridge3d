@@ -256,3 +256,41 @@ test('net: a host and a station run one exercise headless, through the wire', ()
   assert.equal(station.result, null);
   assert.ok(Math.hypot(station.own.e - start.e, station.own.n - start.n) > 0.05 * NM, 'she made way');
 });
+
+test('net session: the host judges collisions between ships; a verdict and a take-back reach the session', () => {
+  const seed = 11;
+  const { world, guest, start } = exercise({ seed });
+  const mirror = createRemoteTraffic({ selfId: guest.id });
+  const station = createSession(istanbul, { seed, density: 'moderate', ship: guest.ship, net: { traffic: mirror, specSeed: seatSpecSeed(seed, guest.seat), name: guest.name, start } });
+  mirror.applyShips(decodeShips(wire(world.shipsFull())));
+  // A ship laid right on top of her: in a multiplayer exercise the station does not end it by itself.
+  const row = { id: seatId(0), e: station.own.e, n: station.own.n, heading: station.own.heading, speed: 0, status: 'underway', rot: 0, drift: [0, 0] };
+  mirror.applySnap(decodeSnap(wire(encodeSnap({ k: Math.round(world.time / STEP), w: 1, p: false, humans: [row], ai: [] }))), 0);
+  for (let i = 0; i < 8; i++) station.step(STEP);
+  assert.equal(station.result, null, 'no local verdict on ship against ship');
+  const r = station.strike(seatId(0), 'Collision with INSTRUCTOR.');
+  assert.equal(r.kind, 'collision');
+  assert.equal(station.strike(seatId(0), 'again'), r, 'one verdict');
+  assert.ok(station.encounters.list.some((c) => c.collided), 'the collision is in her debrief');
+
+  const back = createSession(istanbul, { seed, density: 'moderate', ship: guest.ship, net: { traffic: createRemoteTraffic({ selfId: guest.id }), specSeed: seatSpecSeed(seed, guest.seat), name: guest.name, start } });
+  back.steering.setMode('hand');
+  back.adopt({ e: start.e + 300, n: start.n - 200, heading: 123.4, speed: 4.2, rot: 0.1, drift: [0.2, 0], telegraph: 2 });
+  assert.equal(back.own.e, start.e + 300); assert.equal(back.own.heading, 123.4); assert.equal(back.own.telegraph, 2);
+  assert.equal(back.steering.mode, 'auto');
+  assert.equal(back.steering.setHeading, 123, 'the autopilot on her present heading');
+});
+
+test('net: without a multiplayer exercise a session runs exactly as before', () => {
+  // The same seed with and without an (unused) net option left out: own ship and every traffic ship
+  // bit for bit the same after 300 s, and the colreg copy's helmed path untouched.
+  const run = (o) => {
+    const s = createSession(istanbul, { seed: 7, density: 'heavy', ...o });
+    s.own.telegraph = 3;
+    for (let t = 0; t < 300; t += STEP) s.step(STEP);
+    return JSON.stringify([s.own.e, s.own.n, s.own.heading, s.own.speed, s.traffic.ships.map((x) => [x.id, x.e, x.n, x.heading, x.speed, x.spec.name])]);
+  };
+  const a = run({}), b = run({ net: null });
+  assert.equal(a, b);
+  assert.ok(!createSession(istanbul, { seed: 7 }).traffic.ships.some((x) => x.mode === 'helmed'));
+});
