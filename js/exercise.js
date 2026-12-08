@@ -92,6 +92,7 @@ export function briefing(session, ctx = {}) {
   const fog = !!(session.vis.restricted || session.vis.bank);
   if (session.vis.restricted) tasks.splice(2, 0, 'Visibility is restricted: sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   else if (session.vis.bank) tasks.splice(2, 0, 'Fog is expected: when visibility closes in, sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
+  else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [

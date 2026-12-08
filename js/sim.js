@@ -42,7 +42,7 @@ export const SEA_STATES = Object.freeze({
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
 /**
- * Rain: its intensity (0…1) for the radar's rain clutter and the window's rain, and the visibility it allows
+ * Rain: its intensity (0…1) for the radar's rain clutter and the ARPA's plots, and the visibility it allows
  * (the exercise's figures). Heavy rain restricts visibility, as Rule 3(l) counts heavy rainstorms.
  */
 export const PRECIP = Object.freeze({
@@ -70,6 +70,20 @@ export function inRain(def, precip) {
   };
 }
 
+/** A fog bank's visibility at this point of its approach, capped by the rain where the rain is thicker. */
+function capRain(v, precip) {
+  if (!precip?.nm || v.nm <= precip.nm) return;
+  v.nm = precip.nm;
+  v.fogNear = Math.min(v.fogNear, precip.fogNear);
+  v.fogFar = Math.min(v.fogFar, precip.fogFar);
+  v.haze = Math.max(v.haze, precip.haze);
+  v.restricted = precip.nm < FOG_GUIDE.restrictedNm;
+  v.label = v.progress > 0 ? precip.label : `${precip.label}; fog expected`;
+}
+
+/** The weather's set-up ids, each with its table. */
+const WEATHER_IDS = [['visibility', VISIBILITY], ['sea', SEA_STATES], ['precip', PRECIP]];
+
 /** Height of the ship's highest point above the waterline (m): an estimate from her dimensions. */
 export const airDraught = (spec) => spec.air ?? Math.max(6, spec.D - spec.T + Math.min(45, spec.L * 0.2));
 
@@ -94,15 +108,22 @@ export function segmentGap(ax, ay, bx, by, cx, cy, dx, dy) {
 export function createSession(area, opts = {}) {
   const o = { ...SESSION_DEFAULTS, ...opts };
   // An unknown weather id falls back to the default, here and for setWeather after it.
-  for (const [k, table] of [['visibility', VISIBILITY], ['sea', SEA_STATES], ['precip', PRECIP]]) if (!table[o[k]]) o[k] = SESSION_DEFAULTS[k];
+  for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
   const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
   let visFrom = 0;
-  const visibilityOf = (id, p, from) =>
-    createVisibility(inRain(VISIBILITY[id] ?? VISIBILITY.clear, p), inRain(VISIBILITY[VISIBILITY[id]?.bank], p), seed, from);
+  const visibilityOf = (id, p, from) => {
+    const def = VISIBILITY[id] ?? VISIBILITY.clear, to = VISIBILITY[def.bank];
+    if (!to) return createVisibility(inRain(def, p), null, seed, from);
+    // A fog bank closes on its own curve, and the rain caps it wherever the rain is the thicker.
+    const v = createVisibility(def, to, seed, from), fog = v.step;
+    v.step = (time) => fog(time) && (capRain(v, p), true);
+    capRain(v, p);
+    return v;
+  };
   const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
   // The loading condition sets her draughts in this area's water before the ship is built,
   // so handling, air draught and the keel all see the same ship.
@@ -155,7 +176,7 @@ export function createSession(area, opts = {}) {
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
     vis: visibilityOf(o.visibility, precip, 0),
     sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
-    // The rain (0 none, 0.5 rain, 1 heavy rain): the radar's rain clutter and the window's rain.
+    // The rain (0 none, 0.5 rain, 1 heavy rain): the radar's rain clutter and the ARPA's plots.
     // `rev` counts changes of weather in the run, for the views to redraw.
     weather: { precip: PRECIP[o.precip] ? o.precip : 'none', rain: precip.rain, label: precip.name, rev: 0 },
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
@@ -178,18 +199,18 @@ export function createSession(area, opts = {}) {
     step: (dt = STEP) => stepOnce(dt),
     /**
      * A change of weather in the run (an instructor's inject): any of `visibility`, `sea` and `precip`, by
-     * the set-up's ids. A fog bank starts its approach from now. Returns false, changing nothing, for an
-     * unknown id.
+     * the set-up's ids. A new visibility starts now (a fog bank its approach); a change of sea or rain, or
+     * the same visibility named again, keeps a fog bank where it is. Returns false, changing nothing, for
+     * an unknown id or once the run has a result.
      */
     setWeather(patch = {}) {
       if (s.result) return false;
       const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
-      if (!VISIBILITY[next.visibility] || !SEA_STATES[next.sea] || !PRECIP[next.precip]) return false;
+      if (!WEATHER_IDS.every(([k, table]) => Object.hasOwn(table, next[k]))) return false;
+      const newVisibility = next.visibility !== o.visibility;
       Object.assign(o, next);
       const p = PRECIP[next.precip];
-      // A fog bank's approach starts again only when the visibility is changed; a change of sea or rain
-      // keeps a bank where it is.
-      if ('visibility' in patch) visFrom = s.time;
+      if (newVisibility) visFrom = s.time;
       s.vis = visibilityOf(next.visibility, p, visFrom);
       s.vis.step(s.time);
       wasRestricted = s.vis.restricted;
