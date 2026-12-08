@@ -48,6 +48,8 @@ export function createClock() {
         session.step(STEP);
         steps++;
       }
+      // The views draw between steps on `acc` (the time run past the last step), as after `advance`.
+      session.acc = Math.max(0, Math.min(STEP, to - session.time));
       return steps;
     }
   };

@@ -2,8 +2,10 @@
 // stations exchange `b3d:*` messages over the site's netplay. Everything that arrives passes through
 // here: a message that does not decode is dropped (null), and every number is checked and clamped.
 import { SHIP_TYPES, STATUSES, OWN_SHIPS, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
+import { IMAZU_CASE_NUMBERS } from '../colreg/imazu.js';
 import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
+import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
 export const NET_VERSION = 1;
 /** The most ships one snapshot or ships message carries (traffic and trainees). */
@@ -184,6 +186,96 @@ export function decodeShips(m) {
   const add = m.add.map(decodeShip);
   if (add.some((s) => !s)) return null;
   return { r: m.r, full: m.full === 1, add, del: m.del };
+}
+
+/* ── The muster and the exercise: set-up, seats, a station's hello, requests and the host's orders ── */
+
+const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+/** Area ids are the setup's (js/areas/areas.js); the station checks it knows the one it is sent. */
+const AREA_RE = /^[a-z][a-z0-9-]{0,23}$/;
+/** The exercise's conditions, as the set-up dialog offers them. */
+export const SETUP_CHOICES = Object.freeze({
+  density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
+  precip: (v) => own(PRECIP, v), ais: (v) => own(AIS_FITS, v), daylight: (v) => v === 'day' || v === 'night',
+  mode: (v) => v === 'training' || v === 'assessment', drill: (v) => IMAZU_CASE_NUMBERS.includes(v)
+});
+const ROLES = ['ship', 'instructor'];
+const SEAT_STATES = ['human', 'bot', 'out'];
+
+/** A seat as every station knows it (seats.public()), with its ship's start once the exercise is on. */
+function encodeSeat(s) {
+  const out = { seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: aisText(s.name ?? ''), mmsi: s.mmsi, call: s.call, state: s.state };
+  if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
+  return out;
+}
+
+function decodeSeat(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || m.id !== seatId(m.seat)) return null;
+  if (!ROLES.includes(m.role) || !own(OWN_SHIPS, m.ship) || !own(LOADINGS, m.loading) || !SEAT_STATES.includes(m.state)) return null;
+  if (typeof m.name !== 'string' || !isInt(m.mmsi, 1e8, 999999999) || typeof m.call !== 'string' || !CALL_RE.test(m.call)) return null;
+  const seat = { seat: m.seat, id: m.id, role: m.role, ship: m.ship, loading: m.loading, name: aisText(m.name) || `TRAINEE ${m.seat + 1}`, mmsi: m.mmsi, call: m.call, state: m.state };
+  if (m.start !== undefined) {
+    const p = decodePose(m.start);
+    if (!p) return null;
+    seat.start = { e: p.e, n: p.n, heading: p.heading, speed: p.speed };
+  }
+  return seat;
+}
+
+export function encodeSeats(list) { return { s: list.slice(0, MAX_SEATS).map(encodeSeat) }; }
+
+export function decodeSeats(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.s) || m.s.length > MAX_SEATS) return null;
+  const list = m.s.map(decodeSeat);
+  if (list.some((s) => !s) || new Set(list.map((s) => s.seat)).size !== list.length) return null;
+  return list;
+}
+
+/**
+ * The exercise as the host set it up: area, seed and conditions, whether it is under way (`on`, with
+ * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
+ * for none).
+ */
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1 }) {
+  const o = {};
+  for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
+  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you };
+}
+
+export function decodeSetup(m) {
+  if (!m || typeof m !== 'object' || m.v !== NET_VERSION) return null;
+  if (typeof m.area !== 'string' || !AREA_RE.test(m.area) || !isInt(m.seed, 0, 2 ** 32 - 1)) return null;
+  if (!m.o || typeof m.o !== 'object' || Array.isArray(m.o)) return null;
+  const opts = {};
+  for (const [key, ok] of Object.entries(SETUP_CHOICES)) {
+    if (!Object.hasOwn(m.o, key)) continue;
+    if (!ok(m.o[key])) return null;
+    opts[key] = m.o[key];
+  }
+  if ((m.on !== 0 && m.on !== 1) || !isInt(m.k, 0, 1e9) || !WARP_FACTORS.includes(m.w) || (m.p !== 0 && m.p !== 1)) return null;
+  const seats = decodeSeats(m);
+  if (!seats || !isInt(m.you, -1, MAX_SEATS - 1) || (m.you >= 0 && !seats.some((s) => s.seat === m.you))) return null;
+  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you };
+}
+
+/** A station asks again for what it missed: the set-up or the whole traffic list. */
+export const REQ_WHAT = Object.freeze(['setup', 'ships']);
+export const encodeReq = (what) => ({ what });
+export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes(m.what) ? m.what : null);
+
+/**
+ * The host's word to one station: `strike` (a collision the host judged, with the ship `with`), or
+ * `full` (no seat left; `text` says so).
+ */
+export const CMD_KINDS = Object.freeze(['strike', 'full']);
+export function encodeCmd({ kind, with: withId = 0, text = '' }) {
+  return { kind, with: withId, text: String(text).slice(0, 120) };
+}
+
+export function decodeCmd(m) {
+  if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
+  if (m.kind === 'strike' && !isId(m.with)) return null;
+  return { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
 }
 
 /** A rejoin proof or its hash: 64 hex digits. */
