@@ -76,7 +76,7 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
  *   side +1 starboard, −1 port; counterAt the swing (°) when the rudder went the other way; turned the net change
  */
 export function classifyTurn(trace, h0) {
-  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null, turned = 0, quietFrom = null;
+  let c = 0, prev = h0, side = 0, peak = 0, top = 0, counterAt = null, turned = 0, quietFrom = null, last = null;
   const out = (kind, label) => ({ kind, side, counterAt, turned, label });
   const anderson = () => out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
   // The helm order when the trace has it (the rudder lags the order, more on a big ship).
@@ -93,6 +93,9 @@ export function classifyTurn(trace, h0) {
     if (!side && Math.abs(c) >= SIDE_DEG) side = Math.sign(c);
     if (!side) continue;
     turned = side * c;
+    // The most she has swung, the counter or not: a Scharnow comes back from it.
+    top = Math.max(top, turned);
+    last = p;
     if (counterAt === null) {
       peak = Math.max(peak, turned);
       if (Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10 && peak >= 20) counterAt = peak;
@@ -101,19 +104,23 @@ export function classifyTurn(trace, h0) {
       // Williamson: swung back across the original heading to the reciprocal on the other side.
       if (turned < 0 && counterAt >= 40 && counterAt <= 90) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
       // Scharnow: on round, and back to the reciprocal from beyond it.
-      if (turned > 0 && turned <= counterAt - 20 && counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
+      if (turned > 0 && turned <= top - 20 && counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
     }
     // Anderson: done once the helm is near midships for a while, or the engine is stopped.
     if (andersonLike()) {
       const quiet = Math.abs(order(p)) <= 10;
       const against = Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10;
       quietFrom = quiet ? quietFrom ?? p.t : null;
-      // Stop with the helm hard over the other way is a Scharnow coming back, not an Anderson done.
-      if ((p.stop && !against) || (quiet && p.t - quietFrom >= ANDERSON_QUIET_S)) return anderson();
+      // Stop with the helm hard over the other way, or once she is swinging back, is a Scharnow coming
+      // back, not an Anderson done.
+      if ((p.stop && !against && turned > top - 10) || (quiet && p.t - quietFrom >= ANDERSON_QUIET_S)) return anderson();
     }
   }
   if (!side || peak < SIDE_DEG) return out('none', 'No turn');
-  if (andersonLike()) return anderson();
+  // Cut short with the helm still hard over the other way (a Scharnow's counter, not a check of the
+  // swing), it is not an Anderson.
+  const cut = last && Math.sign(order(last)) === -side && Math.abs(order(last)) >= MOB_GUIDE.rudderDeg;
+  if (andersonLike() && !cut) return anderson();
   if (counterAt === null && peak > ANDERSON_MAX) return out('other', `A round turn of ${Math.round(peak)}°`);
   return out('other', counterAt === null ? `A turn of ${Math.round(peak)}° one way` : `A turn the other way at ${Math.round(counterAt)}°`);
 }
