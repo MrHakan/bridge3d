@@ -393,7 +393,8 @@ export async function createView3d({ host, entries, lite = false }) {
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
-    if (session.mob) {
+    // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
+    if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
       const sp = session.own.spec;
       mobOpts.chop = session.sea.chop;

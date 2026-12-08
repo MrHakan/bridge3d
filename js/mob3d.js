@@ -19,6 +19,10 @@
 
 import { createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture } from './colreg/lights.js';
+import { MOB_GUIDE } from './mob.js';
+
+/** Holding on the falls (the ship too fast to let go): the boat hangs this share of the way up. */
+const FALLS_HOLD = 0.12;
 
 const RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -970,8 +974,8 @@ export function createMobVisual(THREE, parent) {
 
         let frac = 0;
         if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / 60, 0, 1);
-        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / 120, 0, 1);
+        else if (b.state === 'lowering') frac = mob.falls != null ? FALLS_HOLD : clamp((b.launchAt - t) / MOB_GUIDE.lowerS, 0, 1);
+        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
 
         const topY = Math.min(_sheaveFwd.y, _sheaveAft.y) - 3.6;
         boatY = waterY + (topY - waterY) * frac;
@@ -1002,8 +1006,8 @@ export function createMobVisual(THREE, parent) {
         davitLight.intensity = 0;
         let frac = 0;
         if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / 60, 0, 1);
-        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / 120, 0, 1);
+        else if (b.state === 'lowering') frac = mob.falls != null ? FALLS_HOLD : clamp((b.launchAt - t) / MOB_GUIDE.lowerS, 0, 1);
+        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
         boatY = frac * deckY;
         boat.position.set(boatX, boatY, boatZ);
         boat.rotation.set(0, boatYaw, 0, 'YXZ');
