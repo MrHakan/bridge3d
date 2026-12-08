@@ -1,7 +1,8 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, CELLS, RADAR_RANGES } from '../js/radar.js';
+import { echoRay, radarHorizon, shipEcho, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
+import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
 const quiet = { rng: () => 0.5, sea: 0, gain: 0.6, stc: 0, targets: [], bridges: [], buoys: [], antenna: 30, own: { e: 0, n: 0 } };
@@ -87,4 +88,48 @@ test('a buoy close aboard is painted at every range scale', () => {
     const out = echoRay(ray(), 0, rangeM, { ...quiet, heightAt: () => -30, buoys: [{ e: 0, n: 40, rcs: 0.45, size: 4, height: 4 }] });
     assert.ok(out[cellOf(40, rangeM)] > 0, `buoy at 40 m on the ${nm} NM scale`);
   }
+});
+
+test('rain paints clutter near the ship that the rain control thins out, and weakens echoes behind it', () => {
+  const rangeM = 3 * NM;
+  const lit = (out, from, to) => { let n = 0; for (let c = cellOf(from, rangeM); c < cellOf(to, rangeM); c++) if (out[c] > 0) n++; return n; };
+  const seeded = () => { let x = 7; return () => ((x = (x * 16807) % 2147483647) / 2147483647); };
+  const env = (rain, ftc, rng = seeded()) => ({ ...quiet, gain: 0.5, rng, heightAt: () => -40, rain, ftc });   // no receiver noise
+  const sweep = (rain, ftc, from = 0, to = rangeM) => {
+    let n = 0;
+    const rng = seeded();
+    for (let b = 0; b < 360; b += 10) n += lit(echoRay(ray(), b, rangeM, env(rain, ftc, rng)), from, to);
+    return n;
+  };
+  // Dry: open sea with no sea clutter paints nothing.
+  assert.equal(sweep(0, 0), 0);
+  // Heavy rain: a speckle, densest near the ship; rain gives less; the rain control thins it out.
+  const heavy = sweep(1, 0), light = sweep(0.5, 0), ftc = sweep(1, 1);
+  assert.ok(heavy > 0 && light < heavy, `rain ${light} < heavy ${heavy}`);
+  assert.ok(ftc < heavy * 0.2, `full FTC ${ftc} vs ${heavy}`);
+  const near = sweep(1, 0, 0, 1500), far = sweep(1, 0, 4000, 5500);
+  assert.ok(near > 1.5 * far, `denser near the ship: ${near} vs ${far}`);
+  // Never a solid screen: less than half the cells near the ship.
+  assert.ok(sweep(1, 0, 0, 1000) < 0.5 * 36 * (cellOf(1000, rangeM)), 'a speckle, not a solid disc');
+  // A ship 5 km off in heavy rain: still painted with FTC on, but weaker than in the dry.
+  const ship = { e: 0, n: 5000, rcs: 0.6, size: 150, height: 20 };
+  const echo = (rain, ftcOn) => {
+    const out = echoRay(ray(), 0, 6 * NM, { ...env(rain, ftcOn), targets: [ship] });
+    return out[Math.floor(5000 / (6 * NM / CELLS))];
+  };
+  assert.ok(echo(1, 1) > 0, 'the ship stays on the screen with FTC');
+  assert.ok(echo(1, 1) < echo(0, 0), `rain and FTC weaken the echo: ${echo(1, 1)} < ${echo(0, 0)}`);
+  assert.ok(RAIN_GUIDE.ftcCut < 1 && RAIN_GUIDE.ftcTargetCut < RAIN_GUIDE.ftcCut);
+});
+
+test('rain lowers the chance of a plot for a small craft near the ship', () => {
+  const own = { e: 0, n: 0, heading: 0, spec: { L: 200, B: 32, D: 20, T: 10 } };
+  const boat = { id: 7, e: 0, n: 1500, heading: 90, spec: { L: 12, B: 4, D: 2, T: 1 } };
+  const count = (rain) => {
+    let seed = 1, n = 0;
+    const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 400; i++) n += radarPlots(own, [boat], { rng, seaState: 0, rain }).length;
+    return n;
+  };
+  assert.ok(count(1) < count(0) * 0.75, `plots in heavy rain ${count(1)} vs dry ${count(0)}`);
 });

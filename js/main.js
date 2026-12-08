@@ -10,7 +10,7 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE } from './sim.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE } from './sim.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
@@ -79,6 +79,7 @@ function buildSetup() {
   f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
   f.elements.visibility.innerHTML = Object.entries(VISIBILITY).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  f.elements.precip.innerHTML = Object.entries(PRECIP).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
@@ -124,7 +125,7 @@ async function startSession(opts, { brief = false } = {}) {
   }
   app.area = area;
   const session = createSession(area, {
-    ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
+    ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise
   });
@@ -149,7 +150,7 @@ async function startSession(opts, { brief = false } = {}) {
   // the new tracker's state. The trainee's own plan, made before a familiarisation run, is put back.
   app.radar.reset();
   const rs = app.radar.state, rp = $('#radar-panel');
-  for (const name of ['gain', 'sea']) rp.querySelector(`[name="${name}"]`).value = String(Math.round(rs[name] * 100));
+  for (const name of ['gain', 'sea', 'rain']) rp.querySelector(`[name="${name}"]`).value = String(Math.round(rs[name] * 100));
   rp.querySelector('[name="trialCourse"]').value = String(rs.trial.course);
   rp.querySelector('[name="trialSpeed"]').value = String(rs.trial.speed);
   rp.querySelector('[name="trialDelay"]').value = String(rs.trial.delayMin);
@@ -758,7 +759,7 @@ function bindRadar() {
     });
     input.addEventListener('change', () => { input.value = String(valueOf(input.value) ?? r.state.trial[key]); });
   }
-  for (const name of ['gain', 'sea']) {
+  for (const name of ['gain', 'sea', 'rain']) {
     const input = panel.querySelector(`[name="${name}"]`);
     input.value = String(Math.round(r.state[name] * 100));
     input.addEventListener('input', () => { r.state[name] = Number(input.value) / 100; });
@@ -1173,7 +1174,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -1256,7 +1257,7 @@ function radarEnv(s) {
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec) })),
     bridges: fixed.bridges, buoys: fixed.buoys,
-    seaState: s.sea.chop / 2.4,
+    seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };
 }

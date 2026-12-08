@@ -40,15 +40,34 @@ export const SEA_STATES = Object.freeze({
   moderate: { label: 'Moderate', chop: 1, clouds: 0.45, windKn: 16 },
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
+/**
+ * Rain: its intensity for the 3D view and the radar's rain clutter (0…1), and the visibility it allows
+ * (the exercise's figures). Heavy rain restricts visibility, as Rule 3(l) counts heavy rainstorms.
+ */
+export const PRECIP = Object.freeze({
+  none: { label: 'None', name: 'None', rain: 0 },
+  rain: { label: 'Rain — about 3 nm', name: 'Rain', rain: 0.5, nm: 3, fogNear: 600, fogFar: 6500, haze: 0.35 },
+  heavy: { label: 'Heavy rain — about 0.8 nm', name: 'Heavy rain', rain: 1, nm: 0.8, fogNear: 150, fogFar: 2000, haze: 0.8 }
+});
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** The exercise's guide (not a COLREG or IMO figure): the run ends after this long off the chart (s). */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180 });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded' });
 /** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
 const RAD = Math.PI / 180;
 const distance = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
+
+/** A visibility as rain leaves it: no farther than the rain allows (a fog thicker than the rain keeps its own). */
+export function inRain(def, precip) {
+  if (!def || !precip?.nm || def.nm <= precip.nm) return def;
+  return {
+    ...def, label: precip.label, ...(def.bank ? { brief: `${precip.label}; fog expected` } : {}), nm: precip.nm,
+    fogNear: Math.min(def.fogNear, precip.fogNear), fogFar: Math.min(def.fogFar, precip.fogFar),
+    haze: Math.max(def.haze, precip.haze), restricted: def.restricted || precip.nm < FOG_GUIDE.restrictedNm
+  };
+}
 
 /** Height of the ship's highest point above the waterline (m): an estimate from her dimensions. */
 export const airDraught = (spec) => spec.air ?? Math.max(6, spec.D - spec.T + Math.min(45, spec.L * 0.2));
@@ -76,6 +95,10 @@ export function createSession(area, opts = {}) {
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
   const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
+  const precip = PRECIP[o.precip] ?? PRECIP.none;
+  // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
+  const visibilityOf = (id, p, from) =>
+    createVisibility(inRain(VISIBILITY[id] ?? VISIBILITY.clear, p), inRain(VISIBILITY[VISIBILITY[id]?.bank], p), seed, from);
   const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
   // The loading condition sets her draughts in this area's water before the ship is built,
   // so handling, air draught and the keel all see the same ship.
@@ -126,7 +149,11 @@ export function createSession(area, opts = {}) {
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
     // A change of mode: what the old mode was given is noted first, then the new one's baseline.
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
-    vis: createVisibility(VISIBILITY[o.visibility] ?? VISIBILITY.clear, VISIBILITY[VISIBILITY[o.visibility]?.bank], seed), sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
+    vis: visibilityOf(o.visibility, precip, 0),
+    sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
+    // The rain: what the 3D view draws and the radar's rain clutter (0 none, 0.5 rain, 1 heavy rain).
+    // `rev` counts changes of weather in the run, for the views to redraw.
+    weather: { precip: PRECIP[o.precip] ? o.precip : 'none', rain: precip.rain, label: precip.name, rev: 0 },
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
     stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
     seabed,
@@ -145,6 +172,24 @@ export function createSession(area, opts = {}) {
       return steps;
     },
     step: (dt = STEP) => stepOnce(dt),
+    /**
+     * A change of weather in the run (an instructor's inject): any of `visibility`, `sea` and `precip`, by
+     * the set-up's ids. A fog bank starts its approach from now. Returns false, changing nothing, for an
+     * unknown id.
+     */
+    setWeather(patch = {}) {
+      const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
+      if (!VISIBILITY[next.visibility] || !SEA_STATES[next.sea] || !PRECIP[next.precip]) return false;
+      Object.assign(o, next);
+      const p = PRECIP[next.precip];
+      s.vis = visibilityOf(next.visibility, p, s.time);
+      wasRestricted = s.vis.restricted;
+      s.sea = SEA_STATES[next.sea];
+      own.env.windKn = s.sea.windKn;
+      s.weather = { precip: next.precip, rain: p.rain, label: p.name, rev: s.weather.rev + 1 };
+      s.record.event(s.time, 'note', `Weather changed: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; rain ${p.name.toLowerCase()}.`);
+      return true;
+    },
     /** A helm order: in NFU or on the autopilot it takes over in hand steering, as a helm override does. */
     setHelm(deg) {
       if (s.result) return;
@@ -323,7 +368,7 @@ export function createSession(area, opts = {}) {
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
       // On standby the radar transmits nothing: no plots, so tracks go lost and nothing can be acquired.
-      s.plots = s.radarTx ? radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4 }) : [];
+      s.plots = s.radarTx ? radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
       tt.scan(s.time, s.plots, own);
     }
     s.stats.distance += Math.hypot(own.e - e0, own.n - n0);

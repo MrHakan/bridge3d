@@ -108,6 +108,7 @@ export function briefing(session, ctx = {}) {
     ['Light', ctx.daylight === 'day' ? 'Day' : 'Night'],
     ['Visibility', session.vis.brief ?? session.vis.label],
     ['Sea', session.sea.label],
+    ['Rain', session.weather?.label ?? 'None'],
     ['Wind', windKn ? `${String(windFrom).padStart(3, '0')}° ${Math.round(windKn)} kn` : 'Calm'],
     ['Traffic', o.density[0].toUpperCase() + o.density.slice(1)],
     ['AIS', o.ais === 'none' ? 'None (radar only)' : 'Carried as required'],

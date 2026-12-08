@@ -28,6 +28,13 @@ export const CELLS = 320;
 const RPM = 24;
 const BEAM_DEG = 1.2;
 const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
+/**
+ * Rain clutter, the exercise's training model (not a propagation model): in heavy rain a cell next to the
+ * ship shows a speckle with chance up to `clutter`, falling off over `reachM`; the rain control (FTC) at
+ * full takes `ftcCut` of it and `ftcTargetCut` of a target's echo; echoes fade over `fadeM`/intensity.
+ */
+export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000 });
+const rainFade = (r, rain) => (rain > 0 ? Math.exp(-r * rain / RAIN_GUIDE.fadeM) : 1);
 
 /** Radar horizon (m) for an antenna `ha` m and target `ht` m above the sea. */
 export const radarHorizon = (ha, ht = 0) => Math.sqrt(2 * EARTH_K) * (Math.sqrt(Math.max(0, ha)) + Math.sqrt(Math.max(0, ht)));
@@ -48,6 +55,9 @@ function segmentHit(ox, oy, dx, dy, ax, ay, bx, by) {
  */
 export function echoRay(out, brg, rangeM, env) {
   const { own, heightAt, antenna, targets, bridges, buoys, sea, gain, stc, rng } = env;
+  // Rain (0…1) fills the air with clutter that the rain control (FTC, 0…1) suppresses, and weakens
+  // the echoes behind it (X-band); the strengths are the exercise's training model.
+  const rain = env.rain ?? 0, ftc = env.ftc ?? 0;
   const se = Math.sin(brg * RAD), cn = Math.cos(brg * RAD);
   const cell = rangeM / CELLS;
   // Elevation angles (rad, small-angle) seen from the antenna over the curved
@@ -84,6 +94,13 @@ export function echoRay(out, brg, rangeM, env) {
       v = suppressed > 0.18 ? suppressed : 0;
       if (g > -0.5) v = Math.max(v, 0.25);  // drying banks and breakwaters
     }
+    if (rain > 0) {
+      v *= rainFade(r, rain);
+      // A speckle, densest next to the ship, in patches the shape of showers.
+      const patch = 0.5 + 0.5 * Math.sin(e / 700 + 1.3) * Math.sin(n / 600 - 0.7);
+      const p = rain * RAIN_GUIDE.clutter * Math.exp(-r / RAIN_GUIDE.reachM) * (0.15 + 0.85 * patch * patch) * (1 - RAIN_GUIDE.ftcCut * ftc);
+      if (rng() < p) v = Math.max(v, 0.25 + 0.3 * rng());
+    }
     if (noiseLevel > 0 && rng() < noiseLevel * 0.06) v = Math.max(v, 0.2 + 0.4 * rng());
     out[c] = v;
   }
@@ -97,8 +114,8 @@ export function echoRay(out, brg, rangeM, env) {
       if (t > 0 && t < rangeM) {
         const c = Math.floor(t / cell);
         if (!visibleTop(top, t, c)) continue;
-        out[c] = Math.max(out[c], 0.95);
-        if (c + 1 < CELLS) out[c + 1] = Math.max(out[c + 1], 0.7);
+        out[c] = Math.max(out[c], 0.95 * rainFade(t, rain));
+        if (c + 1 < CELLS) out[c + 1] = Math.max(out[c + 1], 0.7 * rainFade(t, rain));
       }
     }
   }
@@ -117,7 +134,8 @@ export function echoRay(out, brg, rangeM, env) {
     // Below the horizon or in the shadow of land in front?
     const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
     if (!visibleTop(t.height, r, c0)) continue;
-    const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle)));
+    // FTC also takes a little off the echoes it is meant to keep.
+    const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle))) * rainFade(r, rain) * (1 - RAIN_GUIDE.ftcTargetCut * ftc);
     if (strength * (0.4 + gain) < 0.12) continue;
     const span = Math.max(1, Math.ceil((t.size * 0.5 + 25) / cell));
     for (let c = c0; c < Math.min(CELLS, c0 + span); c++) out[c] = Math.max(out[c], strength);
@@ -238,11 +256,11 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   }
 
   const textCache = {
-    rangeIdx: -1, pres: '', gainPct: -1, seaPct: -1,
+    rangeIdx: -1, pres: '', gainPct: -1, seaPct: -1, rainPct: -1,
     eblOn: null, vrmOn: null, eblKey: NaN, vrmKey: NaN,
     hdgKey: NaN, sogKey: NaN,
     rangeStr: '', ringsStr: '', presStr: '',
-    gainStr: '', seaStr: '',
+    gainStr: '', seaStr: '', rainStr: '',
     eblStr: '', vrmStr: '',
     hdgStr: '', sogStr: '',
     compactTL: '', compactTR: '', compactBL: '', compactBR: ''
@@ -261,12 +279,15 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     }
     const gainPct = Math.round(state.gain * 100);
     const seaPct = Math.round(state.sea * 100);
-    if (gainPct !== textCache.gainPct || seaPct !== textCache.seaPct) {
+    const rainPct = Math.round(state.rain * 100);
+    if (gainPct !== textCache.gainPct || seaPct !== textCache.seaPct || rainPct !== textCache.rainPct) {
       textCache.gainPct = gainPct;
       textCache.seaPct = seaPct;
+      textCache.rainPct = rainPct;
       textCache.gainStr = `GAIN ${String(gainPct).padStart(3, ' ')}`;
       textCache.seaStr = `SEA  ${String(seaPct).padStart(3, ' ')}`;
-      textCache.compactTR = `X-BAND  G ${gainPct}  S ${seaPct}`;
+      textCache.rainStr = `RAIN ${String(rainPct).padStart(3, ' ')}`;
+      textCache.compactTR = `X-BAND  G ${gainPct}  S ${seaPct}  R ${rainPct}`;
     }
     const eblOn = state.ebl.on, vrmOn = state.vrm.on;
     const eblKey = eblOn ? Math.round(state.ebl.bearing * 10) : -1;
@@ -412,7 +433,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const turn = Math.min(360, dt * RPM * 6);
     const from = sweep, to = sweep + turn;
     const sea = env.seaState ?? 0.5;
-    const e = { ...env, sea, gain: state.gain, stc: state.sea };
+    const e = { ...env, sea, gain: state.gain, stc: state.sea, rain: env.rain ?? 0, ftc: state.rain };
     for (let a = from; a < to; a += 360 / BINS) {
       const b = Math.floor(((a % 360) / 360) * BINS) % BINS;
       echoRay(ray, up + (b + 0.5) * (360 / BINS), rangeM, e);
@@ -601,8 +622,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ctx.fillText(textCache.ringsStr, pad + bxPad, pad + 2 * lh + 2 * dpr);
       ctx.fillStyle = P.textDim;
       ctx.fillText(textCache.presStr, pad + bxPad, pad + 3 * lh + 2 * dpr);
-      // Top-right: band, gain, sea clutter.
-      const trW = 78 * dpr, trH = 3 * lh + 8 * dpr;
+      // Top-right: band, gain, sea and rain clutter controls.
+      const trW = 78 * dpr, trH = 4 * lh + 8 * dpr;
       drawBox(W - pad - trW, pad, trW, trH, dpr);
       ctx.textAlign = 'right';
       ctx.fillStyle = P.textHi; ctx.font = fonts.band;
@@ -610,6 +631,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ctx.fillStyle = P.text; ctx.font = fonts.label;
       ctx.fillText(textCache.gainStr, W - pad - bxPad, pad + 2 * lh + 2 * dpr);
       ctx.fillText(textCache.seaStr, W - pad - bxPad, pad + 3 * lh + 2 * dpr);
+      ctx.fillText(textCache.rainStr, W - pad - bxPad, pad + 4 * lh + 2 * dpr);
       // Bottom-left: EBL / VRM readouts when active.
       if (state.ebl.on || state.vrm.on) {
         const rows = (state.ebl.on ? 1 : 0) + (state.vrm.on ? 1 : 0);
@@ -640,7 +662,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       const halfMax = Math.max(40 * dpr, sw * 0.5 - bxPad * 1.5);
       ctx.font = fonts.compact;
       ctx.textBaseline = 'middle';
-      // Top strip: range/rings/presentation (left) and band/gain/sea (right).
+      // Top strip: range/rings/presentation (left) and band/gain/sea/rain (right).
       drawBox(pad, syTop, sw, sh, dpr);
       const topMid = syTop + sh * 0.5;
       ctx.textAlign = 'left';

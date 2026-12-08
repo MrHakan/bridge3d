@@ -249,7 +249,7 @@ export async function createView3d({ host, entries, lite = false }) {
   }
 
   // The fog as last set: a fog bank (js/fog.js) changes it during the run.
-  let shownFogFar = NaN;
+  let shownFogFar = NaN, shownWeather = 0;
   let sightCursor = 0;
   const sightPoint = [0, 0, 0];
   const owners = [];
@@ -380,7 +380,9 @@ export async function createView3d({ host, entries, lite = false }) {
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     updateCamera();
-    if (session.vis.fogFar !== shownFogFar) {
+    // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
+    if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
+    else if (session.vis.fogFar !== shownFogFar) {
       shownFogFar = session.vis.fogFar;
       scene.setFog(session.vis.fogNear, session.vis.fogFar);
       scene.setHaze?.(session.vis.haze ?? 0);
@@ -872,6 +874,7 @@ export async function createView3d({ host, entries, lite = false }) {
   function setConditions() {
     if (!session) return;
     shownFogFar = session.vis.fogFar;
+    shownWeather = session.weather?.rev ?? 0;
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     scene.setHaze?.(session.vis.haze ?? 0);

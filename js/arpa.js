@@ -13,6 +13,7 @@
    ========================================================================== */
 
 import { KN, NM, TARGET_GUIDE, approach, courseSpeed, isDangerous, velocity } from './targets.js';
+import { RAIN_GUIDE } from './radar.js';
 
 const RAD = Math.PI / 180;
 const EARTH_K = 4 / 3 * 6371000;
@@ -90,7 +91,7 @@ export function inSight(own, antenna, e, n, top, heightAt) {
  * @param {{e, n, spec?, size?, height?, small?, id?}[]} objects ships (with spec) and marks (with size/height)
  * @param {{heightAt?, rng, seaState?:number, guide?}} env
  */
-export function radarPlots(own, objects, { heightAt = null, rng = Math.random, seaState = 0.4, guide = TT_GUIDE } = {}) {
+export function radarPlots(own, objects, { heightAt = null, rng = Math.random, seaState = 0.4, rain = 0, guide = TT_GUIDE } = {}) {
   const antenna = radarAntenna(own.spec);
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
   const out = [];
@@ -104,6 +105,8 @@ export function radarPlots(own, objects, { heightAt = null, rng = Math.random, s
     const small = o.spec ? o.spec.L < 25 : true;
     let pd = small ? guide.pdSmall : guide.pdShip;
     if (small && r < guide.clutterNm * NM) pd *= 1 - 0.5 * Math.min(1, seaState);
+    // Rain hides small echoes in its clutter near the ship and weakens every echo (the exercise's model).
+    if (rain > 0) pd *= (small ? 1 - 0.5 * rain * Math.exp(-r / RAIN_GUIDE.reachM) : 1) * (1 - 0.15 * rain);
     if (rng() > pd) continue;
     // The echo's centre wanders along a long hull (glint).
     const L = o.spec?.L ?? 0;
