@@ -206,6 +206,20 @@ test('net world: the referee takes what her ship can do and keeps out what she c
   assert.equal(guest.state, 'bot');
 });
 
+test('net world: the host judges every seat\'s collisions, the instructor\'s own ship\'s too, each pair once', () => {
+  const { world, host, hostSeat, guest, helmed } = exercise();
+  const ai = world.traffic.ships.find((x) => x.mode !== 'helmed' && x.alive !== false);
+  Object.assign(ai, { e: host.own.e, n: host.own.n });
+  let hits = world.collisions();
+  assert.deepEqual(hits.map((h) => [h.seat, h.with]), [[hostSeat.seat, ai.id]], 'the instructor\'s ship and the AI ship');
+  assert.equal(world.collisions().length, 0, 'once');
+  Object.assign(helmed, { e: host.own.e + 2000, n: host.own.n });
+  Object.assign(host.own, { e: host.own.e + 2000 + 5 });
+  hits = world.collisions();
+  assert.deepEqual(hits.map((h) => h.seat).sort(), [hostSeat.seat, guest.seat].sort(), 'a trainee and the instructor: both hit');
+  assert.equal(hits.find((h) => h.seat === guest.seat).with, hostSeat.id);
+});
+
 test('net: a host and a station run one exercise headless, through the wire', () => {
   const seed = 11;
   const { world, host, guest, start } = exercise({ seed });

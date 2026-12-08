@@ -218,13 +218,13 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       return encodeShips({ r: rev, full: true, add: list });
     },
     /**
-     * Collisions the host judges for the trainees' ships: with the traffic and with each other (the
-     * instructor's own ship judges hers in her session). Each pair once. Returns [{seat, with, text}].
+     * Collisions the host judges for every seat's ship (the trainees' and the instructor's): with the
+     * traffic and with each other. Each pair once. Returns [{seat, with, text}], one per seat hit.
      */
     collisions() {
       const out = [];
       const others = [...inner.ships, ...(host ? [host.own] : [])];
-      for (const ship of helmed.values()) {
+      for (const ship of humans()) {
         const seat = seats.get(ship.seat);
         if (!seat || seat.state === 'out') continue;
         for (const o of others) {
@@ -237,7 +237,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
           hits.add(key);
           out.push({ seat: seat.seat, with: b, text: `Collision with ${o.spec.name}.` });
           const os = o.seat !== undefined ? seats.get(o.seat) : null;
-          if (os && os.state !== 'out' && o !== host?.own) out.push({ seat: os.seat, with: a, text: `Collision with ${ship.spec.name}.` });
+          if (os && os.state !== 'out') out.push({ seat: os.seat, with: a, text: `Collision with ${ship.spec.name}.` });
         }
       }
       return out;
