@@ -65,7 +65,8 @@ URL options: `?area=istanbul`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
 `bank` for a fog bank that closes in during the run); `?fx=lite` uses fewer 3D
-effects for slower machines (also the Lite FX button).
+effects for slower machines (also the Lite FX button). A value that is not one
+of the setup dialog's choices is ignored, with a note in the status line.
 
 ## Alerts
 
@@ -226,6 +227,10 @@ A-I/12 asks of simulator training.
   the run: scrub the timeline, play it back, or jump to an alert, the closest
   approach, the least clearance or the end. **Run again** repeats the run with
   the same seed.
+- **End of a run.** A collision, a grounding, the end of the passage, or three
+  minutes off the chart (the exercise's guide; a warning shows as soon as she
+  leaves it) ends the run. The clock stops for good and the ship takes no more
+  orders; the bar says the run is over until **Run again** or **New session**.
 
 The criteria are this exercise's guides, not STCW, COLREG or IMO numbers, and
 the debrief is formative feedback, not a validated assessment of competence.

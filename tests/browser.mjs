@@ -916,8 +916,67 @@ try {
     const after = await page.evaluate(() => ({ prog: bridge3d.session.fog.programme, blasts: bridge3d.session.fog.blasts.length, sounds: bridge3d.session.fog.soundsTotal, status: document.querySelector('#status').textContent }));
     assert.deepEqual(after, before);
     await page.keyboard.press('Escape');
-    await page.click('#fog-prog [data-fog="stopped"]');
+    // Nor its buttons: they are off once the run is over.
+    assert.equal(await page.isDisabled('#fog-prog [data-fog="stopped"]'), true);
     assert.equal(await page.evaluate(() => document.querySelector('#status').textContent), before.status, 'no programme set after the result');
+  });
+
+  await step('a finished run: marked over, the clock and the ship take no more orders', async () => {
+    // Left from the step before: the run ended in a collision and the debrief was closed.
+    assert.equal(await page.textContent('#phase'), 'Run over · see the Debrief');
+    assert.equal(await page.isDisabled('#btn-pause'), true);
+    assert.equal(await page.isDisabled('#btn-warp'), true);
+    const tel = await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(4); s.setHelm(20); return [s.own.telegraph, s.own.helm]; });
+    assert.notEqual(tel[0], 4, 'no engine order after the result');
+    await page.keyboard.press('Space');
+    assert.match(await page.textContent('#status'), /The run is over/);
+    // The conning's controls are off too, and the briefing offers a fresh run, not the ended one.
+    assert.equal(await page.isDisabled('#helm'), true);
+    assert.equal(await page.isDisabled('#telegraph button >> nth=0'), true);
+    assert.equal(await page.isDisabled('#steer-mode button >> nth=0'), true);
+    assert.equal(await page.isDisabled('#fog-prog button >> nth=0'), true);
+    await page.click('#btn-brief');
+    assert.equal(await page.textContent('#brief-start'), 'Run again');
+    await page.click('#brief-start');
+    await page.waitForFunction(() => bridge3d.session && !bridge3d.session.result && document.documentElement.dataset.phase === 'run');
+    assert.equal(await page.isDisabled('#helm'), false);
+  });
+
+  await step('keys after a mouse click, the palette for both displays, a link with unknown options', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=abc&visibility=foggy&no3d=1`);
+    await ready(page);
+    assert.match(await page.textContent('#status'), /Ignored in the link: visibility=foggy, seed=abc/);
+    assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), false, 'the default visibility');
+    // Space after clicking a button with the mouse is the pause key, not a second click.
+    await page.click('#btn-warp');
+    const warp = await page.evaluate(() => bridge3d.session.warpIndex);
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), true);
+    assert.equal(await page.evaluate(() => bridge3d.session.warpIndex), warp, 'the warp button not pressed again');
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false);
+    // Enter after a click does not press the button again either.
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => bridge3d.session.warpIndex), warp, 'Enter does not press the warp button again');
+    // Nor after a dialog round trip: focus handed back to the Keys button is still the mouse's.
+    await page.click('#btn-help');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Space');
+    assert.equal(await page.evaluate(() => document.querySelector('#help').open), false, 'Space does not reopen the keys');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), true, 'Space is the pause key');
+    await page.keyboard.press('Space');
+    // A button reached with Tab is still pressed by Space.
+    await page.click('#fog-prog [data-fog="off"]');
+    await page.keyboard.press('Tab');
+    await page.focus('#btn-warp');
+    const warp2 = await page.evaluate(() => bridge3d.session.warpIndex);
+    await page.keyboard.press('Space');
+    assert.notEqual(await page.evaluate(() => bridge3d.session.warpIndex), warp2, 'Space on the Tab-focused warp button');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false, 'and not the pause key');
+    // The ECDIS palette button sets the radar's too.
+    await page.click('#ecdis-panel [data-act="palette"]');
+    const pal = await page.evaluate(() => [bridge3d.ecdis.state.settings.palette, bridge3d.radar.state.palette]);
+    assert.equal(pal[1], pal[0] === 'day' ? 'day' : 'night');
   });
 
   await step('no page errors', async () => {
