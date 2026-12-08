@@ -517,4 +517,40 @@ test('in rain a ship beyond the visibility is not in sight: Rule 19, while the s
   };
   assert.match(rule('rain'), /Rule 19/);
   assert.doesNotMatch(rule('none'), /Rule 19/);
+  // Rain of 3 nm is not restricted visibility: no fog log, and the briefing says how Rule 19 applies.
+  const s = createSession(openSea, { seed: 7, drill: 2, precip: 'rain', density: 'light' });
+  for (let i = 0; i < 2400 && !s.result; i++) s.step();
+  assert.deepEqual([s.fog.restrictedS, fogRows(s.fog).length], [0, 0]);
+  assert.ok(briefing(s).tasks.some((t) => /Rain: a ship beyond about 3 nm is not in sight.*Rule 19.*No fog signals/.test(t)));
+});
+
+test('setWeather: rain during a bank\'s approach caps it at the rain, and taken off gives the bank back; the same visibility named again keeps the bank', () => {
+  const closeTo = (a, b, eps) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
+  const s = createSession(openSea, { seed: 3, density: 'light', visibility: 'bank' });
+  s.traffic.ships.length = 0;
+  while (!(s.vis.restricted && s.vis.nm < 2.5) && s.time < 1800) s.step();
+  const nm = s.vis.nm, onset = s.vis.onset;
+  assert.ok(nm > PRECIP.rain.nm * 0.5 && !s.vis.closed, `closing at ${nm} nm`);
+  s.setWeather({ precip: 'rain' });
+  closeTo(s.vis.nm, Math.min(nm, PRECIP.rain.nm), 1e-9);
+  s.setWeather({ precip: 'heavy' });
+  closeTo(s.vis.nm, Math.min(nm, PRECIP.heavy.nm), 1e-9);
+  assert.equal(s.vis.label, PRECIP.heavy.label);
+  s.setWeather({ precip: 'none' });
+  closeTo(s.vis.nm, nm, 1e-9);
+  s.setWeather({ visibility: 'bank', sea: 'calm', precip: 'none' });
+  assert.deepEqual([s.vis.onset, s.vis.restricted], [onset, true]);
+  for (let i = 0; i < 2400 && !s.vis.closed; i++) s.step();
+  assert.equal(s.vis.closed, true);
+  s.setWeather({ precip: 'rain' });
+  closeTo(s.vis.nm, VISIBILITY.fog.nm, 1e-9);   // a closed bank thicker than the rain keeps its own
+  s.setWeather({ precip: 'none' });
+  closeTo(s.vis.nm, VISIBILITY.fog.nm, 1e-9);
+});
+
+test('weather ids: prototype keys are unknown ids', () => {
+  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'constructor', sea: 'toString', precip: '__proto__' });
+  assert.deepEqual([s.options.visibility, s.options.sea, s.weather.precip], ['clear', 'moderate', 'none']);
+  for (const patch of [{ visibility: 'constructor' }, { sea: 'constructor' }, { precip: 'toString' }]) assert.equal(s.setWeather(patch), false);
+  assert.deepEqual([s.options.sea, s.weather.rev], ['moderate', 0]);
 });
