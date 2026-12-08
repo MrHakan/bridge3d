@@ -38,10 +38,21 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
     claim(peer, { ship = 'container', loading = 'loaded', name = '', rejoinHash = null, role = 'ship' } = {}) {
       const mine = api.byPeer(peer);
       if (mine) return mine;
-      if (seats.length >= max) return null;
-      const seat = seats.length;
+      // A seat left in the muster is free again, under a new identity.
+      const free = seats.find((x) => x.state === 'free');
+      if (!free && seats.length >= max) return null;
+      const seat = free ? free.seat : seats.length;
       const s = { seat, id: seatId(seat), peer, role, ship, loading, state: 'human', rejoinHash, ...identity(seat, name) };
-      seats.push(s);
+      seats[seat] = s;
+      return s;
+    },
+    /** A trainee leaves the muster, before the exercise: her seat is free for the next. */
+    leave(peer) {
+      const s = api.byPeer(peer);
+      if (!s) return null;
+      for (const k of ['mmsi', 'call', 'name']) used[k].delete(s[k]);
+      s.state = 'free';
+      s.peer = null;
       return s;
     },
     /** Her trainee has gone: the host keeps the ship going. */
@@ -68,7 +79,10 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
     out(seat) { const s = seats[seat]; if (s) s.state = 'out'; return s ?? null; },
     /** What every station is told of the seats (no peers, no rejoin hashes). */
     public() {
-      return seats.map((s) => ({ seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: s.name, mmsi: s.mmsi, call: s.call, state: s.state }));
+      return seats.filter((s) => s.state !== 'free').map((s) => ({
+        seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: s.name, mmsi: s.mmsi, call: s.call, state: s.state,
+        ...(s.start ? { start: s.start } : {})
+      }));
     }
   };
   return api;
