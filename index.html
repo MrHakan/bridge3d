@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.2</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -265,10 +265,12 @@
     <form id="setup-form" method="dialog">
       <h2 id="setup-title">New session</h2>
       <div class="setup-grid play-grid">
-        <label>Play <select name="play"><option value="solo">Solo</option><option value="host">Host a multiplayer exercise</option><option value="join">Join a multiplayer exercise</option></select></label>
-        <label data-net hidden>Connection <select name="net"></select></label>
-        <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
-        <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
+        <label class="play-choice"><span class="play-label">Play</span><select name="play"><option value="solo">Solo</option><option value="host">Host a multiplayer exercise</option><option value="join">Join a multiplayer exercise</option></select></label>
+        <div class="play-net">
+          <label data-net hidden>Connection <select name="net"></select></label>
+          <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
+          <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
+        </div>
       </div>
       <fieldset data-exercise>
         <legend>Area</legend>
@@ -300,24 +302,37 @@
   </dialog>
 
   <dialog id="muster" class="muster" aria-labelledby="muster-title">
+    <header class="muster-head">
+      <div class="muster-title-row">
+        <h2 id="muster-title">Multiplayer exercise</h2>
+        <p id="muster-status" class="fine muster-status" aria-live="polite"></p>
+      </div>
+    </header>
     <div class="muster-body">
-      <h2 id="muster-title">Multiplayer exercise</h2>
-      <p class="muster-code">Exercise code <strong id="muster-code" class="mono">—</strong>
-        <button type="button" id="muster-copy">Copy invite link</button></p>
-      <p id="muster-status" class="fine" aria-live="polite"></p>
-      <p id="muster-brief"></p>
-      <table class="roster">
-        <thead><tr><th>Seat</th><th>Ship</th><th>Type</th><th>MMSI</th><th>Call sign</th><th>Role</th><th>State</th></tr></thead>
-        <tbody id="muster-roster"></tbody>
-      </table>
-      <p id="muster-wait" class="fine" hidden>Waiting for the instructor to start the exercise.</p>
+      <div class="muster-code">
+        <div class="muster-code-box">
+          <span class="muster-code-label">Exercise code</span>
+          <strong id="muster-code" class="mono">—</strong>
+        </div>
+        <button type="button" id="muster-copy">Copy invite link</button>
+      </div>
+      <p id="muster-brief" class="muster-brief"></p>
+      <div class="roster-wrap">
+        <table class="roster">
+          <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col">State</th></tr></thead>
+          <tbody id="muster-roster"></tbody>
+        </table>
+      </div>
+      <p id="muster-wait" class="muster-wait" hidden>Waiting for the instructor to start the exercise.</p>
+    </div>
+    <footer class="muster-foot">
       <p class="fine">The instructor's station runs the traffic and the clock: pause and time warp are the instructor's, and the instructor judges collisions between ships.</p>
       <div class="actions">
         <button type="button" id="muster-leave">Leave the exercise</button>
         <button type="button" id="muster-close">Close</button>
         <button type="button" id="muster-start" class="primary" hidden>Start exercise</button>
       </div>
-    </div>
+    </footer>
   </dialog>
 
   <dialog id="condition" class="condition" aria-labelledby="condition-title">
