@@ -23,7 +23,7 @@ import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
-import { anchorRows } from './anchor.js';
+import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -96,6 +96,11 @@ export function briefing(session, ctx = {}) {
   else if (session.vis.bank) tasks.splice(2, 0, 'Fog is expected: when visibility closes in, sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
+  const berth = session.anchorBerth;
+  if (berth) {
+    const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
+    tasks.splice(1, 0, `Anchor in ${berth.name} (${berth.depth} m, within ${berth.r} m of its centre): about ${sh} shackles of cable there, and brought up, the anchor holding for ${ANCHOR_GUIDE.holdS / 60} minutes.${anchorShortWords(session.anchors, berth)}`);
+  }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
@@ -372,6 +377,10 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
+/** In this sea all her cable is short of the guide's scope at the berth: the other anchor ready. */
+const anchorShortWords = (anchors, berth) => (anchors.scopeShort(berth.depth)
+  ? ' All her cable is short of the guide\'s scope here: have the other anchor ready to let go if she drags.' : '');
+
 const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L', anchors: 'J' });
 
 export function createCoach() {
@@ -405,7 +414,7 @@ export function createCoach() {
       text: (c0) => {
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
         const b = c0.anchorBerth, sh = Math.round(c0.anchors.scopeGuide(b.depth) / 27.5);
-        return `Anchor in ${b.name}, ${b.depth} m of water: about ${sh} shackles of cable here. Come up to the berth slowly, head to wind or current, and take the way off near it. Stand by an anchor in the forecastle panel (${k('anchors')}), let go with a little sternway, lay the cable out with the engine astern, and hold on: she is brought up when the cable checks her.${b.depth > 25 ? ' This deep, walk the anchor back to near the bottom before letting go.' : ''}`;
+        return `Anchor in ${b.name}, ${b.depth} m of water: about ${sh} shackles of cable here. Come up to the berth slowly, head to wind or current, and take the way off near it. Stand by an anchor in the forecastle panel (${k('anchors')}), let go with a little sternway, lay the cable out with the engine astern, and hold on: she is brought up when the cable checks her.${b.depth > 25 ? ' This deep, walk the anchor back to near the bottom before letting go.' : ''}${anchorShortWords(c0.anchors, b)}`;
       }
     },
     {

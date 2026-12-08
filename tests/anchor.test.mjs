@@ -11,7 +11,7 @@ import {
   anchorRows, pickBerth, ANCHOR_GUIDE, SHACKLE
 } from '../js/anchor.js';
 import { STRAIT } from '../js/colreg/sim-core.js';
-import { assess } from '../js/exercise.js';
+import { assess, briefing } from '../js/exercise.js';
 import { createFogLog, fogRows, signalFor, FOG_GUIDE } from '../js/fog.js';
 
 function load(id) {
@@ -24,15 +24,16 @@ const run = (s, secs) => { const end = s.time + secs; while (s.time < end - 1e-6
 const until = (s, cond, limit = 3600) => { const end = s.time + limit; while (!cond() && s.time < end && !s.result) s.step(); return cond(); };
 
 /** Own ship alone in water of one depth, with the anchors: a bench for the cable without a chart. */
-function bench({ ship = 'container', depth = 20, sea = 'moderate', windKn = 16, windFrom = 0, seabed = 'sand', current = null } = {}) {
+function bench({ ship = 'container', depth = 20, sea = 'moderate', windKn = 16, windFrom = 0, seabed = 'sand', current = null, depthAt = null } = {}) {
+  const dAt = depthAt ?? (() => -depth);
   const def = OWN_SHIPS[ship];
   const spec = makeShipSpec(def.type, mulberry32(1), { L: def.L });
   spec.designT = spec.T;
   const own = createOwnShip(spec, { e: 0, n: 0, heading: 0, telegraph: 0 });
-  own.env = { windFrom, windKn, leeway: true, current, depthAt: () => -depth, isLand: () => false };
+  own.env = { windFrom, windKn, leeway: true, current, depthAt: dAt, isLand: () => false };
   const b = { t: 0, own, said: [] };
   b.anchors = createAnchors({
-    own, spec, disp: spec.L * spec.B * spec.T * 0.65 * 1.025, cb: 0.65, depthAt: () => -depth, sea, seabed,
+    own, spec, disp: spec.L * spec.B * spec.T * 0.65 * 1.025, cb: 0.65, depthAt: dAt, sea, seabed,
     clock: () => b.t, say: (text) => b.said.push(text)
   });
   b.run = (secs) => { for (let i = 0; i < secs / 0.25; i++) { stepOwnShip(own, 0.25); b.anchors.step(0.25); b.t += 0.25; } };
@@ -425,4 +426,36 @@ test('anchors: just brought up in fog, the bell is not overdue before the switch
   const row = fogRows(fog).find((r) => r.id === 'fog');
   assert.equal(row.pass, true, row.value);
   assert.equal(fog.overdueS, 0);
+});
+
+test('anchors: aweigh where the bottom under the hawse is shallower, the windlass keeps heaving', () => {
+  // Aweigh in 20 m, and the hawse over 15 m at that moment (she lay 20–40 m off the anchor).
+  let dep = 20;
+  const b = bench({ depthAt: () => -dep });
+  letGoAstern(b, 4);
+  assert.ok(b.until(() => b.anchors.broughtUp, 1800));
+  const a = b.anchors.anchors.port;
+  b.anchors.heaveUp('port');
+  assert.ok(b.until(() => a.state === 'hanging', 7200), 'aweigh');
+  dep = 15;
+  const said = b.said.length;
+  assert.ok(b.until(() => a.state === 'housing' || a.state === 'stowed', 1800), `${a.state} ${a.gear}`);
+  assert.ok(!b.said.slice(said).some((x) => /on the bottom/.test(x)));
+});
+
+test('anchors: stopped with an anchor cleared away in a blow, she drifts under a knot', () => {
+  const b = bench({ ship: 'tug', sea: 'rough', windKn: 28 });
+  b.anchors.standBy('port'); b.run(600);
+  const d = b.own.drift ?? [0, 0];
+  const sog = Math.hypot(d[0] + Math.sin(b.own.heading * Math.PI / 180) * b.own.speed, d[1] + Math.cos(b.own.heading * Math.PI / 180) * b.own.speed) / KN;
+  assert.ok(sog < 1.1, `${sog.toFixed(2)} kn`);
+});
+
+test('anchors: the briefing names the berth, and the other anchor where all her cable is short', () => {
+  const s = createSession(istanbul, { anchor: 'drill', ship: 'tug', sea: 'rough', seed: 3 });
+  const tasks = briefing(s).tasks.join(' ');
+  assert.match(tasks, new RegExp(`Anchor in ${s.anchorBerth.name.replace(/[()]/g, '.')} \\(${s.anchorBerth.depth} m`));
+  assert.match(tasks, /All her cable is short of the guide's scope here: have the other anchor ready/);
+  const big = createSession(istanbul, { anchor: 'drill', ship: 'container', sea: 'calm', seed: 3 });
+  assert.doesNotMatch(briefing(big).tasks.join(' '), /All her cable is short/);
 });

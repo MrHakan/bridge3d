@@ -248,7 +248,7 @@ export function createAnchors(o) {
     get draggingNow() { return list.some((a) => a.state === 'down' && a.gear === 'brake' && a.isDragging); },
     hawse,
     depthHere,
-    standBy, letGo, walkBack, payOutTo, holdOn, heaveUp, step, report, scopeGuide
+    standBy, letGo, walkBack, payOutTo, holdOn, heaveUp, step, report, scopeGuide, scopeShort
   };
 
   function sideOf(id) { return id === 'port' || id === -1 ? anchors.port : anchors.stbd; }
@@ -340,6 +340,12 @@ export function createAnchors(o) {
     return Math.min(gear.cableM, a * depth + b);
   }
 
+  /** All her cable is short of the guide's scope in `depth` metres for the sea. */
+  function scopeShort(depth) {
+    const [a, b] = ANCHOR_GUIDE.scope[o.sea] ?? ANCHOR_GUIDE.scope.moderate;
+    return a * depth + b > gear.cableM + 0.5;
+  }
+
   function shackleReports(a) {
     const n = Math.floor((a.out + 0.01) / SHACKLE);
     if (n !== a.reported && a.state !== 'stowed') {
@@ -386,7 +392,11 @@ export function createAnchors(o) {
             a.gear = 'brake'; a.target = a.out;
             say(`Forecastle: ${sideName(a.side).toLowerCase()} anchor walked back to just clear of the bottom, ${fmtSh(a.out)}.`);
           }
-          if (a.z >= depth) {
+          if (a.z >= depth && a.gear === 'heave') {
+            // Aweigh where it lay, but the bottom under the hawse is shallower: the windlass keeps it
+            // coming, dragged up the slope, instead of a second "on the bottom".
+            a.z = depth; a.out = depth + hawseH;
+          } else if (a.z >= depth) {
             // Only a free fall runs away; walked to the bottom later, an old let-go is history.
             const fell = a.state === 'falling';
             a.z = depth; a.state = 'down'; a.downAt = t; a.out = depth + hawseH;
@@ -498,9 +508,10 @@ export function createAnchors(o) {
     let Fu = Fe * hx + Fn * hy, Fv = Fe * hy - Fn * hx;
     // Wind on her ends (the steering model has only its beam push) and the waves' mean drift: on the
     // anchor, and while she lies stopped with an anchor cleared away, so she drops back before it
-    // touches the bottom. Fading out by 1 kn through the water, where the engine's model takes over.
+    // touches the bottom. Fading out by 1 kn along her head, through the water and in that drift, where
+    // the engine's model takes over.
     const working = list.some((a) => a.state === 'ready' || a.state === 'hanging' || a.state === 'falling');
-    const env1 = down ? 1 : working ? clamp(1 - Math.abs(own.speed) / KN, 0, 1) : 0;
+    const env1 = down ? 1 : working ? clamp(1 - Math.abs(own.speed + u) / KN, 0, 1) : 0;
     if (env1 > 0) {
       const windTo = ((env?.windFrom ?? 0) + 180) * RAD;
       const V = (env?.windKn ?? 0) * KN;
@@ -597,8 +608,8 @@ export const BERTH_DEPTH = Object.freeze([12, 40]);
 export const BERTH_SEARCH_NM = 4;
 
 /**
- * The anchor berth for the drill: the centre of the nearest charted anchorage in 10 m to the depth
- * her cable suits (`maxDepth`), or else the nearest open water, ahead of her first, in the berth's
+ * The anchor berth for the drill: the centre of the nearest charted anchorage within BERTH_SEARCH_NM in
+ * the berth's depths (to the depth her cable suits, `maxDepth`), or else the nearest open water, ahead of her first, in the berth's
  * depths. Either way with room to swing: within `swing(depth)` metres of the centre (the berth, her
  * cable's reach and her length) no land, and at least `keel` metres of water everywhere. Never in the
  * traffic lanes or a narrow channel (Rules 9(g), 10(g)): `inLanes(e, n)` says where those are (with
@@ -634,7 +645,7 @@ export function pickBerth(area, own, depthAt, isLand, {
     for (let k = 0; k < r.length; k += 2) { e += r[k]; n += r[k + 1]; }
     e /= r.length / 2; n /= r.length / 2;
     const d = deep(e, n), far = Math.hypot(e - own.e, n - own.n);
-    if (far > 6 * 1852 || !fits(e, n, d, 10)) continue;
+    if (far > BERTH_SEARCH_NM * 1852 || !fits(e, n, d, BERTH_DEPTH[0])) continue;
     if (!best || far < best.far) best = { e, n, depth: d, far, name: a.name ?? 'the anchorage' };
   }
   if (!best) {
