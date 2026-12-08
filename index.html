@@ -207,6 +207,16 @@
     <button type="button" id="coach-ok">Got it</button>
   </div>
 
+  <!-- Man overboard (M12): from the fall until the run ends. -->
+  <div id="mob-block" class="mob-block" role="group" aria-label="Man overboard" hidden>
+    <span class="mob-title">Man overboard <b id="mob-side"></b></span>
+    <div class="mob-buttons">
+      <button type="button" id="btn-mob" class="mob-mark" title="Put in the MOB mark: the ship's position now (O)">MOB</button>
+      <button type="button" id="btn-boat" class="mob-boat" title="Launch the rescue boat: the ship at 5 kn or less through the water, SOLAS III/17.3 (L)">LAUNCH BOAT</button>
+    </div>
+    <span id="mob-status" class="mob-status" role="status" aria-live="polite"></span>
+  </div>
+
   <dialog id="setup" aria-labelledby="setup-title">
     <form id="setup-form" method="dialog">
       <h2 id="setup-title">New session</h2>
@@ -223,6 +233,7 @@
         <label>Rain <select name="precip"></select></label>
         <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
         <label>AIS <select name="ais"></select></label>
+        <label>Man overboard <select name="mob"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>

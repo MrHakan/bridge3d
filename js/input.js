@@ -25,6 +25,8 @@ export const ACTIONS = Object.freeze([
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
   { id: 'bearing', group: 'Lookout', label: "Take the bearing of the view's centre", keys: ['t'] },
+  { id: 'mobMark', group: 'Man overboard', label: "Put in the MOB mark (the ship's position now)", keys: ['o'] },
+  { id: 'launchBoat', group: 'Man overboard', label: 'Launch the rescue boat', keys: ['l'] },
   { id: 'ack', group: 'Alerts', label: 'Acknowledge the top alert', keys: ['k'] },
   { id: 'silence', group: 'Alerts', label: 'Silence the sound for 30 s', keys: ['m'] },
   { id: 'cancelTrack', group: 'Radar', label: 'Cancel the selected track (Shift: every track)', keys: ['Delete'] },

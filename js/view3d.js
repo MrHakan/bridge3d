@@ -18,6 +18,7 @@ import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
+import { createMobVisual } from './mob3d.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
@@ -368,6 +369,8 @@ export async function createView3d({ host, entries, lite = false }) {
     heading: 0, speed: 0, dayMix: 0, fogNear: 1500, fogFar: 14000, haze: 0,
     restricted: false, lookYaw: 0, lookPitch: 0, lookFov: DEFAULT_FOV, ownVisual: null
   };
+  let mobVisual = null;
+  const mobOpts = { chop: 0, deckY: 4, night: false };
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -387,6 +390,15 @@ export async function createView3d({ host, entries, lite = false }) {
     }
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
+    // Built at the first fall; until then a run without a drill pays nothing for it.
+    if (session.mob && (session.mob.state !== 'idle' || mobVisual)) {
+      mobVisual ??= createMobVisual(THREE, root);
+      const sp = session.own.spec;
+      mobOpts.chop = session.sea.chop;
+      mobOpts.deckY = Math.max(4, sp.D - sp.T + 3);
+      mobOpts.night = dayMix < 0.5;
+      mobVisual.update(session.mob, session.time + session.acc, mobOpts);
+    }
     updateCamera();
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
@@ -964,6 +976,7 @@ export async function createView3d({ host, entries, lite = false }) {
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
+      mobVisual?.dispose();
       aids?.dispose();
       cityLights?.dispose();
       dotTexture.dispose();

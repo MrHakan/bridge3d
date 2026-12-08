@@ -33,6 +33,8 @@ const APP_SHELL = [
   './js/keel.js',
   './js/exercise.js',
   './js/fog.js',
+  './js/mob.js',
+  './js/mob3d.js',
   './js/replay.js',
   './js/panes.js',
   './js/input.js',

@@ -3302,6 +3302,43 @@ html[data-daylight="night"] .simctl button.primary:hover {
 }
 [data-fx="lite"] .coach { box-shadow: none; }
 .coach[hidden] { display: none; }
+
+/* Man overboard (M12): a panel at the top right from the fall until the run ends. */
+.mob-block {
+  position: fixed;
+  top: 44px;
+  right: 12px;
+  z-index: 21;
+  width: min(280px, calc(100vw - 24px));
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(40, 8, 10, 0.92);
+  border: 1px solid var(--alarm);
+  border-radius: 4px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+.mob-block[hidden] { display: none; }
+/* Narrower than the coach card and the panel side by side: the card moves left of the panel. */
+@media (max-width: 1140px) {
+  body:has(.mob-block:not([hidden])) .coach { left: 12px; transform: none; width: max(220px, min(540px, calc(100vw - 316px))); }
+}
+@media (max-width: 640px) {
+  /* A phone: the panel sits at the bottom; body is 100% high and border-box, so the layout above
+     gives up the panel's height rather than going under it. */
+  .mob-block { top: auto; bottom: 12px; }
+  body:has(.mob-block:not([hidden])) { padding-bottom: 136px; }
+  body:has(.mob-block:not([hidden])) .coach { width: calc(100vw - 24px); }
+}
+.mob-title { color: var(--alarm); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.mob-title b { color: #ffd7d7; margin-left: 4px; }
+.mob-buttons { display: grid; grid-template-columns: 1fr 2fr; gap: 6px; }
+.mob-buttons button { padding: 5px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
+.mob-mark { background: #5a0d12; border-color: var(--alarm); color: #fff; }
+.mob-mark[data-set] { background: var(--alarm); color: #1a0000; }
+.mob-boat:disabled { opacity: 0.5; }
+.mob-status { color: #f3dede; font-size: 11.5px; line-height: 1.4; min-height: 1.4em; }
+.ec-box dd.ec-mob { color: var(--alarm); font-weight: 700; }
 .coach p {
   margin: 0;
   font-size: 12.5px;
