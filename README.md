@@ -349,12 +349,30 @@ trainee on her own bridge and every ship in the others' traffic.
   pause and time warp are the instructor's, and the instructor's station judges
   collisions between ships. Every ship has her seat's MMSI and call sign on
   AIS. The chip in the app bar (code · ships) opens the roster during the run.
+  Time warp goes to ×8 on a direct connection and ×4 through the relays.
+- **Joining late, dropping out, coming back.** A trainee who joins an exercise
+  under way starts clear of every ship, on the instructor's clock; in a full
+  exercise she takes the ship the instructor's station has steered longest. A
+  trainee whose station goes quiet leaves her ship to the instructor's station,
+  which keeps her going (in the straits along her traffic lane at up to 10 kn,
+  then stopped; elsewhere on her course and speed). Back after a reload in the
+  same tab, she has her own ship again, where it is by then.
+- **Referee.** The instructor's station checks every ship's reports against
+  what she can do; after ten that go beyond it, the ship is the instructor's for
+  the rest of the exercise. A ship whose run is over lies stopped, not under
+  command, in everyone's traffic.
+- **The end.** When the instructor ends the exercise, or her station has been
+  gone for 30 s, each trainee's run is over and the debrief has it.
 - **Connection.** *Internet* uses the site's netplay: a direct connection
   between the browsers where it can, otherwise public relays. *This browser
   (tabs)* runs an exercise between tabs of one browser.
 - **Privacy.** While an exercise runs, its code, the ships' names and their
   positions pass through that connection; nothing is stored and no account is
-  needed. The netplay script loads only when you host or join.
+  needed. The netplay script loads only when you host or join; over the
+  Internet it loads PeerJS (from unpkg or jsDelivr), which finds the other
+  browsers through the PeerJS broker and public STUN servers. A trainee's
+  rejoin key stays in her tab (`sessionStorage`); the instructor's station
+  holds only its hash.
 
 ## Areas and data
 
@@ -421,7 +439,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, then the muster and the exercise over netplay, this release).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, then the exercise's life — joining late, dropping out and coming back, the referee, the end — this release).
 
 ## License
 

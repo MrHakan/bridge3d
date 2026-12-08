@@ -14,6 +14,18 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
   const rng = mulberry32((seed ^ 0x5ea75) >>> 0);
   const seats = [];
   const used = { mmsi: new Set(), call: new Set(), name: new Set() };
+  const barred = new Set();   // peers the referee took off their ship
+  let botClock = 0;
+
+  /** A trainee takes the seat's ship (her own back, or one the host was steering). */
+  function take(s, peer, rejoinHash) {
+    s.peer = peer;
+    s.state = 'human';
+    s.lastPeer = null;
+    s.rejoinHash = rejoinHash ?? null;
+    s.takes = (s.takes ?? 0) + 1;
+    return s;
+  }
 
   function identity(seat, wanted) {
     let mmsi;
@@ -29,18 +41,28 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
   const api = {
     list: seats,
     get(seat) { return seats[seat] ?? null; },
-    byPeer(peer) { return seats.find((x) => x.peer === peer && x.state !== 'free') ?? null; },
+    byPeer(peer) { return peer == null ? null : seats.find((x) => x.peer === peer && x.state !== 'free') ?? null; },
     byId(id) { return seats.find((x) => x.id === id) ?? null; },
+    /** Whether the referee took this peer off her ship (she gets no other). */
+    barred: (peer) => barred.has(peer),
     /**
-     * Seats a peer: her own seat again if she has one, else a free seat. Returns the seat, or null when
-     * the exercise is full. `ship` and `loading` are the set-up's ids; `name` her ship's name.
+     * Seats a peer. In order: her seat if she has one; the seat she dropped from, when the same link
+     * comes back; a free seat; and in a full exercise the ship the host has steered longest. Returns the
+     * seat (its `takes` counts the times a trainee took a ship already under way), or null when full.
+     * `ship` and `loading` are the set-up's ids; `name` her ship's name.
      */
     claim(peer, { ship = 'container', loading = 'loaded', name = '', rejoinHash = null } = {}, role = 'ship') {
+      if (peer == null || barred.has(peer)) return null;
       const mine = api.byPeer(peer);
       if (mine) return mine;
+      const back = seats.find((x) => x.state === 'bot' && x.lastPeer === peer);
+      if (back) return take(back, peer, rejoinHash ?? back.rejoinHash);
       // A seat left in the muster is free again, under a new identity.
       const free = seats.find((x) => x.state === 'free');
-      if (!free && seats.length >= max) return null;
+      if (!free && seats.length >= max) {
+        const bot = seats.filter((x) => x.state === 'bot').sort((a, b) => a.botSince - b.botSince)[0];
+        return bot ? take(bot, peer, rejoinHash) : null;
+      }
       const seat = free ? free.seat : seats.length;
       const s = { seat, id: seatId(seat), peer, role, ship, loading, state: 'human', rejoinHash, ...identity(seat, name) };
       seats[seat] = s;
@@ -55,25 +77,31 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
       s.peer = null;
       return s;
     },
-    /** Her trainee has gone: the host keeps the ship going. */
-    release(peer) {
+    /**
+     * Her trainee has gone (or, `refused`, the referee took her off): the host keeps the ship going.
+     * A trainee who dropped gets her seat back on the same link; one refused gets none.
+     */
+    release(peer, { refused = false } = {}) {
       const s = api.byPeer(peer);
       if (!s || s.state !== 'human') return null;
       s.state = 'bot';
+      s.lastPeer = refused ? null : peer;
+      if (refused) { barred.add(peer); s.rejoinHash = null; }
       s.peer = null;
+      s.botSince = ++botClock;
       return s;
     },
     /**
      * A trainee back after a reload: the seat whose rejoin hash she proves (`hash` of the key she kept)
-     * is hers again. Returns the seat, or null.
+     * is hers again, whether the host steers it by now or her old link has not yet gone quiet; she keeps
+     * `nextHash` for the next time. Returns the seat (one that is out stays out, and is not hers to
+     * take), or null.
      */
     rejoin(peer, hash, nextHash) {
-      const s = seats.find((x) => x.state === 'bot' && x.rejoinHash && x.rejoinHash === hash);
-      if (!s) return null;
-      s.peer = peer;
-      s.state = 'human';
-      s.rejoinHash = nextHash ?? null;
-      return s;
+      if (peer == null || barred.has(peer) || !hash) return null;
+      const s = seats.find((x) => x.state !== 'free' && x.rejoinHash && x.rejoinHash === hash);
+      if (!s || s.state === 'out') return s ?? null;
+      return take(s, peer, nextHash);
     },
     /** The seat's run is over (a collision, grounding or the like): her ship stays where she is. */
     out(seat) { const s = seats[seat]; if (s) s.state = 'out'; return s ?? null; },

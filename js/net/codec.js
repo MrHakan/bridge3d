@@ -7,7 +7,7 @@ import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
-export const NET_VERSION = 1;
+export const NET_VERSION = 2;
 /** The most ships one snapshot or ships message carries (traffic and trainees). */
 export const MAX_SHIPS = 80;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -71,11 +71,20 @@ export function decodePose(row, human = false, withId = false) {
  * (`humans`, with ids) and the moving traffic (`ai`). Ships at anchor or alongside come in `b3d:ships`.
  */
 export function encodeSnap({ k, w, p, r = 0, humans = [], ai = [] }) {
-  return {
+  return cutOff({
     k, w, p: p ? 1 : 0, r,
     h: humans.slice(0, MAX_SEATS).map((s) => [s.id, ...encodePose(s, true)]),
     a: ai.slice(0, MAX_SHIPS).map((s) => [s.id, ...encodePose(s)])
-  };
+  }, Math.max(0, humans.length - MAX_SEATS) + Math.max(0, ai.length - MAX_SHIPS));
+}
+
+/**
+ * A message that had to leave ships out says how many in `cut` (not sent: the sender's to log), so a
+ * limit reached never passes in silence.
+ */
+function cutOff(msg, cut) {
+  if (cut > 0) Object.defineProperty(msg, 'cut', { value: cut, enumerable: false });
+  return msg;
 }
 
 export function decodeSnap(m) {
@@ -113,6 +122,8 @@ export function decodeOwn(m) {
 }
 
 const MMSI_RE = /^\d{9}$/, CALL_RE = /^[A-Z0-9]{0,7}$/;
+/** An AIS ship-type text: the AIS character set (cased as the host wrote it), at most 24 characters. */
+const typeText = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 .,'\-/()&]/g, '').slice(0, 24).trim();
 
 /** A ship as the stations need her once: built from her type, length and seed as the host built her. */
 export function encodeShip(ship) {
@@ -129,7 +140,7 @@ export function encodeShip(ship) {
 
 export function encodeAisStatic(st) {
   return {
-    mmsi: st.mmsi, cls: st.cls, call: st.callsign ?? '', name: aisText(st.name ?? ''), type: String(st.type ?? 'Other').slice(0, 24),
+    mmsi: st.mmsi, cls: st.cls, call: st.callsign ?? '', name: aisText(st.name ?? ''), type: typeText(st.type ?? 'Other'),
     dims: [st.dims.a, st.dims.b, st.dims.c, st.dims.d], draught: st.draught ?? null, hh: st.hasHeading ? 1 : 0, hr: st.hasRot ? 1 : 0
   };
 }
@@ -143,7 +154,7 @@ export function decodeAisStatic(a) {
   if (a.draught !== null && !isNum(a.draught, 0, 30)) return undefined;
   const [da, db, dc, dd] = a.dims;
   return {
-    mmsi: a.mmsi, cls: a.cls, callsign: a.call, name: aisText(a.name), type: a.type.slice(0, 24),
+    mmsi: a.mmsi, cls: a.cls, callsign: a.call, name: aisText(a.name), type: typeText(a.type),
     dims: { a: da, b: db, c: dc, d: dd }, length: da + db, beam: dc + dd, draught: a.draught,
     hasHeading: a.hh === 1, hasRot: a.hr === 1
   };
@@ -176,7 +187,11 @@ export function decodeShip(m) {
 export function encodeShips({ r, full = false, add = [], del = [] }) {
   // A ship whose particulars are not numbers would make the whole list undecodable: she is left out.
   const sound = add.filter((s) => Number.isFinite(s.spec?.L) && Number.isFinite(s.spec?.T));
-  return { r, full: full ? 1 : 0, add: sound.slice(0, MAX_SHIPS + MAX_SEATS).map(encodeShip), del: del.slice(0, MAX_SHIPS + MAX_SEATS) };
+  const max = MAX_SHIPS + MAX_SEATS;
+  return cutOff(
+    { r, full: full ? 1 : 0, add: sound.slice(0, max).map(encodeShip), del: del.slice(0, max) },
+    Math.max(0, sound.length - max) + Math.max(0, del.length - max) + (add.length - sound.length)
+  );
 }
 
 export function decodeShips(m) {
@@ -264,26 +279,55 @@ export const encodeReq = (what) => ({ what });
 export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes(m.what) ? m.what : null);
 
 /**
- * The host's word to one station: `strike` (a collision the host judged, with the ship `with`), or
- * `full` (no seat left; `text` says so).
+ * The host's word to one station: `strike` (a collision the host judged, with the ship `with`), `take`
+ * (her ship back from the host, in `state`), `full` (no seat for her) or `off` (the host took her ship
+ * from her); `text` says what happened.
  */
-export const CMD_KINDS = Object.freeze(['strike', 'full']);
-export function encodeCmd({ kind, with: withId = 0, text = '' }) {
-  return { kind, with: withId, text: String(text).slice(0, 120) };
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off']);
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null }) {
+  const m = { kind, with: withId, text: String(text).slice(0, 120) };
+  // Her state: the host's step, her pose and motion as a trainee's snapshot row, and her telegraph.
+  if (kind === 'take' && state) m.state = [state.k, ...encodePose({ ...state, status: 'underway' }, true), Number.isInteger(state.telegraph) ? state.telegraph : null];
+  return m;
 }
 
 export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
   if (m.kind === 'strike' && !isId(m.with)) return null;
-  return { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
+  const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
+  if (m.kind === 'take') {
+    const s = m.state;
+    if (!Array.isArray(s) || s.length !== 10 || !isInt(s[0], 0, 1e9) || (s[9] !== null && !isInt(s[9], -9, 9))) return null;
+    const pose = decodePose(s.slice(1, 9), true);
+    if (!pose) return null;
+    out.state = { k: s[0], e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed, rot: pose.rot, drift: pose.drift, telegraph: s[9] };
+  }
+  return out;
 }
 
-/** A rejoin proof or its hash: 64 hex digits. */
-const HEX64 = /^[0-9a-f]{64}$/;
+/** The host ends the exercise for every station: what it says. */
+export const encodeEnd = ({ text }) => ({ text: String(text ?? '').slice(0, 120) });
+export const decodeEnd = (m) => (m && typeof m === 'object' && typeof m.text === 'string' ? { text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') } : null);
 
-/** A station asks for a seat: her ship's type, loading and name, and (back after a reload) her rejoin hash. */
-export function encodeHello({ ship, loading, name, rejoin = null }) {
-  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}) };
+/** A station's run is over (a result of her own, or the host's verdict): its kind and what happened. */
+export const encodeDebrief = (result) => ({ result: { kind: String(result.kind).slice(0, 16), text: String(result.text ?? '').slice(0, 160) } });
+export function decodeDebrief(m) {
+  const r = m && typeof m === 'object' ? m.result : null;
+  if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
+  return { result: { kind: r.kind, text: r.text.slice(0, 160).replace(/[\u0000-\u001f]/g, ' ') } };
+}
+
+/** A rejoin key's hash: 64 hex digits (SHA-256). */
+const HEX64 = /^[0-9a-f]{64}$/;
+/** A rejoin key: 32 hex digits (128 bits). */
+const HEX32 = /^[0-9a-f]{32}$/;
+
+/**
+ * A station asks for a seat: her ship's type, loading and name; `rejoin`, the hash of the key she will
+ * keep for this exercise; and, back after a reload, `proof`: the key whose hash the host holds for her.
+ */
+export function encodeHello({ ship, loading, name, rejoin = null, proof = null }) {
+  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}), ...(proof ? { proof } : {}) };
 }
 
 /** The inverse of encodeHello: null for anything malformed, `{mismatch: true}` for another version. */
@@ -293,5 +337,6 @@ export function decodeHello(m) {
   if (typeof m.ship !== 'string' || !Object.hasOwn(OWN_SHIPS, m.ship)) return null;
   if (typeof m.loading !== 'string' || !Object.hasOwn(LOADINGS, m.loading)) return null;
   if (typeof m.name !== 'string' || (m.rejoin !== undefined && (typeof m.rejoin !== 'string' || !HEX64.test(m.rejoin)))) return null;
-  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null };
+  if (m.proof !== undefined && (typeof m.proof !== 'string' || !HEX32.test(m.proof))) return null;
+  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null };
 }

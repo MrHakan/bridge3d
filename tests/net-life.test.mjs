@@ -1,0 +1,349 @@
+// The multiplayer exercise's life (M15c): a station that drops, comes back or joins late, the
+// referee's last word, a run that ends, the host that goes, and the time warp the link allows.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeArea } from '../js/areas/areas.js';
+import { createSession, STEP, WARPS } from '../js/sim.js';
+import { KN } from '../js/colreg/sim-core.js';
+import { MSG, encodeCmd, decodeCmd, encodeOwn, encodeShips, encodeSnap, MAX_SHIPS, decodeShips, seatId } from '../js/net/codec.js';
+import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP } from '../js/net/session.js';
+import { createSeats } from '../js/net/seats.js';
+import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
+import { createClock } from '../js/net/clock.js';
+import { createRemoteTraffic, STALE_S } from '../js/net/mirror.js';
+import { createHub } from './helpers/fake-net.mjs';
+import { roomCode, inviteLink, netplayUrl, loadNetplay, NETPLAY_VERSION } from '../js/net/link.js';
+
+function load(id) {
+  const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
+  const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
+  return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
+}
+const istanbul = load('istanbul');
+const wire = (m) => JSON.parse(JSON.stringify(m));
+const OPTS = { density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', daylight: 'day', mode: 'training', drill: 1 };
+const gap = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+/** A tab's sessionStorage. */
+const tabStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
+
+/** An exercise: the host and its stations, run frame by frame over the in-memory netplay. */
+function exercise({ kind = 'peer', seed = 21 } = {}) {
+  const hub = createHub({ kind });
+  const hostLink = hub.host();
+  const host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
+  const notes = [];
+  host.on('note', (t) => notes.push(t));
+  const x = { hub, hostLink, host, seed, ms: 0, stations: [], notes };
+  x.join = (id, me = {}) => {
+    const link = hub.guest(id);
+    const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id, ...me }, { now: () => x.ms });
+    const s = { id, link, st, start: null, session: null, events: [] };
+    st.on('start', (v) => { s.start = v; });
+    for (const t of ['refused', 'ended', 'down', 'note']) st.on(t, (v) => s.events.push([t, v]));
+    x.stations.push(s);
+    st.tick(0.1, x.ms);
+    return s;
+  };
+  /** Makes a station's session once it was told to start (as the page does). */
+  x.attach = (s) => {
+    if (s.session || !s.start) return;
+    s.session = createSession(istanbul, { seed: s.start.setup.seed, ...s.start.setup.opts, net: s.start.net });
+    s.st.attach(s.session);
+  };
+  x.begin = () => {
+    hub.flush();
+    x.hs = createSession(istanbul, { seed, ...OPTS, net: host.prepare() });
+    host.begin(x.hs);
+    hub.flush();
+    for (const s of x.stations) x.attach(s);
+  };
+  x.run = (seconds, dt = 1 / 30) => {
+    for (let t = 0; t < seconds; t += dt) {
+      x.ms += dt * 1000;
+      x.hs.advance(dt);
+      host.tick(dt);
+      for (const s of x.stations) { s.st.tick(dt, x.ms); x.attach(s); }
+      hub.flush();
+    }
+  };
+  return x;
+}
+
+test('net life: a station that goes quiet leaves her ship to the host, who keeps her going (on a lane, with its flow)', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(20);
+  const seat = a.st.seat;
+  a.link.leave();
+  x.stations.splice(x.stations.indexOf(a), 1);
+  x.hub.flush();
+  assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+  assert.ok(x.notes.some((t) => /host steers her/.test(t)), 'the instructor is told');
+  const ship = x.host.world.shipOf(seat.seat);
+  const from = { e: ship.e, n: ship.n };
+  x.run(60);
+  assert.ok(gap(ship, from) > 25, 'she made way under the host');
+  if (ship.mode === 'route') assert.ok(ship.speed <= BOT_MAX_KN * KN + 1e-9, 'at no more than the bot\'s speed');
+  // On the wire she is still her seat's ship, never one of the traffic's.
+  const snap = wire(x.host.world.snapshot(1, 1, false));
+  assert.ok(snap.h.some((r) => r[0] === seat.id));
+  assert.ok(!snap.a.some((r) => r[0] === ship.id));
+});
+
+test('net life: back after a reload, a trainee proves her rejoin key and has her own ship again, where the host has her', async () => {
+  const x = exercise();
+  const store = tabStore();
+  const a = x.join('g0', await rejoinKeys('ROOM', store));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(20);
+  const seat = a.st.seat;
+  assert.match(store.getItem('bridge3d.rejoin.ROOM'), /^[0-9a-f]{32}$/, 'her key kept in the tab once seated');
+  assert.equal(x.host.seats.get(seat.seat).rejoinHash, await sha256Hex(store.getItem('bridge3d.rejoin.ROOM')), 'the host holds only its hash');
+  // The page reloads: a new link, while the old one has not yet gone quiet.
+  a.st.close();
+  x.stations.splice(x.stations.indexOf(a), 1);
+  x.run(3);
+  const b = x.join('g0-again', await rejoinKeys('ROOM', store));
+  assert.ok(b.st && store.getItem('bridge3d.rejoin.ROOM'), 'the old key stays until she is seated');
+  x.hub.flush();
+  await settle();
+  x.hub.flush();
+  assert.equal(b.st.seat?.seat, seat.seat, 'her own seat');
+  assert.equal(x.host.seats.get(seat.seat).peer, 'g0-again');
+  x.attach(b);
+  assert.ok(b.session, 'her session made');
+  const onHost = x.host.world.shipOf(seat.seat);
+  assert.ok(gap(b.session.own, onHost) < 5, 'and her ship where the host had her');
+  assert.ok(b.session.record.events.some((e) => /Taken over from the host/.test(e.text)), 'noted in her record');
+  x.run(10);
+  assert.ok(gap(b.session.own, onHost) < 30, 'her reports taken again (the referee started afresh)');
+  assert.equal(onHost.net.strikes, 0);
+  // The old link going quiet now changes nothing.
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  assert.equal(x.host.seats.get(seat.seat).state, 'human');
+  // A key she never had gets her a seat of her own, not this one.
+  const c = x.join('g9', { rejoin: await sha256Hex('f'.repeat(32)), proof: 'e'.repeat(32) });
+  x.hub.flush();
+  await settle();
+  x.hub.flush();
+  assert.notEqual(c.st.seat?.seat, seat.seat);
+});
+
+test('net life: the same link back after netplay took her for gone is handed her ship as the host has it', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(10);
+  const seat = a.st.seat.seat;
+  x.hostLink.emit('player-leave', { id: 'g0' });   // six seconds of silence, her link alive
+  assert.equal(x.host.seats.get(seat).state, 'bot');
+  const ship = x.host.world.shipOf(seat);
+  ship.e += 40;                                     // the host's bot and her station part ways
+  x.run(3);
+  assert.equal(x.host.seats.get(seat).state, 'human', 'hers again from her next report');
+  assert.ok(a.events.some(([t]) => t === 'note'), 'her station is told');
+  assert.ok(gap(a.session.own, ship) < 30, 'her station took the host\'s pose');
+});
+
+test('net life: a newcomer to a full exercise takes the ship the host has steered longest; the referee\'s refusals bar a peer', () => {
+  const seats = createSeats({ seed: 3, max: 3 });
+  seats.claim('host', { name: 'Instructor' }, 'instructor');
+  const a = seats.claim('a'), b = seats.claim('b');
+  assert.equal(seats.claim('c'), null, 'full');
+  seats.release('b');
+  seats.release('a');
+  const c = seats.claim('c', { name: 'Late' });
+  assert.equal(c, b, 'the longest under the host');
+  assert.equal(c.peer, 'c');
+  assert.equal(c.name, b.name, 'under her seat\'s identity');
+  assert.equal(seats.claim('a'), a, 'a dropped link back: her own seat');
+  assert.equal(seats.byPeer(null), null);
+  seats.release('a', { refused: true });
+  assert.equal(seats.claim('a'), null, 'refused: no seat again');
+  assert.ok(seats.barred('a'));
+});
+
+test('net life: ten reports beyond her ship take it from her station; her run ends there, and she gets no other', async () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  x.run(5);
+  const seat = a.st.seat.seat;
+  const own = a.session.own;
+  for (let i = 0; i < 10; i++) {
+    x.hub.forge('g0', 'host', MSG.own, wire(encodeOwn({ n: 1000 + i, k: Math.round(x.hs.time / STEP), own: { ...own, e: own.e + 5000 }, steerMode: 'hand', setHeading: 0 })));
+    x.hub.flush();
+  }
+  assert.equal(x.host.seats.get(seat).state, 'bot');
+  assert.equal(a.session.result?.kind, 'ended', 'her run is over');
+  assert.ok(a.events.some(([t, v]) => t === 'ended' && /beyond/.test(v)));
+  // A fresh hello from the same link is refused.
+  x.hub.forge('g0', 'host', MSG.hello, { v: 2, ship: 'ferry', loading: 'loaded', name: 'again' });
+  let said = null;
+  const off = a.link.on(MSG.cmd, (d) => { said = decodeCmd(d); });
+  x.hub.flush();
+  off();
+  assert.equal(said?.kind, 'off');
+});
+
+test('net life: a run that ends is out for everyone (her ship stopped, not under command); others run on', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  a.session.setTelegraph(3); b.session.setTelegraph(3);
+  x.run(10);
+  a.session.end('Test: her run is over.');
+  x.run(2);
+  const seat = a.st.seat.seat;
+  assert.equal(x.host.seats.get(seat).state, 'out');
+  const ship = x.host.world.shipOf(seat);
+  assert.equal(ship.status, 'nuc');
+  const at = { e: ship.e, n: ship.n };
+  x.run(10);
+  assert.ok(gap(ship, at) < 1, 'she lies where she ended');
+  assert.equal(b.session.result, null, 'the other trainee runs on');
+  assert.equal(b.st.mirror.byId(a.st.seat.id)?.status, 'nuc', 'and sees her not under command');
+});
+
+test('net life: the host ends the exercise, or goes quiet for long enough: each station\'s run is over', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  x.run(3);
+  x.host.close();
+  x.hub.flush();
+  assert.equal(a.session.result?.kind, 'ended');
+  assert.match(a.session.result.text, /ended the exercise/);
+
+  const y = exercise();
+  const c = y.join('g0');
+  y.begin();
+  y.run(3);
+  c.link.emit('net:down', 'the host went quiet');
+  y.run(10);
+  c.link.emit('net:up');
+  y.run(HOST_GONE_S);
+  assert.equal(c.session.result, null, 'back in time: runs on');
+  c.link.emit('net:down', 'the host went quiet');
+  for (let t = 0; t < HOST_GONE_S + 1; t += 0.5) { y.ms += 500; c.st.tick(0.5, y.ms); }
+  assert.equal(c.session.result?.kind, 'ended');
+  assert.ok(b.session.result, 'and the first exercise\'s second station too');
+});
+
+test('net life: a trainee who joins under way starts clear of every ship, on the host\'s clock', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.hs.setTelegraph(3);
+  x.run(30);
+  const late = x.join('late');
+  x.run(5);
+  assert.ok(late.session, 'her run started');
+  const t0 = late.start.net.t0;
+  assert.ok(t0 > 25, `at the host's time (${t0})`);
+  assert.ok(Math.abs(late.session.time + late.st.clock.offset - x.hs.time) <= 1 + STEP, 'and keeps it');
+  const seat = late.st.seat;
+  const others = [x.hs.own, x.host.world.shipOf(a.st.seat.seat)];
+  for (const o of others) assert.ok(gap(seat.start, o) >= START_SPACING_M - 1, 'clear of the others');
+});
+
+test('net life: through the relays the time warp goes to ×4 at most; direct, ×8', () => {
+  for (const [kind, max] of [['relay', MAX_WARP.relays], ['peer', MAX_WARP.direct]]) {
+    const x = exercise({ kind });
+    x.join('g0');
+    x.begin();
+    x.hs.setWarp(WARPS.length - 1);
+    x.run(1);
+    assert.equal(WARPS[x.hs.warpIndex], max, kind);
+    assert.equal(WARPS[x.host.maxWarp()], max);
+  }
+});
+
+test('net life: a vessel that weighs anchor goes to the stations as gone and added again; a list ship never placed goes stale', () => {
+  const seats = createSeats({ seed: 5 });
+  const world = createWorld({ area: istanbul, seed: 5, density: 'heavy', seats });
+  const still = world.traffic.ships.find((s) => s.mode === 'anchored' || s.mode === 'moored');
+  assert.ok(still, 'a vessel at anchor or moored in the area');
+  world.shipsDelta();
+  still.mode = 'route';
+  const d = decodeShips(wire(world.shipsDelta()));
+  assert.ok(d.del.includes(still.id) && d.add.some((s) => s.id === still.id), 'del and add in one');
+  assert.equal(d.add.find((s) => s.id === still.id).mode, 'route');
+  assert.equal(world.shipsDelta(), null, 'once');
+
+  const m = createRemoteTraffic({ selfId: -10 });
+  m.applyShips(decodeShips(wire(encodeShips({ r: 0, full: true, add: [{ ...still, id: 77, mode: 'route' }] }))));
+  assert.ok(m.byId(77));
+  for (let t = 0; t <= STALE_S + 1; t += 1) { m.step(1); m.applySnap({ humans: [], ai: [] }, m.time); }
+  assert.equal(m.byId(77), undefined, 'listed and never placed: gone after STALE_S');
+});
+
+test('net life: the clock is not pulled back by a late snapshot, and sees a pause at the same step', () => {
+  const c = createClock({ t0: 10 });
+  assert.equal(c.offset, 10);
+  c.onSnap(100, 1, false, 0);                       // host at step 100 at 0 ms
+  const before = c.target(1000);
+  assert.ok(Math.abs(before - (100 * STEP + 1 - 10)) < 1e-9, 'run on a second (the lead)');
+  c.onSnap(101, 1, false, 900);                    // a late snapshot: the host was predicted further on
+  assert.ok(c.target(1000) >= before - 1e-9, 'not pulled back');
+  assert.equal(c.onSnap(101, 1, false, 950), null, 'a duplicate');
+  assert.notEqual(c.onSnap(101, 1, true, 1000), null, 'the host paused at the same step');
+  assert.ok(c.paused);
+  const t = c.target(1000);
+  assert.equal(c.target(5000), t, 'and the clock holds');
+  assert.equal(createClock({ lead: 2 }).lead, 2);
+});
+
+test('net codec: the host\'s take carries her state; too many ships are counted, never cut in silence', () => {
+  const state = { k: 1200, e: 1234.56, n: -987.6, heading: 359.95, speed: 5.1234, rot: 0.01234, drift: [0.1, -0.2], telegraph: 3 };
+  const c = decodeCmd(wire(encodeCmd({ kind: 'take', text: 'You have the con.', state })));
+  assert.equal(c.kind, 'take');
+  assert.equal(c.state.k, 1200);
+  assert.ok(Math.abs(c.state.e - 1234.56) < 0.1 && Math.abs(c.state.n + 987.6) < 0.1);
+  assert.equal(c.state.telegraph, 3);
+  assert.equal(decodeCmd({ kind: 'take', text: '', state: [1, 2] }), null, 'a short state');
+  assert.equal(decodeCmd({ kind: 'take', text: '' }), null, 'no state');
+  const ship = { id: 5, e: 0, n: 0, heading: 0, speed: 0, rot: 0, drift: [0, 0], status: 'underway' };
+  const snap = encodeSnap({ k: 1, w: 1, p: false, ai: Array.from({ length: MAX_SHIPS + 3 }, (_, i) => ({ ...ship, id: i + 1 })) });
+  assert.equal(snap.a.length, MAX_SHIPS);
+  assert.equal(snap.cut, 3);
+  assert.equal(JSON.stringify(snap).includes('cut'), false, 'not on the wire');
+  assert.equal(seatId(0), -10);
+});
+
+test('net clock: a station\'s drawn time (time + acc) rises every frame, as the host\'s does', () => {
+  const c = createClock();
+  const ss = { time: 0, acc: 0, result: null, step(dt) { this.time += dt; } };
+  let ms = 0, last = -1, still = 0;
+  for (let f = 0; f < 600; f++) {
+    if (f % 15 === 0) c.onSnap(Math.round((ms / 1000 + 1) / STEP), 1, false, ms);
+    c.drive(ss, ms);
+    assert.ok(ss.acc >= 0 && ss.acc < STEP + 1e-9);
+    const drawn = ss.time + ss.acc;
+    if (f > 30 && drawn <= last + 1e-9) still++;
+    last = drawn;
+    ms += 1000 / 60;
+  }
+  assert.equal(still, 0, 'never stands still at 60 fps');
+});
+
+test('net link: room codes, invite links, where netplay is, and a netplay of another version', async () => {
+  assert.equal(roomCode(' ab-c 1 2x '), 'ABC12');
+  assert.equal(roomCode(null), '');
+  const loc = new URL('https://mrhakan.github.io/bridge3d/?area=istanbul#x');
+  assert.equal(inviteLink('ab12', 'auto', loc), 'https://mrhakan.github.io/bridge3d/?play=join&room=AB12');
+  assert.equal(inviteLink('ab12', 'local', loc), 'https://mrhakan.github.io/bridge3d/?play=join&room=AB12&net=local');
+  assert.equal(netplayUrl('https://mrhakan.github.io/bridge3d/'), 'https://mrhakan.github.io/games/netplay.js');
+  const was = globalThis.Netplay;
+  try {
+    globalThis.Netplay = { VERSION: NETPLAY_VERSION + 1, host() {}, join() {} };
+    await assert.rejects(loadNetplay('x'), /reload the page/);
+  } finally { globalThis.Netplay = was; }
+});

@@ -395,6 +395,10 @@ try {
       assert.equal(await host.inputValue('select[name="play"]'), 'host');
       assert.equal(await host.isVisible('input[name="room"]'), false, 'no code to type when hosting');
       assert.equal(await host.isVisible('select[name="mob"]'), false, 'no drills in a multiplayer exercise');
+      // A code typed for a join, then hidden, does not block Open the exercise.
+      await host.selectOption('select[name="play"]', 'join');
+      await host.fill('input[name="room"]', 'AB');
+      await host.selectOption('select[name="play"]', 'host');
       await host.click('.area-card:has(input[value="istanbul"])');
       await host.selectOption('select[name="density"]', 'light');
       await host.click('#setup-submit');
@@ -448,6 +452,17 @@ try {
       await host.click('#btn-warp');
       await guest.waitForFunction(() => !bridge3d.session.paused && document.querySelector('#btn-warp').textContent === '×2', null, { timeout: T(15000) });
       await shot(guest, 'multiplayer-station.png');
+      // Her page reloads: back with the rejoin key kept in the tab, she has her own ship again, as the
+      // host has her, and no second one.
+      await guest.reload();
+      await guest.waitForSelector('#setup[open]');
+      await guest.click('#setup-submit');
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      assert.equal(await guest.evaluate(() => bridge3d.net.station.seat.seat), seats[1].seat, 'her own seat');
+      await host.waitForFunction((seat) => bridge3d.net.seats.find((x) => x.seat === seat)?.state === 'human', seats[1].seat, { timeout: T(20000) });
+      assert.equal(await host.evaluate(() => bridge3d.net.seats.length), 2, 'no second ship for her');
+      assert.match(await guest.textContent('#ship-name'), /ferry/i);
+      assert.ok(await gap() < 60, `back where the host has her (${(await gap()).toFixed(1)} m)`);
       // The chip opens the roster during the run.
       await guest.click('#net-chip');
       await guest.waitForSelector('#muster[open]');
@@ -457,6 +472,7 @@ try {
       await guest.click('#net-chip');
       await guest.click('#muster-leave');
       await guest.waitForSelector('#setup[open]');
+      assert.equal(await guest.evaluate(() => bridge3d.session.result?.kind), 'ended', 'her run is over, not resumable alone');
       await host.waitForFunction((seat) => bridge3d.net.seats.find((x) => x.seat === seat)?.state === 'bot', seats[1].seat, { timeout: T(20000) });
       assert.deepEqual(errs, []);
     } finally {

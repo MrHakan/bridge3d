@@ -32,11 +32,11 @@ import { createPanes } from './panes.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
-import { createNetHost, createNetStation, onRelays } from './net/session.js';
+import { createNetHost, createNetStation, onRelays, rejoinKeys } from './net/session.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.1';
+export const APP_VERSION = '0.15.3';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -105,6 +105,9 @@ function buildSetup() {
     for (const el of f.querySelectorAll('[data-exercise]')) el.hidden = play === 'join';
     for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
     f.elements.room.required = play === 'join';
+    // A hidden field is still validated: one with a bad value would block Start without a word.
+    f.elements.room.disabled = play !== 'join';
+    f.elements.seed.disabled = play === 'join';
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
@@ -116,12 +119,15 @@ function buildSetup() {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f));
     data.voice = data.voice === 'on';
+    if (app.net?.host && app.net.seats.length > 1 && !confirm('Start a new session? The exercise ends for every station.')) return;
     dlg.close();
-    // A new session, of any kind, leaves the multiplayer exercise this page was in.
+    // A new session, of any kind, leaves the multiplayer exercise this page was in, and any exercise
+    // still being opened or joined (its link is left once it answers).
+    const turn = app.netTurn = (app.netTurn ?? 0) + 1;
     leaveNet();
-    if (data.play !== 'solo') localStorage.setItem('bridge3d.name', data.name ?? '');
-    if (data.play === 'host') await hostExercise(data);
-    else if (data.play === 'join') await joinExercise(data);
+    if (data.play !== 'solo') try { localStorage.setItem('bridge3d.name', data.name ?? ''); } catch { /* storage off */ }
+    if (data.play === 'host') await hostExercise(data, turn);
+    else if (data.play === 'join') await joinExercise(data, turn);
     else await startSession(data, { brief: true });
   });
   $('#btn-new').addEventListener('click', () => { pause(true); dlg.showModal(); });
@@ -263,6 +269,7 @@ function bindExercise() {
   $('#brief-plan').addEventListener('click', () => { $('#briefing').close(); if (app.phase === 'run') pause(false); });
   // The plan made in the planning phase is kept for the scored run; edits made while familiarising are practice.
   $('#brief-familiarise').addEventListener('click', async () => {
+    if (app.net) return;
     $('#briefing').close();
     const r = app.ecdis.state.plan.route;
     app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map((w) => ({ ...w })) } : null };
@@ -287,7 +294,7 @@ function bindExercise() {
     app.debriefPaused = null;
     if (paused && paused === app.session && !paused.result && !document.querySelector('dialog[open]')) pause(false);
   });
-  $('#btn-again').addEventListener('click', async () => { app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
+  $('#btn-again').addEventListener('click', async () => { if (app.net) return; app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   bindReplay();
 }
 
@@ -537,7 +544,7 @@ function bindConning() {
   $('#btn-pause').addEventListener('click', () => pause(!app.session?.paused));
   $('#btn-warp').addEventListener('click', () => {
     if (!app.session || !ownClock()) return;
-    app.session.setWarp((app.session.warpIndex + 1) % WARPS.length);
+    app.session.setWarp((app.session.warpIndex + 1) % (warpLimit() + 1));
     $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
   });
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
@@ -773,7 +780,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'warpUp':
         if (!ownClock()) { status('Pause and time warp are the instructor\'s in a multiplayer exercise.', 'warning'); break; }
         if (action === 'pause') { pause(!s.paused); break; }
-        s.setWarp(s.warpIndex + (action === 'warpUp' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
+        s.setWarp(Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1))); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
       case 'layoutBridge': setLayout('bridge'); break;
       case 'layoutEcdis': setLayout('ecdis'); break;
       case 'layoutRadar': setLayout('radar'); break;
@@ -1300,8 +1307,8 @@ function frame() {
   // A dialog in the page holds the panels' windows too.
   app.panes?.setInert(!!document.querySelector('dialog[open]'));
   const net = app.net;
-  // A multiplayer exercise runs on in a hidden page too (a timer drives it there, about once a second).
-  const dt = app.lastFrame ? Math.min(net ? 1 : 0.1, (now - app.lastFrame) / 1000) : 0;
+  // A multiplayer exercise runs on in a hidden page too (a worker's timer drives it there).
+  const dt = app.lastFrame ? Math.min(net ? (document.hidden ? 2 : 1) : 0.1, (now - app.lastFrame) / 1000) : 0;
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
@@ -1368,7 +1375,7 @@ function frame() {
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
     setPhase('ended');
-    status(`${s.result.text} The run is over: Debrief to review it, Run again or New session.`, s.result.kind === 'success' ? 'info' : 'warning');
+    status(`${s.result.text} The run is over: ${app.net ? 'Debrief to review it.' : 'Debrief to review it, Run again or New session.'}`, s.result.kind === 'success' || s.result.kind === 'ended' ? 'info' : 'warning');
     if (s.result.kind === 'success' && s.mob.state === 'recovered' && app.view3d && !app.view3d.failed) {
       const ended = s;
       app.view3d.playRecovery(s).then(() => {
@@ -1408,6 +1415,8 @@ function linkOptions(params, area) {
 
 /** Whether this page's clock is its own: not at a station of a multiplayer exercise once it runs. */
 const ownClock = () => !(app.net?.station && app.net.session && app.net.session === app.session);
+/** The fastest time warp (an index of WARPS): the link's, for the host of a multiplayer exercise. */
+const warpLimit = () => (app.net?.host && app.net.session === app.session ? app.net.host.maxWarp() : WARPS.length - 1);
 
 /** The conditions the host sends its stations (codec SETUP_CHOICES), from the setup form. */
 function netConditions(data) {
@@ -1432,19 +1441,23 @@ function watchLink(net) {
 }
 
 /** Opens a multiplayer exercise as its host (the instructor's station) and shows the muster. */
-async function hostExercise(data) {
+async function hostExercise(data, turn = app.netTurn) {
   status('Opening the exercise…');
   let area = app.areas.get(data.area);
   try {
     if (!area) { area = await loadArea(data.area); app.areas.set(data.area, area); }
   } catch (err) {
+    if (turn !== app.netTurn) return;
     status(`Chart failed to load: ${err.message}`, 'error');
     $('#setup').showModal();
     return;
   }
+  if (turn !== app.netTurn) return;
   let link;
   try { link = await hostRoom({ mode: data.net, onStatus: (m) => status(`Multiplayer: ${m}`) }); }
-  catch (err) { status(err.message, 'error'); $('#setup').showModal(); return; }
+  catch (err) { if (turn === app.netTurn) { status(err.message, 'error'); $('#setup').showModal(); } return; }
+  // Another session was started while the room opened: this one is not wanted.
+  if (turn !== app.netTurn) { try { link.leave(); } catch { /* gone */ } return; }
   const seed = data.seed ? Number(data.seed) >>> 0 : (Math.random() * 2 ** 32) >>> 0;
   const host = createNetHost(link, {
     area, areaId: data.area, seed, opts: netConditions(data),
@@ -1474,17 +1487,26 @@ async function startNetExercise() {
 }
 
 /** Joins a multiplayer exercise as a ship's station and shows the muster until the host starts it. */
-async function joinExercise(data) {
+async function joinExercise(data, turn = app.netTurn) {
   status('Joining the exercise…');
   let link;
   try { link = await joinRoom(data.room, { mode: data.net, onStatus: (m) => status(`Multiplayer: ${m}`) }); }
-  catch (err) { status(err.message, 'error'); $('#setup').showModal(); return; }
-  const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: data.name || 'Trainee' });
-  const net = app.net = { station, link, code: roomCode(link.code ?? data.room), mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
+  catch (err) { if (turn === app.netTurn) { status(err.message, 'error'); $('#setup').showModal(); } return; }
+  const code = roomCode(link.code ?? data.room);
+  // Her rejoin key for this exercise, kept in the tab: back after a reload, her ship is hers again.
+  let keys = {};
+  try { keys = await rejoinKeys(code); } catch (err) { console.warn('[net] rejoin key', err); }
+  // Another session was started while she joined: this one is not wanted.
+  if (turn !== app.netTurn) { try { link.leave(); } catch { /* gone */ } return; }
+  const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: data.name || 'Trainee', ...keys });
+  const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
   net.offs.push(station.on('seats', (list) => { net.seats = list; paintMuster(); }));
   net.offs.push(station.on('setup', (m) => { net.setup = m; paintMuster(); }));
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
+  net.offs.push(station.on('note', (text) => status(text)));
+  // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
+  net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
   net.offs.push(station.on('down', (text) => {
     net.status = `the instructor's station is not answering (${text})`;
     status(`Multiplayer: ${net.status}.`, 'warning');
@@ -1502,8 +1524,11 @@ async function stationStart(net, { setup, seat, net: n }) {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed),
     ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', voice: net.voice
   };
+  const was = app.session;
   await startSession(opts, { net: n });
-  if (app.net !== net || !app.session) return;
+  if (app.net !== net) return;
+  // Her chart failed to load: no run of hers to attach (startSession said why).
+  if (!app.session || app.session === was) { leaveNet(); return; }
   net.station.attach(app.session);
   net.session = app.session;
   setPhase('run');
@@ -1519,9 +1544,9 @@ function leaveNet() {
   for (const off of net.offs.splice(0)) off();
   (net.host ?? net.station).close();
   try { net.link.leave(); } catch (err) { console.warn('[net] leave', err); }
-  // A run that was the exercise's stops where it is.
-  if (app.session) setPhase(app.phase ?? 'run');
-  if (net.session && app.session === net.session) pause(true);
+  // A run that was the exercise's is over where it is: alone, with no referee, it can't go on (the
+  // debrief still has it).
+  if (net.session && !net.session.result) net.session.end('You left the multiplayer exercise.');
   paintMuster();
 }
 
@@ -1586,8 +1611,17 @@ function bindMuster() {
     if (ev.origin !== location.origin || ev.data?.type !== 'game-pause') return;
     if (!app.net && app.session && !app.session.paused) pause(true);
   });
-  // A hidden page gets no animation frames: a timer keeps a multiplayer exercise going there.
-  setInterval(() => { if (app.net && document.hidden) frame(); }, 250);
+  // A hidden page gets no animation frames, and its own timers slow to one a second and less: a
+  // worker's timer keeps a multiplayer exercise going there (the page's, where workers fail).
+  const hiddenFrame = () => { if (app.net && document.hidden) frame(); };
+  try {
+    const ticker = new Worker(new URL('./net/ticker.js', import.meta.url));
+    ticker.onmessage = hiddenFrame;
+    ticker.postMessage(250);
+  } catch (err) {
+    console.warn('[net] ticker', err);
+    setInterval(hiddenFrame, 250);
+  }
 }
 
 /** Fog signals given and heard since the last frame, through the speakers (not above ×2: they would overlap). */
@@ -2203,7 +2237,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     const f = $('#setup-form');
     f.elements.play.value = play === 'host' ? 'host' : 'join';
     if (room) f.elements.room.value = room;
-    if (NET_MODES[params.get('net')]) f.elements.net.value = params.get('net');
+    if (Object.hasOwn(NET_MODES, params.get('net') ?? '')) f.elements.net.value = params.get('net');
     if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
     app.syncSetup();
     $('#setup').showModal();
