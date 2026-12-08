@@ -35,6 +35,7 @@ const APP_SHELL = [
   './js/mob.js',
   './js/anchor.js',
   './js/mob3d.js',
+  './js/mob-cinematic.js',
   './js/replay.js',
   './js/panes.js',
   './js/input.js',
