@@ -79,7 +79,7 @@ function preparePaths(chart) {
     tssLines: linePath(tss.lines ?? []),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
     bridges: linePath((chart.bridges ?? []).map((b) => b.line)),
-    towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.towers ?? []).map(([e, n]) =>
+    towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) =>
       Array.from({ length: 16 }, (_, i) => [e + TOWER_RADIUS * Math.sin(i * Math.PI / 8), n + TOWER_RADIUS * Math.cos(i * Math.PI / 8)]).flat())))
   };
 }
@@ -424,7 +424,7 @@ export function createChartRenderer(canvas) {
     }
     if (show('bridges')) {
       ctx.strokeStyle = P.CHGRD; ctx.lineWidth = px(4); ctx.lineCap = 'round'; ctx.stroke(paths.bridges); ctx.lineCap = 'butt';
-      // Suspension towers: their foundations, filled like land and outlined as an obstruction.
+      // Suspension towers in the water: their foundations, filled like land and outlined as an obstruction.
       if (paths.towers) { ctx.fillStyle = P.LANDA; ctx.fill(paths.towers); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = px(1.2); ctx.stroke(paths.towers); }
     }
     ctx.restore();

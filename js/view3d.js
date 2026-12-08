@@ -597,8 +597,9 @@ export async function createView3d({ host, entries, lite = false }) {
             beacons.push([lx, towerH + 3.2, lz]);
           }
           const spanW = cableLat * 2;
-          // A tower in the water stands on one caisson cap joining both legs.
-          if (at(-tx, tz) < -2) b.box(TOWER_RADIUS * 2, 8, TOWER_RADIUS * 2, [tx, 2, tz], concreteC, { rot: [0, yaw, 0] });
+          // A tower in the water stands on one round caisson cap joining both legs: the footprint the chart,
+          // the radar and the collision check use.
+          if (at(-tx, tz) < -2) b.cyl(TOWER_RADIUS * 2, 8, TOWER_RADIUS * 2, [tx, 2, tz], concreteC);
           b.box(spanW, 4.2, 4.0, [tx, deck - 4.0, tz], beamC, { rot: [0, yaw, 0] });
           b.box(spanW, 3.6, 3.4, [tx, deck + 0.48 * (towerH - deck), tz], beamC, { rot: [0, yaw, 0] });
           b.box(spanW, 4.5, 3.8, [tx, towerH - 4.4, tz], towerC, { rot: [0, yaw, 0] });

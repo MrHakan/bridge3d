@@ -164,6 +164,14 @@ function paintStatic(ctx, { C, v, cw, ch, area, route }) {
  * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
  * @returns the view used, to reuse for the next draw
  */
+/**
+ * The first of `rows` (text centre lines, px) where a label `w` wide starting at `x` overlaps no box in
+ * `placed` ({x, y, w}: left edge, centre line, width; text about 13 px tall), or undefined if none is free.
+ */
+export function freeRow(placed, x, w, rows) {
+  return rows.find((y) => !placed.some((p) => x < p.x + p.w && p.x < x + w && Math.abs(y - p.y) < 13));
+}
+
 export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null }) {
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
@@ -222,6 +230,9 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const S = record.samples;
   const now = record.at(t);
   const nowX = now ? X(now.e) : -999, nowY = now ? Y(now.n) : -999;
+  // Text already on the picture (left edge, centre line, width): ship names keep clear of it. The corner
+  // HUD boxes, drawn last, are reserved first.
+  const placed = [{ x: 0, y: 19, w: 360 }, { x: cw - 40, y: 21, w: 40 }, { x: cw - 40, y: 35, w: 40 }, { x: 0, y: ch - 19, w: 240 }];
 
   // Own track: faint dashed ahead, bold solid where sailed, plus time ticks.
   if (S.length > 1) {
@@ -273,6 +284,8 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       ctx.fillStyle = C.muted;
       ctx.textAlign = px >= 0 ? 'left' : 'right';
       ctx.fillText(stamp, tx + px * 7, ty + py * 7);
+      const sw = ctx.measureText(stamp).width;
+      placed.push({ x: px >= 0 ? tx + px * 7 : tx + px * 7 - sw, y: ty + py * 7, w: sw });
     }
   }
 
@@ -283,7 +296,6 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'middle';
     const tr = now.traffic, xy = cache.trailXY, len = cache.trailLen;
-    const placed = [];   // label boxes already drawn: a label that would overlap one moves down, or is left out
     for (let i = 0; i < tr.length; i += 4) {
       const id = tr[i], e = tr[i + 1], n = tr[i + 2], h = tr[i + 3];
       const info = record.ships.get(id) ?? DEFAULT_SHIP;
@@ -298,7 +310,8 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       hull(ctx, sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
         const w = ctx.measureText(info.name).width, lx = sx + 9;
-        const ly = [sy - 8, sy + 8, sy + 22].find((y) => !placed.some((p) => lx < p.x + p.w && p.x < lx + w && Math.abs(y - p.y) < 13));
+        // A name that would overlap text already drawn moves down, or is left out.
+        const ly = freeRow(placed, lx, w, [sy - 8, sy + 8, sy + 22]);
         if (ly !== undefined) {
           placed.push({ x: lx, y: ly, w });
           ctx.fillStyle = C.muted; ctx.textAlign = 'left';

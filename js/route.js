@@ -15,8 +15,11 @@
    Route check (MSC.530 §11.3.4): every leg's corridor (track ± XTD limit) is
    sampled against the safety contour, land and the separation zones or
    separation line of a traffic separation scheme (where the scheme has zones
-   too, only the track is held off its line).
+   too, only the track is held off its line), and the foundations of bridge
+   towers standing in the water.
    ========================================================================== */
+
+import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -197,8 +200,12 @@ function nearPolyline(line, e, n, d) {
  * @param {{safetyContour:number}} settings
  * @returns {{leg:number, kind:string, e:number, n:number, text:string}[]}
  */
+/** The bridge tower foundations standing in the water, with their bridge's name. */
+const foundationsOf = (area) => (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
+
 export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
   const out = [];
+  const foundations = foundationsOf(area);
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
   // A separation line counts as a zone either side of it, as the lane rule reads it. Where the
   // scheme also has zones (Istanbul) only the track is kept off its line: the lanes' corridors
@@ -232,6 +239,20 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         else if ((lineAcross || 2 * j === across) && lines.some((l) => nearPolyline(l, e, n, guide.separationM))) {
           note('zone', `Leg ${legNo} ${lineAcross ? 'corridor' : 'track'} runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
         }
+      }
+    }
+    // A tower's foundation is small beside the sampling step: measure the track's distance to it instead.
+    for (const t of foundations) {
+      if (found.has('tower')) break;
+      const k = Math.max(1, Math.ceil(el.length / 10));
+      let gap = Infinity;
+      for (let i = 0; i <= k; i++) {
+        const p = pointOn(el, (el.length * i) / k);
+        gap = Math.min(gap, Math.hypot(p.e - t.e, p.n - t.n));
+      }
+      if (gap < el.xtdM + TOWER_RADIUS) {
+        found.add('tower');
+        out.push({ leg: el.leg, kind: 'tower', e: t.e, n: t.n, text: `Leg ${legNo} ${gap < TOWER_RADIUS ? 'track' : 'corridor'} runs into a tower of ${t.name}` });
       }
     }
   });
@@ -279,7 +300,9 @@ export function trackPolyline(route, arcStepM = 40) {
 /**
  * Samples a corridor ahead of own ship along its course over ground for
  * `minutes` at `sog` m/s, half as wide as the beam plus `marginM`. Returns the
- * first point shallower than the safety contour and the time to reach it.
+ * first point shallower than the safety contour and the time to reach it, or
+ * the first bridge tower foundation in it (`tower`: its bridge's name) if that
+ * comes first.
  * MSC.530 leaves the look-ahead geometry to the manufacturer; this corridor
  * is this simulator's choice.
  */
@@ -287,14 +310,23 @@ export function lookAhead(area, own, { cog, sog, minutes = ROUTE_GUIDE.lookAhead
   const len = Math.max(own.spec?.L ?? 100, sog * minutes * 60);
   const ue = Math.sin(cog * RAD), un = Math.cos(cog * RAD);
   const half = beam / 2 + marginM;
-  for (let s = 0; s <= len; s += stepM) {
+  // The seabed under a foundation is deep: the tower is checked on its own.
+  let tower = null;
+  for (const t of foundationsOf(area)) {
+    const de = t.e - own.e, dn = t.n - own.n;
+    const along = de * ue + dn * un, off = de * un - dn * ue;
+    if (Math.abs(off) >= half + TOWER_RADIUS) continue;
+    const s = Math.max(0, along - Math.sqrt((half + TOWER_RADIUS) ** 2 - off * off));
+    if (s <= len && along > -TOWER_RADIUS && (!tower || s < tower.dist)) tower = { e: t.e, n: t.n, depth: null, tower: t.name, dist: s, time: sog > 0.1 ? s / sog : Infinity };
+  }
+  for (let s = 0; s <= len && !(tower && s > tower.dist); s += stepM) {
     for (const off of [0, -half, half]) {
       const e = own.e + ue * s + un * off, n = own.n + un * s - ue * off;
       const depth = area.depthAt(e, n);
       if (depth < safetyContour) return { e, n, depth, dist: s, time: sog > 0.1 ? s / sog : Infinity };
     }
   }
-  return null;
+  return tower;
 }
 
 /* ── Default route ─────────────────────────────────────────────────────── */

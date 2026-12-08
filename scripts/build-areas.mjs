@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readTiff } from './tiff.mjs';
-import { createProjection } from '../js/chart/geo.js';
+import { createProjection, TOWER_RADIUS } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
 import { SCENARIOS, STRAIT, valueNoise } from '../js/colreg/sim-core.js';
 import { parseLight, COLOUR_LETTER } from '../js/chart/lights.js';
@@ -289,8 +289,9 @@ export function axisScheme(axis, towers = []) {
     const a = at(k - 1), b = at(k + 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
   };
-  // Near a bridge whose towers stand in the water, both lanes pass between them with TOWER_CLEAR to spare.
-  const TOWER_CLEAR = 350;
+  // Near a bridge whose towers stand in the water, both lanes pass between them with TOWER_CLEAR to spare
+  // from the edge of each foundation.
+  const TOWER_CLEAR = 350 + TOWER_RADIUS;
   const cap = axis.map(([e, n], k) => {
     const [re, rn] = right(k);
     let c = Infinity;
@@ -320,7 +321,8 @@ export function axisScheme(axis, towers = []) {
 /**
  * A suspension bridge's towers: its main span centred on the water it crosses, along the line between the
  * two farthest-apart points of its outline (the axis js/view3d.js builds the deck on).
- * @returns {{mainSpan:number, towerTop:number, sideSpan?:number, towers:number[][]}}
+ * @returns {{mainSpan:number, towerTop:number, sideSpan?:number, towers:number[][]}} (the caller adds
+ *   `foundations`: the towers that stand in the water)
  */
 function bridgeTowers(line, spec, waterAt) {
   let p0 = [line[0], line[1]], p1 = [line[2], line[3]], best = 0;
@@ -711,9 +713,13 @@ function buildStrait(src, cfg) {
     .map((el) => {
       const spec = SPEC[el.tags.name];
       const b = { name: el.tags.name, line: line(el), clearance: spec.clearance, opening: spec.clearance === 0 };
-      return spec.mainSpan ? { ...b, ...bridgeTowers(b.line, spec, waterAt) } : b;
+      if (!spec.mainSpan) return b;
+      const out = { ...b, ...bridgeTowers(b.line, spec, waterAt) };
+      // The towers that stand in the water: their foundations are an obstruction to ships.
+      const wet = out.towers.filter(([e, n]) => waterAt(e, n));
+      return wet.length ? { ...out, foundations: wet } : out;
     });
-  const wetTowers = bridges.flatMap((b) => (b.towers ?? []).filter(([e, n]) => waterAt(e, n)));
+  const wetTowers = bridges.flatMap((b) => b.foundations ?? []);
   for (const b of bridges) if (b.towers) console.log(`${id}: ${b.name}, towers ${b.towers.map(([e, n]) => (waterAt(e, n) ? 'in the water' : 'ashore')).join(' and ')}`);
   if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis, wetTowers));
 

@@ -285,12 +285,15 @@ export function createSession(area, opts = {}) {
       return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
 
-  // Bridge towers standing in the water (a suspension bridge's charted `towers`): a ship whose hull
-  // comes within TOWER_RADIUS of one has struck its foundation, whatever her air draught.
-  const towers = (area.chart?.bridges ?? []).flatMap((b) => (b.towers ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
+  // Bridge towers standing in the water (a suspension bridge's charted `foundations`; the towers ashore
+  // are land already): a ship whose hull comes within TOWER_RADIUS of one has struck its foundation,
+  // whatever her air draught.
+  const towers = (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
 
   function towerStruck(ship) {
-    const h = ship.heading * RAD, L = ship.spec.L / 2, reach = L + TOWER_RADIUS + ship.spec.B;
+    // The hull as a capsule: a centreline (L − B) long with round ends of half the beam, so bow and stern
+    // reach no farther than her length.
+    const h = ship.heading * RAD, L = Math.max(0, ship.spec.L - ship.spec.B) / 2, reach = ship.spec.L / 2 + TOWER_RADIUS + ship.spec.B;
     const be = ship.e + Math.sin(h) * L, bn = ship.n + Math.cos(h) * L;
     const se = ship.e - Math.sin(h) * L, sn = ship.n - Math.cos(h) * L;
     for (const t of towers) {

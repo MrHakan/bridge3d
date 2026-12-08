@@ -174,3 +174,28 @@ test('BAM: priority order, one acknowledgement per action, warnings repeat after
   l = bam.update([{ id: 'wop', level: 'alarm', text: 'now an alarm' }], 400);
   assert.equal(l.find((a) => a.id === 'wop').state, 'unack');
 });
+
+test('route check and look-ahead: a bridge tower standing in the water', () => {
+  const area = load('canakkale');
+  const bridge = area.chart.bridges[0];
+  const [t0, t1] = bridge.foundations;
+  // Along the line between the towers, from 1 km before the eastern one: through it, and through the gap.
+  const ue = (t1[0] - t0[0]) / 2023, un = (t1[1] - t0[1]) / 2023;
+  const across = (pe, pn) => buildRoute([{ e: pe - un * 1000, n: pn + ue * 1000 }, { e: pe + un * 1000, n: pn - ue * 1000 }], { guide: { ...ROUTE_GUIDE, xtdM: 60 } });
+  const hit = checkRoute(across(t0[0], t0[1]), area, { safetyContour: 10 }).filter((f) => f.kind === 'tower');
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].text, /Leg 1 track runs into a tower of 1915 Çanakkale Köprüsü/);
+  const mid = [(t0[0] + t1[0]) / 2, (t0[1] + t1[1]) / 2];
+  assert.ok(!checkRoute(across(mid[0], mid[1]), area, { safetyContour: 10 }).some((f) => f.kind === 'tower'), 'clear between the towers');
+  // The corridor alone touching a foundation: a corridor finding.
+  const brush = checkRoute(across(t0[0] + ue * 80, t0[1] + un * 80), area, { safetyContour: 10 }).find((f) => f.kind === 'tower');
+  assert.match(brush.text, /Leg 1 corridor runs into a tower/);
+  // Look-ahead: heading straight for a foundation 1 km off, it warns; between the towers it does not.
+  const cog = (Math.atan2(-un, ue) * 180 / Math.PI + 360) % 360;   // across the bridge line
+  const at = (p) => ({ e: p[0] - Math.sin(cog * Math.PI / 180) * 1000, n: p[1] - Math.cos(cog * Math.PI / 180) * 1000, spec: { L: 220 } });
+  const ahead = lookAhead(area, at(t0), { cog, sog: 6, safetyContour: 10, minutes: 6 });
+  assert.equal(ahead?.tower, '1915 Çanakkale Köprüsü');
+  near(ahead.dist, 1000 - 36 - 40, 2, 'distance to the edge of the corridor meeting the foundation');
+  assert.equal(lookAhead(area, at(mid), { cog, sog: 6, safetyContour: 10, minutes: 6 })?.tower, undefined);
+  assert.equal(lookAhead(area, at(t0), { cog, sog: 6, safetyContour: 10, minutes: 2 })?.tower, undefined, 'beyond a 2 min look-ahead');
+});

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea, createAxis, createSampler, AREA_LIST } from '../js/areas/areas.js';
 import { createSession, STEP, airDraught } from '../js/sim.js';
+import { TOWER_RADIUS } from '../js/chart/geo.js';
 import { KN, underKeel, OWN_SHIPS } from '../js/colreg/sim-core.js';
 import { LOADINGS } from '../js/keel.js';
 
@@ -120,9 +121,28 @@ test('Çanakkale geography: towns on land, the strait navigable end to end, the 
     }
     return best;
   };
+  // Both towers stand in the water: both are foundations; the lanes keep 350 m off their edges.
+  assert.deepEqual(bridge.foundations, bridge.towers);
   for (const lane of canakkale.chart.tss.lanes) {
-    for (const t of bridge.towers) assert.ok(gap(t, lane.line) >= 340, `${lane.direction} lane ${gap(t, lane.line).toFixed(0)} m off a tower`);
+    for (const t of bridge.towers) assert.ok(gap(t, lane.line) - TOWER_RADIUS >= 349, `${lane.direction} lane ${gap(t, lane.line).toFixed(0)} m off a tower`);
   }
+  // Near misses: the hull as a capsule. Bow-on, a stem 5 m clear passes and 5 m in strikes; beam-on the same.
+  const pose = (dist, along) => {
+    const area = load('canakkale');
+    area.scenario.done = () => false;
+    const s = createSession(area, { seed: 2, density: 'light', ship: 'container', loading: 'ballast' });
+    s.traffic.ships.length = 0;
+    const { L, B } = s.own.spec;
+    // Heading north towards the tower (bow-on) or heading east with the tower to port (beam-on).
+    const c = along ? { e: t0[0], n: t0[1] - (TOWER_RADIUS + dist + L / 2), heading: 0 } : { e: t0[0], n: t0[1] - (TOWER_RADIUS + dist + B / 2), heading: 90 };
+    Object.assign(s.own, c, { speed: 0.01 });
+    s.step();
+    return s.result?.kind;
+  };
+  assert.equal(pose(5, true), undefined, 'bow 5 m clear');
+  assert.equal(pose(-5, true), 'collision', 'bow 5 m into the foundation');
+  assert.equal(pose(5, false), undefined, 'side 5 m clear');
+  assert.equal(pose(-5, false), 'collision', 'side 5 m into the foundation');
   const ram = (() => {
     const area = load('canakkale');
     area.scenario.done = () => false;
@@ -413,4 +433,31 @@ test('istanbul: no phantom land off the southern entrance, and the traffic route
     const off = kept.filter(([e, n]) => e < b.e0 || e > b.e1 || n < b.n0 || n > b.n1);
     assert.equal(off.length, 0, `${dir}bound route: points off the chart`);
   }
+});
+
+test('the Istanbul bridges: towers ashore, no foundation in the water to strike', () => {
+  const withTowers = istanbul.chart.bridges.filter((b) => b.towers);
+  assert.equal(withTowers.length, 3);
+  for (const b of withTowers) assert.equal(b.foundations, undefined, `${b.name}: towers ashore`);
+  // A tug in the water right beside a tower ashore has not struck it (the bank is the only obstruction).
+  const tug = createSession(load('istanbul'), { seed: 2, density: 'light', ship: 'tug' }).own.spec;
+  let tried = 0;
+  for (const b of withTowers) {
+    for (const [te, tn] of b.towers) {
+      for (let a = 0; a < 360 && tried < 12; a += 10) {
+        for (let r = TOWER_RADIUS; r < TOWER_RADIUS + tug.B / 2; r += 2) {
+          const e = te + Math.sin(a * Math.PI / 180) * r, n = tn + Math.cos(a * Math.PI / 180) * r;
+          if (istanbul.depthAt(e, n) < tug.T + 0.3) continue;
+          const s = createSession(load('istanbul'), { seed: 2, density: 'light', ship: 'tug' });
+          s.traffic.ships.length = 0;
+          Object.assign(s.own, { e, n, heading: a, speed: 0.01 });
+          s.step();
+          tried++;
+          assert.ok(!/Struck a tower/.test(s.result?.text ?? ''), `${b.name}: ${s.result?.text}`);
+          break;
+        }
+      }
+    }
+  }
+  assert.ok(tried > 0, 'found water beside a tower');
 });
