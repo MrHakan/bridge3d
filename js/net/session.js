@@ -49,7 +49,7 @@ function emitter() {
 export function createNetHost(link, { area, areaId, seed, opts, me }) {
   const ev = emitter();
   const seats = createSeats({ seed, mid: area.chart?.mid ?? 271 });
-  const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name, role: 'instructor' });
+  const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster';
   let sendClock = 0, acc = 0;
   const lastFull = new Map();
@@ -86,7 +86,7 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
     if (!h) return;
     if (h.mismatch) { link.send(MSG.cmd, encodeCmd({ kind: 'full', text: 'This exercise runs another version of bridge3d: reload the page.' }), from.id); return; }
     const had = seats.byPeer(from.id);
-    const seat = had ?? seats.claim(from.id, { ...h, role: 'ship' });
+    const seat = had ?? seats.claim(from.id, { ship: h.ship, loading: h.loading, name: h.name });
     if (!seat) { link.send(MSG.cmd, encodeCmd({ kind: 'full', text: 'Every seat in this exercise is taken.' }), from.id); return; }
     if (!had) {
       if (phase === 'run') launch(seat);
@@ -129,7 +129,7 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
       world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats });
       const pose = world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
-      return { traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose };
+      return { traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine };
     },
     /** The exercise is on: the instructor's ship is `s`; every mustered trainee's ship joins. */
     begin(s) {
@@ -146,6 +146,8 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
     tick(dt) {
       if (phase !== 'run' || !session) return;
       if (session.result) {
+        // Her run is over: her ship lies stopped in everyone's traffic, and the world runs on.
+        if (mine.state !== 'out') { world.out(mine); tellSeats(); }
         acc += dt * WARPS[session.warpIndex];
         for (let i = 0; acc >= STEP && i < 64; i++) { world.step(STEP); acc -= STEP; }
         if (acc >= STEP) acc = 0;
@@ -203,7 +205,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // The exercise is on and her ship has its start: the page makes her session (attach).
     if (m.on && seat?.start && !session && !starting) {
       starting = true;
-      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start } });
+      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat } });
     }
   }));
   offs.push(link.on(MSG.seats, (data, from) => {
@@ -228,7 +230,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!m) return;
     const hostT = clock.onSnap(m.k, m.w, m.p, now());
     if (hostT === null) return;
-    if (mirror.applySnap(m, clock.local(hostT)).length) ask('ships');
+    if (mirror.applySnap(m, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
   }));
   offs.push(link.on(MSG.cmd, (data, from) => {
     if (!fromHost(from)) return;

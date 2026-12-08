@@ -9,10 +9,10 @@ import {
   KN, NM, OWN_SHIPS, colregEntryId, createOwnShip, createTraffic, groundingPoints, makeShipSpec, mulberry32, shipsCollide
 } from '../colreg/sim-core.js';
 import { norm360 } from '../colreg/navigation.js';
-import { loadingCondition, RHO_SW } from '../keel.js';
+import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
-import { encodeShips, encodeSnap, seatId } from './codec.js';
+import { encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
 
 /** The seed of a seat's ship (her build and look): the same on the host and on her station. */
 export const seatSpecSeed = (seed, seat) => (seed ^ 0x51f15e ^ Math.imul(seat + 1, 0x9e3779b1)) >>> 0;
@@ -25,7 +25,8 @@ export const REFEREE_GUIDE = Object.freeze({
   driftMs: 3,              // m/s of current and leeway on top
   jumpFactor: 1.5,         // × the distance she could have run since her last report…
   jumpM: 30,               // …plus this
-  strikes: 10              // reports refused before the seat is the host's to steer
+  strikes: 10,             // reports refused before the seat is the host's to steer
+  leadS: 10                // the furthest a station's report may be ahead of the host's time (s)
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
@@ -61,10 +62,10 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   const seatAis = (ship, seat) => ({ ...staticData(ship, 'A', aisRng, localMid), mmsi: seat.mmsi, callsign: seat.call, name: seat.name });
 
   function specFor(seat) {
-    const def = OWN_SHIPS[seat.ship] ?? OWN_SHIPS.container;
+    const def = Object.hasOwn(OWN_SHIPS, seat.ship) ? OWN_SHIPS[seat.ship] : OWN_SHIPS.container;
     const spec = makeShipSpec(def.type, mulberry32(seatSpecSeed(seed, seat.seat)), { L: def.L, name: seat.name });
     spec.designT = spec.T;
-    spec.T = Math.round(loadingCondition(spec, seat.loading, rho).mean * 100) / 100;
+    spec.T = Math.round(loadingCondition(spec, Object.hasOwn(LOADINGS, seat.loading) ? seat.loading : 'loaded', rho).mean * 100) / 100;
     return spec;
   }
 
@@ -109,7 +110,8 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   /** The traffic as the host's session (or the world alone) steps it. */
   const traffic = {
     ships: inner.ships,
-    byId: inner.byId,
+    // Seat ids too: the host's verdicts name a trainee's ship by her seat's id.
+    byId: (id) => helmed.get(seatOf(id)) ?? inner.byId(id),
     add: inner.add,
     remove: inner.remove,
     get time() { return inner.time; },
@@ -141,7 +143,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const spec = specFor(seat);
       const ship = createOwnShip(spec, { ...pose, telegraph: pose.telegraph ?? 0 });
       // The traffic gives her its own id; on the wire she is her seat's.
-      Object.assign(ship, { seat: seat.seat, mode: 'helmed', status: 'underway', rot: 0, drift: [0, 0], net: { n: -1, t: inner.time, strikes: 0 } });
+      Object.assign(ship, { seat: seat.seat, mode: 'helmed', status: 'underway', rot: 0, drift: [0, 0], net: { n: -1, t: inner.time, at: inner.time, strikes: 0 } });
       if (pose.speed !== undefined) ship.speed = pose.speed;
       ship.entryId = colregEntryId(spec, 'underway');
       ship.ais = seatAis(ship, seat);
@@ -162,10 +164,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const t = msg.k * STEP;
       const p = msg.pose, g = REFEREE_GUIDE;
       const vmax = ship.spec.maxSpeedKn * KN * g.speedMargin;
-      const since = Math.max(0, t - ship.net.t);
+      // Her station's time is her word: the host bounds it by its own (no report from far ahead of the
+      // host, none older than the last taken) and by the host time gone since the last one.
+      const timeOk = t <= inner.time + g.leadS && t >= ship.net.t;
+      const since = Math.max(0, Math.min(t - ship.net.t, inner.time - ship.net.at + 2));
       const reach = (Math.max(Math.abs(ship.net.v ?? ship.speed), Math.abs(p.speed)) + g.driftMs) * since * g.jumpFactor + g.jumpM;
       const from = ship.net.fix ?? ship;
-      const ok = Math.abs(p.speed) <= vmax && Math.hypot(p.drift[0], p.drift[1]) <= g.driftMs && Math.hypot(p.e - from.e, p.n - from.n) <= reach;
+      // Under way, or at anchor and all but stopped: not under command and the like are the host's to say.
+      const statusOk = p.status === 'underway' || (p.status === 'anchored' && Math.abs(p.speed) < 1);
+      const ok = timeOk && statusOk && Math.abs(p.speed) <= vmax && Math.hypot(p.drift[0], p.drift[1]) <= g.driftMs && Math.hypot(p.e - from.e, p.n - from.n) <= reach;
       if (!ok) {
         ship.net.strikes++;
         if (ship.net.strikes >= g.strikes) { seats.release(seat.peer); return 'bot'; }
@@ -173,6 +180,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       }
       ship.net.n = msg.n;
       ship.net.t = t;
+      ship.net.at = inner.time;
       ship.net.v = p.speed;
       ship.net.fix = { e: p.e, n: p.n };
       Object.assign(ship, { e: p.e, n: p.n, heading: p.heading, speed: p.speed, rot: p.rot, drift: p.drift });
@@ -189,7 +197,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       for (const ship of helmed.values()) rows.push(wire(ship));
       if (host) rows.push(wire(host.own));
       const ai = inner.ships.filter((s) => s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
-      return encodeSnap({ k, w, p, humans: rows, ai });
+      return encodeSnap({ k, w, p, r: rev, humans: rows, ai });
     },
     /** Every vessel the stations should know, as ships (the host's own ship under her seat id). */
     all() {
@@ -211,11 +219,12 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       rev++;
       return encodeShips({ r: rev, add, del });
     },
-    /** The whole list, for a station that joins or missed a revision. */
+    /**
+     * The whole list at the present revision, for a station that joins or missed one: the ships every
+     * station has been told of (one added since comes to all of them in the next delta).
+     */
     shipsFull() {
-      const list = world.all();
-      for (const s of list) known.add(s.id);
-      return encodeShips({ r: rev, full: true, add: list });
+      return encodeShips({ r: rev, full: true, add: world.all().filter((s) => known.has(s.id)) });
     },
     /**
      * Collisions the host judges for every seat's ship (the trainees' and the instructor's): with the
@@ -245,9 +254,11 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     /** A seat's run is over: her ship lies stopped where she is, not under command. */
     out(seat) {
       seats.out(seat.seat);
-      const ship = helmed.get(seat.seat);
+      const ship = helmed.get(seat.seat) ?? (host?.seat === seat ? host.own : null);
       if (ship) { ship.speed = 0; ship.rot = 0; ship.drift = [0, 0]; ship.status = 'nuc'; ship.entryId = colregEntryId(ship.spec, 'nuc'); }
     }
   };
+  // Revision 0 is the traffic as the world begins; every ship after it comes to all stations in a delta.
+  for (const s of world.all()) known.add(s.id);
   return world;
 }

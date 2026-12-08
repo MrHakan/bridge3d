@@ -35,7 +35,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
      * Seats a peer: her own seat again if she has one, else a free seat. Returns the seat, or null when
      * the exercise is full. `ship` and `loading` are the set-up's ids; `name` her ship's name.
      */
-    claim(peer, { ship = 'container', loading = 'loaded', name = '', rejoinHash = null, role = 'ship' } = {}) {
+    claim(peer, { ship = 'container', loading = 'loaded', name = '', rejoinHash = null } = {}, role = 'ship') {
       const mine = api.byPeer(peer);
       if (mine) return mine;
       // A seat left in the muster is free again, under a new identity.

@@ -82,6 +82,7 @@ export function createRemoteTraffic({ selfId = null } = {}) {
      */
     applyShips(msg) {
       if (msg.full) {
+        if (msg.r < rev) return true;   // an older list, overtaken by what came since
         for (const id of [...byId.keys()]) if (!msg.add.some((s) => s.id === id)) removeShip(id);
         for (const s of msg.add) {
           const cur = byId.get(s.id);
@@ -145,6 +146,8 @@ export function createRemoteTraffic({ selfId = null } = {}) {
         ship.heading = norm360(p.heading + (b ? b.dh * k : 0));
       }
     },
+    /** Whether a snapshot (its traffic-list revision `r`) says a list message went missing. */
+    missed: (snap) => snap.r > rev,
     /** Sets the mirror's clock (a station joining mid-run starts at the host's time). */
     setTime(t) { time = t; }
   };

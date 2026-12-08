@@ -42,13 +42,14 @@ function muster(n = 2, { seed = 21, kind = 'peer' } = {}) {
 /** Starts the exercise: the instructor's session, then each station's from its 'start'. */
 function begin(x) {
   const net = x.host.prepare();
-  const hs = createSession(istanbul, { seed: x.seed, ...OPTS, ship: 'container', net });
+  const hs = createSession(istanbul, { seed: x.seed, ...OPTS, net });
   x.host.begin(hs);
   x.hub.flush();
   for (const s of x.stations) {
     assert.ok(s.ev.start, 'the station was told to start');
     const { setup, seat, net: n } = s.ev.start;
-    s.session = createSession(istanbul, { seed: setup.seed, ...setup.opts, ship: seat.ship, loading: seat.loading, net: n });
+    s.session = createSession(istanbul, { seed: setup.seed, ...setup.opts, net: n });
+    assert.equal(s.session.own.spec.T, x.host.world.shipOf(seat.seat).spec.T, 'her ship at her seat\'s draught');
     s.st.attach(s.session);
   }
   x.hostSession = hs;
@@ -77,7 +78,7 @@ test('net codec: the set-up, seats, hello and the host\'s word round trip and re
     { ...good, w: 3 }, { ...good, you: 3 }, { ...good, s: [{ ...good.s[0], loading: 'toString' }] }, { ...good, s: [{ ...good.s[0], id: -11 }] },
     { ...good, s: [good.s[0], good.s[0]] }, { ...good, s: [{ ...good.s[0], ship: '__proto__' }] }
   ]) assert.equal(decodeSetup(bad), null, JSON.stringify(bad).slice(0, 120));
-  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT' });
+  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT', rejoin: null });
   assert.equal(decodeHello({ v: NET_VERSION, ship: 'constructor', loading: 'loaded', name: '' }), null);
   assert.equal(decodeHello({ v: NET_VERSION, ship: 'ferry', loading: 'valueOf', name: '' }), null);
   assert.deepEqual(decodeHello({ v: 0 }), { mismatch: true });

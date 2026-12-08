@@ -115,11 +115,14 @@ export function segmentGap(ax, ay, bx, by, cx, cy, dx, dy) {
  */
 export function createSession(area, opts = {}) {
   const o = { ...SESSION_DEFAULTS, ...opts };
+  // In a multiplayer exercise her ship and its loading are her seat's (js/net), and there is no
+  // familiarisation run.
+  if (o.net?.seat) Object.assign(o, { ship: o.net.seat.ship, loading: o.net.seat.loading, familiarise: false });
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
-  const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
+  const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
   let visFrom = 0;
