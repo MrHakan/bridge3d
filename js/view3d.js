@@ -12,7 +12,7 @@
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
-import { createWeather3d } from './weather3d.js';
+import { createWeather3d, rainClouds } from './weather3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -915,7 +915,7 @@ export async function createView3d({ host, entries, lite = false }) {
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     scene.setHaze?.(session.vis.haze ?? 0);
-    scene.setClouds?.(Math.min(1, (session.sea.clouds ?? 0.4) + rain * 0.65));
+    scene.setClouds?.(rainClouds(session.sea.clouds, rain));
     scene.setSeabed?.(world?.seabed ?? null);
     weather.setSeabed(world?.seabed ?? null);
   }

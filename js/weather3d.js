@@ -237,6 +237,9 @@ function createSkyAndWaterVeil(THREE, lite, fallbackSeabed) {
         vec3 dayDark = mix(vec3(0.14, 0.18, 0.23), vec3(0.29, 0.34, 0.40), cloudVar);
         vec3 nightDark = mix(vec3(0.010, 0.015, 0.025), vec3(0.024, 0.034, 0.052), cloudVar);
         vec3 stormCol = mix(nightDark, dayDark, uDayMix);
+        // Never lighter than the fog the land fades into: at night the rain would lighten the sky and
+        // land beyond the visual range would stand out against it.
+        stormCol = min(stormCol, uFogColor * 1.1);
         // Slightly darkened mist near the horizon line so sky meets sea smoothly.
         stormCol = mix(uFogColor * mix(0.84, 0.58, uDayMix), stormCol, smoothstep(0.01, 0.18, d.y));
         // Heavy rain darkens the sky clearly; thick fog softens contrast.
@@ -255,7 +258,8 @@ function createSkyAndWaterVeil(THREE, lite, fallbackSeabed) {
   });
   const stormDome = new THREE.Mesh(stormGeo, stormMat);
   stormDome.frustumCulled = false;
-  stormDome.renderOrder = 1;
+  // Before the additive lamps (renderOrder 0, no depth write), so it does not dim them against the sky.
+  stormDome.renderOrder = -1;
   stormDome.visible = false;
   group.add(stormDome);
 
@@ -537,7 +541,7 @@ function createRainLayer(THREE, lite) {
         float across = 1.0 - abs(vUv.x * 2.0 - 1.0);
         across *= across;
         // vUv.y = 1 is bottom (head along downward uRainVel), 0 is feathered tail above.
-        float along = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+        float along = smoothstep(0.0, 0.72, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
         float a = vAlpha * across * along;
         if (a <= 0.003) discard;
 
@@ -1223,7 +1227,7 @@ function createGlassLayer(THREE, lite) {
         float trail = smoothstep(rad * 0.52, rad * 0.12, trailX) * above * 0.38;
         // Tiny micro-beads left along the trail.
         float beadY = fract((gv.y - y) * 6.0) - 0.5;
-        float beads = smoothstep(0.036, 0.012, length(vec2(trailX, beadY * 0.16))) * above * 0.55;
+        float beads = (1.0 - smoothstep(0.012, 0.036, length(vec2(trailX, beadY * 0.16)))) * above * 0.55;
 
         return vec2(max(head, max(trail, beads)) * onDrop, (hi + beads * 0.45) * onDrop);
       }
@@ -1281,8 +1285,8 @@ function createGlassLayer(THREE, lite) {
           if (moving > 0.5 && rad > R_IN && rad < R_OUT) {
             float dAng = ang - wiperAng;
             float arcDist = abs(dAng) * rad;
-            float tipFade = smoothstep(R_IN, R_IN + 0.04, rad) * smoothstep(R_OUT, R_OUT - 0.03, rad);
-            bladeMask = smoothstep(0.011, 0.004, arcDist) * parkFade * tipFade;
+            float tipFade = smoothstep(R_IN, R_IN + 0.04, rad) * (1.0 - smoothstep(R_OUT - 0.03, R_OUT, rad));
+            bladeMask = (1.0 - smoothstep(0.004, 0.011, arcDist)) * parkFade * tipFade;
             // Subtle pushed-water highlight on the blade's leading edge.
             float dirSign = ph < 0.42 ? 1.0 : -1.0;
             float lead = dAng * dirSign * rad;
@@ -1419,6 +1423,9 @@ function mixNum(a, b, t) { return a + (b - a) * t; }
  * Creates the 3D weather visual layer attached to `scene.scene`.
  * @param {{THREE: object, scene: object, camera: object, lite?: boolean}} opts
  */
+/** The cloud cover the sky shows: the sea state's, more in rain (one place for the view and the rain layer). */
+export const rainClouds = (clouds = 0.4, rain = 0) => Math.min(1, (clouds ?? 0.4) + (rain ?? 0) * 0.65);
+
 export function createWeather3d({ THREE, scene, camera, lite = false }) {
   const threeScene = scene.scene;
   const renderer = scene.renderer;
@@ -1461,7 +1468,7 @@ export function createWeather3d({ THREE, scene, camera, lite = false }) {
     update(info) {
       if (!info) return;
       // Keep sky cloud cover tracking rain even if session.weather.rain changes mid-run.
-      const cloudTarget = Math.min(1, (info.clouds ?? 0.4) + info.rain * 0.65);
+      const cloudTarget = rainClouds(info.clouds, info.rain);
       if (cloudTarget !== lastCloudTarget) {
         lastCloudTarget = cloudTarget;
         scene.setClouds?.(cloudTarget);
@@ -1469,7 +1476,8 @@ export function createWeather3d({ THREE, scene, camera, lite = false }) {
 
       if (threeScene.fog?.color) fogColor.copy(threeScene.fog.color);
       const camPos = camera.position;
-      const viewH = Math.max(1, renderer?.domElement?.clientHeight || 600);
+      // CSS pixels from the drawing buffer (no layout read each frame).
+      const viewH = Math.max(1, renderer ? renderer.domElement.height / renderer.getPixelRatio() : 600);
       const tanHalfFov = Math.tan((camera.fov * 0.5) * RAD);
       const pixelScale = (2 * tanHalfFov) / viewH;
       const fovScale = clamp(tanHalfFov / 0.4452287, 0.26, 1.25);
