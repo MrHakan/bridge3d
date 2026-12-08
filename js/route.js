@@ -15,8 +15,11 @@
    Route check (MSC.530 §11.3.4): every leg's corridor (track ± XTD limit) is
    sampled against the safety contour, land and the separation zones or
    separation line of a traffic separation scheme (where the scheme has zones
-   too, only the track is held off its line).
+   too, only the track is held off its line), and the foundations of bridge
+   towers standing in the water.
    ========================================================================== */
+
+import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -197,8 +200,43 @@ function nearPolyline(line, e, n, d) {
  * @param {{safetyContour:number}} settings
  * @returns {{leg:number, kind:string, e:number, n:number, text:string}[]}
  */
+/** Distance from a point to segment a–b. */
+function segGap(p, ax, an, bx, bn) {
+  const de = bx - ax, dn = bn - an, L2 = de * de + dn * dn;
+  const k = L2 ? Math.max(0, Math.min(1, ((p.e - ax) * de + (p.n - an) * dn) / L2)) : 0;
+  return Math.hypot(p.e - ax - de * k, p.n - an - dn * k);
+}
+
+/**
+ * Distance from point `p` to a route element's band `half` either side of its track (0: the track
+ * itself): a rectangle along a leg, an annular sector along a turn; 0 inside.
+ */
+export function bandGap(el, p, half) {
+  if (el.type === 'leg') {
+    const de = p.e - el.a.e, dn = p.n - el.a.n;
+    // Two waypoints in the same place: a leg of no length or direction, only its waypoint.
+    if (!(el.length > 0) || !(Math.abs(el.ue) + Math.abs(el.un) > 0)) return Math.hypot(de, dn);
+    const along = de * el.ue + dn * el.un, off = de * el.un - dn * el.ue;
+    return Math.hypot(along - Math.max(0, Math.min(el.length, along)), off - Math.max(-half, Math.min(half, off)));
+  }
+  const T = el.turn, c = T.centre, sweep = el.length / T.r;
+  const a0 = Math.atan2(T.start.e - c.e, T.start.n - c.n);
+  const d = Math.hypot(p.e - c.e, p.n - c.n);
+  const rel = (((Math.atan2(p.e - c.e, p.n - c.n) - a0) * T.dir) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  if (rel <= sweep) return Math.max(0, Math.abs(d - T.r) - half);
+  // Outside the sweep: the nearest point is on one of the band's end edges (from the centre at most,
+  // where the band is wider than the turn's radius).
+  const r0 = Math.max(0, T.r - half);
+  const edge = (a) => segGap(p, c.e + Math.sin(a) * r0, c.n + Math.cos(a) * r0, c.e + Math.sin(a) * (T.r + half), c.n + Math.cos(a) * (T.r + half));
+  return Math.min(edge(a0), edge(a0 + T.dir * sweep));
+}
+
+/** The bridge tower foundations standing in the water, with their bridge's name. */
+const foundationsOf = (area) => (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
+
 export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
   const out = [];
+  const foundations = foundationsOf(area);
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
   // A separation line counts as a zone either side of it, as the lane rule reads it. Where the
   // scheme also has zones (Istanbul) only the track is kept off its line: the lanes' corridors
@@ -232,6 +270,14 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         else if ((lineAcross || 2 * j === across) && lines.some((l) => nearPolyline(l, e, n, guide.separationM))) {
           note('zone', `Leg ${legNo} ${lineAcross ? 'corridor' : 'track'} runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
         }
+      }
+    }
+    // A tower's foundation is small beside the sampling step: measure the leg's track and corridor against it.
+    for (const t of foundations) {
+      if (found.has('tower')) break;
+      if (bandGap(el, t, el.xtdM) < TOWER_RADIUS) {
+        found.add('tower');
+        out.push({ leg: el.leg, kind: 'tower', e: t.e, n: t.n, text: `Leg ${legNo} ${bandGap(el, t, 0) < TOWER_RADIUS ? 'track' : 'corridor'} runs into a tower of ${t.name}` });
       }
     }
   });
@@ -279,7 +325,9 @@ export function trackPolyline(route, arcStepM = 40) {
 /**
  * Samples a corridor ahead of own ship along its course over ground for
  * `minutes` at `sog` m/s, half as wide as the beam plus `marginM`. Returns the
- * first point shallower than the safety contour and the time to reach it.
+ * first point shallower than the safety contour and the time to reach it, or
+ * the first bridge tower foundation in it (`tower`: its bridge's name) if that
+ * comes first.
  * MSC.530 leaves the look-ahead geometry to the manufacturer; this corridor
  * is this simulator's choice.
  */
@@ -287,14 +335,26 @@ export function lookAhead(area, own, { cog, sog, minutes = ROUTE_GUIDE.lookAhead
   const len = Math.max(own.spec?.L ?? 100, sog * minutes * 60);
   const ue = Math.sin(cog * RAD), un = Math.cos(cog * RAD);
   const half = beam / 2 + marginM;
-  for (let s = 0; s <= len; s += stepM) {
+  // The seabed under a foundation is deep: the tower is checked on its own, as the nearest point of its
+  // circle inside the corridor (0..len ahead, `half` either side).
+  let tower = null;
+  for (const t of foundationsOf(area)) {
+    const de = t.e - own.e, dn = t.n - own.n;
+    const along = de * ue + dn * un, d = Math.max(0, Math.abs(de * un - dn * ue) - half);
+    if (d >= TOWER_RADIUS) continue;
+    const chord = Math.sqrt(TOWER_RADIUS ** 2 - d * d);
+    if (along + chord < 0 || along - chord > len) continue;
+    const s = Math.max(0, along - chord);
+    if (!tower || s < tower.dist) tower = { e: t.e, n: t.n, depth: null, tower: t.name, dist: s, time: sog > 0.1 ? s / sog : Infinity };
+  }
+  for (let s = 0; s <= len && !(tower && s > tower.dist); s += stepM) {
     for (const off of [0, -half, half]) {
       const e = own.e + ue * s + un * off, n = own.n + un * s - ue * off;
       const depth = area.depthAt(e, n);
       if (depth < safetyContour) return { e, n, depth, dist: s, time: sog > 0.1 ? s / sog : Infinity };
     }
   }
-  return null;
+  return tower;
 }
 
 /* ── Default route ─────────────────────────────────────────────────────── */
