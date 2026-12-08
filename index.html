@@ -60,6 +60,10 @@
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
     </div>
+    <!-- In the bar, not over the stations: it covers none of the panels' text or buttons. -->
+    <div id="update" class="update" hidden role="status">
+      New version ready. <button type="button" id="update-reload">Reload</button>
+    </div>
   </header>
 
   <main id="stations" data-layout="bridge">
@@ -207,10 +211,6 @@
       </div>
     </section>
   </main>
-
-  <div id="update" class="update" hidden role="status">
-    A new version is ready. <button type="button" id="update-reload">Reload</button>
-  </div>
 
   <!-- Training-mode hints: a floating note that does not reflow the bridge; clicks pass through it. -->
   <div id="coach" class="coach" role="status" aria-live="polite" hidden>

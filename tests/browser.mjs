@@ -1206,6 +1206,13 @@ try {
     await page.click('#ecdis-panel [data-act="palette"]');
     const pal = await page.evaluate(() => [bridge3d.ecdis.state.settings.palette, bridge3d.radar.state.palette]);
     assert.equal(pal[1], pal[0] === 'day' ? 'day' : 'night');
+    // The new-version notice sits in the top bar, over none of the stations' panels.
+    await page.evaluate(() => { document.querySelector('#update').hidden = false; });
+    const [bar, note, stations] = await page.evaluate(() => ['.appbar', '#update', '#stations']
+      .map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right }; }));
+    assert.ok(note.top >= bar.top && note.bottom <= bar.bottom && note.bottom <= stations.top, JSON.stringify({ bar, note, stations }));
+    assert.ok(note.right <= await page.evaluate(() => innerWidth));
+    await page.evaluate(() => { document.querySelector('#update').hidden = true; });
   });
 
   await step('no page errors', async () => {
