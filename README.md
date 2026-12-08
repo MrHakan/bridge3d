@@ -114,11 +114,14 @@ beyond the visibility) follow it as it changes.
 
 **Rain** (setup, or `&precip=rain|heavy`) closes the visibility in to about
 3 nm, heavy rain to about 0.8 nm, which counts as restricted visibility (Rule
-3(l) names heavy rainstorms); a fog thicker than the rain keeps its own. On the
-radar, rain paints clutter around own ship and weakens the echoes behind it;
-the **RAIN** control (FTC) clears the clutter at the cost of a little of every
-echo, and small craft close to the ship are tracked less reliably. The
-strengths are the exercise's training model, not a propagation model.
+3(l) names heavy rainstorms); a fog thicker than the rain keeps its own. In
+rain, a ship further off than the visibility is not in sight, so the debrief
+judges her by Rule 19 until she is seen; rain alone (about 3 nm) does not call
+for fog signals. On the radar, rain paints clutter around own ship and weakens
+the echoes behind it; the **RAIN** control (FTC) clears the clutter at the cost
+of a little of every echo. Small craft close to the ship are tracked less
+reliably, and ships far off a little less. The strengths are the exercise's
+training model, not a propagation model.
 
 - **Fog signals (Rule 35).** The conning panel's fog signal programme sounds
   one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
