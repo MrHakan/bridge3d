@@ -3339,6 +3339,112 @@ html[data-daylight="night"] .simctl button.primary:hover {
 .mob-boat:disabled { opacity: 0.5; }
 .mob-status { color: #f3dede; font-size: 11.5px; line-height: 1.4; min-height: 1.4em; }
 .ec-box dd.ec-mob { color: var(--alarm); font-weight: 700; }
+
+/* Man overboard recovery cinematic (full-viewport 3D window + title card + Skip) */
+html[data-mob-cinematic="true"] #window-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: block;
+  border: 0;
+  border-radius: 0;
+}
+html[data-mob-cinematic="true"] #look-bar,
+html[data-mob-cinematic="true"] #bearing-mark,
+html[data-mob-cinematic="true"] .mob-block,
+html[data-mob-cinematic="true"] .coach {
+  display: none;
+}
+.mob-cinematic {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 28px 24px 44px;
+  background: linear-gradient(180deg, rgb(4 9 16 / 42%) 0%, rgb(4 9 16 / 0%) 16%, rgb(4 9 16 / 0%) 64%, rgb(4 9 16 / 64%) 100%);
+  pointer-events: auto;
+}
+.mob-cinematic[hidden] { display: none; }
+@keyframes mob-cine-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.mob-cine-card {
+  width: min(520px, calc(100% - 32px));
+  padding: 18px 26px 20px;
+  text-align: center;
+  background: rgb(7 13 22 / 80%);
+  border: 1px solid rgb(124 203 248 / 34%);
+  border-top: 2px solid #52b8f5;
+  border-radius: 4px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 14px 42px rgb(0 0 0 / 55%);
+  animation: mob-cine-in 0.65s ease both;
+}
+.mob-cine-card[hidden] { display: none; }
+[data-fx="lite"] .mob-cine-card {
+  background: rgb(8 14 23 / 92%);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.mob-cine-eyebrow {
+  margin: 0 0 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #8ccbf2;
+}
+.mob-cine-title {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f4f8ff;
+  text-shadow: 0 2px 10px rgb(0 0 0 / 50%);
+}
+.mob-cine-time {
+  margin: 10px 0 0;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #d6ecff;
+}
+.mob-cine-turn {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  color: #9cb4cf;
+}
+.mob-cine-turn[hidden] { display: none; }
+.mob-cine-skip {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  padding: 6px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgb(11 18 29 / 82%);
+  border: 1px solid rgb(140 184 224 / 40%);
+  color: #e6f1ff;
+  border-radius: 3px;
+}
+.mob-cine-skip:hover {
+  background: rgb(25 46 70 / 92%);
+  border-color: var(--on);
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mob-cine-card {
+    animation: none;
+  }
+}
 .coach p {
   margin: 0;
   font-size: 12.5px;
