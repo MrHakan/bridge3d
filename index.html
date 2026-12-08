@@ -74,6 +74,15 @@
         <output id="look-brg" class="look-brg" title="True bearing of the view's centre; T takes it as a bearing">BRG —</output>
       </div>
       <div id="bearing-mark" class="bearing-mark" aria-hidden="true"></div>
+      <div id="mob-cinematic" class="mob-cinematic" hidden role="region" aria-label="Recovery cinematic">
+        <div id="mob-cine-card" class="mob-cine-card" aria-live="polite" hidden>
+          <p class="mob-cine-eyebrow">Man overboard</p>
+          <h2 class="mob-cine-title">PERSON RECOVERED</h2>
+          <p id="mob-cine-time" class="mob-cine-time">Time in the water 00:00</p>
+          <p id="mob-cine-turn" class="mob-cine-turn"></p>
+        </div>
+        <button type="button" id="mob-cine-skip" class="mob-cine-skip" title="Skip to debrief (Esc)">Skip</button>
+      </div>
     </section>
 
     <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>

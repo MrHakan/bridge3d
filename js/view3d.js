@@ -18,6 +18,7 @@ import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
+import { createMobCinematic } from './mob-cinematic.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
@@ -33,7 +34,7 @@ export const LOOK_LIMITS = Object.freeze({ pitchMin: -25, pitchMax: 20, fovMin: 
 export async function createView3d({ host, entries, lite = false }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
-    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
+    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
   }
   const { THREE, camera, renderer } = scene;
   scene.vesselAnchor.visible = false;
@@ -347,6 +348,10 @@ export async function createView3d({ host, entries, lite = false }) {
   /* ── Camera ────────────────────────────────────────────────────────── */
 
   function updateCamera() {
+    if (mobCinematic?.active) {
+      mobCinematic.applyCamera(camera, ownVisual, session);
+      return;
+    }
     const v = ownVisual;
     tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
     v.holder.localToWorld(tmp);
@@ -363,7 +368,11 @@ export async function createView3d({ host, entries, lite = false }) {
   let mark = 0;
   let lastSimTime = 0;
   let mobVisual = null;
-  const mobOpts = { chop: 0, deckY: 4, night: false };
+  let mobCinematic = null;
+  const mobOpts = {
+    chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
+    camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null
+  };
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -383,13 +392,25 @@ export async function createView3d({ host, entries, lite = false }) {
     }
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
-    // Built at the first fall; until then a run without a drill pays nothing for it.
-    if (session.mob && (session.mob.state !== 'idle' || mobVisual)) {
+    mobCinematic?.step(f.dt, session);
+    // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
+    if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
       const sp = session.own.spec;
       mobOpts.chop = session.sea.chop;
       mobOpts.deckY = Math.max(4, sp.D - sp.T + 3);
       mobOpts.night = dayMix < 0.5;
+      mobOpts.dayMix = dayMix;
+      mobOpts.elapsed = f.elapsed;
+      mobOpts.dt = f.dt;
+      mobOpts.lite = !!scene.lite;
+      mobOpts.camera = camera;
+      mobOpts.fogFar = session.vis.fogFar;
+      mobOpts.own = session.own;
+      mobOpts.ownVisual = ownVisual;
+      mobOpts.windFrom = session.own.env?.windFrom ?? 0;
+      mobOpts.windKn = session.own.env?.windKn ?? 0;
+      mobOpts.cinematic = mobCinematic?.override ?? null;
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
     updateCamera();
@@ -920,7 +941,17 @@ export async function createView3d({ host, entries, lite = false }) {
     /** Visual count and frames drawn, for tests. */
     get ships() { return visuals.size; },
     get renders() { return renders; },
+    get mobCinematic() { return mobCinematic; },
+    playRecovery(info) {
+      // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.
+      if (!visible) return Promise.resolve({ skipped: true, cancelled: false });
+      mobCinematic ??= createMobCinematic(THREE, {
+        onStateChange: (on) => { paused = on ? false : !visible; }
+      });
+      return mobCinematic.play(info ?? session);
+    },
     setSession(s) {
+      mobCinematic?.cancel();
       clearShips();
       session = s;
       if (!s) return;
@@ -932,7 +963,13 @@ export async function createView3d({ host, entries, lite = false }) {
     },
     setConditions,
     setDaylight(mode) { scene.setDaylight(mode === 'day' ? 'day' : 'night'); },
-    setVisible(on) { visible = on; setRunning(true); },
+    setVisible(on) {
+      visible = on;
+      // Leaving the window (a layout key) ends the cinematic: hidden, its clock would stop and the
+      // debrief never come.
+      if (!on) mobCinematic?.cancel();
+      setRunning(true);
+    },
     setLook({ yaw = look.yaw, pitch = look.pitch, fov = look.fov } = {}) {
       look.yaw = norm360(yaw + 180) - 180;
       look.pitch = clamp(pitch, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);
@@ -944,6 +981,7 @@ export async function createView3d({ host, entries, lite = false }) {
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();
+      mobCinematic?.dispose();
       aids?.dispose();
       cityLights?.dispose();
       dotTexture.dispose();

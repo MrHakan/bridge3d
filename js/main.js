@@ -1202,7 +1202,14 @@ function frame() {
     app.shownResult = s.result;
     setPhase('ended');
     status(`${s.result.text} The run is over: Debrief to review it, Run again or New session.`, s.result.kind === 'success' ? 'info' : 'warning');
-    showDebrief();
+    if (s.result.kind === 'success' && s.mob.state === 'recovered' && app.view3d && !app.view3d.failed) {
+      const ended = s;
+      app.view3d.playRecovery(s).then(() => {
+        if (app.session === ended && !document.querySelector('dialog[open]')) showDebrief();
+      });
+    } else {
+      showDebrief();
+    }
   }
 }
 
