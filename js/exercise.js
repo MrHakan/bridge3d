@@ -22,6 +22,7 @@ import { TARGET_GUIDE } from './targets.js';
 import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
+import { mobRows, MOB_GUIDE } from './mob.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -348,6 +349,9 @@ export function assess(session, ctx = {}) {
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push(...fogRows(session.fog));
+  // A man overboard turns the run into the recovery: its rows take the passage's place.
+  const mob = mobRows(session.mob, { over: !!session.result });
+  if (mob.length) { rows.push(...mob); return rows; }
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',
@@ -364,7 +368,7 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G' });
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L' });
 
 export function createCoach() {
   const given = new Set();
@@ -379,6 +383,18 @@ export function createCoach() {
           ? `Ring the engine ahead with ${k('ahead')} and steer with ${k('port')} and ${k('stbd')}, 5° a press (Shift for 1°). ${k('midships')} puts the helm amidships; ${k('ack')} acknowledges an alert; ${k('help')} lists every key.`
           : `Engine orders with ${k('ahead')} and ${k('astern')}; helm with ${k('port')} and ${k('stbd')}, 5° a press (Shift for 1°). ${k('midships')} puts the helm amidships; ${k('ack')} acknowledges an alert; ${k('help')} lists every key.`;
       }
+    },
+    {
+      id: 'mob', when: (c) => c.mob?.state === 'overboard',
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        const side = c0.mob.side > 0 ? 'starboard' : 'port';
+        return `Man overboard, ${side} side! Rudder hard over to ${side} to swing the stern clear, put in the MOB mark (${k('mobMark')}) and keep the person in sight. Turn back: a Williamson turn (at 60° off the course, hard over the other way; midships 20° short of the reciprocal) or an Anderson turn. Launch the rescue boat (${k('launchBoat')}) at 5 kn or less.`;
+      }
+    },
+    {
+      id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) >= MOB_GUIDE.boatKn,
+      text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,

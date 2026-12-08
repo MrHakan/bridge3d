@@ -621,6 +621,41 @@ try {
     await page.click('#brief-start');
   });
 
+  await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
+    await ready(page);
+    assert.equal(await page.isHidden('#mob-block'), true, 'the panel waits for the fall');
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; while (s.mob.state === 'idle' && s.time < 400) s.step(); });
+    await page.waitForSelector('#mob-block:not([hidden])', { timeout: T(10000) });
+    assert.match(await page.textContent('#mob-status'), /Person in the water/);
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-alert="mob"]')].length > 0, null, { timeout: T(10000) });
+    // Too fast for the boat: refused, with the reason.
+    await page.click('#btn-boat');
+    await page.waitForFunction(() => /Too fast to launch/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.keyboard.press('o');
+    await page.waitForSelector('#btn-mob[data-set]', { timeout: T(5000) });
+    await page.waitForFunction(() => /^\d{3}\.\d° \d+\.\d\d NM$/.test(document.querySelector('[data-out="mob"]')?.textContent ?? ''), null, { timeout: T(5000) });
+    // A Williamson turn, then stop and launch.
+    await page.evaluate(() => {
+      const s = bridge3d.session, side = s.mob.side, h0 = s.mob.h0;
+      const d = (b) => ((b - h0) % 360 + 540) % 360 - 180;
+      const until = (c) => { const end = s.time + 1500; while (!c() && s.time < end && !s.result) s.step(); };
+      s.setHelm(side * 35); until(() => side * d(s.own.heading) >= 60);
+      s.setHelm(-side * 35); until(() => Math.abs(d(s.own.heading - 180)) <= 20);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5);
+    });
+    await page.click('#btn-boat');
+    await page.waitForFunction(() => bridge3d.session.mob.boat.state !== 'stowed', null, { timeout: T(5000) });
+    await page.waitForSelector('#btn-boat:disabled', { timeout: T(5000) });
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 3600; while (!s.result && s.time < end) s.step(); });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.textContent('#result-title'), 'Person recovered');
+    for (const id of ['mob-mark', 'mob-rudder', 'mob-turn', 'mob-recovered']) assert.ok(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), id);
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="mob-turn"]', 'data-pass'), 'true');
+    assert.equal(await page.locator('#criteria tr[data-crit="done"]').count(), 0);
+    await page.keyboard.press('Escape');
+  });
+
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);
