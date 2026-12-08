@@ -17,6 +17,7 @@ import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
+import { createMobVisual } from './mob3d.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -360,6 +361,7 @@ export async function createView3d({ host, entries, lite = false }) {
 
   let mark = 0;
   let lastSimTime = 0;
+  let mobVisual = null;
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -379,6 +381,11 @@ export async function createView3d({ host, entries, lite = false }) {
     }
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
+    if (session.mob) {
+      mobVisual ??= createMobVisual(THREE, root);
+      const sp = session.own.spec;
+      mobVisual.update(session.mob, session.time + session.acc, { chop: session.sea.chop, deckY: Math.max(4, sp.D - sp.T + 3), night: dayMix < 0.5 });
+    }
     updateCamera();
     if (session.vis.fogFar !== shownFogFar) {
       shownFogFar = session.vis.fogFar;
@@ -921,6 +928,7 @@ export async function createView3d({ host, entries, lite = false }) {
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
+      mobVisual?.dispose();
       aids?.dispose();
       cityLights?.dispose();
       dotTexture.dispose();

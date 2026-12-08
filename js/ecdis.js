@@ -110,6 +110,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
             <dt>ROT</dt><dd data-out="rot">***</dd>
             <dt>DPT</dt><dd data-out="depth">***</dd>
             <dt>SET</dt><dd data-out="set">***</dd>
+            <dt data-out="mobKey" hidden>MOB</dt><dd data-out="mob" class="ec-mob" hidden></dd>
           </dl>
           <p class="ec-pos" data-out="pos">*** <br> ***</p>
         </section>
@@ -573,6 +574,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       track: st.chartOnly || !st.track ? null : session.track,
       targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
+      mob: st.chartOnly ? null : session.mob?.mark ?? null,
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {
         route: st.plan.route, samples: st.plan.samples, active: st.plan.info?.wp ?? -1,
@@ -592,6 +594,10 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     out.rot.textContent = `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`;
     out.depth.textContent = sen.depth === null ? '***' : `${sen.depth.toFixed(1)} m`;
     out.set.textContent = sen.drift > 0.05 ? `${pad3(sen.set)}° ${sen.drift.toFixed(1)} kn` : '—';
+    // The MOB mark's bearing and range from own ship, while there is one.
+    const mob = session.mob?.mark;
+    out.mob.hidden = out.mobKey.hidden = !mob;
+    if (mob) out.mob.textContent = `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}° ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)} NM`;
     out.pos.innerHTML = `${formatLat(lat)}<br>${formatLon(lon)}`;
     out.range.textContent = `${range} NM`;
     out.ratio.textContent = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;

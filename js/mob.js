@@ -1,0 +1,292 @@
+/* ==========================================================================
+   Man overboard: the person in the water, the bridge's MOB mark, the turn she
+   makes back to the person, and the rescue boat that brings the person home.
+   DOM-free; the session steps it (js/sim.js).
+
+   · createMob()        – the drill, stepped on simulation time
+   · classifyTurn()     – which recovery turn a heading trace is (IAMSAR Vol. III)
+   · MOB_GUIDE          – the figures used, with their source
+
+   The turns, as IAMSAR Vol. III describes them:
+   · Williamson: rudder hard over to the side of the person; 60° off the
+     original course, hard over to the other side; 20° short of the reciprocal,
+     midships, and steady on the reciprocal. Back along her own track.
+   · Anderson (single turn): rudder hard over to the side of the person; 250°
+     off the original course, midships and stop. The quickest return.
+   · Scharnow: rudder hard over; 240° off the original course, hard over to the
+     other side; 20° short of the reciprocal, midships. Back along her own track
+     further astern: for a person missed some time ago, not seen going over.
+   ========================================================================== */
+
+import { mulberry32 } from './colreg/sim-core.js';
+
+const NM = 1852;
+const KN = NM / 3600;
+const RAD = Math.PI / 180;
+const norm360 = (a) => ((a % 360) + 360) % 360;
+const angleDelta = (from, to) => ((to - from) % 360 + 540) % 360 - 180;
+
+export const MOB_GUIDE = Object.freeze({
+  /** A drill's person goes over the side between these run times (s): the exercise's choice. */
+  fallS: [90, 240],
+  /** Where along the hull from amidships (× L, + forward) and how far off her side (m) the person lands. */
+  fallAlong: 0.15, fallOffM: 3,
+  /** The person drifts with the current and downwind at this share of the wind plus a constant (kn):
+   *  the exercise's figure, of the order of IAMSAR's leeway for a person in the water. */
+  leewayWind: 0.011, leewayKn: 0.07,
+  /** The aft part of the hull where the propeller is (× L from the stern): a person there is run over. */
+  propellerFrac: 0.25,
+  /** A rescue boat is ready for launching this long after the alarm (SOLAS III/14: within 5 minutes). */
+  readyS: 300,
+  /** Lowering and letting go, after the order (s): the exercise's figure. */
+  lowerS: 60,
+  /** She launches only with the ship making no more than this through the water (kn; the LSA Code's 5 kn). */
+  launchMaxKn: 5,
+  /** The boat's speed through the water (kn; the LSA Code asks 6 kn for a rescue boat). */
+  boatKn: 6,
+  /** The boat is alongside the person within this distance (m), and takes this long to get them in (s). */
+  pickupM: 6, pickupS: 60,
+  /** Back alongside the ship within this distance of her side (m), hooked on and hoisted in this time (s). */
+  alongsideM: 8, hoistS: 120,
+  /** The recovery should be complete within this time of the fall (s): the exercise's guide. */
+  recoverGuideS: 1800,
+  /** Not recovered after this long (s), the person is lost: the exercise's limit. */
+  giveUpS: 3600,
+  /** The MOB mark should be put in within this time of the report (s): the exercise's guide. */
+  markGuideS: 30,
+  /** The rudder should go over to the person's side within this time of the report (s), by at least this much (°). */
+  rudderGuideS: 15, rudderDeg: 20
+});
+
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/**
+ * Which recovery turn a heading trace shows.
+ * @param {{t:number, heading:number, rudder:number}[]} trace from the report on
+ * @param {number} h0 the heading when the person went over
+ * @returns {{kind:'williamson'|'anderson'|'scharnow'|'other'|'none', side:number, counterAt:number|null, turned:number, label:string}}
+ *   side +1 starboard, −1 port; counterAt the swing (°) when the rudder went the other way; turned the net change
+ */
+export function classifyTurn(trace, h0) {
+  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null;
+  for (const p of trace) {
+    c += angleDelta(prev, p.heading);
+    prev = p.heading;
+    if (!side && Math.abs(c) >= 10) side = Math.sign(c);
+    if (!side) continue;
+    if (counterAt === null) {
+      peak = Math.max(peak, side * c);
+      if (Math.sign(p.rudder) === -side && Math.abs(p.rudder) >= 10 && peak >= 20) counterAt = peak;
+    }
+  }
+  const turned = side * c;
+  const out = (kind, label) => ({ kind, side, counterAt, turned, label });
+  if (!side || peak < 30) return out('none', 'No turn');
+  const nearReciprocal = (x) => Math.abs(angleDelta(180, norm360(x))) <= 35;
+  if (counterAt !== null && counterAt >= 40 && counterAt <= 100 && nearReciprocal(turned)) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
+  if (counterAt !== null && counterAt >= 200 && counterAt <= 290 && nearReciprocal(turned)) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
+  if (counterAt === null && peak >= 200) return out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
+  return out('other', counterAt === null ? `A turn of ${Math.round(peak)}° one way` : `A turn the other way at ${Math.round(counterAt)}°`);
+}
+
+/**
+ * The drill. `session.mob`: plain objects the views and (later) the network read:
+ *   state      'idle' | 'overboard' | 'recovered' | 'lost'
+ *   person     {e, n, heading, speed, inBoat, aboard} once over the side
+ *   lifebuoy   {e, n} thrown by the lookout at the report
+ *   boat       {e, n, heading, speed, state} state 'stowed' | 'lowering' | 'out' | 'pickup' | 'returning' | 'hoisting' | 'aboard'
+ *   mark       {e, n, t} the MOB mark the bridge put in, or null
+ *   side       +1 starboard, −1 port
+ * @param {{seed:number, drill?:boolean, own:object, record?:object, clock?:() => number}} o clock: the run time (s)
+ */
+export function createMob({ seed, drill = false, own, record = null, clock = () => 0 }) {
+  const rng = mulberry32((seed ^ 0x30b) >>> 0);
+  const fallAt = drill ? MOB_GUIDE.fallS[0] + (MOB_GUIDE.fallS[1] - MOB_GUIDE.fallS[0]) * rng() : null;
+  const drillSide = rng() < 0.5 ? 1 : -1;
+  const trace = [];
+  const m = {
+    state: 'idle', drill, fallAt, side: 0, reportAt: null, h0: null,
+    person: null, lifebuoy: null, mark: null,
+    boat: { e: own.e, n: own.n, heading: own.heading, speed: 0, state: 'stowed', at: 0, readyAt: null, launchAt: null },
+    recoveredAt: null, lostText: null,
+    /** The trainee's first rudder order of at least MOB_GUIDE.rudderDeg after the report: {t, side}. */
+    firstRudder: null,
+    /** The person's least distance from the hull after the first seconds (m), for the debrief. */
+    closest: Infinity,
+    /** Someone goes over the side now: +1 starboard, −1 port (an instructor's inject, or the drill). */
+    start({ side = 1, time = clock() } = {}) {
+      if (m.state !== 'idle') return false;
+      m.side = side >= 0 ? 1 : -1;
+      const h = own.heading * RAD, along = MOB_GUIDE.fallAlong * own.spec.L, off = m.side * (own.spec.B / 2 + MOB_GUIDE.fallOffM);
+      const e = own.e + Math.sin(h) * along + Math.cos(h) * off, n = own.n + Math.cos(h) * along - Math.sin(h) * off;
+      m.person = { e, n, heading: own.heading, speed: 0, inBoat: false, aboard: false };
+      m.lifebuoy = { e: e - Math.sin(h) * 12, n: n - Math.cos(h) * 12 };
+      m.state = 'overboard';
+      m.fallTime = time;
+      m.reportAt = time;
+      m.h0 = own.heading;
+      m.boat.readyAt = time + MOB_GUIDE.readyS;
+      record?.event(time, 'alert', `Man overboard, ${m.side > 0 ? 'starboard' : 'port'} side! (lookout)`, { level: 'alarm' });
+      return true;
+    },
+    /** The MOB button: the ship's position now, as the GNSS receiver and ECDIS keep it. */
+    markPosition(time = clock()) {
+      if (m.mark) return false;
+      m.mark = { e: own.e, n: own.n, t: time };
+      record?.event(time, 'note', 'MOB mark put in.');
+      return true;
+    },
+    /** Why the boat cannot be launched now, or null. */
+    launchBlocked(stwKn) {
+      if (m.state !== 'overboard') return 'Nobody is in the water';
+      if (m.boat.state !== 'stowed') return 'The rescue boat is already away';
+      if (stwKn > MOB_GUIDE.launchMaxKn) return `Too fast to launch: ${stwKn.toFixed(1)} kn through the water (at most ${MOB_GUIDE.launchMaxKn} kn, the LSA Code)`;
+      return null;
+    },
+    /** The order to launch the rescue boat; returns the reason when it cannot go. */
+    launch(time = clock(), stwKn = own.speed / KN) {
+      const why = m.launchBlocked(stwKn);
+      if (why) return why;
+      const b = m.boat;
+      b.state = 'lowering';
+      b.launchAt = Math.max(time + MOB_GUIDE.lowerS, b.readyAt ?? time);
+      b.side = m.side;
+      record?.event(time, 'note', `Rescue boat ordered away (in the water in ${mmss(b.launchAt - time)}).`);
+      return null;
+    },
+    /** A line for the bridge: where the drill stands. */
+    status(time) {
+      if (m.state === 'idle') return '';
+      if (m.state === 'recovered') return `Person recovered at ${mmss(m.recoveredAt - m.fallTime)} after the fall.`;
+      if (m.state === 'lost') return m.lostText;
+      const b = m.boat, d = Math.hypot(b.e - m.person.e, b.n - m.person.n);
+      switch (b.state) {
+        case 'stowed': return `Person in the water ${mmss(time - m.fallTime)}. Rescue boat ${time >= b.readyAt ? 'ready' : `ready in ${mmss(b.readyAt - time)}`}.`;
+        case 'lowering': return `Rescue boat lowering: in the water in ${mmss(Math.max(0, b.launchAt - time))}.`;
+        case 'out': return `Rescue boat on the way: ${Math.round(d)} m to the person.`;
+        case 'pickup': return 'Rescue boat alongside the person: getting them in.';
+        case 'returning': return `Rescue boat returning with the person: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go.`;
+        case 'hoisting': return 'Rescue boat alongside: hooking on and hoisting.';
+        default: return '';
+      }
+    },
+    /** The recovery turn the ship made from the report on. */
+    turn: () => classifyTurn(trace, m.h0 ?? own.heading),
+    /**
+     * One step. `env.current(e, n)` → [ce, cn] m/s; `env.windFrom` (°), `env.windKn`.
+     * Returns a result {kind, text} when the drill ends the run, else null.
+     */
+    step(dt, time, env = {}) {
+      if (m.drill && m.state === 'idle' && time >= m.fallAt) m.start({ side: drillSide, time });
+      if (m.state !== 'overboard') return null;
+      const since = time - m.reportAt;
+      trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0 });
+      if (!m.firstRudder && Math.abs(own.rudder ?? 0) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(own.rudder) };
+      // The person and the lifebuoy drift: the current, and downwind with the leeway.
+      const p = m.person;
+      if (!p.inBoat) {
+        const [ce, cn] = env.current?.(p.e, p.n) ?? [0, 0];
+        const lee = (MOB_GUIDE.leewayWind * (env.windKn ?? 0) + MOB_GUIDE.leewayKn) * KN, to = ((env.windFrom ?? 0) + 180) * RAD;
+        for (const o of [p, m.lifebuoy]) {
+          o.e += (ce + Math.sin(to) * lee) * dt;
+          o.n += (cn + Math.cos(to) * lee) * dt;
+        }
+        p.speed = Math.hypot(ce + Math.sin(to) * lee, cn + Math.cos(to) * lee);
+        // The hull: a person in the propeller's reach is run over.
+        const h = own.heading * RAD, de = p.e - own.e, dn = p.n - own.n;
+        const along = de * Math.sin(h) + dn * Math.cos(h), off = de * Math.cos(h) - dn * Math.sin(h);
+        const half = own.spec.L / 2;
+        if (since > 5) m.closest = Math.min(m.closest, Math.max(0, Math.hypot(Math.max(0, Math.abs(along) - half), Math.max(0, Math.abs(off) - own.spec.B / 2))));
+        if (along <= -half * (1 - 2 * MOB_GUIDE.propellerFrac) && along >= -half - 4 && Math.abs(off) <= own.spec.B / 2 && Math.abs(own.engine ?? 0) > 0.02) {
+          return lose(time, 'The stern swept over the person in the water: the propeller.');
+        }
+      }
+      stepBoat(dt, time, env);
+      if (m.state === 'recovered') return { kind: 'success', text: `Man overboard: person recovered ${mmss(m.recoveredAt - m.fallTime)} after the fall.` };
+      if (time - m.fallTime >= MOB_GUIDE.giveUpS) return lose(time, `The person was not recovered within ${MOB_GUIDE.giveUpS / 60} minutes (the exercise's limit).`);
+      return null;
+    }
+  };
+
+  function lose(time, text) {
+    m.state = 'lost';
+    m.lostText = text;
+    return { kind: 'mob-lost', text };
+  }
+
+  // The boat: at its davit on the person's side until in the water, then straight for the person at
+  // its speed through the water, then back to the ship's side.
+  function stepBoat(dt, time, env) {
+    const b = m.boat, p = m.person;
+    const h = own.heading * RAD, side = b.side ?? m.side;
+    const davit = { e: own.e + Math.cos(h) * side * (own.spec.B / 2 + 2), n: own.n - Math.sin(h) * side * (own.spec.B / 2 + 2) };
+    if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
+      b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed;
+      if (b.state === 'lowering' && time >= b.launchAt) { b.state = 'out'; record?.event(time, 'note', 'Rescue boat in the water.'); }
+      if (b.state === 'hoisting' && time >= b.at) {
+        b.state = 'aboard'; p.aboard = true; m.state = 'recovered'; m.recoveredAt = time;
+        record?.event(time, 'note', `Person recovered on board, ${mmss(time - m.fallTime)} after the fall.`, { level: 'info' });
+      }
+      return;
+    }
+    if (b.state === 'pickup') {
+      b.speed = 0;
+      if (time >= b.at) { b.state = 'returning'; p.inBoat = true; record?.event(time, 'note', 'Person in the rescue boat.'); }
+      p.e = b.e; p.n = b.n;
+      return;
+    }
+    const target = b.state === 'out' ? p : davit;
+    const de = target.e - b.e, dn = target.n - b.n, d = Math.hypot(de, dn);
+    const reach = b.state === 'out' ? MOB_GUIDE.pickupM : MOB_GUIDE.alongsideM;
+    if (d <= reach) {
+      if (b.state === 'out') { b.state = 'pickup'; b.at = time + MOB_GUIDE.pickupS; record?.event(time, 'note', 'Rescue boat alongside the person.'); }
+      else { b.state = 'hoisting'; b.at = time + MOB_GUIDE.hoistS; record?.event(time, 'note', 'Rescue boat alongside: hooking on.'); }
+      return;
+    }
+    // Steer for the target, slowing in the last boat length; the current carries the boat too.
+    const want = norm360(Math.atan2(de, dn) / RAD);
+    b.heading = norm360(b.heading + Math.max(-25 * dt, Math.min(25 * dt, angleDelta(b.heading, want))));
+    b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(0.5, d / 8));
+    const [ce, cn] = env.current?.(b.e, b.n) ?? [0, 0];
+    b.e += (Math.sin(b.heading * RAD) * b.speed + ce) * dt;
+    b.n += (Math.cos(b.heading * RAD) * b.speed + cn) * dt;
+    if (b.state === 'returning') { p.e = b.e; p.n = b.n; }
+  }
+
+  return m;
+}
+
+/** The assessment rows for a drill that happened (none when nobody went over the side). */
+export function mobRows(mob) {
+  if (!mob || mob.state === 'idle') return [];
+  const rows = [];
+  const fell = mob.fallTime, reported = mob.reportAt;
+  const sideWord = mob.side > 0 ? 'starboard' : 'port';
+  rows.push({
+    id: 'mob-mark', label: `MOB mark put in (guide: within ${MOB_GUIDE.markGuideS} s of the report)`,
+    pass: mob.mark ? mob.mark.t - reported <= MOB_GUIDE.markGuideS : false,
+    value: mob.mark ? `${Math.round(mob.mark.t - reported)} s after the report` : 'Not put in',
+    at: mob.mark?.t ?? reported
+  });
+  const r = mob.firstRudder;
+  rows.push({
+    id: 'mob-rudder', label: `Rudder over to the person's side, ${sideWord} (guide: ${MOB_GUIDE.rudderDeg}° or more within ${MOB_GUIDE.rudderGuideS} s), the stern swung clear`,
+    pass: !!r && r.side === mob.side && r.t <= MOB_GUIDE.rudderGuideS,
+    value: !r ? 'No rudder order' : `${r.side > 0 ? 'Starboard' : 'Port'} after ${Math.round(r.t)} s${r.side !== mob.side ? ': the wrong side, the stern swings towards the person' : ''}`,
+    at: r ? reported + r.t : reported
+  });
+  const turn = mob.turn();
+  rows.push({
+    id: 'mob-turn', label: 'Recovery turn (IAMSAR: Williamson or Anderson for a person seen going over)',
+    pass: turn.kind === 'williamson' || turn.kind === 'anderson' ? true : turn.kind === 'none' && mob.state === 'recovered' ? null : false,
+    value: turn.kind === 'scharnow' ? `${turn.label}: suits a person missed some time ago; this one was seen going over` : turn.label,
+    at: reported
+  });
+  rows.push({
+    id: 'mob-recovered', label: `Person recovered (guide: within ${MOB_GUIDE.recoverGuideS / 60} min of the fall)`,
+    pass: mob.state === 'recovered' ? mob.recoveredAt - fell <= MOB_GUIDE.recoverGuideS : mob.state === 'lost' ? false : null,
+    value: mob.state === 'recovered' ? `${mmss(mob.recoveredAt - fell)} after the fall` : mob.state === 'lost' ? mob.lostText : 'Still in the water',
+    at: mob.recoveredAt ?? null
+  });
+  return rows;
+}
