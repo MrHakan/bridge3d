@@ -13,8 +13,8 @@
    guides, set per waypoint; they are not IMO numbers.
 
    Route check (MSC.530 §11.3.4): every leg's corridor (track ± XTD limit) is
-   sampled against the safety contour, land and the separation zones of a
-   traffic separation scheme.
+   sampled against the safety contour, land and the separation zones or
+   separation line of a traffic separation scheme.
    ========================================================================== */
 
 const RAD = Math.PI / 180;
@@ -199,8 +199,11 @@ function nearPolyline(line, e, n, d) {
 export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
   const out = [];
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
-  // A scheme divided by a line only (no zones drawn) has the line checked, as the lane rule reads it.
-  const lines = zones.length ? [] : area.chart.tss?.lines ?? [];
+  // A separation line counts as a zone either side of it, as the lane rule reads it. Where the
+  // scheme also has zones (Istanbul) only the track is kept off its line: the lanes' corridors
+  // reach it there. Where the line alone divides the lanes (Çanakkale) the whole corridor is.
+  const lines = area.chart.tss?.lines ?? [];
+  const lineAcross = !zones.length;
   route.elements.forEach((el) => {
     const legNo = el.leg + 1;
     const found = new Set(out.filter((f) => f.leg === el.leg).map((f) => f.kind));
@@ -225,7 +228,9 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         // A separation zone is checked on its own: shallow water does not hide it.
         if (zones.some((r) => inRing(r, e, n))) note('zone', `Leg ${legNo} corridor runs into a traffic separation zone`);
         // A separation line counts as a zone this many metres either side, as the lane rule reads it.
-        else if (lines.some((l) => nearPolyline(l, e, n, guide.separationM))) note('zone', `Leg ${legNo} corridor runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
+        else if ((lineAcross || 2 * j === across) && lines.some((l) => nearPolyline(l, e, n, guide.separationM))) {
+          note('zone', `Leg ${legNo} ${lineAcross ? 'corridor' : 'track'} runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
+        }
       }
     }
   });

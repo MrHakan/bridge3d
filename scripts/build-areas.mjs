@@ -237,8 +237,10 @@ function canakkaleAxisDepth(lat) {
   return CANAKKALE_AXIS[CANAKKALE_AXIS.length - 1][1];
 }
 
-/** The Gelibolu peninsula's Aegean coast, south to north (lat, lon): water west of it is open sea. */
-const AEGEAN_COAST = [[39.90, 26.172], [40.045, 26.172], [40.12, 26.215], [40.21, 26.268], [40.26, 26.255], [40.31, 26.232], [40.50, 26.232]];
+/** A line down the Gelibolu peninsula's spine, south to north (lat, lon), at least 1 km from both
+ *  shores: water west of it (the Aegean coast and the Gulf of Saros) is open sea. */
+const AEGEAN_COAST = [[39.90, 26.172], [40.045, 26.172], [40.07, 26.215], [40.12, 26.26], [40.20, 26.31], [40.26, 26.32],
+  [40.31, 26.30], [40.34, 26.31], [40.38, 26.40], [40.42, 26.48], [40.50, 26.62]];
 function aegeanSide(lat, lon) {
   for (let k = 1; k < AEGEAN_COAST.length; k++) {
     const [la, lo] = AEGEAN_COAST[k - 1], [lb, lob] = AEGEAN_COAST[k];
@@ -311,6 +313,10 @@ function buildStrait(src, cfg) {
   const lines = ways.map((w) => w.geometry.map((p) => P.toEN(p.lat, p.lon)));
   const segs = [];   // [ax, ay, bx, by, line, index]
   lines.forEach((pts, li) => { for (let i = 0; i + 1 < pts.length; i++) segs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], li, i]); });
+  // Ways that start or end at a node, so the land side at a joint between two ways uses both.
+  const endKey = (p) => `${p[0]},${p[1]}`;
+  const startsAt = new Map(), endsAt = new Map();
+  lines.forEach((pts, li) => { startsAt.set(endKey(pts[0]), li); endsAt.set(endKey(pts[pts.length - 1]), li); });
   const B = 250;
   const buckets = new Map();
   segs.forEach((s, si) => {
@@ -353,14 +359,24 @@ function buildStrait(src, cfg) {
       const s = segs[bestSeg];
       let nrm = leftNormal(s);
       let vx = s[0] + bestT * (s[2] - s[0]), vy = s[1] + bestT * (s[3] - s[1]);
-      // At a vertex, use the pseudo-normal of the two segments that meet there.
+      // At a vertex, use the pseudo-normal of the two segments that meet there, also where
+      // they belong to two ways joined end to start (else a wedge of sea turns into land).
       const line = lines[s[4]];
-      if (bestT <= 1e-6 && s[5] > 0) {
-        const p = line[s[5] - 1], q = line[s[5]];
-        const n2 = leftNormal([p[0], p[1], q[0], q[1]]);
-        nrm = [nrm[0] + n2[0], nrm[1] + n2[1]];
-      } else if (bestT >= 1 - 1e-6 && s[5] + 2 < line.length) {
-        const p = line[s[5] + 1], q = line[s[5] + 2];
+      let p = null, q = null;
+      if (bestT <= 1e-6) {
+        if (s[5] > 0) [p, q] = [line[s[5] - 1], line[s[5]]];
+        else {
+          const prev = lines[endsAt.get(endKey(line[0]))];
+          if (prev) [p, q] = [prev[prev.length - 2], prev[prev.length - 1]];
+        }
+      } else if (bestT >= 1 - 1e-6) {
+        if (s[5] + 2 < line.length) [p, q] = [line[s[5] + 1], line[s[5] + 2]];
+        else {
+          const next = lines[startsAt.get(endKey(line[line.length - 1]))];
+          if (next) [p, q] = [next[0], next[1]];
+        }
+      }
+      if (p) {
         const n2 = leftNormal([p[0], p[1], q[0], q[1]]);
         nrm = [nrm[0] + n2[0], nrm[1] + n2[1]];
       }

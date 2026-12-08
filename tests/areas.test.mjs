@@ -270,10 +270,22 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
     while (l < 12000 && canakkale.depthAt(p.e - re * l, p.n - rn * l) > 0) l += 25;
     worst = Math.max(worst, Math.abs(r - l) / 2 / (r + l));
   }
+  // Measured 14.3 % (at km 59.5): a re-fetch of the OSM coastline may need this looked at again.
   assert.ok(worst < 0.15, `worst off-centre ${(worst * 100).toFixed(1)} % of the width`);
   // Off Kabatepe the open sea deepens away from the beach, not to the strait's 90 m profile.
   const near = canakkale.depthAt(...P.toEN(40.20, 26.255));
   assert.ok(near > 5 && near < 40, `1 km off Kabatepe: ${near} m`);
+  // North of Kabatepe and in the Gulf of Saros the open sea follows EMODnet (about 9–17 m and
+  // 160 m there), not the strait's profile.
+  const north = canakkale.depthAt(...P.toEN(40.24, 26.268));
+  assert.ok(north > 5 && north < 30, `1 km off the coast at 40.24 N: ${north} m`);
+  const saros = canakkale.depthAt(...P.toEN(40.36, 26.272));
+  assert.ok(saros > 120, `2.5 km off the Saros coast: ${saros} m`);
+  // Where two OSM coastline ways meet the land side takes both: no bar or island in open water.
+  for (const [lat, lon] of [[40.265, 26.218], [40.325, 26.160]]) {
+    const d = canakkale.depthAt(...P.toEN(lat, lon));
+    assert.ok(d > 20, `${lat} N ${lon} E is open water: ${d} m`);
+  }
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
@@ -352,4 +364,17 @@ test('grounding ends the session', () => {
   s.setTelegraph(4);
   for (let i = 0; i < 4 * 240 && !s.result; i++) s.step();
   assert.equal(s.result?.kind, 'grounding');
+});
+
+test('istanbul: no phantom land off the southern entrance, and the traffic routes keep every point', () => {
+  const P = istanbul.projection;
+  // Where two OSM coastline ways meet the land side takes both (this was 0.4 km² of false land).
+  for (const [lat, lon] of [[40.993, 28.9845], [40.99, 28.985]]) {
+    const d = istanbul.depthAt(...P.toEN(lat, lon));
+    assert.ok(d > 15, `${lat} N ${lon} E is open water: ${d} m`);
+  }
+  for (const dir of ['north', 'south']) {
+    const kept = istanbul.scenario.chartLane(dir, 0), all = istanbul.scenario.chartLane(dir, 0, { depth: -1e9 });
+    assert.equal(kept.length, all.length, `${dir}bound route points kept`);
+  }
 });

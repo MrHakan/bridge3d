@@ -92,8 +92,13 @@ test('route check finds land, the safety contour and separation zones; the lane 
   const along = buildRoute([{ e: sepLine[mid], n: sepLine[mid + 1] }, { e: sepLine[mid + 2], n: sepLine[mid + 3] }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
   const onLine = checkRoute(along, dar, { safetyContour: 10 });
   assert.ok(onLine.some((f) => f.kind === 'zone' && /separation line/.test(f.text)), JSON.stringify(onLine));
-  // With a safety contour the lane plan narrows its XTD limits where the corridor would cross it.
+  // Istanbul's line runs between its zones: a track along it is flagged, its lane plan is not.
   const ist = load('istanbul');
+  const istLine = ist.chart.tss.lines[0], im = 2 * Math.floor(istLine.length / 4);
+  const istAlong = buildRoute([{ e: istLine[im], n: istLine[im + 1] }, { e: istLine[im + 2], n: istLine[im + 3] }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
+  assert.ok(checkRoute(istAlong, ist, { safetyContour: 10 }).some((f) => f.kind === 'zone' && /track runs onto a separation line/.test(f.text)));
+  assert.ok(!checkRoute(laneRoute(ist, ist.scenario.start({ L: 220 })), ist, { safetyContour: 10 }).some((f) => /separation line/.test(f.text)), 'lane plan clear of the line');
+  // With a safety contour the lane plan narrows its XTD limits where the corridor would cross it.
   const deep = laneRoute(ist, ist.scenario.start({ L: 220 }), { safetyContour: 20 });
   assert.ok(deep.waypoints.some((w) => w.xtdM < ROUTE_GUIDE.xtdM), 'some limits narrowed');
   assert.ok(deep.waypoints.every((w) => w.xtdM >= ROUTE_GUIDE.xtdSteps.at(-1)));

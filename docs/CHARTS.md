@@ -78,11 +78,12 @@ The exercise's passage runs from 14 km to 38 km along the axis: from about
 ends there; the bridge (km 57) and the Gelibolu–Lapseki ferries lie beyond it
 and are on the chart for reference.
 
-The surface current sets south-west towards the Aegean: about 1.5 kn in the
+The surface current sets south-west towards the Aegean: 1.0–1.5 kn in the
 open reaches, up to 3.5 kn in the Narrows and off Nara Burnu (kn = 1.5 ×
 1800 m / half-width, 1.0–3.5 kn), slacker by the banks and fading out beyond
 the entrances. That is a strong day: moorings measured an upper-layer mean of
-about 0.8 kn at the Gelibolu end and 1.4 kn at the Aegean end, at most 2.5 kn,
+about 0.8 kn at the Gelibolu end and more than 1.4 kn at the Aegean end, with
+2.5 kn the highest recorded at one mooring over 14 months,
 and a survey found about 1.9 kn past Nara; northerly winds strengthen it, and
 the regulation's 4 kn and 6 kn entry limits show it can run harder. The real
 flow is two-layered and wind-driven; this is a training approximation.
