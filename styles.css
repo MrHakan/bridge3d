@@ -3319,6 +3319,14 @@ html[data-daylight="night"] .simctl button.primary:hover {
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
 }
 .mob-block[hidden] { display: none; }
+/* Narrower than the coach card and the panel side by side: the card moves left of the panel. */
+@media (max-width: 1140px) {
+  body:has(.mob-block:not([hidden])) .coach { left: 12px; transform: none; width: max(220px, min(540px, calc(100vw - 316px))); }
+}
+@media (max-width: 640px) {
+  .mob-block { top: auto; bottom: 12px; }
+  body:has(.mob-block:not([hidden])) .coach { width: calc(100vw - 24px); }
+}
 .mob-title { color: var(--alarm); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .mob-title b { color: #ffd7d7; margin-left: 4px; }
 .mob-buttons { display: grid; grid-template-columns: 1fr 2fr; gap: 6px; }

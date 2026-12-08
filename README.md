@@ -170,9 +170,12 @@ it, the alarm sounds and the **Man overboard** panel opens:
   **Scharnow** turn (at 240° the other way: for a person missed some time ago,
   not seen going over).
 - **Rescue boat.** **LAUNCH BOAT** (key L) lowers it once she makes 5 kn or less
-  through the water (the LSA Code) and no sooner than 5 minutes after the alarm
-  (SOLAS III/14). It runs at 6 kn to the person, takes them in, and comes back
-  to be hoisted; the person on board ends the run.
+  through the water, ahead or astern (SOLAS III/17.3), and it is ready 5 minutes
+  after the alarm (the most SOLAS III/14 allows). Rung ahead again while it is
+  lowered, it holds on the falls until the way is off. It runs at 6 kn (the LSA
+  Code) to the person, takes them in, and comes back to be hoisted; the person
+  on board ends the run. The boat cannot come alongside a ship faster than
+  itself: take the way off.
 - **Drift.** The person and the lifebuoy drift with the current and downwind
   (leeway), so the mark falls behind where the person is: keep them in sight.
 - **Debrief.** The MOB mark within 30 s, the rudder to the person's side within

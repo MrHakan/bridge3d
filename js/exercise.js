@@ -351,7 +351,7 @@ export function assess(session, ctx = {}) {
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
-  const mob = mobRows(session.mob);
+  const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
   if (session.anchorBerth) return rows;
   rows.push({
@@ -405,6 +405,10 @@ export function createCoach() {
         const b = c0.anchorBerth, sh = Math.round(c0.anchors.scopeGuide(b.depth) / 27.5);
         return `Anchor in ${b.name}, ${b.depth} m of water: about ${sh} shackles of cable here. Come up to the berth slowly, head to wind or current, and take the way off near it. Stand by an anchor in the forecastle panel (${k('anchors')}), let go with a little sternway, lay the cable out with the engine astern, and hold on: she is brought up when the cable checks her.${b.depth > 25 ? ' This deep, walk the anchor back to near the bottom before letting go.' : ''}`;
       }
+    },
+    {
+      id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) > 5.5,
+      text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
