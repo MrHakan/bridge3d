@@ -89,6 +89,13 @@ try {
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
     await page.selectOption('select[name="daylight"]', 'day');
+    // One drill a run: the anchoring drill turns the man overboard drill off, and the other way round.
+    await page.selectOption('select[name="mob"]', 'drill');
+    await page.selectOption('select[name="anchor"]', 'drill');
+    assert.equal(await page.inputValue('select[name="mob"]'), 'off');
+    await page.selectOption('select[name="mob"]', 'drill');
+    assert.equal(await page.inputValue('select[name="anchor"]'), 'off');
+    await page.selectOption('select[name="mob"]', 'off');
     await page.click('#setup button[type="submit"]');
     await ready(page);
     await startBriefed(page);
@@ -948,11 +955,14 @@ try {
     await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Stopped', null, { timeout: T(5000) });
     assert.deepEqual(await page.evaluate(() => { const s = bridge3d.session; s.step(); return s.fog.sounds.filter((x) => x.own).map((x) => x.pattern); }), ['PP']);
     await page.keyboard.press('f');
+    await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'At anchor', null, { timeout: T(5000) });
+    await page.keyboard.press('f');
     await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Off', null, { timeout: T(5000) });
     await page.keyboard.press('f');
     await page.waitForFunction(() => document.querySelector('#c-fog').textContent === 'Making way', null, { timeout: T(5000) });
     assert.equal(await page.getAttribute('#fog-prog [data-fog="way"]', 'aria-pressed'), 'true');
     assert.match(await page.getAttribute('#fog-prog [data-fog="way"]', 'title'), /^Making way: one prolonged blast, Rule 35\(a\); sounded every 100 s, the exercise's guide within Rule 35's 2 minutes\. F steps the programme\.$/);
+    assert.match(await page.getAttribute('#fog-prog [data-fog="anchor"]', 'title'), /^At anchor: the bell rung rapidly \(then the gong aft, 100 m or more\), Rule 35\(g\); sounded every 50 s/);
     // The status line stays short: the interval and its guide are in the tooltip.
     assert.ok((await page.textContent('#status')).length <= 80, await page.textContent('#status'));
     await page.click('#fog-prog [data-fog="stopped"]');

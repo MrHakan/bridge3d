@@ -37,8 +37,10 @@ export const FOG_GUIDE = Object.freeze({
   /** A bell or a gong is heard out to this range (nm). Annex III 1(c) gives ranges for whistles
    *  only; for a bell it gives a sound pressure (110 dB at 1 m), under the smallest whistle's. */
   bellNm: 0.4,
-  /** The fog signal programme sounds every this many seconds (Rule 35: not more than 2 minutes). */
+  /** The fog signal programme sounds every this many seconds (Rule 35: not more than 2 minutes)… */
   programmeS: 100,
+  /** …and at anchor (Rule 35(g): not more than 1 minute). */
+  anchorProgrammeS: 50,
   /** Blasts more than this far apart (s) are separate signals, not one. */
   signalGapS: 3,
   /** Rule 19(e): after a fog signal heard forward of the beam from a ship with a risk of collision,
@@ -78,9 +80,11 @@ export const SIGNALS = Object.freeze({
 export const PROGRAMMES = Object.freeze({
   off: Object.freeze({ id: 'off', label: 'Off', short: 'OFF', signal: null }),
   way: Object.freeze({ id: 'way', label: 'Making way', short: 'WAY', signal: SIGNALS.way }),
-  stopped: Object.freeze({ id: 'stopped', label: 'Stopped', short: 'STOP', signal: SIGNALS.stopped })
+  stopped: Object.freeze({ id: 'stopped', label: 'Stopped', short: 'STOP', signal: SIGNALS.stopped }),
+  /** The bell, and the gong after it for a ship of 100 m or more (`signalFor('anchored', …)`). */
+  anchor: Object.freeze({ id: 'anchor', label: 'At anchor', short: 'ANCH', signal: SIGNALS.anchor, anchored: true })
 });
-export const PROGRAMME_ORDER = Object.freeze(['off', 'way', 'stopped']);
+export const PROGRAMME_ORDER = Object.freeze(['off', 'way', 'stopped', 'anchor']);
 
 /** Annex III 1(c): range of audibility (nm) of the whistle by the ship's length (m). A bell or a
  *  gong carries `FOG_GUIDE.bellNm` (the exercise's guide). */
@@ -227,6 +231,8 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     /** Own ship making way (with the guide's hysteresis) and when that last changed (s); `between`
      *  while her speed is between the two figures, where either signal is right. */
     makingWay: null, flipAt: -Infinity, between: false,
+    /** At anchor (own.status), and when that last changed (s). */
+    anchored: null, anchorFlipAt: -Infinity,
     /** The manual signal being given: the gap and the making-way state at its first blast, and
      *  the overdue time held aside until it is judged. */
     group: null,
@@ -242,7 +248,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     cases: new Map(),
     // Safe speed, for information: time making way with a stopping distance over the visibility.
     movingS: 0, overS: 0, worst: null, stopClock: 0,
-    /** Sets own ship's fog signal programme ('off' | 'way' | 'stopped'). */
+    /** Sets own ship's fog signal programme ('off' | 'way' | 'stopped' | 'anchor'). */
     setProgramme(id, time) {
       if (!PROGRAMMES[id] || id === log.programme) return;
       log.programme = id;
@@ -280,11 +286,17 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   function given(pattern, time, by, ctx, makingWay, between) {
     log.given++;
     if (!ctx.restricted) return false;
-    const want = makingWay ? SIGNALS.way : SIGNALS.stopped;
-    const other = makingWay ? SIGNALS.stopped : SIGNALS.way;
-    if (pattern === want.pattern || (pattern === other.pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))) { log.gap = 0; log.ok++; return true; }
+    // At anchor Rule 35(g): the bell (and the gong at 100 m or more); just brought up or just aweigh,
+    // the signal she gave a moment before is still right.
+    const L = ctx.own?.spec?.L ?? 0;
+    const anchored = log.anchored, grace = time - log.anchorFlipAt <= FOG_GUIDE.switchGraceS;
+    const want = anchored ? signalFor('anchored', false, L) : makingWay ? SIGNALS.way : SIGNALS.stopped;
+    const ok = (p) => p === want.pattern
+      || (!anchored && p === (makingWay ? SIGNALS.stopped : SIGNALS.way).pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))
+      || (grace && (anchored ? p === SIGNALS.way.pattern || p === SIGNALS.stopped.pattern : p === signalFor('anchored', false, L).pattern));
+    if (ok(pattern)) { log.gap = 0; log.ok++; return true; }
     if (log.wrong.length < 20) log.wrong.push({ t: time, pattern, want: want.pattern, by });
-    const state = makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
+    const state = anchored ? 'at anchor' : makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
     record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${state}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
     return false;
   }
@@ -322,6 +334,8 @@ export function createFogLog({ seed = 0, record = null } = {}) {
    */
   log.step = (dt, ctx) => {
     const { time, own } = ctx;
+    const anchored = own.status === 'anchored';
+    if (anchored !== log.anchored) { if (log.anchored !== null) log.anchorFlipAt = time; log.anchored = anchored; }
     // Making way, with a gap between the two speeds so the state does not flip at one figure.
     // Judged on the speed the STW readout shows (to 0.1 kn), so a reading of 0.5 is not making way.
     const kn = Math.round((Math.abs(own.speed) / KN) * 10) / 10;
@@ -333,16 +347,18 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     // Own programme.
     const prog = PROGRAMMES[log.programme];
     if (prog.signal && time >= log.programmeNext) {
-      log.programmeNext = time + FOG_GUIDE.programmeS;
-      sound({ pattern: prog.signal.pattern, at: time, own: true });
-      given(prog.signal.pattern, time, 'programme', ctx, way, log.between);
+      const sig = prog.anchored ? signalFor('anchored', false, own.spec?.L ?? 0) : prog.signal;
+      log.programmeNext = time + (prog.anchored ? FOG_GUIDE.anchorProgrammeS : FOG_GUIDE.programmeS);
+      sound({ pattern: sig.pattern, at: time, own: true });
+      given(sig.pattern, time, 'programme', ctx, way, log.between);
     }
     // Manual blasts: a signal once the next blast is late. Rule 34's manoeuvring and warning
     // signals (for vessels in sight of one another) are not fog signals: recorded, not judged.
     const g = log.blasts, grp = log.group;
     if (g.length && time > g[g.length - 1].t + g[g.length - 1].len + FOG_GUIDE.signalGapS) {
       const pattern = g.map((b) => b.kind).join('');
-      const r34 = rule34(pattern);
+      // Rule 34's signals, and at anchor Rule 35(g)'s warning to an approaching vessel: recorded, not judged.
+      const r34 = rule34(pattern) ?? (log.anchored && pattern === 'SPS' ? 'Rule 35(g), at anchor: a warning to an approaching vessel' : null);
       if (r34) {
         record?.event(g[0].t, 'note', `Whistle: ${describe(pattern)} (${r34}).`);
         if (grp?.held) { log.overdueS += grp.held; log.firstOverdue ??= time - grp.held; }
@@ -361,7 +377,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       log.gap += dt;
       const open = g.length ? log.group : null;
       if (!open && log.gap > log.maxGap) { log.maxGap = log.gap; log.maxGapEnd = time; }
-      if (log.gap > RULE35.whistleS) {
+      if (log.gap > (log.anchored ? RULE35.bellS : RULE35.whistleS)) {
         if (open) open.held += dt;
         else { log.overdueS += dt; log.firstOverdue ??= time; }
       }
@@ -403,9 +419,9 @@ export function createFogLog({ seed = 0, record = null } = {}) {
 }
 
 /** A programme's signal in words, with its rule and the programme's interval kept apart (no brackets: callers punctuate). */
-export const programmeWords = (p) => (p.signal
-  ? `${p.signal.label}, ${p.signal.rule}; sounded every ${FOG_GUIDE.programmeS} s, the exercise's guide within Rule 35's 2 minutes`
-  : '');
+export const programmeWords = (p) => (!p.signal ? ''
+  : p.anchored ? `${SIGNALS.anchor.label} (then the gong aft, 100 m or more), ${p.signal.rule}; sounded every ${FOG_GUIDE.anchorProgrammeS} s, the exercise's guide within Rule 35(g)'s 1 minute`
+  : `${p.signal.label}, ${p.signal.rule}; sounded every ${FOG_GUIDE.programmeS} s, the exercise's guide within Rule 35's 2 minutes`);
 
 /** A pattern in words, in the order sounded: 'PPS' → 'two prolonged blasts and one short blast'. */
 export function describe(pattern) {

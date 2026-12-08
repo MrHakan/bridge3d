@@ -68,7 +68,7 @@ export const CRITERIA = Object.freeze([
   { id: 'xtd', brief: (ctx) => (ctx.route ? `Within each leg's cross-track limit (${ROUTE_GUIDE.xtdM} m unless the leg says otherwise) while the route is monitored.` : 'No route is loaded: cross-track error is not judged.') },
   { id: 'ack', brief: () => `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.` },
   {
-    id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
+    id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes, and at anchor the bell (and the gong) every minute (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
   },
   { id: 'done', brief: () => 'The passage completed.' }
 ]);

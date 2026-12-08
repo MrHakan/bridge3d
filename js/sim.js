@@ -7,7 +7,7 @@
 
 import {
   KN, NM, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
-  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
+  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach, STRAIT
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { markWarnings } from './chart/iala.js';
@@ -21,7 +21,7 @@ import { createEncounterLog, trackEncounters, recordCollision, overtakingView } 
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
-import { createAnchors, pickBerth, ANCHOR_GUIDE } from './anchor.js';
+import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -45,7 +45,9 @@ export const SEA_STATES = Object.freeze({
 });
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** The exercise's guide (not a COLREG or IMO figure): the run ends after this long off the chart (s). */
-export const AREA_GUIDE = Object.freeze({ offChartS: 180 });
+/** offChartS: off the chart this long ends the run (s). laneM: this far from a lane line is inside the
+ *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
+export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -272,8 +274,9 @@ export function createSession(area, opts = {}) {
   if (s.steering.mode !== 'hand') trainee.helm = Math.round(own.rudder ?? 0);
   // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
-  // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`).
-  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
+  // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`). One drill
+  // a run: with the anchoring drill chosen too, the anchoring drill is the run's (the setup offers one).
+  s.mob = createMob({ seed, drill: o.mob === 'drill' && o.anchor !== 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
   s.forecastle = [];
@@ -282,8 +285,15 @@ export function createSession(area, opts = {}) {
     record: s.familiarise ? null : s.record, clock: () => s.time,
     say: (text) => { s.forecastle.push({ t: s.time, text }); if (s.forecastle.length > 6) s.forecastle.shift(); }
   });
-  s.anchorBerth = o.anchor === 'drill' && !s.familiarise ? pickBerth(area, own, seabed, (e, n) => scenario.isLand(e, n)) : null;
+  // The berth: clear of the traffic lanes and narrow channels (Rules 9(g), 10(g)), in water her cable suits.
+  const maxDepth = berthDepthFor(s.anchors);
+  s.anchorBerth = o.anchor === 'drill' && !s.familiarise
+    ? pickBerth(area, own, seabed, (e, n) => scenario.isLand(e, n), { inLanes: lanesAt(scenario), maxDepth, onChart: area.covers }) : null;
   if (s.anchorBerth) s.record.event(0, 'note', `Anchor in ${s.anchorBerth.name}: ${s.anchorBerth.depth} m of water, within ${s.anchorBerth.r} m of its centre.`);
+  else if (o.anchor === 'drill' && !s.familiarise) {
+    s.anchorDrillNote = `No anchor berth for her here: no water of ${BERTH_DEPTH[0]}–${Math.round(maxDepth)} m within ${BERTH_SEARCH_NM} NM, clear of any traffic lane or narrow channel. No anchoring drill in this run; the anchors are still there to use.`;
+    s.record.event(0, 'note', s.anchorDrillNote);
+  }
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -375,7 +385,13 @@ export function createSession(area, opts = {}) {
       if (s.track.length > TRACK_POINTS) s.track.shift();
     }
     s.encounterClock += dt;
-    if (s.encounterClock >= 1) { s.encounterClock = 0; trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext()); }
+    if (s.encounterClock >= 1) {
+      s.encounterClock = 0;
+      // At anchor she is neither the give-way nor the stand-on vessel: no encounter opens, and those
+      // open when she was brought up close ungraded.
+      if (own.status === 'anchored') closeAtAnchor(s.encounters, s.record, s.time);
+      else trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext());
+    }
     s.record.sample(s, overGround(own)[1] / KN);
     for (const t of traffic.ships) {
       const d = distance(own, t);
@@ -415,8 +431,9 @@ export function createSession(area, opts = {}) {
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
     const mob = s.mob.step(dt, s.time, own.env);
     if (mob) return finish(mob.kind, mob.text);
-    // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost.
-    if (s.anchorBerth) {
+    // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost; not
+    // while someone is in the water.
+    if (s.anchorBerth && s.mob.state !== 'overboard') {
       const up = s.anchors.log.broughtUp;
       if (s.anchors.log.lost.length) return finish('anchor-lost', `${s.anchors.log.lost[0].side < 0 ? 'Port' : 'Starboard'} anchor and cable lost.`);
       if (up && s.anchors.broughtUp && !s.anchors.dragging && s.time - up.t >= ANCHOR_GUIDE.holdS) {
@@ -447,4 +464,48 @@ export function createSession(area, opts = {}) {
   }
 
   return s;
+}
+
+/** Encounters open when she was brought up: closed and taken out of the grading (at anchor she has no
+ *  give-way or stand-on part to play). */
+function closeAtAnchor(log, record, time) {
+  const open = [...log.contacts.values()].filter((c) => c.passedAt == null && !c.lost && !c.collided);
+  if (!open.length) return;
+  for (const c of open) log.contacts.delete(c.id);
+  log.list = log.list.filter((c) => !open.includes(c));
+  record?.event(time, 'note', `At anchor: ${open.length} open encounter${open.length > 1 ? 's' : ''} closed, not graded.`);
+}
+
+/** Where the traffic lanes run, for the anchor berth: a test (e, n) → true inside the scheme or the
+ *  narrow channel. Chart areas give their lanes; the fictional strait its own; the open sea none. */
+function lanesAt(scenario) {
+  const tss = scenario.tss;
+  if (tss?.lanes?.length || tss?.lines?.length) {
+    const lines = [...(tss.lanes ?? []).map((l) => l.line), ...(tss.lines ?? [])];
+    return (e, n) => (scenario.narrowAt?.(e, n) ?? false) || lines.some((l) => polylineDistance(l, e, n) < AREA_GUIDE.laneM);
+  }
+  if (scenario.id === 'strait') {
+    // The winding strait is a narrow channel until its shores open out, and its lanes run on beyond
+    // (its `narrowAt` is the encounter judge's, true everywhere).
+    return (e, n) => Math.abs(n) < 5600 || Math.abs(e - STRAIT.centre(n)) < STRAIT.laneHalf(n) + AREA_GUIDE.laneM;
+  }
+  return scenario.narrowAt ? (e, n) => !!scenario.narrowAt(e, n) : () => false;
+}
+
+function polylineDistance(line, e, n) {
+  let best = Infinity;
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const ax = line[i], ay = line[i + 1], bx = line[i + 2], by = line[i + 3];
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+    const k = Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / L2));
+    best = Math.min(best, Math.hypot(e - ax - k * dx, n - ay - k * dy));
+  }
+  return best;
+}
+
+/** The deepest berth her cable suits: the guide's scope for the sea there within 90% of her cable
+ *  (about a shackle to spare on the bigger ships). */
+function berthDepthFor(anchors) {
+  const [k, c] = ANCHOR_GUIDE.scope[anchors.sea] ?? ANCHOR_GUIDE.scope.moderate;
+  return Math.max(BERTH_DEPTH[0], Math.min(BERTH_DEPTH[1], (0.9 * anchors.gear.cableM - c) / k));
 }

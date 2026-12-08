@@ -88,6 +88,9 @@ function buildSetup() {
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
+  // One drill a run: choosing the man overboard or the anchoring drill turns the other off.
+  f.elements.mob.addEventListener('change', () => { if (f.elements.mob.value === 'drill') f.elements.anchor.value = 'off'; });
+  f.elements.anchor.addEventListener('change', () => { if (f.elements.anchor.value === 'drill') f.elements.mob.value = 'off'; });
   // The Imazu case only matters in the open-sea area.
   const syncDrill = () => { $('[data-imazu-only]', f).hidden = f.elements.area.value !== 'imazu'; };
   f.addEventListener('change', syncDrill);
@@ -178,7 +181,8 @@ async function startSession(opts, { brief = false } = {}) {
   }
   $('#result').close?.();
   buildTelegraph();
-  status(`${area.label}: ${area.scenario.objective ?? ''}`);
+  if (session.anchorDrillNote) status(session.anchorDrillNote, 'warning');
+  else status(`${area.label}: ${area.scenario.objective ?? ''}`);
   if (session.familiarise) { setPhase('familiarise'); pause(false); }
   else if (brief) { setPhase('planning'); pause(true); showBriefing(); }
   else { setPhase('run'); pause(false); }
@@ -317,7 +321,9 @@ function anchorTarget(delta) {
   const t = app.anchorShackles ?? (app.anchorShackles = { port: 6, stbd: 6 });
   t[side] = Math.max(1, Math.min(gear.shackles, t[side] + delta));
   const a = s.anchors.anchors[side];
-  if (a.state === 'down') s.anchors.payOutTo(side, t[side]);
+  // On the brake or surging, the new length goes to the forecastle; heaving or walking back, the
+  // stepper only sets the next order's length (it does not cancel the one in hand).
+  if (a.state === 'down' && (a.gear === 'brake' || a.gear === 'surge')) s.anchors.payOutTo(side, t[side]);
   readoutClock = 0;
 }
 
@@ -332,7 +338,9 @@ function anchorOrder(what) {
   switch (what) {
     case 'standBy': ok = A.standBy(side); break;
     case 'letGo':
-      if (a.state !== 'down') A.payOutTo(side, sh);
+      // On the bottom (held on, say), let go means: surge the cable out to the panel's length.
+      if (a.state === 'down') { ok = a.gear !== 'run' && A.payOutTo(side, sh); break; }
+      if (a.state === 'ready' || a.state === 'hanging') A.payOutTo(side, sh);
       ok = A.letGo(side);
       break;
     case 'walkBack': ok = A.walkBack(side, a.state === 'down' ? sh : undefined); break;
@@ -623,6 +631,7 @@ function keyHints() {
     ['[data-fog="off"]', () => `No fog signal (${keysIn('fogProgramme')} steps the programme)`],
     ['[data-fog="way"]', () => `Making way: ${programmeWords(PROGRAMMES.way)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['[data-fog="stopped"]', () => `Stopped: ${programmeWords(PROGRAMMES.stopped)}. ${keysIn('fogProgramme')} steps the programme.`],
+    ['[data-fog="anchor"]', () => `At anchor: ${programmeWords(PROGRAMMES.anchor)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);

@@ -8,9 +8,11 @@ import { createSession, SESSION_DEFAULTS, ANCHOR_DRILLS } from '../js/sim.js';
 import { KN, createOwnShip, stepOwnShip, makeShipSpec, mulberry32, OWN_SHIPS } from '../js/colreg/sim-core.js';
 import {
   createAnchors, groundTackle, equipmentNumber, catenary, tensionAt, spanFor, fullyLifted, clockOf,
-  anchorRows, ANCHOR_GUIDE, SHACKLE
+  anchorRows, pickBerth, ANCHOR_GUIDE, SHACKLE
 } from '../js/anchor.js';
+import { STRAIT } from '../js/colreg/sim-core.js';
 import { assess } from '../js/exercise.js';
+import { createFogLog, fogRows, signalFor, FOG_GUIDE } from '../js/fog.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -210,4 +212,156 @@ test('anchors: debrief rows only once an anchor went down, outside the drill', (
   assert.equal(s.anchorBerth, null);
   assert.deepEqual(anchorRows(s.anchors), []);
   assert.ok(!assess(s).some((r) => r.id.startsWith('anchor')));
+});
+
+test('anchors: a running cable is past the brake and the windlass, and only a walk to near the bottom counts', () => {
+  // Let go from the hawse in 90 m: neither hold on, heave up nor walk back stops it.
+  const b = bench({ depth: 90 });
+  b.anchors.standBy('stbd'); b.run(ANCHOR_GUIDE.standByS + 1);
+  b.anchors.letGo('stbd');
+  const a = b.anchors.anchors.stbd;
+  b.until(() => a.state === 'down', 120); b.run(5);
+  assert.equal(a.gear, 'run');
+  assert.equal(b.anchors.holdOn('stbd'), false);
+  assert.equal(b.anchors.heaveUp('stbd'), false);
+  assert.equal(b.anchors.walkBack('stbd'), false);
+  b.run(300);
+  assert.equal(a.state, 'lost');
+  // Walked back a little way only, then let go: still a runaway, and not a walk back in the debrief.
+  const w = bench({ depth: 90 });
+  w.anchors.standBy('port'); w.run(ANCHOR_GUIDE.standByS + 1);
+  w.anchors.walkBack('port'); w.run(2);
+  w.anchors.payOutTo('port', 10); w.anchors.letGo('port');
+  const p = w.anchors.anchors.port;
+  assert.equal(p.letGo.walked, false);
+  w.until(() => p.state === 'down', 120); w.run(5);
+  assert.equal(p.gear, 'run');
+  const row = anchorRows(w.anchors, {}).find((r) => r.id === 'anchor-walk-port');
+  assert.equal(row.pass, false);
+  assert.match(row.value, /^Let go \d+ m above the bottom in 90 m$/);
+});
+
+test('anchors: orders a stowed anchor cannot take are refused, and a stall clears out of heave', () => {
+  const b = bench({ depth: 20 });
+  assert.equal(b.anchors.payOutTo('port', 5), false);
+  assert.equal(b.anchors.log.orders.length, 0, 'no order logged for a stowed anchor');
+  letGoAstern(b, 6);
+  b.until(() => b.anchors.broughtUp, 1800);
+  const a = b.anchors.anchors.port;
+  b.own.telegraph = -2; b.run(120);
+  b.anchors.heaveUp('port');
+  assert.ok(b.until(() => a.stalled, 1200), 'the windlass stalls against the engine astern');
+  b.anchors.walkBack('port', 8); b.own.telegraph = 0;
+  b.run(1);
+  assert.equal(a.stalled, false);
+});
+
+test('anchors: re-referenced at every bring-up, and no anchor watch while the cable is worked', () => {
+  // Brought up short, then laid out longer: the scope and the hold are the latest bring-up's.
+  const b = bench({ depth: 20 });
+  letGoAstern(b, 3);
+  assert.ok(b.until(() => b.anchors.broughtUp, 1800));
+  b.anchors.payOutTo('port', 7); b.run(1);
+  assert.equal(b.anchors.broughtUp, false, 'paying out ends the bring-up');
+  b.own.telegraph = -1; b.until(() => b.anchors.anchors.port.out >= 7 * SHACKLE - 0.5, 1800); b.own.telegraph = 0;
+  assert.ok(b.until(() => b.anchors.broughtUp, 1800));
+  assert.equal(b.anchors.log.bringUps, 2);
+  assert.equal(Math.round(b.anchors.log.broughtUp.out / SHACKLE), 7);
+  b.run(600);
+  const rows = Object.fromEntries(anchorRows(b.anchors, {}).map((r) => [r.id, r]));
+  assert.equal(rows['anchor-scope'].pass, true);
+  assert.match(rows['anchor-scope'].value, /^7 shackles/);
+  // Heaving in on mud: the anchor moves, but that is not dragging.
+  const h = bench({ depth: 20, seabed: 'mud' });
+  letGoAstern(h, 6);
+  h.until(() => h.anchors.broughtUp, 1800);
+  h.anchors.heaveUp('port');
+  let seen = false;
+  h.until(() => { seen ||= h.anchors.draggingNow || h.anchors.dragging; return h.anchors.anchors.port.state !== 'down'; }, 7200);
+  assert.equal(seen, false);
+});
+
+test('anchors: at anchor until no anchor is on the bottom', () => {
+  const b = bench({ depth: 18 });
+  b.anchors.standBy('port'); b.anchors.standBy('stbd'); b.run(ANCHOR_GUIDE.standByS + 1);
+  letGoAstern(b, 5, 'port', { walked: true });
+  assert.ok(b.until(() => b.anchors.broughtUp, 2400));
+  b.anchors.payOutTo('stbd', 2); b.anchors.letGo('stbd'); b.run(600);
+  b.anchors.heaveUp('port');
+  b.until(() => b.anchors.anchors.port.state !== 'down', 3600);
+  b.run(60);
+  assert.equal(b.anchors.anchors.stbd.state, 'down');
+  assert.equal(b.own.status, 'anchored');
+});
+
+test('anchors: dragging is slow, the cable never pushes, and stopped she drops back before the anchor bites', () => {
+  for (const ship of ['tug', 'container']) {
+    const b = bench({ ship, sea: 'rough', windKn: 28, seabed: 'mud', depth: 25 });
+    letGoAstern(b, 2);
+    b.run(1200);
+    const a = b.anchors.anchors.port, d0 = a.dragged;
+    b.run(1800);
+    const kn = (a.dragged - d0) / 1800 / KN;
+    assert.ok(kn < 1.6, `${ship} drags at ${kn.toFixed(2)} kn`);
+    assert.ok(a.H >= 0);
+  }
+  const s = bench({ sea: 'moderate', windKn: 20, windFrom: 0, depth: 25 });
+  s.anchors.standBy('port'); s.run(ANCHOR_GUIDE.standByS + 1);
+  s.run(120);
+  assert.ok(s.own.n < -5, `set astern ${(-s.own.n).toFixed(1)} m by the wind before letting go`);
+});
+
+test('anchors: the drill berth is clear of the lanes, on the chart, and in water her cable suits', () => {
+  for (const ship of ['container', 'ferry', 'coaster', 'tug']) {
+    const s = createSession(istanbul, { anchor: 'drill', ship, seed: 3 });
+    const b = s.anchorBerth;
+    if (!b) { assert.match(s.anchorDrillNote, /^No anchor berth for her here/); continue; }
+    assert.ok(istanbul.covers(b.e, b.n), `${ship}: on the chart`);
+    assert.ok(s.anchors.scopeGuide(b.depth) <= 0.9 * s.anchors.gear.cableM + 1, `${ship}: the guide's scope fits her cable`);
+  }
+  // The fictional strait: never in the channel, nor within the lane guide of its lanes.
+  const own = { e: 275, n: -8400, heading: 0 };
+  const isLand = (e, n) => Math.abs(e - STRAIT.centre(n)) > STRAIT.halfWidth(n) && Math.abs(n) < 6000;
+  const inLanes = (e, n) => Math.abs(n) < 5600 || Math.abs(e - STRAIT.centre(n)) < STRAIT.laneHalf(n) + 1200;
+  const b = pickBerth({}, own, () => -30, isLand, { inLanes });
+  assert.ok(b && !inLanes(b.e, b.n));
+  assert.equal(pickBerth({}, own, () => -30, isLand, { inLanes: () => true }), null);
+});
+
+test('anchors: one drill a run, and the anchoring drill does not end with someone in the water', () => {
+  const s = createSession(istanbul, { anchor: 'drill', mob: 'drill', seed: 3 });
+  assert.ok(s.anchorBerth);
+  assert.equal(s.mob.drill, false);
+});
+
+test('anchors: at anchor, Rule 35(g) for the fog signal and no give-way part in encounters', () => {
+  // The fog log: brought up in fog, the ANCH programme rings the bell (and the gong at 100 m or more).
+  const record = { events: [], event(t, kind, text) { this.events.push({ t, kind, text }); } };
+  const fog = createFogLog({ record });
+  const own = createOwnShip(makeShipSpec('container', mulberry32(1), { L: 220 }), { e: 0, n: 0, heading: 0, telegraph: 0 });
+  own.speed = 0; own.status = 'anchored';
+  let time = 0;
+  const to = (t) => { while (time < t - 1e-9) { time += 0.25; fog.step(0.25, { time, own, ships: [], restricted: true, visM: 500, riskCpa: 1000 }); } };
+  fog.setProgramme('anchor', 0);
+  to(600);
+  let row = fogRows(fog).find((r) => r.id === 'fog');
+  assert.equal(row.pass, true, row.value);
+  assert.ok(fog.sounds.some((x) => x.own && x.pattern === signalFor('anchored', false, 220).pattern));
+  assert.ok(fog.maxGap <= FOG_GUIDE.anchorProgrammeS + 0.5);
+  // Two prolonged blasts are the stopped vessel's signal, not hers.
+  const wrong = createFogLog({ record });
+  time = 0;
+  const to2 = (t) => { while (time < t - 1e-9) { time += 0.25; wrong.step(0.25, { time, own, ships: [], restricted: true, visM: 500, riskCpa: 1000 }); } };
+  wrong.setProgramme('stopped', 0);
+  to2(600);
+  row = fogRows(wrong).find((r) => r.id === 'fog');
+  assert.equal(row.pass, false);
+  // Encounters: none opens while she lies at anchor.
+  const s = createSession(istanbul, { anchor: 'drill', seed: 3, density: 'heavy' });
+  s.own.status = 'anchored';
+  const lock = Object.getOwnPropertyDescriptor(s.own, 'status');
+  Object.defineProperty(s.own, 'status', { get: () => 'anchored', set: () => {}, configurable: true });
+  run(s, 600);
+  assert.equal(s.encounters.list.length, 0);
+  Object.defineProperty(s.own, 'status', lock);
 });
