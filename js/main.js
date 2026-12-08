@@ -10,7 +10,8 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE } from './sim.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS } from './sim.js';
+import { MOB_GUIDE } from './mob.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
@@ -31,7 +32,7 @@ import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisVal
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.11.1';
+export const APP_VERSION = '0.12.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -82,6 +83,7 @@ function buildSetup() {
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
   // The Imazu case only matters in the open-sea area.
@@ -126,7 +128,7 @@ async function startSession(opts, { brief = false } = {}) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise
   });
   app.session = session;
@@ -253,6 +255,38 @@ function bindExercise() {
   bindReplay();
 }
 
+/** Man overboard: the MOB mark at the ship's position now. */
+function mobMark() {
+  const s = app.session;
+  if (!s || s.result) return;
+  if (s.mob.state !== 'overboard') { status('Nobody is in the water.', 'warning'); return; }
+  if (!s.mob.markPosition(s.time)) status('The MOB mark is already in.', 'warning');
+  readoutClock = 0;
+}
+
+/** Man overboard: the order to launch the rescue boat, or why she cannot go yet. */
+function launchBoat() {
+  const s = app.session;
+  if (!s || s.result) return;
+  const why = s.mob.launch(s.time, s.sensors().stw);
+  if (why) status(`${why}.`, 'warning');
+  readoutClock = 0;
+}
+
+/** The man overboard panel: shown from the fall, with the MOB mark and the boat's state. */
+function paintMob(s) {
+  const m = s.mob, blk = readout('mob-block');
+  if (blk.hidden !== (m.state === 'idle')) blk.hidden = m.state === 'idle';
+  if (m.state === 'idle') return;
+  const put = (id, text) => { const el = readout(id); if (el.textContent !== text) el.textContent = text; };
+  put('mob-side', m.side > 0 ? 'Starboard' : 'Port');
+  put('mob-status', m.status(s.time));
+  const mark = readout('btn-mob');
+  if (mark.hasAttribute('data-set') !== !!m.mark) mark.toggleAttribute('data-set', !!m.mark);
+  const boat = readout('btn-boat'), blocked = m.boat.state !== 'stowed' || m.state !== 'overboard';
+  if (boat.disabled !== blocked) boat.disabled = blocked;
+}
+
 /** Training mode: one coaching hint at a time, each given once per run. */
 function coach(s, list) {
   if (!MODES[app.mode].hints || s.paused || s.result) return;
@@ -260,7 +294,7 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -327,6 +361,8 @@ function bindConning() {
     if (b) fogProgramme(b.dataset.fog);
   });
   $('#btn-whistle').addEventListener('click', (ev) => { if (!app.session?.result) app.session?.whistle(ev.shiftKey ? 'S' : 'P'); readoutClock = 0; });
+  $('#btn-mob').addEventListener('click', () => mobMark());
+  $('#btn-boat').addEventListener('click', () => launchBoat());
   $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
@@ -540,7 +576,7 @@ function pause(on) {
 }
 
 /** Orders to the ship and the clock: none once the run has its result. */
-const SHIP_ORDERS = new Set(['port', 'stbd', 'midships', 'hardPort', 'hardStbd', 'rudderLimit', 'stop', 'fogProgramme', 'whistle', 'hand', 'nfu', 'auto', 'ahead', 'astern', 'pause', 'warpUp', 'warpDown', 'bearing']);
+const SHIP_ORDERS = new Set(['port', 'stbd', 'midships', 'hardPort', 'hardStbd', 'rudderLimit', 'stop', 'fogProgramme', 'whistle', 'hand', 'nfu', 'auto', 'ahead', 'astern', 'pause', 'warpUp', 'warpDown', 'bearing', 'mobMark', 'launchBoat']);
 
 /**
  * Gives an order from a key or a controller button (see `ACTIONS` in js/input.js).
@@ -577,6 +613,8 @@ function order(action, { fine = false, all = false } = {}) {
       case 'lookStbd': look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 }); break;
       case 'binoculars': look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 }); break;
       case 'bearing': takeBearing(); break;
+      case 'mobMark': mobMark(); break;
+      case 'launchBoat': launchBoat(); break;
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
       case 'cancelTrack': cancelTrack(all); break;
@@ -903,6 +941,8 @@ function conditions(session, targets) {
   const own = session.own;
   const S = app.ecdis.state.settings;
   const k = session.ukc;
+  // Man overboard: an alarm until the person is recovered (or lost).
+  if (session.mob?.state === 'overboard') out.push({ id: 'mob', level: 'alarm', category: 'A', text: `Man overboard, ${session.mob.side > 0 ? 'starboard' : 'port'} side${session.mob.mark ? '' : ': put in the MOB mark'}` });
   if (k && k.net < KEEL_GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${k.ukc.toFixed(1)} m at the ${k.at}, ${k.net.toFixed(1)} m after the ${k.allowance.toFixed(1)} m wave allowance (exercise guide: ${KEEL_GUIDE.ukcM} m)` });
   if (k && k.fnh >= KEEL_GUIDE.fnhCaution && sen.stw > 2) {
     const level = k.fnh >= KEEL_GUIDE.fnhWarning ? 'warning' : 'caution';
@@ -1156,7 +1196,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); if (showRadar) paintRadarTarget(); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
@@ -1175,7 +1215,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill', 'mob']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -1341,7 +1381,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? 'Passage complete' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';

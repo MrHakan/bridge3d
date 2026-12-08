@@ -153,6 +153,35 @@ between the two and for 2 minutes after that changes, the 100 s programme, the
 bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 8 sectors — is this exercise's guide.
 
+## Man overboard
+
+Choose **Man overboard: On** in the setup (or `&mob=drill` in a link) and
+someone goes over the side in the first minutes of the run. The lookout reports
+it, the alarm sounds and the **Man overboard** panel opens:
+
+- **Immediate actions.** Rudder hard over to the person's side swings the stern
+  — and the propeller — clear; a person under the stern with the propeller
+  turning is lost. **MOB** (key O) puts the MOB mark in at the ship's position;
+  the ECDIS shows the mark and its bearing and range.
+- **Recovery turns (IAMSAR Vol. III).** The debrief tells the turn from the
+  heading trace: the **Williamson** turn (hard over, at 60° off the course hard
+  over the other way, midships 20° short of the reciprocal: back down her own
+  track), the **Anderson** turn (one turn of about 250°: the quickest) or the
+  **Scharnow** turn (at 240° the other way: for a person missed some time ago,
+  not seen going over).
+- **Rescue boat.** **LAUNCH BOAT** (key L) lowers it once she makes 5 kn or less
+  through the water (SOLAS III/17.3; applied astern too), and it is ready 5 minutes
+  after the alarm (the most SOLAS III/14 allows). Rung ahead again while it is
+  lowered, it holds on the falls until the way is off. It runs at 6 kn (the LSA
+  Code) to the person, takes them in, and comes back to be hoisted; the person
+  on board ends the run. The boat cannot come alongside a ship faster than
+  itself: take the way off.
+- **Drift.** The person and the lifebuoy drift with the current and downwind
+  (leeway), so the mark falls behind where the person is: keep them in sight.
+- **Debrief.** The MOB mark within 30 s, the rudder to the person's side within
+  15 s, the turn, and the recovery within 30 minutes. These times, the
+  leeway and the hour after which the person is lost are this exercise's guide.
+
 ## Targets
 
 Two sensors, kept apart as on a real bridge:
@@ -293,7 +322,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 8. **M8** — Resizable panes, and the ECDIS, radar and conning panels in their own windows.
 9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons.
 10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief.
-11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge (this release).
+11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge.
+12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat (this release).
 
 ## License
 

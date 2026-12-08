@@ -531,6 +531,7 @@ export function createChartRenderer(canvas) {
         drawTargetSymbol(ctx, t, { ...opts, selected: t.id === st.selected, blink: st.blink?.has(t.id), label: t.kind === 'tt' });
       }
     }
+    if (st.mob) drawMobMark(st.mob, st.own, P, ws);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
       const c = ws(st.own.e, st.own.n);
@@ -1124,6 +1125,24 @@ export function createChartRenderer(canvas) {
       ctx.beginPath(); ctx.arc(x, y, 2.4, 0, Math.PI * 2); ctx.fill();
     }
     void now;
+  }
+
+  /** The MOB mark: a ringed cross with its label, and a dashed line to it from own ship. */
+  function drawMobMark(mob, own, P, ws) {
+    const [x, y] = ws(mob.e, mob.n);
+    ctx.save();
+    ctx.strokeStyle = P.DNGHL; ctx.fillStyle = P.DNGHL; ctx.lineWidth = 2;
+    if (own) {
+      const [ox, oy] = ws(own.e, own.n);
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(x, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.lineWidth = 2;
+    }
+    ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('MOB', x + 13, y);
+    ctx.restore();
   }
 
   /** Sleeping AIS target: an isosceles triangle along the heading (a hull outline at large scale). */
