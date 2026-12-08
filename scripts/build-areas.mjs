@@ -290,8 +290,8 @@ export function axisScheme(axis, towers = []) {
     return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
   };
   // Near a bridge whose towers stand in the water, both lanes pass between them with TOWER_CLEAR to spare
-  // from the edge of each foundation.
-  const TOWER_CLEAR = 350 + TOWER_RADIUS;
+  // from the edge of each foundation (1 m more for the rounding of the lanes' coordinates).
+  const TOWER_CLEAR = 350 + TOWER_RADIUS + 1;
   const cap = axis.map(([e, n], k) => {
     const [re, rn] = right(k);
     let c = Infinity;

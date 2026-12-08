@@ -200,6 +200,33 @@ function nearPolyline(line, e, n, d) {
  * @param {{safetyContour:number}} settings
  * @returns {{leg:number, kind:string, e:number, n:number, text:string}[]}
  */
+/** Distance from a point to segment a–b. */
+function segGap(p, ax, an, bx, bn) {
+  const de = bx - ax, dn = bn - an, L2 = de * de + dn * dn;
+  const k = L2 ? Math.max(0, Math.min(1, ((p.e - ax) * de + (p.n - an) * dn) / L2)) : 0;
+  return Math.hypot(p.e - ax - de * k, p.n - an - dn * k);
+}
+
+/**
+ * Distance from point `p` to a route element's band `half` either side of its track (0: the track
+ * itself): a rectangle along a leg, an annular sector along a turn; 0 inside.
+ */
+export function bandGap(el, p, half) {
+  if (el.type === 'leg') {
+    const de = p.e - el.a.e, dn = p.n - el.a.n;
+    const along = de * el.ue + dn * el.un, off = de * el.un - dn * el.ue;
+    return Math.hypot(along - Math.max(0, Math.min(el.length, along)), off - Math.max(-half, Math.min(half, off)));
+  }
+  const T = el.turn, c = T.centre, sweep = el.length / T.r;
+  const a0 = Math.atan2(T.start.e - c.e, T.start.n - c.n);
+  const d = Math.hypot(p.e - c.e, p.n - c.n);
+  const rel = (((Math.atan2(p.e - c.e, p.n - c.n) - a0) * T.dir) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+  if (rel <= sweep) return Math.max(0, Math.abs(d - T.r) - half);
+  // Outside the sweep: the nearest point is on one of the band's end edges.
+  const edge = (a) => segGap(p, c.e + Math.sin(a) * (T.r - half), c.n + Math.cos(a) * (T.r - half), c.e + Math.sin(a) * (T.r + half), c.n + Math.cos(a) * (T.r + half));
+  return Math.min(edge(a0), edge(a0 + T.dir * sweep));
+}
+
 /** The bridge tower foundations standing in the water, with their bridge's name. */
 const foundationsOf = (area) => (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
 
@@ -241,18 +268,12 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         }
       }
     }
-    // A tower's foundation is small beside the sampling step: measure the track's distance to it instead.
+    // A tower's foundation is small beside the sampling step: measure the leg's track and corridor against it.
     for (const t of foundations) {
       if (found.has('tower')) break;
-      const k = Math.max(1, Math.ceil(el.length / 10));
-      let gap = Infinity;
-      for (let i = 0; i <= k; i++) {
-        const p = pointOn(el, (el.length * i) / k);
-        gap = Math.min(gap, Math.hypot(p.e - t.e, p.n - t.n));
-      }
-      if (gap < el.xtdM + TOWER_RADIUS) {
+      if (bandGap(el, t, el.xtdM) < TOWER_RADIUS) {
         found.add('tower');
-        out.push({ leg: el.leg, kind: 'tower', e: t.e, n: t.n, text: `Leg ${legNo} ${gap < TOWER_RADIUS ? 'track' : 'corridor'} runs into a tower of ${t.name}` });
+        out.push({ leg: el.leg, kind: 'tower', e: t.e, n: t.n, text: `Leg ${legNo} ${bandGap(el, t, 0) < TOWER_RADIUS ? 'track' : 'corridor'} runs into a tower of ${t.name}` });
       }
     }
   });
@@ -310,14 +331,17 @@ export function lookAhead(area, own, { cog, sog, minutes = ROUTE_GUIDE.lookAhead
   const len = Math.max(own.spec?.L ?? 100, sog * minutes * 60);
   const ue = Math.sin(cog * RAD), un = Math.cos(cog * RAD);
   const half = beam / 2 + marginM;
-  // The seabed under a foundation is deep: the tower is checked on its own.
+  // The seabed under a foundation is deep: the tower is checked on its own, as the nearest point of its
+  // circle inside the corridor (0..len ahead, `half` either side).
   let tower = null;
   for (const t of foundationsOf(area)) {
     const de = t.e - own.e, dn = t.n - own.n;
-    const along = de * ue + dn * un, off = de * un - dn * ue;
-    if (Math.abs(off) >= half + TOWER_RADIUS) continue;
-    const s = Math.max(0, along - Math.sqrt((half + TOWER_RADIUS) ** 2 - off * off));
-    if (s <= len && along > -TOWER_RADIUS && (!tower || s < tower.dist)) tower = { e: t.e, n: t.n, depth: null, tower: t.name, dist: s, time: sog > 0.1 ? s / sog : Infinity };
+    const along = de * ue + dn * un, d = Math.max(0, Math.abs(de * un - dn * ue) - half);
+    if (d >= TOWER_RADIUS) continue;
+    const chord = Math.sqrt(TOWER_RADIUS ** 2 - d * d);
+    if (along + chord < 0 || along - chord > len) continue;
+    const s = Math.max(0, along - chord);
+    if (!tower || s < tower.dist) tower = { e: t.e, n: t.n, depth: null, tower: t.name, dist: s, time: sog > 0.1 ? s / sog : Infinity };
   }
   for (let s = 0; s <= len && !(tower && s > tower.dist); s += stepM) {
     for (const off of [0, -half, half]) {

@@ -124,7 +124,7 @@ test('Çanakkale geography: towns on land, the strait navigable end to end, the 
   // Both towers stand in the water: both are foundations; the lanes keep 350 m off their edges.
   assert.deepEqual(bridge.foundations, bridge.towers);
   for (const lane of canakkale.chart.tss.lanes) {
-    for (const t of bridge.towers) assert.ok(gap(t, lane.line) - TOWER_RADIUS >= 349, `${lane.direction} lane ${gap(t, lane.line).toFixed(0)} m off a tower`);
+    for (const t of bridge.towers) assert.ok(gap(t, lane.line) - TOWER_RADIUS >= 350, `${lane.direction} lane ${gap(t, lane.line).toFixed(0)} m off a tower`);
   }
   // Near misses: the hull as a capsule. Bow-on, a stem 5 m clear passes and 5 m in strikes; beam-on the same.
   const pose = (dist, along) => {

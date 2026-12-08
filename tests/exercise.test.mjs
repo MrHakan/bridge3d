@@ -184,10 +184,12 @@ test('the debrief at the start of a run does not call charted water off the char
 });
 
 test('replay: a ship name keeps clear of a timestamp and the corner boxes already on the picture', () => {
-  // A timestamp at (100, 92), 30 px wide: a name starting at x 110 on the row above moves down past it.
-  const placed = [{ x: 0, y: 19, w: 360 }, { x: 100, y: 92, w: 30 }];
-  assert.equal(freeRow(placed, 110, 40, [92, 106, 120]), 106);
-  assert.equal(freeRow(placed, 110, 40, [80, 94, 108]), 108, 'rows within 13 px of the stamp are taken');
+  // A timestamp: left 100, top 85, 30 px wide, 14 tall; the telemetry box 8.5..28.5 high.
+  const placed = [{ x: 8.5, y: 8.5, w: 360, h: 20 }, { x: 100, y: 85, w: 30, h: 14 }];
+  assert.equal(freeRow(placed, 110, 40, [92, 106, 120]), 106, 'past the stamp');
+  assert.equal(freeRow(placed, 110, 40, [80, 98, 112]), 112, 'rows reaching into the stamp are taken');
   assert.equal(freeRow(placed, 140, 40, [92]), 92, 'beside the stamp is free');
-  assert.equal(freeRow(placed, 50, 40, [12, 24, 30]), undefined, 'under the HUD box: left out');
+  // Under the telemetry box: a label centred at 32 reaches up to 25, inside the box (to 28.5).
+  assert.equal(freeRow(placed, 50, 40, [32]), undefined);
+  assert.equal(freeRow(placed, 50, 40, [36]), 36);
 });

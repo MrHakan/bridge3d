@@ -914,7 +914,8 @@ function conditions(session, targets) {
   const minutes = app.ecdis.state.lookAheadMin;
   const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   // A hit at zero distance is a shoal already abeam: still an alarm.
-  if (ahead) out.push({ id: 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `${ahead.tower ? `A tower of ${ahead.tower}` : `Safety contour ${S.safetyContour} m`} ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
+  // A foundation ahead is its own alarm, so acknowledging the safety contour does not silence it.
+  if (ahead) out.push({ id: ahead.tower ? 'tower-ahead' : 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `${ahead.tower ? `A tower of ${ahead.tower}` : `Safety contour ${S.safetyContour} m`} ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (session.offChartS > 0 && !session.result) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
