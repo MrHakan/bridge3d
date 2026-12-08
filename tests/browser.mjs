@@ -12,7 +12,9 @@ mkdirSync(shots, { recursive: true });
 const srv = await serve(root);
 const browser = await chromium.launch({
   executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+  // Silent: the fog signals and alarms must not sound through the speakers of the machine running
+  // the tests (--disable-audio-output swaps in a fake output device; --mute-audio alone still opens the speakers).
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--disable-audio-output']
 });
 let failed = 0;
 const errors = [];
