@@ -33,7 +33,7 @@ import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisVal
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.14.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
