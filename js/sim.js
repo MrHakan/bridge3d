@@ -11,6 +11,7 @@ import {
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { markWarnings } from './chart/iala.js';
+import { TOWER_RADIUS } from './chart/geo.js';
 import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
@@ -284,6 +285,24 @@ export function createSession(area, opts = {}) {
       return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
 
+  // Bridge towers standing in the water (a suspension bridge's charted `foundations`; the towers ashore
+  // are land already): a ship whose hull comes within TOWER_RADIUS of one has struck its foundation,
+  // whatever her air draught.
+  const towers = (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
+
+  function towerStruck(ship) {
+    // The hull as a capsule: a centreline (L − B) long with round ends of half the beam, so bow and stern
+    // reach no farther than her length.
+    const h = ship.heading * RAD, L = Math.max(0, ship.spec.L - ship.spec.B) / 2, reach = ship.spec.L / 2 + TOWER_RADIUS + ship.spec.B;
+    const be = ship.e + Math.sin(h) * L, bn = ship.n + Math.cos(h) * L;
+    const se = ship.e - Math.sin(h) * L, sn = ship.n - Math.cos(h) * L;
+    for (const t of towers) {
+      if (Math.abs(t.e - ship.e) > reach || Math.abs(t.n - ship.n) > reach) continue;
+      if (segmentGap(se, sn, be, bn, t.e, t.n, t.e, t.n) < TOWER_RADIUS + ship.spec.B / 2) return t;
+    }
+    return null;
+  }
+
   function bridgeStruck(ship) {
     const h = ship.heading * RAD, L = ship.spec.L / 2, reach = ship.spec.L / 2 + ship.spec.B;
     const be = ship.e + Math.sin(h) * L, bn = ship.n + Math.cos(h) * L;
@@ -346,6 +365,8 @@ export function createSession(area, opts = {}) {
     }
     const struck = bridgeStruck(own);
     if (struck) return finish('collision', `Struck ${struck.name} — no clearance for her air draught of ${air.toFixed(0)} m.`);
+    const tower = towerStruck(own);
+    if (tower) return finish('collision', `Struck a tower of ${tower.name}.`);
     const charted = (e, n) => area.covers?.(e, n) !== false;
     const aground = groundingPoints(own, (e, n) => charted(e, n) && scenario.isLand(e, n));
     if (aground.length) return finish('grounding', `Aground — ${aground.join(' and ')} on the shore.`);
