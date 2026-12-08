@@ -510,6 +510,23 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.aisTargets().length), 0, 'no AIS fitted');
   });
 
+  await step('rain: from the setup dialog and a link, the rain control on the radar', async () => {
+    await page.click('#btn-new');
+    await page.waitForSelector('#setup[open]');
+    await page.click('.area-card:has(input[value="fictional"])');
+    assert.deepEqual(await page.$$eval('select[name="precip"] option', (o) => o.map((x) => x.value)), ['none', 'rain', 'heavy']);
+    await page.selectOption('select[name="precip"]', 'heavy');
+    await page.click('#setup button[type="submit"]');
+    await startBriefed(page);
+    await page.waitForFunction(() => bridge3d.session?.weather.rain === 1, null, { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), true, 'heavy rain restricts visibility');
+    await page.$eval('#radar-panel input[name="rain"], [name="rain"][type="range"]', (el) => { el.value = '70'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.rain), 0.7);
+    await open(page, `${srv.url}?area=fictional&precip=rain&seed=4&no3d=1`);
+    await ready(page);
+    assert.equal(await page.evaluate(() => bridge3d.session.weather.rain), 0.5, 'precip=rain in a link');
+  });
+
   await step('loading condition, keel readouts and the ship\'s condition dialog', async () => {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
@@ -1119,10 +1136,11 @@ try {
   });
 
   await step('keys after a mouse click, the palette for both displays, a link with unknown options', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=abc&visibility=foggy&no3d=1`);
+    await open(page, `${srv.url}?area=fictional&seed=abc&visibility=foggy&precip=snow&no3d=1`);
     await ready(page);
-    assert.match(await page.textContent('#status'), /Ignored in the link: visibility=foggy, seed=abc/);
+    assert.match(await page.textContent('#status'), /Ignored in the link: visibility=foggy, precip=snow, seed=abc/);
     assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), false, 'the default visibility');
+    assert.equal(await page.evaluate(() => bridge3d.session.weather.rain), 0, 'no rain by default');
     // Space after clicking a button with the mouse is the pause key, not a second click.
     await page.click('#btn-warp');
     const warp = await page.evaluate(() => bridge3d.session.warpIndex);

@@ -20,7 +20,7 @@ makes no third-party requests and runs offline once loaded.
 |---|---|
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait; the land is textured from CC0 Poly Haven materials (procedural fallback in Lite FX). |
 | ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
-| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
+| Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain, sea and rain clutter (RAIN: the rain control, FTC), EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
@@ -65,7 +65,8 @@ orders.
 URL options: `?area=istanbul`, `?area=canakkale`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
-`bank` for a fog bank that closes in during the run); `?fx=lite` uses fewer 3D
+`bank` for a fog bank that closes in during the run, `&precip=rain` or `heavy`
+for rain); `?fx=lite` uses fewer 3D
 effects for slower machines (also the Lite FX button). A value that is not one
 of the setup dialog's choices is ignored, with a note in the status line.
 
@@ -110,6 +111,17 @@ Visibility is clear, haze (about 2 nm), fog (about 0.3 nm) or a **fog bank**
 that closes in from clear to fog a few minutes into the run (the seed sets
 when). The window, the light ranges and the encounter judge (Rule 19 for ships
 beyond the visibility) follow it as it changes.
+
+**Rain** (setup, or `&precip=rain|heavy`) closes the visibility in to about
+3 nm, heavy rain to about 0.8 nm, which counts as restricted visibility (Rule
+3(l) names heavy rainstorms); a fog thicker than the rain keeps its own. In
+rain, a ship further off than the visibility is not in sight, so the debrief
+judges her by Rule 19 until she is seen; rain alone (about 3 nm) does not call
+for fog signals. On the radar, rain paints clutter around own ship and weakens
+the echoes behind it; the **RAIN** control (FTC) clears the clutter at the cost
+of a little of every echo. Small craft close to the ship are tracked less
+reliably, and ships far off a little less. The strengths are the exercise's
+training model, not a propagation model.
 
 - **Fog signals (Rule 35).** The conning panel's fog signal programme sounds
   one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
@@ -323,7 +335,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons.
 10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief.
 11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge.
-12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat (this release).
+12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
+13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run (this release).
 
 ## License
 

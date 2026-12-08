@@ -13,6 +13,7 @@ import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
 import { createTerrainMaterial } from './terrain3d.js';
+import { createWeather3d, rainClouds } from './weather3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -254,7 +255,7 @@ export async function createView3d({ host, entries, lite = false }) {
   }
 
   // The fog as last set: a fog bank (js/fog.js) changes it during the run.
-  let shownFogFar = NaN;
+  let shownFogFar = NaN, shownWeather = 0;
   let sightCursor = 0;
   const sightPoint = [0, 0, 0];
   const owners = [];
@@ -369,6 +370,12 @@ export async function createView3d({ host, entries, lite = false }) {
 
   let mark = 0;
   let lastSimTime = 0;
+  const weather = createWeather3d({ THREE, scene, camera, lite: !!scene.lite });
+  const weatherFrame = {
+    dt: 0, elapsed: 0, rain: 0, chop: 0, clouds: 0.4, windFrom: 0, windKn: 0,
+    heading: 0, speed: 0, dayMix: 0, fogNear: 1500, fogFar: 14000, haze: 0,
+    restricted: false, lookYaw: 0, lookPitch: 0, lookFov: DEFAULT_FOV, ownVisual: null
+  };
   let mobVisual = null;
   let mobCinematic = null;
   const mobOpts = {
@@ -417,7 +424,9 @@ export async function createView3d({ host, entries, lite = false }) {
     }
     updateCamera();
     terrainMat.update(camera.position);
-    if (session.vis.fogFar !== shownFogFar) {
+    // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
+    if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
+    else if (session.vis.fogFar !== shownFogFar) {
       shownFogFar = session.vis.fogFar;
       scene.setFog(session.vis.fogNear, session.vis.fogFar);
       scene.setHaze?.(session.vis.haze ?? 0);
@@ -436,6 +445,25 @@ export async function createView3d({ host, entries, lite = false }) {
     cityLights?.update(dayMix, session.vis.fogFar);
     reflectLights();
     updateWaterShips();
+    weatherFrame.dt = f.dt;
+    weatherFrame.elapsed = f.elapsed;
+    weatherFrame.rain = session.weather?.rain ?? 0;
+    weatherFrame.chop = session.sea.chop;
+    weatherFrame.clouds = session.sea.clouds ?? 0.4;
+    weatherFrame.windFrom = session.own.env?.windFrom ?? 0;
+    weatherFrame.windKn = session.own.env?.windKn ?? 0;
+    weatherFrame.heading = ownVisual.at?.heading ?? session.own.heading;
+    weatherFrame.speed = session.own.speed;
+    weatherFrame.dayMix = dayMix;
+    weatherFrame.fogNear = session.vis.fogNear;
+    weatherFrame.fogFar = session.vis.fogFar;
+    weatherFrame.haze = session.vis.haze ?? 0;
+    weatherFrame.restricted = !!session.vis.restricted;
+    weatherFrame.lookYaw = look.yaw;
+    weatherFrame.lookPitch = look.pitch;
+    weatherFrame.lookFov = look.fov;
+    weatherFrame.ownVisual = ownVisual;
+    weather.update(weatherFrame);
   });
 
   function ensureWorld(area) {
@@ -919,11 +947,14 @@ export async function createView3d({ host, entries, lite = false }) {
   function setConditions() {
     if (!session) return;
     shownFogFar = session.vis.fogFar;
+    shownWeather = session.weather?.rev ?? 0;
+    const rain = session.weather?.rain ?? 0;
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     scene.setHaze?.(session.vis.haze ?? 0);
-    scene.setClouds?.(session.sea.clouds ?? 0.4);
+    scene.setClouds?.(rainClouds(session.sea.clouds, rain));
     scene.setSeabed?.(world?.seabed ?? null);
+    weather.setSeabed(world?.seabed ?? null);
   }
 
   // colreg3d's scene owns the animation loop; while the window is hidden the
@@ -958,11 +989,12 @@ export async function createView3d({ host, entries, lite = false }) {
       mobCinematic?.cancel();
       clearShips();
       session = s;
-      if (!s) return;
+      if (!s) { weather.reset(); return; }
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
       lastSimTime = s.time;
       look.yaw = 0; look.pitch = -1.5;
+      weather.reset();
       setConditions();
     },
     setConditions,
@@ -981,6 +1013,7 @@ export async function createView3d({ host, entries, lite = false }) {
     },
     dispose() {
       unFrame();
+      weather.dispose();
       clearShips();
       world?.dispose();
       chartBridges?.dispose();
