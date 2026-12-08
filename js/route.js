@@ -214,6 +214,8 @@ function segGap(p, ax, an, bx, bn) {
 export function bandGap(el, p, half) {
   if (el.type === 'leg') {
     const de = p.e - el.a.e, dn = p.n - el.a.n;
+    // Two waypoints in the same place: a leg of no length or direction, only its waypoint.
+    if (!(el.length > 0) || !(Math.abs(el.ue) + Math.abs(el.un) > 0)) return Math.hypot(de, dn);
     const along = de * el.ue + dn * el.un, off = de * el.un - dn * el.ue;
     return Math.hypot(along - Math.max(0, Math.min(el.length, along)), off - Math.max(-half, Math.min(half, off)));
   }
@@ -222,8 +224,10 @@ export function bandGap(el, p, half) {
   const d = Math.hypot(p.e - c.e, p.n - c.n);
   const rel = (((Math.atan2(p.e - c.e, p.n - c.n) - a0) * T.dir) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
   if (rel <= sweep) return Math.max(0, Math.abs(d - T.r) - half);
-  // Outside the sweep: the nearest point is on one of the band's end edges.
-  const edge = (a) => segGap(p, c.e + Math.sin(a) * (T.r - half), c.n + Math.cos(a) * (T.r - half), c.e + Math.sin(a) * (T.r + half), c.n + Math.cos(a) * (T.r + half));
+  // Outside the sweep: the nearest point is on one of the band's end edges (from the centre at most,
+  // where the band is wider than the turn's radius).
+  const r0 = Math.max(0, T.r - half);
+  const edge = (a) => segGap(p, c.e + Math.sin(a) * r0, c.n + Math.cos(a) * r0, c.e + Math.sin(a) * (T.r + half), c.n + Math.cos(a) * (T.r + half));
   return Math.min(edge(a0), edge(a0 + T.dir * sweep));
 }
 

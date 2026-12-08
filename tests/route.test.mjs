@@ -250,3 +250,20 @@ test('look-ahead: a foundation straight ahead counts from its near edge, not fro
   area.chart.bridges = [{ name: 'Test bridge', foundations: [[mid.e + 76.5, mid.n + 420]] }];
   assert.equal(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 2 }), null, 'clear to the side');
 });
+
+test('a foundation against a band wider than the turn, and against a leg of no length', () => {
+  // A 100 m radius turn (sweeping the quarter north-west of its centre) with a 500 m band either side:
+  // the band reaches the centre and stops there.
+  const r = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 2000, radiusM: 100 }, { e: 2000, n: 2000 }]);
+  const turn = r.elements.find((el) => el.type !== 'leg');
+  const c = turn.turn.centre, k = Math.SQRT1_2;
+  near(bandGap(turn, { e: c.e + 250 * k, n: c.n - 250 * k }, 500), 250, 1e-6, 'south-east of the centre: 250 m out');
+  assert.equal(bandGap(turn, { e: c.e - 250 * k, n: c.n + 250 * k }, 500), 0, 'north-west: inside');
+  // Two waypoints in the same place: that leg is only its waypoint, not every tower everywhere.
+  const dup = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 1000 }]);
+  const zero = dup.elements.find((el) => el.type === 'leg' && !(el.length > 0));
+  assert.equal(bandGap(zero, { e: 3000, n: 4000 }, 60), 5000);
+  const area = load('canakkale');
+  area.chart.bridges = [{ name: 'Far bridge', foundations: [[5000, 5000]] }];
+  assert.deepEqual(checkRoute(dup, area, { safetyContour: 10 }).filter((f) => f.kind === 'tower'), []);
+});
