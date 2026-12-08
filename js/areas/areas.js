@@ -314,7 +314,12 @@ function straitScenario(chart, sample) {
     const line = tss.lanes.find((l) => l.direction === direction)?.line;
     if (!line) return [];
     const pts = [];
-    const push = (e, n, ue, un) => pts.push([e + un * off, n - ue * off]);
+    // Only points on the chart: a ship has no depth to steer by off it.
+    const { e0, e1, n0, n1 } = chart.bounds;
+    const push = (e, n, ue, un) => {
+      const p = [e + un * off, n - ue * off];
+      if (p[0] >= e0 && p[0] <= e1 && p[1] >= n0 && p[1] <= n1) pts.push(p);
+    };
     for (let k = 2; k < line.length; k += 2) {
       const ax = line[k - 2], ay = line[k - 1], ex = line[k] - ax, ey = line[k + 1] - ay, L = Math.hypot(ex, ey) || 1;
       const ue = ex / L, un = ey / L;

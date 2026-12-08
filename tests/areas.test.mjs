@@ -270,7 +270,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
     while (l < 12000 && canakkale.depthAt(p.e - re * l, p.n - rn * l) > 0) l += 25;
     worst = Math.max(worst, Math.abs(r - l) / 2 / (r + l));
   }
-  // Measured 14.3 % (at km 59.5): a re-fetch of the OSM coastline may need this looked at again.
+  // Measured 11.8 % (at km 22): a re-fetch of the OSM coastline may need this looked at again.
   assert.ok(worst < 0.15, `worst off-centre ${(worst * 100).toFixed(1)} % of the width`);
   // Off Kabatepe the open sea deepens away from the beach, not to the strait's 90 m profile.
   const near = canakkale.depthAt(...P.toEN(40.20, 26.255));
@@ -376,5 +376,8 @@ test('istanbul: no phantom land off the southern entrance, and the traffic route
   for (const dir of ['north', 'south']) {
     const kept = istanbul.scenario.chartLane(dir, 0), all = istanbul.scenario.chartLane(dir, 0, { depth: -1e9 });
     assert.equal(kept.length, all.length, `${dir}bound route points kept`);
+    const b = istanbul.chart.bounds;
+    const off = kept.filter(([e, n]) => e < b.e0 || e > b.e1 || n < b.n0 || n > b.n1);
+    assert.equal(off.length, 0, `${dir}bound route: points off the chart`);
   }
 });

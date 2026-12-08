@@ -14,7 +14,8 @@
 
    Route check (MSC.530 §11.3.4): every leg's corridor (track ± XTD limit) is
    sampled against the safety contour, land and the separation zones or
-   separation line of a traffic separation scheme.
+   separation line of a traffic separation scheme (where the scheme has zones
+   too, only the track is held off its line).
    ========================================================================== */
 
 const RAD = Math.PI / 180;
@@ -323,9 +324,9 @@ export function simplify(points, tol) {
  * centre line of the scheme's traffic lane for `direction`, simplified to
  * waypoints, from abeam own ship to the lane's end (or the exercise's passage
  * end, if that comes first) and `extM` beyond. Each leg's XTD limit is
- * narrowed (down `guide.xtdSteps`) until its corridor clears land and the
- * separation zones, and with a safety contour the
- * contour too, as a planner would.
+ * narrowed (down `guide.xtdSteps`) until the route check finds nothing on it:
+ * land, the separation zones or line, and with a safety contour the contour
+ * too, as a planner would.
  */
 export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
   const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;

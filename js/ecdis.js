@@ -263,13 +263,22 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       else wps[i].radiusM = Math.min(5000, Math.max(0, v));
     });
   });
+  // What a passed check found clear. Where the scheme has zones only the track is held off the
+  // separation line (the lanes' corridors reach it there): see checkRoute.
+  function passedWhat(area, contour) {
+    const tss = area.chart.tss;
+    if (tss?.zones?.length && tss?.lines?.length) {
+      return `no land, ${contour} m safety contour or separation zone found at the points checked across each leg's corridor, and the track clear of the separation line`;
+    }
+    return `no land, ${contour} m safety contour, separation zone or separation line found at the points checked across each leg's corridor`;
+  }
   function runCheck() {
     const p = st.plan;
     if (!p.route) return;
     p.checks = checkRoute(p.route, st.area, st.settings);
     out.check.innerHTML = p.checks.length
       ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
-      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: no land, ${st.settings.safetyContour} m safety contour, separation zone or separation line found at the points checked across each leg's corridor (every ${ROUTE_GUIDE.checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
+      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: ${passedWhat(st.area, st.settings.safetyContour)} (every ${ROUTE_GUIDE.checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
   }
 
   function syncForm() {
