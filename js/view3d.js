@@ -383,7 +383,7 @@ export async function createView3d({ host, entries, lite = false }) {
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     updateCamera();
-    terrainMat.update(camera.position, dayMix);
+    terrainMat.update(camera.position);
     if (session.vis.fogFar !== shownFogFar) {
       shownFogFar = session.vis.fogFar;
       scene.setFog(session.vis.fogNear, session.vis.fogFar);

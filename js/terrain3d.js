@@ -84,7 +84,6 @@ uniform vec4 uTerrainMix;
 uniform vec2 uTerrainOffset;
 uniform float uTerrainScale;
 uniform float uTerrainHD;
-uniform float uTerrainDayMix;
 
 varying vec3 vTerrainWorld;
 varying vec3 vTerrainWorldNormal;
@@ -120,14 +119,24 @@ vec4 tSampleMaterial(sampler2D atlas, vec2 uv, vec2 slot, vec2 dx, vec2 dy, floa
   dx *= 0.4921875;
   dy *= 0.4921875;
   // Mip cap keeps close shores sharp within ~300 m; beyond that hardware mips prevent
-  // grazing-angle shimmer, with an outer cap (0.06) so coarse mips never bleed across gutters.
+  // grazing-angle shimmer, with an outer cap (0.06) on the footprint.
   float footprint = max(length(dx), length(dy));
   float maxFoot = mix(0.06, 0.025, nearCap);
   float cap = min(1.0, maxFoot / max(0.000001, footprint));
   dx *= cap;
   dy *= cap;
-  vec2 mapped = slot * 0.5 + 0.00390625 + fract(uv) * 0.4921875;
-  return textureGrad(atlas, mapped, dx, dy);
+  vec2 f = fract(uv);
+  vec2 mapped = slot * 0.5 + 0.00390625 + f * 0.4921875;
+  vec4 c = textureGrad(atlas, mapped, dx, dy);
+  // The 4-texel gutter holds the filter to about mip 2. Past that, near a tile edge the filter reaches
+  // the neighbour slot, so there the sample fades into its own slot's average instead: the 2×2 mip 9
+  // has one texel per slot. Reach is in mip-0 texels, conservative (the coarser trilinear mip, the
+  // major axis); edge is the distance to the slot edge.
+  float reach = 2.0 * max(length(dx), length(dy)) * 1024.0;
+  float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * 504.0;
+  float w = clamp((reach - 4.0 - edge) / max(reach, 1.0), 0.0, 1.0);
+  if (w > 0.0) c = mix(c, textureLod(atlas, slot * 0.5 + 0.25, 9.0), w);
+  return c;
 }
 
 vec4 tColorXZ(vec3 p, float scale, vec2 slot, float nearCap) { return tSampleMaterial(uTerrainAlbedo, p.xz / scale, slot, tMaterialDX.xz / scale, tMaterialDY.xz / scale, nearCap); }
@@ -384,8 +393,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uTerrainMix: { value: new THREE.Vector4(0.18, 0.05, 0.95, 0.56) },
     uTerrainOffset: { value: new THREE.Vector2(613.0, 1429.0) },
     uTerrainScale: { value: 1.0 },
-    uTerrainHD: { value: 0.0 },
-    uTerrainDayMix: { value: 0.0 }
+    uTerrainHD: { value: 0.0 }
   };
 
   function configureAtlas(tex) {
@@ -499,9 +507,8 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     };
   }
 
-  function update(eye, dayMix) {
+  function update(eye) {
     if (eye) uniforms.uTerrainEye.value.copy(eye);
-    if (dayMix !== undefined) uniforms.uTerrainDayMix.value = dayMix;
   }
 
   function dispose() {
