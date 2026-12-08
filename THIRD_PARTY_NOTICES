@@ -122,3 +122,23 @@ Only the numeric colour values are used; no symbol artwork, code or
 look-up tables from OpenCPN or the Presentation Library are included. The
 chart symbols are drawn by this project following the published S-52 and
 IEC 62288 conventions.
+
+
+8. Terrain material (MrHakan/orienteering) and Poly Haven textures
+------------------------------------------------------------------
+
+js/terrain3d.js ports the coastal terrain material shader and palettes from
+MrHakan/orienteering (same author, relicensed under GPL-3.0 for this project).
+
+assets/environment/surface-albedo-roughness.webp and surface-normal-ao.webp
+pack four textures derived from Poly Haven's CC0 1.0 assets
+(https://polyhaven.com/license):
+
+- Grass Ground (https://polyhaven.com/a/grass_ground), Charlotte Baglioni
+- Rock Boulder Dry (https://polyhaven.com/a/rock_boulder_dry), Dimitrios Savva
+  and Rico Cilliers
+- Brown Mud Rocks 01 (https://polyhaven.com/a/brown_mud_rocks_01), Rob Tuytel
+- Rocky Terrain 02 (https://polyhaven.com/a/rocky_terrain_02), Amal Kumar
+
+Full source metadata is in assets/environment/materials.json and
+assets/environment/README.md.

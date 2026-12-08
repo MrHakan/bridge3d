@@ -12,6 +12,7 @@
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
+import { createTerrainMaterial } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
@@ -47,6 +48,7 @@ export async function createView3d({ host, entries, lite = false }) {
   const glowTexture = makeGlowTexture(THREE);
   const dotTexture = makeSoftDotTexture(THREE);
   const materials = createShipMaterials(THREE);
+  const terrainMat = createTerrainMaterial(THREE, { renderer, lite: !!scene.lite });
   const shapeMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.92 });
   const shapeGeo = { ball: new THREE.SphereGeometry(0.5, 14, 10), cone: new THREE.ConeGeometry(0.5, 1, 14), cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 14) };
   const root = new THREE.Group();
@@ -421,6 +423,7 @@ export async function createView3d({ host, entries, lite = false }) {
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
     updateCamera();
+    terrainMat.update(camera.position);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
     else if (session.vis.fogFar !== shownFogFar) {
@@ -472,6 +475,7 @@ export async function createView3d({ host, entries, lite = false }) {
     // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
     const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
+    terrainMat.apply(world.group.getObjectByName('terrain'), area);
     worldArea = area;
     root.add(world.group);
     aids = buildAids(THREE, area, {
@@ -1020,6 +1024,7 @@ export async function createView3d({ host, entries, lite = false }) {
       dotTexture.dispose();
       glowTexture.dispose();
       materials.dispose();
+      terrainMat.dispose();
       shapeMat.dispose();
       Object.values(shapeGeo).forEach((g) => g.dispose());
       scene.dispose();
