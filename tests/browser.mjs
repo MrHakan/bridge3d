@@ -639,6 +639,38 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('anchors: the drill from a link, the forecastle panel, let go, brought up and the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&anchor=drill`);
+    await ready(page);
+    await page.waitForSelector('#anchor-block:not([hidden])', { timeout: T(10000) });
+    assert.match(await page.textContent('#anchor-berth'), /^\d{3}° \d+\.\d\d NM · \d+ m · guide \d+ sh$/);
+    // Up to the berth from down-wind, slowly.
+    await page.evaluate(() => {
+      const s = bridge3d.session, b = s.anchorBerth;
+      s.traffic.ships.length = 0;
+      const to = (s.own.env.windFrom + 180) * Math.PI / 180;
+      s.own.e = b.e + Math.sin(to) * 300; s.own.n = b.n + Math.cos(to) * 300;
+      s.own.heading = s.own.env.windFrom; s.own.speed = 1.5 * 0.514444; s.setTelegraph(0);
+    });
+    await page.click('#anchor-block [data-anchor="standBy"]');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 120; while (s.time < end) s.step(); s.setTelegraph(-1); while (s.sensors().stw > 0.1 && s.time < end + 600) s.step(); s.setTelegraph(0); });
+    await page.waitForFunction(() => /Ready to let go/.test(document.querySelector('#anchor-port')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.click('#anchor-block [data-anchor="letGo"]');
+    await page.waitForFunction(() => bridge3d.session.anchors.anchors.port.state !== 'ready', null, { timeout: T(5000) });
+    // Lay the cable out astern, then wait for the drill to end.
+    await page.evaluate(() => {
+      const s = bridge3d.session, a = s.anchors.anchors.port, end = s.time + 3 * 3600;
+      s.setTelegraph(-1); while (a.out < a.target - 0.5 && s.time < end) s.step(); s.setTelegraph(0);
+      while (!s.result && s.time < end) s.step();
+    });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.textContent('#result-title'), 'Brought up at anchor');
+    for (const id of ['anchor-sog-port', 'anchor-scope', 'anchor-berth', 'anchor-held']) assert.ok(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), id);
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="anchor-held"]', 'data-pass'), 'true');
+    assert.equal(await page.locator('#criteria tr[data-crit="done"]').count(), 0);
+    await page.keyboard.press('Escape');
+  });
+
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);

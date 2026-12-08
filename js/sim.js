@@ -20,6 +20,7 @@ import { createEncounterLog, trackEncounters, recordCollision, overtakingView } 
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
+import { createAnchors, pickBerth, ANCHOR_GUIDE } from './anchor.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -44,9 +45,11 @@ export const SEA_STATES = Object.freeze({
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** The exercise's guide (not a COLREG or IMO figure): the run ends after this long off the chart (s). */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180 });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded', mob: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
+/** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
+export const ANCHOR_DRILLS = Object.freeze({ off: 'Off', drill: 'On: anchor in a berth' });
 /** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
@@ -270,6 +273,16 @@ export function createSession(area, opts = {}) {
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
   // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`).
   s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time });
+  // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
+  // The forecastle's reports keep the latest few for the conning panel.
+  s.forecastle = [];
+  s.anchors = createAnchors({
+    own, spec, disp: keel.disp, cb: keel.cb, depthAt: seabed, sea: o.sea, seabed: area.seabed ?? scenario.seabed ?? 'mud',
+    record: s.familiarise ? null : s.record, clock: () => s.time,
+    say: (text) => { s.forecastle.push({ t: s.time, text }); if (s.forecastle.length > 6) s.forecastle.shift(); }
+  });
+  s.anchorBerth = o.anchor === 'drill' && !s.familiarise ? pickBerth(area, own, seabed, (e, n) => scenario.isLand(e, n)) : null;
+  if (s.anchorBerth) s.record.event(0, 'note', `Anchor in ${s.anchorBerth.name}: ${s.anchorBerth.depth} m of water, within ${s.anchorBerth.r} m of its centre.`);
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -310,6 +323,10 @@ export function createSession(area, opts = {}) {
     noteTraineeOrders();
     s.steering.step(dt);
     stepOwnShip(own, dt);
+    s.anchors.step(dt, own.env);
+    // At anchor she shows the anchor lights and ball, and the traffic sees a vessel at anchor (Rule 30).
+    const entry = colregEntryId(spec, own.status);
+    if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
     // A ship that joined in this step has no earlier pose; she is drawn where she is.
     for (const t of traffic.ships) if (!t.pose0) remember(t);
@@ -377,7 +394,15 @@ export function createSession(area, opts = {}) {
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
     const mob = s.mob.step(dt, s.time, own.env);
     if (mob) return finish(mob.kind, mob.text);
-    if (s.mob.state === 'idle' && !s.mob.drill && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
+    // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost.
+    if (s.anchorBerth) {
+      const up = s.anchors.log.broughtUp;
+      if (s.anchors.log.lost.length) return finish('anchor-lost', `${s.anchors.log.lost[0].side < 0 ? 'Port' : 'Starboard'} anchor and cable lost.`);
+      if (up && s.anchors.broughtUp && !s.anchors.dragging && s.time - up.t >= ANCHOR_GUIDE.holdS) {
+        return finish('success', `Brought up at anchor, ${Math.round(Math.hypot(up.e - s.anchorBerth.e, up.n - s.anchorBerth.n))} m from the centre of ${s.anchorBerth.name}; the anchor held ${ANCHOR_GUIDE.holdS / 60} minutes.`);
+      }
+    }
+    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
     return null;
   }
 
@@ -396,7 +421,7 @@ export function createSession(area, opts = {}) {
     s.result = { kind, text, time: s.time };
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'result', text, { level: kind === 'success' ? 'info' : 'alarm' });
-    if (kind !== 'success' && kind !== 'mob-lost') { own.speed = 0; own.rot = 0; }
+    if (kind !== 'success' && kind !== 'mob-lost' && kind !== 'anchor-lost') { own.speed = 0; own.rot = 0; }
     return s.result;
   }
 

@@ -23,6 +23,7 @@ import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows } from './mob.js';
+import { anchorRows } from './anchor.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -347,9 +348,12 @@ export function assess(session, ctx = {}) {
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push(...fogRows(session.fog));
+  // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
+  rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob);
   if (mob.length) { rows.push(...mob); return rows; }
+  if (session.anchorBerth) return rows;
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',
@@ -366,7 +370,7 @@ export function assess(session, ctx = {}) {
  * hint to show, or null; ctx = { time, sensors, alerts, options, vis, ttCount, ukc }.
  */
 /** The default keys, in the coach's words, when the page does not say which are set. */
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L' });
+const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L', anchors: 'J' });
 
 export function createCoach() {
   const given = new Set();
@@ -388,6 +392,18 @@ export function createCoach() {
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
         const side = c0.mob.side > 0 ? 'starboard' : 'port';
         return `Man overboard, ${side} side! Rudder hard over to ${side} to swing the stern clear, put in the MOB mark (${k('mobMark')}) and keep the person in sight. Turn back: a Williamson turn (at 60° off the course, hard over the other way; midships 20° short of the reciprocal) or an Anderson turn. Launch the rescue boat (${k('launchBoat')}) at 5 kn or less.`;
+      }
+    },
+    {
+      id: 'anchor-drag', when: (c) => !!(c.anchors?.dragging || c.anchors?.draggingNow),
+      text: () => 'The anchor is dragging: pay out more cable, or let go the other anchor, or heave up and anchor again. Have the engine ready.'
+    },
+    {
+      id: 'anchor', when: (c) => !!c.anchorBerth && c.time > 125 && !Object.values(c.anchors?.anchors ?? {}).some((a) => a.state !== 'stowed'),
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        const b = c0.anchorBerth, sh = Math.round(c0.anchors.scopeGuide(b.depth) / 27.5);
+        return `Anchor in ${b.name}, ${b.depth} m of water: about ${sh} shackles of cable here. Come up to the berth slowly, head to wind or current, and take the way off near it. Stand by an anchor in the forecastle panel (${k('anchors')}), let go with a little sternway, lay the cable out with the engine astern, and hold on: she is brought up when the cable checks her.${b.depth > 25 ? ' This deep, walk the anchor back to near the bottom before letting go.' : ''}`;
       }
     },
     {

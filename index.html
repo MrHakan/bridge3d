@@ -56,6 +56,7 @@
       <button type="button" id="btn-begin" class="primary" hidden>Start exercise</button>
       <button type="button" id="btn-brief" title="The briefing for this run">Briefing</button>
       <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
+      <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors</button>
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
     </div>
@@ -216,6 +217,38 @@
     <span id="mob-status" class="mob-status" role="status" aria-live="polite"></span>
   </div>
 
+  <!-- Anchors (M14): the forecastle, opened from the app bar (J) and kept open while an anchor is out. -->
+  <div id="anchor-block" class="anchor-block" role="group" aria-label="Anchors" hidden>
+    <div class="anchor-head">
+      <span class="anchor-title">Forecastle</span>
+      <div class="anchor-side" role="group" aria-label="Anchor">
+        <button type="button" data-anchor-side="port" aria-pressed="true">Port</button>
+        <button type="button" data-anchor-side="stbd" aria-pressed="false">Stbd</button>
+      </div>
+      <button type="button" id="anchor-close" class="anchor-close" aria-label="Close the forecastle panel">×</button>
+    </div>
+    <dl class="anchor-state">
+      <dt>Port</dt><dd id="anchor-port">Stowed</dd>
+      <dt>Stbd</dt><dd id="anchor-stbd">Stowed</dd>
+      <dt>Cable</dt><dd id="anchor-cable">—</dd>
+      <dt id="anchor-berth-key" hidden>Berth</dt><dd id="anchor-berth" hidden></dd>
+    </dl>
+    <div class="anchor-buttons">
+      <button type="button" data-anchor="standBy" title="Clear the anchor away: lashings and stopper off, brake on, out of gear">Stand by</button>
+      <button type="button" data-anchor="letGo" title="Let go: off the brake, the anchor runs (on the bottom: surge the cable out to the shackles below)">Let go</button>
+      <button type="button" data-anchor="walkBack" title="In gear: walk the anchor back to near the bottom, or the cable out to the shackles below">Walk back</button>
+      <button type="button" data-anchor="holdOn" title="Hold on: the brake on at the cable out now">Hold on</button>
+      <button type="button" data-anchor="heaveUp" title="Heave up: the windlass brings the cable in">Heave up</button>
+    </div>
+    <div class="anchor-target">
+      <span>Cable to</span>
+      <button type="button" data-anchor-sh="-1" aria-label="One shackle less">−</button>
+      <b id="anchor-target">6</b><span>shackles</span>
+      <button type="button" data-anchor-sh="1" aria-label="One shackle more">+</button>
+    </div>
+    <p id="anchor-report" class="anchor-report" role="status" aria-live="polite"></p>
+  </div>
+
   <dialog id="setup" aria-labelledby="setup-title">
     <form id="setup-form" method="dialog">
       <h2 id="setup-title">New session</h2>
@@ -232,6 +265,7 @@
         <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
         <label>AIS <select name="ais"></select></label>
         <label>Man overboard <select name="mob"></select></label>
+        <label>Anchoring <select name="anchor"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>

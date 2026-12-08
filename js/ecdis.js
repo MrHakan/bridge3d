@@ -21,6 +21,14 @@ const pad3 = (v) => norm360(v).toFixed(1).padStart(5, '0');
 
 const html = String.raw;
 
+/** The anchoring for the chart: the drill's berth, the anchors on the bottom and the anchor watch's circle. */
+function anchorMarks(session) {
+  const A = session.anchors;
+  const down = Object.values(A.anchors).filter((a) => a.state === 'down').map((a) => ({ e: a.e, n: a.n }));
+  if (!down.length && !session.anchorBerth) return null;
+  return { berth: session.anchorBerth ?? null, down, watch: A.broughtUp ? A.watch : null, dragging: A.dragging || A.draggingNow };
+}
+
 export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onPalette } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
@@ -575,6 +583,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       mob: st.chartOnly ? null : session.mob?.mark ?? null,
+      anchor: st.chartOnly || !session.anchors ? null : anchorMarks(session),
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {
         route: st.plan.route, samples: st.plan.samples, active: st.plan.info?.wp ?? -1,

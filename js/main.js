@@ -10,8 +10,9 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS } from './sim.js';
+import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { MOB_GUIDE } from './mob.js';
+import { SHACKLE } from './anchor.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
@@ -83,6 +84,7 @@ function buildSetup() {
   f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
   // The Imazu case only matters in the open-sea area.
@@ -127,10 +129,15 @@ async function startSession(opts, { brief = false } = {}) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise
   });
   app.session = session;
+  // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
+  app.anchorOpen = false;
+  const guideSh = session.anchorBerth ? Math.round(session.anchors.scopeGuide(session.anchorBerth.depth) / SHACKLE) : 6;
+  app.anchorShackles = { port: guideSh, stbd: guideSh };
+  $('#btn-anchors').setAttribute('aria-pressed', 'false');
   // Run again repeats this run: same options, same seed (and the plan it was briefed with).
   app.opts = { ...opts, seed: String(session.seed), familiarise: false };
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
@@ -286,6 +293,101 @@ function paintMob(s) {
   if (boat.disabled !== blocked) boat.disabled = blocked;
 }
 
+/* ── Anchors (M14) ────────────────────────────────────────────────────── */
+
+const ANCHOR_STATES = Object.freeze({
+  stowed: 'Stowed', clearing: 'Clearing away', ready: 'Ready to let go', hanging: 'Hanging', falling: 'Running',
+  down: 'On the bottom', housing: 'Home, securing', lost: 'Lost'
+});
+const GEAR_WORDS = Object.freeze({ brake: 'brake on', surge: 'surging', walk: 'walking back', heave: 'heaving', run: 'running' });
+
+/** Opens or closes the forecastle panel (it stays open while an anchor is out of the hawse). */
+function anchorPanel(open) {
+  app.anchorOpen = open;
+  $('#btn-anchors').setAttribute('aria-pressed', String(open));
+  readoutClock = 0;
+}
+
+/** The cable to pay out to, per anchor: one shackle more or less (the order goes to the forecastle at once when the anchor is down). */
+function anchorTarget(delta) {
+  const s = app.session;
+  if (!s || s.result) return;
+  const side = app.anchorSide ?? 'port', gear = s.anchors.gear;
+  const t = app.anchorShackles ?? (app.anchorShackles = { port: 6, stbd: 6 });
+  t[side] = Math.max(1, Math.min(gear.shackles, t[side] + delta));
+  const a = s.anchors.anchors[side];
+  if (a.state === 'down') s.anchors.payOutTo(side, t[side]);
+  readoutClock = 0;
+}
+
+/** An order to the forecastle for the panel's anchor. */
+function anchorOrder(what) {
+  const s = app.session;
+  if (!s) return;
+  if (s.result) { status('The run is over: Debrief to review it, Run again or New session.', 'warning'); return; }
+  const side = app.anchorSide ?? 'port', A = s.anchors, a = A.anchors[side];
+  const sh = (app.anchorShackles ?? { port: 6, stbd: 6 })[side];
+  let ok = false;
+  switch (what) {
+    case 'standBy': ok = A.standBy(side); break;
+    case 'letGo':
+      if (a.state !== 'down') A.payOutTo(side, sh);
+      ok = A.letGo(side);
+      break;
+    case 'walkBack': ok = A.walkBack(side, a.state === 'down' ? sh : undefined); break;
+    case 'holdOn': ok = A.holdOn(side); break;
+    case 'heaveUp': ok = A.heaveUp(side); break;
+  }
+  if (!ok) status(`The ${side === 'port' ? 'port' : 'starboard'} anchor cannot do that now (${ANCHOR_STATES[a.state].toLowerCase()}).`, 'warning');
+  app.anchorOpen = true;
+  readoutClock = 0;
+}
+
+/** The forecastle panel: each anchor's state, the cable of the chosen one, the berth and the latest report. */
+function paintAnchors(s) {
+  const A = s.anchors, blk = readout('anchor-block');
+  const out = Object.values(A.anchors).some((a) => a.state !== 'stowed');
+  const show = !!app.anchorOpen || out || !!s.anchorBerth;
+  if (blk.hidden === show) blk.hidden = !show;
+  if (!show) return;
+  const put = (id, text) => { const el = readout(id); if (el.textContent !== text) el.textContent = text; return el; };
+  const side = app.anchorSide ?? 'port';
+  for (const b of blk.querySelectorAll('[data-anchor-side]')) {
+    const on = String(b.dataset.anchorSide === side);
+    if (b.getAttribute('aria-pressed') !== on) b.setAttribute('aria-pressed', on);
+  }
+  for (const id of ['port', 'stbd']) {
+    const a = A.anchors[id];
+    const sh = a.out > 0.5 ? ` · ${(a.out / SHACKLE).toFixed(1)} sh` : '';
+    const gear = a.state === 'down' || a.state === 'hanging' ? ` · ${a.stalled ? 'windlass stalled' : GEAR_WORDS[a.gear]}` : '';
+    const el = put(`anchor-${id}`, `${ANCHOR_STATES[a.state]}${sh}${gear}`);
+    el.toggleAttribute('data-warn', a.stalled || a.state === 'lost' || (a.isDragging && a.state === 'down'));
+  }
+  const r = A.report().find((x) => (x.side < 0 ? 'port' : 'stbd') === side);
+  const cable = r.state !== 'down' ? '—'
+    : `${r.upAndDown ? 'Up and down' : `Leads ${r.lead} o'clock`} · weight ${r.weight}${A.anchors[side].isDragging ? ' · dragging' : ''}`;
+  put('anchor-cable', cable);
+  put('anchor-target', String((app.anchorShackles ?? { port: 6, stbd: 6 })[side]));
+  const berth = s.anchorBerth;
+  readout('anchor-berth').hidden = readout('anchor-berth-key').hidden = !berth;
+  if (berth) {
+    const own = s.own, brg = (Math.atan2(berth.e - own.e, berth.n - own.n) * 180 / Math.PI + 360) % 360;
+    put('anchor-berth', `${String(Math.round(brg) % 360).padStart(3, '0')}° ${(Math.hypot(berth.e - own.e, berth.n - own.n) / 1852).toFixed(2)} NM · ${berth.depth} m · guide ${Math.round(A.scopeGuide(berth.depth) / SHACKLE)} sh`);
+  }
+  const last = s.forecastle[s.forecastle.length - 1];
+  put('anchor-report', last ? last.text : '');
+  const a = A.anchors[side];
+  const can = {
+    standBy: a.state === 'stowed', letGo: a.state === 'ready' || a.state === 'hanging' || (a.state === 'down' && a.gear !== 'run'),
+    walkBack: a.state === 'ready' || a.state === 'hanging' || a.state === 'down', holdOn: a.state === 'down' || a.state === 'hanging',
+    heaveUp: a.state === 'down' || a.state === 'hanging'
+  };
+  for (const b of blk.querySelectorAll('[data-anchor]')) {
+    const off = !can[b.dataset.anchor] || !!s.result;
+    if (b.disabled !== off) b.disabled = off;
+  }
+}
+
 /** Training mode: one coaching hint at a time, each given once per run. */
 function coach(s, list) {
   if (!MODES[app.mode].hints || s.paused || s.result) return;
@@ -293,7 +395,7 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -362,6 +464,16 @@ function bindConning() {
   $('#btn-whistle').addEventListener('click', (ev) => { if (!app.session?.result) app.session?.whistle(ev.shiftKey ? 'S' : 'P'); readoutClock = 0; });
   $('#btn-mob').addEventListener('click', () => mobMark());
   $('#btn-boat').addEventListener('click', () => launchBoat());
+  $('#btn-anchors').addEventListener('click', () => anchorPanel(!app.anchorOpen));
+  $('#anchor-close').addEventListener('click', () => anchorPanel(false));
+  $('#anchor-block').addEventListener('click', (ev) => {
+    const side = ev.target.closest('[data-anchor-side]');
+    if (side) { app.anchorSide = side.dataset.anchorSide; readoutClock = 0; return; }
+    const sh = ev.target.closest('[data-anchor-sh]');
+    if (sh) { anchorTarget(Number(sh.dataset.anchorSh)); return; }
+    const b = ev.target.closest('[data-anchor]');
+    if (b) anchorOrder(b.dataset.anchor);
+  });
   $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
@@ -575,7 +687,7 @@ function pause(on) {
 }
 
 /** Orders to the ship and the clock: none once the run has its result. */
-const SHIP_ORDERS = new Set(['port', 'stbd', 'midships', 'hardPort', 'hardStbd', 'rudderLimit', 'stop', 'fogProgramme', 'whistle', 'hand', 'nfu', 'auto', 'ahead', 'astern', 'pause', 'warpUp', 'warpDown', 'bearing', 'mobMark', 'launchBoat']);
+const SHIP_ORDERS = new Set(['port', 'stbd', 'midships', 'hardPort', 'hardStbd', 'rudderLimit', 'stop', 'fogProgramme', 'whistle', 'hand', 'nfu', 'auto', 'ahead', 'astern', 'pause', 'warpUp', 'warpDown', 'bearing', 'mobMark', 'launchBoat', 'anchorLetGo', 'anchorHoldOn', 'anchorHeaveUp']);
 
 /**
  * Gives an order from a key or a controller button (see `ACTIONS` in js/input.js).
@@ -614,6 +726,10 @@ function order(action, { fine = false, all = false } = {}) {
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
+      case 'anchors': anchorPanel(!app.anchorOpen); break;
+      case 'anchorLetGo': anchorOrder('letGo'); break;
+      case 'anchorHoldOn': anchorOrder('holdOn'); break;
+      case 'anchorHeaveUp': anchorOrder('heaveUp'); break;
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
       case 'cancelTrack': cancelTrack(all); break;
@@ -942,6 +1058,13 @@ function conditions(session, targets) {
   const k = session.ukc;
   // Man overboard: an alarm until the person is recovered (or lost).
   if (session.mob?.state === 'overboard') out.push({ id: 'mob', level: 'alarm', category: 'A', text: `Man overboard, ${session.mob.side > 0 ? 'starboard' : 'port'} side${session.mob.mark ? '' : ': put in the MOB mark'}` });
+  // Anchor watch: the anchor dragging, or the ship outside her swinging circle.
+  const A = session.anchors;
+  if (A?.broughtUp && A.watch) {
+    const off = Math.hypot(own.e - A.watch.e, own.n - A.watch.n) - A.watch.r;
+    if (A.dragging || A.draggingNow || off > 0) out.push({ id: 'anchor-drag', level: 'warning', text: `Anchor watch: ${A.dragging || A.draggingNow ? 'the anchor is dragging' : 'the ship is outside her swinging circle'}${off > 0 ? `, ${Math.round(off)} m outside it` : ''}` });
+  }
+  if (A && Object.values(A.anchors).some((a) => a.stalled)) out.push({ id: 'anchor-windlass', level: 'caution', text: 'Windlass stalled: too much weight on the cable, ease it with the engine' });
   if (k && k.net < KEEL_GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${k.ukc.toFixed(1)} m at the ${k.at}, ${k.net.toFixed(1)} m after the ${k.allowance.toFixed(1)} m wave allowance (exercise guide: ${KEEL_GUIDE.ukcM} m)` });
   if (k && k.fnh >= KEEL_GUIDE.fnhCaution && sen.stw > 2) {
     const level = k.fnh >= KEEL_GUIDE.fnhWarning ? 'warning' : 'caution';
@@ -1194,7 +1317,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); if (showRadar) paintRadarTarget(); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (showRadar) paintRadarTarget(); }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
@@ -1213,7 +1336,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill', 'mob']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'drill', 'mob', 'anchor']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -1375,7 +1498,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';
