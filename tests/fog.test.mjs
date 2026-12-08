@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea, loadArea } from '../js/areas/areas.js';
-import { createSession, VISIBILITY } from '../js/sim.js';
+import { createSession, VISIBILITY, PRECIP, inRain } from '../js/sim.js';
 import { KN, NM } from '../js/colreg/sim-core.js';
 import {
   audibleNm, whistleBand, whistleHz, signalFor, timeline, signalLength, describe, sideWords, sectorOf, stopDistance,
@@ -434,4 +434,123 @@ test('after the result the fog programme stays as it was', () => {
   s.whistle('P');
   assert.equal(s.fog.programme, 'off');
   assert.equal(s.fog.blasts.length, 0);
+});
+
+test('rain closes the visibility in: heavy rain restricts it; a thicker fog keeps its own', () => {
+  const s = (visibility, precip) => createSession(fictional, { seed: 3, density: 'light', visibility, precip });
+  const dry = s('clear', 'none');
+  assert.equal(dry.vis.nm, VISIBILITY.clear.nm);
+  assert.deepEqual([dry.weather.rain, dry.weather.label], [0, 'None']);
+  const rain = s('clear', 'rain');
+  assert.deepEqual([rain.vis.nm, rain.vis.restricted, rain.weather.rain], [PRECIP.rain.nm, false, 0.5]);
+  assert.equal(rain.vis.label, PRECIP.rain.label);
+  const heavy = s('clear', 'heavy');
+  assert.deepEqual([heavy.vis.nm, heavy.vis.restricted, heavy.weather.rain, heavy.weather.label], [PRECIP.heavy.nm, true, 1, 'Heavy rain']);
+  assert.ok(heavy.vis.fogFar < rain.vis.fogFar && rain.vis.fogFar < dry.vis.fogFar);
+  // Fog is thicker than any rain: it keeps its own figures.
+  assert.equal(s('fog', 'heavy').vis.nm, VISIBILITY.fog.nm);
+  assert.equal(inRain(VISIBILITY.fog, PRECIP.heavy), VISIBILITY.fog);
+  // A fog bank in rain: the rain's visibility at first, then the fog closes in.
+  const bank = s('bank', 'rain');
+  assert.ok(Math.abs(bank.vis.nm - PRECIP.rain.nm) < 1e-9);
+  assert.match(bank.vis.label, /Rain.*fog expected/);
+  bank.vis.step(bank.vis.onset + FOG_GUIDE.bankCloseS + 10);
+  assert.ok(Math.abs(bank.vis.nm - VISIBILITY.fog.nm) < 1e-9);
+  // The briefing names the rain.
+  assert.equal(Object.fromEntries(briefing(heavy, { daylight: 'day' }).conditions).Rain, 'Heavy rain');
+  // An unknown choice is no rain.
+  assert.equal(s('clear', 'hail').weather.rain, 0);
+});
+
+test('a change of weather in the run: setWeather restricts the visibility, roughens the sea and is logged', () => {
+  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'clear', sea: 'calm' });
+  for (let i = 0; i < 40; i++) s.step();
+  assert.equal(s.setWeather({ precip: 'heavy', sea: 'rough' }), true);
+  assert.deepEqual([s.vis.nm, s.vis.restricted, s.weather.rain, s.weather.rev], [PRECIP.heavy.nm, true, 1, 1]);
+  assert.deepEqual([s.sea.windKn, s.own.env.windKn, s.options.sea], [28, 28, 'rough']);
+  assert.match(s.record.events.at(-1).text, /Weather changed: Heavy rain.*sea rough; heavy rain\.$/);
+  // A fog bank set in the run closes in from now, not from the start.
+  const t0 = s.time;
+  assert.equal(s.setWeather({ visibility: 'bank', precip: 'none' }), true);
+  assert.ok(s.vis.onset >= t0 + FOG_GUIDE.bankOnsetS[0], `onset ${s.vis.onset} after ${t0}`);
+  assert.equal(s.vis.restricted, false);
+  // An unknown id changes nothing.
+  assert.equal(s.setWeather({ sea: 'hurricane' }), false);
+  assert.deepEqual([s.sea.windKn, s.weather.rev], [28, 2]);
+});
+
+test('setWeather: a change of sea or rain keeps a closed fog bank where it is', () => {
+  const s = createSession(openSea, { seed: 3, density: 'light', visibility: 'bank' });
+  s.traffic.ships.length = 0;
+  const end = s.time + 1800;
+  while (!s.vis.restricted && s.time < end) s.step();
+  assert.equal(s.vis.restricted, true, 'the bank closes in');
+  const nm = s.vis.nm, onset = s.vis.onset;
+  assert.equal(s.setWeather({ sea: 'rough' }), true);
+  assert.deepEqual([s.vis.restricted, Math.round(s.vis.nm * 100), s.vis.onset], [true, Math.round(nm * 100), onset], JSON.stringify({ nm, onset, now: s.vis.nm, o2: s.vis.onset, t: s.time }));
+  assert.equal(s.setWeather({ precip: 'rain' }), true);
+  assert.equal(s.vis.restricted, true);
+  assert.ok(s.vis.nm <= nm + 1e-9, `${s.vis.nm} nm in rain, ${nm} nm before`);
+  for (let i = 0; i < 20; i++) s.step();
+  assert.equal(s.vis.restricted, true);
+});
+
+test('setWeather: unknown set-up ids fall back at the start, nothing changes after the result or is logged in familiarisation', () => {
+  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'foggy', sea: 'storm', precip: 'snow' });
+  assert.deepEqual([s.options.visibility, s.options.sea, s.weather.precip], ['clear', 'moderate', 'none']);
+  assert.equal(s.setWeather({ sea: 'rough' }), true);
+  s.result = { kind: 'collision', text: 'test' };
+  assert.equal(s.setWeather({ precip: 'heavy' }), false);
+  assert.equal(s.weather.precip, 'none');
+  const f = createSession(fictional, { seed: 3, density: 'light', familiarise: true });
+  const n = f.record.events.length;
+  assert.equal(f.setWeather({ precip: 'rain' }), true);
+  assert.equal(f.record.events.length, n);
+});
+
+test('in rain a ship beyond the visibility is not in sight: Rule 19, while the same case dry is a crossing', () => {
+  const rule = (precip) => {
+    const s = createSession(openSea, { seed: 7, drill: 2, precip, density: 'light' });
+    const end = s.time + 900;
+    while (!s.encounters.list.length && s.time < end && !s.result) s.step();
+    return s.encounters.list[0]?.rule ?? 'none';
+  };
+  assert.match(rule('rain'), /Rule 19/);
+  assert.doesNotMatch(rule('none'), /Rule 19/);
+  // Rain of 3 nm is not restricted visibility: no fog log, and the briefing says how Rule 19 applies.
+  const s = createSession(openSea, { seed: 7, drill: 2, precip: 'rain', density: 'light' });
+  for (let i = 0; i < 2400 && !s.result; i++) s.step();
+  assert.deepEqual([s.fog.restrictedS, fogRows(s.fog).length], [0, 0]);
+  assert.ok(briefing(s).tasks.some((t) => /Rain: a ship beyond about 3 nm is not in sight.*Rule 19.*No fog signals/.test(t)));
+});
+
+test('setWeather: rain during a bank\'s approach caps it at the rain, and taken off gives the bank back; the same visibility named again keeps the bank', () => {
+  const closeTo = (a, b, eps) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
+  const s = createSession(openSea, { seed: 3, density: 'light', visibility: 'bank' });
+  s.traffic.ships.length = 0;
+  while (!(s.vis.restricted && s.vis.nm < 2.5) && s.time < 1800) s.step();
+  const nm = s.vis.nm, onset = s.vis.onset;
+  assert.ok(nm > PRECIP.rain.nm * 0.5 && !s.vis.closed, `closing at ${nm} nm`);
+  s.setWeather({ precip: 'rain' });
+  closeTo(s.vis.nm, Math.min(nm, PRECIP.rain.nm), 1e-9);
+  s.setWeather({ precip: 'heavy' });
+  closeTo(s.vis.nm, Math.min(nm, PRECIP.heavy.nm), 1e-9);
+  assert.equal(s.vis.label, PRECIP.heavy.label);
+  s.setWeather({ precip: 'none' });
+  closeTo(s.vis.nm, nm, 1e-9);
+  s.setWeather({ visibility: 'bank', sea: 'calm', precip: 'none' });
+  assert.deepEqual([s.vis.onset, s.vis.restricted], [onset, true]);
+  for (let i = 0; i < 2400 && !s.vis.closed; i++) s.step();
+  assert.equal(s.vis.closed, true);
+  s.setWeather({ precip: 'rain' });
+  closeTo(s.vis.nm, VISIBILITY.fog.nm, 1e-9);   // a closed bank thicker than the rain keeps its own
+  s.setWeather({ precip: 'none' });
+  closeTo(s.vis.nm, VISIBILITY.fog.nm, 1e-9);
+});
+
+test('weather ids: prototype keys are unknown ids', () => {
+  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'constructor', sea: 'toString', precip: '__proto__' });
+  assert.deepEqual([s.options.visibility, s.options.sea, s.weather.precip], ['clear', 'moderate', 'none']);
+  for (const patch of [{ visibility: 'constructor' }, { sea: 'constructor' }, { precip: 'toString' }]) assert.equal(s.setWeather(patch), false);
+  assert.deepEqual([s.options.sea, s.weather.rev], ['moderate', 0]);
 });

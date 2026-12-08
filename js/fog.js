@@ -166,12 +166,13 @@ const lerpLog = (a, b, p) => Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) 
  * @param {object} def a VISIBILITY entry
  * @param {object} [to] for a fog bank, the entry it closes to
  * @param {number} [seed]
+ * @param {number} [from] run time (s) the bank's approach is counted from (a change of weather in the run)
  */
-export function createVisibility(def, to = null, seed = 0) {
+export function createVisibility(def, to = null, seed = 0, from = 0) {
   const v = { ...def, onset: null, closed: !def.bank };
   if (!def.bank || !to) { v.step = () => false; return v; }
   const [a, b] = FOG_GUIDE.bankOnsetS;
-  v.onset = Math.round(a + (b - a) * mulberry32((seed ^ 0xf06b) >>> 0)());
+  v.onset = from + Math.round(a + (b - a) * mulberry32((seed ^ 0xf06b) >>> 0)());
   v.step = (time) => {
     const p = Math.max(0, Math.min(1, (time - v.onset) / FOG_GUIDE.bankCloseS));
     if (p === v.progress) return false;
