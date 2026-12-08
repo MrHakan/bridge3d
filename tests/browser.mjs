@@ -22,10 +22,15 @@ const errors = [];
 // short waits that suit a desktop are stretched there (BROWSER_TIMEOUT_SCALE overrides).
 const SLOW = Number(process.env.BROWSER_TIMEOUT_SCALE ?? (process.env.CI ? 4 : 1)) || 1;
 const T = (ms) => ms * SLOW;
+// BROWSER_GROUP=1 or 2 runs one half of the steps (CI runs the halves side by side, each well inside the
+// job's timeout); unset, every step. The second half starts with a step that opens its own link.
+const GROUP = Number(process.env.BROWSER_GROUP) || 0;
+let group = 1;
 
 async function step(name, fn) {
   // ONLY=<text> runs just the steps whose name contains it (each must open its own page).
   if (process.env.ONLY && !name.includes(process.env.ONLY) && name !== 'no page errors') return;
+  if (GROUP && group !== GROUP && name !== 'no page errors') return;
   const t0 = Date.now();
   try {
     await fn();
@@ -373,6 +378,8 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  // Second half: about 430 s of the 760 s on CI's software renderer, against 330 s before it.
+  group = 2;
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
     await open(page, `${srv.url}?area=canakkale&seed=2`);
     await ready(page);
