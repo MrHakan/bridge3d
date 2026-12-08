@@ -283,6 +283,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'middle';
     const tr = now.traffic, xy = cache.trailXY, len = cache.trailLen;
+    const placed = [];   // label boxes already drawn: a label that would overlap one moves down, or is left out
     for (let i = 0; i < tr.length; i += 4) {
       const id = tr[i], e = tr[i + 1], n = tr[i + 2], h = tr[i + 3];
       const info = record.ships.get(id) ?? DEFAULT_SHIP;
@@ -296,8 +297,13 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       const sx = X(e), sy = Y(n);
       hull(ctx, sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
-        ctx.fillStyle = C.muted; ctx.textAlign = 'left';
-        ctx.fillText(info.name, sx + 9, sy - 8);
+        const w = ctx.measureText(info.name).width, lx = sx + 9;
+        const ly = [sy - 8, sy + 8, sy + 22].find((y) => !placed.some((p) => lx < p.x + p.w && p.x < lx + w && Math.abs(y - p.y) < 13));
+        if (ly !== undefined) {
+          placed.push({ x: lx, y: ly, w });
+          ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+          ctx.fillText(info.name, lx, ly);
+        }
       }
     }
   }

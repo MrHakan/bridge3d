@@ -11,6 +11,7 @@
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
 import { createSession, WARPS, VISIBILITY, SEA_STATES, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE } from './sim.js';
+import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
@@ -30,7 +31,7 @@ import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisVal
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.11.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -1244,7 +1245,12 @@ function radarEnv(s) {
     const c = area.chart;
     fixed = {
       // Echo top of each bridge: its deck above the clearance (closed opening bridges sit low).
-      bridges: (c.bridges ?? []).map((b) => Object.assign(b.line.slice(), { top: (b.opening ? 0 : b.clearance ?? 0) + 8 })),
+      bridges: (c.bridges ?? []).map((b) => Object.assign(b.line.slice(), { top: (b.opening ? 0 : b.clearance ?? 0) + 8 }))
+        // Each suspension tower echoes as its foundation's outline, up to the tower top.
+        .concat((c.bridges ?? []).flatMap((b) => (b.towers ?? []).map(([e, n]) => {
+          const r = TOWER_RADIUS;
+          return Object.assign([e - r, n - r, e + r, n - r, e + r, n + r, e - r, n + r, e - r, n - r], { top: b.towerTop ?? 100 });
+        }))),
       buoys: [...(c.buoys ?? []), ...(c.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, rcs: 0.45, size: 4, height: 4 }))
     };
     echoCache.set(area, fixed);

@@ -218,8 +218,14 @@ const ISTANBUL = {
   bounds: { e0: -10900, e1: 10900, n0: -16650, n1: 22200 },
   axisDepth,
   axisEnds: [[40.99, 29.005], [41.245, 29.135]],
-  // Bridges over navigable water, with published vertical clearances where known.
-  bridges: { '15 Temmuz Şehitler Köprüsü': 64, 'Fatih Sultan Mehmet Köprüsü': 64, 'Yavuz Sultan Selim Köprüsü': 64, 'Galata Köprüsü': 0, 'Atatürk Köprüsü': 0 },
+  // Bridges over navigable water: published vertical clearance, and for the suspension bridges the main span,
+  // the tower top above the sea and the side spans (docs/CHARTS.md gives the sources).
+  bridges: {
+    '15 Temmuz Şehitler Köprüsü': { clearance: 64, mainSpan: 1074, towerTop: 165 },
+    'Fatih Sultan Mehmet Köprüsü': { clearance: 64, mainSpan: 1090, towerTop: 170 },
+    'Yavuz Sultan Selim Köprüsü': { clearance: 64, mainSpan: 1408, towerTop: 322, sideSpan: 378 },
+    'Galata Köprüsü': { clearance: 0 }, 'Atatürk Köprüsü': { clearance: 0 }
+  },
   tss: 'charted', gridFactor: 2,
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths modelled and approximate. Not for navigation.'
 };
@@ -262,7 +268,8 @@ const CANAKKALE = {
   // about 2 km (Istanbul keeps the defaults, 400 m and 400 m).
   axisCentreM: 1500, axisSmoothW: 20,
   axisEnds: [[40.015, 26.17], [40.40, 26.70]],
-  bridges: { '1915 Çanakkale Köprüsü': 70 },
+  // The towers stand in the water, 2023 m apart; 318 m is where the main cables meet them (334 m with the top).
+  bridges: { '1915 Çanakkale Köprüsü': { clearance: 70, mainSpan: 2023, towerTop: 318, sideSpan: 770 } },
   // OpenStreetMap charts only the scheme's northern end here, so the exercise lays its own lanes on the
   // strait axis (axisScheme) rather than mixing them with a fragment of the charted one.
   tss: 'axis', gridFactor: 3,
@@ -276,15 +283,26 @@ const CANAKKALE = {
  * smoothed over about 3 km, from 1 km after the axis starts to 3.5 km before it ends, so a plan
  * carried on past either end stays on the chart: the exercise's guide.
  */
-export function axisScheme(axis) {
+export function axisScheme(axis, towers = []) {
   const K = axis.length, at = (k) => axis[Math.min(K - 1, Math.max(0, k))];
-  const narrow = axis.map((_, k) => { let h = Infinity; for (let q = k - 4; q <= k + 4; q++) h = Math.min(h, at(q)[2]); return h; });
-  const raw = narrow.map((h) => Math.min(1000, Math.max(150, 0.4 * h)));
-  const off = raw.map((_, k) => { let s = 0, c = 0; for (let q = Math.max(0, k - 6); q <= Math.min(K - 1, k + 6); q++) { s += raw[q]; c++; } return s / c; });
   const right = (k) => {
     const a = at(k - 1), b = at(k + 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[1] - a[1]) / L, -(b[0] - a[0]) / L];
   };
+  // Near a bridge whose towers stand in the water, both lanes pass between them with TOWER_CLEAR to spare.
+  const TOWER_CLEAR = 350;
+  const cap = axis.map(([e, n], k) => {
+    const [re, rn] = right(k);
+    let c = Infinity;
+    for (const [te, tn] of towers) {
+      const along = Math.abs((te - e) * rn - (tn - n) * re);
+      if (along < 1500) c = Math.min(c, Math.abs((te - e) * re + (tn - n) * rn) - TOWER_CLEAR);
+    }
+    return c;
+  });
+  const narrow = axis.map((_, k) => { let h = Infinity; for (let q = k - 4; q <= k + 4; q++) h = Math.min(h, at(q)[2]); return h; });
+  const raw = narrow.map((h, k) => Math.min(1000, Math.max(150, 0.4 * h), cap[k]));
+  const off = raw.map((_, k) => { let s = 0, c = 0; for (let q = Math.max(0, k - 6); q <= Math.min(K - 1, k + 6); q++) { s += raw[q]; c++; } return Math.min(s / c, cap[k]); });
   const north = [], south = [], centre = [];
   for (let k = 4; k < K - 14; k += 2) {
     const [e, n] = axis[k], [re, rn] = right(k);
@@ -297,6 +315,35 @@ export function axisScheme(axis) {
   // A separation line, not a zone: inside the Çanakkale Strait the regulation divides the lanes by a
   // centre line (Turkish Straits Maritime Traffic Regulation 2019, Annex 1.4).
   return { zones: [], boundaries: [], lines: [centre], lanes: [{ direction: 'north', line: north }, { direction: 'south', line: back }], source: 'exercise' };
+}
+
+/**
+ * A suspension bridge's towers: its main span centred on the water it crosses, along the line between the
+ * two farthest-apart points of its outline (the axis js/view3d.js builds the deck on).
+ * @returns {{mainSpan:number, towerTop:number, sideSpan?:number, towers:number[][]}}
+ */
+function bridgeTowers(line, spec, waterAt) {
+  let p0 = [line[0], line[1]], p1 = [line[2], line[3]], best = 0;
+  for (let i = 0; i < line.length; i += 2) {
+    for (let j = i + 2; j < line.length; j += 2) {
+      const d = Math.hypot(line[i] - line[j], line[i + 1] - line[j + 1]);
+      if (d > best) { best = d; p0 = [line[i], line[i + 1]]; p1 = [line[j], line[j + 1]]; }
+    }
+  }
+  const ue = (p1[0] - p0[0]) / best, un = (p1[1] - p0[1]) / best;
+  let first = -1, last = -1;
+  for (let d = 0; d <= best; d += 10) {
+    if (!waterAt(p0[0] + ue * d, p0[1] + un * d)) continue;
+    if (first < 0) first = d;
+    last = d;
+  }
+  if (first < 0) throw new Error('bridge crosses no water');
+  const mid = (first + last) / 2;
+  const towers = [mid - spec.mainSpan / 2, mid + spec.mainSpan / 2]
+    .map((d) => [Math.round(p0[0] + ue * d), Math.round(p0[1] + un * d)]);
+  const out = { mainSpan: spec.mainSpan, towerTop: spec.towerTop, towers };
+  if (spec.sideSpan) out.sideSpan = spec.sideSpan;
+  return out;
 }
 
 function buildStrait(src, cfg) {
@@ -655,10 +702,20 @@ function buildStrait(src, cfg) {
     if (lit) { lit.name = t.name; lit.structure = 'lighthouse'; lit.major = true; }
     else landmarks.push({ kind: 'lighthouse', name: t.name, e: at[0], n: at[1] });
   }
-  if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis));
-  const CLEAR = cfg.bridges;
-  const bridges = structures.filter((el) => el.tags?.man_made === 'bridge' && el.tags.name in CLEAR && el.geometry)
-    .map((el) => ({ name: el.tags.name, line: line(el), clearance: CLEAR[el.tags.name], opening: CLEAR[el.tags.name] === 0 }));
+  const SPEC = cfg.bridges;
+  const waterAt = (e, n) => {
+    const i = Math.round((e - bounds.e0) / step), j = Math.round((n - bounds.n0) / step);
+    return i >= 0 && j >= 0 && i < cols && j < rows && land[j * cols + i] > 0;
+  };
+  const bridges = structures.filter((el) => el.tags?.man_made === 'bridge' && el.tags.name in SPEC && el.geometry)
+    .map((el) => {
+      const spec = SPEC[el.tags.name];
+      const b = { name: el.tags.name, line: line(el), clearance: spec.clearance, opening: spec.clearance === 0 };
+      return spec.mainSpan ? { ...b, ...bridgeTowers(b.line, spec, waterAt) } : b;
+    });
+  const wetTowers = bridges.flatMap((b) => (b.towers ?? []).filter(([e, n]) => waterAt(e, n)));
+  for (const b of bridges) if (b.towers) console.log(`${id}: ${b.name}, towers ${b.towers.map(([e, n]) => (waterAt(e, n) ? 'in the water' : 'ashore')).join(' and ')}`);
+  if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis, wetTowers));
 
   const json = {
     id, label: cfg.label, kind: 'real', origin,

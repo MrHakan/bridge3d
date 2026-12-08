@@ -104,6 +104,39 @@ test('Çanakkale geography: towns on land, the strait navigable end to end, the 
   assert.equal(cross(load('canakkale'))?.kind, undefined, 'no strike under a 70 m span');
   const low = load('canakkale', { bridges: [{ ...bridge, clearance: 30 }] });
   assert.equal(cross(low)?.kind, 'collision', 'a span lower than her air draught is struck');
+  // The suspension towers: the published 2023 m main span, standing in the water across the strait; a
+  // ship sailing either lane passes between them, and one driven into a foundation has struck it.
+  assert.equal(bridge.mainSpan, 2023);
+  assert.ok(bridge.towerTop > 300, `tower top ${bridge.towerTop} m`);
+  const [t0, t1] = bridge.towers;
+  assert.ok(Math.abs(Math.hypot(t1[0] - t0[0], t1[1] - t0[1]) - 2023) < 2, 'towers a main span apart');
+  for (const t of bridge.towers) assert.ok(canakkale.depthAt(t[0], t[1]) > 5, 'each tower stands in the water');
+  const gap = (t, line) => {
+    let best = Infinity;
+    for (let q = 0; q + 3 < line.length; q += 2) {
+      const [ae, an, be, bn] = line.slice(q, q + 4), de = be - ae, dn = bn - an, L = de * de + dn * dn;
+      const u = Math.max(0, Math.min(1, ((t[0] - ae) * de + (t[1] - an) * dn) / (L || 1)));
+      best = Math.min(best, Math.hypot(t[0] - ae - u * de, t[1] - an - u * dn));
+    }
+    return best;
+  };
+  for (const lane of canakkale.chart.tss.lanes) {
+    for (const t of bridge.towers) assert.ok(gap(t, lane.line) >= 340, `${lane.direction} lane ${gap(t, lane.line).toFixed(0)} m off a tower`);
+  }
+  const ram = (() => {
+    const area = load('canakkale');
+    area.scenario.done = () => false;
+    const s = createSession(area, { seed: 2, density: 'light', ship: 'container', loading: 'ballast' });
+    s.traffic.ships.length = 0;
+    const p = area.scenario.axis.at(area.scenario.axis.locate(t0[0], t0[1]).dist);
+    for (let d = -600; d <= 600 && !s.result; d += 10) {
+      Object.assign(s.own, { e: t0[0] + p.ue * d, n: t0[1] + p.un * d, heading: p.heading, speed: 6 * KN });
+      s.step();
+    }
+    return s.result;
+  })();
+  assert.equal(ram?.kind, 'collision');
+  assert.match(ram.text, /Struck a tower of 1915 Çanakkale Köprüsü/);
   // The scheme is the exercise's, not the charted one, and the chart says so.
   assert.equal(canakkale.chart.tss.source, 'exercise');
   assert.match(canakkale.chart.notice, /exercise's.*not the charted one.*Not for navigation/);

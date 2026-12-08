@@ -18,6 +18,7 @@ import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingTok
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
+import { TOWER_RADIUS } from './geo.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -77,7 +78,9 @@ function preparePaths(chart) {
     tssBoundaries: linePath(tss.boundaries ?? []),
     tssLines: linePath(tss.lines ?? []),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
-    bridges: linePath((chart.bridges ?? []).map((b) => b.line))
+    bridges: linePath((chart.bridges ?? []).map((b) => b.line)),
+    towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.towers ?? []).map(([e, n]) =>
+      Array.from({ length: 16 }, (_, i) => [e + TOWER_RADIUS * Math.sin(i * Math.PI / 8), n + TOWER_RADIUS * Math.cos(i * Math.PI / 8)]).flat())))
   };
 }
 
@@ -421,6 +424,8 @@ export function createChartRenderer(canvas) {
     }
     if (show('bridges')) {
       ctx.strokeStyle = P.CHGRD; ctx.lineWidth = px(4); ctx.lineCap = 'round'; ctx.stroke(paths.bridges); ctx.lineCap = 'butt';
+      // Suspension towers: their foundations, filled like land and outlined as an obstruction.
+      if (paths.towers) { ctx.fillStyle = P.LANDA; ctx.fill(paths.towers); ctx.strokeStyle = P.CHBLK; ctx.lineWidth = px(1.2); ctx.stroke(paths.towers); }
     }
     ctx.restore();
 
