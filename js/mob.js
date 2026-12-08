@@ -36,11 +36,13 @@ export const MOB_GUIDE = Object.freeze({
   leewayWind: 0.011, leewayKn: 0.07,
   /** The aft part of the hull where the propeller is (× L from the stern): a person there is run over. */
   propellerFrac: 0.25,
-  /** A rescue boat is ready for launching this long after the alarm (SOLAS III/14: within 5 minutes). */
+  /** A rescue boat is ready for launching this long after the alarm: the exercise takes the full
+   *  5 minutes SOLAS III/14 allows. */
   readyS: 300,
   /** Lowering and letting go, after the order (s): the exercise's figure. */
   lowerS: 60,
-  /** She launches only with the ship making no more than this through the water (kn; the LSA Code's 5 kn). */
+  /** She launches only with the ship making no more than this through the water, ahead or astern
+   *  (kn; SOLAS III/17.3: a rescue boat launched with the ship making up to 5 kn in calm water). */
   launchMaxKn: 5,
   /** The boat's speed through the water (kn; the LSA Code asks 6 kn for a rescue boat). */
   boatKn: 6,
@@ -58,6 +60,9 @@ export const MOB_GUIDE = Object.freeze({
   rudderGuideS: 15, rudderDeg: 20
 });
 
+/** The swing (°) that tells the side of the turn, and the most an Anderson turn swings (°). */
+const SIDE_DEG = 45, ANDERSON_MAX = 310;
+
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /**
@@ -68,24 +73,31 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
  *   side +1 starboard, −1 port; counterAt the swing (°) when the rudder went the other way; turned the net change
  */
 export function classifyTurn(trace, h0) {
-  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null;
+  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null, turned = 0;
+  const out = (kind, label) => ({ kind, side, counterAt, turned, label });
+  // The helm order when the trace has it (the rudder lags the order, more on a big ship).
+  const order = (p) => p.helm ?? p.rudder;
   for (const p of trace) {
     c += angleDelta(prev, p.heading);
     prev = p.heading;
-    if (!side && Math.abs(c) >= 10) side = Math.sign(c);
+    // The side is the way she really turns: a brief start the other way, or the end of an
+    // alteration the person fell in, does not fix it.
+    if (!side && Math.abs(c) >= SIDE_DEG) side = Math.sign(c);
     if (!side) continue;
+    turned = side * c;
     if (counterAt === null) {
-      peak = Math.max(peak, side * c);
-      if (Math.sign(p.rudder) === -side && Math.abs(p.rudder) >= 10 && peak >= 20) counterAt = peak;
+      peak = Math.max(peak, turned);
+      if (Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10 && peak >= 20) counterAt = peak;
+    } else if (Math.abs(angleDelta(180, norm360(turned))) <= 35) {
+      // Back on the reciprocal after a counter: the turn is done, whatever she does after it.
+      if (counterAt >= 40 && counterAt <= 110) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
+      if (counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
     }
   }
-  const turned = side * c;
-  const out = (kind, label) => ({ kind, side, counterAt, turned, label });
-  if (!side || peak < 30) return out('none', 'No turn');
-  const nearReciprocal = (x) => Math.abs(angleDelta(180, norm360(x))) <= 35;
-  if (counterAt !== null && counterAt >= 40 && counterAt <= 100 && nearReciprocal(turned)) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
-  if (counterAt !== null && counterAt >= 200 && counterAt <= 290 && nearReciprocal(turned)) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
-  if (counterAt === null && peak >= 200) return out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
+  if (!side || peak < SIDE_DEG) return out('none', 'No turn');
+  // One turn of about 250°: the helm the other way only to check the swing, never back to the reciprocal.
+  if (peak >= 200 && peak <= ANDERSON_MAX && (counterAt === null || counterAt >= 200)) return out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
+  if (counterAt === null && peak > ANDERSON_MAX) return out('other', `A round turn of ${Math.round(peak)}°`);
   return out('other', counterAt === null ? `A turn of ${Math.round(peak)}° one way` : `A turn the other way at ${Math.round(counterAt)}°`);
 }
 
@@ -111,8 +123,8 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     recoveredAt: null, lostText: null,
     /** The trainee's first rudder order of at least MOB_GUIDE.rudderDeg after the report: {t, side}. */
     firstRudder: null,
-    /** The person's least distance from the hull after the first seconds (m), for the debrief. */
-    closest: Infinity,
+    /** Lowered and holding on the falls: the ship is making too much way to let go (kn), or null. */
+    falls: null,
     /** Someone goes over the side now: +1 starboard, −1 port (an instructor's inject, or the drill). */
     start({ side = 1, time = clock() } = {}) {
       if (m.state !== 'idle') return false;
@@ -126,7 +138,8 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       m.reportAt = time;
       m.h0 = own.heading;
       m.boat.readyAt = time + MOB_GUIDE.readyS;
-      record?.event(time, 'alert', `Man overboard, ${m.side > 0 ? 'starboard' : 'port'} side! (lookout)`, { level: 'alarm' });
+      // The lookout's report; the MOB alarm itself is the bridge's alert (recorded once, by BAM).
+      record?.event(time, 'note', `Man overboard, ${m.side > 0 ? 'starboard' : 'port'} side! (lookout)`);
       return true;
     },
     /** The MOB button: the ship's position now, as the GNSS receiver and ECDIS keep it. */
@@ -140,7 +153,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     launchBlocked(stwKn) {
       if (m.state !== 'overboard') return 'Nobody is in the water';
       if (m.boat.state !== 'stowed') return 'The rescue boat is already away';
-      if (stwKn > MOB_GUIDE.launchMaxKn) return `Too fast to launch: ${stwKn.toFixed(1)} kn through the water (at most ${MOB_GUIDE.launchMaxKn} kn, the LSA Code)`;
+      if (Math.abs(stwKn) > MOB_GUIDE.launchMaxKn) return `Too fast to launch: ${Math.abs(stwKn).toFixed(1)} kn through the water (at most ${MOB_GUIDE.launchMaxKn} kn, SOLAS III/17.3)`;
       return null;
     },
     /** The order to launch the rescue boat; returns the reason when it cannot go. */
@@ -162,10 +175,14 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       const b = m.boat, d = Math.hypot(b.e - m.person.e, b.n - m.person.n);
       switch (b.state) {
         case 'stowed': return `Person in the water ${mmss(time - m.fallTime)}. Rescue boat ${time >= b.readyAt ? 'ready' : `ready in ${mmss(b.readyAt - time)}`}.`;
-        case 'lowering': return `Rescue boat lowering: in the water in ${mmss(Math.max(0, b.launchAt - time))}.`;
+        case 'lowering': return m.falls !== null
+          ? `Rescue boat holding on the falls: ${m.falls.toFixed(1)} kn through the water, take the way off (at most ${MOB_GUIDE.launchMaxKn} kn).`
+          : `Rescue boat lowering: in the water in ${mmss(Math.max(0, b.launchAt - time))}.`;
         case 'out': return `Rescue boat on the way: ${Math.round(d)} m to the person.`;
         case 'pickup': return 'Rescue boat alongside the person: getting them in.';
-        case 'returning': return `Rescue boat returning with the person: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go.`;
+        case 'returning': return Math.abs(own.speed) > MOB_GUIDE.boatKn * KN - 0.5
+          ? `Rescue boat returning with the person: the ship is too fast for the boat to come alongside, take the way off.`
+          : `Rescue boat returning with the person: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go.`;
         case 'hoisting': return 'Rescue boat alongside: hooking on and hoisting.';
         default: return '';
       }
@@ -180,23 +197,27 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       if (m.drill && m.state === 'idle' && time >= m.fallAt) m.start({ side: drillSide, time });
       if (m.state !== 'overboard') return null;
       const since = time - m.reportAt;
-      trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0 });
-      if (!m.firstRudder && Math.abs(own.rudder ?? 0) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(own.rudder) };
-      // The person and the lifebuoy drift: the current, and downwind with the leeway.
+      // The turn is the ship's manoeuvre until the boat is ordered away: what she does for the boat after
+      // that (a lee, stopping) is not part of it.
+      if (m.boat.state === 'stowed') trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0, helm: own.helm ?? own.rudder ?? 0 });
+      // The rudder order, not the rudder: a big ship's rudder takes seconds to get there.
+      const helm = own.helm ?? own.rudder ?? 0;
+      if (!m.firstRudder && Math.abs(helm) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(helm) };
+      // The person and the lifebuoy drift: the current, and downwind with the leeway (the buoy after the
+      // person is picked up too).
       const p = m.person;
+      const lee = (MOB_GUIDE.leewayWind * (env.windKn ?? 0) + MOB_GUIDE.leewayKn) * KN, to = ((env.windFrom ?? 0) + 180) * RAD;
+      for (const o of p.inBoat ? [m.lifebuoy] : [p, m.lifebuoy]) {
+        const [ce, cn] = env.current?.(o.e, o.n) ?? [0, 0];
+        o.e += (ce + Math.sin(to) * lee) * dt;
+        o.n += (cn + Math.cos(to) * lee) * dt;
+        if (o === p) p.speed = Math.hypot(ce + Math.sin(to) * lee, cn + Math.cos(to) * lee);
+      }
       if (!p.inBoat) {
-        const [ce, cn] = env.current?.(p.e, p.n) ?? [0, 0];
-        const lee = (MOB_GUIDE.leewayWind * (env.windKn ?? 0) + MOB_GUIDE.leewayKn) * KN, to = ((env.windFrom ?? 0) + 180) * RAD;
-        for (const o of [p, m.lifebuoy]) {
-          o.e += (ce + Math.sin(to) * lee) * dt;
-          o.n += (cn + Math.cos(to) * lee) * dt;
-        }
-        p.speed = Math.hypot(ce + Math.sin(to) * lee, cn + Math.cos(to) * lee);
         // The hull: a person in the propeller's reach is run over.
         const h = own.heading * RAD, de = p.e - own.e, dn = p.n - own.n;
         const along = de * Math.sin(h) + dn * Math.cos(h), off = de * Math.cos(h) - dn * Math.sin(h);
         const half = own.spec.L / 2;
-        if (since > 5) m.closest = Math.min(m.closest, Math.max(0, Math.hypot(Math.max(0, Math.abs(along) - half), Math.max(0, Math.abs(off) - own.spec.B / 2))));
         if (along <= -half * (1 - 2 * MOB_GUIDE.propellerFrac) && along >= -half - 4 && Math.abs(off) <= own.spec.B / 2 && Math.abs(own.engine ?? 0) > 0.02) {
           return lose(time, 'The stern swept over the person in the water: the propeller.');
         }
@@ -222,7 +243,14 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     const davit = { e: own.e + Math.cos(h) * side * (own.spec.B / 2 + 2), n: own.n - Math.sin(h) * side * (own.spec.B / 2 + 2) };
     if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
       b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed;
-      if (b.state === 'lowering' && time >= b.launchAt) { b.state = 'out'; record?.event(time, 'note', 'Rescue boat in the water.'); }
+      if (b.state === 'lowering' && time >= b.launchAt) {
+        // Let go only with the ship inside the limit: rung ahead after the order, the boat holds on the falls.
+        const stw = Math.abs(own.speed) / KN;
+        if (stw > MOB_GUIDE.launchMaxKn) {
+          if (m.falls === null) record?.event(time, 'note', `Rescue boat holding on the falls: ${stw.toFixed(1)} kn through the water.`);
+          m.falls = stw;
+        } else { m.falls = null; b.state = 'out'; record?.event(time, 'note', 'Rescue boat in the water.'); }
+      }
       if (b.state === 'hoisting' && time >= b.at) {
         b.state = 'aboard'; p.aboard = true; m.state = 'recovered'; m.recoveredAt = time;
         record?.event(time, 'note', `Person recovered on board, ${mmss(time - m.fallTime)} after the fall.`, { level: 'info' });
@@ -243,10 +271,12 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       else { b.state = 'hoisting'; b.at = time + MOB_GUIDE.hoistS; record?.event(time, 'note', 'Rescue boat alongside: hooking on.'); }
       return;
     }
-    // Steer for the target, slowing in the last boat length; the current carries the boat too.
+    // Steer for the target, slowing in the last boat length; the current carries the boat too. Coming
+    // back to a ship with way on, the boat keeps up with her: never slower than she is, plus a margin.
     const want = norm360(Math.atan2(de, dn) / RAD);
     b.heading = norm360(b.heading + Math.max(-25 * dt, Math.min(25 * dt, angleDelta(b.heading, want))));
-    b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(0.5, d / 8));
+    const least = b.state === 'returning' ? Math.max(0.5, Math.abs(own.speed) + 0.5) : 0.5;
+    b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(least, d / 8));
     const [ce, cn] = env.current?.(b.e, b.n) ?? [0, 0];
     b.e += (Math.sin(b.heading * RAD) * b.speed + ce) * dt;
     b.n += (Math.cos(b.heading * RAD) * b.speed + cn) * dt;
@@ -257,7 +287,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
 }
 
 /** The assessment rows for a drill that happened (none when nobody went over the side). */
-export function mobRows(mob) {
+export function mobRows(mob, { over = false } = {}) {
   if (!mob || mob.state === 'idle') return [];
   const rows = [];
   const fell = mob.fallTime, reported = mob.reportAt;
@@ -284,8 +314,8 @@ export function mobRows(mob) {
   });
   rows.push({
     id: 'mob-recovered', label: `Person recovered (guide: within ${MOB_GUIDE.recoverGuideS / 60} min of the fall)`,
-    pass: mob.state === 'recovered' ? mob.recoveredAt - fell <= MOB_GUIDE.recoverGuideS : mob.state === 'lost' ? false : null,
-    value: mob.state === 'recovered' ? `${mmss(mob.recoveredAt - fell)} after the fall` : mob.state === 'lost' ? mob.lostText : 'Still in the water',
+    pass: mob.state === 'recovered' ? mob.recoveredAt - fell <= MOB_GUIDE.recoverGuideS : mob.state === 'lost' || over ? false : null,
+    value: mob.state === 'recovered' ? `${mmss(mob.recoveredAt - fell)} after the fall` : mob.state === 'lost' ? mob.lostText : over ? 'Still in the water when the run ended' : 'Still in the water',
     at: mob.recoveredAt ?? null
   });
   return rows;
