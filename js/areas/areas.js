@@ -12,7 +12,7 @@
    ========================================================================== */
 
 import {
-  SCENARIOS, KN, entity, setAt, placeAlong, spawnTow, pointInWindow, clearOf, anchorClear,
+  SCENARIOS, KN, entity, setAt, placeAlong, spawnTow, pointInWindow, joinPoint, clearOf, anchorClear,
   COMMERCIAL, densityCount, weighted, valueNoise
 } from '../colreg/sim-core.js';
 import { angleDelta, norm360 } from '../colreg/navigation.js';
@@ -460,7 +460,7 @@ function straitScenario(chart, sample) {
       // Along the scheme's lane, up to 90 m either side of its centre line.
       const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90));
       if (route.length < 2) return null;
-      const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : pointInWindow(route, own, 6000, 10500);
+      const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : joinPoint(ctx, route, own, 6000, 10500);
       if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;
       const kind = weighted(rng, COMMERCIAL);
       const key = `lane${northbound ? 1 : -1}`;
