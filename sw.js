@@ -18,6 +18,7 @@ const APP_SHELL = [
   './js/radar.js',
   './js/view3d.js',
   './js/aids3d.js',
+  './js/terrain3d.js',
   './js/areas/areas.js',
   './js/chart/geo.js',
   './js/chart/grid.js',
@@ -57,6 +58,9 @@ const APP_SHELL = [
   './data/areas/istanbul-grid.bin',
   './data/areas/canakkale.json',
   './data/areas/canakkale-grid.bin',
+  './assets/environment/surface-albedo-roughness.webp',
+  './assets/environment/surface-normal-ao.webp',
+  './assets/environment/materials.json',
   './THIRD_PARTY_NOTICES',
   './LICENSE'
 ];
