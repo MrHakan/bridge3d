@@ -13,7 +13,7 @@ import { createRemoteTraffic } from './mirror.js';
 import { createClock } from './clock.js';
 
 /** How often (Hz) the host sends the snapshot and a station its own ship: direct links, and the relays. */
-export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, bus: { snap: 2, own: 1 } });
+export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap: 2, own: 1 } });
 /** The fastest a station asks again for the traffic list or the set-up (s). */
 export const REQ_GAP_S = 2;
 /** How often a station without a seat says hello again (s). */
@@ -21,9 +21,12 @@ export const HELLO_GAP_S = 1.5;
 /** The host answers a station's request for the whole list at most this often (s). */
 const FULL_GAP_S = 2;
 
-/** Whether a link goes through the public relays (slower: fewer messages a second). */
-export const onRelays = (link) => link?.transport?.kind === 'bus';
-const rates = (link) => (onRelays(link) ? RATES.bus : RATES.direct);
+/**
+ * Whether a link goes through relays (fewer messages a second): anything but a direct connection or
+ * two tabs of one browser. Netplay's automatic link says which road it is on now.
+ */
+export const onRelays = (link) => !['peer', 'local'].includes(link?.transport?.kind);
+const rates = (link) => (onRelays(link) ? RATES.relays : RATES.direct);
 const warpCode = (i) => (WARP_FACTORS.includes(WARPS[i]) ? WARPS[i] : 1);
 
 /** A tiny event hub for the page. */

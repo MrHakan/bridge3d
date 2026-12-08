@@ -11,8 +11,9 @@ cases**.
 for navigation.**
 
 The ship model, COLREG traffic, lights and 3D scene come from
-[colreg3d](https://github.com/MrHakan/colreg3d). Three.js is vendored; the app
-makes no third-party requests and runs offline once loaded.
+[colreg3d](https://github.com/MrHakan/colreg3d). Three.js is vendored; a solo
+run makes no third-party requests and runs offline once loaded. A multiplayer
+exercise goes through the site's netplay (see *Multiplayer*).
 
 ## Stations
 
@@ -332,6 +333,29 @@ A-I/12 asks of simulator training.
 The criteria are this exercise's guides, not STCW, COLREG or IMO numbers, and
 the debrief is formative feedback, not a validated assessment of competence.
 
+## Multiplayer
+
+An instructor and trainees on other computers run one exercise together, each
+trainee on her own bridge and every ship in the others' traffic.
+
+- **Host.** In the setup dialog choose *Host a multiplayer exercise*, the area
+  and the conditions, your ship and its name for AIS, then *Open the exercise*.
+  The muster shows the exercise code and an invite link to share, and who has
+  joined. *Start exercise* starts every ship's run at once.
+- **Join.** *Join a multiplayer exercise* with the code (or open the invite
+  link), your ship and its name. The area and the conditions are the
+  instructor's.
+- **One exercise.** The instructor's station runs the traffic and the clock:
+  pause and time warp are the instructor's, and the instructor's station judges
+  collisions between ships. Every ship has her seat's MMSI and call sign on
+  AIS. The chip in the app bar (code · ships) opens the roster during the run.
+- **Connection.** *Internet* uses the site's netplay: a direct connection
+  between the browsers where it can, otherwise public relays. *This browser
+  (tabs)* runs an exercise between tabs of one browser.
+- **Privacy.** While an exercise runs, its code, the ships' names and their
+  positions pass through that connection; nothing is stored and no account is
+  needed. The netplay script loads only when you host or join.
+
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
@@ -348,8 +372,12 @@ not run from `file://`):
 ```sh
 npx serve .            # or any static server
 npm run check          # syntax, shared-file hashes and node tests
-npm run test:browser   # Playwright: setup, both areas, ECDIS, radar, 3D, controls, layouts, offline
+npm run test:browser   # Playwright: setup, both areas, ECDIS, radar, 3D, controls, layouts, offline, two-tab multiplayer
 ```
+
+The page loads the site's netplay from `/games/netplay.js`. The tests serve a
+pinned copy (`tests/vendor/netplay.js`, hashed in `tests/vendor/MANIFEST.json`);
+after a netplay change on the site, `npm run sync:netplay -- ../mrhakan.github.io`.
 
 `js/colreg/` is an exact copy of colreg3d's modules, locked by
 `js/colreg/MANIFEST.json`. Do not edit it here: change colreg3d, then
@@ -374,8 +402,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
-| `js/net/*` | Multiplayer core: wire formats, the host's world and seats, a station's mirror of the traffic and its clock (no DOM) |
-| `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d sync |
+| `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM) |
+| `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d and netplay sync |
 
 ## Roadmap
 
@@ -393,7 +421,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, this release).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, then the muster and the exercise over netplay, this release).
 
 ## License
 

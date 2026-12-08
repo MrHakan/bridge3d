@@ -32,8 +32,11 @@ import { createPanes } from './panes.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
+import { createNetHost, createNetStation, onRelays } from './net/session.js';
+import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
+import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.0';
+export const APP_VERSION = '0.15.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
@@ -88,20 +91,38 @@ function buildSetup() {
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
+  f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
   // One drill a run: choosing the man overboard or the anchoring drill turns the other off.
   f.elements.mob.addEventListener('change', () => { if (f.elements.mob.value === 'drill') f.elements.anchor.value = 'off'; });
   f.elements.anchor.addEventListener('change', () => { if (f.elements.anchor.value === 'drill') f.elements.mob.value = 'off'; });
-  // The Imazu case only matters in the open-sea area.
-  const syncDrill = () => { $('[data-imazu-only]', f).hidden = f.elements.area.value !== 'imazu'; };
+  // The Imazu case only matters in the open-sea area; a station takes the exercise the host set up.
+  const syncDrill = () => {
+    const play = f.elements.play.value;
+    for (const el of f.querySelectorAll('[data-net]')) el.hidden = play === 'solo';
+    for (const el of f.querySelectorAll('[data-join]')) el.hidden = play !== 'join';
+    for (const el of f.querySelectorAll('[data-exercise]')) el.hidden = play === 'join';
+    for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
+    f.elements.room.required = play === 'join';
+    $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
+    $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
+  };
   f.addEventListener('change', syncDrill);
+  f.elements.room.addEventListener('input', () => { f.elements.room.value = roomCode(f.elements.room.value); });
+  app.syncSetup = syncDrill;
   syncDrill();
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f));
     data.voice = data.voice === 'on';
     dlg.close();
-    await startSession(data, { brief: true });
+    // A new session, of any kind, leaves the multiplayer exercise this page was in.
+    leaveNet();
+    if (data.play !== 'solo') localStorage.setItem('bridge3d.name', data.name ?? '');
+    if (data.play === 'host') await hostExercise(data);
+    else if (data.play === 'join') await joinExercise(data);
+    else await startSession(data, { brief: true });
   });
   $('#btn-new').addEventListener('click', () => { pause(true); dlg.showModal(); });
   $('#setup-cancel').addEventListener('click', () => { if (app.session) { dlg.close(); pause(false); } });
@@ -117,7 +138,7 @@ function newRouteStats() {
   return { monitored: false, max: 0, maxAt: null, breach: null };
 }
 
-async function startSession(opts, { brief = false } = {}) {
+async function startSession(opts, { brief = false, net = null } = {}) {
   status('Loading chart…');
   let area = app.areas.get(opts.area);
   if (!area) {
@@ -135,7 +156,7 @@ async function startSession(opts, { brief = false } = {}) {
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, seed: opts.seed ? Number(opts.seed) : undefined,
-    familiarise: !!opts.familiarise
+    familiarise: !!opts.familiarise && !net, net
   });
   app.session = session;
   // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
@@ -184,7 +205,8 @@ async function startSession(opts, { brief = false } = {}) {
   buildTelegraph();
   if (session.anchorDrillNote) status(session.anchorDrillNote, 'warning');
   else status(`${area.label}: ${area.scenario.objective ?? ''}`);
-  if (session.familiarise) { setPhase('familiarise'); pause(false); }
+  if (net) { setPhase('run'); pause(false); }
+  else if (session.familiarise) { setPhase('familiarise'); pause(false); }
   else if (brief) { setPhase('planning'); pause(true); showBriefing(); }
   else { setPhase('run'); pause(false); }
 }
@@ -200,8 +222,8 @@ function setPhase(phase) {
   badge.textContent = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused' : phase === 'ended' ? 'Run over · see the Debrief' : '';
   $('#btn-begin').hidden = phase === 'run' || phase === 'ended';
   // Once the run is over the clock stops for good: nothing to pause or speed up.
-  $('#btn-pause').disabled = phase === 'ended';
-  $('#btn-warp').disabled = phase === 'ended';
+  $('#btn-pause').disabled = phase === 'ended' || !ownClock();
+  $('#btn-warp').disabled = phase === 'ended' || !ownClock();
   // The conning's own controls too: refused orders would otherwise move the slider or say nothing.
   for (const el of $$('#helm, #helm-steps button, #telegraph button, #steer-mode button, #autopilot button, #fog-prog button')) el.disabled = phase === 'ended';
   if (phase === 'ended') $('#coach').hidden = true;
@@ -230,6 +252,8 @@ function showBriefing() {
 /** Starts the scored run: from planning it just runs on; from familiarisation, or once the run is over, it starts afresh. */
 async function beginExercise() {
   $('#briefing').close();
+  // A multiplayer run is not run again from here: New session, or the instructor's next exercise.
+  if (app.net && app.session?.result) return;
   if (app.session?.familiarise || app.session?.result) { await startSession(app.opts); return; }
   setPhase('run');
   pause(false);
@@ -512,7 +536,7 @@ function bindConning() {
   });
   $('#btn-pause').addEventListener('click', () => pause(!app.session?.paused));
   $('#btn-warp').addEventListener('click', () => {
-    if (!app.session) return;
+    if (!app.session || !ownClock()) return;
     app.session.setWarp((app.session.warpIndex + 1) % WARPS.length);
     $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
   });
@@ -690,7 +714,7 @@ function nextRudderLimit(st) {
 }
 
 function pause(on) {
-  if (!app.session || app.session.result) return;
+  if (!app.session || app.session.result || !ownClock()) return;
   if (!on && app.phase === 'planning') setPhase('run');
   app.session.paused = !!on;
   $('#btn-pause').setAttribute('aria-pressed', String(!!on));
@@ -744,9 +768,12 @@ function order(action, { fine = false, all = false } = {}) {
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
       case 'cancelTrack': cancelTrack(all); break;
-      case 'pause': pause(!s.paused); break;
+      case 'pause':
       case 'warpDown':
-      case 'warpUp': s.setWarp(s.warpIndex + (action === 'warpUp' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
+      case 'warpUp':
+        if (!ownClock()) { status('Pause and time warp are the instructor\'s in a multiplayer exercise.', 'warning'); break; }
+        if (action === 'pause') { pause(!s.paused); break; }
+        s.setWarp(s.warpIndex + (action === 'warpUp' ? 1 : -1)); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
       case 'layoutBridge': setLayout('bridge'); break;
       case 'layoutEcdis': setLayout('ecdis'); break;
       case 'layoutRadar': setLayout('radar'); break;
@@ -1272,14 +1299,21 @@ function frame() {
   if (app.lastFrame && now - app.lastFrame < 4) return;
   // A dialog in the page holds the panels' windows too.
   app.panes?.setInert(!!document.querySelector('dialog[open]'));
-  const dt = app.lastFrame ? Math.min(0.1, (now - app.lastFrame) / 1000) : 0;
+  const net = app.net;
+  // A multiplayer exercise runs on in a hidden page too (a timer drives it there, about once a second).
+  const dt = app.lastFrame ? Math.min(net ? 1 : 0.1, (now - app.lastFrame) / 1000) : 0;
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
-  if (!s || (document.hidden && !app.panes?.shown())) return;
+  // A station says hello, and hears the set-up, before her session is made.
+  if (net?.station && net.session !== s) net.station.tick(dt, now);
+  if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
   app.frames++;
   pollPad(s);
-  s.advance(dt);
+  // A station's clock is the host's; the host's world, referee and snapshots follow its own run.
+  if (net?.station && net.session === s) { net.station.tick(dt, now); showHostClock(s); }
+  else s.advance(dt);
+  if (net?.host && net.session === s) net.host.tick(dt);
   playFog(s);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
@@ -1368,6 +1402,192 @@ function linkOptions(params, area) {
     else ignored.push(`seed=${seed}`);
   }
   return { opts, ignored };
+}
+
+/* ── Multiplayer (M15): the muster, and an exercise over the site's netplay ───────────── */
+
+/** Whether this page's clock is its own: not at a station of a multiplayer exercise once it runs. */
+const ownClock = () => !(app.net?.station && app.net.session && app.net.session === app.session);
+
+/** The conditions the host sends its stations (codec SETUP_CHOICES), from the setup form. */
+function netConditions(data) {
+  const o = {};
+  for (const key of Object.keys(SETUP_CHOICES)) if (data[key] !== undefined) o[key] = key === 'drill' ? Number(data[key]) || 1 : data[key];
+  return o;
+}
+
+const SEAT_STATES = { human: 'On the bridge', bot: 'Steered by the host', out: 'Out of the exercise' };
+
+/** The connection line: what netplay says, and which road the link is on. */
+function netStatusText(net) {
+  const road = net.link.transport?.kind === 'local' ? 'in this browser' : onRelays(net.link) ? 'via relays' : 'direct';
+  return `${net.status ? `${net.status[0].toUpperCase()}${net.status.slice(1)} · ` : ''}Connected ${road}.`;
+}
+
+function watchLink(net) {
+  const say = (m) => { net.status = String(m ?? ''); paintMuster(); };
+  net.offs.push(net.link.on('net:status', say));
+  net.offs.push(net.link.on('net:error', (m) => { say(m); status(`Multiplayer: ${m}`, 'warning'); }));
+  net.offs.push(net.link.on('net:up', () => say('connected again')));
+}
+
+/** Opens a multiplayer exercise as its host (the instructor's station) and shows the muster. */
+async function hostExercise(data) {
+  status('Opening the exercise…');
+  let area = app.areas.get(data.area);
+  try {
+    if (!area) { area = await loadArea(data.area); app.areas.set(data.area, area); }
+  } catch (err) {
+    status(`Chart failed to load: ${err.message}`, 'error');
+    $('#setup').showModal();
+    return;
+  }
+  let link;
+  try { link = await hostRoom({ mode: data.net, onStatus: (m) => status(`Multiplayer: ${m}`) }); }
+  catch (err) { status(err.message, 'error'); $('#setup').showModal(); return; }
+  const seed = data.seed ? Number(data.seed) >>> 0 : (Math.random() * 2 ** 32) >>> 0;
+  const host = createNetHost(link, {
+    area, areaId: data.area, seed, opts: netConditions(data),
+    me: { ship: data.ship, loading: data.loading, name: data.name || 'Instructor' }
+  });
+  const net = app.net = {
+    host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
+    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off' }
+  };
+  net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); }));
+  net.offs.push(host.on('note', (text) => status(text, 'warning')));
+  watchLink(net);
+  status(`Exercise ${net.code} open: share the code or the invite link, then Start exercise.`);
+  showMuster();
+}
+
+/** The host starts the exercise: the instructor's ship's run, and every mustered trainee's. */
+async function startNetExercise() {
+  const net = app.net;
+  if (!net?.host || net.host.phase !== 'muster') return;
+  $('#muster').close();
+  await startSession(net.opts, { net: net.host.prepare() });
+  if (app.net !== net) return;
+  net.session = app.session;
+  net.host.begin(app.session);
+  paintMuster();
+}
+
+/** Joins a multiplayer exercise as a ship's station and shows the muster until the host starts it. */
+async function joinExercise(data) {
+  status('Joining the exercise…');
+  let link;
+  try { link = await joinRoom(data.room, { mode: data.net, onStatus: (m) => status(`Multiplayer: ${m}`) }); }
+  catch (err) { status(err.message, 'error'); $('#setup').showModal(); return; }
+  const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: data.name || 'Trainee' });
+  const net = app.net = { station, link, code: roomCode(link.code ?? data.room), mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
+  net.offs.push(station.on('seats', (list) => { net.seats = list; paintMuster(); }));
+  net.offs.push(station.on('setup', (m) => { net.setup = m; paintMuster(); }));
+  net.offs.push(station.on('start', (x) => stationStart(net, x)));
+  net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
+  net.offs.push(station.on('down', (text) => {
+    net.status = `the instructor's station is not answering (${text})`;
+    status(`Multiplayer: ${net.status}.`, 'warning');
+    paintMuster();
+  }));
+  watchLink(net);
+  status(`Joined exercise ${net.code}: waiting for the instructor to start it.`);
+  showMuster();
+}
+
+/** The host started the exercise: a station's run, with the host's set-up, her seat's ship and its start. */
+async function stationStart(net, { setup, seat, net: n }) {
+  if (app.net !== net) return;
+  const opts = {
+    ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed),
+    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', voice: net.voice
+  };
+  await startSession(opts, { net: n });
+  if (app.net !== net || !app.session) return;
+  net.station.attach(app.session);
+  net.session = app.session;
+  setPhase('run');
+  if ($('#muster').open) $('#muster').close();
+  paintMuster();
+}
+
+/** Leaves the multiplayer exercise (the host's leaving ends it for every station). */
+function leaveNet() {
+  const net = app.net;
+  if (!net) return;
+  app.net = null;
+  for (const off of net.offs.splice(0)) off();
+  (net.host ?? net.station).close();
+  try { net.link.leave(); } catch (err) { console.warn('[net] leave', err); }
+  // A run that was the exercise's stops where it is.
+  if (app.session) setPhase(app.phase ?? 'run');
+  if (net.session && app.session === net.session) pause(true);
+  paintMuster();
+}
+
+function showMuster() {
+  paintMuster();
+  if (!$('#muster').open) $('#muster').showModal();
+}
+
+/** The station's pause button shows the host's clock. */
+function showHostClock(s) {
+  const b = $('#btn-pause'), t = s.paused ? 'Paused' : 'Pause';
+  if (b.textContent !== t) { b.textContent = t; b.setAttribute('aria-pressed', String(s.paused)); }
+}
+
+/** The muster dialog and the app bar's chip: the code, the connection, and who is in the exercise. */
+function paintMuster() {
+  const net = app.net, chip = $('#net-chip');
+  document.documentElement.dataset.net = net ? (net.host ? 'host' : 'station') : 'off';
+  chip.hidden = !net;
+  if (!net) { if ($('#muster').open) $('#muster').close(); return; }
+  const ships = net.seats.filter((x) => x.state !== 'out').length;
+  chip.textContent = `${net.code} · ${ships} ${ships === 1 ? 'ship' : 'ships'}`;
+  $('#muster-code').textContent = net.code;
+  $('#muster-status').textContent = netStatusText(net);
+  const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  $('#muster-roster').innerHTML = net.seats.map((x) => `
+    <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
+      <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ' (you)' : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
+      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : 'Trainee'}</td>
+      <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
+    </tr>`).join('');
+  const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
+  const area = setup && AREA_LIST.find((a) => a.id === setup.area);
+  $('#muster-brief').textContent = setup
+    ? `${area?.label ?? setup.area}: ${setup.opts.density ?? '—'} traffic, ${VISIBILITY[setup.opts.visibility]?.label ?? '—'}, ${SEA_STATES[setup.opts.sea]?.label ?? '—'} sea, ${setup.opts.daylight === 'night' ? 'night' : 'day'}, ${setup.opts.mode === 'assessment' ? 'assessment' : 'training'} mode.`
+    : 'Waiting for the instructor\'s set-up…';
+  $('#muster-start').hidden = !net.host || net.host.phase !== 'muster';
+  $('#muster-wait').hidden = !net.station || !!net.session;
+}
+
+function bindMuster() {
+  $('#muster-start').addEventListener('click', () => startNetExercise());
+  $('#muster-close').addEventListener('click', () => $('#muster').close());
+  $('#muster-leave').addEventListener('click', () => {
+    const host = !!app.net?.host;
+    if (host && app.net.seats.length > 1 && !confirm('Leave the exercise? It ends for every station.')) return;
+    leaveNet();
+    status('You left the multiplayer exercise.');
+    $('#setup').showModal();
+  });
+  $('#muster-copy').addEventListener('click', async () => {
+    const net = app.net;
+    if (!net) return;
+    const link = inviteLink(net.code, net.mode);
+    try { await navigator.clipboard.writeText(link); status(`Invite link copied: ${link}`); }
+    catch { status(`Invite link: ${link}`); }
+  });
+  $('#net-chip').addEventListener('click', () => showMuster());
+  // The site's games window asks a framed game to pause when it is minimised: a solo run does;
+  // a multiplayer exercise runs on (its clock is not this page's alone).
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== location.origin || ev.data?.type !== 'game-pause') return;
+    if (!app.net && app.session && !app.session.paused) pause(true);
+  });
+  // A hidden page gets no animation frames: a timer keeps a multiplayer exercise going there.
+  setInterval(() => { if (app.net && document.hidden) frame(); }, 250);
 }
 
 /** Fog signals given and heard since the last frame, through the speakers (not above ×2: they would overlap). */
@@ -1965,6 +2185,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   bindKeys();
   bindExercise();
   buildSetup();
+  bindMuster();
+  document.documentElement.dataset.embed = params.get('embed') === '1' ? '1' : '0';
   app.panes = createPanes($('#stations'), {
     bindWindow: bindPanelWindow,
     onBlocked: () => status('The browser blocked the new window: allow pop-ups for this site to open a panel on a second screen.'),
@@ -1975,7 +2197,17 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });
   registerWorker();
   const quick = params.get('area');
-  if (quick && AREA_LIST.some((a) => a.id === quick)) {
+  const play = params.get('play'), room = roomCode(params.get('room'));
+  if (play === 'host' || play === 'join' || room) {
+    // An invite (or the site's games window): the setup opens on multiplayer, with the code filled in.
+    const f = $('#setup-form');
+    f.elements.play.value = play === 'host' ? 'host' : 'join';
+    if (room) f.elements.room.value = room;
+    if (NET_MODES[params.get('net')]) f.elements.net.value = params.get('net');
+    if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
+    app.syncSetup();
+    $('#setup').showModal();
+  } else if (quick && AREA_LIST.some((a) => a.id === quick)) {
     const { opts, ignored } = linkOptions(params, quick);
     await startSession(opts, { brief: params.get('brief') === '1' });
     if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');

@@ -378,6 +378,92 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
+    // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      assert.equal(await host.inputValue('select[name="play"]'), 'host');
+      assert.equal(await host.isVisible('input[name="room"]'), false, 'no code to type when hosting');
+      assert.equal(await host.isVisible('select[name="mob"]'), false, 'no drills in a multiplayer exercise');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.selectOption('select[name="density"]', 'light');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      assert.match(code, /^[A-Z0-9]{4,5}$/);
+      assert.match(await host.textContent('#net-chip'), new RegExp(`^${code} · 1 ship$`));
+      assert.match(await host.textContent('#muster-status'), /in this browser/);
+
+      const guest = watch(await ctx.newPage());
+      await open(guest, `${srv.url}?play=join&room=${code}&net=local&name=Sea%20Cat&no3d=1&fx=lite`);
+      await guest.waitForSelector('#setup[open]');
+      assert.equal(await guest.inputValue('input[name="room"]'), code);
+      assert.equal(await guest.isVisible('.area-card'), false, 'a station takes the host\'s area');
+      await guest.selectOption('select[name="ship"]', 'ferry');
+      await guest.click('#setup-submit');
+      await guest.waitForSelector('#muster[open]');
+      await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      await guest.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2 && /Istanbul/.test(document.querySelector('#muster-brief').textContent), null, { timeout: T(20000) });
+      assert.match(await guest.textContent('#muster-roster tr[data-mine]'), /SEA CAT \(you\)/);
+      assert.equal(await guest.isVisible('#muster-start'), false, 'only the instructor starts it');
+
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run' && !bridge3d.session.paused, null, { timeout: T(30000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session, null, { timeout: T(30000) });
+      const seats = await host.evaluate(() => bridge3d.net.seats.map((x) => ({ seat: x.seat, id: x.id, mmsi: x.mmsi })));
+      assert.equal(seats.length, 2);
+      assert.match(await guest.textContent('#ship-name'), /ferry/i);
+      // Each sees the other on AIS (class A reports every few seconds), and has her in the traffic the
+      // radar and the chart draw: the station under the seat's id, the host as the ship her world steps.
+      const ais = (page, mmsi) => page.waitForFunction((m) => bridge3d.sensorTargets.some((t) => t.id === `ais${m}`), mmsi, { timeout: T(40000) });
+      await ais(guest, seats[0].mmsi);
+      await ais(host, seats[1].mmsi);
+      assert.ok(await guest.evaluate((id) => bridge3d.session.traffic.ships.some((t) => t.id === id), seats[0].id));
+      assert.ok(await host.evaluate((seat) => bridge3d.session.traffic.ships.includes(bridge3d.net.host.world.shipOf(seat)), seats[1].seat));
+      // Her ship is where the host has her.
+      const gap = async () => {
+        const g = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n }));
+        const h = await host.evaluate((seat) => { const t = bridge3d.net.host.world.shipOf(seat); return { e: t.e, n: t.n }; }, seats[1].seat);
+        return Math.hypot(g.e - h.e, g.n - h.n);
+      };
+      assert.ok(await gap() < 60, `the host has her ship near where she is (${(await gap()).toFixed(1)} m)`);
+      // Pause and time warp are the host's.
+      assert.equal(await guest.isDisabled('#btn-pause'), true);
+      await host.click('#btn-pause');
+      await guest.waitForFunction(() => bridge3d.session.paused, null, { timeout: T(15000) });
+      const t0 = await guest.evaluate(() => bridge3d.session.time);
+      await guest.waitForTimeout(800);
+      assert.equal(await guest.evaluate(() => bridge3d.session.time), t0, 'her clock stops with the host\'s');
+      await host.click('#btn-pause');
+      await host.click('#btn-warp');
+      await guest.waitForFunction(() => !bridge3d.session.paused && document.querySelector('#btn-warp').textContent === '×2', null, { timeout: T(15000) });
+      await shot(guest, 'multiplayer-station.png');
+      // The chip opens the roster during the run.
+      await guest.click('#net-chip');
+      await guest.waitForSelector('#muster[open]');
+      assert.equal(await guest.isVisible('#muster-wait'), false);
+      await guest.click('#muster-close');
+      // The station leaves: the host keeps her ship going.
+      await guest.click('#net-chip');
+      await guest.click('#muster-leave');
+      await guest.waitForSelector('#setup[open]');
+      await host.waitForFunction((seat) => bridge3d.net.seats.find((x) => x.seat === seat)?.state === 'bot', seats[1].seat, { timeout: T(20000) });
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   // Second half: about 430 s of the 760 s on CI's software renderer, against 330 s before it.
   group = 2;
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {

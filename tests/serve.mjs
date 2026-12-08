@@ -1,4 +1,5 @@
-// Static file server for the browser tests: serves the repository root on a free port.
+// Static file server for the browser tests: serves the repository root on a free port. The site's
+// netplay (/games/netplay.js on mrhakan.github.io) is served from the tests' pinned copy.
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -9,11 +10,16 @@ const TYPES = {
   '.bin': 'application/octet-stream'
 };
 
+// Netplay also reads the site's settings (data/site.json): the tests give it none, so it uses only the
+// transport the page asks for.
+const ALIASES = { '/games/netplay.js': '/tests/vendor/netplay.js', '/data/site.json': '/tests/vendor/site.json' };
+
 export async function serve(root, port = 0) {
   const server = createServer(async (req, res) => {
     try {
       let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (path.endsWith('/')) path += 'index.html';
+      path = ALIASES[path] ?? path;
       const file = normalize(join(root, path));
       if (!file.startsWith(normalize(root))) { res.writeHead(403).end(); return; }
       if (!(await stat(file)).isFile()) throw new Error('not a file');

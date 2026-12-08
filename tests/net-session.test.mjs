@@ -134,6 +134,7 @@ test('net exercise: host and stations see each other on AIS, under one clock; pa
   run(x, 60);
   for (const [i, s] of x.stations.entries()) {
     const seat = s.st.seat;
+    assert.ok(s.session.acc >= 0 && s.session.acc <= STEP, 'the views draw between steps');
     // Her station runs to the host's time, a frame or a snapshot behind at most.
     assert.ok(Math.abs(s.session.time + s.st.clock.offset - hs.time) <= 1 + STEP, `station ${i} at ${s.session.time} + ${s.st.clock.offset}, host at ${hs.time}`);
     // She sees the instructor and the other trainee, with their seats' MMSIs, and the traffic.
@@ -198,7 +199,7 @@ test('net exercise: snapshots go out at the road\'s rate', () => {
     x.stations[0].link.on(MSG.snap, () => snaps++);
     x.hostLink.on(MSG.own, () => owns++);
     run(x, 10);
-    const r = kind === 'bus' ? RATES.bus : RATES.direct;
+    const r = kind === 'bus' ? RATES.relays : RATES.direct;
     assert.ok(Math.abs(snaps - r.snap * 10) <= 2, `${kind}: ${snaps} snapshots in 10 s`);
     assert.ok(Math.abs(owns - r.own * 10) <= 2, `${kind}: ${owns} reports in 10 s`);
   }

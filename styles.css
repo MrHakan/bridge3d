@@ -4999,3 +4999,26 @@ dialog.help {
   .help-keys { grid-template-columns: 1fr; padding: 12px 14px; }
   .help-foot { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px 14px 12px; }
 }
+
+/* ── Multiplayer (M15b): the setup's play choice, the muster and the app bar's chip ── */
+.play-grid { margin-bottom: 12px; }
+[data-net][hidden], [data-join][hidden], [data-exercise][hidden], [data-solo][hidden] { display: none; }
+.net-chip {
+  flex: none;
+  padding: 1px 8px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-family: var(--mono);
+  letter-spacing: 0.04em;
+}
+.muster-code { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+#muster-code { font-size: 18px; letter-spacing: 0.12em; color: #eaf2ff; }
+#muster-brief { margin: 6px 0 10px; font-size: 12.5px; }
+.roster { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 8px; }
+.roster th, .roster td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.roster th { color: var(--muted); font-weight: 600; font-size: 11px; }
+.roster tr[data-mine] td { color: #eaf2ff; }
+.roster tr[data-state="out"] td { color: var(--dim); }
+/* A multiplayer run is not run again or practised from this page: the instructor sets the next one. */
+:root[data-net="host"] #btn-again, :root[data-net="station"] #btn-again,
+:root[data-net="host"] #brief-familiarise, :root[data-net="station"] #brief-familiarise { display: none; }

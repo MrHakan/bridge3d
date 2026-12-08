@@ -35,12 +35,13 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.1</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
       <span id="ship-name">—</span>
     </div>
+    <button type="button" id="net-chip" class="net-chip" title="The multiplayer exercise: its code and who is in it" hidden></button>
     <nav class="layouts" aria-label="Layout">
       <button type="button" data-layout-btn="bridge" aria-pressed="true" title="Window, ECDIS, radar and conning (1)">Bridge</button>
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
@@ -263,32 +264,60 @@
   <dialog id="setup" aria-labelledby="setup-title">
     <form id="setup-form" method="dialog">
       <h2 id="setup-title">New session</h2>
-      <fieldset>
+      <div class="setup-grid play-grid">
+        <label>Play <select name="play"><option value="solo">Solo</option><option value="host">Host a multiplayer exercise</option><option value="join">Join a multiplayer exercise</option></select></label>
+        <label data-net hidden>Connection <select name="net"></select></label>
+        <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
+        <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
+      </div>
+      <fieldset data-exercise>
         <legend>Area</legend>
         <div id="area-cards" class="area-cards"></div>
       </fieldset>
       <div class="setup-grid">
         <label>Own ship <select name="ship"></select></label>
         <label>Loading <select name="loading"></select></label>
-        <label>Traffic <select name="density"></select></label>
-        <label>Visibility <select name="visibility"></select></label>
-        <label>Sea <select name="sea"></select></label>
-        <label>Rain <select name="precip"></select></label>
-        <label>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
-        <label>AIS <select name="ais"></select></label>
-        <label>Man overboard <select name="mob"></select></label>
-        <label>Anchoring <select name="anchor"></select></label>
+        <label data-exercise>Traffic <select name="density"></select></label>
+        <label data-exercise>Visibility <select name="visibility"></select></label>
+        <label data-exercise>Sea <select name="sea"></select></label>
+        <label data-exercise>Rain <select name="precip"></select></label>
+        <label data-exercise>Light <select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
+        <label data-exercise>AIS <select name="ais"></select></label>
+        <label data-solo>Man overboard <select name="mob"></select></label>
+        <label data-solo>Anchoring <select name="anchor"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
-        <label>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
-        <label>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>
+        <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
+        <label data-exercise>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>
         <label class="check"><input type="checkbox" name="voice" value="on" checked> Spoken alerts (training)</label>
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul and Çanakkale Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a></p>
+      <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Two tabs of one browser stay in this browser.</p>
       <div class="actions">
         <button type="button" id="setup-cancel">Cancel</button>
-        <button type="submit" class="primary">Start</button>
+        <button type="submit" id="setup-submit" class="primary">Start</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="muster" class="muster" aria-labelledby="muster-title">
+    <div class="muster-body">
+      <h2 id="muster-title">Multiplayer exercise</h2>
+      <p class="muster-code">Exercise code <strong id="muster-code" class="mono">—</strong>
+        <button type="button" id="muster-copy">Copy invite link</button></p>
+      <p id="muster-status" class="fine" aria-live="polite"></p>
+      <p id="muster-brief"></p>
+      <table class="roster">
+        <thead><tr><th>Seat</th><th>Ship</th><th>Type</th><th>MMSI</th><th>Call sign</th><th>Role</th><th>State</th></tr></thead>
+        <tbody id="muster-roster"></tbody>
+      </table>
+      <p id="muster-wait" class="fine" hidden>Waiting for the instructor to start the exercise.</p>
+      <p class="fine">The instructor's station runs the traffic and the clock: pause and time warp are the instructor's, and the instructor judges collisions between ships.</p>
+      <div class="actions">
+        <button type="button" id="muster-leave">Leave the exercise</button>
+        <button type="button" id="muster-close">Close</button>
+        <button type="button" id="muster-start" class="primary" hidden>Start exercise</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="condition" class="condition" aria-labelledby="condition-title">
