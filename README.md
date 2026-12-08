@@ -301,7 +301,9 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 7. **M7** — Controls: graded helm orders, NFU and autopilot, engine order against output, bearings from the window, radar trial manoeuvre, BAM alert sounds, keys sheet.
 8. **M8** — Resizable panes, and the ECDIS, radar and conning panels in their own windows.
 9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons.
-10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief (this release).
+10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief.
+11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge.
+13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run (this release).
 
 ## License
 

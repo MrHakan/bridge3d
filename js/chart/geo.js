@@ -7,6 +7,9 @@
    error stays well under 0.5 %, far below the accuracy of the area data.
    ========================================================================== */
 
+/** Half the width of a suspension bridge tower's foundation in the water (m): the exercise's figure for a caisson. */
+export const TOWER_RADIUS = 40;
+
 const RAD = Math.PI / 180;
 
 /** Metres per degree of latitude and longitude at latitude `lat`. */
