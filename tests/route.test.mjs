@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
-import { buildRoute, createMonitor, checkRoute, lookAhead, laneRoute, trackSamples, simplify, ROUTE_GUIDE } from '../js/route.js';
+import { buildRoute, createMonitor, checkRoute, lookAhead, laneRoute, trackSamples, simplify, bandGap, pointOn, ROUTE_GUIDE } from '../js/route.js';
 import { createAlertManager, BAM_TIMING } from '../js/bam.js';
 
 function load(id) {
@@ -173,4 +173,97 @@ test('BAM: priority order, one acknowledgement per action, warnings repeat after
   // Escalation re-announces.
   l = bam.update([{ id: 'wop', level: 'alarm', text: 'now an alarm' }], 400);
   assert.equal(l.find((a) => a.id === 'wop').state, 'unack');
+});
+
+test('route check and look-ahead: a bridge tower standing in the water', () => {
+  const area = load('canakkale');
+  const bridge = area.chart.bridges[0];
+  const [t0, t1] = bridge.foundations;
+  // Along the line between the towers, from 1 km before the eastern one: through it, and through the gap.
+  const ue = (t1[0] - t0[0]) / 2023, un = (t1[1] - t0[1]) / 2023;
+  const across = (pe, pn) => buildRoute([{ e: pe - un * 1000, n: pn + ue * 1000 }, { e: pe + un * 1000, n: pn - ue * 1000 }], { guide: { ...ROUTE_GUIDE, xtdM: 60 } });
+  const hit = checkRoute(across(t0[0], t0[1]), area, { safetyContour: 10 }).filter((f) => f.kind === 'tower');
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].text, /Leg 1 track runs into a tower of 1915 Çanakkale Köprüsü/);
+  const mid = [(t0[0] + t1[0]) / 2, (t0[1] + t1[1]) / 2];
+  assert.ok(!checkRoute(across(mid[0], mid[1]), area, { safetyContour: 10 }).some((f) => f.kind === 'tower'), 'clear between the towers');
+  // The corridor alone touching a foundation: a corridor finding.
+  const brush = checkRoute(across(t0[0] + ue * 80, t0[1] + un * 80), area, { safetyContour: 10 }).find((f) => f.kind === 'tower');
+  assert.match(brush.text, /Leg 1 corridor runs into a tower/);
+  // Look-ahead: heading straight for a foundation 1 km off, it warns; between the towers it does not.
+  const cog = (Math.atan2(-un, ue) * 180 / Math.PI + 360) % 360;   // across the bridge line
+  const at = (p) => ({ e: p[0] - Math.sin(cog * Math.PI / 180) * 1000, n: p[1] - Math.cos(cog * Math.PI / 180) * 1000, spec: { L: 220 } });
+  const ahead = lookAhead(area, at(t0), { cog, sog: 6, safetyContour: 10, minutes: 6 });
+  assert.equal(ahead?.tower, '1915 Çanakkale Köprüsü');
+  near(ahead.dist, 1000 - 40, 1e-6, 'distance to the near edge of the foundation dead ahead');
+  assert.equal(lookAhead(area, at(mid), { cog, sog: 6, safetyContour: 10, minutes: 6 })?.tower, undefined);
+  assert.equal(lookAhead(area, at(t0), { cog, sog: 6, safetyContour: 10, minutes: 2 })?.tower, undefined, 'beyond a 2 min look-ahead');
+});
+
+test('a foundation against the track and corridor: exact, bounded by the leg, and along a turn', () => {
+  const area = load('canakkale');
+  const [t0, t1] = area.chart.bridges[0].foundations;
+  const mid = { e: (t0[0] + t1[0]) / 2, n: (t0[1] + t1[1]) / 2 };
+  // A leg across the bridge line through the gap, 2 km long; a foundation of a made-up bridge placed beside it.
+  const ue = (t1[0] - t0[0]) / 2023, un = (t1[1] - t0[1]) / 2023;
+  const leg = buildRoute([{ e: mid.e - un * 1000, n: mid.n + ue * 1000 }, { e: mid.e + un * 1000, n: mid.n - ue * 1000 }], { guide: { ...ROUTE_GUIDE, xtdM: 60 } });
+  const findings = (e, n) => {
+    area.chart.bridges = [{ name: 'Test bridge', foundations: [[e, n]] }];
+    return checkRoute(leg, area, { safetyContour: 10 }).filter((f) => f.kind === 'tower');
+  };
+  // 99.9 m off the track (60 m corridor + 40 m foundation): a corridor finding wherever along the leg.
+  for (const s of [3, 505, 1001.7]) {
+    const p = pointOn(leg.elements[0], s);
+    assert.equal(findings(p.e + ue * 99.9, p.n + un * 99.9).length, 1, `at ${s} m`);
+    assert.equal(findings(p.e + ue * 100.1, p.n + un * 100.1).length, 0, `clear at ${s} m`);
+  }
+  // 80 m beyond the last waypoint, on the track's extension: the corridor ends at the waypoint.
+  const end = leg.waypoints[1];
+  assert.equal(findings(end.e + un * 80, end.n - ue * 80).length, 0, 'beyond the end');
+  assert.equal(findings(end.e + un * 30, end.n - ue * 30).length, 1, 'over the end');
+  // Along a turn: the band is an annular sector.
+  const r = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 2000, radiusM: 500 }, { e: 2000, n: 2000 }]);
+  const turn = r.elements.find((el) => el.type !== 'leg');
+  const c = turn.turn.centre, p = pointOn(turn, turn.length / 2);
+  const out = (k) => ({ e: c.e + (p.e - c.e) * k, n: c.n + (p.n - c.n) * k });
+  assert.ok(bandGap(turn, p, 0) < 1e-6);
+  assert.ok(Math.abs(bandGap(turn, out((turn.turn.r + 90) / turn.turn.r), 60) - 30) < 1e-6);
+  assert.equal(bandGap(turn, out((turn.turn.r - 50) / turn.turn.r), 60), 0);
+  // Beyond the end of the turn's sweep: measured to its end edge.
+  const q = pointOn(turn, turn.length), course = r.elements.at(-1);
+  assert.ok(Math.abs(bandGap(turn, { e: q.e + course.ue * 50, n: q.n + course.un * 50 }, 0) - 50) < 1e-6);
+});
+
+test('look-ahead: a foundation straight ahead counts from its near edge, not from the corridor\'s width', () => {
+  const area = load('canakkale');
+  const [t0, t1] = area.chart.bridges[0].foundations;
+  const mid = { e: (t0[0] + t1[0]) / 2, n: (t0[1] + t1[1]) / 2 };
+  area.chart.bridges = [{ name: 'Test bridge', foundations: [[mid.e, mid.n + 420]] }];
+  const own = { e: mid.e, n: mid.n, spec: { L: 100 } };
+  // 6 m/s for 1 min: 360 m ahead; the near edge is 380 m off.
+  assert.equal(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 1 }), null);
+  const ahead = lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 1.2 });
+  near(ahead.dist, 380, 1e-6, 'to the near edge');
+  // Off to the side, the corridor (16 m half beam + 20 m) meets the circle further along: 36 + 30 off → chord 40·sin.
+  area.chart.bridges = [{ name: 'Test bridge', foundations: [[mid.e + 66, mid.n + 420]] }];
+  near(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 2 }).dist, 420 - Math.sqrt(40 ** 2 - 30 ** 2), 1e-6, 'oblique');
+  area.chart.bridges = [{ name: 'Test bridge', foundations: [[mid.e + 76.5, mid.n + 420]] }];
+  assert.equal(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 2 }), null, 'clear to the side');
+});
+
+test('a foundation against a band wider than the turn, and against a leg of no length', () => {
+  // A 100 m radius turn (sweeping the quarter north-west of its centre) with a 500 m band either side:
+  // the band reaches the centre and stops there.
+  const r = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 2000, radiusM: 100 }, { e: 2000, n: 2000 }]);
+  const turn = r.elements.find((el) => el.type !== 'leg');
+  const c = turn.turn.centre, k = Math.SQRT1_2;
+  near(bandGap(turn, { e: c.e + 250 * k, n: c.n - 250 * k }, 500), 250, 1e-6, 'south-east of the centre: 250 m out');
+  assert.equal(bandGap(turn, { e: c.e - 250 * k, n: c.n + 250 * k }, 500), 0, 'north-west: inside');
+  // Two waypoints in the same place: that leg is only its waypoint, not every tower everywhere.
+  const dup = buildRoute([{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 1000 }]);
+  const zero = dup.elements.find((el) => el.type === 'leg' && !(el.length > 0));
+  assert.equal(bandGap(zero, { e: 3000, n: 4000 }, 60), 5000);
+  const area = load('canakkale');
+  area.chart.bridges = [{ name: 'Far bridge', foundations: [[5000, 5000]] }];
+  assert.deepEqual(checkRoute(dup, area, { safetyContour: 10 }).filter((f) => f.kind === 'tower'), []);
 });

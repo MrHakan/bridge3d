@@ -159,6 +159,38 @@ function paintStatic(ctx, { C, v, cw, ch, area, route }) {
   }
 }
 
+/** Labels are about this tall (px), centred on their row. */
+const LABEL_H = 14;
+
+/**
+ * The first of `rows` (text centre lines, px) where a label `w` wide starting at `x` overlaps no box in
+ * `placed` ({x, y, w, h}: left, top, width, height), or undefined if none is free.
+ */
+export function freeRow(placed, x, w, rows) {
+  return rows.find((row) => !placed.some((p) => x < p.x + p.w && p.x < x + w && row - LABEL_H / 2 < p.y + p.h && p.y < row + LABEL_H / 2));
+}
+
+/** The corner boxes' text and size: the telemetry (top left) and the scale bar (bottom left). */
+function hudLayout(ctx, now, v) {
+  const font = ctx.font;
+  ctx.font = MONO_FONT;
+  let hud = null, hw = 0;
+  if (now) {
+    // The trainee's order as it was given: the helm order in hand steering, the rudder angle in
+    // NFU, the set heading on the autopilot (its rudder is the autopilot's, not an order).
+    const order = now.steer === 'auto' && now.set !== null ? `AUTO ${String(Math.round(now.set) % 360).padStart(3, '0')}°`
+      : now.steer === 'nfu' ? `NFU RUDDER ${sideWords(now.rudder)}` : `HELM ${sideWords(now.helm)}`;
+    hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  ${order}`;
+    hw = Math.ceil(ctx.measureText(hud).width) + 14;
+  }
+  const nmPx = NM * v.scale;
+  const scaleNm = nmPx > 260 ? 0.25 : nmPx > 130 ? 0.5 : nmPx > 55 ? 1 : nmPx > 26 ? 2 : 5;
+  const barW = scaleNm * nmPx, sLabel = `${scaleNm} NM`;
+  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
+  ctx.font = font;
+  return { hud, hw, scaleNm, barW, sLabel, sLabW, sBoxW: Math.round(barW) + sLabW + 22 };
+}
+
 /**
  * @param {HTMLCanvasElement} canvas
  * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
@@ -222,6 +254,11 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const S = record.samples;
   const now = record.at(t);
   const nowX = now ? X(now.e) : -999, nowY = now ? Y(now.n) : -999;
+  // Boxes already taken on the picture (left, top, width, height): ship names keep clear of them. The
+  // corner HUD boxes, drawn last, are reserved first.
+  const lay = hudLayout(ctx, now, v);
+  const placed = [{ x: cw - 34.5, y: 8.5, w: 26, h: 38 }, { x: 8.5, y: ch - 29.5, w: lay.sBoxW, h: 21 }];
+  if (lay.hud) placed.push({ x: 8.5, y: 8.5, w: lay.hw, h: 20 });
 
   // Own track: faint dashed ahead, bold solid where sailed, plus time ticks.
   if (S.length > 1) {
@@ -273,6 +310,8 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       ctx.fillStyle = C.muted;
       ctx.textAlign = px >= 0 ? 'left' : 'right';
       ctx.fillText(stamp, tx + px * 7, ty + py * 7);
+      const sw = ctx.measureText(stamp).width;
+      placed.push({ x: px >= 0 ? tx + px * 7 : tx + px * 7 - sw, y: ty + py * 7 - LABEL_H / 2, w: sw, h: LABEL_H });
     }
   }
 
@@ -296,8 +335,14 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
       const sx = X(e), sy = Y(n);
       hull(ctx, sx, sy, h, info.L, info.B, C.shipFill, C.ship, 0.5, C.ship);
       if (Math.hypot(e - now.e, n - now.n) < 2.5 * NM && info.name) {
-        ctx.fillStyle = C.muted; ctx.textAlign = 'left';
-        ctx.fillText(info.name, sx + 9, sy - 8);
+        const w = ctx.measureText(info.name).width, lx = sx + 9;
+        // A name that would overlap text already drawn moves down, or is left out.
+        const ly = freeRow(placed, lx, w, [sy - 8, sy + 8, sy + 22]);
+        if (ly !== undefined) {
+          placed.push({ x: lx, y: ly - LABEL_H / 2, w, h: LABEL_H });
+          ctx.fillStyle = C.muted; ctx.textAlign = 'left';
+          ctx.fillText(info.name, lx, ly);
+        }
       }
     }
   }
@@ -324,14 +369,9 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   if (now) hull(ctx, nowX, nowY, now.hdg, own?.L ?? 0, own?.B ?? 0, C.own, C.sea, 0.8, C.own);
 
   // Corner HUD: telemetry (top-left), north arrow (top-right), scale bar (bottom-left).
-  if (now) {
-    // The trainee's order as it was given: the helm order in hand steering, the rudder angle in
-    // NFU, the set heading on the autopilot (its rudder is the autopilot's, not an order).
-    const order = now.steer === 'auto' && now.set !== null ? `AUTO ${String(Math.round(now.set) % 360).padStart(3, '0')}°`
-      : now.steer === 'nfu' ? `NFU RUDDER ${sideWords(now.rudder)}` : `HELM ${sideWords(now.helm)}`;
-    const hud = `HDG ${String(Math.round(now.hdg) % 360).padStart(3, '0')}°  SOG ${now.sog.toFixed(1)} kn  ${order}`;
+  if (lay.hud) {
+    const { hud, hw } = lay;
     ctx.font = MONO_FONT;
-    const hw = Math.ceil(ctx.measureText(hud).width) + 14;
     ctx.fillStyle = C.hudBg;
     ctx.fillRect(8.5, 8.5, hw, 20);
     ctx.strokeStyle = C.hudBorder; ctx.lineWidth = 1;
@@ -354,13 +394,8 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.stroke();
 
   // Scale bar in NM (bottom-left corner).
-  const nmPx = NM * v.scale;
-  const scaleNm = nmPx > 260 ? 0.25 : nmPx > 130 ? 0.5 : nmPx > 55 ? 1 : nmPx > 26 ? 2 : 5;
-  const barW = scaleNm * nmPx;
-  const sLabel = `${scaleNm} NM`;
+  const { scaleNm, barW, sLabel, sLabW, sBoxW } = lay;
   ctx.font = MONO_FONT;
-  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
-  const sBoxW = Math.round(barW) + sLabW + 22;
   const sx0 = 14, sy0 = ch - 16;
   ctx.fillStyle = C.hudBg; ctx.fillRect(8.5, ch - 29.5, sBoxW, 21);
   ctx.strokeStyle = C.hudBorder; ctx.lineWidth = 1; ctx.strokeRect(8.5, ch - 29.5, sBoxW, 21);
