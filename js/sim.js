@@ -42,7 +42,7 @@ export const SEA_STATES = Object.freeze({
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
 /**
- * Rain: its intensity for the 3D view and the radar's rain clutter (0…1), and the visibility it allows
+ * Rain: its intensity (0…1) for the radar's rain clutter and the window's rain, and the visibility it allows
  * (the exercise's figures). Heavy rain restricts visibility, as Rule 3(l) counts heavy rainstorms.
  */
 export const PRECIP = Object.freeze({
@@ -93,11 +93,14 @@ export function segmentGap(ax, ay, bx, by, cx, cy, dx, dy) {
  */
 export function createSession(area, opts = {}) {
   const o = { ...SESSION_DEFAULTS, ...opts };
+  // An unknown weather id falls back to the default, here and for setWeather after it.
+  for (const [k, table] of [['visibility', VISIBILITY], ['sea', SEA_STATES], ['precip', PRECIP]]) if (!table[o[k]]) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
   const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
+  let visFrom = 0;
   const visibilityOf = (id, p, from) =>
     createVisibility(inRain(VISIBILITY[id] ?? VISIBILITY.clear, p), inRain(VISIBILITY[VISIBILITY[id]?.bank], p), seed, from);
   const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
@@ -152,7 +155,7 @@ export function createSession(area, opts = {}) {
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
     vis: visibilityOf(o.visibility, precip, 0),
     sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
-    // The rain: what the 3D view draws and the radar's rain clutter (0 none, 0.5 rain, 1 heavy rain).
+    // The rain (0 none, 0.5 rain, 1 heavy rain): the radar's rain clutter and the window's rain.
     // `rev` counts changes of weather in the run, for the views to redraw.
     weather: { precip: PRECIP[o.precip] ? o.precip : 'none', rain: precip.rain, label: precip.name, rev: 0 },
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
@@ -179,16 +182,21 @@ export function createSession(area, opts = {}) {
      * unknown id.
      */
     setWeather(patch = {}) {
+      if (s.result) return false;
       const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
       if (!VISIBILITY[next.visibility] || !SEA_STATES[next.sea] || !PRECIP[next.precip]) return false;
       Object.assign(o, next);
       const p = PRECIP[next.precip];
-      s.vis = visibilityOf(next.visibility, p, s.time);
+      // A fog bank's approach starts again only when the visibility is changed; a change of sea or rain
+      // keeps a bank where it is.
+      if ('visibility' in patch) visFrom = s.time;
+      s.vis = visibilityOf(next.visibility, p, visFrom);
+      s.vis.step(s.time);
       wasRestricted = s.vis.restricted;
       s.sea = SEA_STATES[next.sea];
       own.env.windKn = s.sea.windKn;
       s.weather = { precip: next.precip, rain: p.rain, label: p.name, rev: s.weather.rev + 1 };
-      s.record.event(s.time, 'note', `Weather changed: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; rain ${p.name.toLowerCase()}.`);
+      if (!s.familiarise) s.record.event(s.time, 'note', `Weather changed: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; ${p.rain > 0 ? p.name.toLowerCase() : 'no rain'}.`);
       return true;
     },
     /** A helm order: in NFU or on the autopilot it takes over in hand steering, as a helm override does. */
@@ -444,7 +452,9 @@ export function createSession(area, opts = {}) {
     const narrow = scenario.narrowAt ? !!scenario.narrowAt(own.e, own.n) : !!scenario.narrow;
     const narrowness = scenario.narrowness ? scenario.narrowness(own.e, own.n) : narrow;
     return {
-      narrow, visualRange: s.vis.restricted ? s.vis.nm * NM : 0, riskCpa: narrow ? 250 : 926,
+      // In restricted visibility, or in rain that hides a ship beyond its range, a ship further off than
+      // the visibility is not in sight (Rule 19 for her, not the steering and sailing rules of Section II).
+      narrow, visualRange: s.vis.restricted || s.weather.rain > 0 ? s.vis.nm * NM : 0, riskCpa: narrow ? 250 : 926,
       safeDistance: safeDistance(own.spec, { narrow: narrowness, fixed: scenario.safeDistance }),
       pickup: scenario.pickup, overtaking: overtakingView(s.encounters)
     };

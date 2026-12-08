@@ -133,3 +133,17 @@ test('rain lowers the chance of a plot for a small craft near the ship', () => {
   };
   assert.ok(count(1) < count(0) * 0.75, `plots in heavy rain ${count(1)} vs dry ${count(0)}`);
 });
+
+test('rain costs a ship\'s solid echo few plots, and fewer near than far', () => {
+  const own = { e: 0, n: 0, heading: 0, spec: { L: 200, B: 32, D: 20, T: 10 } };
+  const ship = (nm) => ({ id: 8, e: 0, n: nm * NM, heading: 90, spec: { L: 180, B: 30, D: 18, T: 9 } });
+  const count = (rain, nm) => {
+    let seed = 1, n = 0;
+    const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 2000; i++) n += radarPlots(own, [ship(nm)], { rng, seaState: 0, rain }).length;
+    return n;
+  };
+  const near = count(1, 1) / count(0, 1), far = count(1, 6) / count(0, 6);
+  assert.ok(near > 0.97, `1 nm in heavy rain: ${near.toFixed(3)} of the dry plots`);
+  assert.ok(far > 0.94 && far < near + 0.01, `6 nm in heavy rain: ${far.toFixed(3)}`);
+});

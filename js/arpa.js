@@ -105,8 +105,9 @@ export function radarPlots(own, objects, { heightAt = null, rng = Math.random, s
     const small = o.spec ? o.spec.L < 25 : true;
     let pd = small ? guide.pdSmall : guide.pdShip;
     if (small && r < guide.clutterNm * NM) pd *= 1 - 0.5 * Math.min(1, seaState);
-    // Rain hides small echoes in its clutter near the ship and weakens every echo (the exercise's model).
-    if (rain > 0) pd *= (small ? 1 - 0.5 * rain * Math.exp(-r / RAIN_GUIDE.reachM) : 1) * (1 - 0.15 * rain);
+    // Rain hides small echoes in its clutter near the ship and weakens them; a ship's solid echo loses
+    // only a little, more the further it is behind the rain (the exercise's model).
+    if (rain > 0) pd *= (small ? 1 - 0.5 * rain * Math.exp(-r / RAIN_GUIDE.reachM) : 1) * (small ? 1 - 0.15 * rain : 1 - 0.06 * rain * Math.min(1, r / RAIN_GUIDE.plotM));
     if (rng() > pd) continue;
     // The echo's centre wanders along a long hull (glint).
     const L = o.spec?.L ?? 0;

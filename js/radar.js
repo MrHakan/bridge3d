@@ -31,9 +31,10 @@ const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation ang
 /**
  * Rain clutter, the exercise's training model (not a propagation model): in heavy rain a cell next to the
  * ship shows a speckle with chance up to `clutter`, falling off over `reachM`; the rain control (FTC) at
- * full takes `ftcCut` of it and `ftcTargetCut` of a target's echo; echoes fade over `fadeM`/intensity.
+ * full takes `ftcCut` of it and `ftcTargetCut` of a target's echo; echoes fade over `fadeM`/intensity, and
+ * the ARPA's chance of a plot for a ship's echo falls off with range up to `plotM` (12 NM).
  */
-export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000 });
+export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000, plotM: 22224 });
 const rainFade = (r, rain) => (rain > 0 ? Math.exp(-r * rain / RAIN_GUIDE.fadeM) : 1);
 
 /** Radar horizon (m) for an antenna `ha` m and target `ht` m above the sea. */
