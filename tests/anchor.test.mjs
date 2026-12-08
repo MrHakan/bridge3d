@@ -365,3 +365,11 @@ test('anchors: at anchor, Rule 35(g) for the fog signal and no give-way part in 
   assert.equal(s.encounters.list.length, 0);
   Object.defineProperty(s.own, 'status', lock);
 });
+
+test('anchors: a change of sea in the run reaches the scope guide', () => {
+  const s = createSession(istanbul, { anchor: 'drill', sea: 'calm', seed: 3 });
+  const calm = s.anchors.scopeGuide(20);
+  assert.ok(s.setWeather({ sea: 'rough' }));
+  assert.equal(s.anchors.sea, 'rough');
+  assert.ok(s.anchors.scopeGuide(20) > calm);
+});

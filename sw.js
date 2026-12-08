@@ -17,6 +17,7 @@ const APP_SHELL = [
   './js/ecdis.js',
   './js/radar.js',
   './js/view3d.js',
+  './js/weather3d.js',
   './js/aids3d.js',
   './js/areas/areas.js',
   './js/chart/geo.js',

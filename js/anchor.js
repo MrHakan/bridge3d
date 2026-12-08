@@ -205,10 +205,14 @@ export function createAnchors(o) {
   const up = aboveOf(spec.type);
   const areaFront = B * (hawseH + up.h + up.cargo);
   const LT = L * spec.T;
-  const hs = WAVE_HS[o.sea] ?? WAVE_HS.moderate;
+  let hs, waveShare;
   // The waves' length for the sea state (deep water, a peak period of about 4·√Hs s): λ = g·T²/2π.
-  const waveLength = (G * (4 * Math.sqrt(Math.max(hs, 0.1))) ** 2) / (2 * Math.PI);
-  const waveShare = clamp(L / waveLength, 0.15, 1);
+  const seaOf = (sea) => {
+    hs = WAVE_HS[sea] ?? WAVE_HS.moderate;
+    const waveLength = (G * (4 * Math.sqrt(Math.max(hs, 0.1))) ** 2) / (2 * Math.PI);
+    waveShare = clamp(L / waveLength, 0.15, 1);
+  };
+  seaOf(o.sea);
   const clock = o.clock;
   const say = o.say ?? (() => {});
   const note = (text) => { say(text); o.record?.event(clock(), 'note', text); };
@@ -231,6 +235,8 @@ export function createAnchors(o) {
     gear, anchors, log, seabed: bed, sea: o.sea ?? 'moderate',
     broughtUp: false, watch: null, dragging: false,
     get any() { return list.some((a) => a.state === 'down' || a.state === 'falling'); },
+    /** A change of sea in the run (sim's setWeather): the waves' drift and the scope guide from now on. */
+    setSea(sea) { o.sea = sea; api.sea = sea ?? 'moderate'; seaOf(sea); },
     /** The cable's pull on the ship now (N), both anchors. */
     get tension() { return list.reduce((t, a) => t + a.H, 0); },
     /** Whether either anchor held on the brake has moved over the last minute (not while the cable is
