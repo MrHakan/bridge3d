@@ -2749,16 +2749,17 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
     grid-template-areas: "window" "conning" "ecdis" "radar";
     overflow: auto;
   }
-  /* A single station keeps at least 420 px over the conning; on a phone the page scrolls to it. */
+  /* A single station keeps up to 420 px over the conning; on a phone the page scrolls to it. */
   #stations:not([data-layout="bridge"]) { overflow: auto; }
   .radar-ctl { flex-wrap: wrap; }
   .conning { grid-template-columns: 1fr 1fr; }
 }
 
-/* Up to a tablet's portrait width the app bar wraps rather than run off the screen. */
+/* At any width the app bar wraps rather than run off the screen (one row wherever it fits). */
+.appbar { flex-wrap: wrap; }
+.simctl { flex-wrap: wrap; min-width: 0; }
 @media (max-width: 905px) {
-  .appbar { flex-wrap: wrap; gap: 8px; }
-  .simctl { flex-wrap: wrap; min-width: 0; }
+  .appbar { gap: 8px; }
 }
 
 @media (max-width: 680px) {

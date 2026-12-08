@@ -188,7 +188,7 @@ function setPhase(phase) {
   $('#btn-pause').disabled = phase === 'ended';
   $('#btn-warp').disabled = phase === 'ended';
   // The conning's own controls too: refused orders would otherwise move the slider or say nothing.
-  for (const el of $$('#helm, #helm-steps button, #telegraph button')) el.disabled = phase === 'ended';
+  for (const el of $$('#helm, #helm-steps button, #telegraph button, #steer-mode button, #autopilot button, #fog-prog button')) el.disabled = phase === 'ended';
   if (phase === 'ended') $('#coach').hidden = true;
   document.documentElement.dataset.phase = phase;
 }
@@ -208,7 +208,7 @@ function showBriefing() {
   $('#briefing-conditions').innerHTML = kv(b.conditions);
   $('#briefing-fine').textContent = b.fine;
   $('#brief-familiarise').hidden = s.familiarise;
-  $('#brief-start').textContent = s.result ? 'Run again' : app.phase === 'run' ? 'Resume' : 'Start exercise';
+  $('#brief-start').textContent = s.result && !s.familiarise ? 'Run again' : app.phase === 'run' ? 'Resume' : 'Start exercise';
   $('#briefing').showModal();
 }
 
@@ -595,20 +595,28 @@ function order(action, { fine = false, all = false } = {}) {
   return true;
 }
 
+// Whether focus last moved by the pointer (a click or a touch) or by Tab, in any of the app's
+// windows: a pop-out opened with a click starts with the mouse's focus. On a button the mouse
+// focused, Space and Enter are orders, never a second press of it; on one reached with Tab they
+// press it, as usual. Focus a dialog hands back to its opener keeps how it last moved.
+let byPointer = false;
+
 function bindKeys(win = window) {
   // The keys down in this window (by the physical key, so a release reads the same with or
   // without Shift or Option) and the order each gave when pressed: a key's repeats and its
   // release belong to that press (not to whatever the key is on by the time it comes up).
   const down = new Map();
   const held = (ev) => ev.code || keyOf(ev);
-  // Whether focus last moved by the pointer (a click or a touch) or by Tab. On a button the mouse
-  // focused, Space and Enter are orders, never a second press of it; on one reached with Tab they
-  // press it, as usual. Focus a dialog hands back to its opener keeps how it last moved.
-  let byPointer = false;
   win.addEventListener('pointerdown', () => { byPointer = true; }, true);
   win.addEventListener('keydown', (ev) => { if (ev.key === 'Tab') byPointer = false; }, true);
-  // A slider let go after a drag gives the keys back to the orders.
-  win.addEventListener('change', (ev) => { if (byPointer && ev.target.matches?.('input[type="range"]')) ev.target.blur(); }, true);
+  // A slider let go after a press or a drag gives the keys back to the orders (not in a dialog,
+  // where the arrows still fine-step it, and not after a change made with the keys).
+  const release = (ev) => {
+    const el = ev.target;
+    if (byPointer && el.matches?.('input[type="range"]') && !el.closest('dialog')) el.blur();
+  };
+  win.addEventListener('pointerup', release, true);
+  win.addEventListener('change', release, true);
   win.addEventListener('keydown', (ev) => {
     // A key a panel took for itself (the chart's zoom keys) is not an order too.
     if (ev.defaultPrevented) return;
@@ -769,6 +777,11 @@ function bindRadar() {
     const m = app.session && r.measure(x, y, app.session.own);
     r.state.cursor = m ? [x, y] : null;
     $('#radar-cursor').textContent = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
+  });
+  // Off the picture (onto the target box, say) the cursor has no position.
+  canvas.addEventListener('pointerleave', () => {
+    r.state.cursor = null;
+    $('#radar-cursor').textContent = 'CURSOR ***';
   });
   canvas.addEventListener('click', (ev) => {
     const rect = canvas.getBoundingClientRect();

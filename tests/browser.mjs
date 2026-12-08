@@ -12,7 +12,9 @@ mkdirSync(shots, { recursive: true });
 const srv = await serve(root);
 const browser = await chromium.launch({
   executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+  // Silent: the fog signals and alarms must not sound through the speakers of the machine running
+  // the tests (--disable-audio-output swaps in a fake output device; --mute-audio alone still opens the speakers).
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--disable-audio-output']
 });
 let failed = 0;
 const errors = [];
@@ -914,7 +916,8 @@ try {
     const after = await page.evaluate(() => ({ prog: bridge3d.session.fog.programme, blasts: bridge3d.session.fog.blasts.length, sounds: bridge3d.session.fog.soundsTotal, status: document.querySelector('#status').textContent }));
     assert.deepEqual(after, before);
     await page.keyboard.press('Escape');
-    await page.click('#fog-prog [data-fog="stopped"]');
+    // Nor its buttons: they are off once the run is over.
+    assert.equal(await page.isDisabled('#fog-prog [data-fog="stopped"]'), true);
     assert.equal(await page.evaluate(() => document.querySelector('#status').textContent), before.status, 'no programme set after the result');
   });
 
@@ -930,6 +933,8 @@ try {
     // The conning's controls are off too, and the briefing offers a fresh run, not the ended one.
     assert.equal(await page.isDisabled('#helm'), true);
     assert.equal(await page.isDisabled('#telegraph button >> nth=0'), true);
+    assert.equal(await page.isDisabled('#steer-mode button >> nth=0'), true);
+    assert.equal(await page.isDisabled('#fog-prog button >> nth=0'), true);
     await page.click('#btn-brief');
     assert.equal(await page.textContent('#brief-start'), 'Run again');
     await page.click('#brief-start');

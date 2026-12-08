@@ -59,9 +59,9 @@ export function paneGrid(layout, out, split, narrow) {
     if (cols !== 'minmax(0, 1fr)') for (const r of rows) if (!r[0].includes(' ')) r[0] = `${r[0]} ${r[0]}`;
   } else {
     note = out.has(layout);
-    // On a phone the panel keeps a usable height and the page scrolls to the conning under it,
-    // as in the bridge layout.
-    rows.push([note ? 'note' : layout, narrow && !note ? 'minmax(420px, 1fr)' : 'minmax(0, 1fr)']);
+    // On a phone the panel keeps a usable height (420 px, or 40 % of a short screen) and the page
+    // scrolls to the conning under it, as in the bridge layout; a tablet fits both with no scroll.
+    rows.push([note ? 'note' : layout, narrow && !note ? 'minmax(min(420px, 40vh), 1fr)' : 'minmax(0, 1fr)']);
     if (narrow && conning) { rows.push(['conning', 'max-content']); conning = false; }
   }
   if (conning) rows.push([cols === 'minmax(0, 1fr)' ? 'conning' : 'conning conning', 'auto']);
