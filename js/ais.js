@@ -90,7 +90,7 @@ export function transponderClass(type, L, rng, fit = 'required') {
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 /** A transponder's static data for a ship (message 5 / 24). */
-function staticData(ship, cls, rng, localMid) {
+export function staticData(ship, cls, rng, localMid) {
   const { spec } = ship;
   const mid = cls === 'B' || spec.type === 'pilot' || spec.type === 'tug' || spec.type === 'ferry' ? localMid : MIDS[Math.floor(rng() * MIDS.length)];
   const mmsi = mid * 1e6 + Math.floor(rng() * 1e6);
@@ -137,9 +137,12 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
 
   function unitFor(ship) {
     if (units.has(ship.id)) return units.get(ship.id);
-    const cls = transponderClass(ship.spec.type, ship.spec.L, rng, fit);
+    // A multiplayer exercise's ships come with the host's particulars (`ais`, null for none), so every
+    // station reads the same MMSI for her.
+    const given = ship.ais !== undefined;
+    const cls = given ? (fit === 'none' ? null : ship.ais?.cls ?? null) : transponderClass(ship.spec.type, ship.spec.L, rng, fit);
     // Transponders start at a random point in their cycle.
-    const u = cls ? { static: staticData(ship, cls, rng, localMid), next: null, ship, rot: 0, hdg: null, t: null } : null;
+    const u = cls ? { static: given ? ship.ais : staticData(ship, cls, rng, localMid), next: null, ship, rot: 0, hdg: null, t: null } : null;
     units.set(ship.id, u);
     return u;
   }

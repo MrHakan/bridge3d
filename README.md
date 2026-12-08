@@ -374,6 +374,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
+| `js/net/*` | Multiplayer core: wire formats, the host's world and seats, a station's mirror of the traffic and its clock (no DOM) |
 | `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d sync |
 
 ## Roadmap
@@ -391,7 +392,8 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge.
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
-14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch (this release).
+14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, this release).
 
 ## License
 

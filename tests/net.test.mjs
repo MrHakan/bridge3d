@@ -1,0 +1,258 @@
+// The multiplayer core (M15a): wire formats, a station's mirror of the host's traffic, its clock, the
+// host's seats and world, and a host and a station running one exercise headless.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeArea } from '../js/areas/areas.js';
+import { createSession, STEP } from '../js/sim.js';
+import { createOwnShip, makeShipSpec, mulberry32, stepOwnShip, KN, NM } from '../js/colreg/sim-core.js';
+import {
+  MSG, HOST_TYPES, GUEST_TYPES, MAX_SEATS, MAX_SHIPS, encodePose, decodePose, encodeSnap, decodeSnap, encodeOwn, decodeOwn,
+  encodeShip, decodeShip, encodeShips, decodeShips, decodeAisStatic, seatId, seatOf
+} from '../js/net/codec.js';
+import { createRemoteTraffic, BLEND_S, STALE_S } from '../js/net/mirror.js';
+import { createClock, LEAD_S, MAX_STEPS } from '../js/net/clock.js';
+import { createSeats } from '../js/net/seats.js';
+import { createWorld, seatSpecSeed, START_SPACING_M, REFEREE_GUIDE } from '../js/net/world.js';
+import { aisText } from '../js/ais.js';
+
+function load(id) {
+  const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
+  const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
+  return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
+}
+const istanbul = load('istanbul');
+/** Through the wire and back, as netplay carries it. */
+const wire = (m) => JSON.parse(JSON.stringify(m));
+const near = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} vs ${b}`);
+
+test('net codec: poses, snapshots and reports go through the wire and back', () => {
+  const ship = { e: -1234.56, n: 98765.43, heading: 359.96, speed: 7.123, status: 'anchored', rot: -0.4567, drift: [0.12, -0.34] };
+  const p = decodePose(wire(encodePose(ship, true)), true);
+  near(p.e, ship.e, 0.05, 'e'); near(p.n, ship.n, 0.05, 'n'); near(p.speed, ship.speed, 0.005, 'speed');
+  assert.equal(p.heading, 0, 'heading rounds within 0–359.9');
+  assert.equal(p.status, 'anchored');
+  near(p.rot, ship.rot, 0.0005, 'rot'); near(p.drift[0], 0.12, 0.005, 'drift e'); near(p.drift[1], -0.34, 0.005, 'drift n');
+
+  const snap = decodeSnap(wire(encodeSnap({ k: 1200, w: 4, p: true, humans: [{ ...ship, id: seatId(2) }], ai: [{ ...ship, id: 17, status: 'underway' }] })));
+  assert.equal(snap.k, 1200); assert.equal(snap.w, 4); assert.equal(snap.p, true);
+  assert.equal(snap.humans[0].id, -12); assert.equal(seatOf(snap.humans[0].id), 2);
+  assert.equal(snap.ai[0].id, 17); assert.equal(snap.ai[0].status, 'underway');
+
+  const own = { ...ship, rudder: -12, helm: -10, telegraph: 3, engine: 0.61 };
+  const r = decodeOwn(wire(encodeOwn({ n: 5, k: 300, own, steerMode: 'auto', setHeading: 271.25, flags: 3 })));
+  assert.deepEqual(r.controls, { rudder: -12, helm: -10, telegraph: 3, engine: 0.61, steerMode: 'auto', setHeading: 271.3 });
+  assert.equal(r.n, 5); assert.equal(r.k, 300); assert.equal(r.flags, 3);
+  for (const t of HOST_TYPES) assert.ok(!GUEST_TYPES.has(t), `${t} is the host's alone`);
+  assert.ok(Object.values(MSG).every((t) => HOST_TYPES.has(t) || GUEST_TYPES.has(t)));
+});
+
+test('net codec: anything malformed is dropped, never half-read', () => {
+  const good = encodeSnap({ k: 1, w: 1, p: false, humans: [], ai: [{ id: 3, e: 0, n: 0, heading: 0, speed: 1, status: 'underway' }] });
+  assert.ok(decodeSnap(good));
+  const bad = [
+    null, 'snap', {}, { ...good, k: -1 }, { ...good, k: 1.5 }, { ...good, w: 3 }, { ...good, p: true }, { ...good, a: 'x' },
+    { ...good, a: [[3, 0, 0, 0, 1]] }, { ...good, a: [[3, 0, 0, 3600, 1, 0]] }, { ...good, a: [[3, NaN, 0, 0, 1, 0]] },
+    { ...good, a: [[3, 0, 0, 0, 1, 99]] }, { ...good, a: [[-12, 0, 0, 0, 1, 0]] }, { ...good, a: [[3.5, 0, 0, 0, 1, 0]] },
+    { ...good, h: [[3, 0, 0, 0, 1, 0, 0, 0, 0]] }, { ...good, a: Array(MAX_SHIPS + 1).fill(good.a[0]) },
+    { ...good, h: Array(MAX_SEATS + 1).fill([-10, 0, 0, 0, 1, 0, 0, 0, 0]) }
+  ];
+  for (const m of bad) assert.equal(decodeSnap(m), null, JSON.stringify(m)?.slice(0, 80));
+  assert.equal(decodeOwn({ n: 1, k: 1, f: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], c: [99, 0, 0, 0, 0, 0] }), null, 'rudder beyond the stops');
+  assert.equal(decodeOwn({ n: 1, k: 1, f: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], c: [0, 0, 0, 0, 7, 0] }), null, 'no such steering mode');
+  assert.equal(decodeOwn({ n: 1, k: 1, f: 0, s: [0, 0, 0, 0, 0], c: [0, 0, 0, 0, 0, 0] }), null, 'a pose without her motion');
+  assert.equal(decodeShip({ id: 3, type: 'battleship', L: 100, T: 5, seed: 1, name: 'X', cl: 0, mode: 'route', ais: null }), null);
+  assert.equal(decodeShip({ id: 3, type: 'tanker', L: 100, T: 5, seed: 1, name: 'X', cl: 0, mode: 'teleport', ais: null }), null);
+  assert.equal(decodeAisStatic({ mmsi: 12345, cls: 'A', call: '', name: '', type: '', dims: [1, 1, 1, 1], draught: null }), undefined);
+  assert.equal(decodeAisStatic({ mmsi: 271000001, cls: 'A', call: 'ab<i>', name: '', type: '', dims: [1, 1, 1, 1], draught: null }), undefined);
+  assert.equal(decodeShips({ r: 1, full: 0, add: [], del: ['x'] }), null);
+});
+
+test('net codec: a ship is rebuilt on a station as the host built her', () => {
+  const rng = mulberry32(5);
+  const spec = makeShipSpec('tanker', rng, { L: 183 });
+  const ais = { mmsi: 271123456, cls: 'A', callsign: 'TCAB1', name: 'MARMARA DAWN', type: 'Tanker', dims: { a: 150, b: 33, c: 16, d: 16 }, length: 183, beam: 32, draught: 9.4, hasHeading: true, hasRot: true };
+  const host = { id: 42, spec, mode: 'anchored', status: 'anchored', e: 100, n: 200, heading: 45, speed: 0, ais };
+  const s = decodeShip(wire(encodeShip(host)));
+  for (const k of ['type', 'L', 'B', 'D', 'seed', 'combinedLantern']) assert.equal(s.spec[k], spec[k], k);
+  assert.equal(s.spec.T, spec.T);
+  assert.equal(s.spec.name, aisText(spec.name), 'her name as AIS spells it');
+  assert.equal(s.ais.mmsi, 271123456); assert.equal(s.ais.callsign, 'TCAB1'); assert.deepEqual(s.ais.dims, ais.dims);
+  assert.equal(s.mode, 'anchored'); assert.equal(s.placed, true); assert.equal(s.e, 100); assert.equal(s.status, 'anchored');
+  const moving = decodeShip(wire(encodeShip({ ...host, mode: 'route', status: 'underway', ais: null })));
+  assert.equal(moving.placed, undefined, 'a moving ship is placed by the snapshots');
+  assert.equal(moving.ais, null);
+});
+
+test('net mirror: ships follow the snapshots smoothly and go when the host drops them', () => {
+  const m = createRemoteTraffic({ selfId: seatId(1) });
+  const spec = makeShipSpec('container', mulberry32(1), { L: 200 });
+  const ship = (id, mode = 'route') => ({ id, spec, mode, status: 'underway', ais: null });
+  assert.ok(m.applyShips(decodeShips(wire(encodeShips({ r: 0, full: true, add: [ship(5), ship(seatId(0), 'helmed'), ship(seatId(1), 'helmed')] })))));
+  assert.equal(m.ships.length, 0, 'nobody is drawn before a snapshot places her');
+  const row = (id, e, heading, speed, rot = 0) => ({ id, e, n: 0, heading, speed, status: 'underway', rot, drift: [0, 0] });
+  const snap = (k, ai, humans = []) => decodeSnap(wire(encodeSnap({ k, w: 1, p: false, ai, humans })));
+  assert.deepEqual(m.applySnap(snap(0, [row(5, 0, 90, 5), row(9, 0, 0, 1)], [row(seatId(0), 500, 0, 3), row(seatId(1), 900, 0, 3)]), 0), [9],
+    'an unknown ship is asked for');
+  assert.equal(m.ships.length, 2, 'own seat is never mirrored');
+  assert.equal(m.byId(seatId(1)), undefined);
+  // Dead reckoning: 2 s at 5 m/s due east.
+  for (let i = 0; i < 4; i++) m.step(0.5);
+  near(m.byId(5).e, 10, 0.01, 'dead-reckoned');
+  // A fix 6 m further on: she eases onto it, never jumping.
+  let last = m.byId(5).e;
+  m.applySnap(snap(Math.round(2 / STEP), [row(5, 16, 90, 5)], [row(seatId(0), 506, 0, 3)]), 2);
+  let maxJump = 0;
+  for (let t = 0; t < BLEND_S * 2; t += STEP) { m.step(STEP); maxJump = Math.max(maxJump, m.byId(5).e - last); last = m.byId(5).e; }
+  assert.ok(maxJump < 5 * STEP + 6 * STEP / BLEND_S + 1e-6, `eases on (largest step ${maxJump.toFixed(2)} m)`);
+  near(m.byId(5).e, 16 + 5 * (m.time - 2), 0.01, 'on the new fix once eased');
+  // A missed revision is noticed; a whole list sets it right.
+  assert.equal(m.applyShips(decodeShips(wire(encodeShips({ r: 2, add: [ship(7)] })))), false);
+  assert.equal(m.applyShips(decodeShips(wire(encodeShips({ r: 1, del: [seatId(0)] })))), true);
+  assert.equal(m.byId(seatId(0)), undefined);
+  // Gone from the snapshots for longer than STALE_S: dropped.
+  m.applySnap(snap(Math.round((3 + STALE_S) / STEP), []), 3 + STALE_S);
+  assert.equal(m.byId(5), undefined);
+});
+
+test('net clock: a station runs to the host time and no further than the lead', () => {
+  const c = createClock();
+  const k = (t) => Math.round(t / STEP);
+  const session = { time: 0, step(dt) { this.time += dt; }, result: null };
+  assert.equal(c.drive(session, 0), 0, 'nothing before the first snapshot');
+  c.onSnap(k(30), 1, false, 1000);   // host at 30 s; the station starts there
+  assert.equal(c.local(30), 0);
+  c.drive(session, 1500);
+  near(session.time, 0.5, STEP, 'half a second on');
+  c.drive(session, 60000);
+  near(session.time, LEAD_S, STEP, 'never past the lead without a snapshot');
+  assert.equal(c.onSnap(k(20), 1, false, 60000), null, 'an older snapshot is dropped');
+  c.onSnap(k(31), 4, false, 60000);   // host at 31 s, warp ×4
+  c.drive(session, 60250);
+  near(session.time, 1 + 0.25 * 4, STEP, 'warp ×4 runs four times as fast');
+  c.onSnap(k(60), 4, false, 61000);   // a station far behind catches up a frame at a time
+  assert.equal(c.drive(session, 61000), MAX_STEPS);
+  c.onSnap(k(61), 4, true, 62000);    // paused at 61 s
+  for (let i = 0; i < 10; i++) c.drive(session, 70000 + i);
+  near(session.time, 31, STEP, 'paused: runs to the paused time and stops');
+});
+
+test('net seats: one seat a trainee, kept going when she drops, hers again when she proves it', () => {
+  const seats = createSeats({ seed: 9, mid: 271, max: 3 });
+  const a = seats.claim('peer-a', { ship: 'ferry', name: 'Blue Star', rejoinHash: 'h1' });
+  const b = seats.claim('peer-b', { name: 'blue star' });
+  assert.equal(seats.claim('peer-a'), a, 'the same peer keeps her seat');
+  assert.equal(a.id, seatId(0)); assert.equal(b.id, seatId(1));
+  assert.notEqual(a.name, b.name, 'names never clash');
+  assert.notEqual(a.mmsi, b.mmsi); assert.notEqual(a.call, b.call);
+  assert.match(String(a.mmsi), /^271\d{6}$/);
+  seats.claim('peer-c');
+  assert.equal(seats.claim('peer-d'), null, 'full');
+  assert.equal(seats.release('peer-a').state, 'bot');
+  assert.equal(seats.rejoin('peer-x', 'wrong'), null);
+  const back = seats.rejoin('peer-x', 'h1', 'h2');
+  assert.equal(back, a); assert.equal(a.peer, 'peer-x'); assert.equal(a.state, 'human'); assert.equal(a.rejoinHash, 'h2');
+  for (const p of seats.public()) { assert.equal(p.peer, undefined); assert.equal(p.rejoinHash, undefined); }
+});
+
+/** A host with the instructor on a ship, one trainee's seat, and the world between them. */
+function exercise({ seed = 11, density = 'moderate' } = {}) {
+  const seats = createSeats({ seed, mid: istanbul.chart?.mid ?? 271 });
+  const world = createWorld({ area: istanbul, seed, density, seats });
+  const hostSeat = seats.claim('host', { ship: 'container', name: 'Instructor' });
+  const hostStart = world.startFor(world.seatSpec(hostSeat));
+  const host = createSession(istanbul, { seed, density, ship: 'container', net: { traffic: world.traffic, specSeed: seatSpecSeed(seed, hostSeat.seat), name: hostSeat.name, start: hostStart } });
+  world.setHostShip(hostSeat, host.own);
+  const guest = seats.claim('guest', { ship: 'ferry', name: 'Trainee One' });
+  const start = world.startFor(world.seatSpec(guest));
+  const helmed = world.addSeat(guest, start);
+  return { seats, world, host, hostSeat, guest, helmed, start };
+}
+
+test('net world: trainees start apart and afloat, in the traffic as helmed vessels the host never retires', () => {
+  const { world, host, hostSeat, guest, helmed, start } = exercise();
+  assert.ok(Math.hypot(start.e - host.own.e, start.n - host.own.n) >= START_SPACING_M - 1, 'half a mile from the instructor');
+  assert.ok(!istanbul.scenario.isLand(start.e, start.n));
+  assert.equal(world.shipOf(guest.seat), helmed);
+  assert.equal(helmed.spec.name, guest.name);
+  assert.equal(helmed.ais.mmsi, guest.mmsi);
+  assert.equal(world.seatSpec(guest).L, helmed.spec.L);
+  for (let t = 0; t < 120; t += STEP) host.step(STEP);
+  assert.ok(world.traffic.ships.includes(helmed), 'never retired');
+  // The host's own session sees her like any vessel: on AIS under her seat's MMSI.
+  assert.equal(host.ais.unit(helmed).mmsi, guest.mmsi);
+  const snap = decodeSnap(wire(world.snapshot(Math.round(world.time / STEP), 1, false)));
+  assert.deepEqual(snap.humans.map((h) => h.id).sort(), [seatId(0), seatId(1)].sort());
+  assert.ok(snap.ai.every((s) => s.id > 0));
+  const full = decodeShips(wire(world.shipsFull()));
+  assert.ok(full.add.some((s) => s.id === guest.id && s.mode === 'helmed'));
+  assert.equal(full.add.find((s) => s.id === hostSeat.id)?.spec.name, hostSeat.name, 'the instructor\'s ship under her seat');
+  assert.equal(world.shipsDelta(), null, 'nothing new since the whole list');
+});
+
+test('net world: the referee takes what her ship can do and keeps out what she cannot', () => {
+  const { world, guest, helmed } = exercise();
+  const k0 = Math.round(world.time / STEP);
+  const report = (n, k, pose) => decodeOwn(wire(encodeOwn({ n, k, own: { ...helmed, ...pose } })));
+  assert.equal(world.report(guest, report(1, k0 + 20, { e: helmed.e + 5, speed: 5 })), 'ok');
+  near(helmed.e, helmed.net.fix.e, 1, 'she is where she said');
+  assert.equal(world.report(guest, report(1, k0 + 40, { e: helmed.e + 5 })), 'stale', 'an old report');
+  assert.equal(world.report(guest, report(2, k0 + 40, { e: helmed.e + 5000 })), 'refused', 'five kilometres in a second');
+  assert.equal(world.report(guest, report(3, k0 + 40, { speed: helmed.spec.maxSpeedKn * KN * 2 })), 'refused', 'twice her full speed');
+  const verdicts = [];
+  for (let n = 4; n < 4 + REFEREE_GUIDE.strikes; n++) verdicts.push(world.report(guest, report(n, k0 + 40, { e: helmed.e + 9000 })));
+  assert.equal(verdicts.filter((v) => v === 'bot').length, 1, 'refused too often: the host steers her');
+  assert.equal(verdicts.at(-1), 'stale', 'and takes no more of her reports');
+  assert.equal(guest.state, 'bot');
+});
+
+test('net: a host and a station run one exercise headless, through the wire', () => {
+  const seed = 11;
+  const { world, host, guest, start } = exercise({ seed });
+  // The station: its own session on a mirror of the host's traffic.
+  const mirror = createRemoteTraffic({ selfId: guest.id });
+  const clock = createClock();
+  const station = createSession(istanbul, {
+    seed, density: 'moderate', ship: guest.ship, net: { traffic: mirror, specSeed: seatSpecSeed(seed, guest.seat), name: guest.name, start }
+  });
+  station.own.telegraph = 3;
+  assert.equal(station.own.spec.L, world.shipOf(guest.seat).spec.L, 'the same ship on both');
+  assert.ok(mirror.applyShips(decodeShips(wire(world.shipsFull()))));
+  let n = 0, ms = 0, worst = { traffic: 0, trainee: 0 };
+  for (let k = 0; k < Math.round(180 / STEP); k++) {
+    host.step(STEP);
+    ms += STEP * 1000;
+    if (k % 10 === 9) {
+      const kHost = Math.round(world.time / STEP);
+      const delta = world.shipsDelta();
+      if (delta && !mirror.applyShips(decodeShips(wire(delta)))) mirror.applyShips(decodeShips(wire(world.shipsFull())));
+      const snap = decodeSnap(wire(world.snapshot(kHost, 1, false)));
+      const hostT = clock.onSnap(snap.k, snap.w, snap.p, ms);
+      const unknown = mirror.applySnap(snap, clock.local(hostT));
+      if (unknown.length) mirror.applyShips(decodeShips(wire(world.shipsFull())));
+      clock.drive(station, ms);
+      const r = decodeOwn(wire(encodeOwn({ n: ++n, k: Math.round((station.time + clock.offset) / STEP), own: { ...station.own, status: 'underway' } })));
+      assert.notEqual(world.report(guest, r), 'refused');
+      // Station and host agree on where everybody is (within what a snapshot interval of motion covers).
+      for (const s of mirror.ships) {
+        const h = s.id > 0 ? world.traffic.byId(s.id) : s.id === seatId(0) ? host.own : null;
+        if (!h || h.alive === false) continue;
+        const d = Math.hypot(h.e - s.e, h.n - s.n);
+        if (s.id > 0) worst.traffic = Math.max(worst.traffic, d);
+      }
+      const seen = world.shipOf(guest.seat);
+      worst.trainee = Math.max(worst.trainee, Math.hypot(seen.e - station.own.e, seen.n - station.own.n));
+    }
+  }
+  assert.ok(station.time > 170, `the station kept up (${station.time.toFixed(1)} s)`);
+  assert.ok(mirror.ships.length > 3, 'the station sees the traffic');
+  assert.ok(worst.traffic < 25, `traffic on the station within ${worst.traffic.toFixed(1)} m of the host's`);
+  assert.ok(worst.trainee < 25, `her ship on the host within ${worst.trainee.toFixed(1)} m of her station's`);
+  // Each side sees the other on AIS under the same MMSI.
+  const hostOnStation = mirror.byId(seatId(0));
+  assert.equal(station.ais.unit(hostOnStation).mmsi, world.seats.get(0).mmsi);
+  const some = mirror.ships.find((s) => s.id > 0 && s.ais);
+  if (some) assert.equal(station.ais.unit(some).mmsi, host.ais.unit(world.traffic.byId(some.id)).mmsi);
+  assert.equal(station.result, null);
+  assert.ok(Math.hypot(station.own.e - start.e, station.own.n - start.n) > 0.05 * NM, 'she made way');
+});

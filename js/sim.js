@@ -132,13 +132,16 @@ export function createSession(area, opts = {}) {
     capRain(v, p);
     return v;
   };
-  const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
+  // A multiplayer exercise (js/net): the traffic is the host's (`net.traffic`: the host's world, or a
+  // station's mirror of it), and own ship is the seat's, with its name, its build and its start.
+  const net = o.net ?? null;
+  const spec = makeShipSpec(shipDef.type, mulberry32(net?.specSeed ?? (seed ^ 0x51f15e)), { L: shipDef.L, name: net?.name ?? 'Own ship' });
   // The loading condition sets her draughts in this area's water before the ship is built,
   // so handling, air draught and the keel all see the same ship.
   const keel = loadingCondition(spec, o.loading, area.waterDensity ?? scenario.waterDensity ?? RHO_SW);
   spec.designT = spec.T;
   spec.T = Math.round(keel.mean * 100) / 100;
-  const own = createOwnShip(spec, scenario.start(spec));
+  const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
   own.id = -1;
   own.status = 'underway';
   own.entryId = colregEntryId(spec, 'underway');
@@ -151,13 +154,15 @@ export function createSession(area, opts = {}) {
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
-  const traffic = createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  const traffic = net?.traffic ?? createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
-  if (o.familiarise) { traffic.ships.length = 0; traffic.step = () => {}; }
+  if (o.familiarise && !net) { traffic.ships.length = 0; traffic.step = () => {}; }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
   // whose name is taken gets another (the shared traffic draws names from a short list).
   const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
   const nameShips = () => {
+    // The host names every ship in a multiplayer exercise, the same on every station.
+    if (net) return;
     let taken = null;
     for (const t of traffic.ships) {
       if (named.has(t)) continue;
