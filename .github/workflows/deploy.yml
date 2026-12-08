@@ -29,9 +29,15 @@ jobs:
         run: npm run check
 
   browser:
-    name: Browser flows
+    # Two halves side by side: the whole suite had grown to about 14 of the 15 minutes on the runner's
+    # software renderer, and the push run on main timed out (the deploy was skipped).
+    name: Browser flows (${{ matrix.group }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -41,10 +47,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Setup, both areas, ECDIS, radar, 3D window, controls, layouts and offline start
         run: npm run test:browser
+        env:
+          BROWSER_GROUP: ${{ matrix.group }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: browser-screenshots
+          name: browser-screenshots-${{ matrix.group }}
           path: test-results/
           if-no-files-found: ignore
 
