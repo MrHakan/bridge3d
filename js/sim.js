@@ -115,11 +115,14 @@ export function segmentGap(ax, ay, bx, by, cx, cy, dx, dy) {
  */
 export function createSession(area, opts = {}) {
   const o = { ...SESSION_DEFAULTS, ...opts };
+  // In a multiplayer exercise her ship and its loading are her seat's (js/net), and there is no
+  // familiarisation run.
+  if (o.net?.seat) Object.assign(o, { ship: o.net.seat.ship, loading: o.net.seat.loading, familiarise: false });
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
-  const shipDef = OWN_SHIPS[o.ship] ?? OWN_SHIPS.container;
+  const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
   let visFrom = 0;
@@ -132,13 +135,16 @@ export function createSession(area, opts = {}) {
     capRain(v, p);
     return v;
   };
-  const spec = makeShipSpec(shipDef.type, mulberry32(seed ^ 0x51f15e), { L: shipDef.L, name: 'Own ship' });
+  // A multiplayer exercise (js/net): the traffic is the host's (`net.traffic`: the host's world, or a
+  // station's mirror of it), and own ship is the seat's, with its name, its build and its start.
+  const net = o.net ?? null;
+  const spec = makeShipSpec(shipDef.type, mulberry32(net?.specSeed ?? (seed ^ 0x51f15e)), { L: shipDef.L, name: net?.name ?? 'Own ship' });
   // The loading condition sets her draughts in this area's water before the ship is built,
   // so handling, air draught and the keel all see the same ship.
   const keel = loadingCondition(spec, o.loading, area.waterDensity ?? scenario.waterDensity ?? RHO_SW);
   spec.designT = spec.T;
   spec.T = Math.round(keel.mean * 100) / 100;
-  const own = createOwnShip(spec, scenario.start(spec));
+  const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
   own.id = -1;
   own.status = 'underway';
   own.entryId = colregEntryId(spec, 'underway');
@@ -151,13 +157,15 @@ export function createSession(area, opts = {}) {
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
-  const traffic = createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  const traffic = net?.traffic ?? createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
-  if (o.familiarise) { traffic.ships.length = 0; traffic.step = () => {}; }
+  if (o.familiarise && !net) { traffic.ships.length = 0; traffic.step = () => {}; }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
   // whose name is taken gets another (the shared traffic draws names from a short list).
   const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
   const nameShips = () => {
+    // The host names every ship in a multiplayer exercise, the same on every station.
+    if (net) return;
     let taken = null;
     for (const t of traffic.ships) {
       if (named.has(t)) continue;
@@ -474,7 +482,9 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) {
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
-      if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
+      // In a multiplayer exercise the host judges collisions between ships (s.strike), so two stations
+      // a snapshot apart never disagree on who hit whom.
+      if (!net && d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
         recordCollision(s.encounters, own, t, s.time, assessContext());
         return finish('collision', `Collision with ${t.spec.name}.`);
       }
@@ -534,6 +544,25 @@ export function createSession(area, opts = {}) {
       pickup: scenario.pickup, overtaking: overtakingView(s.encounters)
     };
   }
+
+  /** The host's verdict in a multiplayer exercise: a collision with the ship `withId` (wire id). */
+  s.strike = (withId, text) => {
+    if (s.result) return s.result;
+    const t = traffic.byId?.(withId) ?? traffic.ships.find((x) => x.id === withId);
+    if (t) recordCollision(s.encounters, own, t, s.time, assessContext());
+    return finish('collision', text);
+  };
+  /**
+   * Takes her back from the host, which steered her while her station was away: her pose and engine as
+   * the host left them, and the autopilot on her present heading.
+   */
+  s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }) => {
+    Object.assign(own, { e, n, heading, speed, rot, drift: [drift[0], drift[1]] });
+    if (Number.isInteger(telegraph)) own.telegraph = telegraph;
+    own.rudder = 0;
+    s.steering.setMode('auto');
+    s.record.event(s.time, 'note', 'Taken back from the instructor, on the autopilot.');
+  };
 
   function finish(kind, text) {
     s.result = { kind, text, time: s.time };

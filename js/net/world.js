@@ -1,0 +1,264 @@
+// The host's world (M15): the exercise's traffic, the trainees' ships in it, and the referee.
+//
+// The host runs the AI traffic for everyone. Each trainee's ship is in that traffic as a helmed vessel
+// (colreg3d's `mode: 'helmed'`): her own station steers her and reports her pose (`b3d:own`); between
+// reports the host dead-reckons her, and the traffic gives way to her by the rules as to own ship.
+// When the instructor also takes a ship, the host's own session steps this traffic (`world.traffic`)
+// with her as own ship; an instructor who only watches steps it with none.
+import {
+  KN, NM, OWN_SHIPS, colregEntryId, createOwnShip, createTraffic, groundingPoints, makeShipSpec, mulberry32, shipsCollide
+} from '../colreg/sim-core.js';
+import { norm360 } from '../colreg/navigation.js';
+import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
+import { staticData, transponderClass } from '../ais.js';
+import { STEP } from '../sim.js';
+import { encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
+
+/** The seed of a seat's ship (her build and look): the same on the host and on her station. */
+export const seatSpecSeed = (seed, seat) => (seed ^ 0x51f15e ^ Math.imul(seat + 1, 0x9e3779b1)) >>> 0;
+
+const RAD = Math.PI / 180;
+
+/** The referee's guide (the exercise's, not a rule): what a station's report may claim. */
+export const REFEREE_GUIDE = Object.freeze({
+  speedMargin: 1.15,       // × her full speed through the water
+  driftMs: 3,              // m/s of current and leeway on top
+  jumpFactor: 1.5,         // × the distance she could have run since her last report…
+  jumpM: 30,               // …plus this
+  strikes: 10,             // reports refused before the seat is the host's to steer
+  leadS: 10                // the furthest a station's report may be ahead of the host's time (s)
+});
+/** Trainees' ships start this far apart, and this far from any other vessel. */
+export const START_SPACING_M = 0.5 * NM;
+
+/**
+ * @param {object} p
+ * @param {object} p.area the exercise area (js/areas)
+ * @param {number} p.seed the exercise's seed
+ * @param {string} [p.density] traffic density
+ * @param {number} [p.drill] Imazu case
+ * @param {object} [p.seats] js/net/seats.js
+ */
+export function createWorld({ area, seed, density = 'moderate', drill = 1, seats }) {
+  const scenario = area.scenario;
+  const rho = area.waterDensity ?? scenario.waterDensity ?? RHO_SW;
+  // The traffic is placed for a ship at the area's start, as a single-ship exercise places it.
+  const refSpec = makeShipSpec('container', mulberry32(seed ^ 0x51f15e), { L: OWN_SHIPS.container.L, name: 'Own ship' });
+  const ref = createOwnShip(refSpec, scenario.start(refSpec));
+  const inner = createTraffic(scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
+  const aisRng = mulberry32((seed ^ 0xa15a15) >>> 0);
+  const localMid = area.chart?.mid ?? 271;
+  const helmed = new Map();        // seat → ship in the traffic
+  let host = null;                 // { seat, own } when the instructor has a ship
+  const known = new Set();         // ids every station has been told of
+  let rev = 0;
+  const hits = new Set();          // collision pairs already judged
+
+  const aisFor = (ship) => {
+    const cls = transponderClass(ship.spec.type, ship.spec.L, aisRng);
+    return cls ? staticData(ship, cls, aisRng, localMid) : null;
+  };
+  /** A trainee's ship carries class A under the local flag, with the seat's MMSI, call sign and name. */
+  const seatAis = (ship, seat) => ({ ...staticData(ship, 'A', aisRng, localMid), mmsi: seat.mmsi, callsign: seat.call, name: seat.name });
+
+  function specFor(seat) {
+    const def = Object.hasOwn(OWN_SHIPS, seat.ship) ? OWN_SHIPS[seat.ship] : OWN_SHIPS.container;
+    const spec = makeShipSpec(def.type, mulberry32(seatSpecSeed(seed, seat.seat)), { L: def.L, name: seat.name });
+    spec.designT = spec.T;
+    spec.T = Math.round(loadingCondition(spec, Object.hasOwn(LOADINGS, seat.loading) ? seat.loading : 'loaded', rho).mean * 100) / 100;
+    return spec;
+  }
+
+  const humans = () => [...helmed.values(), ...(host ? [host.own] : [])];
+  /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed. */
+  const wire = (s) => (s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
+
+  /** Afloat with water under her keel, and clear of every other vessel. */
+  function clearAt(spec, pose) {
+    const probe = { ...pose, spec };
+    if (groundingPoints(probe, (e, n) => scenario.isLand(e, n)).length) return false;
+    const depthAt = scenario.seabedAt ?? scenario.heightAt;
+    if (depthAt && -depthAt.call(scenario, pose.e, pose.n) < spec.T + 2) return false;
+    return [...inner.ships, ...humans()].every((o) => o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= START_SPACING_M);
+  }
+
+  /** Where a seat's ship starts: the area's start, or back from it half a mile at a time, clear of everyone. */
+  function startFor(spec) {
+    const base = scenario.start(spec);
+    const h = base.heading * RAD;
+    for (let k = 0; k <= 40; k++) {
+      for (const side of k ? [0, 1, -1] : [0]) {
+        const back = k * START_SPACING_M, across = side * START_SPACING_M;
+        const pose = { ...base, e: base.e - Math.sin(h) * back + Math.cos(h) * across, n: base.n - Math.cos(h) * back - Math.sin(h) * across };
+        if (clearAt(spec, pose)) return pose;
+      }
+    }
+    return { ...base };
+  }
+
+  /** Dead-reckons a helmed ship by dt: her trainee's last report, or the host's bot, or stopped when out. */
+  function reckon(ship, dt) {
+    const seat = seats.get(ship.seat);
+    if (seat?.state === 'out') { ship.speed = 0; ship.rot = 0; return; }
+    if (seat?.state === 'bot') ship.rot *= Math.max(0, 1 - dt / 20);
+    ship.heading = norm360(ship.heading + (ship.rot ?? 0) * dt);
+    const hd = ship.heading * RAD;
+    ship.e += (Math.sin(hd) * ship.speed + (ship.drift?.[0] ?? 0)) * dt;
+    ship.n += (Math.cos(hd) * ship.speed + (ship.drift?.[1] ?? 0)) * dt;
+  }
+
+  /** The traffic as the host's session (or the world alone) steps it. */
+  const traffic = {
+    ships: inner.ships,
+    // Seat ids too: the host's verdicts name a trainee's ship by her seat's id.
+    byId: (id) => helmed.get(seatOf(id)) ?? inner.byId(id),
+    add: inner.add,
+    remove: inner.remove,
+    get time() { return inner.time; },
+    step(dt, own = null, overtaking = null) {
+      for (const ship of helmed.values()) reckon(ship, dt);
+      inner.step(dt, own, overtaking);
+      // Every vessel's AIS particulars are the host's, so all stations see the same MMSI for her.
+      for (const s of inner.ships) if (s.ais === undefined) s.ais = aisFor(s);
+    }
+  };
+  for (const s of inner.ships) s.ais = aisFor(s);
+
+  const world = {
+    traffic,
+    seats,
+    get time() { return inner.time; },
+    get rev() { return rev; },
+    /** The instructor's own ship (her session's `own`), in seat `seat`. */
+    setHostShip(seat, own) {
+      host = { seat, own };
+      own.seat = seat.seat;
+      own.ais = seatAis(own, seat);
+    },
+    /** The particulars and start of a seat's ship. */
+    seatSpec: specFor,
+    startFor,
+    /** Puts a seat's ship in the traffic at `pose` ({e, n, heading, speed?}). */
+    addSeat(seat, pose) {
+      const spec = specFor(seat);
+      const ship = createOwnShip(spec, { ...pose, telegraph: pose.telegraph ?? 0 });
+      // The traffic gives her its own id; on the wire she is her seat's.
+      Object.assign(ship, { seat: seat.seat, mode: 'helmed', status: 'underway', rot: 0, drift: [0, 0], net: { n: -1, t: inner.time, at: inner.time, strikes: 0 } });
+      if (pose.speed !== undefined) ship.speed = pose.speed;
+      ship.entryId = colregEntryId(spec, 'underway');
+      ship.ais = seatAis(ship, seat);
+      inner.add(ship);
+      helmed.set(seat.seat, ship);
+      return ship;
+    },
+    shipOf: (seat) => helmed.get(seat) ?? null,
+    /**
+     * A station's report (decoded `b3d:own`) for its seat. Returns 'ok', 'stale' (an older report),
+     * 'refused' (beyond what her ship can do: kept out) or 'bot' (refused too often: the seat is the
+     * host's to steer from now).
+     */
+    report(seat, msg) {
+      const ship = helmed.get(seat.seat);
+      if (!ship || seat.state !== 'human') return 'stale';
+      if (msg.n <= ship.net.n) return 'stale';
+      const t = msg.k * STEP;
+      const p = msg.pose, g = REFEREE_GUIDE;
+      const vmax = ship.spec.maxSpeedKn * KN * g.speedMargin;
+      // Her station's time is her word: the host bounds it by its own (no report from far ahead of the
+      // host, none older than the last taken) and by the host time gone since the last one.
+      const timeOk = t <= inner.time + g.leadS && t >= ship.net.t;
+      const since = Math.max(0, Math.min(t - ship.net.t, inner.time - ship.net.at + 2));
+      const reach = (Math.max(Math.abs(ship.net.v ?? ship.speed), Math.abs(p.speed)) + g.driftMs) * since * g.jumpFactor + g.jumpM;
+      const from = ship.net.fix ?? ship;
+      // Under way, or at anchor and all but stopped: not under command and the like are the host's to say.
+      const statusOk = p.status === 'underway' || (p.status === 'anchored' && Math.abs(p.speed) < 1);
+      const ok = timeOk && statusOk && Math.abs(p.speed) <= vmax && Math.hypot(p.drift[0], p.drift[1]) <= g.driftMs && Math.hypot(p.e - from.e, p.n - from.n) <= reach;
+      if (!ok) {
+        ship.net.strikes++;
+        if (ship.net.strikes >= g.strikes) { seats.release(seat.peer); return 'bot'; }
+        return 'refused';
+      }
+      ship.net.n = msg.n;
+      ship.net.t = t;
+      ship.net.at = inner.time;
+      ship.net.v = p.speed;
+      ship.net.fix = { e: p.e, n: p.n };
+      Object.assign(ship, { e: p.e, n: p.n, heading: p.heading, speed: p.speed, rot: p.rot, drift: p.drift });
+      if (ship.status !== p.status) { ship.status = p.status; ship.entryId = colregEntryId(ship.spec, p.status); }
+      ship.controls = msg.controls;
+      // Her report is of station time `t`; the host may be ahead: carry her on to now.
+      const ahead = inner.time - t;
+      if (ahead > 0 && ahead < 10) reckon(ship, ahead);
+      return 'ok';
+    },
+    /** The snapshot at host step `k`. */
+    snapshot(k, w, p) {
+      const rows = [];
+      for (const ship of helmed.values()) rows.push(wire(ship));
+      if (host) rows.push(wire(host.own));
+      const ai = inner.ships.filter((s) => s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
+      return encodeSnap({ k, w, p, r: rev, humans: rows, ai });
+    },
+    /** Every vessel the stations should know, as ships (the host's own ship under her seat id). */
+    all() {
+      const list = inner.ships.filter((s) => s.alive !== false).map(wire);
+      if (host) list.push(wire(host.own));
+      return list;
+    },
+    /** Steps the world when the instructor only watches (her own ship's session steps it otherwise). */
+    step(dt) { traffic.step(dt, null); },
+    /** What changed in the list since the last call (null for nothing), as a `b3d:ships` message. */
+    shipsDelta() {
+      const list = world.all();
+      const ids = new Set(list.map((s) => s.id));
+      const add = list.filter((s) => !known.has(s.id));
+      const del = [...known].filter((id) => !ids.has(id));
+      if (!add.length && !del.length) return null;
+      for (const s of add) known.add(s.id);
+      for (const id of del) known.delete(id);
+      rev++;
+      return encodeShips({ r: rev, add, del });
+    },
+    /**
+     * The whole list at the present revision, for a station that joins or missed one: the ships every
+     * station has been told of (one added since comes to all of them in the next delta).
+     */
+    shipsFull() {
+      return encodeShips({ r: rev, full: true, add: world.all().filter((s) => known.has(s.id)) });
+    },
+    /**
+     * Collisions the host judges for every seat's ship (the trainees' and the instructor's): with the
+     * traffic and with each other. Each pair once. Returns [{seat, with, text}], one per seat hit.
+     */
+    collisions() {
+      const out = [];
+      const others = [...inner.ships, ...(host ? [host.own] : [])];
+      for (const ship of humans()) {
+        const seat = seats.get(ship.seat);
+        if (!seat || seat.state === 'out') continue;
+        for (const o of others) {
+          if (o === ship || o.alive === false) continue;
+          const a = wire(ship).id, b = wire(o).id;
+          const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+          if (hits.has(key)) continue;
+          if (Math.abs(o.e - ship.e) > 600 || Math.abs(o.n - ship.n) > 600) continue;
+          if (!shipsCollide(ship, o)) continue;
+          hits.add(key);
+          out.push({ seat: seat.seat, with: b, text: `Collision with ${o.spec.name}.` });
+          const os = o.seat !== undefined ? seats.get(o.seat) : null;
+          if (os && os.state !== 'out') out.push({ seat: os.seat, with: a, text: `Collision with ${ship.spec.name}.` });
+        }
+      }
+      return out;
+    },
+    /** A seat's run is over: her ship lies stopped where she is, not under command. */
+    out(seat) {
+      seats.out(seat.seat);
+      const ship = helmed.get(seat.seat) ?? (host?.seat === seat ? host.own : null);
+      if (ship) { ship.speed = 0; ship.rot = 0; ship.drift = [0, 0]; ship.status = 'nuc'; ship.entryId = colregEntryId(ship.spec, 'nuc'); }
+    }
+  };
+  // Revision 0 is the traffic as the world begins; every ship after it comes to all stations in a delta.
+  for (const s of world.all()) known.add(s.id);
+  return world;
+}
