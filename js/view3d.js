@@ -943,12 +943,15 @@ export async function createView3d({ host, entries, lite = false }) {
     get renders() { return renders; },
     get mobCinematic() { return mobCinematic; },
     playRecovery(info) {
+      // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.
+      if (!visible) return Promise.resolve({ skipped: true, cancelled: false });
       mobCinematic ??= createMobCinematic(THREE, {
         onStateChange: (on) => { paused = on ? false : !visible; }
       });
       return mobCinematic.play(info ?? session);
     },
     setSession(s) {
+      mobCinematic?.cancel();
       clearShips();
       session = s;
       if (!s) return;
@@ -960,7 +963,13 @@ export async function createView3d({ host, entries, lite = false }) {
     },
     setConditions,
     setDaylight(mode) { scene.setDaylight(mode === 'day' ? 'day' : 'night'); },
-    setVisible(on) { visible = on; setRunning(true); },
+    setVisible(on) {
+      visible = on;
+      // Leaving the window (a layout key) ends the cinematic: hidden, its clock would stop and the
+      // debrief never come.
+      if (!on) mobCinematic?.cancel();
+      setRunning(true);
+    },
     setLook({ yaw = look.yaw, pitch = look.pitch, fov = look.fov } = {}) {
       look.yaw = norm360(yaw + 180) - 180;
       look.pitch = clamp(pitch, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);

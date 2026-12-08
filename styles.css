@@ -3324,7 +3324,8 @@ html[data-daylight="night"] .simctl button.primary:hover {
   body:has(.mob-block:not([hidden])) .coach { left: 12px; transform: none; width: max(220px, min(540px, calc(100vw - 316px))); }
 }
 @media (max-width: 640px) {
-  /* A phone: the panel sits at the bottom, and the page scrolls clear of it. */
+  /* A phone: the panel sits at the bottom; body is 100% high and border-box, so the layout above
+     gives up the panel's height rather than going under it. */
   .mob-block { top: auto; bottom: 12px; }
   body:has(.mob-block:not([hidden])) { padding-bottom: 136px; }
   body:has(.mob-block:not([hidden])) .coach { width: calc(100vw - 24px); }

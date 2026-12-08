@@ -608,10 +608,12 @@ export function createMobVisual(THREE, parent) {
   const boatStrobeGlow = makeGlowSprite(0xff9a24, 12);
   boatStrobeGlow.position.copy(boatStrobeBulb.position);
 
-  // Soft boat cockpit working light at night (intensity 0 by day -> zero shader recompiles).
+  // Soft boat cockpit working light at night. Both point lights hang on the always-visible group and
+  // follow the boat and the davit each frame, dark by intensity 0: three counts the lights of visible
+  // objects only, so lights inside the boat or davit (hidden and shown in the drill) would change the
+  // light count and recompile every lit material. Once the visual is built the count stays the same.
   const boatPointLight = new THREE.PointLight(0xffe8c2, 0, 16, 1.4);
-  boatPointLight.position.set(0, 2.35, -0.4);
-  boat.add(boatMastBulb, boatMastGlow, boatStrobeBulb, boatStrobeGlow, boatPointLight);
+  boat.add(boatMastBulb, boatMastGlow, boatStrobeBulb, boatStrobeGlow);
 
   // Bow wave attached to boat; stern wake ribbon sits in world space so it drapes over waves.
   const wakeGeo = track(buildWakeGeometry(THREE));
@@ -691,8 +693,6 @@ export function createMobVisual(THREE, parent) {
   }
   // Embarkation floodlight PointLight illuminating the hull side, falls and rescue boat at night.
   const davitLight = new THREE.PointLight(0xffe4b5, 0, 58, 1.1);
-  davitLight.position.set(3.2, 3.2, 0);
-  davitArms.add(davitLight);
   davit.add(davitArms);
 
   // Twin vertical wire falls (unit height cylinder stretched dynamically from boat hooks to davit sheaves).
@@ -704,7 +704,7 @@ export function createMobVisual(THREE, parent) {
   fallFwd.visible = false;
   fallAft.visible = false;
 
-  group.add(person, buoy, smokeMesh, boat, wakeMesh, sprayMesh, davit, fallFwd, fallAft);
+  group.add(person, buoy, smokeMesh, boat, wakeMesh, sprayMesh, davit, fallFwd, fallAft, boatPointLight, davitLight);
 
   /* ── Scratch objects (reused every frame — zero allocations) ────────── */
 
@@ -974,7 +974,7 @@ export function createMobVisual(THREE, parent) {
 
         let frac = 0;
         if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = mob.falls != null ? FALLS_HOLD : clamp((b.launchAt - t) / MOB_GUIDE.lowerS, 0, 1);
+        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / MOB_GUIDE.lowerS, FALLS_HOLD, 1);
         else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
 
         const topY = Math.min(_sheaveFwd.y, _sheaveAft.y) - 3.6;
@@ -999,6 +999,8 @@ export function createMobVisual(THREE, parent) {
           updateGlow(davitLampGlows[i], davitLampBulbs[i], true, nightMix, cam, fogFar, 0.82, 4.2);
         }
         davitLight.intensity = nightMix > 0.02 ? (cineOn ? 24 : 15) * nightMix : 0;
+        // 3.2 m outboard and up on the davit arms (turned half round to starboard).
+        davitLight.position.set(outSign * 3.2, 3.2, 0).applyQuaternion(davit.quaternion).add(davit.position);
       } else if (onFalls) {
         davit.visible = false;
         fallFwd.visible = false;
@@ -1006,7 +1008,7 @@ export function createMobVisual(THREE, parent) {
         davitLight.intensity = 0;
         let frac = 0;
         if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = mob.falls != null ? FALLS_HOLD : clamp((b.launchAt - t) / MOB_GUIDE.lowerS, 0, 1);
+        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / MOB_GUIDE.lowerS, FALLS_HOLD, 1);
         else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
         boatY = frac * deckY;
         boat.position.set(boatX, boatY, boatZ);
@@ -1035,6 +1037,7 @@ export function createMobVisual(THREE, parent) {
       const strobeOn = fract(elapsed * 1.4) < 0.22;
       updateGlow(boatStrobeGlow, boatStrobeBulb, strobeOn, nightMix, cam, fogFar, 0.55, 3.8);
       boatPointLight.intensity = nightMix > 0.02 ? (cineOn ? 5.5 : 3.2) * nightMix : 0;
+      boatPointLight.position.set(0, 2.35, -0.4).applyEuler(boat.rotation).add(boat.position);
 
       /* ── White bow wave, stern wake & bow spray while running ── */
       const speedMs = onFalls ? 0 : (b?.speed ?? 0);
@@ -1114,6 +1117,8 @@ export function createMobVisual(THREE, parent) {
     dispose() {
       parent.remove(group);
       for (const d of disposables) d.dispose();
+      smokeMesh.dispose();
+      sprayMesh.dispose();
     }
   };
 }

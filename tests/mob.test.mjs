@@ -116,6 +116,17 @@ test('man overboard: the recovery turns told apart from the heading trace', () =
   const stopped = trace([[255, 35], [410, 35]]).map((p, i) => ({ ...p, stop: i >= 127 }));
   assert.equal(classifyTurn(stopped, 0).kind, 'anderson');
   assert.equal(classifyTurn(trace([[255, 35], [410, 35]]), 0).kind, 'other');
+  // Stop rung with the helm hard over the other way is a Scharnow coming back, not an Anderson.
+  const scharnow = trace([[240, 35], [180, -35]]).map((p) => ({ ...p, stop: p.rudder < 0 }));
+  assert.equal(classifyTurn(scharnow, 0).kind, 'scharnow');
+  // A Scharnow is made coming back from beyond the reciprocal, not with the counter put on.
+  assert.notEqual(classifyTurn(trace([[212, 35], [216, -35]]), 0).kind, 'scharnow');
+  // Countered early, midships coming back and Stop rung: still a Scharnow.
+  const early = trace([[215, 35], [200, -35], [150, 0]]).map((p) => ({ ...p, stop: p.rudder === 0 }));
+  assert.equal(classifyTurn(early, 0).kind, 'scharnow', classifyTurn(early, 0).label);
+  // Cut short with the counter still hard over: not an Anderson; a check of the swing still is.
+  assert.equal(classifyTurn(trace([[240, 35], [236, -35]]), 0).kind, 'other');
+  assert.equal(classifyTurn(trace([[250, 35], [266, -15]]), 0).kind, 'anderson');
 });
 
 test('man overboard: the boat ordered away early does not cut the Williamson short', () => {
@@ -155,6 +166,22 @@ test('man overboard: the rudder row counts the first order for the person, not o
   m2.start({ side: -1, time: 0 });
   m2.step(1, 1, {});
   assert.equal(m2.firstRudder, null, '25° on at the report is not an order');
+  // Easing 25° away from the person through 20° to midships, then on round to port: the port order counts.
+  for (const [i, deg] of [20, 15, 10, 5, 0, -5, -10, -15, -20, -25].entries()) { h.helm = deg; h.rudder = deg; m2.step(1, 2 + i, {}); }
+  assert.deepEqual(m2.firstRudder, { t: 10, side: -1 }, 'easing the helm is not an order to the old side');
+});
+
+test('man overboard: hard over from the autopilot is the first rudder order', () => {
+  const s = drill();
+  const side = s.mob.side;
+  s.steering.setMode('auto');
+  run(s, 3);
+  assert.equal(s.mob.firstRudder, null, 'the autopilot holding her course');
+  const t = s.time - s.mob.reportAt;
+  s.setHelm(side * 35);
+  run(s, 1);
+  assert.equal(s.mob.firstRudder?.side, side, 'the order that takes over from the autopilot');
+  assert.ok(Math.abs(s.mob.firstRudder.t - t) <= 0.5, `${s.mob.firstRudder.t} s`);
 });
 
 test('man overboard: an Anderson turn in a session, checked with the helm the other way', () => {

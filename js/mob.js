@@ -76,7 +76,7 @@ const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart
  *   side +1 starboard, −1 port; counterAt the swing (°) when the rudder went the other way; turned the net change
  */
 export function classifyTurn(trace, h0) {
-  let c = 0, prev = h0, side = 0, peak = 0, counterAt = null, turned = 0, quietFrom = null;
+  let c = 0, prev = h0, side = 0, peak = 0, top = 0, counterAt = null, turned = 0, quietFrom = null, last = null;
   const out = (kind, label) => ({ kind, side, counterAt, turned, label });
   const anderson = () => out('anderson', `Anderson turn (${Math.round(peak)}° one way)`);
   // The helm order when the trace has it (the rudder lags the order, more on a big ship).
@@ -93,6 +93,9 @@ export function classifyTurn(trace, h0) {
     if (!side && Math.abs(c) >= SIDE_DEG) side = Math.sign(c);
     if (!side) continue;
     turned = side * c;
+    // The most she has swung, the counter or not: a Scharnow comes back from it.
+    top = Math.max(top, turned);
+    last = p;
     if (counterAt === null) {
       peak = Math.max(peak, turned);
       if (Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10 && peak >= 20) counterAt = peak;
@@ -101,17 +104,23 @@ export function classifyTurn(trace, h0) {
       // Williamson: swung back across the original heading to the reciprocal on the other side.
       if (turned < 0 && counterAt >= 40 && counterAt <= 90) return out('williamson', `Williamson turn (other way at ${Math.round(counterAt)}°)`);
       // Scharnow: on round, and back to the reciprocal from beyond it.
-      if (turned > 0 && counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
+      if (turned > 0 && turned <= top - 20 && counterAt >= 200 && counterAt <= 290) return out('scharnow', `Scharnow turn (other way at ${Math.round(counterAt)}°)`);
     }
     // Anderson: done once the helm is near midships for a while, or the engine is stopped.
     if (andersonLike()) {
       const quiet = Math.abs(order(p)) <= 10;
+      const against = Math.sign(order(p)) === -side && Math.abs(order(p)) >= 10;
       quietFrom = quiet ? quietFrom ?? p.t : null;
-      if (p.stop || (quiet && p.t - quietFrom >= ANDERSON_QUIET_S)) return anderson();
+      // Stop with the helm hard over the other way, or once she is swinging back, is a Scharnow coming
+      // back, not an Anderson done.
+      if ((p.stop && !against && turned > top - 10) || (quiet && p.t - quietFrom >= ANDERSON_QUIET_S)) return anderson();
     }
   }
   if (!side || peak < SIDE_DEG) return out('none', 'No turn');
-  if (andersonLike()) return anderson();
+  // Cut short with the helm still hard over the other way (a Scharnow's counter, not a check of the
+  // swing), it is not an Anderson.
+  const cut = last && Math.sign(order(last)) === -side && Math.abs(order(last)) >= MOB_GUIDE.rudderDeg;
+  if (andersonLike() && !cut) return anderson();
   if (counterAt === null && peak > ANDERSON_MAX) return out('other', `A round turn of ${Math.round(peak)}°`);
   return out('other', counterAt === null ? `A turn of ${Math.round(peak)}° one way` : `A turn the other way at ${Math.round(counterAt)}°`);
 }
@@ -155,7 +164,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       m.fallTime = time;
       m.reportAt = time;
       m.h0 = own.heading;
-      m.baseHelm = steerMode() === 'auto' ? null : own.helm ?? own.rudder ?? 0;
+      m.baseHelm = steerMode() === 'auto' ? Math.round(own.rudder ?? 0) : own.helm ?? own.rudder ?? 0;
       m.boat.readyAt = time + MOB_GUIDE.readyS;
       // The lookout's report; the MOB alarm itself is the bridge's alert (recorded once, by BAM).
       record?.event(time, 'note', `Man overboard, ${m.side > 0 ? 'starboard' : 'port'} side! (lookout)`);
@@ -222,13 +231,14 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       // The rudder order, not the rudder: a big ship's rudder takes seconds to get there.
       const helm = own.helm ?? own.rudder ?? 0;
       // The turn (classifyTurn latches each kind once it is made, so the trace runs on).
-      trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0, helm, stop: own.telegraph === 0 });
+      trace.push({ t: time, heading: own.heading, rudder: own.rudder ?? 0, helm, stop: own.telegraph <= 0 });
       // The first rudder order for the person: a change from what was on at the report, and not the
-      // autopilot's (taking hand steering puts on what the rudder had, which is not an order either).
-      const mode = steerMode();
-      if (mode === 'auto') m.baseHelm = null;
-      else if (m.baseHelm === null) m.baseHelm = helm;
-      else if (!m.firstRudder && helm !== m.baseHelm && Math.abs(helm) >= MOB_GUIDE.rudderDeg) m.firstRudder = { t: since, side: Math.sign(helm) };
+      // autopilot's. On the autopilot the base follows the rudder, which is what taking hand steering
+      // puts on, so a hard-over order that takes over from the autopilot counts and the take-over alone
+      // does not. Easing the helm towards midships is not an order to that side either.
+      if (steerMode() === 'auto') m.baseHelm = Math.round(own.rudder ?? 0);
+      else if (!m.firstRudder && Math.abs(helm) >= MOB_GUIDE.rudderDeg && Math.abs(helm - m.baseHelm) >= 2
+        && (Math.sign(helm) !== Math.sign(m.baseHelm) || Math.abs(helm) > Math.abs(m.baseHelm))) m.firstRudder = { t: since, side: Math.sign(helm) };
       // The person and the lifebuoy drift: the current, and downwind with the leeway (the buoy after the
       // person is picked up too).
       const p = m.person;

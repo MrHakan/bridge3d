@@ -715,6 +715,45 @@ try {
     await page.waitForSelector('#result[open]', { timeout: T(10000) });
     await page.keyboard.press('Escape');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // A layout key during the cinematic ends it and the debrief comes; recovered on the ECDIS layout,
+    // the debrief comes straight away.
+    const recover = () => page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      const d = (a, b) => ((b - a) % 360 + 540) % 360 - 180;
+      const until = (c, lim = 3600) => { const end = s.time + lim; while (!c() && s.time < end && !s.result) s.step(); };
+      until(() => s.mob.state === 'overboard', 400);
+      const side = s.mob.side, h0 = s.mob.h0;
+      s.setHelm(side * 35); until(() => side * d(h0, s.own.heading) >= 60, 600);
+      s.setHelm(-side * 35); until(() => Math.abs(d(h0 + 180, s.own.heading)) <= 20, 900);
+      s.setHelm(0); s.setTelegraph(0); until(() => s.sensors().stw <= 5, 1800);
+      s.mob.launch(s.time, s.sensors().stw);
+      until(() => !!s.result, 3600);
+    });
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await recover();
+    await page.waitForSelector('#mob-cinematic:not([hidden])', { timeout: T(15000) });
+    await page.keyboard.press('2');
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.mobCinematic ?? null), null, 'the cinematic let go of the page');
+    assert.equal(await page.evaluate(() => bridge3d.view3d.mobCinematic.active), false);
+    await page.keyboard.press('Escape');
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: 60000 });
+    await page.keyboard.press('2');
+    await page.evaluate(() => {
+      globalThis.cineSeen = false;
+      new MutationObserver(() => { if (document.documentElement.dataset.mobCinematic) globalThis.cineSeen = true; })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-mob-cinematic'] });
+    });
+    await recover();
+    await page.waitForSelector('#result[open]', { timeout: T(10000) });
+    assert.equal(await page.evaluate(() => globalThis.cineSeen), false, 'no cinematic where the window is not shown');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('1');
   });
 
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
