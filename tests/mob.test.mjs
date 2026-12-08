@@ -121,6 +121,12 @@ test('man overboard: the recovery turns told apart from the heading trace', () =
   assert.equal(classifyTurn(scharnow, 0).kind, 'scharnow');
   // A Scharnow is made coming back from beyond the reciprocal, not with the counter put on.
   assert.notEqual(classifyTurn(trace([[212, 35], [216, -35]]), 0).kind, 'scharnow');
+  // Countered early, midships coming back and Stop rung: still a Scharnow.
+  const early = trace([[215, 35], [200, -35], [150, 0]]).map((p) => ({ ...p, stop: p.rudder === 0 }));
+  assert.equal(classifyTurn(early, 0).kind, 'scharnow', classifyTurn(early, 0).label);
+  // Cut short with the counter still hard over: not an Anderson; a check of the swing still is.
+  assert.equal(classifyTurn(trace([[240, 35], [236, -35]]), 0).kind, 'other');
+  assert.equal(classifyTurn(trace([[250, 35], [266, -15]]), 0).kind, 'anderson');
 });
 
 test('man overboard: the boat ordered away early does not cut the Williamson short', () => {
