@@ -401,6 +401,9 @@ try {
     // A first visit, in a context of its own: the page loads the terrain atlases before the service worker
     // takes it over, and they must still be cached for the offline start (CI's software renderer showed
     // them answered 504 offline when the suite's earlier pages had not cached them).
+    // Only this page runs the bridge: with the previous step's 3D still running in the other context, the
+    // new context's service worker sat 'installing' past a minute.
+    await page.goto('about:blank');
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     ctx.setDefaultTimeout(T(30000));
     // The worst first visit on any machine: the worker registers only once the page has its atlases.
