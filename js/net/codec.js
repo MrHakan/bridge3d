@@ -1,8 +1,9 @@
 // Wire formats for the multiplayer bridge (M15). The host (the instructor's station) and the ships'
 // stations exchange `b3d:*` messages over the site's netplay. Everything that arrives passes through
 // here: a message that does not decode is dropped (null), and every number is checked and clamped.
-import { SHIP_TYPES, STATUSES, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
+import { SHIP_TYPES, STATUSES, OWN_SHIPS, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
 import { aisText } from '../ais.js';
+import { LOADINGS } from '../keel.js';
 
 export const NET_VERSION = 1;
 /** The most ships one snapshot or ships message carries (traffic and trainees). */
@@ -67,9 +68,9 @@ export function decodePose(row, human = false, withId = false) {
  * The host's snapshot: host step `k` (STEP each), warp factor `w`, paused `p`, every trainee's ship
  * (`humans`, with ids) and the moving traffic (`ai`). Ships at anchor or alongside come in `b3d:ships`.
  */
-export function encodeSnap({ k, w, p, humans = [], ai = [] }) {
+export function encodeSnap({ k, w, p, r = 0, humans = [], ai = [] }) {
   return {
-    k, w, p: p ? 1 : 0,
+    k, w, p: p ? 1 : 0, r,
     h: humans.slice(0, MAX_SEATS).map((s) => [s.id, ...encodePose(s, true)]),
     a: ai.slice(0, MAX_SHIPS).map((s) => [s.id, ...encodePose(s)])
   };
@@ -77,12 +78,12 @@ export function encodeSnap({ k, w, p, humans = [], ai = [] }) {
 
 export function decodeSnap(m) {
   if (!m || typeof m !== 'object') return null;
-  if (!isInt(m.k, 0, 1e9) || !WARP_FACTORS.includes(m.w) || (m.p !== 0 && m.p !== 1)) return null;
+  if (!isInt(m.k, 0, 1e9) || !WARP_FACTORS.includes(m.w) || (m.p !== 0 && m.p !== 1) || !isInt(m.r, 0, 1e9)) return null;
   if (!Array.isArray(m.h) || !Array.isArray(m.a) || m.h.length > MAX_SEATS || m.a.length > MAX_SHIPS) return null;
   const humans = m.h.map((r) => decodePose(r, true, true));
   const ai = m.a.map((r) => decodePose(r, false, true));
   if (humans.some((x) => !x || seatOf(x.id) === null) || ai.some((x) => !x || x.id < 0)) return null;
-  return { k: m.k, w: m.w, p: m.p === 1, humans, ai };
+  return { k: m.k, w: m.w, p: m.p === 1, r: m.r, humans, ai };
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
@@ -171,7 +172,9 @@ export function decodeShip(m) {
  * gone (`del`). A station that misses a revision asks for the whole list again.
  */
 export function encodeShips({ r, full = false, add = [], del = [] }) {
-  return { r, full: full ? 1 : 0, add: add.slice(0, MAX_SHIPS + MAX_SEATS).map(encodeShip), del: del.slice(0, MAX_SHIPS + MAX_SEATS) };
+  // A ship whose particulars are not numbers would make the whole list undecodable: she is left out.
+  const sound = add.filter((s) => Number.isFinite(s.spec?.L) && Number.isFinite(s.spec?.T));
+  return { r, full: full ? 1 : 0, add: sound.slice(0, MAX_SHIPS + MAX_SEATS).map(encodeShip), del: del.slice(0, MAX_SHIPS + MAX_SEATS) };
 }
 
 export function decodeShips(m) {
@@ -181,4 +184,22 @@ export function decodeShips(m) {
   const add = m.add.map(decodeShip);
   if (add.some((s) => !s)) return null;
   return { r: m.r, full: m.full === 1, add, del: m.del };
+}
+
+/** A rejoin proof or its hash: 64 hex digits. */
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** A station asks for a seat: her ship's type, loading and name, and (back after a reload) her rejoin hash. */
+export function encodeHello({ ship, loading, name, rejoin = null }) {
+  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}) };
+}
+
+/** The inverse of encodeHello: null for anything malformed, `{mismatch: true}` for another version. */
+export function decodeHello(m) {
+  if (!m || typeof m !== 'object') return null;
+  if (m.v !== NET_VERSION) return { mismatch: true };
+  if (typeof m.ship !== 'string' || !Object.hasOwn(OWN_SHIPS, m.ship)) return null;
+  if (typeof m.loading !== 'string' || !Object.hasOwn(LOADINGS, m.loading)) return null;
+  if (typeof m.name !== 'string' || (m.rejoin !== undefined && (typeof m.rejoin !== 'string' || !HEX64.test(m.rejoin)))) return null;
+  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null };
 }
