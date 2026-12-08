@@ -334,7 +334,7 @@ test('stopping from speed: either signal is right while the STW still reads betw
   b.to(720);
   assert.equal(b.log.wrong.length, 1);
   assert.equal(fogRows(b.log)[0].pass, false);
-  assert.match(fogRows(b.log)[0].label, /Rule 35, at most 2 min apart; guide: making way over 0\.5 kn, stopped under 0\.05 kn, either between and 2 min after a change/);
+  assert.match(fogRows(b.log)[0].label, /Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over 0\.5 kn, stopped under 0\.05 kn, either between and 2 min after a change/);
 });
 
 test('a speed the STW readout shows as 0.5 kn is not making way: either signal is right there', () => {

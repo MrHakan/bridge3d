@@ -416,7 +416,7 @@ export function createCoach() {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
       text: (c0) => {
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
-        return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
+        return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes; stopped: two; at anchor: the bell rung rapidly every minute, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
       }
     },
     {

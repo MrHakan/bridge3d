@@ -53,6 +53,10 @@ export const ANCHOR_GUIDE = Object.freeze({
   broughtUpS: 30,
   /** The drill's berth: the anchor within this of its centre (m). Guide. */
   berthM: 185,
+  /** The berth no deeper than her whole cable at this scope (cable : depth). Guide. */
+  berthScope: 5,
+  /** The berth's swing circle: water at least her draught and this share of it everywhere. Guide. */
+  swingUkc: 0.2,
   /** The drill ends this long after she is brought up, if the anchor holds (s). */
   holdS: 600
 });
@@ -287,7 +291,7 @@ export function createAnchors(o) {
     const a = sideOf(id);
     if (a.state === 'stowed' || a.state === 'clearing' || a.state === 'lost' || a.state === 'falling' || a.gear === 'run') return false;
     if (a.state === 'ready') a.state = 'hanging';
-    a.gear = 'walk'; a.walked = true;
+    a.gear = 'walk'; a.walked = true; a.heaveFrom = null;
     a.target = shackles != null ? shackles * SHACKLE : a.state === 'hanging' ? Infinity : a.target;
     order(a, shackles != null ? `Walk back the ${sideName(a.side).toLowerCase()} anchor to ${fmtSh(a.target)}` : `Walk back the ${sideName(a.side).toLowerCase()} anchor to the bottom`);
     return true;
@@ -298,6 +302,8 @@ export function createAnchors(o) {
     const a = sideOf(id);
     if (a.state === 'stowed' || a.state === 'clearing' || a.state === 'housing' || a.state === 'lost' || a.gear === 'run') return false;
     a.target = clamp(shackles, 0, gear.shackles) * SHACKLE;
+    // The heave's clock and its overload window start again at the next heave.
+    if (a.gear === 'heave') a.heaveFrom = null;
     if (a.state === 'down' && a.gear !== 'run') a.gear = a.out < a.target ? 'surge' : 'brake';
     order(a, `${sideName(a.side)} anchor: ${fmtSh(a.target)} in the water`);
     return true;
@@ -307,7 +313,7 @@ export function createAnchors(o) {
     const a = sideOf(id);
     // A running cable is past what the brake can check (the deep-water lesson): it runs to the bitter end.
     if (a.state === 'stowed' || a.state === 'clearing' || a.state === 'lost' || a.gear === 'run') return false;
-    a.gear = 'brake'; a.target = a.out; a.stalled = false;
+    a.gear = 'brake'; a.target = a.out; a.stalled = false; a.heaveFrom = null;
     order(a, `Hold on the ${sideName(a.side).toLowerCase()} cable`);
     return true;
   }
@@ -381,8 +387,10 @@ export function createAnchors(o) {
             say(`Forecastle: ${sideName(a.side).toLowerCase()} anchor walked back to just clear of the bottom, ${fmtSh(a.out)}.`);
           }
           if (a.z >= depth) {
+            // Only a free fall runs away; walked to the bottom later, an old let-go is history.
+            const fell = a.state === 'falling';
             a.z = depth; a.state = 'down'; a.downAt = t; a.out = depth + hawseH;
-            if (a.letGo && depth - a.letGo.fromZ > ANCHOR_GUIDE.runAwayDepth) { a.gear = 'run'; say(`Forecastle: the ${sideName(a.side).toLowerCase()} cable is running away: the brake cannot check it!`); }
+            if (fell && a.letGo && depth - a.letGo.fromZ > ANCHOR_GUIDE.runAwayDepth) { a.gear = 'run'; say(`Forecastle: the ${sideName(a.side).toLowerCase()} cable is running away: the brake cannot check it!`); }
             else {
               a.gear = a.gear === 'walk' && a.target !== Infinity ? 'walk' : a.target > a.out ? 'surge' : 'brake';
               say(`Forecastle: ${sideName(a.side).toLowerCase()} anchor on the bottom, ${fmtSh(a.out)} in the water.`);
@@ -511,8 +519,10 @@ export function createAnchors(o) {
     u += (Fu / (1.05 * m)) * dt;
     v += (Fv / (1.8 * m)) * dt;
     if (!down) {
-      // Off the bottom: her way through the water takes the surge back; the sideways part dies away.
-      own.speed += u; u = 0;
+      // Off the bottom: the wind's and waves' push sets her over the ground (her drift), not through the
+      // log: stopped and blown astern she is not making way. Once she has way on, or no anchor is
+      // cleared away, the drift dies away; the sideways part always does.
+      if (env1 === 0) u *= Math.exp(-dt / 30);
       v *= Math.exp(-dt / 60);
     }
     dv[0] = u * hx + v * hy; dv[1] = u * hy - v * hx;
@@ -589,21 +599,33 @@ export const BERTH_SEARCH_NM = 4;
 /**
  * The anchor berth for the drill: the centre of the nearest charted anchorage in 10 m to the depth
  * her cable suits (`maxDepth`), or else the nearest open water, ahead of her first, in the berth's
- * depths with room to swing. Never in the traffic lanes or a narrow channel (Rules 9(g), 10(g)):
- * `inLanes(e, n)` says where those are.
+ * depths. Either way with room to swing: within `swing(depth)` metres of the centre (the berth, her
+ * cable's reach and her length) no land, and at least `keel` metres of water everywhere. Never in the
+ * traffic lanes or a narrow channel (Rules 9(g), 10(g)): `inLanes(e, n)` says where those are (with
+ * the lane guide's margin, wider than any swing), and on the chart (`onChart`).
  * @returns {{e:number, n:number, r:number, depth:number, name:string} | null} null when there is none
  */
-export function pickBerth(area, own, depthAt, isLand, { inLanes = () => false, maxDepth = BERTH_DEPTH[1], onChart = () => true } = {}) {
+export function pickBerth(area, own, depthAt, isLand, {
+  inLanes = () => false, maxDepth = BERTH_DEPTH[1], onChart = () => true, swing = () => 500, keel = 0
+} = {}) {
   const deep = (e, n) => Math.max(0, -depthAt(e, n));
   // On the chart with a kilometre to spare: beyond its grid the soundings only repeat its edge.
   const charted = (e, n) => onChart(e - 1000, n - 1000) && onChart(e + 1000, n + 1000);
-  const clear = (e, n, r) => {
-    for (let k = 0; k < 8; k++) {
-      const a = (k * Math.PI) / 4;
-      if (isLand(e + Math.sin(a) * r, n + Math.cos(a) * r)) return false;
+  // The swing circle: three rings of 16 bearings, every point afloat with `keel` under her.
+  const roomToSwing = (e, n, d) => {
+    const R = swing(d);
+    for (let ring = 1; ring <= 3; ring++) {
+      const r = (R * ring) / 3;
+      for (let k = 0; k < 16; k++) {
+        const a = (k * Math.PI) / 8;
+        const x = e + Math.sin(a) * r, y = n + Math.cos(a) * r;
+        if (isLand(x, y) || deep(x, y) < keel || !onChart(x, y)) return false;
+      }
     }
     return true;
   };
+  const fits = (e, n, d, least) => d >= least && d >= keel && d <= maxDepth + 0.5 && !isLand(e, n)
+    && !inLanes(e, n) && charted(e, n) && roomToSwing(e, n, d);
   let best = null;
   for (const a of area.chart?.anchorages ?? []) {
     const r = a.ring;
@@ -612,21 +634,23 @@ export function pickBerth(area, own, depthAt, isLand, { inLanes = () => false, m
     for (let k = 0; k < r.length; k += 2) { e += r[k]; n += r[k + 1]; }
     e /= r.length / 2; n /= r.length / 2;
     const d = deep(e, n), far = Math.hypot(e - own.e, n - own.n);
-    if (d < 10 || d > maxDepth + 0.5 || isLand(e, n) || inLanes(e, n) || !charted(e, n) || far > 6 * 1852) continue;
+    if (far > 6 * 1852 || !fits(e, n, d, 10)) continue;
     if (!best || far < best.far) best = { e, n, depth: d, far, name: a.name ?? 'the anchorage' };
   }
   if (!best) {
-    // Rings round her start, every 15°: the nearest that fits, a bearing ahead of her counting as nearer.
+    // Rings round her start, a tenth of a mile apart with points at most 150 m apart on each: the
+    // nearest ring with a berth that fits, and on it the bearing most nearly ahead of her.
     const h = own.heading * RAD;
-    for (let nm = 0.5; nm <= BERTH_SEARCH_NM && !best; nm += 0.25) {
+    for (let nm = 0.5; nm <= BERTH_SEARCH_NM + 1e-9 && !best; nm += 0.1) {
+      const rM = nm * 1852, count = Math.max(24, Math.ceil((2 * Math.PI * rM) / 150));
       let pick = null;
-      for (let k = 0; k < 24; k++) {
-        const b = h + (k * Math.PI) / 12;
-        const e = own.e + Math.sin(b) * nm * 1852, n = own.n + Math.cos(b) * nm * 1852;
-        const d = deep(e, n);
-        if (d < BERTH_DEPTH[0] || d > maxDepth + 0.5 || isLand(e, n) || inLanes(e, n) || !charted(e, n) || !clear(e, n, 500)) continue;
+      for (let k = 0; k < count; k++) {
+        const b = h + (k * 2 * Math.PI) / count;
         const ahead = Math.cos(b - h);
-        if (!pick || ahead > pick.ahead) pick = { e, n, depth: d, ahead, name: 'the anchor berth' };
+        if (pick && ahead <= pick.ahead) continue;
+        const e = own.e + Math.sin(b) * rM, n = own.n + Math.cos(b) * rM;
+        if (!fits(e, n, deep(e, n), BERTH_DEPTH[0])) continue;
+        pick = { e, n, depth: deep(e, n), ahead, name: 'the anchor berth' };
       }
       best = pick;
     }

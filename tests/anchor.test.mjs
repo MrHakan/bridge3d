@@ -309,15 +309,28 @@ test('anchors: dragging is slow, the cable never pushes, and stopped she drops b
   s.anchors.standBy('port'); s.run(ANCHOR_GUIDE.standByS + 1);
   s.run(120);
   assert.ok(s.own.n < -5, `set astern ${(-s.own.n).toFixed(1)} m by the wind before letting go`);
+  // Blown astern, not making way: the push is her drift over the ground, the log stays at nought.
+  assert.ok(Math.abs(s.own.speed) < 0.05 * KN, `STW ${(s.own.speed / KN).toFixed(2)} kn`);
 });
 
 test('anchors: the drill berth is clear of the lanes, on the chart, and in water her cable suits', () => {
   for (const ship of ['container', 'ferry', 'coaster', 'tug']) {
     const s = createSession(istanbul, { anchor: 'drill', ship, seed: 3 });
+    assert.ok(s.anchorBerth, `${ship}: a berth in Istanbul`);
     const b = s.anchorBerth;
     if (!b) { assert.match(s.anchorDrillNote, /^No anchor berth for her here/); continue; }
     assert.ok(istanbul.covers(b.e, b.n), `${ship}: on the chart`);
-    assert.ok(s.anchors.scopeGuide(b.depth) <= 0.9 * s.anchors.gear.cableM + 1, `${ship}: the guide's scope fits her cable`);
+    assert.ok(b.depth <= s.anchors.gear.cableM / ANCHOR_GUIDE.berthScope + 0.5, `${ship}: all her cable gives the berth scope`);
+    // Room to swing: her draught and its margin everywhere she can lie, whatever the wind.
+    const sp = s.own.spec, d = b.depth, cable = s.anchors.scopeGuide(d);
+    const R = ANCHOR_GUIDE.berthM + Math.sqrt(cable * cable - d * d) + sp.L;
+    for (let k = 0; k < 32; k++) {
+      const a = (k * Math.PI) / 16;
+      for (const r of [R / 2, R]) {
+        const depth = istanbul.depthAt(b.e + Math.sin(a) * r, b.n + Math.cos(a) * r);
+        assert.ok(depth >= sp.T * (1 + ANCHOR_GUIDE.swingUkc) - 0.5, `${ship}: ${depth.toFixed(1)} m at ${Math.round(r)} m`);
+      }
+    }
   }
   // The fictional strait: never in the channel, nor within the lane guide of its lanes.
   const own = { e: 275, n: -8400, heading: 0 };
@@ -372,4 +385,44 @@ test('anchors: a change of sea in the run reaches the scope guide', () => {
   assert.ok(s.setWeather({ sea: 'rough' }));
   assert.equal(s.anchors.sea, 'rough');
   assert.ok(s.anchors.scopeGuide(20) > calm);
+});
+
+test('anchors: an old let-go does not run the cable away later, and each heave has its own clock', () => {
+  const b = bench({ depth: 20 });
+  letGoAstern(b, 4);
+  b.until(() => b.anchors.broughtUp, 1800);
+  const a = b.anchors.anchors.port;
+  // Hold on in the heave: the next heave starts its own clock.
+  b.anchors.heaveUp('port'); b.run(120);
+  const first = a.heaveFrom.t;
+  b.anchors.holdOn('port'); b.run(600);
+  b.anchors.heaveUp('port');
+  assert.ok(a.heaveFrom.t > first + 600);
+  b.until(() => a.state !== 'down', 7200);
+  b.until(() => a.state === 'stowed' || a.state === 'housing' || a.z <= -1, 3600);
+  // As if that let-go had been from high above a deep bottom: walked back to the bottom now, it holds.
+  a.letGo.fromZ = -200;
+  b.anchors.walkBack('port');
+  b.until(() => a.state === 'down', 1200); b.run(5);
+  assert.notEqual(a.gear, 'run');
+});
+
+test('anchors: just brought up in fog, the bell is not overdue before the switch to ANCH can answer', () => {
+  const record = { events: [], event(time, kind, text) { this.events.push({ time, kind, text }); } };
+  const fog = createFogLog({ record });
+  const own = createOwnShip(makeShipSpec('coaster', mulberry32(1), { L: 90 }), { e: 0, n: 0, heading: 0, telegraph: 0 });
+  own.speed = 0;
+  let time = 0;
+  const to = (end) => { while (time < end - 1e-9) { time += 0.25; fog.step(0.25, { time, own, ships: [], restricted: true, visM: 500, riskCpa: 1000 }); } };
+  fog.setProgramme('stopped', 0);
+  to(1);
+  fog.setProgramme('off', 1);
+  to(62);
+  own.status = 'anchored';
+  to(65);
+  fog.setProgramme('anchor', 65);
+  to(600);
+  const row = fogRows(fog).find((r) => r.id === 'fog');
+  assert.equal(row.pass, true, row.value);
+  assert.equal(fog.overdueS, 0);
 });

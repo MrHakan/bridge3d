@@ -363,10 +363,13 @@ export function createSession(area, opts = {}) {
   // The berth: clear of the traffic lanes and narrow channels (Rules 9(g), 10(g)), in water her cable suits.
   const maxDepth = berthDepthFor(s.anchors);
   s.anchorBerth = o.anchor === 'drill' && !s.familiarise
-    ? pickBerth(area, own, seabed, (e, n) => scenario.isLand(e, n), { inLanes: lanesAt(scenario), maxDepth, onChart: area.covers }) : null;
+    ? pickBerth(area, own, seabed, (e, n) => scenario.isLand(e, n), {
+      inLanes: lanesAt(scenario), maxDepth, onChart: area.covers,
+      swing: (d) => swingRadius(s.anchors, spec, d), keel: Math.max(spec.T + 2, spec.T * (1 + ANCHOR_GUIDE.swingUkc))
+    }) : null;
   if (s.anchorBerth) s.record.event(0, 'note', `Anchor in ${s.anchorBerth.name}: ${s.anchorBerth.depth} m of water, within ${s.anchorBerth.r} m of its centre.`);
   else if (o.anchor === 'drill' && !s.familiarise) {
-    s.anchorDrillNote = `No anchor berth for her here: no water of ${BERTH_DEPTH[0]}–${Math.round(maxDepth)} m within ${BERTH_SEARCH_NM} NM, clear of any traffic lane or narrow channel. No anchoring drill in this run; the anchors are still there to use.`;
+    s.anchorDrillNote = `No anchor berth for her here: no water of ${BERTH_DEPTH[0]}–${Math.round(maxDepth)} m within ${BERTH_SEARCH_NM} NM with room to swing, clear of any traffic lane or narrow channel. No anchoring drill in this run; the anchors are still there to use.`;
     s.record.event(0, 'note', s.anchorDrillNote);
   }
   let wasRestricted = s.vis.restricted;
@@ -580,9 +583,14 @@ function polylineDistance(line, e, n) {
   return best;
 }
 
-/** The deepest berth her cable suits: the guide's scope for the sea there within 90% of her cable
- *  (about a shackle to spare on the bigger ships). */
+/** The deepest berth her cable suits: all of it gives at least the guide's berth scope there. */
 function berthDepthFor(anchors) {
-  const [k, c] = ANCHOR_GUIDE.scope[anchors.sea] ?? ANCHOR_GUIDE.scope.moderate;
-  return Math.max(BERTH_DEPTH[0], Math.min(BERTH_DEPTH[1], (0.9 * anchors.gear.cableM - c) / k));
+  return Math.max(BERTH_DEPTH[0], Math.min(BERTH_DEPTH[1], anchors.gear.cableM / ANCHOR_GUIDE.berthScope));
+}
+
+/** How far from the berth's centre she may swing in `depth` m: the berth itself, the cable the guide
+ *  gives there (at most all she has) laid out on the bottom, and her length. */
+function swingRadius(anchors, spec, depth) {
+  const cable = anchors.scopeGuide(depth);
+  return ANCHOR_GUIDE.berthM + Math.sqrt(Math.max(0, cable * cable - depth * depth)) + spec.L;
 }

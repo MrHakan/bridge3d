@@ -378,7 +378,10 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       log.gap += dt;
       const open = g.length ? log.group : null;
       if (!open && log.gap > log.maxGap) { log.maxGap = log.gap; log.maxGapEnd = time; }
-      if (log.gap > (log.anchored ? RULE35.bellS : RULE35.whistleS)) {
+      // At anchor the bell's minute, once the switch's grace is over: just brought up, the gap she
+      // started underway runs on the 2 minutes until the new programme can answer.
+      const limit = log.anchored && time - log.anchorFlipAt > FOG_GUIDE.switchGraceS ? RULE35.bellS : RULE35.whistleS;
+      if (log.gap > limit) {
         if (open) open.held += dt;
         else { log.overdueS += dt; log.firstOverdue ??= time; }
       }
@@ -465,7 +468,7 @@ export function fogRows(log) {
   const rows = [];
   const late = log.overdueS > 0, wrong = log.wrong.length;
   rows.push({
-    id: 'fog', label: `Fog signals (Rule 35, at most 2 min apart; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either between and ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
+    id: 'fog', label: `Fog signals (Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either between and ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
     pass: !late && !wrong,
     value: `${log.ok} right signal${log.ok === 1 ? '' : 's'} in ${mmss(log.restrictedS)} of restricted visibility; longest gap ${mmss(log.maxGap)}`
       + (late ? `; overdue for ${mmss(log.overdueS)}` : '') + (wrong ? `; ${wrong} wrong (${describe(log.wrong[0].pattern)} for ${describe(log.wrong[0].want)})` : ''),
