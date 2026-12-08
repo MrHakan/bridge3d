@@ -170,7 +170,7 @@ it, the alarm sounds and the **Man overboard** panel opens:
   **Scharnow** turn (at 240° the other way: for a person missed some time ago,
   not seen going over).
 - **Rescue boat.** **LAUNCH BOAT** (key L) lowers it once she makes 5 kn or less
-  through the water, ahead or astern (SOLAS III/17.3), and it is ready 5 minutes
+  through the water (SOLAS III/17.3; applied astern too), and it is ready 5 minutes
   after the alarm (the most SOLAS III/14 allows). Rung ahead again while it is
   lowered, it holds on the falls until the way is off. It runs at 6 kn (the LSA
   Code) to the person, takes them in, and comes back to be hoisted; the person

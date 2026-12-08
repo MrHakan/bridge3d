@@ -273,7 +273,7 @@ export function createSession(area, opts = {}) {
   // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
   // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`).
-  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time });
+  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
   s.forecastle = [];

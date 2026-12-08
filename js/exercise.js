@@ -22,7 +22,7 @@ import { TARGET_GUIDE } from './targets.js';
 import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
-import { mobRows } from './mob.js';
+import { mobRows, MOB_GUIDE } from './mob.js';
 import { anchorRows } from './anchor.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
@@ -407,7 +407,7 @@ export function createCoach() {
       }
     },
     {
-      id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) > 5.5,
+      id: 'mob-boat-way', when: (c) => c.mob?.state === 'overboard' && c.mob.boat?.state === 'returning' && Math.abs(c.sensors.stw ?? 0) >= MOB_GUIDE.boatKn,
       text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
     {

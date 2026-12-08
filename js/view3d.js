@@ -363,6 +363,7 @@ export async function createView3d({ host, entries, lite = false }) {
   let mark = 0;
   let lastSimTime = 0;
   let mobVisual = null;
+  const mobOpts = { chop: 0, deckY: 4, night: false };
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -382,10 +383,14 @@ export async function createView3d({ host, entries, lite = false }) {
     }
     for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
-    if (session.mob) {
+    // Built at the first fall; until then a run without a drill pays nothing for it.
+    if (session.mob && (session.mob.state !== 'idle' || mobVisual)) {
       mobVisual ??= createMobVisual(THREE, root);
       const sp = session.own.spec;
-      mobVisual.update(session.mob, session.time + session.acc, { chop: session.sea.chop, deckY: Math.max(4, sp.D - sp.T + 3), night: dayMix < 0.5 });
+      mobOpts.chop = session.sea.chop;
+      mobOpts.deckY = Math.max(4, sp.D - sp.T + 3);
+      mobOpts.night = dayMix < 0.5;
+      mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
     updateCamera();
     if (session.vis.fogFar !== shownFogFar) {
