@@ -270,7 +270,7 @@ export function createSession(area, opts = {}) {
   // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
   // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`).
-  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time });
+  s.mob = createMob({ seed, drill: o.mob === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
