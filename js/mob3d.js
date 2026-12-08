@@ -608,10 +608,11 @@ export function createMobVisual(THREE, parent) {
   const boatStrobeGlow = makeGlowSprite(0xff9a24, 12);
   boatStrobeGlow.position.copy(boatStrobeBulb.position);
 
-  // Soft boat cockpit working light at night. Both point lights hang on the always-visible group and
-  // follow the boat and the davit each frame, dark by intensity 0: three counts the lights of visible
-  // objects only, so lights inside the boat or davit (hidden and shown in the drill) would change the
-  // light count and recompile every lit material. Once the visual is built the count stays the same.
+  // Soft boat cockpit working light at night. Both point lights hang on the drill's group, not inside
+  // the boat or the davit, and follow them each frame, dark by intensity 0: three counts the lights of
+  // visible objects only, so lights inside parts hidden and shown during the drill would change the
+  // light count mid-drill. The count changes only when the drill starts or ends (the group shown or
+  // hidden), where three switches to the program variant it has already cached for each material.
   const boatPointLight = new THREE.PointLight(0xffe8c2, 0, 16, 1.4);
   boat.add(boatMastBulb, boatMastGlow, boatStrobeBulb, boatStrobeGlow);
 
