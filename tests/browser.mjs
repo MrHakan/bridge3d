@@ -359,6 +359,23 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
+    await open(page, `${srv.url}?area=canakkale&seed=2`);
+    await ready(page);
+    const s = await page.evaluate(() => ({ area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source, lanes: bridge3d.area.chart.tss.lanes.length }));
+    assert.deepEqual(s, { area: 'canakkale', name: 'Çanakkale Strait', tss: 'exercise', lanes: 2 });
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*exercise's.*not the charted one.*OpenStreetMap.*EMODnet/);
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+    const radar = await canvasStats(page, '#radar-canvas', true);
+    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
+    const v = await page.evaluate(() => ({ failed: bridge3d.view3d?.failed, ships: bridge3d.view3d?.ships, traffic: bridge3d.session.traffic.ships.filter((t) => t.alive !== false).length }));
+    assert.equal(v.failed, false);
+    assert.ok(v.ships > 0 && Math.abs(v.ships - v.traffic) <= 1, `3D ships ${v.ships} vs traffic ${v.traffic}`);
+    await shot(page, 'canakkale-bridge.png');
+  });
+
   await step('offline: the service worker caches the shell and the app starts offline', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=2`);
     await ready(page);

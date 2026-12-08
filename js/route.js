@@ -13,8 +13,9 @@
    guides, set per waypoint; they are not IMO numbers.
 
    Route check (MSC.530 §11.3.4): every leg's corridor (track ± XTD limit) is
-   sampled against the safety contour, land and the separation zones of a
-   traffic separation scheme.
+   sampled against the safety contour, land and the separation zones or
+   separation line of a traffic separation scheme (where the scheme has zones
+   too, only the track is held off its line).
    ========================================================================== */
 
 const RAD = Math.PI / 180;
@@ -25,7 +26,7 @@ const norm360 = (a) => ((a % 360) + 360) % 360;
 const turnOf = (a, b) => ((b - a + 540) % 360) - 180;
 
 /** Planning guides for a new route (exercise values). */
-export const ROUTE_GUIDE = Object.freeze({ xtdM: 110, radiusM: 400, wopWarnS: 60, arrivalM: 300, lookAheadMin: 3, checkStepM: 40, xtdSteps: [110, 80, 60, 40] });
+export const ROUTE_GUIDE = Object.freeze({ xtdM: 110, radiusM: 400, wopWarnS: 60, arrivalM: 300, lookAheadMin: 3, checkStepM: 40, xtdSteps: [110, 80, 60, 40], separationM: 40 });
 
 /**
  * Builds the track geometry: legs and arcs in sailing order.
@@ -175,6 +176,18 @@ function inRing(ring, e, n) {
   return inside;
 }
 
+/** Whether (e, n) lies within `d` metres of a flat [e, n, e, n, …] polyline. */
+function nearPolyline(line, e, n, d) {
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const ax = line[i], ay = line[i + 1], dx = line[i + 2] - ax, dy = line[i + 3] - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((e - ax) * dx + (n - ay) * dy) / len2)) : 0;
+    const px = ax + t * dx - e, py = ay + t * dy - n;
+    if (px * px + py * py < d * d) return true;
+  }
+  return false;
+}
+
 /**
  * Checks every leg's whole corridor (out to both XTD limits) on a grid of
  * `checkStepM` metres along it and half that across it. Reports at most one finding of
@@ -187,6 +200,11 @@ function inRing(ring, e, n) {
 export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
   const out = [];
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
+  // A separation line counts as a zone either side of it, as the lane rule reads it. Where the
+  // scheme also has zones (Istanbul) only the track is kept off its line: the lanes' corridors
+  // reach it there. Where the line alone divides the lanes (Çanakkale) the whole corridor is.
+  const lines = area.chart.tss?.lines ?? [];
+  const lineAcross = !zones.length;
   route.elements.forEach((el) => {
     const legNo = el.leg + 1;
     const found = new Set(out.filter((f) => f.leg === el.leg).map((f) => f.kind));
@@ -210,6 +228,10 @@ export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) 
         }
         // A separation zone is checked on its own: shallow water does not hide it.
         if (zones.some((r) => inRing(r, e, n))) note('zone', `Leg ${legNo} corridor runs into a traffic separation zone`);
+        // A separation line counts as a zone this many metres either side, as the lane rule reads it.
+        else if ((lineAcross || 2 * j === across) && lines.some((l) => nearPolyline(l, e, n, guide.separationM))) {
+          note('zone', `Leg ${legNo} ${lineAcross ? 'corridor' : 'track'} runs onto a separation line (within ${guide.separationM} m, the exercise's guide)`);
+        }
       }
     }
   });
@@ -299,11 +321,12 @@ export function simplify(points, tol) {
 
 /**
  * The passage plan the exercise starts with: own ship's position, then the
- * centre line of the charted traffic lane for `direction`, simplified to
- * waypoints, from abeam own ship to the lane's end and `extM` beyond. Each
- * leg's XTD limit is narrowed (down `guide.xtdSteps`) until its corridor
- * clears land and the separation zones, and with a safety contour the
- * contour too, as a planner would.
+ * centre line of the scheme's traffic lane for `direction`, simplified to
+ * waypoints, from abeam own ship to the lane's end (or the exercise's passage
+ * end, if that comes first) and `extM` beyond. Each leg's XTD limit is
+ * narrowed (down `guide.xtdSteps`) until the route check finds nothing on it:
+ * land, the separation zones or line, and with a safety contour the contour
+ * too, as a planner would.
  */
 export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
   const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
@@ -315,6 +338,12 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   let bestK = 0, bestD = Infinity;
   pts.forEach(([e, n], k) => { const d = Math.hypot(e - own.e, n - own.n); if (d < bestD) { bestD = d; bestK = k; } });
   let path = pts.slice(Math.min(bestK + 1, pts.length - 1));
+  // Stop at the first point past the passage end: the plan goes no further than the exercise.
+  const done = area.scenario?.done;
+  if (done) {
+    const past = path.findIndex(([e, n]) => done({ e, n }));
+    if (past >= 1) path = path.slice(0, past + 1);
+  }
   const [le, ln] = path[path.length - 1], [pe, pn] = path.length > 1 ? path[path.length - 2] : [own.e, own.n];
   const L = Math.hypot(le - pe, ln - pn) || 1;
   path.push([le + ((le - pe) / L) * extM, ln + ((ln - pn) / L) * extM]);

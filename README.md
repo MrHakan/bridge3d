@@ -3,8 +3,9 @@
 A desktop ship's-bridge simulator in the browser: an **ECDIS** laid out like a
 type-approved chart system, an **X-band radar PPI** and the **3D view from the
 bridge windows**, all driven by one ship and traffic simulation. Sail a
-fictional strait, the **Istanbul Strait** built from OpenStreetMap and
-EMODnet data, or the open sea through the **Imazu encounter cases**.
+fictional strait, the **Istanbul** and **Çanakkale Straits** built from
+OpenStreetMap and EMODnet data, or the open sea through the **Imazu encounter
+cases**.
 
 **Training simulator. The charts are simulated or approximate — never use them
 for navigation.**
@@ -18,7 +19,7 @@ makes no third-party requests and runs offline once loaded.
 | Station | What it does |
 |---|---|
 | Window | The view ahead from the bridge, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B, wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait. |
-| ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and separation zones, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
+| ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain and sea clutter, EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
@@ -61,7 +62,7 @@ orders.
 | F | Fog signal programme: off, making way, stopped |
 | G | Whistle: one prolonged blast (Shift: one short blast) |
 
-URL options: `?area=istanbul`, `?area=fictional` or `?area=imazu` starts
+URL options: `?area=istanbul`, `?area=canakkale`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
 `bank` for a fog bank that closes in during the run); `?fx=lite` uses fewer 3D
@@ -187,7 +188,8 @@ Sawada, Sato & Majima (2021). Pick the case in the setup dialog.
 Pick the loading condition in setup (loaded, part loaded or ballast; or
 `?loading=ballast`). It sets the draughts fore and aft and the trim, and the
 area's water sets the density: the Istanbul Strait carries brackish Black Sea
-water (1.014 t/m³), so she sinks by the dock water allowance. Hydrostatics come
+water (1.014 t/m³) and the Çanakkale Strait Marmara surface water (1.018 t/m³),
+so she sinks by the dock water allowance. Hydrostatics come
 from form coefficients (Morrish's KB, a waterplane fit for BM), with KG and the
 free-surface correction assumed per ship type.
 
@@ -237,9 +239,11 @@ the debrief is formative feedback, not a validated assessment of competence.
 
 ## Areas and data
 
-[docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. See [docs/CHARTS.md](docs/CHARTS.md) for how both charts are built, what is
-modelled and how to rebuild them. Istanbul data © OpenStreetMap contributors
-(ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0).
+[docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
+modelled and how to rebuild them. Istanbul and Çanakkale data © OpenStreetMap
+contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The Çanakkale
+Strait's traffic separation scheme is the exercise's own, laid along the
+mid-channel axis, not the charted one.
 
 ## Development
 
@@ -269,13 +273,13 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
-| `js/areas/areas.js` | Area loading, the Istanbul scenario (axis, lanes, current, traffic) |
+| `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js` | 3D bridge window |
-| `scripts/` | Chart build, Istanbul data fetch, colreg3d sync |
+| `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d sync |
 
 ## Roadmap
 
@@ -296,5 +300,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL) and
 EMODnet (CC BY 4.0) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul area files are a derivative database
-under the ODbL 1.0.
+`THIRD_PARTY_NOTICES`. The Istanbul and Çanakkale area files are derivative
+databases under the ODbL 1.0.

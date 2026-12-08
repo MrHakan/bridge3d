@@ -76,26 +76,29 @@ Bridge 3D's "Open sea: Imazu cases" area (js/areas/areas.js) places these
 cases around own ship; the generated chart of that area holds no other data.
 
 
-5. OpenStreetMap data (Istanbul Strait area)
---------------------------------------------
+5. OpenStreetMap data (Istanbul and Çanakkale Strait areas)
+-----------------------------------------------------------
 
-data/areas/istanbul.json and data/areas/istanbul-grid.bin are built by
+data/areas/istanbul.json, data/areas/istanbul-grid.bin,
+data/areas/canakkale.json and data/areas/canakkale-grid.bin are built by
 scripts/build-areas.mjs from OpenStreetMap data (coastline, seamarks,
-lighthouses, bridges, the traffic separation scheme):
+lighthouses, bridges, and in the Istanbul area the traffic separation scheme):
 
   © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
 OpenStreetMap data is available under the Open Database License 1.0
-(https://opendatacommons.org/licenses/odbl/1-0/). These two files are a
+(https://opendatacommons.org/licenses/odbl/1-0/). These four files are a
 derivative database and are themselves made available under the ODbL 1.0;
-scripts/fetch-istanbul.sh and scripts/build-areas.mjs reproduce them. The
+scripts/fetch-istanbul.sh, scripts/fetch-canakkale.sh and
+scripts/build-areas.mjs reproduce them. The
 application shows the attribution on the chart and in the session setup.
 
 
-6. EMODnet Bathymetry (Istanbul Strait area)
---------------------------------------------
+6. EMODnet Bathymetry (Istanbul and Çanakkale Strait areas)
+------------------------------------------------------------
 
-Offshore depths in data/areas/istanbul-grid.bin are blended from:
+Offshore depths in data/areas/istanbul-grid.bin and
+data/areas/canakkale-grid.bin are blended from:
 
   EMODnet Bathymetry Consortium (2024): EMODnet Digital Bathymetry (DTM 2024).
   https://doi.org/10.12770/cf51df64-56f9-4a99-b1aa-36b8d7b743a1
