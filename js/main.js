@@ -1907,6 +1907,16 @@ async function registerWorker() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
+    // A first visit loads the terrain atlases (cached on first use, not at install) before the service
+    // worker takes the page over, so they would never be cached. Once it does, ask again for the ones this
+    // page used (Lite FX uses none) so the full 3D has them offline.
+    if (!navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        for (const e of performance.getEntriesByType('resource')) {
+          if (e.name.includes('/assets/environment/')) fetch(e.name).catch(() => {});
+        }
+      }, { once: true });
+    }
     const offer = () => {
       const bar = $('#update');
       bar.hidden = false;

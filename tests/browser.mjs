@@ -398,28 +398,63 @@ try {
   });
 
   await step('offline: the service worker caches the shell and the app starts offline', async () => {
-    await open(page, `${srv.url}?area=istanbul&seed=2`);
-    await ready(page);
-    await page.waitForFunction(async () => {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (!reg?.active) return false;
-      const names = await caches.keys();
-      return names.some((n) => n.includes('shell-v'));
-    }, null, { timeout: 60000 });
-    const counts = await page.evaluate(async () => {
-      const names = await caches.keys();
-      const shell = await caches.open(names.find((n) => n.includes('shell-v')));
-      return (await shell.keys()).length;
+    // A first visit, in a context of its own: the page loads the terrain atlases before the service worker
+    // takes it over, and they must still be cached for the offline start (CI's software renderer showed
+    // them answered 504 offline when the suite's earlier pages had not cached them).
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    ctx.setDefaultTimeout(T(30000));
+    // The worst first visit on any machine: the worker registers only once the page has its atlases.
+    await ctx.addInitScript(() => {
+      if (typeof ServiceWorkerContainer === 'undefined') return; // about:blank on the way in
+      const register = ServiceWorkerContainer.prototype.register;
+      ServiceWorkerContainer.prototype.register = function (...args) {
+        const t0 = Date.now();
+        const used = () => performance.getEntriesByType('resource').filter((e) => e.name.includes('/assets/environment/')).length >= 2;
+        return new Promise((resolve) => {
+          const poll = () => (used() || Date.now() - t0 > 30000 ? resolve(register.apply(this, args)) : setTimeout(poll, 100));
+          poll();
+        });
+      };
     });
-    assert.ok(counts >= 27, `shell entries ${counts}`);
-    await context.setOffline(true);
-    await page.reload();
-    await ready(page);
-    assert.equal(await page.evaluate(() => bridge3d.area.id), 'istanbul');
-    // The notices are cached too, and are served as themselves rather than as the app page.
-    const notices = await page.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
-    assert.match(notices, /EMODnet Digital Bathymetry/);
-    await context.setOffline(false);
+    const first = await ctx.newPage();
+    const errs = [];
+    first.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    first.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+    try {
+      await open(first, `${srv.url}?area=istanbul&seed=2`);
+      await ready(first);
+      // Polled from here: each check is async (the registration, the caches).
+      const until = async (fn, ms, what) => {
+        for (const t0 = Date.now(); !(await first.evaluate(fn));) {
+          if (Date.now() - t0 > ms) assert.fail(what);
+          await first.waitForTimeout(250);
+        }
+      };
+      const shellEntries = async () => {
+        const name = (await caches.keys()).find((n) => n.includes('shell-v'));
+        return name ? (await (await caches.open(name)).keys()).map((r) => r.url) : [];
+      };
+      await until(async () => !!(await navigator.serviceWorker.getRegistration())?.active, 60000, 'the service worker is active');
+      const counts = (await first.evaluate(shellEntries)).length;
+      assert.ok(counts >= 27, `shell entries ${counts}`);
+      await until(async () => !!navigator.serviceWorker.controller, T(15000), 'the service worker controls the first visit');
+      await until(async () => {
+        const name = (await caches.keys()).find((n) => n.includes('shell-v'));
+        return (await (await caches.open(name)).keys()).filter((r) => r.url.includes('/assets/environment/')).length === 2;
+      }, T(15000), 'the terrain atlases this first visit used are cached once the service worker controls it');
+      await ctx.setOffline(true);
+      await first.reload();
+      await ready(first);
+      assert.equal(await first.evaluate(() => bridge3d.area.id), 'istanbul');
+      // The notices are cached too, and are served as themselves rather than as the app page.
+      const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
+      assert.match(notices, /EMODnet Digital Bathymetry/);
+      await first.waitForTimeout(T(1000));
+      await ctx.setOffline(false);
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
   });
 
   await step('a result is shown once; closing it does not bring it back', async () => {
