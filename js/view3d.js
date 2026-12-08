@@ -18,6 +18,7 @@ import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
+import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -562,10 +563,16 @@ export async function createView3d({ host, entries, lite = false }) {
       }
 
       if (isHigh && dFirst >= 0 && dLast - dFirst > 120) {
-        const d0 = clamp(dFirst - 18, 30, len * 0.44);
-        const d1 = clamp(dLast + 18, len * 0.56, len - 30);
+        // Charted towers (the suspension bridges with published spans) stand where the chart puts them;
+        // otherwise on the banks either side of the water.
+        const along = ([e, n]) => (e - p0[0]) * ue + (n - p0[1]) * un;
+        const charted = br.towers?.length === 2 ? br.towers.map(along).sort((a, c) => a - c) : null;
+        const d0 = charted ? charted[0] : clamp(dFirst - 18, 30, len * 0.44);
+        const d1 = charted ? charted[1] : clamp(dLast + 18, len * 0.56, len - 30);
         const mainSpan = d1 - d0;
-        const towerH = deck + clamp(mainSpan * 0.095, 58, 106);
+        const towerH = br.towerTop > deck + 20 ? br.towerTop : deck + clamp(mainSpan * 0.095, 58, 106);
+        // Legs and plinths grow with the tower (the formula's towers are about 170 m).
+        const k = Math.max(1, towerH / 170);
         const cableLat = halfW + 1.4;
         const cableY = (t) => deck + 3.0 + (towerH - deck - 3.0) * (2 * t - 1) ** 2;
 
@@ -590,13 +597,16 @@ export async function createView3d({ host, entries, lite = false }) {
             const [lx, lz] = pt(td, side * cableLat);
             const g = Math.max(-2, at(-lx, lz));
             const plinthH = Math.max(4, 4 - g);
-            b.box(7.2, plinthH, 7.6, [lx, g + plinthH / 2, lz], concreteC, { rot: [0, yaw, 0] });
+            b.box(7.2 * k, plinthH, 7.6 * k, [lx, g + plinthH / 2, lz], concreteC, { rot: [0, yaw, 0] });
             const hLeg = towerH - g;
-            b.taper(2.0, 3.5, hLeg, [lx, g + hLeg / 2, lz], towerC, { seg: 4, rot: [0, yaw + Math.PI / 4, 0] });
-            b.box(4.4, 2.4, 4.8, [lx, towerH + 0.6, lz], beamC, { rot: [0, yaw, 0] });
+            b.taper(2.0 * k, 3.5 * k, hLeg, [lx, g + hLeg / 2, lz], towerC, { seg: 4, rot: [0, yaw + Math.PI / 4, 0] });
+            b.box(4.4 * k, 2.4, 4.8 * k, [lx, towerH + 0.6, lz], beamC, { rot: [0, yaw, 0] });
             beacons.push([lx, towerH + 3.2, lz]);
           }
           const spanW = cableLat * 2;
+          // A tower in the water stands on one round caisson cap joining both legs: the footprint the chart,
+          // the radar and the collision check use.
+          if (at(-tx, tz) < -2) b.cyl(TOWER_RADIUS * 2, 8, TOWER_RADIUS * 2, [tx, 2, tz], concreteC);
           b.box(spanW, 4.2, 4.0, [tx, deck - 4.0, tz], beamC, { rot: [0, yaw, 0] });
           b.box(spanW, 3.6, 3.4, [tx, deck + 0.48 * (towerH - deck), tz], beamC, { rot: [0, yaw, 0] });
           b.box(spanW, 4.5, 3.8, [tx, towerH - 4.4, tz], towerC, { rot: [0, yaw, 0] });
@@ -606,7 +616,7 @@ export async function createView3d({ host, entries, lite = false }) {
         const segs = isLite ? 18 : 32;
         const hangerStep = isLite ? 84 : 42;
         const cableLampEvery = isLite ? 4 : 2;
-        const backSpan = clamp(mainSpan * 0.24, 175, 320);
+        const backSpan = br.sideSpan > 0 ? br.sideSpan : clamp(mainSpan * 0.24, 175, 320);
 
         for (const side of [-1, 1]) {
           const lat = side * cableLat;
