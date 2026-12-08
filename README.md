@@ -179,6 +179,45 @@ it, the alarm sounds and the **Man overboard** panel opens:
   15 s, the turn, and the recovery within 30 minutes. These times, the
   leeway and the hour after which the person is lost are this exercise's guide.
 
+## Anchoring
+
+Both bower anchors are there to use in any run: **Anchors** in the app bar (key
+J) opens the **Forecastle** panel, and it stays open while an anchor is out of
+the hawse. Choose **Anchoring: On** in the setup (or `&anchor=drill` in a link)
+for the drill: bring her up in a berth, the nearest charted anchorage in 10 to
+60 m (Istanbul's inspection anchorage), or else a berth ahead of her.
+
+- **Ground tackle.** Each ship's anchors and cable come from her Equipment
+  Number (IACS UR A1): the container ship carries 8 700 kg anchors on 11
+  shackles of 73 mm Grade 3 cable. A shackle is 27.5 m (15 fathoms).
+- **The orders.** **Stand by** clears the anchor away (lashings and stopper
+  off, brake on, out of gear: 90 s). **Let go** with a little sternway, at
+  0.5 kn or less over the ground, and the cable is checked at the shackles set
+  under the buttons (**−**/**+**); on the bottom, the same button surges more
+  out. **Walk back** puts the windlass in gear: in water deeper than 25 m, walk
+  the anchor back to near the bottom before letting go, or the cable runs
+  away; let go from the hawse in more than 60 m and it runs to the bitter end.
+  **Hold on** puts the brake on; **Heave up** brings it in.
+- **The cable.** It hangs from the hawse as a catenary; the anchor holds with
+  its own weight and the cable lying on the bottom (better in sand than in
+  soft mud). The forecastle reports the shackles in the water,
+  how the cable leads (o'clock from the bow) and its weight; she is **brought
+  up** when the cable checks her and slackens, and then she lies to her anchor
+  and swings head to wind. Pulled harder than the anchor holds, it drags: the
+  cable jerks, the forecastle says so, and the anchor watch warning comes up
+  when she leaves her swinging circle (shown on the ECDIS with the anchor).
+- **Heaving up.** The windlass brings in a shackle in about 2.5 minutes (UR A3:
+  at least 9 m a minute); too much weight on the cable stalls it, so ease the
+  weight with the engine. The forecastle reports the anchor aweigh, sighted
+  and clear, and home.
+- **Lights.** Brought up, she shows the anchor lights and the ball.
+- **Debrief.** The speed over the ground when letting go, walking back in deep
+  water, the cable (about 3 times the depth plus 90 m in calm weather, 4 times
+  plus 145 m in rough), the anchor within 185 m of the berth's centre, the
+  anchor holding (dragged less than 15 m), and the time to heave up. The drill
+  ends 10 minutes after she is brought up with the anchor holding. These are
+  this exercise's guides.
+
 ## Targets
 
 Two sensors, kept apart as on a real bridge:
@@ -319,7 +358,9 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 8. **M8** — Resizable panes, and the ECDIS, radar and conning panels in their own windows.
 9. **M9** — Keys of the trainee's choice and controllers: helm wheel, engine lever, buttons.
 10. **M10** — Restricted visibility: a fog bank, fog signals (Rule 35) and the sound reception indicator, signals heard from the traffic, Rule 19(e) and safe speed in the debrief.
-11. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat (this release).
+11. **M11** — The Çanakkale Strait: a northbound transit through the Narrows and round Nara Burnu, the exercise's lanes, the south-west going current, the 1915 Çanakkale Bridge.
+12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
+14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch (this release).
 
 ## License
 
