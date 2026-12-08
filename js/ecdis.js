@@ -21,7 +21,7 @@ const pad3 = (v) => norm360(v).toFixed(1).padStart(5, '0');
 
 const html = String.raw;
 
-export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onPalette } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
@@ -128,20 +128,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
           <dl class="ec-route-grid">
             <div class="ec-rt-cell ec-rt-primary ec-rt-wpt"><dt>WPT</dt><dd data-out="wpt">***</dd></div>
             <div class="ec-rt-cell ec-rt-primary ec-rt-xtd"><dt>XTD</dt><dd data-out="xtd">***</dd></div>
-            <div class="ec-rt-cell"><dt>BRG</dt><dd data-out="wbrg">***</dd></div>
-            <div class="ec-rt-cell"><dt>DIST</dt><dd data-out="wdist">***</dd></div>
-            <div class="ec-rt-cell"><dt>CTS</dt><dd data-out="cts">***</dd></div>
-            <div class="ec-rt-cell"><dt>TTG</dt><dd data-out="ttg">***</dd></div>
+            <div class="ec-rt-cell" title="Bearing to the next waypoint"><dt>BRG</dt><dd data-out="wbrg">***</dd></div>
+            <div class="ec-rt-cell" title="Distance to the next waypoint"><dt>DIST</dt><dd data-out="wdist">***</dd></div>
+            <div class="ec-rt-cell" title="Course to steer on this leg"><dt>CTS</dt><dd data-out="cts">***</dd></div>
+            <div class="ec-rt-cell" title="Time to go to the end of the route at the present speed (h:mm)"><dt>TTG END</dt><dd data-out="ttg">***</dd></div>
           </dl>
           <dl class="ec-rt-turn">
             <div class="ec-rt-cell"><dt>NEXT CRS</dt><dd data-out="next">***</dd></div>
-            <div class="ec-rt-cell"><dt>TO WOP</dt><dd data-out="wop">***</dd></div>
+            <div class="ec-rt-cell" title="Time to the wheel-over point for the next course (min:s)"><dt>TO WOP</dt><dd data-out="wop">***</dd></div>
           </dl>
-        </section>
-        <section class="ec-box" aria-label="Cursor box">
-          <h4>CURSOR</h4>
-          <p class="ec-pos" data-out="cpos">*** <br> ***</p>
-          <dl><dt>BRG</dt><dd data-out="cbrg">***</dd><dt>RNG</dt><dd data-out="crng">***</dd></dl>
         </section>
         <section class="ec-box ec-tgt" aria-label="Target data">
           <h4>TARGET</h4>
@@ -155,6 +150,11 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
             <button type="button" class="ec-ack" data-act="silence" title="Silence the alert sound for 30 s">SILENCE</button>
           </span></h4>
           <ul data-out="alerts"><li class="ec-quiet">No alerts</li></ul>
+        </section>
+        <section class="ec-box" aria-label="Cursor box">
+          <h4>CURSOR</h4>
+          <p class="ec-pos" data-out="cpos">*** <br> ***</p>
+          <dl><dt>BRG</dt><dd data-out="cbrg">***</dd><dt>RNG</dt><dd data-out="crng">***</dd></dl>
         </section>
       </aside>
     </div>
@@ -436,7 +436,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
       syncForm();
     },
     category() { const S = st.settings; S.category = CATEGORIES[(CATEGORIES.indexOf(S.category) + 1) % CATEGORIES.length]; syncForm(); },
-    palette() { const S = st.settings; S.palette = PALETTE_IDS[(PALETTE_IDS.indexOf(S.palette) + 1) % PALETTE_IDS.length]; syncForm(); },
+    // One palette for the bridge's displays: the radar follows (its day, or night for dusk and night).
+    palette() { const S = st.settings; S.palette = PALETTE_IDS[(PALETTE_IDS.indexOf(S.palette) + 1) % PALETTE_IDS.length]; syncForm(); onPalette?.(S.palette); },
     zoomIn() { st.rangeIndex = Math.max(0, st.rangeIndex - 1); },
     zoomOut() { st.rangeIndex = Math.min(RANGES_NM.length - 1, st.rangeIndex + 1); },
     centre() { st.follow = true; syncForm(); },
@@ -620,7 +621,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
 
   let lastAlertHtml = '';
   let lastTgtHtml = '';
+  let shownTgtId = null;
   function paintTarget(t) {
+    // A newly picked target: its box scrolled into view in the side column (it sits below the
+    // route box, under the fold on a short display).
+    if (t && t.id !== shownTgtId) {
+      const box = out.tgt.closest('.ec-box'), side = box.closest('.ec-side');
+      if (box.offsetTop + box.offsetHeight > side.scrollTop + side.clientHeight || box.offsetTop < side.scrollTop) side.scrollTop = box.offsetTop - 4;
+    }
+    shownTgtId = t?.id ?? null;
     out.tgtName.textContent = t ? (t.kind === 'ais' ? t.static.name || String(t.mmsi) : `TT ${t.number}`) : 'NONE';
     const rows = targetData(t);
     const html = rows.length ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') : '<dt>SEL</dt><dd>Click a target</dd>';
@@ -641,8 +650,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget } =
     out.xtd.title = `Cross-track limit ${i.xtdLimit} m (exercise guide)`;
     set('cts', `${pad3(i.course)}°`);
     set('next', i.nextCourse === null ? '—' : `${pad3(i.nextCourse)}°`);
-    set('wop', i.wopTime === null ? '—' : mmss(i.wopTime));
-    set('ttg', i.ttg === null ? '—' : hmm(i.ttg));
+    set('wop', i.wopTime === null ? '—' : `${mmss(i.wopTime)} min`);
+    set('ttg', i.ttg === null ? '—' : `${hmm(i.ttg)} h`);
   }
 
   /** Route monitoring step (called by the bridge with the latest sensors). */

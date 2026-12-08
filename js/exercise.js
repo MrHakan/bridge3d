@@ -314,7 +314,7 @@ export function assess(session, ctx = {}) {
   rows.push({
     id: 'ukc', label: `Least net UKC (guide: ${KEEL_GUIDE.ukcM} m)`,
     pass: Number.isFinite(stats.minNet) ? stats.minNet >= KEEL_GUIDE.ukcM : null,
-    value: Number.isFinite(stats.minNet) ? `${f1(stats.minNet)} m` : 'Off the chart',
+    value: Number.isFinite(stats.minNet) ? `${f1(stats.minNet)} m` : session.time > 0 ? 'Off the chart' : 'Not sampled yet',
     at: Number.isFinite(stats.minNet) ? stats.minNetAt ?? null : null
   });
   // Cross-track error: each excursion against the limit of the leg it happened on.

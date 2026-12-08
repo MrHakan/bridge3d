@@ -33,6 +33,17 @@ test('the split sets the shares; a narrow page stacks the panes', () => {
   assert.match(g.cols, /0\.3000fr.*0\.7000fr/);
   assert.match(g.rows, /^minmax\(0, 0\.6000fr\) minmax\(0, 0\.4000fr\) auto$/);
   const n = paneGrid('bridge', new Set(['ecdis']), SPLIT_DEFAULT, true);
-  assert.equal(n.areas, '"window" "radar" "conning"');
-  assert.equal(n.rows, '280px 420px auto');
+  assert.equal(n.areas, '"window" "conning" "radar"', 'the conning right under the window');
+  assert.equal(n.rows, '260px max-content 420px', 'the conning at its full height');
+  const c = paneGrid('bridge', new Set(['conning']), SPLIT_DEFAULT, true);
+  assert.equal(c.areas, '"window" "ecdis" "radar"');
+  assert.equal(c.rows, '260px 420px 420px');
+});
+
+test('on a narrow page a single station keeps a usable height over the conning', () => {
+  const g = paneGrid('ecdis', none, SPLIT_DEFAULT, true);
+  assert.equal(g.areas, '"ecdis" "conning"');
+  assert.equal(g.rows, 'minmax(min(420px, 40vh), 1fr) max-content');
+  // Wide, it shares the height as before.
+  assert.equal(paneGrid('radar', none, SPLIT_DEFAULT, false).rows, 'minmax(0, 1fr) auto');
 });

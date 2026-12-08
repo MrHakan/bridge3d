@@ -41,6 +41,8 @@ export const SEA_STATES = Object.freeze({
   rough: { label: 'Rough', chop: 2, clouds: 0.8, windKn: 28 }
 });
 export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
+/** The exercise's guide (not a COLREG or IMO figure): the run ends after this long off the chart (s). */
+export const AREA_GUIDE = Object.freeze({ offChartS: 180 });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', ais: 'required', drill: 1, loading: 'loaded' });
 /** Who carries AIS: vessels as the exercise fits them, or nobody (radar only). */
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
@@ -145,20 +147,22 @@ export function createSession(area, opts = {}) {
     step: (dt = STEP) => stepOnce(dt),
     /** A helm order: in NFU or on the autopilot it takes over in hand steering, as a helm override does. */
     setHelm(deg) {
+      if (s.result) return;
       if (s.steering.mode !== 'hand') s.steering.setMode('hand');
       own.helm = Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, Math.round(deg)));
       noteTraineeOrders();
     },
     setTelegraph(order) {
+      if (s.result) return;
       own.telegraph = Math.max(TELEGRAPH[0].order, Math.min(TELEGRAPH[TELEGRAPH.length - 1].order, order));
       noteTraineeOrders();
     },
-    setThruster(v) { own.thruster = Math.max(-1, Math.min(1, v)); },
+    setThruster(v) { if (s.result) return; own.thruster = Math.max(-1, Math.min(1, v)); },
     /** Own ship's fog signal programme: 'off', 'way' (making way) or 'stopped' (js/fog.js). */
     setFogProgramme(id) { if (!s.result) s.fog.setProgramme(id, s.time); },
     /** One blast on the whistle: 'P' prolonged or 'S' short. */
     whistle(kind = 'P') { if (!s.result) s.fog.whistle(kind === 'S' ? 'S' : 'P', s.time); },
-    setWarp(i) { s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },
+    setWarp(i) { if (s.result) return; s.warpIndex = Math.max(0, Math.min(WARPS.length - 1, i)); },
     /** Sensor values as the ECDIS would receive them. */
     sensors() {
       const [cog, sog] = overGround(own);
@@ -349,6 +353,9 @@ export function createSession(area, opts = {}) {
     // points it is worked out at (bow, stern, both bilges, amidships) is off the chart, but the
     // bottom where the chart is known still counts.
     const k = keelClearance(own, keel, seabed, { windFrom: own.env.windFrom, windKn: own.env.windKn, sea: o.sea, covers: charted });
+    // Off the chart there is no exercise: warned (main.js), and over after AREA_GUIDE.offChartS.
+    s.offChartS = charted(own.e, own.n) ? 0 : (s.offChartS ?? 0) + dt;
+    if (s.offChartS >= AREA_GUIDE.offChartS) return finish('left', `Left the exercise area: off the chart for ${AREA_GUIDE.offChartS / 60} minutes.`);
     s.ukc = k.known ? k : null;
     // The least clearance at the charted points is one she had (the least of all is no more), so
     // it counts for the run's least UKC even while another point is off the chart.
