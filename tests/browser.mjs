@@ -116,6 +116,13 @@ try {
     assert.equal(v.failed, false);
     assert.ok(v.bridges, 'charted bridges built in 3D');
     assert.ok(v.ships > 0 && Math.abs(v.ships - v.traffic) <= 1, `3D ships ${v.ships} vs traffic ${v.traffic}`);
+    const terrain = await page.evaluate(async () => {
+      const mesh = bridge3d.view3d?.world?.group?.getObjectByName('terrain');
+      const tm = mesh?.userData?.terrainMaterial;
+      if (tm?.ready) await tm.ready;
+      return tm ? { patched: !!mesh.material?.userData?.terrainPatched, loaded: tm.loaded, hd: tm.hd, style: tm.style } : null;
+    });
+    assert.deepEqual(terrain, { patched: true, loaded: true, hd: true, style: 'istanbul' });
     await shot(page, 'istanbul-bridge.png');
   });
 

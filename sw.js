@@ -19,6 +19,7 @@ const APP_SHELL = [
   './js/view3d.js',
   './js/weather3d.js',
   './js/aids3d.js',
+  './js/terrain3d.js',
   './js/areas/areas.js',
   './js/chart/geo.js',
   './js/chart/grid.js',
@@ -72,8 +73,14 @@ const VENDOR_ASSETS = [
   './vendor/three/addons/controls/OrbitControls.js',
   './vendor/three/LICENSE'
 ];
+// The terrain atlases (1.8 MB): only the full 3D asks for them (Lite FX never does), so they are cached
+// on first use, in the shell cache of this version, and not at install.
+const LAZY_ASSETS = [
+  './assets/environment/surface-albedo-roughness.webp',
+  './assets/environment/surface-normal-ao.webp'
+];
 const absolute = (path) => new URL(path, self.registration.scope).href;
-const shellURLs = new Set(APP_SHELL.map(absolute));
+const shellURLs = new Set([...APP_SHELL, ...LAZY_ASSETS].map(absolute));
 const vendorURLs = new Set(VENDOR_ASSETS.map(absolute));
 const NAV_TIMEOUT_MS = 3500;
 // Only the app's own pages fall back to the cached index; other documents load as themselves.
