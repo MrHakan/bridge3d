@@ -1775,7 +1775,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';
