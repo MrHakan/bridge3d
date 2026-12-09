@@ -314,20 +314,30 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     return { range, audible, rel };
   }
 
+  /** A signal on the heard list (and the sound reception) at `time`, from where `at` places her. */
+  function entry(ship, sig, time, { range, rel }) {
+    const h = { t: time, id: ship.id, pattern: sig.pattern, label: sig.label, rule: sig.rule, rel, sector: sectorOf(rel), range, L: ship.spec.L, hz: whistleHz(ship.spec.L, ship.id), whistle: sig.whistle ?? null };
+    log.heard.push(h);
+    log.heardTotal++;
+    if (log.heard.length > HEARD_KEEP) log.heard.splice(0, log.heard.length - HEARD_KEEP);
+    return h;
+  }
+
   /**
    * A signal heard from `ship`. One from another ship's bridge (`bridge`, a multiplayer exercise) has
    * sounded already blast by blast, and is judged under Rule 19(e) only in restricted visibility and if
    * it is a fog signal; any other whistle signal (`sig.whistle`: Rule 34's) goes into the debrief as heard.
    */
-  function hear(ship, sig, time, own, ctx, bridge = false) {
-    const at = placeOf(ship, sig.pattern, own);
-    if (!at) return;
-    const { range, audible, rel } = at;
-    const h = { t: time, id: ship.id, pattern: sig.pattern, label: sig.label, rule: sig.rule, rel, sector: sectorOf(rel), range, L: ship.spec.L, hz: whistleHz(ship.spec.L, ship.id), whistle: sig.whistle ?? null };
-    log.heard.push(h);
-    log.heardTotal++;
-    if (log.heard.length > HEARD_KEEP) log.heard.splice(0, log.heard.length - HEARD_KEEP);
-    if (!bridge) sound({ pattern: sig.pattern, at: time, rel, range, hz: h.hz, audible });
+  function hear(ship, sig, time, own, ctx, bridge = false, pending = null) {
+    let h = pending;
+    if (h) Object.assign(h, { pattern: sig.pattern, label: sig.label, rule: sig.rule, whistle: sig.whistle ?? null });
+    else {
+      const at = placeOf(ship, sig.pattern, own);
+      if (!at) return;
+      h = entry(ship, sig, time, at);
+      if (!bridge) sound({ pattern: sig.pattern, at: time, rel: at.rel, range: at.range, hz: h.hz, audible: at.audible });
+    }
+    const rel = h.rel;
     if (sig.whistle) {
       record?.event(time, 'note', `Whistle heard from ${ship.spec.name}: ${sig.label} (${sig.whistle}), ${sideWords(rel)}.`, { heard: ship.id });
       return;
@@ -350,8 +360,9 @@ export function createFogLog({ seed = 0, record = null } = {}) {
 
   /**
    * Signals from other ships' bridges (a multiplayer exercise), as they come: `pattern` sounded from
-   * `at` (s, own clock). Each sounds at once; blasts close together are one signal, heard when the
-   * next one is late (as own whistle's are judged).
+   * `at` (s, own clock). Each sounds at once and is on the sound reception from its first blast (its
+   * meaning still to come: `label` null); blasts close together are one signal, judged when the next
+   * one is late (as own whistle's are), and timed from when the first came.
    */
   const remoteQ = [];
   const groups = new Map();
@@ -360,23 +371,29 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   };
   function hearRemote(ctx) {
     const { time, own } = ctx;
-    for (const r of remoteQ.splice(0)) {
-      const ship = r.ship;
-      if (ship.alive === false) continue;
-      const at = placeOf(ship, r.pattern, own);
-      if (at) sound({ pattern: r.pattern, at: r.at, rel: at.rel, range: at.range, hz: whistleHz(ship.spec.L, ship.id), audible: at.audible });
-      let g = groups.get(ship.id);
-      if (!g) groups.set(ship.id, g = { ship, t: r.at, pattern: '', end: -Infinity });
-      for (const b of timeline(r.pattern)) {
-        if (g.pattern.length >= 12) break;
-        g.pattern += b.kind;
-        g.end = Math.max(g.end, r.at + b.at + b.len);
+    if (remoteQ.length) {
+      for (const r of remoteQ) {
+        const ship = r.ship;
+        if (ship.alive === false) continue;
+        const at = placeOf(ship, r.pattern, own);
+        if (at) sound({ pattern: r.pattern, at: r.at, rel: at.rel, range: at.range, hz: whistleHz(ship.spec.L, ship.id), audible: at.audible });
+        let g = groups.get(ship.id);
+        if (!g) groups.set(ship.id, g = { ship, t: time, pattern: '', end: -Infinity, h: null });
+        for (const b of timeline(r.pattern)) {
+          if (g.pattern.length >= 12) break;
+          g.pattern += b.kind;
+          g.end = Math.max(g.end, r.at + b.at + b.len);
+        }
+        if (g.h) g.h.pattern = g.pattern;
+        else if (at) g.h = entry(ship, { pattern: g.pattern, label: null, rule: null }, time, at);
       }
+      remoteQ.length = 0;
     }
+    if (!groups.size) return;
     for (const [id, g] of groups) {
       if (time <= g.end + FOG_GUIDE.signalGapS) continue;
       groups.delete(id);
-      hear(g.ship, heardSignal(g.pattern, ctx), g.t, own, ctx, true);
+      hear(g.ship, heardSignal(g.pattern, ctx), g.t, own, ctx, true, g.h);
     }
   }
 
