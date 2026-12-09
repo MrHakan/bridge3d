@@ -5956,6 +5956,10 @@ html[data-daylight="night"] #ov-end:hover:not(:disabled) {
   color: var(--sheet-group);
 }
 .ov-debrief thead th:first-child,
+/* The ship's name stays in view when an open criteria list makes the table scroll sideways. */
+.ov-debrief tbody th[scope="row"],
+.ov-debrief thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--sheet-bg); }
+.ov-debrief thead th:first-child { background: var(--sheet-head); }
 .ov-debrief tbody th[scope="row"] { padding-left: 6px; }
 .ov-debrief thead th:last-child,
 .ov-debrief tbody td:last-child { padding-right: 6px; }
@@ -6000,13 +6004,13 @@ html[data-daylight="night"] #ov-end:hover:not(:disabled) {
 }
 .ov-debrief details summary:hover { background: var(--sheet-link-hover-bg); }
 .ov-debrief details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ov-debrief details[open] { min-width: 244px; }
+.ov-debrief details[open] { min-width: 188px; }
 .ov-debrief details ul {
   list-style: none;
   margin: 4px 0 0;
   padding: 5px 7px;
   white-space: normal;
-  width: 244px;
+  width: 188px;
   background: var(--sheet-well);
   border: 1px solid var(--sheet-sep);
   border-radius: 2px;
@@ -6055,7 +6059,7 @@ html[data-daylight="night"] .vhf-unread {
   position: absolute;
   top: 8px;
   right: 8px;
-  z-index: 22;
+  z-index: 20;   /* under the man-overboard and anchor panels (21) */
   width: min(376px, calc(100% - 16px));
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
