@@ -5507,8 +5507,38 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
   border-radius: 3px;
   overflow: hidden;
 }
-#overview { display: block; width: 100%; height: 100%; cursor: crosshair; }
-.ov-note {
+.ov-map:has(#overview[data-placing="1"]) {
+  border-color: var(--rp-caution);
+}
+.ov-map:has(#overview[data-placing="1"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--rp-caution);
+  pointer-events: none;
+  z-index: 2;
+}
+.ov-map:has(#overview[data-placing="1"])::after {
+  content: "Placing target · Click water on the overview (Esc to cancel)";
+  position: absolute;
+  left: 8px;
+  bottom: 31px;
+  max-width: calc(100% - 16px);
+  padding: 3px 8px;
+  background: var(--rp-hud-bg);
+  border: 1px solid var(--rp-caution);
+  border-left: 3px solid var(--rp-caution);
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--sheet-val);
+  pointer-events: none;
+  z-index: 3;
+}
+#overview { display: block; width: 100%; height: 100%; cursor: default; }
+#overview[data-placing="1"] { cursor: crosshair; }
+.ov-map .ov-note {
   position: absolute;
   left: 8px;
   bottom: 8px;
@@ -5603,29 +5633,164 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
 }
 .ov-row button[data-ov="pause"] { min-width: 62px; }
 
-/* Target ships (M15f): type, course and speed, then a click on the overview */
-#overview[data-placing="1"] { cursor: crosshair; }
+/* Target ships (M15f / M15f-v): type, course and speed, then a click on the overview */
+.ov-targets .ov-block-head { margin-bottom: 5px; }
+.ov-target-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--sheet-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#instructor-panel:has(#overview[data-placing="1"]) .ov-target-note {
+  color: var(--rp-caution);
+  font-weight: 600;
+}
 .ov-target-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(112px, 1.55fr) minmax(56px, 0.7fr) minmax(60px, 0.72fr) auto;
   gap: 6px;
   align-items: end;
 }
-.ov-target-grid label { display: grid; gap: 2.5px; min-width: 0; }
+.ov-target-grid label {
+  display: grid;
+  gap: 2.5px;
+  min-width: 0;
+}
 .ov-target-grid label > span {
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--sheet-muted);
+  white-space: nowrap;
 }
-.ov-target-grid input { min-width: 0; width: 100%; }
-.ov-targets { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-.ov-target { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; }
-.ov-target-name { font-weight: 700; }
-.ov-target-act { margin-left: auto; display: flex; gap: 4px; }
-.ov-target-act button { padding: 2px 7px; font-size: 10.5px; }
-.ov-note { font-size: 10.5px; color: var(--sheet-muted); }
+.ov-target-grid select,
+.ov-target-grid input {
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  padding: 2px 5px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--text);
+}
+.ov-target-grid select { cursor: pointer; }
+.ov-target-grid input {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.ov-target-grid select:hover,
+.ov-target-grid input:hover { border-color: var(--line-hi); }
+.ov-target-grid button[type="submit"] {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#instructor-panel:has(#overview[data-placing="1"]) .ov-target-grid button[type="submit"]:not(:disabled) {
+  background: color-mix(in srgb, var(--rp-caution) 14%, var(--sheet-bg));
+  border-color: var(--rp-caution);
+  color: var(--rp-caution);
+}
+
+.ov-target-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+.ov-target-list:empty { display: none; }
+.ov-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name order"
+    "type act";
+  align-items: center;
+  gap: 3px 8px;
+  padding: 5px 8px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-sep);
+  border-left: 3px solid var(--rp-caution);
+  border-radius: 3px;
+  font-size: 11px;
+}
+.ov-target-name {
+  grid-area: name;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--sheet-val);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-target-name::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--rp-ship-fill);
+  border: 1.5px solid var(--rp-caution);
+  border-radius: 1px;
+}
+.ov-target .ov-type {
+  grid-area: type;
+  min-width: 0;
+}
+.ov-target [data-k="order"] {
+  grid-area: order;
+  justify-self: end;
+  padding: 1px 6px;
+  background: var(--bg);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--sheet-val);
+  min-width: 14.5ch;
+  text-align: right;
+  white-space: nowrap;
+}
+.ov-target-act {
+  grid-area: act;
+  justify-self: end;
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.ov-target-act button {
+  padding: 2px 7px;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.ov-target-act button[data-tgt="remove"] {
+  color: color-mix(in srgb, var(--text) 78%, var(--sheet-muted));
+}
+.ov-target-act button[data-tgt="remove"]:hover:not(:disabled) {
+  background: var(--sheet-no-bg);
+  border-color: var(--sheet-no-border);
+  color: var(--sheet-no);
+}
 
 /* Weather inject: compact 3-column strip */
 .ov-weather .ov-block-head { margin-bottom: 5px; }
@@ -6265,9 +6430,18 @@ html[data-daylight="night"] #vhf-send:hover {
   .ov-side { overflow: visible; padding-right: 0; }
   #stations[data-layout="instructor"] .vhf { right: 8px; }
 }
+@media (min-width: 660px) and (max-width: 1100px) {
+  .ov-target {
+    grid-template-columns: minmax(110px, 1.15fr) minmax(100px, 1fr) 14.5ch auto;
+    grid-template-areas: "name type order act";
+    gap: 4px 10px;
+  }
+}
 @media (max-width: 560px) {
   .ov-weather-grid { grid-template-columns: 1fr; }
-  .ov-target-grid { grid-template-columns: 1fr 1fr; }
+  .ov-target-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ov-target-grid label:first-child,
+  .ov-target-grid button[type="submit"] { grid-column: 1 / -1; }
   .ov-read { grid-template-columns: repeat(2, auto minmax(0, 1fr)); }
   .vhf {
     position: fixed;
