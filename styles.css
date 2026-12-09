@@ -5477,80 +5477,783 @@ dialog.muster[open] { display: flex; }
 :root[data-net="host"] #btn-again, :root[data-net="station"] #btn-again,
 :root[data-net="host"] #brief-familiarise, :root[data-net="station"] #brief-familiarise { display: none; }
 
-/* Instructor station (layout 5, the host's): the overview, the clock, the weather, the ships' cards
-   and the debriefs. The look is M15d-v's; this is its frame. */
+/* ── Instructor station (layout 5, the host's) and VHF channel (M15d / M15d-v) ── */
 #instructor-panel[hidden], [data-layout-btn][hidden], #btn-vhf[hidden], .vhf[hidden], .vhf-unread[hidden] { display: none; }
-.instructor {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-  gap: 4px;
-  padding: 4px;
-}
-.ov-map { position: relative; min-width: 0; min-height: 0; background: var(--well); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
-#overview { display: block; width: 100%; height: 100%; cursor: crosshair; }
-.ov-note { position: absolute; left: 8px; bottom: 6px; margin: 0; color: var(--muted); pointer-events: none; }
-.ov-side { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding-right: 2px; }
-.ov-block { border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; background: var(--panel); }
-.ov-block h3 { margin: 0 0 5px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.ov-clock { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; }
-#ov-time { font-size: 18px; color: var(--text); }
-#ov-clock-state { color: var(--muted); }
-.ov-row { grid-column: 1 / -1; display: flex; gap: 4px; }
-.ov-weather { display: grid; grid-template-columns: 1fr; gap: 4px; }
-.ov-weather label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.ov-weather select { min-width: 0; background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 2px 4px; }
-.ov-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
-.ov-card { border: 1px solid var(--line); border-radius: 3px; padding: 5px 6px; background: var(--well); }
-.ov-card[data-selected="1"] { border-color: var(--warning); }
-.ov-card[data-state="out"] { opacity: 0.6; }
-.ov-card-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.ov-pick { padding: 1px 6px; font-weight: 600; }
-.ov-type { color: var(--muted); font-size: 12px; }
-.ov-state { margin-left: auto; font-size: 11px; color: var(--muted); }
-.ov-card[data-state="bot"] .ov-state { color: var(--caution); }
-.ov-card[data-state="out"] .ov-state { color: var(--alarm); }
-.ov-read { display: grid; grid-template-columns: repeat(3, auto minmax(0, 1fr)); gap: 1px 6px; margin: 5px 0; font-size: 11px; }
-.ov-read dt { color: var(--muted); }
-.ov-read dd { margin: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ov-mob { display: flex; gap: 4px; }
-.ov-mob button { flex: 1; font-size: 11px; }
-.ov-mob button:disabled, .ov-block button:disabled { opacity: 0.45; cursor: default; }
-.ov-end { display: grid; gap: 6px; }
-#ov-end { justify-self: start; border-color: var(--alarm); }
-.ov-debrief-wrap { overflow-x: auto; }
-.ov-debrief { width: 100%; border-collapse: collapse; font-size: 11px; }
-.ov-debrief caption { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-bottom: 3px; }
-.ov-debrief th, .ov-debrief td { padding: 2px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.ov-debrief thead th { color: var(--muted); font-weight: 500; }
-.ov-debrief tr[data-done="0"] td { color: var(--muted); }
-.ov-debrief ul { margin: 3px 0 0; padding-left: 12px; }
-@media (max-width: 1100px) {
-  .instructor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(260px, 45vh) auto; }
+:root { --ov-side-w: clamp(396px, 33.5vw, 464px); }
+
+@media (min-width: 1101px) {
+  /* Keep training hints centred over the overview map rather than clipping the instructor's clock. */
+  body:has(#stations[data-layout="instructor"]) .coach {
+    left: calc((100vw - var(--ov-side-w)) / 2);
+    width: min(500px, calc(100vw - var(--ov-side-w) - 96px));
+  }
 }
 
-/* VHF: the exercise's channel, over the stations' top right corner. */
-#btn-vhf { position: relative; }
+.instructor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ov-side-w);
+  gap: 6px;
+  padding: 6px;
+  background: linear-gradient(180deg, #0f1520, #0b1018);
+}
+html[data-daylight="night"] .instructor { background: var(--panel); }
+
+.ov-map {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--rp-sea);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#overview { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.ov-note {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  margin: 0;
+  padding: 2px 7px;
+  background: var(--rp-hud-bg);
+  border: 1px solid var(--rp-hud-border);
+  border-radius: 2px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--rp-muted);
+  pointer-events: none;
+}
+
+.ov-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.ov-block {
+  flex: none;
+  background: var(--sheet-well);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 3px;
+  padding: 7px 9px;
+}
+.ov-block h3 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sheet-group);
+}
+.ov-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ov-block-head h3 { margin: 0; flex: none; }
+.ov-block button:disabled { opacity: 0.45; cursor: default; }
+
+/* Clock block: big, calm instrument readout + compact transport controls */
+#ov-clock-state {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--sheet-muted);
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-clock-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#ov-time {
+  padding: 4px 10px;
+  background: var(--bg);
+  border: 1px solid var(--sheet-border);
+  border-radius: 3px;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  color: var(--sheet-val);
+  box-shadow: inset 0 1px 4px rgb(0 0 0 / 45%);
+}
+[data-fx="lite"] #ov-time { box-shadow: none; }
+.ov-row {
+  display: flex;
+  gap: 4px;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+.ov-row button {
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ov-row button[data-ov="pause"] { min-width: 62px; }
+
+/* Weather inject: compact 3-column strip */
+.ov-weather .ov-block-head { margin-bottom: 5px; }
+.ov-weather button[type="submit"] {
+  padding: 2.5px 9px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ov-weather-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ov-weather label {
+  display: grid;
+  gap: 2.5px;
+  min-width: 0;
+}
+.ov-weather label > span {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sheet-muted);
+}
+.ov-weather select {
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  padding: 2px 5px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+}
+.ov-weather select:hover { border-color: var(--line-hi); }
+
+/* Ships' cards: scannable for 2-6 ships, non-colour state markers, clear own/selected, deliberate MOB */
+.ov-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ov-none { color: var(--sheet-muted); font-size: 11px; padding: 4px 2px; }
+.ov-card {
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-sep);
+  border-left: 3px solid var(--line-hi);
+  border-radius: 3px;
+}
+.ov-card[data-mine="1"] {
+  border-left-color: var(--sheet-accent);
+  background: color-mix(in srgb, var(--sheet-accent) 7%, var(--sheet-bg));
+}
+.ov-card[data-state="bot"]:not([data-mine="1"]) { border-left-color: var(--sheet-warn); }
+.ov-card[data-state="out"] {
+  border-style: dashed;
+  border-left-style: solid;
+  border-left-color: var(--sheet-na);
+  opacity: 0.72;
+}
+.ov-card[data-selected="1"] {
+  border-color: var(--sheet-warn);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sheet-warn) 55%, transparent);
+  background: color-mix(in srgb, var(--sheet-warn) 8%, var(--sheet-bg));
+}
+.ov-card[data-mine="1"][data-selected="1"] { border-left-color: var(--sheet-accent); }
+
+.ov-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ov-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--sheet-head);
+  border: 1px solid var(--sheet-border);
+  border-radius: 2px;
+  color: var(--sheet-val);
+}
+.ov-pick:hover { border-color: var(--sheet-accent); background: var(--panel-2); }
+.ov-card[data-mine="1"] .ov-pick { color: var(--sheet-title); }
+.ov-card[data-state="out"] .ov-pick {
+  text-decoration: line-through;
+  text-decoration-color: var(--sheet-muted);
+  color: var(--sheet-muted);
+}
+.ov-pick[aria-pressed="true"] {
+  background: var(--sheet-warn-bg);
+  border-color: var(--sheet-warn);
+  color: var(--sheet-warn);
+}
+.ov-pick[aria-pressed="true"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.ov-type {
+  color: var(--sheet-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Seat state pill: shape + border style + colour (matching muster roster) */
+.ov-state {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--sheet-sep);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--sheet-muted);
+}
+.ov-state::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+}
+.ov-card[data-state="human"] .ov-state {
+  color: var(--sheet-ok);
+  background: var(--sheet-ok-bg);
+  border-color: var(--sheet-ok-border);
+}
+.ov-card[data-state="human"] .ov-state::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sheet-ok);
+}
+.ov-card[data-state="bot"] .ov-state {
+  color: var(--sheet-warn);
+  background: var(--sheet-warn-bg);
+  border-color: var(--sheet-warn-border);
+  border-style: dashed;
+}
+.ov-card[data-state="bot"] .ov-state::before {
+  width: 5.5px;
+  height: 5.5px;
+  border: 1.5px solid var(--sheet-warn);
+  background: transparent;
+  transform: rotate(45deg);
+}
+.ov-card[data-state="out"] .ov-state {
+  color: var(--sheet-na);
+  background: var(--sheet-na-bg);
+  border-color: var(--sheet-na-border);
+  font-style: italic;
+}
+.ov-card[data-state="out"] .ov-state::before {
+  content: "✕";
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--sheet-na);
+}
+
+/* Card readout well */
+.ov-read {
+  display: grid;
+  grid-template-columns: repeat(3, auto minmax(0, 1fr));
+  gap: 2px 7px;
+  align-items: baseline;
+  margin: 0;
+  padding: 4px 6px;
+  background: var(--bg);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 2px;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+.ov-read dt {
+  font-family: var(--sans);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--sheet-muted);
+}
+.ov-read dd {
+  margin: 0;
+  font-weight: 600;
+  color: var(--sheet-val);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-read dd[data-k="hdg"] { color: var(--sheet-title); }
+.ov-read dd[data-k="ukc"] { color: #7cd8b7; }
+html[data-daylight="night"] .ov-read dd[data-k="ukc"] { color: #5da48b; }
+
+/* MOB buttons: deliberate alarm-class action without shouting */
+.ov-mob {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.ov-mob button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: #1a1013;
+  border: 1px solid color-mix(in srgb, var(--sheet-no) 38%, var(--sheet-sep));
+  border-left: 2.5px solid var(--sheet-no);
+  border-radius: 2px;
+  color: #e2a2a4;
+}
+.ov-mob button::before {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sheet-no) 22%, transparent);
+  color: var(--sheet-no);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1;
+  flex: none;
+}
+.ov-mob button:hover:not(:disabled) {
+  background: var(--sheet-no-bg);
+  border-color: var(--sheet-no);
+  color: #ffdcde;
+}
+html[data-daylight="night"] .ov-mob button {
+  background: #120b0d;
+  color: #b97d7f;
+}
+html[data-daylight="night"] .ov-mob button:hover:not(:disabled) {
+  background: var(--sheet-no-bg);
+  color: #dbb0b2;
+}
+.ov-mob button:disabled {
+  background: var(--sheet-well);
+  border-color: var(--sheet-sep);
+  border-left-color: var(--sheet-sep);
+  color: var(--sheet-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.ov-mob button:disabled::before {
+  background: transparent;
+  color: var(--sheet-muted);
+  opacity: 0.45;
+}
+
+/* End exercise (the single destructive action) and Debriefs table (matching .controls-table) */
+.ov-end { display: grid; gap: 6px; }
+.ov-end .ov-block-head { margin-bottom: 0; }
+#ov-end {
+  padding: 3px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #691b22, #471116);
+  border: 1px solid var(--sheet-no);
+  border-radius: 3px;
+  color: #ffecee;
+  white-space: nowrap;
+}
+#ov-end:hover:not(:disabled) {
+  background: linear-gradient(180deg, #82222b, #5b161c);
+  border-color: #ff8c8c;
+  color: #fff;
+}
+html[data-daylight="night"] #ov-end:not(:disabled) {
+  background: linear-gradient(180deg, #481318, #300c0f);
+  border-color: #b44242;
+  color: #d6a9ac;
+}
+html[data-daylight="night"] #ov-end:hover:not(:disabled) {
+  background: linear-gradient(180deg, #5c191f, #3f1014);
+  border-color: #cf5656;
+  color: #e8c5c8;
+}
+#ov-end:disabled {
+  background: var(--sheet-bg);
+  border-color: var(--sheet-sep);
+  color: var(--sheet-muted);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ov-debrief-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 260px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 3px;
+}
+.ov-debrief {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 10px;
+}
+.ov-debrief th,
+.ov-debrief td {
+  padding: 4px 4px;
+  border-bottom: 1px solid var(--sheet-row);
+  text-align: left;
+  vertical-align: top;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.ov-debrief thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 5px 4px;
+  background: var(--sheet-head);
+  border-bottom: 1px solid var(--sheet-border);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sheet-group);
+}
+.ov-debrief thead th:first-child,
+/* The ship's name stays in view when an open criteria list makes the table scroll sideways. */
+.ov-debrief tbody th[scope="row"],
+.ov-debrief thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--sheet-bg); }
+.ov-debrief thead th:first-child { background: var(--sheet-head); }
+.ov-debrief tbody th[scope="row"] { padding-left: 6px; }
+.ov-debrief thead th:last-child,
+.ov-debrief tbody td:last-child { padding-right: 6px; }
+.ov-debrief thead th:nth-child(3),
+.ov-debrief thead th:nth-child(4),
+.ov-debrief thead th:nth-child(5),
+.ov-debrief thead th:nth-child(6),
+.ov-debrief tbody td:nth-child(3),
+.ov-debrief tbody td:nth-child(4),
+.ov-debrief tbody td:nth-child(5),
+.ov-debrief tbody td:nth-child(6) { text-align: right; }
+.ov-debrief tbody th[scope="row"] {
+  font-weight: 600;
+  color: var(--sheet-val);
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-debrief tbody tr:last-child th,
+.ov-debrief tbody tr:last-child td { border-bottom: 0; }
+.ov-debrief tbody tr:hover { background: color-mix(in srgb, var(--sheet-head) 55%, transparent); }
+.ov-debrief tr[data-done="0"] th,
+.ov-debrief tr[data-done="0"] td { color: var(--sheet-muted); }
+.ov-debrief tr[data-done="0"] th { font-weight: 500; }
+.ov-debrief tr[data-kind="success"] td:nth-child(2) { color: var(--sheet-ok); font-weight: 600; }
+.ov-debrief tr[data-kind="collision"] td:nth-child(2),
+.ov-debrief tr[data-kind="grounding"] td:nth-child(2),
+.ov-debrief tr[data-kind="aground"] td:nth-child(2),
+.ov-debrief tr[data-kind="mob-lost"] td:nth-child(2) { color: var(--sheet-no); font-weight: 600; }
+.ov-debrief tr[data-kind="left"] td:nth-child(2),
+.ov-debrief tr[data-kind="anchor-lost"] td:nth-child(2) { color: var(--sheet-warn); font-weight: 600; }
+.ov-debrief tr[data-kind="ended"] td:nth-child(2) { color: var(--sheet-val); font-weight: 600; }
+
+.ov-debrief details summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--sheet-link);
+  padding: 0 3px;
+  border-radius: 2px;
+}
+.ov-debrief details summary:hover { background: var(--sheet-link-hover-bg); }
+.ov-debrief details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ov-debrief details[open] { min-width: 188px; }
+.ov-debrief details ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 5px 7px;
+  white-space: normal;
+  width: 188px;
+  background: var(--sheet-well);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 2px;
+  display: grid;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.35;
+}
+.ov-debrief details li[data-pass="true"] { color: var(--sheet-ok); }
+.ov-debrief details li[data-pass="false"] { color: var(--sheet-no); }
+.ov-debrief details li[data-pass="null"] { color: var(--sheet-muted); }
+
+html[data-daylight="night"] :is(#instructor-panel, #vhf) :is(button, input, select, summary, canvas):focus-visible {
+  outline-color: var(--sheet-accent);
+}
+
+/* VHF: console sheet over the stations' top right (or over the overview at the instructor station). */
+#btn-vhf {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
 .vhf-unread {
-  display: inline-block; min-width: 15px; padding: 0 4px; margin-left: 3px; border-radius: 8px;
-  background: var(--warning); color: #111; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center;
+  display: inline-block;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4.5px;
+  border-radius: 999px;
+  background: var(--warning);
+  color: #0b0e14;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
 }
+html[data-daylight="night"] .vhf-unread {
+  background: #bd762c;
+  color: #080b10;
+}
+
 .vhf {
-  position: absolute; top: 8px; right: 8px; z-index: 20;
-  width: min(380px, calc(100% - 16px));
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
-  max-height: min(340px, 60%);
-  background: var(--panel); border: 1px solid var(--line-hi); border-radius: 4px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 45%);
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 20;   /* under the man-overboard and anchor panels (21) */
+  width: min(376px, calc(100% - 16px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(360px, calc(100% - 16px));
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-border);
+  border-top: 2px solid var(--sheet-accent);
+  border-radius: 4px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 55%);
+  overflow: hidden;
 }
-/* At the instructor's station it opens over the overview, not over the panel's controls. */
-#stations[data-layout="instructor"] .vhf { right: 396px; }
-@media (max-width: 1100px) { #stations[data-layout="instructor"] .vhf { right: 8px; } }
-.vhf-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-bottom: 1px solid var(--line); }
-.vhf-head h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.vhf-head button { padding: 0 7px; }
-.vhf-log { list-style: none; margin: 0; padding: 5px 8px; overflow-y: auto; min-height: 60px; font-size: 12px; display: grid; gap: 3px; align-content: start; }
-.vhf-log li[data-mine] .vhf-from { color: var(--accent); }
-.vhf-t { color: var(--muted); font-size: 10px; }
-.vhf-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); }
-.vhf-form select { grid-column: 1 / -1; min-width: 0; background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 2px 4px; }
-.vhf-form input { min-width: 0; background: var(--well); border: 1px solid var(--line); border-radius: 3px; padding: 3px 6px; }
+[data-fx="lite"] .vhf { box-shadow: none; }
+/* At the instructor's station it opens over the overview, never over the panel's controls. */
+#stations[data-layout="instructor"] .vhf { right: calc(var(--ov-side-w) + 14px); }
+
+.vhf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--sheet-head);
+  border-bottom: 1px solid var(--sheet-border);
+}
+.vhf-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sheet-title);
+}
+.vhf-head h3::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sheet-ok);
+  flex: none;
+}
+.vhf-head button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--sheet-muted);
+}
+.vhf-head button:hover { color: var(--sheet-val); }
+
+.vhf-log {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  min-height: 92px;
+  background: var(--sheet-well);
+  font-size: 12px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.vhf-log:empty::before {
+  content: "Channel quiet. Pick an SMCP phrase or type a call.";
+  padding: 16px 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--sheet-muted);
+}
+.vhf-log li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "from time" "text text";
+  gap: 2px 8px;
+  padding: 5px 8px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-sep);
+  border-left: 2.5px solid var(--line-hi);
+  border-radius: 3px;
+  line-height: 1.35;
+}
+.vhf-from {
+  grid-area: from;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--sheet-val);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vhf-t {
+  grid-area: time;
+  align-self: baseline;
+  color: var(--sheet-muted);
+  font-size: 9.5px;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+.vhf-text {
+  grid-area: text;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.vhf-log li[data-mine] {
+  margin-left: 14px;
+  background: var(--sheet-link-hover-bg);
+  border-color: color-mix(in srgb, var(--sheet-accent) 42%, var(--sheet-sep));
+  border-left-color: var(--sheet-accent);
+}
+.vhf-log li[data-mine] .vhf-from { color: var(--sheet-title); }
+.vhf-log li[data-mine] .vhf-from::after {
+  content: " · TX";
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--sheet-muted);
+}
+
+.vhf-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  padding: 7px 8px;
+  background: var(--sheet-head);
+  border-top: 1px solid var(--sheet-border);
+}
+.vhf-form select {
+  grid-column: 1 / -1;
+  min-width: 0;
+  height: 25px;
+  padding: 2px 6px;
+  background: var(--sheet-well);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--sheet-muted);
+  cursor: pointer;
+}
+.vhf-form select:hover { border-color: var(--line-hi); color: var(--text); }
+.vhf-form input {
+  min-width: 0;
+  height: 27px;
+  padding: 3px 7px;
+  background: var(--sheet-well);
+  border: 1px solid var(--sheet-border);
+  border-radius: 2px;
+  font-size: 12px;
+  color: var(--sheet-val);
+}
+.vhf-form input::placeholder { color: var(--sheet-muted); }
+.vhf-form input:hover { border-color: var(--line-hi); }
+#vhf-send { padding: 3px 12px; font-size: 11.5px; }
+html[data-daylight="night"] #vhf-send {
+  background: linear-gradient(180deg, #184968, #11354d);
+  border-color: #3d85ad;
+  color: #cde6f5;
+}
+html[data-daylight="night"] #vhf-send:hover {
+  background: linear-gradient(180deg, #1d577c, #15405c);
+}
+
+@media (max-width: 1100px) {
+  /* panes.js sets an inline grid-template-rows sized for a single canvas; the stacked instructor
+     station needs its full height so .ov-side sits cleanly above #conning. */
+  #stations[data-layout="instructor"] {
+    grid-template-rows: max-content !important;
+    grid-auto-rows: max-content;
+  }
+  #instructor-panel { overflow: visible; }
+  .instructor {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(240px, 38vh, 360px) auto;
+  }
+  .ov-side { overflow: visible; padding-right: 0; }
+  #stations[data-layout="instructor"] .vhf { right: 8px; }
+}
+@media (max-width: 560px) {
+  .ov-weather-grid { grid-template-columns: 1fr; }
+  .ov-read { grid-template-columns: repeat(2, auto minmax(0, 1fr)); }
+  .vhf {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: min(360px, calc(100dvh - 16px));
+  }
+}
