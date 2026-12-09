@@ -48,8 +48,8 @@ training approximation.
 To rebuild:
 
 ```sh
-scripts/fetch-istanbul.sh                         # OSM via Overpass + EMODnet WCS into ~/Projects/bridge3d-work/src
-node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
+scripts/fetch-istanbul.sh                         # OSM via Overpass + EMODnet WCS into ~/Projects/_work/bridge3d/src
+node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
 node scripts/build-areas.mjs fictional
 ```
 
@@ -99,8 +99,8 @@ regulation's rules for Çanakkale are in
 To rebuild:
 
 ```sh
-scripts/fetch-canakkale.sh                        # into ~/Projects/bridge3d-work/src-canakkale
-node scripts/build-areas.mjs canakkale --src ~/Projects/bridge3d-work/src-canakkale
+scripts/fetch-canakkale.sh                        # into ~/Projects/_work/bridge3d/src-canakkale
+node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 ```
 
 ## Presentation
