@@ -6,6 +6,8 @@ export function createHub({ kind = 'peer' } = {}) {
   const links = new Map();
   const queue = [];
   let hostId = null;
+  /** A lossy link: a message `drop({to, type, from, data})` says true of is lost. */
+  let drop = null;
 
   function makeLink(id, isHost) {
     const handlers = new Map();
@@ -39,12 +41,14 @@ export function createHub({ kind = 'peer' } = {}) {
       while (queue.length && n++ < max) {
         const { to, env } = queue.shift();
         const m = JSON.parse(env);
+        if (drop?.({ to, type: m.t, from: m.f, data: m.d })) continue;
         links.get(to)?.emit(m.t, m.d, { id: m.f, name: m.f });
       }
       return n;
     },
     /** A message as a guest would forge it, to `to`. */
     forge(from, to, type, data) { queue.push({ to, env: JSON.stringify({ t: type, d: data, f: from }) }); },
-    get pending() { return queue.length; }
+    get pending() { return queue.length; },
+    set drop(fn) { drop = fn; }
   };
 }

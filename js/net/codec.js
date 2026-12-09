@@ -16,12 +16,12 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
-  hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief'
+  vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf]);
 /** Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat. */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -98,6 +98,10 @@ export function decodeSnap(m) {
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
+/** A man overboard's state as a station reports it (the low two bits of `b3d:own`'s flags). */
+export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
+/** `b3d:own` flags: her man overboard's state (MOB_CODES), and her run over. */
+export const ownFlags = ({ mob = 'idle', over = false } = {}) => Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
 export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0 }) {
   return {
     n, k, s: encodePose(own, true),
@@ -117,7 +121,10 @@ export function decodeOwn(m) {
   if (!isInt(c[0], -45, 45) || !isInt(c[1], -45, 45) || !isInt(c[2], -5, 5) || !isInt(c[3], -1000, 1000) || !isInt(c[4], 0, STEER_CODES.length - 1) || !isInt(c[5], 0, 3599)) return null;
   return {
     n: m.n, k: m.k, pose, flags: m.f,
-    controls: { rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10 }
+    controls: {
+      rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10,
+      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0
+    }
   };
 }
 
@@ -251,10 +258,10 @@ export function decodeSeats(m) {
  * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
  * for none).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1 }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0 }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
-  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you };
+  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
 }
 
 export function decodeSetup(m) {
@@ -270,7 +277,10 @@ export function decodeSetup(m) {
   if ((m.on !== 0 && m.on !== 1) || !isInt(m.k, 0, 1e9) || !WARP_FACTORS.includes(m.w) || (m.p !== 0 && m.p !== 1)) return null;
   const seats = decodeSeats(m);
   if (!seats || !isInt(m.you, -1, MAX_SEATS - 1) || (m.you >= 0 && !seats.some((s) => s.seat === m.you))) return null;
-  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you };
+  // The last weather inject's step, and the step its visibility began (setup's weather: 0).
+  const wk = m.wk ?? 0, vk = m.vk ?? 0;
+  if (!isInt(wk, 0, m.k) || !isInt(vk, 0, wk)) return null;
+  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
 }
 
 /** A station asks again for what it missed: the set-up or the whole traffic list. */
@@ -283,9 +293,11 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
  * (her ship back from the host, in `state`), `full` (no seat for her) or `off` (the host took her ship
  * from her); `text` says what happened.
  */
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off']);
-export function encodeCmd({ kind, with: withId = 0, text = '', state = null }) {
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob']);
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1 }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
+  // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
+  if (kind === 'mob') m.side = side < 0 ? -1 : 1;
   // Her state: the host's step, her pose and motion as a trainee's snapshot row, and her telegraph.
   if (kind === 'take' && state) m.state = [state.k, ...encodePose({ ...state, status: 'underway' }, true), Number.isInteger(state.telegraph) ? state.telegraph : null];
   return m;
@@ -294,7 +306,9 @@ export function encodeCmd({ kind, with: withId = 0, text = '', state = null }) {
 export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
   if (m.kind === 'strike' && !isId(m.with)) return null;
+  if (m.kind === 'mob' && m.side !== -1 && m.side !== 1) return null;
   const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
+  if (m.kind === 'mob') out.side = m.side;
   if (m.kind === 'take') {
     const s = m.state;
     if (!Array.isArray(s) || s.length !== 10 || !isInt(s[0], 0, 1e9) || (s[9] !== null && !isInt(s[9], -9, 9))) return null;
@@ -309,12 +323,77 @@ export function decodeCmd(m) {
 export const encodeEnd = ({ text }) => ({ text: String(text ?? '').slice(0, 120) });
 export const decodeEnd = (m) => (m && typeof m === 'object' && typeof m.text === 'string' ? { text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') } : null);
 
-/** A station's run is over (a result of her own, or the host's verdict): its kind and what happened. */
-export const encodeDebrief = (result) => ({ result: { kind: String(result.kind).slice(0, 16), text: String(result.text ?? '').slice(0, 160) } });
+/** Free text from a station, as it may be shown: no control characters, at most `n` characters. */
+const plain = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
+/** The debrief's criteria a station sends with her result: at most this many. */
+export const MAX_CRITERIA = 12;
+const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
+
+/**
+ * A station's run is over (a result of her own, or the host's verdict): its kind and what happened, and
+ * for the instructor's table a summary of her debrief (`sum`): the run's time (s), distance (m), closest
+ * ship (m), least under-keel clearance (m), and the criteria as judged ([id, pass, label, value], pass
+ * true, false or null for not judged).
+ */
+export function encodeDebrief(result, sum = null) {
+  const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
+  if (sum) {
+    const num = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 10) / 10)) : null);
+    m.sum = {
+      t: num(sum.time, 0, 1e7), d: num(sum.distance, 0, 1e7), c: num(sum.closest, 0, 1e6), u: num(sum.minUkc, -100, 1000),
+      r: (sum.rows ?? []).filter((r) => CRIT_ID.test(r.id)).slice(0, MAX_CRITERIA)
+        .map((r) => [r.id, r.pass === true ? 1 : r.pass === false ? 0 : null, plain(r.label, 60), plain(r.value, 80)])
+    };
+  }
+  return m;
+}
 export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
-  return { result: { kind: r.kind, text: r.text.slice(0, 160).replace(/[\u0000-\u001f]/g, ' ') } };
+  const out = { result: { kind: r.kind, text: plain(r.text, 160) }, sum: null };
+  const s = m.sum;
+  if (s !== undefined) {
+    const num = (v, lo, hi) => v === null || isNum(v, lo, hi);
+    if (!s || typeof s !== 'object' || !num(s.t, 0, 1e7) || !num(s.d, 0, 1e7) || !num(s.c, 0, 1e6) || !num(s.u, -100, 1000)) return null;
+    if (!Array.isArray(s.r) || s.r.length > MAX_CRITERIA) return null;
+    const rows = [];
+    for (const row of s.r) {
+      if (!Array.isArray(row) || row.length !== 4 || typeof row[0] !== 'string' || !CRIT_ID.test(row[0]) || ![0, 1, null].includes(row[1])
+        || typeof row[2] !== 'string' || typeof row[3] !== 'string') return null;
+      rows.push({ id: row[0], pass: row[1] === null ? null : row[1] === 1, label: plain(row[2], 60), value: plain(row[3], 80) });
+    }
+    out.sum = { time: s.t, distance: s.d, closest: s.c, minUkc: s.u, rows };
+  }
+  return out;
+}
+
+/** A change of weather the instructor injects, from the host's step `k`: the set-up's ids. */
+/**
+ * The weather as the instructor last set it, at host step `k`; its visibility since host step `vk` (a fog
+ * bank closes in from then). Sent again every few seconds: a station takes none older than she has.
+ */
+export const encodeWx = ({ visibility, sea, precip, k, vk = 0 }) => ({ visibility, sea, precip, k, vk });
+export function decodeWx(m) {
+  if (!m || typeof m !== 'object' || !own(VISIBILITY, m.visibility) || !own(SEA_STATES, m.sea) || !own(PRECIP, m.precip) || !isInt(m.k, 0, 1e9)) return null;
+  const vk = m.vk ?? 0;
+  if (!isInt(vk, 0, m.k)) return null;
+  return { visibility: m.visibility, sea: m.sea, precip: m.precip, k: m.k, vk };
+}
+
+/** The longest VHF call (characters). */
+export const VHF_MAX = 120;
+/** A station's VHF call, to the host. */
+export const encodeSay = (text) => ({ text: plain(String(text ?? '').trim(), VHF_MAX).trim() });
+export const decodeSay = (m) => {
+  const text = m && typeof m === 'object' && typeof m.text === 'string' ? plain(m.text, VHF_MAX).trim() : '';
+  return text ? { text } : null;
+};
+/** A VHF call as every station hears it: who called (her ship's AIS name, and seat), at the host's step `k`. */
+export const encodeVhf = ({ seat, from, text, k }) => ({ seat, from: aisText(String(from ?? '')).slice(0, 20), text: plain(text, VHF_MAX), k });
+export function decodeVhf(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || typeof m.from !== 'string' || typeof m.text !== 'string' || !isInt(m.k, 0, 1e9)) return null;
+  const text = plain(m.text, VHF_MAX).trim();
+  return text ? { seat: m.seat, from: aisText(m.from).slice(0, 20), text, k: m.k } : null;
 }
 
 /** A rejoin key's hash: 64 hex digits (SHA-256). */

@@ -138,6 +138,9 @@ export function createSession(area, opts = {}) {
   // A multiplayer exercise (js/net): the traffic is the host's (`net.traffic`: the host's world, or a
   // station's mirror of it), and own ship is the seat's, with its name, its build and its start.
   const net = o.net ?? null;
+  // A station's fog bank closes in on the host's clock: from where its visibility began (`net.visFrom`,
+  // her own time), else from the host's time 0.
+  visFrom = net?.visFrom ?? -(net?.t0 ?? 0);
   const spec = makeShipSpec(shipDef.type, mulberry32(net?.specSeed ?? (seed ^ 0x51f15e)), { L: shipDef.L, name: net?.name ?? 'Own ship' });
   // The loading condition sets her draughts in this area's water before the ship is built,
   // so handling, air draught and the keel all see the same ship.
@@ -192,7 +195,7 @@ export function createSession(area, opts = {}) {
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
     // A station that joins a multiplayer exercise under way starts its run at the host's time `net.t0`:
     // a fog bank closes on the host's clock, the same for every ship.
-    vis: visibilityOf(o.visibility, precip, -(net?.t0 ?? 0)),
+    vis: visibilityOf(o.visibility, precip, visFrom),
     sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     // The rain (0 none, 0.5 rain, 1 heavy rain): the radar's rain clutter and the ARPA's plots.
     // `rev` counts changes of weather in the run, for the views to redraw.
@@ -221,14 +224,14 @@ export function createSession(area, opts = {}) {
      * the same visibility named again, keeps a fog bank where it is. Returns false, changing nothing, for
      * an unknown id or once the run has a result.
      */
-    setWeather(patch = {}) {
+    setWeather(patch = {}, { visFrom: from } = {}) {
       if (s.result) return false;
       const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
       if (!WEATHER_IDS.every(([k, table]) => Object.hasOwn(table, next[k]))) return false;
       const newVisibility = next.visibility !== o.visibility;
       Object.assign(o, next);
       const p = PRECIP[next.precip];
-      if (newVisibility) visFrom = s.time;
+      if (newVisibility) visFrom = Number.isFinite(from) ? from : s.time;
       s.vis = visibilityOf(next.visibility, p, visFrom);
       s.vis.step(s.time);
       wasRestricted = s.vis.restricted;

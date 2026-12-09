@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.3</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.4</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -47,6 +47,7 @@
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
       <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
+      <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
     <div class="simctl">
       <span id="sim-time" class="mono" title="Elapsed time">00:00:00</span>
@@ -57,6 +58,7 @@
       <button type="button" id="btn-begin" class="primary" hidden>Start exercise</button>
       <button type="button" id="btn-brief" title="The briefing for this run">Briefing</button>
       <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
+      <button type="button" id="btn-vhf" aria-pressed="false" aria-controls="vhf" title="VHF: the exercise's channel" hidden>VHF <span id="vhf-unread" class="vhf-unread" hidden></span></button>
       <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors</button>
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
@@ -210,6 +212,54 @@
         <p id="status" class="status" aria-live="polite"></p>
         <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
       </div>
+    </section>
+    <section id="instructor-panel" class="panel instructor" aria-label="Instructor station" hidden>
+      <div class="ov-map">
+        <canvas id="overview" aria-label="Overview of the exercise: every ship, her name and her vector"></canvas>
+        <p class="ov-note fine">Vectors: 6 minutes. Not for navigation.</p>
+      </div>
+      <div class="ov-side">
+        <section class="ov-block ov-clock" aria-label="Clock">
+          <span id="ov-time" class="mono">00:00:00</span>
+          <span id="ov-clock-state" class="fine"></span>
+          <div class="ov-row">
+            <button type="button" data-ov="pause">Pause</button>
+            <button type="button" data-ov="warpDown" title="Time warp down">Warp −</button>
+            <button type="button" data-ov="warpUp" title="Time warp up">Warp +</button>
+          </div>
+        </section>
+        <form id="ov-weather" class="ov-block ov-weather" aria-label="Weather">
+          <h3>Weather</h3>
+          <label>Visibility <select name="visibility"></select></label>
+          <label>Sea <select name="sea"></select></label>
+          <label>Rain <select name="precip"></select></label>
+          <button type="submit">Change the weather</button>
+        </form>
+        <section class="ov-block" aria-label="Ships">
+          <h3>Ships</h3>
+          <ul id="ov-cards" class="ov-cards"></ul>
+        </section>
+        <section class="ov-block ov-end" aria-label="End of the exercise">
+          <button type="button" id="ov-end" class="danger">End exercise</button>
+          <div class="ov-debrief-wrap">
+            <table class="ov-debrief">
+              <caption>Debriefs</caption>
+              <thead><tr><th scope="col">Ship</th><th scope="col">Result</th><th scope="col">Time</th><th scope="col">Run</th><th scope="col">Closest</th><th scope="col">Least UKC</th><th scope="col">Criteria</th></tr></thead>
+              <tbody id="ov-debrief"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="vhf" class="vhf" aria-label="VHF" hidden>
+      <header class="vhf-head"><h3>VHF · exercise channel</h3><button type="button" id="vhf-close" aria-label="Close the VHF">×</button></header>
+      <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
+      <form id="vhf-form" class="vhf-form">
+        <select id="vhf-phrase" aria-label="SMCP phrase"></select>
+        <input id="vhf-text" type="text" maxlength="120" autocomplete="off" placeholder="Your call" aria-label="Your call">
+        <button type="submit" id="vhf-send" class="primary">Send</button>
+      </form>
     </section>
   </main>
 

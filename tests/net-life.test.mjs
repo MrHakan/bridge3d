@@ -7,7 +7,7 @@ import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP, WARPS } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
 import { MSG, encodeCmd, decodeCmd, encodeOwn, encodeShips, encodeSnap, MAX_SHIPS, decodeShips, seatId } from '../js/net/codec.js';
-import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP } from '../js/net/session.js';
+import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP, QUIET_S, FIRST_REPORT_S } from '../js/net/session.js';
 import { createSeats } from '../js/net/seats.js';
 import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
 import { createClock } from '../js/net/clock.js';
@@ -25,6 +25,14 @@ const wire = (m) => JSON.parse(JSON.stringify(m));
 const OPTS = { density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', daylight: 'day', mode: 'training', drill: 1 };
 const gap = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
 const settle = () => new Promise((r) => setTimeout(r, 0));
+/**
+ * Delivers the queue and lets the host's hashing (WebCrypto, async) finish, until `done()`: one turn of
+ * the event loop was not always enough on a busy CI runner.
+ */
+async function settleUntil(x, done, tries = 200) {
+  for (let i = 0; i < tries && !done(); i++) { x.hub.flush(); await settle(); }
+  x.hub.flush();
+}
 /** A tab's sessionStorage. */
 const tabStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
@@ -110,9 +118,7 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   x.run(3);
   const b = x.join('g0-again', await rejoinKeys('ROOM', store));
   assert.ok(b.st && store.getItem('bridge3d.rejoin.ROOM'), 'the old key stays until she is seated');
-  x.hub.flush();
-  await settle();
-  x.hub.flush();
+  await settleUntil(x, () => b.st.seat);
   assert.equal(b.st.seat?.seat, seat.seat, 'her own seat');
   assert.equal(x.host.seats.get(seat.seat).peer, 'g0-again');
   x.attach(b);
@@ -128,9 +134,7 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   assert.equal(x.host.seats.get(seat.seat).state, 'human');
   // A key she never had gets her a seat of her own, not this one.
   const c = x.join('g9', { rejoin: await sha256Hex('f'.repeat(32)), proof: 'e'.repeat(32) });
-  x.hub.flush();
-  await settle();
-  x.hub.flush();
+  await settleUntil(x, () => c.st.seat);
   assert.notEqual(c.st.seat?.seat, seat.seat);
 });
 
@@ -346,4 +350,112 @@ test('net link: room codes, invite links, where netplay is, and a netplay of ano
     globalThis.Netplay = { VERSION: NETPLAY_VERSION + 1, host() {}, join() {} };
     await assert.rejects(loadNetplay('x'), /reload the page/);
   } finally { globalThis.Netplay = was; }
+});
+
+test('net life: a station silent for QUIET_S is gone, whatever netplay says; one just handed her ship has longer', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(10);
+  const seat = a.st.seat.seat;
+  // Netplay takes her for gone and says so once; her reports seat her again, and then her tab closes:
+  // netplay has no more to say of her.
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  x.run(3);
+  assert.equal(x.host.seats.get(seat).state, 'human', 'hers again');
+  x.stations.splice(x.stations.indexOf(a), 1);
+  x.run(QUIET_S - 2, 0.25);
+  assert.equal(x.host.seats.get(seat).state, 'human', 'not before QUIET_S');
+  x.run(4, 0.25);
+  assert.equal(x.host.seats.get(seat).state, 'bot', 'the host steers her');
+  assert.ok(x.notes.some((t) => /gone quiet/.test(t)));
+  // A station whose chart is still loading has not reported yet: she has FIRST_REPORT_S.
+  const c = x.join('g2');
+  x.stations.splice(x.stations.indexOf(c), 1);   // seated, never attached, never reports
+  x.run(QUIET_S + 4, 0.25);
+  const cs = x.host.seats.byPeer('g2');
+  assert.equal(cs?.state, 'human', 'still hers while her chart loads');
+  x.run(FIRST_REPORT_S - QUIET_S, 0.5);
+  assert.equal(cs.state, 'bot', 'gone after FIRST_REPORT_S');
+  assert.equal(x.host.seats.get(b.st.seat.seat).state, 'human', 'a station that reports stays');
+});
+
+test('net life: a station netplay took for gone in the muster is seated again (by the roster, or by asking for the set-up)', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.hub.flush();
+  assert.ok(a.st.seat);
+  const tick = (s) => { for (let i = 0; i < 2 * s; i++) { x.ms += 500; for (const st of x.stations) st.st.tick(0.5, x.ms); x.hub.flush(); } };
+  // The roster that shows her seat free reaches her: she says hello again and has a seat.
+  x.hostLink.emit('player-leave', { id: 'g1' });
+  x.hub.flush();
+  assert.equal(b.st.seat, null, 'no seat for her now');
+  tick(5);
+  assert.equal(x.host.seats.byPeer('g1')?.state, 'human', 'seated again');
+  assert.ok(b.st.seat);
+  // The roster is lost: she keeps her old seat until the snapshots show her an exercise with no ship of
+  // hers, asks for the set-up, is told she has no seat, and joins as a late comer.
+  const send = x.hostLink.send;
+  x.hostLink.send = (t, d, to) => { if (t !== MSG.seats) send(t, d, to); };
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  x.hub.flush();
+  x.hostLink.send = send;
+  assert.ok(a.st.seat, 'she still thinks she has her seat');
+  x.begin();
+  x.run(8);
+  assert.ok(a.session, 'her run under way');
+  assert.equal(x.host.seats.byPeer('g0')?.state, 'human');
+  assert.equal(a.st.seat.seat, x.host.seats.byPeer('g0').seat);
+});
+
+test('net life: a host gone quiet in the muster ends the wait; snapshots coming in mean it is not gone', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.hub.flush();
+  a.link.emit('net:down', 'the host went quiet');
+  for (let i = 0; i < HOST_GONE_S + 2; i++) { x.ms += 1000; a.st.tick(1, x.ms); }
+  assert.ok(a.events.some(([t]) => t === 'refused'), 'told, and back to the set-up');
+  assert.ok(a.st.closed);
+  // In the run, a snapshot after one net:down clears it.
+  const y = exercise();
+  const b = y.join('g0');
+  y.begin();
+  y.run(2);
+  b.link.emit('net:down', 'a hiccup');
+  y.run(HOST_GONE_S + 5, 0.25);
+  assert.ok(!b.session.result, 'her run goes on');
+});
+
+test('net life: a take that was lost is sent again when her reports show she never had it, not counted against her', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(10);
+  const seat = a.st.seat.seat;
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  const ship = x.host.world.shipOf(seat);
+  const h = ship.heading * Math.PI / 180;
+  ship.e += Math.sin(h) * 800; ship.n += Math.cos(h) * 800;   // the host's bot far from where her station has her
+  const send = x.hostLink.send;
+  let takes = 0;
+  x.hostLink.send = (t, d, to) => { if (t === MSG.cmd && d.kind === 'take' && takes++ === 0) return; send(t, d, to); };
+  x.run(6);
+  x.hostLink.send = send;
+  assert.ok(takes >= 2, 'the take lost once and sent again');
+  assert.equal(x.host.seats.get(seat).state, 'human');
+  assert.equal(ship.net.strikes, 0, 'no strikes for it');
+  assert.ok(gap(a.session.own, ship) < 30, 'her station has the host\'s ship');
+  assert.ok(!a.session.result);
+});
+
+test('net life: a peer the referee barred does not get round it with a reload', () => {
+  const seats = createSeats({ seed: 3 });
+  seats.claim('host', { name: 'Instructor' }, 'instructor');
+  seats.claim('a', { rejoinHash: 'h1' });
+  seats.release('a', { refused: true });
+  assert.equal(seats.rejoin('a2', 'h1', 'h2'), null);
+  assert.ok(seats.barred('a2'), 'her new link is barred too');
+  assert.equal(seats.claim('a2'), null);
 });

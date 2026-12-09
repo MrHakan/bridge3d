@@ -46,6 +46,16 @@ let cur = null;
 const X = (e) => (e - cur.e0) * cur.scale;
 const Y = (n) => cur.h - (n - cur.n0) * cur.scale;
 
+/**
+ * A ship's hull symbol in `view` (a replayView), for other plots of the area (the instructor's
+ * overview, js/net/overview.js).
+ */
+export function drawHull(ctx, view, x, y, hdg, L, B, fill, stroke, vecScale = 0, vecColor = null) {
+  const was = cur;
+  cur = view;
+  try { hull(ctx, x, y, hdg, L, B, fill, stroke, vecScale, vecColor); } finally { cur = was; }
+}
+
 /** A ship's hull symbol, to scale within limits, with a short heading line. */
 function hull(ctx, x, y, hdg, L, B, fill, stroke, vecScale, vecColor) {
   const len = Math.max(10, Math.min(34, L * cur.scale));
@@ -98,8 +108,43 @@ function gatherTrails(record, idx) {
 
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
+/**
+ * The replay's palette from the page's CSS (day or night), read again only when the theme changes:
+ * `refreshPalette()` says whether it did; `replayPalette()` gives it.
+ */
+function refreshPalette() {
+  const root = document.documentElement;
+  const night = root.dataset.daylight === 'night';
+  // The palette is read from the page's CSS once per theme, not on every draw.
+  const themed = cache.daylight !== root.dataset.daylight || cache.cls !== root.className;
+  if (themed) {
+    cache.daylight = root.dataset.daylight; cache.cls = root.className;
+    cache.C = {
+      sea: css('--rp-sea', css('--well', '#08111c')),
+      grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
+      land: css('--rp-land', night ? '#141914' : '#232a21'),
+      landEdge: css('--rp-land-edge', css('--line-hi', '#485b4e')),
+      contour20: css('--rp-contour-20', css('--line', '#1e3750')),
+      contour10: css('--rp-contour-10', css('--line-hi', '#2d5375')),
+      route: css('--rp-route', night ? '#8a447c' : '#cf63b8'),
+      own: css('--rp-own', css('--accent', '#56c2ff')),
+      ship: css('--rp-ship', css('--muted', '#93a8c0')),
+      shipFill: css('--rp-ship-fill', night ? '#0d141d' : '#162231'),
+      text: css('--rp-text', css('--text', '#dce5f2')),
+      muted: css('--rp-muted', css('--muted', '#8292ab')),
+      hudBg: css('--rp-hud-bg', night ? 'rgba(4, 7, 12, 0.88)' : 'rgba(7, 13, 21, 0.84)'),
+      hudBorder: css('--rp-hud-border', css('--line', '#24364d')),
+      alarm: css('--rp-alarm', css('--alarm', '#ff5454')),
+      warning: css('--rp-warning', css('--warning', '#ffa23a')),
+      caution: css('--rp-caution', css('--caution', '#f5d442'))
+    };
+  }
+  return themed;
+}
+export function replayPalette() { refreshPalette(); return cache.C; }
+
 /** The picture that does not move: sea, nautical-mile grid, contours, land and the planned route. */
-function paintStatic(ctx, { C, v, cw, ch, area, route }) {
+export function paintStatic(ctx, { C, v, cw, ch, area, route }) {
   const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
   const dashContour20 = [4, 4], dashRoute = [8, 5], dashNone = [];
   ctx.fillStyle = C.sea;
@@ -205,32 +250,7 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const v = view && view.w === cw && view.h === ch ? view : replayView(record, cw, ch);
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const root = document.documentElement;
-  const night = root.dataset.daylight === 'night';
-  // The palette is read from the page's CSS once per theme, not on every draw.
-  const themed = cache.daylight !== root.dataset.daylight || cache.cls !== root.className;
-  if (themed) {
-    cache.daylight = root.dataset.daylight; cache.cls = root.className;
-    cache.C = {
-      sea: css('--rp-sea', css('--well', '#08111c')),
-      grid: css('--rp-grid', night ? '#0b121c' : '#112032'),
-      land: css('--rp-land', night ? '#141914' : '#232a21'),
-      landEdge: css('--rp-land-edge', css('--line-hi', '#485b4e')),
-      contour20: css('--rp-contour-20', css('--line', '#1e3750')),
-      contour10: css('--rp-contour-10', css('--line-hi', '#2d5375')),
-      route: css('--rp-route', night ? '#8a447c' : '#cf63b8'),
-      own: css('--rp-own', css('--accent', '#56c2ff')),
-      ship: css('--rp-ship', css('--muted', '#93a8c0')),
-      shipFill: css('--rp-ship-fill', night ? '#0d141d' : '#162231'),
-      text: css('--rp-text', css('--text', '#dce5f2')),
-      muted: css('--rp-muted', css('--muted', '#8292ab')),
-      hudBg: css('--rp-hud-bg', night ? 'rgba(4, 7, 12, 0.88)' : 'rgba(7, 13, 21, 0.84)'),
-      hudBorder: css('--rp-hud-border', css('--line', '#24364d')),
-      alarm: css('--rp-alarm', css('--alarm', '#ff5454')),
-      warning: css('--rp-warning', css('--warning', '#ffa23a')),
-      caution: css('--rp-caution', css('--caution', '#f5d442'))
-    };
-  }
+  const themed = refreshPalette();
   const C = cache.C;
   cur = v;
 

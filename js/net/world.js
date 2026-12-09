@@ -204,6 +204,12 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   };
   for (const s of inner.ships) s.ais = aisFor(s);
 
+  /** A helmed ship's state as a take carries it (codec encodeCmd). */
+  const stateOf = (ship) => ({
+    k: Math.round(inner.time / STEP), e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: ship.rot ?? 0,
+    drift: [...(ship.drift ?? [0, 0])], telegraph: ship.controls?.telegraph ?? null
+  });
+
   const world = {
     traffic,
     seats,
@@ -254,6 +260,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const statusOk = p.status === 'underway' || (p.status === 'anchored' && Math.abs(p.speed) < 1);
       const ok = timeOk && statusOk && Math.abs(p.speed) <= vmax && Math.hypot(p.drift[0], p.drift[1]) <= g.driftMs && Math.hypot(p.e - from.e, p.n - from.n) <= reach;
       if (!ok) {
+        // Nothing taken from her since the take: she never had it (it was lost), and reports from where
+        // she was. The take again, not a strike.
+        if (ship.net.took && ship.net.n === -1) return 'retake';
         ship.net.strikes++;
         if (ship.net.strikes >= g.strikes) { seats.release(seat.peer, { refused: true }); world.bot(seat); return 'bot'; }
         return 'refused';
@@ -297,11 +306,18 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const ship = helmed.get(seat.seat);
       if (!ship) return null;
       toHelmed(ship);
-      ship.net = { n: -1, t: -Infinity, at: inner.time, strikes: 0 };
-      return {
-        k: Math.round(inner.time / STEP), e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: ship.rot ?? 0,
-        drift: [...(ship.drift ?? [0, 0])], telegraph: ship.controls?.telegraph ?? null
-      };
+      ship.net = { n: -1, t: -Infinity, at: inner.time, strikes: 0, took: true };
+      return stateOf(ship);
+    },
+    /** The take's state again (as the host has her now), for a station that never had it. */
+    takeState(seat) {
+      const ship = helmed.get(seat.seat);
+      return ship && ship.mode === 'helmed' ? stateOf(ship) : null;
+    },
+    /** Whether her station has sent nothing the host took since the take. */
+    awaitingTake(seat) {
+      const ship = helmed.get(seat.seat);
+      return !!ship && ship.mode === 'helmed' && !!ship.net?.took && ship.net.n === -1;
     },
     /** The snapshot at host step `k`. */
     snapshot(k, w, p) {

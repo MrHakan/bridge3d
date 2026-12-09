@@ -15,6 +15,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
   const seats = [];
   const used = { mmsi: new Set(), call: new Set(), name: new Set() };
   const barred = new Set();   // peers the referee took off their ship
+  const barredHashes = new Set();   // and the rejoin hashes they held: a reload does not get round it
   let botClock = 0;
 
   /** A trainee takes the seat's ship (her own back, or one the host was steering). */
@@ -86,7 +87,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
       if (!s || s.state !== 'human') return null;
       s.state = 'bot';
       s.lastPeer = refused ? null : peer;
-      if (refused) { barred.add(peer); s.rejoinHash = null; }
+      if (refused) { barred.add(peer); if (s.rejoinHash) barredHashes.add(s.rejoinHash); s.rejoinHash = null; }
       s.peer = null;
       s.botSince = ++botClock;
       return s;
@@ -99,6 +100,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
      */
     rejoin(peer, hash, nextHash) {
       if (peer == null || barred.has(peer) || !hash) return null;
+      if (barredHashes.has(hash)) { barred.add(peer); return null; }
       const s = seats.find((x) => x.state !== 'free' && x.rejoinHash && x.rejoinHash === hash);
       if (!s || s.state === 'out') return s ?? null;
       return take(s, peer, nextHash);

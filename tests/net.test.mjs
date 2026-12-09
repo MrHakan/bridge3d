@@ -42,7 +42,7 @@ test('net codec: poses, snapshots and reports go through the wire and back', () 
 
   const own = { ...ship, rudder: -12, helm: -10, telegraph: 3, engine: 0.61 };
   const r = decodeOwn(wire(encodeOwn({ n: 5, k: 300, own, steerMode: 'auto', setHeading: 271.25, flags: 3 })));
-  assert.deepEqual(r.controls, { rudder: -12, helm: -10, telegraph: 3, engine: 0.61, steerMode: 'auto', setHeading: 271.3 });
+  assert.deepEqual(r.controls, { rudder: -12, helm: -10, telegraph: 3, engine: 0.61, steerMode: 'auto', setHeading: 271.3, mob: 'lost', over: false });
   assert.equal(r.n, 5); assert.equal(r.k, 300); assert.equal(r.flags, 3);
   for (const t of HOST_TYPES) assert.ok(!GUEST_TYPES.has(t), `${t} is the host's alone`);
   assert.ok(Object.values(MSG).every((t) => HOST_TYPES.has(t) || GUEST_TYPES.has(t)));
