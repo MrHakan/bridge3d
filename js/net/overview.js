@@ -133,6 +133,20 @@ const FONT_OWN = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_OUT = 'italic 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_TARGET = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_HUD = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+/** Text widths (px) by font, then text: measured once, so a draw makes no TextMetrics. */
+const WIDTHS = new Map();
+function textWidth(ctx, font, text) {
+  let m = WIDTHS.get(font);
+  if (!m) WIDTHS.set(font, m = new Map());
+  let w = m.get(text);
+  if (w === undefined) {
+    ctx.font = font;
+    w = ctx.measureText(text).width;
+    if (m.size > 256) m.clear();
+    m.set(text, w);
+  }
+  return w;
+}
 const FONT_NORTH = '700 9px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const SCALE_NM = [0.25, 0.5, 1, 2, 5];
 const SCALE_LABEL = ['0.25 NM', '0.5 NM', '1 NM', '2 NM', '5 NM'];
@@ -154,9 +168,10 @@ function traceTargetBrackets(ctx, x, y, r, arm) {
  * Place and draw a haloed ship label, avoiding earlier labels, nearby ship symbols and the North HUD.
  * Reuses slots in `boxes` so steady-state draws allocate nothing.
  */
-function drawPlacedLabel(ctx, text, x, y, colour, C, cw, ch, boxes, count, seats, seatN, tgts, tgtN, alpha = 1, pad = 0) {
+function drawPlacedLabel(ctx, font, text, x, y, colour, C, cw, ch, boxes, count, seats, seatN, tgts, tgtN, alpha = 1, pad = 0) {
   if (!text) return count;
-  const tw = ctx.measureText(text).width;
+  const tw = textWidth(ctx, font, text);
+  ctx.font = font;
   let bestLx = x + 13 + pad, bestLy = y - 11 - pad, bestAlign = 'left';
   let bestX0 = bestLx - 2, bestY0 = bestLy - LBL_H / 2, bestX1 = bestLx + tw + 2, bestY1 = bestLy + LBL_H / 2;
   let bestScore = Infinity;
@@ -180,7 +195,8 @@ function drawPlacedLabel(ctx, text, x, y, colour, C, cw, ch, boxes, count, seats
     if (bx0 < 38 && by0 < 48) score += 50;
     for (let j = 0; j < count; j++) {
       const b = boxes[j];
-      if (!(bx1 < b.x0 || bx0 > b.x1 || by1 < b.y0 || by0 > b.y1)) score += 20;
+      // Text over text is unreadable: worse than text over a few hulls.
+      if (!(bx1 < b.x0 || bx0 > b.x1 || by1 < b.y0 || by0 > b.y1)) score += 50;
     }
     for (let j = 0; j < seatN; j++) {
       const s = seats[j];
@@ -244,8 +260,8 @@ function drawOverviewHud(ctx, C, v, cw, ch) {
   const idx = nmPx > 260 ? 0 : nmPx > 130 ? 1 : nmPx > 55 ? 2 : nmPx > 26 ? 3 : 4;
   const barW = SCALE_NM[idx] * nmPx;
   const sLabel = SCALE_LABEL[idx];
+  const sLabW = Math.ceil(textWidth(ctx, FONT_HUD, sLabel));
   ctx.font = FONT_HUD;
-  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
   const sBoxW = Math.round(barW) + sLabW + 20;
   if (sBoxW + 210 > cw) return;
   const bx = Math.round(cw - sBoxW - 8) + 0.5;
@@ -480,15 +496,15 @@ export function createOverview(canvas) {
         const bot = c.state === 'bot';
         const sel = c.seat === selected;
         const colour = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.text;
-        ctx.font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
-        usedLabels = drawPlacedLabel(ctx, c.name, p.x, p.y, colour, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, out ? 0.7 : 1);
+        usedLabels = drawPlacedLabel(ctx, c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL, c.name, p.x, p.y, colour, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, out ? 0.7 : 1);
       }
-      ctx.font = FONT_TARGET;
       for (let i = 0; i < usedTargets; i++) {
         const pt = placedTargets[i];
-        usedLabels = drawPlacedLabel(ctx, pt.name, pt.x, pt.y, C.caution, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, 1, Math.max(0, pt.r - 8));
+        usedLabels = drawPlacedLabel(ctx, FONT_TARGET, pt.name, pt.x, pt.y, C.caution, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, 1, Math.max(0, pt.r - 8));
       }
       ctx.textAlign = 'left';
+      ctx.lineJoin = 'miter';
+      ctx.miterLimit = 10;
 
       drawOverviewHud(ctx, C, v, cw, ch);
 
