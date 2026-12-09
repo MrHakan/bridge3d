@@ -3,6 +3,7 @@
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
 import { STEP, WARPS } from '../sim.js';
+import { KN } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
@@ -483,6 +484,24 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
      * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
      * trainee's on the bridge. False when there is no one to tell, or her run is over.
      */
+    /** The instructor's target ships (M15f) as the panel lists them. */
+    targets() {
+      if (!world) return [];
+      return world.targets().map((s) => ({
+        id: s.id, type: s.spec.type, name: s.ais?.name ?? s.spec.name, e: s.e, n: s.n, heading: s.heading,
+        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B
+      }));
+    },
+    /**
+     * The instructor's targets during the run: add {type, e, n, course, kn}, steer (id, {course, kn}),
+     * move (id, {e, n}), remove (id). Each returns {ok, why?}; the stations have her with the next list.
+     */
+    target(what, id, o = {}) {
+      if (phase !== 'run' || ended || !world) return { ok: false, why: 'Targets go in while the exercise runs.' };
+      const r = what === 'add' ? world.addTarget(id ?? {}) : what === 'steer' ? world.steerTarget(id, o)
+        : what === 'move' ? world.moveTarget(id, o) : what === 'remove' ? { ok: world.removeTarget(id) } : { ok: false, why: 'No such order.' };
+      return r.ok ? { ok: true, id: r.ship?.id ?? id } : { ok: false, why: r.why ?? 'That target has left the exercise.' };
+    },
     mob(seatNo, side = 1) {
       const seat = seats.get(seatNo);
       if (!seat || phase !== 'run' || ended) return false;

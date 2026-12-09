@@ -248,6 +248,19 @@
           <h3>Ships</h3>
           <ul id="ov-cards" class="ov-cards"></ul>
         </section>
+        <section class="ov-block ov-targets" aria-label="Target ships">
+          <div class="ov-block-head">
+            <h3>Targets</h3>
+            <span id="ov-target-note" class="ov-note"></span>
+          </div>
+          <form id="ov-target" class="ov-target-grid">
+            <label><span>Type</span><select name="type"></select></label>
+            <label><span>Course °</span><input name="course" type="number" min="0" max="359" step="1" value="0" required></label>
+            <label><span>Speed kn</span><input name="kn" type="number" min="0" max="40" step="0.5" value="10" required></label>
+            <button type="submit">Place a target</button>
+          </form>
+          <ul id="ov-targets" class="ov-targets"></ul>
+        </section>
         <section class="ov-block ov-end" aria-label="End of the exercise">
           <div class="ov-block-head">
             <h3>Debriefs</h3>

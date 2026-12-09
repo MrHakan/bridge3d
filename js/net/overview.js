@@ -203,6 +203,7 @@ export function createOverview(canvas) {
   let view = null, layer = null, palette = null, area = null, route = null;
   let w = 0, h = 0;
   const points = [];   // the seats' ships, reused each draw
+  const fitPts = [];   // the seats' ships and the instructor's targets: the view holds them all
   const placed = [];   // where each seat's ship was drawn (px), for pick
   let used = 0;
   const api = {
@@ -214,7 +215,7 @@ export function createOverview(canvas) {
      * @param {{area:object, cards:object[], traffic?:object[], route?:object, selected?:number|null}} o
      *   traffic: the host's ships (those of the seats are drawn from their cards)
      */
-    draw({ area: a, cards, traffic = [], route: r = null, selected = null }) {
+    draw({ area: a, cards, traffic = [], targets = [], route: r = null, selected = null }) {
       const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
       const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
       if (!cw || !ch) return false;
@@ -223,8 +224,11 @@ export function createOverview(canvas) {
       }
       points.length = 0;
       for (const c of cards) if (Number.isFinite(c.e)) points.push(c);
+      fitPts.length = 0;
+      for (const c of points) fitPts.push(c);
+      for (const t of targets) if (Number.isFinite(t.e)) fitPts.push(t);
       let fresh = false;
-      if (!view || view.w !== cw || view.h !== ch || !holds(view, points)) { view = fitView(points, cw, ch); fresh = true; }
+      if (!view || view.w !== cw || view.h !== ch || !holds(view, fitPts)) { view = fitView(fitPts, cw, ch); fresh = true; }
       const C = replayPalette();
       if (fresh || C !== palette || a !== area || r !== route || w !== canvas.width || h !== canvas.height || !layer) {
         palette = C; area = a; route = r; w = canvas.width; h = canvas.height;
@@ -250,6 +254,20 @@ export function createOverview(canvas) {
         drawHull(ctx, v, x, y, t.heading ?? 0, t.spec?.L ?? DEFAULT_SIZE.L, t.spec?.B ?? DEFAULT_SIZE.B, C.shipFill, C.ship);
       }
       ctx.globalAlpha = 1;
+
+      // The instructor's targets: a vector, the hull and her name.
+      ctx.textBaseline = 'middle';
+      ctx.font = FONT_LABEL;
+      for (const t of targets) {
+        if (!Number.isFinite(t.e)) continue;
+        const x = X(t.e), y = Y(t.n), hr = (t.heading ?? 0) * Math.PI / 180;
+        const run = (t.sog ?? 0) * KN * VECTOR_S * v.scale;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(hr) * run, y - Math.cos(hr) * run);
+        ctx.strokeStyle = C.caution; ctx.lineWidth = 1.2; ctx.stroke();
+        drawHull(ctx, v, x, y, t.heading ?? 0, t.L ?? DEFAULT_SIZE.L, t.B ?? DEFAULT_SIZE.B, C.shipFill, C.caution);
+        ctx.fillStyle = C.caution;
+        ctx.fillText(t.name, x + 12, y + 12);
+      }
 
       // Pass 1: vectors, hulls, and state / selection markers for the exercise's ships.
       used = 0;
@@ -370,6 +388,11 @@ export function createOverview(canvas) {
 
       api.drawn++;
       return true;
+    },
+    /** Where (x, y) in CSS px of the canvas is in the area (m east and north), or null before a draw. */
+    toWorld(x, y) {
+      if (!view) return null;
+      return { e: view.e0 + x / view.scale, n: view.n0 + (view.h - y) / view.scale };
     },
     /** The seat whose ship is drawn nearest to (x, y), in CSS px of the canvas, within a click of it. */
     pick(x, y) {

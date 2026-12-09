@@ -34,6 +34,7 @@ import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } from './net/session.js';
 import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
+import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
@@ -1652,7 +1653,7 @@ function bindMuster() {
 
 /* ── Instructor station ───────────────────────────────────────────────── */
 
-const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null };
+const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null, placing: null, targetsKey: '' };
 
 /**
  * The instructor's station (layout 5, the host's): the overview at 10 Hz and the panel at 4 Hz, or at
@@ -1667,7 +1668,7 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.mapAt = now;
     cards = host.cards();
     app.overview ??= createOverview($('#overview'));
-    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], selected: instructor.selected });
+    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], targets: host.targets(), selected: instructor.selected });
   }
   if (!force && now - instructor.panelAt < 250) return;
   instructor.panelAt = now;
@@ -1722,6 +1723,35 @@ function paintInstructor(force = false, now = performance.now()) {
     el.dataset.selected = c.seat === instructor.selected ? '1' : '0';
   }
 
+  // The targets: one row each, made again when one comes or goes; course and speed written in.
+  const targets = host.targets();
+  const tlist = $('#ov-targets');
+  const tkey0 = targets.map((t) => t.id).join('|');
+  if (tkey0 !== instructor.targetsKey) {
+    instructor.targetsKey = tkey0;
+    tlist.innerHTML = targets.map((t) => `
+      <li class="ov-target" data-target="${t.id}">
+        <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}</span>
+        <span class="mono" data-k="order"></span>
+        <span class="ov-target-act">
+          <button type="button" data-tgt="steer" data-id="${t.id}" title="Her course and speed from the form above">Steer</button>
+          <button type="button" data-tgt="move" data-id="${t.id}" title="Then click where she should be">Move</button>
+          <button type="button" data-tgt="remove" data-id="${t.id}">Remove</button>
+        </span>
+      </li>`).join('');
+  }
+  for (const t of targets) {
+    const el = tlist.querySelector(`[data-target="${t.id}"] [data-k="order"]`);
+    const v = `${String(Math.round(t.course) % 360).padStart(3, '0')}° ${t.kn.toFixed(1)} kn`;
+    if (el && el.textContent !== v) el.textContent = v;
+  }
+  const canTarget = run && !ended;
+  for (const b of document.querySelectorAll('#ov-target button, #ov-targets button')) b.disabled = !canTarget;
+  const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
+    : `${targets.length} of ${MAX_TARGETS}`;
+  if ($('#ov-target-note').textContent !== note) $('#ov-target-note').textContent = note;
+  $('#overview').dataset.placing = instructor.placing ? '1' : '0';
+
   // The debriefs: the instructor's own from this page, the trainees' as they come.
   if (mineOver && instructor.own?.result !== s.result) instructor.own = { result: s.result, sum: debriefSummary(s) };
   else if (!mineOver) instructor.own = null;
@@ -1762,11 +1792,38 @@ function bindInstructor() {
       status(`Weather changed for every ship: ${VISIBILITY[patch.visibility].label}; sea ${SEA_STATES[patch.sea].label.toLowerCase()}; ${PRECIP[patch.precip].name.toLowerCase()}.`);
     } else status('That weather could not be set.', 'warning');
   });
+  const tf = $('#ov-target');
+  tf.elements.type.innerHTML = TARGET_TYPES.map((t) => `<option value="${t}">${esc(targetLabel(t))}</option>`).join('');
+  const targetOrder = () => ({ type: tf.elements.type.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
+  tf.elements.type.addEventListener('change', () => { tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value)); });
+  tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value));
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !instructor.placing) return;
+    instructor.placing = null;
+    status('No target placed.');
+    paintInstructor(true);
+  });
+  tf.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!app.net?.host) return;
+    instructor.placing = { what: 'add', ...targetOrder() };
+    status('Click the overview where the target should be (Esc: not now).');
+    paintInstructor(true);
+  });
   $('#instructor-panel').addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
     const host = app.net?.host;
     if (!b || !host || b.disabled) return;
-    if (b.dataset.ov) order(b.dataset.ov);
+    if (b.dataset.tgt) {
+      const id = Number(b.dataset.id), name = host.targets().find((t) => t.id === id)?.name ?? 'The target';
+      if (b.dataset.tgt === 'move') { instructor.placing = { what: 'move', id }; status(`Click the overview where ${name} should be (Esc: not now).`); }
+      else {
+        const o = targetOrder();
+        const r = b.dataset.tgt === 'steer' ? host.target('steer', id, o) : host.target('remove', id);
+        if (!r.ok) status(r.why, 'warning');
+        else status(b.dataset.tgt === 'steer' ? `${name}: course ${String(o.course).padStart(3, '0')}°, ${o.kn} kn.` : `${name} is out of the exercise.`);
+      }
+    } else if (b.dataset.ov) order(b.dataset.ov);
     else if (b.dataset.mob) {
       const seat = Number(b.dataset.mob), side = Number(b.dataset.side) < 0 ? -1 : 1;
       const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
@@ -1783,6 +1840,19 @@ function bindInstructor() {
   });
   $('#overview').addEventListener('click', (ev) => {
     const r = ev.currentTarget.getBoundingClientRect();
+    const host = app.net?.host, p = instructor.placing;
+    if (p && host) {
+      const at = app.overview?.toWorld(ev.clientX - r.left, ev.clientY - r.top);
+      const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
+        : p.what === 'add' ? host.target('add', { type: p.type, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
+      if (res.ok) {
+        instructor.placing = null;
+        const name = host.targets().find((t) => t.id === res.id)?.name ?? 'The target';
+        status(p.what === 'add' ? `${name} is in the exercise: ${String(p.course).padStart(3, '0')}°, ${p.kn} kn.` : `${name} is where you put her.`);
+      } else status(res.why, 'warning');
+      paintInstructor(true);
+      return;
+    }
     instructor.selected = app.overview?.pick(ev.clientX - r.left, ev.clientY - r.top) ?? null;
     paintInstructor(true);
     if (instructor.selected != null) $(`#ov-cards [data-seat="${instructor.selected}"]`)?.scrollIntoView({ block: 'nearest' });

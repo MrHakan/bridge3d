@@ -6,7 +6,7 @@
 // When the instructor also takes a ship, the host's own session steps this traffic (`world.traffic`)
 // with her as own ship; an instructor who only watches steps it with none.
 import {
-  KN, NM, OWN_SHIPS, colregEntryId, createOwnShip, createTraffic, groundingPoints, makeShipSpec, maxRateOfTurn, mulberry32, shipsCollide
+  KN, NM, OWN_SHIPS, SHIP_TYPES, colregEntryId, createOwnShip, createTraffic, entity, groundingPoints, makeShipSpec, maxRateOfTurn, mulberry32, shipsCollide
 } from '../colreg/sim-core.js';
 import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
@@ -30,6 +30,22 @@ export const REFEREE_GUIDE = Object.freeze({
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
+/**
+ * Target ships the instructor puts in the traffic (M15f): at most MAX_TARGETS at once, of these types,
+ * placed at least TARGET_SPACING_M from every other vessel. Each holds the course and speed she is
+ * given (as a drill target: she gives way to no one) until the instructor changes them, moves her or
+ * takes her out; she leaves by herself once she is past every ship and more than 6 NM off.
+ */
+export const MAX_TARGETS = 8, TARGET_SPACING_M = 0.2 * NM;
+export const TARGET_TYPES = Object.freeze(['container', 'bulk', 'tanker', 'coaster', 'ferry', 'tug', 'trawler', 'sailboat', 'motorboat']);
+/** A target's top speed (kn): her type's fastest, and a little more. */
+export const targetMaxKn = (type) => Math.ceil((SHIP_TYPES[type]?.speed?.[1] ?? 0) * 1.25);
+/** A target type as the instructor reads it. */
+export const targetLabel = (type) => SHIP_TYPES[type]?.label ?? type;
+/** A target's status by her type: a trawler trawls and a sailing vessel sails (their lights and shapes). */
+const TARGET_STATUS = Object.freeze({ trawler: 'trawling', sailboat: 'sailing' });
+/** A target's track runs this far ahead of her (m): she keeps on it the whole exercise. */
+const TARGET_RUN_M = 60000;
 /** A ship the host steers for her trainee keeps to the traffic lane she is in, at no more than this. */
 export const BOT_MAX_KN = 10;
 /** How far from a lane's centre line she may be for the host to take her along it (m). */
@@ -87,6 +103,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   const ref = createOwnShip(refSpec, scenario.start(refSpec));
   const inner = createTraffic(scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
   const aisRng = mulberry32((seed ^ 0xa15a15) >>> 0);
+  // Its own stream: the traffic's draws (and so its geometry for a seed) are the same with targets or none.
+  const targetRng = mulberry32((seed ^ 0x7a6e75) >>> 0);
+  const targets = new Map();       // id → the instructor's target ship
   const localMid = area.chart?.mid ?? 271;
   const helmed = new Map();        // seat → ship in the traffic
   let host = null;                 // { seat, own } when the instructor has a ship
@@ -114,13 +133,32 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed. */
   const wire = (s) => (s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
 
-  /** Afloat with water under her keel, and clear of every other vessel. */
-  function clearAt(spec, pose) {
-    const probe = { ...pose, spec };
-    if (groundingPoints(probe, (e, n) => scenario.isLand(e, n)).length) return false;
+  /** Afloat with water under her keel. */
+  function afloatAt(spec, pose) {
+    if (groundingPoints({ ...pose, spec }, (e, n) => scenario.isLand(e, n)).length) return false;
     const depthAt = scenario.seabedAt ?? scenario.heightAt;
-    if (depthAt && -depthAt.call(scenario, pose.e, pose.n) < spec.T + 2) return false;
-    return [...inner.ships, ...humans()].every((o) => o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= START_SPACING_M);
+    return !(depthAt && -depthAt.call(scenario, pose.e, pose.n) < spec.T + 2);
+  }
+  /** Clear of every other vessel (but `self`) by `spacing` (m). */
+  const clearOf = (pose, spacing, self = null) =>
+    [...inner.ships, ...humans()].every((o) => o === self || o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= spacing);
+  /** Afloat with water under her keel, and clear of every other vessel. */
+  const clearAt = (spec, pose) => afloatAt(spec, pose) && clearOf(pose, START_SPACING_M);
+  /** A target's track from where she is, on `course` at `kn`. */
+  function setTrack(s, course, kn) {
+    const h = course * RAD;
+    s.course = course;
+    s.route = [[s.e, s.n], [s.e + Math.sin(h) * TARGET_RUN_M, s.n + Math.cos(h) * TARGET_RUN_M]];
+    s.wp = 1;
+    s.targetSpeed = s.cruiseSpeed = kn * KN;
+    s.avoid = null;
+  }
+  /** A target's course (°) and speed (kn), or a word why not. */
+  function targetOrder(type, course, kn) {
+    if (!Number.isFinite(course) || course < 0 || course >= 360) return 'Give a course from 0 to 359°.';
+    const max = targetMaxKn(type);
+    if (!Number.isFinite(kn) || kn < 0 || kn > max) return `Give a speed from 0 to ${max} kn for her.`;
+    return null;
   }
 
   /**
@@ -238,6 +276,60 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       return ship;
     },
     shipOf: (seat) => helmed.get(seat) ?? null,
+    /** The instructor's target ships still in the exercise (one gone by herself is forgotten). */
+    targets() {
+      for (const [id, s] of targets) if (s.alive === false || inner.byId(id) !== s) targets.delete(id);
+      return [...targets.values()];
+    },
+    /**
+     * Puts a target ship in the traffic at (e, n) on `course` (°) at `kn`. Returns {ok, ship} or {ok: false,
+     * why} (a sentence for the instructor).
+     */
+    addTarget({ type, e, n, course, kn }) {
+      if (!TARGET_TYPES.includes(type)) return { ok: false, why: 'No such target type.' };
+      const why = targetOrder(type, course, kn);
+      if (why) return { ok: false, why };
+      if (world.targets().length >= MAX_TARGETS) return { ok: false, why: `At most ${MAX_TARGETS} targets at once: take one out first.` };
+      if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
+      const s = entity(type, targetRng, { status: TARGET_STATUS[type] ?? 'underway', mode: 'route', loop: 'once', route: [[e, n], [e, n + 1]], speedKn: kn, heading: course });
+      if (!afloatAt(s.spec, s)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
+      if (!clearOf(s, TARGET_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship.' };
+      setTrack(s, course, kn);
+      s.speed = s.targetSpeed;
+      s.drill = true;      // holds her course and speed: she gives way to no one
+      s.target = true;
+      inner.add(s);
+      s.ais = aisFor(s);
+      targets.set(s.id, s);
+      return { ok: true, ship: s };
+    },
+    /** A target on a new course (°) and speed (kn), from where she is; she turns and changes speed as a ship does. */
+    steerTarget(id, { course, kn }) {
+      const s = targets.get(id);
+      if (!s || s.alive === false) return { ok: false, why: 'That target has left the exercise.' };
+      const why = targetOrder(s.spec.type, course, kn);
+      if (why) return { ok: false, why };
+      setTrack(s, course, kn);
+      return { ok: true, ship: s };
+    },
+    /** A target moved to (e, n), on the course and speed she had. */
+    moveTarget(id, { e, n }) {
+      const s = targets.get(id);
+      if (!s || s.alive === false) return { ok: false, why: 'That target has left the exercise.' };
+      if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
+      const to = { e, n, heading: s.heading };
+      if (!afloatAt(s.spec, to)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
+      if (!clearOf(to, TARGET_SPACING_M, s)) return { ok: false, why: 'Not there: too close to another ship.' };
+      s.e = e; s.n = n;
+      setTrack(s, s.course, s.cruiseSpeed / KN);
+      return { ok: true, ship: s };
+    },
+    /** A target out of the exercise. */
+    removeTarget(id) {
+      if (!targets.has(id)) return false;
+      targets.delete(id);
+      return inner.remove(id);
+    },
     /**
      * A station's report (decoded `b3d:own`) for its seat. Returns 'ok', 'stale' (an older report),
      * 'refused' (beyond what her ship can do: kept out) or 'bot' (refused too often: the seat is the
