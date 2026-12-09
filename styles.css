@@ -5716,7 +5716,8 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "name order"
-    "type act";
+    "type act"
+    "now now";
   align-items: center;
   gap: 3px 8px;
   padding: 5px 8px;
@@ -5768,6 +5769,15 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
   text-align: right;
   white-space: nowrap;
 }
+/* What she is making when it is not her order (turning, at the shore, held by the traffic). */
+.ov-target-now {
+  grid-area: now;
+  justify-self: end;
+  font-size: 10px;
+  color: var(--rp-caution);
+  white-space: nowrap;
+}
+.ov-target-now:empty { display: none; }
 .ov-target-act {
   grid-area: act;
   justify-self: end;
@@ -6433,7 +6443,7 @@ html[data-daylight="night"] #vhf-send:hover {
 @media (min-width: 660px) and (max-width: 1100px) {
   .ov-target {
     grid-template-columns: minmax(110px, 1.15fr) minmax(100px, 1fr) 14.5ch auto;
-    grid-template-areas: "name type order act";
+    grid-template-areas: "name type order act" "now now now now";
     gap: 4px 10px;
   }
 }
