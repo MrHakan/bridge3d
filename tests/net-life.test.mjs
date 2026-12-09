@@ -25,6 +25,14 @@ const wire = (m) => JSON.parse(JSON.stringify(m));
 const OPTS = { density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', daylight: 'day', mode: 'training', drill: 1 };
 const gap = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
 const settle = () => new Promise((r) => setTimeout(r, 0));
+/**
+ * Delivers the queue and lets the host's hashing (WebCrypto, async) finish, until `done()`: one turn of
+ * the event loop was not always enough on a busy CI runner.
+ */
+async function settleUntil(x, done, tries = 200) {
+  for (let i = 0; i < tries && !done(); i++) { x.hub.flush(); await settle(); }
+  x.hub.flush();
+}
 /** A tab's sessionStorage. */
 const tabStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
@@ -110,9 +118,7 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   x.run(3);
   const b = x.join('g0-again', await rejoinKeys('ROOM', store));
   assert.ok(b.st && store.getItem('bridge3d.rejoin.ROOM'), 'the old key stays until she is seated');
-  x.hub.flush();
-  await settle();
-  x.hub.flush();
+  await settleUntil(x, () => b.st.seat);
   assert.equal(b.st.seat?.seat, seat.seat, 'her own seat');
   assert.equal(x.host.seats.get(seat.seat).peer, 'g0-again');
   x.attach(b);
@@ -128,9 +134,7 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   assert.equal(x.host.seats.get(seat.seat).state, 'human');
   // A key she never had gets her a seat of her own, not this one.
   const c = x.join('g9', { rejoin: await sha256Hex('f'.repeat(32)), proof: 'e'.repeat(32) });
-  x.hub.flush();
-  await settle();
-  x.hub.flush();
+  await settleUntil(x, () => c.st.seat);
   assert.notEqual(c.st.seat?.seat, seat.seat);
 });
 

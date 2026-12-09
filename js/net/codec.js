@@ -367,7 +367,7 @@ export function decodeWx(m) {
 /** The longest VHF call (characters). */
 export const VHF_MAX = 120;
 /** A station's VHF call, to the host. */
-export const encodeSay = (text) => ({ text: plain(text, VHF_MAX).trim() });
+export const encodeSay = (text) => ({ text: plain(String(text ?? '').trim(), VHF_MAX).trim() });
 export const decodeSay = (m) => {
   const text = m && typeof m === 'object' && typeof m.text === 'string' ? plain(m.text, VHF_MAX).trim() : '';
   return text ? { text } : null;

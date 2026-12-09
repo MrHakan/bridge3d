@@ -480,6 +480,87 @@ try {
     }
   });
 
+  await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.selectOption('select[name="density"]', 'light');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const guest = watch(await ctx.newPage());
+      await open(guest, `${srv.url}?play=join&room=${code}&net=local&name=Sea%20Cat&no3d=1&fx=lite`);
+      await guest.waitForSelector('#setup[open]');
+      await guest.click('#setup-submit');
+      await guest.waitForSelector('#muster[open]');
+      await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      assert.equal(await guest.isVisible('[data-layout-btn="instructor"]'), false, 'the instructor station is the host\'s');
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
+      const card = `#ov-cards [data-seat="${seat}"]`;
+
+      // Key 5: the overview and every ship's card.
+      await host.evaluate(() => document.activeElement?.blur());
+      await host.keyboard.press('5');
+      await host.waitForSelector('#instructor-panel:not([hidden])');
+      assert.equal(await host.evaluate(() => bridge3d.layout), 'instructor');
+      await host.waitForFunction(() => document.querySelectorAll('#ov-cards .ov-card').length === 2 && bridge3d.overview?.drawn > 3, null, { timeout: T(20000) });
+      assert.match(await host.textContent(card), /SEA CAT/);
+      await host.waitForFunction((sel) => /\d{3}°/.test(document.querySelector(`${sel} [data-k="hdg"]`).textContent), card, { timeout: T(20000) });
+      const map = await canvasStats(host, '#overview');
+      assert.ok(map.colours > 4, `overview colours ${map.colours}`);
+
+      // The weather changes for every ship.
+      await host.selectOption('#ov-weather select[name="visibility"]', 'fog');
+      await host.click('#ov-weather button[type="submit"]');
+      await guest.waitForFunction(() => bridge3d.session.options.visibility === 'fog', null, { timeout: T(15000) });
+      assert.equal(await host.evaluate(() => bridge3d.session.options.visibility), 'fog');
+
+      // A man overboard from her ship: her bridge has the alarm.
+      await host.click(`${card} [data-mob][data-side="1"]`);
+      await guest.waitForFunction(() => bridge3d.session.mob.state !== 'idle', null, { timeout: T(15000) });
+
+      // VHF: her call with an SMCP phrase, heard by the instructor; his, heard by her.
+      await guest.click('#btn-vhf');
+      await guest.selectOption('#vhf-phrase', 'What are your intentions? Over.');
+      assert.equal(await guest.inputValue('#vhf-text'), 'What are your intentions? Over.');
+      await guest.click('#vhf-send');
+      await host.waitForFunction(() => /SEA CAT\s+What are your intentions\? Over\./.test(document.querySelector('#vhf-log').textContent), null, { timeout: T(15000) });
+      assert.equal((await host.textContent('#vhf-unread')).trim(), '1', 'unread while the instructor\'s VHF is closed');
+      await host.click('#btn-vhf');
+      await host.fill('#vhf-text', 'Sea Cat, keep clear of the fairway. Over.');
+      await host.press('#vhf-text', 'Enter');
+      await guest.waitForFunction(() => /INSTRUCTOR\s+Sea Cat, keep clear/.test(document.querySelector('#vhf-log').textContent), null, { timeout: T(15000) });
+
+      // End exercise: her run is over and her debrief comes to the instructor's table.
+      host.once('dialog', (d) => d.accept());
+      await host.click('#ov-end');
+      await guest.waitForFunction(() => bridge3d.session.result?.kind === 'ended', null, { timeout: T(15000) });
+      await host.waitForFunction((s) => document.querySelector(`#ov-debrief tr[data-seat="${s}"]`)?.dataset.done === '1', seat, { timeout: T(20000) });
+      const row = await host.textContent(`#ov-debrief tr[data-seat="${seat}"]`);
+      assert.match(row, /SEA CAT/);
+      assert.match(row, /Ended/);
+      assert.equal(await host.isVisible('#result[open]'), false, 'the instructor\'s own debrief waits for Debrief');
+      assert.ok(await guest.evaluate(() => bridge3d.session.record.events.some((e) => e.text === 'VHF, INSTRUCTOR: Sea Cat, keep clear of the fairway. Over.')), 'the call in her debrief');
+      await shot(host, 'multiplayer-instructor.png');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   // Second half: about 430 s of the 760 s on CI's software renderer, against 330 s before it.
   group = 2;
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {

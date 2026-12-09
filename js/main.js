@@ -10,7 +10,7 @@
    ========================================================================== */
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
-import { createSession, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
+import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
@@ -32,14 +32,15 @@ import { createPanes } from './panes.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
-import { createNetHost, createNetStation, onRelays, rejoinKeys } from './net/session.js';
+import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } from './net/session.js';
+import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.3';
+export const APP_VERSION = '0.15.4';
 const NM = 1852;
 const KN = NM / 3600;
-const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window']);
+const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = TARGET_GUIDE;
 
@@ -465,12 +466,20 @@ function speakNew(s) {
 
 function setLayout(name) {
   if (!LAYOUTS.includes(name)) return;
+  // The instructor's station is the host's, in a multiplayer exercise.
+  if (name === 'instructor' && !app.net?.host) {
+    if (app.session) status('The instructor station is the host\'s, in a multiplayer exercise.', 'warning');
+    if (app.layout) return;
+    name = 'bridge';
+  }
   app.layout = name;
+  $('#instructor-panel').hidden = name !== 'instructor';
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
   app.view3d?.setVisible(name === 'bridge' || name === 'window');
   app.radar?.clear();
+  if (name === 'instructor') { app.overview?.reset(); fillWeather(); paintInstructor(true); }
 }
 
 /* ── Conning ──────────────────────────────────────────────────────────── */
@@ -648,6 +657,7 @@ function keyHints() {
     ['[data-layout-btn="ecdis"]', () => `ECDIS full screen (${keysIn('layoutEcdis')})`],
     ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
     ['[data-layout-btn="window"]', () => `Bridge window full screen (${keysIn('layoutWindow')})`],
+    ['[data-layout-btn="instructor"]', () => `Instructor station: every ship, the weather, a man overboard, the debriefs (${keysIn('layoutInstructor')})`],
     ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
     ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
     ['[data-look="90"]', () => `Look to starboard (${keysIn('lookStbd')} turns right)`],
@@ -785,6 +795,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'layoutEcdis': setLayout('ecdis'); break;
       case 'layoutRadar': setLayout('radar'); break;
       case 'layoutWindow': setLayout('window'); break;
+      case 'layoutInstructor': setLayout('instructor'); break;
       case 'help': showHelp(); break;
       default: return false;
     }
@@ -1371,6 +1382,7 @@ function frame() {
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (showRadar) paintRadarTarget(); }
+  if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
@@ -1381,6 +1393,9 @@ function frame() {
       app.view3d.playRecovery(s).then(() => {
         if (app.session === ended && !document.querySelector('dialog[open]')) showDebrief();
       });
+    } else if (app.net?.host && app.layout === 'instructor') {
+      // The instructor's own run is over: her row of the debriefs shows it; Debrief opens hers.
+      paintInstructor(true);
     } else {
       showDebrief();
     }
@@ -1469,6 +1484,8 @@ async function hostExercise(data, turn = app.netTurn) {
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
+  net.offs.push(host.on('debrief', () => paintInstructor(true)));
+  net.offs.push(host.on('vhf', (m) => hearVhf(m)));
   watchLink(net);
   status(`Exercise ${net.code} open: share the code or the invite link, then Start exercise.`);
   showMuster();
@@ -1505,6 +1522,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
+  net.offs.push(station.on('vhf', (m) => hearVhf(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
   net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
   net.offs.push(station.on('down', (text) => {
@@ -1530,8 +1548,10 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) { if (app.session && app.session !== was && !app.session.result) app.session.end('The multiplayer exercise is over.'); return; }
   // Her chart failed to load: no run of hers to attach (startSession said why).
   if (!app.session || app.session === was) { leaveNet(); return; }
-  net.station.attach(app.session);
-  net.session = app.session;
+  const s = app.session;
+  // Her debrief's summary goes to the instructor's table once her run is over.
+  net.station.attach(s, { summary: () => debriefSummary(s) });
+  net.session = s;
   setPhase('run');
   if ($('#muster').open) $('#muster').close();
   paintMuster();
@@ -1543,6 +1563,8 @@ function leaveNet() {
   if (!net) return;
   app.net = null;
   for (const off of net.offs.splice(0)) off();
+  if (app.layout === 'instructor') setLayout('bridge');
+  resetVhf();
   (net.host ?? net.station).close();
   try { net.link.leave(); } catch (err) { console.warn('[net] leave', err); }
   // A run that was the exercise's is over where it is: alone, with no referee, it can't go on (the
@@ -1566,6 +1588,8 @@ function showHostClock(s) {
 function paintMuster() {
   const net = app.net, chip = $('#net-chip');
   document.documentElement.dataset.net = net ? (net.host ? 'host' : 'station') : 'off';
+  for (const b of document.querySelectorAll('[data-layout-btn="instructor"]')) b.hidden = !net?.host;
+  $('#btn-vhf').hidden = !net?.session;
   chip.hidden = !net;
   if (!net) { if ($('#muster').open) $('#muster').close(); return; }
   const ships = net.seats.filter((x) => x.state !== 'out').length;
@@ -1623,6 +1647,224 @@ function bindMuster() {
     console.warn('[net] ticker', err);
     setInterval(hiddenFrame, 250);
   }
+}
+
+/* ── Instructor station ───────────────────────────────────────────────── */
+
+const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null };
+
+/**
+ * The instructor's station (layout 5, the host's): the overview at 10 Hz and the panel at 4 Hz, or at
+ * once (`force`) after something the instructor did or a debrief that came.
+ */
+function paintInstructor(force = false, now = performance.now()) {
+  const net = app.net, host = net?.host;
+  if (!host || app.layout !== 'instructor') return;
+  const s = app.session;
+  let cards = null;
+  if (force || now - instructor.mapAt >= 100) {
+    instructor.mapAt = now;
+    cards = host.cards();
+    app.overview ??= createOverview($('#overview'));
+    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], selected: instructor.selected });
+  }
+  if (!force && now - instructor.panelAt < 250) return;
+  instructor.panelAt = now;
+  cards ??= host.cards();
+  const run = host.phase === 'run', ended = host.ended;
+  const mineOver = !!(net.session && s === net.session && s.result);
+
+  $('#ov-time').textContent = clock(run && s ? s.time : 0);
+  $('#ov-clock-state').textContent = !run ? 'Muster: Start exercise when the ships are in.' : ended ? 'Exercise ended.'
+    : mineOver ? 'Your run is over: the world runs on.' : s?.paused ? 'Paused.' : `Time warp ×${WARPS[s?.warpIndex ?? 0]}.`;
+  const clockOff = !run || ended || mineOver;
+  for (const b of document.querySelectorAll('[data-ov]')) b.disabled = clockOff;
+  const pb = $('[data-ov="pause"]');
+  if (pb) pb.textContent = s?.paused && !clockOff ? 'Resume' : 'Pause';
+  $('#ov-weather button[type="submit"]').disabled = ended;
+  $('#ov-end').disabled = !run || ended;
+  $('#ov-end').textContent = ended ? 'Exercise ended' : 'End exercise';
+
+  // The cards: made again when a seat comes, goes or changes; else their readouts are written in.
+  const key = cards.map((c) => `${c.seat}:${c.state}:${c.name}:${c.ship}`).join('|');
+  const list = $('#ov-cards');
+  if (key !== instructor.cardsKey) {
+    instructor.cardsKey = key;
+    list.innerHTML = cards.map((c) => `
+      <li class="ov-card" data-seat="${c.seat}" data-state="${esc(c.state)}"${c.mine ? ' data-mine="1"' : ''}>
+        <div class="ov-card-head">
+          <button type="button" class="ov-pick" data-pick="${c.seat}" aria-pressed="false" title="Show her on the overview">${esc(c.name)}${c.mine ? ' (you)' : ''}</button>
+          <span class="ov-type">${esc(OWN_SHIPS[c.ship]?.label ?? c.ship)}</span>
+          <span class="ov-state" data-k="state"></span>
+        </div>
+        <dl class="ov-read mono">
+          <dt>HDG</dt><dd data-k="hdg"></dd><dt>SOG</dt><dd data-k="sog"></dd><dt>COG</dt><dd data-k="cog"></dd>
+          <dt>Rudder</dt><dd data-k="rudder"></dd><dt>Engine</dt><dd data-k="telegraph"></dd><dt>Steering</dt><dd data-k="steering"></dd>
+          <dt>UKC</dt><dd data-k="ukc"></dd>
+        </dl>
+        <div class="ov-mob">
+          <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
+          <button type="button" data-mob="${c.seat}" data-side="1" title="Man overboard from her starboard side">MOB stbd</button>
+        </div>
+      </li>`).join('') || '<li class="ov-none">No ships yet.</li>';
+  }
+  for (const c of cards) {
+    const el = list.querySelector(`[data-seat="${c.seat}"]`);
+    if (!el) continue;
+    const r = cardReadout(c);
+    for (const dd of el.querySelectorAll('[data-k]')) { const v = r[dd.dataset.k]; if (dd.textContent !== v) dd.textContent = v; }
+    const mob = canMob(c, { run, ended });
+    for (const b of el.querySelectorAll('[data-mob]')) b.disabled = !mob;
+    const pick = el.querySelector('[data-pick]');
+    pick.setAttribute('aria-pressed', String(c.seat === instructor.selected));
+    el.dataset.selected = c.seat === instructor.selected ? '1' : '0';
+  }
+
+  // The debriefs: the instructor's own from this page, the trainees' as they come.
+  if (mineOver && instructor.own?.result !== s.result) instructor.own = { result: s.result, sum: debriefSummary(s) };
+  else if (!mineOver) instructor.own = null;
+  const rows = debriefTable(cards, host.debriefs, instructor.own);
+  const tkey = rows.map((r) => `${r.seat}:${r.state}:${r.done}:${r.name}`).join('|');
+  if (force || tkey !== instructor.tableKey) {
+    instructor.tableKey = tkey;
+    const mark = (p) => (p === true ? '✓' : p === false ? '✗' : '–');
+    $('#ov-debrief').innerHTML = rows.map((r) => `
+      <tr data-seat="${r.seat}" data-done="${r.done ? 1 : 0}"${r.kind ? ` data-kind="${esc(r.kind)}"` : ''}>
+        <th scope="row">${esc(r.name)}${r.mine ? ' (you)' : ''}</th>
+        <td title="${esc(r.text)}">${esc(r.result)}</td><td class="mono">${r.time}</td><td class="mono">${r.distance}</td>
+        <td class="mono">${r.closest}</td><td class="mono">${r.minUkc}</td>
+        <td>${r.criteria.length ? `<details><summary>${r.score}</summary><ul>${r.criteria.map((c) => `<li data-pass="${c.pass}">${mark(c.pass)} ${esc(c.label)}: ${esc(c.value)}</li>`).join('')}</ul></details>` : r.score}</td>
+      </tr>`).join('') || '<tr><td colspan="7">No ships yet.</td></tr>';
+  }
+}
+
+/** The weather form shows the conditions as they are now. */
+function fillWeather() {
+  const host = app.net?.host, f = $('#ov-weather');
+  if (!host || !f) return;
+  const c = host.conditions;
+  for (const name of ['visibility', 'sea', 'precip']) if (c[name]) f.elements[name].value = c[name];
+}
+
+function bindInstructor() {
+  const f = $('#ov-weather');
+  for (const [name, table] of [['visibility', VISIBILITY], ['sea', SEA_STATES], ['precip', PRECIP]]) {
+    f.elements[name].innerHTML = Object.entries(table).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  }
+  f.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const host = app.net?.host;
+    if (!host) return;
+    const patch = { visibility: f.elements.visibility.value, sea: f.elements.sea.value, precip: f.elements.precip.value };
+    if (host.weather(patch)) {
+      status(`Weather changed for every ship: ${VISIBILITY[patch.visibility].label}; sea ${SEA_STATES[patch.sea].label.toLowerCase()}; ${PRECIP[patch.precip].name.toLowerCase()}.`);
+    } else status('That weather could not be set.', 'warning');
+  });
+  $('#instructor-panel').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    const host = app.net?.host;
+    if (!b || !host || b.disabled) return;
+    if (b.dataset.ov) order(b.dataset.ov);
+    else if (b.dataset.mob) {
+      const seat = Number(b.dataset.mob), side = Number(b.dataset.side) < 0 ? -1 : 1;
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      if (host.mob(seat, side)) status(`Man overboard from ${name}, ${side < 0 ? 'port' : 'starboard'} side: her bridge has the alarm.`, 'warning');
+      else status(`No man overboard from ${name} now: her run is over, or one is already in the water.`, 'warning');
+    } else if (b.dataset.pick) {
+      const seat = Number(b.dataset.pick);
+      instructor.selected = instructor.selected === seat ? null : seat;
+    } else if (b.id === 'ov-end') {
+      if (!confirm('End the exercise for every ship? Each run is over and its debrief comes back here.')) return;
+      if (host.end()) status('You ended the exercise: the debriefs come in.');
+    } else return;
+    paintInstructor(true);
+  });
+  $('#overview').addEventListener('click', (ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    instructor.selected = app.overview?.pick(ev.clientX - r.left, ev.clientY - r.top) ?? null;
+    paintInstructor(true);
+    if (instructor.selected != null) $(`#ov-cards [data-seat="${instructor.selected}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+/* ── VHF ──────────────────────────────────────────────────────────────── */
+
+/** IMO Standard Marine Communication Phrases for a passage among other ships, offered for a call. */
+const SMCP = Object.freeze([
+  'What are your intentions? Over.',
+  'I am altering my course to starboard. Over.',
+  'I am altering my course to port. Over.',
+  'I am reducing my speed. Over.',
+  'I am stopping my engines. Over.',
+  'I will pass astern of you. Over.',
+  'Do not cross ahead of me. Over.',
+  'Keep clear of me. Over.',
+  'Received, understood. Over.',
+  'Stand by on this channel. Over.'
+]);
+/** The calls kept in the log. */
+const VHF_LOG = 60;
+const vhf = { unread: 0, sentAt: -Infinity };
+
+/** A call heard on the exercise's channel: in the log, and on the status line if not one's own. */
+function hearVhf(m) {
+  const net = app.net;
+  if (!net) return;
+  const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  const log = $('#vhf-log');
+  const li = document.createElement('li');
+  li.dataset.seat = String(m.seat);
+  if (m.seat === mine) li.dataset.mine = '1';
+  li.innerHTML = `<span class="vhf-t mono">${clock(m.k * STEP)}</span> <b class="vhf-from">${esc(m.from)}</b> <span class="vhf-text">${esc(m.text)}</span>`;
+  log.append(li);
+  while (log.children.length > VHF_LOG) log.firstElementChild.remove();
+  log.scrollTop = log.scrollHeight;
+  if (m.seat === mine) return;
+  status(`VHF, ${m.from}: ${m.text}`);
+  if ($('#vhf').hidden) { vhf.unread++; paintVhfBadge(); }
+}
+
+function paintVhfBadge() {
+  const b = $('#vhf-unread');
+  b.hidden = !vhf.unread;
+  b.textContent = String(vhf.unread);
+}
+
+function showVhf(on) {
+  $('#vhf').hidden = !on;
+  $('#btn-vhf').setAttribute('aria-pressed', String(on));
+  if (on) { vhf.unread = 0; $('#vhf-log').scrollTop = $('#vhf-log').scrollHeight; }
+  paintVhfBadge();
+}
+
+function resetVhf() {
+  $('#vhf-log').innerHTML = '';
+  $('#vhf-text').value = '';
+  vhf.unread = 0;
+  vhf.sentAt = -Infinity;
+  showVhf(false);
+}
+
+function bindVhf() {
+  const phrase = $('#vhf-phrase'), text = $('#vhf-text');
+  phrase.innerHTML = `<option value="">SMCP phrase…</option>${SMCP.map((p) => `<option>${esc(p)}</option>`).join('')}`;
+  phrase.addEventListener('change', () => {
+    if (phrase.value) { text.value = phrase.value; text.focus(); }
+    phrase.value = '';
+  });
+  $('#btn-vhf').addEventListener('click', () => showVhf($('#vhf').hidden));
+  $('#vhf-close').addEventListener('click', () => showVhf(false));
+  text.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); showVhf(false); } });
+  $('#vhf-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const net = app.net, call = text.value.trim();
+    if (!net || !call) return;
+    const now = performance.now();
+    if (now - vhf.sentAt < VHF_GAP_MS) { status('One call a second on the channel: wait a moment.', 'warning'); return; }
+    if (!(net.host ?? net.station).say(call)) { status('The channel is closed: the exercise is not running.', 'warning'); return; }
+    vhf.sentAt = now;
+    text.value = '';
+  });
 }
 
 /** Fog signals given and heard since the last frame, through the speakers (not above ×2: they would overlap). */
@@ -1769,6 +2011,21 @@ const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(
 
 const ROLE_WORDS = { giveway: 'give-way', standon: 'stand-on', none: 'no set role', radar: 'radar only' };
 
+/** A run's encounters and its criteria as judged now (the debrief's, and the instructor's table's). */
+function judge(s) {
+  if (s.familiarise) return { encounters: [], rows: [] };
+  // An order given on the autopilot or in NFU is named as given (js/sim.js records it as a helm order).
+  const encounters = summariseEncounters(s.encounters)
+    .map((r) => (r.action && s.encounters.orders[r.action.index]?.label ? { ...r, action: { ...r.action, text: s.encounters.orders[r.action.index].label } } : r));
+  const rows = assess(s, { xtd: app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock), pendingAlarms: pendingAlarms(s.record, app.bamClock) });
+  return { encounters, rows };
+}
+
+/** A run's summary for the instructor's table (js/net/codec.js encodeDebrief). */
+function debriefSummary(s) {
+  return { time: s.result?.time ?? s.time, distance: s.stats.distance, closest: s.stats.closest, minUkc: s.stats.minUkc, rows: judge(s).rows };
+}
+
 /** The debrief: what happened, the criteria, the encounters, and the replay to go back over it. */
 function showDebrief() {
   const s = app.session;
@@ -1786,10 +2043,7 @@ function showDebrief() {
     <dt>Closest ship</dt><dd>${Number.isFinite(s.stats.closest) ? `${(s.stats.closest / NM).toFixed(2)} NM` : '—'}</dd>
     <dt>Least UKC</dt><dd>${minUkc}</dd>
     <dt>Largest XTD</dt><dd>${app.routeStats.monitored ? `${app.routeStats.max.toFixed(0)} m` : '—'}</dd>`;
-  // An order given on the autopilot or in NFU is named as given (js/sim.js records it as a helm order).
-  const encounters = s.familiarise ? [] : summariseEncounters(s.encounters)
-    .map((r) => (r.action && s.encounters.orders[r.action.index]?.label ? { ...r, action: { ...r.action, text: s.encounters.orders[r.action.index].label } } : r));
-  const rows = s.familiarise ? [] : assess(s, { xtd: app.routeStats, encounters, lateAlarms: lateAlarms(s.record, app.bamClock), pendingAlarms: pendingAlarms(s.record, app.bamClock) });
+  const { encounters, rows } = judge(s);
   const mark = (p) => (p === true ? '<span class="crit-ok" aria-label="met">✓</span>' : p === false ? '<span class="crit-no" aria-label="not met">✗</span>' : '<span class="crit-na" aria-label="not judged">–</span>');
   // On a long run the replay keeps only its latest part: earlier moments are named, not jumped to.
   const kept = s.record.start, last = s.record.duration;
@@ -2221,6 +2475,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   bindExercise();
   buildSetup();
   bindMuster();
+  bindInstructor();
+  bindVhf();
   document.documentElement.dataset.embed = params.get('embed') === '1' ? '1' : '0';
   app.panes = createPanes($('#stations'), {
     bindWindow: bindPanelWindow,

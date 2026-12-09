@@ -25,7 +25,8 @@ exercise goes through the site's netplay (see *Multiplayer*).
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 Layouts: the full **Bridge** (all four) or one station full screen
-(**ECDIS**, **Radar**, **Window**); keys 1–4. In the bridge layout the
+(**ECDIS**, **Radar**, **Window**), and for the host of a multiplayer exercise
+the **Instructor** station; keys 1–5. In the bridge layout the
 dividers between the panes resize them (drag, or arrows on a focused divider;
 a double-click resets), and the split is kept. **POP OUT** opens the ECDIS,
 the radar or the conning panel in its own window, for a second screen; the
@@ -47,7 +48,7 @@ pop-ups asks to allow them for the site).
 | [ ] | Time warp ×1 – ×16 |
 | Q E | Look 15° left / right |
 | B | Binoculars |
-| 1 2 3 4 | Bridge / ECDIS / Radar / Window layout |
+| 1 2 3 4 5 | Bridge / ECDIS / Radar / Window / Instructor layout |
 
 These are the defaults. **Change keys and controller…** in the keys sheet
 puts each order on two keys of your choice and on a controller button, and
@@ -361,6 +362,16 @@ trainee on her own bridge and every ship in the others' traffic.
   what she can do; after ten that go beyond it, the ship is the instructor's for
   the rest of the exercise. A ship whose run is over lies stopped, not under
   command, in everyone's traffic.
+- **Instructor station** (key 5, the host's). An overview of the area with
+  every ship, her name and a 6-minute vector; a card for each ship (heading,
+  speed and course over the ground, rudder, engine order, steering, under-keel
+  clearance, who has her); the clock; a **weather** change for every ship;
+  a **man overboard** from a ship on her bridge (port or starboard); **End
+  exercise**, and a table of each ship's debrief as it comes in: result, time,
+  distance run, closest ship, least UKC and the criteria met.
+- **VHF.** The exercise's channel, text only: a call goes to every ship under
+  the caller's AIS name (at most one a second), with a choice of IMO SMCP
+  phrases, and goes into each ship's debrief.
 - **The end.** When the instructor ends the exercise, or her station has been
   gone for 30 s, each trainee's run is over and the debrief has it.
 - **Connection.** *Internet* uses the site's netplay: a direct connection
@@ -420,7 +431,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
-| `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM) |
+| `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM); the instructor's overview, cards and debrief table (`overview.js`) |
 | `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d and netplay sync |
 
 ## Roadmap
@@ -439,7 +450,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, then the exercise's life — joining late, dropping out and coming back, the referee, the end — this release).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — then the instructor station and the VHF, this release).
 
 ## License
 
