@@ -1893,13 +1893,13 @@ function updateSoundRx(s) {
   const live = !last || now - last.t > FOG_GUIDE.rxTextS;
   const txt = live ? 'Nothing heard' : `${sideWords(last.rel, true)} · ${patternMarks(last.pattern)}`;
   const el = readout('sound-rx-text');
-  if (el && el.textContent !== txt) {
-    el.textContent = txt;
-    el.parentElement.title = live ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
-  }
-  // The hidden live region changes once per signal heard, with its time, so a screen reader
-  // reads every one, the same signal again included.
-  const said = live ? -1 : f.heardTotal;
+  // Another bridge's signal is on the reception from its first blast; its meaning when it is complete.
+  const title = live || !last.label ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
+  if (el && el.textContent !== txt) el.textContent = txt;
+  if (el && el.parentElement.title !== title) el.parentElement.title = title;
+  // The hidden live region changes once per signal heard (when its meaning is known), with its time,
+  // so a screen reader reads every one, the same signal again included.
+  const said = live ? -1 : last.label ? f.heardTotal : app.rxSaid;
   if (app.rxSaid !== said) {
     app.rxSaid = said;
     const say = readout('sound-rx-say');
