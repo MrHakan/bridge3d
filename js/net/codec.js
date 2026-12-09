@@ -279,7 +279,7 @@ export function decodeSetup(m) {
   if (!seats || !isInt(m.you, -1, MAX_SEATS - 1) || (m.you >= 0 && !seats.some((s) => s.seat === m.you))) return null;
   // The last weather inject's step, and the step its visibility began (setup's weather: 0).
   const wk = m.wk ?? 0, vk = m.vk ?? 0;
-  if (!isInt(wk, 0, 1e9) || !isInt(vk, 0, 1e9)) return null;
+  if (!isInt(wk, 0, m.k) || !isInt(vk, 0, wk)) return null;
   return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
 }
 
