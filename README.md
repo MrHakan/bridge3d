@@ -371,11 +371,13 @@ trainee on her own bridge and every ship in the others' traffic.
   distance run, closest ship, least UKC and the criteria met.
 - **Target ships.** On the instructor station, *Place a target* with a type,
   a course and a speed, then a click on the overview puts her there (in water
-  deep enough, clear of the other ships; at most eight at once). She holds
-  that course and speed and gives way to no one, in every ship's traffic,
-  AIS and radar like any other ship; *Steer* gives her a new course and
-  speed, *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a
-  placing.
+  deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
+  most eight at once). She is in every ship's traffic, AIS and radar like any
+  other ship and holds that course and speed: the rules never make her give
+  way, though the traffic's own last-moment action may turn or slow her close
+  to another ship, and steered at the shore she stops short of it (her row
+  then shows what she is making). *Steer* gives her a new course and speed,
+  *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
 - **VHF.** The exercise's channel, text only: a call goes to every ship under
   the caller's AIS name (at most one a second), with a choice of IMO SMCP
   phrases, and goes into each ship's debrief.

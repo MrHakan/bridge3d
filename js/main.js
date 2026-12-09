@@ -1726,13 +1726,14 @@ function paintInstructor(force = false, now = performance.now()) {
   // The targets: one row each, made again when one comes or goes; course and speed written in.
   const targets = host.targets();
   const tlist = $('#ov-targets');
-  const tkey0 = targets.map((t) => t.id).join('|');
+  const tkey0 = targets.map((t) => `${t.id}:${t.name}`).join('|');
   if (tkey0 !== instructor.targetsKey) {
     instructor.targetsKey = tkey0;
     tlist.innerHTML = targets.map((t) => `
       <li class="ov-target" data-target="${t.id}">
         <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}</span>
         <span class="mono" data-k="order"></span>
+        <span class="mono ov-target-now" data-k="now"></span>
         <span class="ov-target-act">
           <button type="button" data-tgt="steer" data-id="${t.id}" title="Her course and speed from the form above">Steer</button>
           <button type="button" data-tgt="move" data-id="${t.id}" title="Then click where she should be">Move</button>
@@ -1740,12 +1741,25 @@ function paintInstructor(force = false, now = performance.now()) {
         </span>
       </li>`).join('');
   }
+  const course3 = (d) => String(Math.round(d) % 360).padStart(3, '0');
   for (const t of targets) {
-    const el = tlist.querySelector(`[data-target="${t.id}"] [data-k="order"]`);
-    const v = `${String(Math.round(t.course) % 360).padStart(3, '0')}° ${t.kn.toFixed(1)} kn`;
-    if (el && el.textContent !== v) el.textContent = v;
+    const row = tlist.querySelector(`[data-target="${t.id}"]`);
+    if (!row) continue;
+    const el = row.querySelector('[data-k="order"]'), now = row.querySelector('[data-k="now"]');
+    const v = `${course3(t.course)}° ${t.kn.toFixed(1)} kn`;
+    if (el.textContent !== v) el.textContent = v;
+    // What she is doing when it is not what she was told: turning, at the shore, or held by the traffic.
+    const off = Math.abs(((t.heading - t.course + 540) % 360) - 180) > 2 || Math.abs(t.sog - t.kn) > 0.3;
+    const w = off ? `making ${course3(t.heading)}° ${t.sog.toFixed(1)} kn` : '';
+    if (now.textContent !== w) now.textContent = w;
   }
   const canTarget = run && !ended;
+  // A placing ends with the run, or with the target she was for.
+  const pl = instructor.placing;
+  if (pl && (!canTarget || (pl.what === 'move' && !targets.some((t) => t.id === pl.id)))) {
+    instructor.placing = null;
+    if (canTarget) status('That target has left the exercise.', 'warning');
+  }
   for (const b of document.querySelectorAll('#ov-target button, #ov-targets button')) b.disabled = !canTarget;
   const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
     : `${targets.length} of ${MAX_TARGETS}`;
@@ -1817,6 +1831,7 @@ function bindInstructor() {
     if (b.dataset.tgt) {
       const id = Number(b.dataset.id), name = host.targets().find((t) => t.id === id)?.name ?? 'The target';
       if (b.dataset.tgt === 'move') { instructor.placing = { what: 'move', id }; status(`Click the overview where ${name} should be (Esc: not now).`); }
+      else if (b.dataset.tgt === 'steer' && !tf.reportValidity()) return;
       else {
         const o = targetOrder();
         const r = b.dataset.tgt === 'steer' ? host.target('steer', id, o) : host.target('remove', id);
@@ -1963,13 +1978,13 @@ function updateSoundRx(s) {
   const live = !last || now - last.t > FOG_GUIDE.rxTextS;
   const txt = live ? 'Nothing heard' : `${sideWords(last.rel, true)} · ${patternMarks(last.pattern)}`;
   const el = readout('sound-rx-text');
-  if (el && el.textContent !== txt) {
-    el.textContent = txt;
-    el.parentElement.title = live ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
-  }
-  // The hidden live region changes once per signal heard, with its time, so a screen reader
-  // reads every one, the same signal again included.
-  const said = live ? -1 : f.heardTotal;
+  // Another bridge's signal is on the reception from its first blast; its meaning when it is complete.
+  const title = live || !last.label ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
+  if (el && el.textContent !== txt) el.textContent = txt;
+  if (el && el.parentElement.title !== title) el.parentElement.title = title;
+  // The hidden live region changes once per signal heard (when its meaning is known), with its time,
+  // so a screen reader reads every one, the same signal again included.
+  const said = live ? -1 : last.label ? f.heardTotal : app.rxSaid;
   if (app.rxSaid !== said) {
     app.rxSaid = said;
     const say = readout('sound-rx-say');

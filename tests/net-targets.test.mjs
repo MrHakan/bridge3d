@@ -57,6 +57,7 @@ test('targets: not on land, in shallow water, on another ship, of an unknown typ
   const ok = { type: 'coaster', e: start.e, n: start.n + 1.5 * NM, course: 0, kn: 8 };
   assert.match(w.addTarget({ ...ok, e: start.e + 5000 }).why, /land or water too shallow/);
   assert.match(w.addTarget({ ...ok, n: start.n + 50 }).why, /too close/);
+  assert.match(w.addTarget({ ...ok, n: start.n + 0.4 * NM }).why, /0\.5 NM from a trainee's/, 'room for her to act');
   assert.match(w.addTarget({ ...ok, type: 'barge' }).why, /No such target type/);
   assert.match(w.addTarget({ ...ok, course: 360 }).why, /course/);
   assert.match(w.addTarget({ ...ok, kn: targetMaxKn('coaster') + 1 }).why, /speed from 0 to 17 kn/);
@@ -96,6 +97,27 @@ test('targets: steered, she turns and slows as a ship does; moved, she is where 
   assert.match(w.steerTarget(t.id, { course: 0, kn: 1 }).why, /left the exercise/);
 });
 
+test('targets: steered at the shore, she stops short of it and comes off when turned away', () => {
+  const { w, start } = world();
+  const { scenario } = istanbul;
+  const t = w.addTarget({ type: 'coaster', e: start.e, n: start.n + 1.5 * NM, course: 90, kn: 12 }).ship;
+  const depth = (s) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, s.e, s.n);
+  let least = Infinity;
+  for (let i = 0; i < 2400; i++) {
+    w.step(0.25);
+    assert.ok(!scenario.isLand(t.e, t.n), `afloat at ${i}`);
+    least = Math.min(least, depth(t));
+  }
+  assert.ok(least >= t.spec.T, `water under her (${least.toFixed(1)} m)`);
+  assert.ok(t.speed / KN < 1, 'no way on at the shore');
+  assert.ok(t.e - start.e > 500, 'she went some way first');
+  assert.deepEqual(w.targets(), [t], 'still in the exercise');
+  const at = { e: t.e, n: t.n };
+  w.steerTarget(t.id, { course: 270, kn: 12 });
+  for (let i = 0; i < 1200; i++) w.step(0.25);
+  assert.ok(Math.hypot(t.e - at.e, t.n - at.n) > 500, 'off again');
+});
+
 test('targets: the traffic\'s own ships come out the same with targets or none', () => {
   const a = world(9), b = world(9);
   b.w.addTarget({ type: 'tanker', e: b.start.e, n: b.start.n + 1.5 * NM, course: 0, kn: 10 });
@@ -104,6 +126,8 @@ test('targets: the traffic\'s own ships come out the same with targets or none',
   assert.deepEqual(pick(b.w), pick(a.w), 'still vessels where they were');
   const names = (w) => w.traffic.ships.filter((s) => !s.target && s.seat === undefined).slice(0, 10).map((s) => s.spec.name);
   assert.deepEqual(names(b.w).slice(0, 5), names(a.w).slice(0, 5));
+  const mmsi = (w) => w.traffic.ships.filter((s) => !s.target && s.seat === undefined).map((s) => [s.id, s.ais?.mmsi ?? 0]);
+  assert.deepEqual(mmsi(b.w), mmsi(a.w), 'her AIS from her own stream');
 });
 
 test('targets: from the instructor station in the run only, and in a trainee\'s traffic with her AIS', () => {
@@ -137,6 +161,19 @@ test('targets: from the instructor station in the run only, and in a trainee\'s 
   assert.ok(seen.ais?.mmsi, 'her AIS static from the host');
   run(12);
   assert.ok(gs.ais.targets.has(seen.ais.mmsi), 'on her AIS');
+  // Moved, she is there on the trainee's screen with the next snapshot: no sweep across it.
+  const spots = [[0, 3.2], [0, -2.5], [-1.2, 2], [1.2, 2], [0, 4]].map(([e, n]) => ({ e: gs.own.e + e * NM, n: gs.own.n + n * NM }));
+  const to = spots.find((p) => host.target('move', t.id, p).ok);
+  assert.ok(to, 'a spot to move her to');
+  const from = { e: seen.e, n: seen.n };
+  let between = 0;
+  for (let i = 0; i < 20; i++) {
+    run(0.1);
+    if (Math.hypot(seen.e - from.e, seen.n - from.n) > 300 && Math.hypot(seen.e - to.e, seen.n - to.n) > 300) between++;
+  }
+  assert.equal(between, 0, 'never on the way between');
+  assert.ok(Math.hypot(seen.e - to.e, seen.n - to.n) < 100, 'where she was put');
+  assert.ok(Math.hypot(seen.e - gs.own.e, seen.n - gs.own.n) > 1.5 * NM, 'never past the trainee');
   assert.ok(host.target('steer', t.id, { course: 270, kn: 4 }).ok);
   assert.ok(host.target('remove', t.id).ok);
   run(3);

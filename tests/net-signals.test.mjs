@@ -99,13 +99,18 @@ test('signals fog log: another bridge\'s blasts are one signal once the next is 
   fog.remote(ship, 'S', 10);
   fog.remote(ship, 'S', 11.5);
   fog.step(0.1, ctx(12));
-  assert.equal(heardFrom(fog, ship.id).length, 0, 'not yet: another blast may come');
+  // On the sound reception at once, from when it came; its meaning not yet: another blast may come.
+  const pending = heardFrom(fog, ship.id);
+  assert.equal(pending.length, 1);
+  assert.deepEqual([pending[0].t, pending[0].pattern, pending[0].label, pending[0].rule], [12, 'SS', null, null]);
   assert.ok(fog.sounds.filter((x) => !x.own).length >= 2, 'each blast sounds at once');
   fog.step(0.1, ctx(16));
   const h = heardFrom(fog, ship.id);
-  assert.equal(h.length, 1);
+  assert.equal(h.length, 1, 'the same entry, complete');
   assert.equal(h[0].pattern, 'SS');
   assert.equal(h[0].rule, 'Rule 34(a)');
+  assert.equal(h[0].t, 12);
+  assert.match(h[0].label, /two short/);
   assert.equal(fog.cases.has(ship.id), false, 'a manoeuvring signal is no fog signal');
   fog.remote(ship, 'P', 20);
   fog.step(0.1, ctx(30));
