@@ -372,6 +372,13 @@ trainee on her own bridge and every ship in the others' traffic.
 - **VHF.** The exercise's channel, text only: a call goes to every ship under
   the caller's AIS name (at most one a second), with a choice of IMO SMCP
   phrases, and goes into each ship's debrief.
+- **Sound signals.** Each bridge's fog signal programme and whistle are heard
+  on every other ship within their range of audibility, from where her ship
+  is: in restricted visibility as fog signals (Rule 35, and Rule 19(e) in the
+  debrief), otherwise with their Rule 34 meaning, and in each debrief. A
+  trainee's ship gives only what her bridge sounds; a ship the instructor's
+  station steers gives the traffic's signals. Her navigational status (under
+  way or at anchor) is on the others' AIS.
 - **The end.** When the instructor ends the exercise, or her station has been
   gone for 30 s, each trainee's run is over and the debrief has it.
 - **Connection.** *Internet* uses the site's netplay: a direct connection
@@ -450,7 +457,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — then the instructor station and the VHF, this release).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, then sound signals between the ships, this release).
 
 ## License
 

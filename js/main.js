@@ -37,7 +37,7 @@ import { createOverview, cardReadout, canMob, debriefTable } from './net/overvie
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.5';
+export const APP_VERSION = '0.15.6';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
