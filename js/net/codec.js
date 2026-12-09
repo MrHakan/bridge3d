@@ -16,12 +16,13 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
-  vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say'
+  vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
+  sound: 'b3d:sound', sig: 'b3d:sig'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig]);
 /** Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat. */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -402,4 +403,25 @@ export function decodeHello(m) {
   if (typeof m.name !== 'string' || (m.rejoin !== undefined && (typeof m.rejoin !== 'string' || !HEX64.test(m.rejoin)))) return null;
   if (m.proof !== undefined && (typeof m.proof !== 'string' || !HEX32.test(m.proof))) return null;
   return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null };
+}
+
+/**
+ * Sound signals a bridge gives (M15e): her fog signal programme's (one prolonged, two prolonged, the bell,
+ * the bell and the gong) and her whistle's, blast by blast. Nothing else comes from a bridge.
+ */
+export const BRIDGE_SIGNALS = Object.freeze(['P', 'S', 'PP', 'B', 'BG']);
+
+/** A station's signal, for the host: `pattern` from her host step `k`. */
+export const encodeSound = ({ pattern, k }) => ({ p: pattern, k });
+export function decodeSound(m) {
+  if (!m || typeof m !== 'object' || !BRIDGE_SIGNALS.includes(m.p) || !isInt(m.k, 0, 1e9)) return null;
+  return { pattern: m.p, k: m.k };
+}
+
+/** A bridge's signal, from the host to every station: ship `id` (a seat's), `pattern` from host step `k`. */
+export const encodeSig = ({ id, pattern, k }) => ({ id, p: pattern, k });
+export function decodeSig(m) {
+  if (!m || typeof m !== 'object' || !isId(m.id) || seatOf(m.id) === null) return null;
+  const s = decodeSound(m);
+  return s && { id: m.id, ...s };
 }

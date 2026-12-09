@@ -454,7 +454,7 @@ export function createSession(area, opts = {}) {
       if (!s.familiarise) s.record.event(s.time, 'note', s.vis.restricted ? `Visibility closing in: under ${FOG_GUIDE.restrictedNm} nm.` : 'Visibility clear again.');
     }
     s.fog.step(dt, {
-      time: s.time, own, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM,
+      time: s.time, own, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM, bridged: net?.bridged,
       riskCpa: s.vis.restricted && (scenario.narrowAt ? scenario.narrowAt(own.e, own.n) : scenario.narrow) ? 250 : 926
     });
     ais.step(s.time, own, traffic.ships);

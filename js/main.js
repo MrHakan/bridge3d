@@ -1901,7 +1901,7 @@ function updateSoundRx(s) {
   if (app.rxSaid !== said) {
     app.rxSaid = said;
     const say = readout('sound-rx-say');
-    if (say) say.textContent = live ? 'Nothing heard' : `${clock(last.t)} fog signal heard: ${last.label}, ${sideWords(last.rel)}.`;
+    if (say) say.textContent = live ? 'Nothing heard' : `${clock(last.t)} ${last.whistle ? 'whistle' : 'fog'} signal heard: ${last.label}, ${sideWords(last.rel)}.`;
   }
   const age = live ? '' : `${Math.max(0, Math.round(now - last.t))} s`;
   const ageEl = readout('sound-rx-age');
