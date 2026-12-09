@@ -302,6 +302,12 @@ test('instructor: a weather inject reaches a station whose message went missing,
   x.wxOk = true;
   x.run(6);
   assert.equal(b.session.options.visibility, 'fog', 'it came again');
+  // Sent again every few seconds, it is one change: one note and one record event at each station.
+  x.run(30);
+  for (const s of [a, b]) {
+    assert.equal(s.notes.filter((t) => /changed the weather/.test(t)).length, 1, `${s.id}: one note`);
+    assert.equal(s.session.record.events.filter((e) => /^Weather changed/.test(e.text)).length, 1, `${s.id}: one record event`);
+  }
   // An old inject, late: not taken.
   x.hub.forge('host', 'g1', MSG.wx, encodeWx({ visibility: 'haze', sea: 'moderate', precip: 'none', k: 1, vk: 1 }));
   x.hub.flush();
