@@ -32,9 +32,11 @@ export const REFEREE_GUIDE = Object.freeze({
 export const START_SPACING_M = 0.5 * NM;
 /**
  * Target ships the instructor puts in the traffic (M15f): at most MAX_TARGETS at once, of these types,
- * placed at least TARGET_SPACING_M from every other vessel. Each holds the course and speed she is
- * given (as a drill target: she gives way to no one) until the instructor changes them, moves her or
- * takes her out; she leaves by herself once she is past every ship and more than 6 NM off.
+ * placed at least TARGET_SPACING_M from every other vessel (START_SPACING_M from the people's ships, which
+ * must have room to act). Each holds the course and speed she is given until the instructor changes them,
+ * moves her or takes her out: a drill target, the rules never make her give way (only the traffic's own
+ * last-moment action, close to another ship, can turn or slow her). Steered at the shore she stops short
+ * of it. She leaves by herself once she is past every ship and more than 6 NM off.
  */
 export const MAX_TARGETS = 8, TARGET_SPACING_M = 0.2 * NM;
 export const TARGET_TYPES = Object.freeze(['container', 'bulk', 'tanker', 'coaster', 'ferry', 'tug', 'trawler', 'sailboat', 'motorboat']);
@@ -113,9 +115,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   let rev = 0;
   const hits = new Set();          // collision pairs already judged
 
-  const aisFor = (ship) => {
-    const cls = transponderClass(ship.spec.type, ship.spec.L, aisRng);
-    return cls ? staticData(ship, cls, aisRng, localMid) : null;
+  const aisFor = (ship, rng = aisRng) => {
+    const cls = transponderClass(ship.spec.type, ship.spec.L, rng);
+    return cls ? staticData(ship, cls, rng, localMid) : null;
   };
   /** A trainee's ship carries class A under the local flag, with the seat's MMSI, call sign and name. */
   const seatAis = (ship, seat) => ({ ...staticData(ship, 'A', aisRng, localMid), mmsi: seat.mmsi, callsign: seat.call, name: seat.name });
@@ -139,9 +141,11 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     const depthAt = scenario.seabedAt ?? scenario.heightAt;
     return !(depthAt && -depthAt.call(scenario, pose.e, pose.n) < spec.T + 2);
   }
-  /** Clear of every other vessel (but `self`) by `spacing` (m). */
-  const clearOf = (pose, spacing, self = null) =>
-    [...inner.ships, ...humans()].every((o) => o === self || o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= spacing);
+  /** Clear of every other vessel (but `self`) by `spacing` (m), and of the people's ships by `seats` (m). */
+  const clearOf = (pose, spacing, self = null, seats = spacing) => {
+    const off = (o, d) => o === self || o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= d;
+    return inner.ships.every((o) => off(o, spacing)) && humans().every((o) => off(o, seats));
+  };
   /** Afloat with water under her keel, and clear of every other vessel. */
   const clearAt = (spec, pose) => afloatAt(spec, pose) && clearOf(pose, START_SPACING_M);
   /** A target's track from where she is, on `course` at `kn`. */
@@ -226,7 +230,13 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     get time() { return inner.time; },
     step(dt, own = null, overtaking = null) {
       for (const ship of helmed.values()) reckon(ship, dt);
+      for (const s of targets.values()) { s.held.e = s.e; s.held.n = s.n; }
       inner.step(dt, own, overtaking);
+      // A target steered at the shore stops short of it, with no way on, until she is turned off it.
+      for (const s of targets.values()) {
+        if (s.alive === false || (s.e === s.held.e && s.n === s.held.n) || afloatAt(s.spec, s)) continue;
+        s.e = s.held.e; s.n = s.held.n; s.speed = 0;
+      }
       // A lane's end (the chart's edge): she lies stopped there.
       for (const ship of helmed.values()) {
         if (ship.mode !== 'route') continue;
@@ -293,13 +303,14 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
       const s = entity(type, targetRng, { status: TARGET_STATUS[type] ?? 'underway', mode: 'route', loop: 'once', route: [[e, n], [e, n + 1]], speedKn: kn, heading: course });
       if (!afloatAt(s.spec, s)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
-      if (!clearOf(s, TARGET_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship.' };
+      if (!clearOf(s, TARGET_SPACING_M, null, START_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship (0.5 NM from a trainee\'s, 0.2 NM from the rest).' };
       setTrack(s, course, kn);
       s.speed = s.targetSpeed;
       s.drill = true;      // holds her course and speed: she gives way to no one
       s.target = true;
       inner.add(s);
-      s.ais = aisFor(s);
+      s.ais = aisFor(s, targetRng);   // her own stream: the traffic's AIS draws are unchanged
+      s.held = { e: s.e, n: s.n };
       targets.set(s.id, s);
       return { ok: true, ship: s };
     },
@@ -319,7 +330,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
       const to = { e, n, heading: s.heading };
       if (!afloatAt(s.spec, to)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
-      if (!clearOf(to, TARGET_SPACING_M, s)) return { ok: false, why: 'Not there: too close to another ship.' };
+      if (!clearOf(to, TARGET_SPACING_M, s, START_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship (0.5 NM from a trainee\'s, 0.2 NM from the rest).' };
       s.e = e; s.n = n;
       setTrack(s, s.course, s.cruiseSpeed / KN);
       return { ok: true, ship: s };

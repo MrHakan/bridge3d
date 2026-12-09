@@ -480,10 +480,6 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase === 'run' && !ended) { wxClock = 0; link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk })); }
       return true;
     },
-    /**
-     * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
-     * trainee's on the bridge. False when there is no one to tell, or her run is over.
-     */
     /** The instructor's target ships (M15f) as the panel lists them. */
     targets() {
       if (!world) return [];
@@ -502,6 +498,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         : what === 'move' ? world.moveTarget(id, o) : what === 'remove' ? { ok: world.removeTarget(id) } : { ok: false, why: 'No such order.' };
       return r.ok ? { ok: true, id: r.ship?.id ?? id } : { ok: false, why: r.why ?? 'That target has left the exercise.' };
     },
+    /**
+     * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
+     * trainee's on the bridge. False when there is no one to tell, or her run is over.
+     */
     mob(seatNo, side = 1) {
       const seat = seats.get(seatNo);
       if (!seat || phase !== 'run' || ended) return false;

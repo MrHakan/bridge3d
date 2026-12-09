@@ -546,11 +546,12 @@ try {
       assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
       const spot = await host.evaluate(() => {
         const net = bridge3d.net, ov = bridge3d.overview, c = document.querySelector('#overview');
-        const ships = net.host.world.traffic.ships;
+        const ships = net.host.world.traffic.ships, cards = net.host.cards();
         for (let y = 20; y < c.clientHeight - 20; y += 15) {
           for (let x = 20; x < c.clientWidth - 20; x += 15) {
             const p = ov.toWorld(x, y);
-            if (net.area.scenario.isLand(p.e, p.n) || ships.some((s) => Math.hypot(s.e - p.e, s.n - p.n) < 600)) continue;
+            if (net.area.scenario.isLand(p.e, p.n) || ships.some((s) => Math.hypot(s.e - p.e, s.n - p.n) < 600)
+              || cards.some((c) => Math.hypot(c.e - p.e, c.n - p.n) < 1100)) continue;
             if ((net.area.scenario.seabedAt ?? net.area.scenario.heightAt).call(net.area.scenario, p.e, p.n) < -20) return { x, y };
           }
         }
