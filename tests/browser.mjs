@@ -457,7 +457,14 @@ try {
       await guest.reload();
       await guest.waitForSelector('#setup[open]');
       await guest.click('#setup-submit');
-      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) })
+        .catch(async (err) => {
+          // What each side had when she did not come back: for a failure seen only on CI.
+          const g = await guest.evaluate(() => ({ session: !!bridge3d.session, same: bridge3d.net?.session === bridge3d.session, seat: bridge3d.net?.station?.seat ?? null, synced: bridge3d.net?.station?.clock?.synced ?? null, status: document.querySelector('#status')?.textContent, muster: document.querySelector('#muster')?.open, setup: document.querySelector('#setup')?.open, wait: document.querySelector('#muster-wait')?.textContent })).catch((e) => String(e));
+          const h = await host.evaluate(() => ({ seats: bridge3d.net?.seats?.map((x) => [x.seat, x.state, x.peer ?? x.lastPeer]), players: bridge3d.net?.link?.players?.map((p) => p.id) ?? null, status: document.querySelector('#status')?.textContent })).catch((e) => String(e));
+          console.log('rejoin: guest', JSON.stringify(g), 'host', JSON.stringify(h));
+          throw err;
+        });
       assert.equal(await guest.evaluate(() => bridge3d.net.station.seat.seat), seats[1].seat, 'her own seat');
       await host.waitForFunction((seat) => bridge3d.net.seats.find((x) => x.seat === seat)?.state === 'human', seats[1].seat, { timeout: T(20000) });
       assert.equal(await host.evaluate(() => bridge3d.net.seats.length), 2, 'no second ship for her');
@@ -536,6 +543,34 @@ try {
       // A man overboard from her ship: her bridge has the alarm.
       await host.click(`${card} [data-mob][data-side="1"]`);
       await guest.waitForFunction(() => bridge3d.session.mob.state !== 'idle', null, { timeout: T(15000) });
+
+      // A target ship: where the instructor clicks on the overview (a spot in water clear of the ships),
+      // on his course and speed, and then in her traffic.
+      await host.selectOption('#ov-target select[name="type"]', 'coaster');
+      await host.fill('#ov-target input[name="course"]', '90');
+      await host.fill('#ov-target input[name="kn"]', '8');
+      await host.click('#ov-target button[type="submit"]');
+      assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
+      const spot = await host.evaluate(() => {
+        const net = bridge3d.net, ov = bridge3d.overview, c = document.querySelector('#overview');
+        const ships = net.host.world.traffic.ships, cards = net.host.cards();
+        for (let y = 20; y < c.clientHeight - 20; y += 15) {
+          for (let x = 20; x < c.clientWidth - 20; x += 15) {
+            const p = ov.toWorld(x, y);
+            if (net.area.scenario.isLand(p.e, p.n) || ships.some((s) => Math.hypot(s.e - p.e, s.n - p.n) < 600)
+              || cards.some((c) => Math.hypot(c.e - p.e, c.n - p.n) < 1100)) continue;
+            if ((net.area.scenario.seabedAt ?? net.area.scenario.heightAt).call(net.area.scenario, p.e, p.n) < -20) return { x, y };
+          }
+        }
+        return null;
+      });
+      assert.ok(spot, 'water on the overview');
+      await host.click('#overview', { position: spot });
+      await host.waitForFunction(() => bridge3d.net.host.targets().length === 1, null, { timeout: T(5000) });
+      const target = await host.evaluate(() => bridge3d.net.host.targets()[0]);
+      assert.deepEqual([target.course, target.kn, target.type], [90, 8, 'coaster']);
+      assert.match(await host.textContent('#ov-targets'), new RegExp(`${target.name}[\\s\\S]*090° 8\\.0 kn`));
+      await guest.waitForFunction((name) => bridge3d.session.traffic.ships.some((s) => s.spec?.name?.toUpperCase() === name || s.ais?.name === name), target.name, { timeout: T(15000) });
 
       // VHF: her call with an SMCP phrase, heard by the instructor; his, heard by her.
       await guest.click('#btn-vhf');

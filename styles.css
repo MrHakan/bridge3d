@@ -5603,6 +5603,30 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
 }
 .ov-row button[data-ov="pause"] { min-width: 62px; }
 
+/* Target ships (M15f): type, course and speed, then a click on the overview */
+#overview[data-placing="1"] { cursor: crosshair; }
+.ov-target-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+}
+.ov-target-grid label { display: grid; gap: 2.5px; min-width: 0; }
+.ov-target-grid label > span {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sheet-muted);
+}
+.ov-target-grid input { min-width: 0; width: 100%; }
+.ov-targets { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.ov-target { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11.5px; }
+.ov-target-name { font-weight: 700; }
+.ov-target-act { margin-left: auto; display: flex; gap: 4px; }
+.ov-target-act button { padding: 2px 7px; font-size: 10.5px; }
+.ov-note { font-size: 10.5px; color: var(--sheet-muted); }
+
 /* Weather inject: compact 3-column strip */
 .ov-weather .ov-block-head { margin-bottom: 5px; }
 .ov-weather button[type="submit"] {
@@ -6247,6 +6271,7 @@ html[data-daylight="night"] #vhf-send:hover {
 }
 @media (max-width: 560px) {
   .ov-weather-grid { grid-template-columns: 1fr; }
+  .ov-target-grid { grid-template-columns: 1fr 1fr; }
   .ov-read { grid-template-columns: repeat(2, auto minmax(0, 1fr)); }
   .vhf {
     position: fixed;

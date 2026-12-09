@@ -3,7 +3,8 @@
 // `byId`, `time`), so AIS, radar, ARPA, the 3D view and the encounter log work on it unchanged.
 //
 // Between snapshots each ship is dead-reckoned from her last fix at her speed and rate of turn; a new
-// fix is blended in over BLEND_S, so a correction never jumps her across the screen.
+// fix is blended in over BLEND_S, so a correction never jumps her across the screen; a fix more than
+// JUMP_M away (an instructor's target moved) is taken at once, so she never sweeps past anyone.
 import { colregEntryId } from '../colreg/sim-core.js';
 import { norm360 } from '../colreg/navigation.js';
 
@@ -11,6 +12,8 @@ const RAD = Math.PI / 180;
 
 /** Seconds over which a ship's drawn pose eases onto a new fix. */
 export const BLEND_S = 0.5;
+/** A fix further than this (m) from where she is drawn is taken at once: the instructor moved her. */
+export const JUMP_M = 200;
 /** A ship the snapshots have not named for this long (host seconds) is dropped. */
 export const STALE_S = 20;
 
@@ -125,7 +128,10 @@ export function createRemoteTraffic({ selfId = null } = {}) {
         const was = { e: ship.e, n: ship.n, heading: ship.heading };
         ship.fix = fix;
         const now = reckon(ship, time);
-        ship.blend = { t: time, de: was.e - now.e, dn: was.n - now.n, dh: ((was.heading - now.heading + 540) % 360) - 180 };
+        if (Math.hypot(was.e - now.e, was.n - now.n) > JUMP_M) {
+          ship.blend = null;
+          ship.e = now.e; ship.n = now.n; ship.heading = norm360(now.heading);
+        } else ship.blend = { t: time, de: was.e - now.e, dn: was.n - now.n, dh: ((was.heading - now.heading + 540) % 360) - 180 };
         ship.speed = fix.speed; ship.rot = fix.rot ?? 0; ship.drift = fix.drift ?? [0, 0];
         setStatus(ship, fix.status);
       }

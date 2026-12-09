@@ -3,6 +3,7 @@
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
 import { STEP, WARPS } from '../sim.js';
+import { KN } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
@@ -20,6 +21,11 @@ export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap
 export const REQ_GAP_S = 2;
 /** How often a station without a seat says hello again (s). */
 export const HELLO_GAP_S = 1.5;
+/**
+ * Every this many unanswered hellos a station without a seat says hello on the link (netplay) too:
+ * a host's netplay that let her go (its silence watch, a tab busy too long) hears her no more.
+ */
+const RELINK_HELLOS = 3;
 /** The host answers a station's request for the whole list at most this often (s). */
 const FULL_GAP_S = 2;
 /**
@@ -479,6 +485,24 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase === 'run' && !ended) { wxClock = 0; link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk })); }
       return true;
     },
+    /** The instructor's target ships (M15f) as the panel lists them. */
+    targets() {
+      if (!world) return [];
+      return world.targets().map((s) => ({
+        id: s.id, type: s.spec.type, name: s.ais?.name ?? s.spec.name, e: s.e, n: s.n, heading: s.heading,
+        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B
+      }));
+    },
+    /**
+     * The instructor's targets during the run: add {type, e, n, course, kn}, steer (id, {course, kn}),
+     * move (id, {e, n}), remove (id). Each returns {ok, why?}; the stations have her with the next list.
+     */
+    target(what, id, o = {}) {
+      if (phase !== 'run' || ended || !world) return { ok: false, why: 'Targets go in while the exercise runs.' };
+      const r = what === 'add' ? world.addTarget(id ?? {}) : what === 'steer' ? world.steerTarget(id, o)
+        : what === 'move' ? world.moveTarget(id, o) : what === 'remove' ? { ok: world.removeTarget(id) } : { ok: false, why: 'No such order.' };
+      return r.ok ? { ok: true, id: r.ship?.id ?? id } : { ok: false, why: r.why ?? 'That target has left the exercise.' };
+    },
     /**
      * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
      * trainee's on the bridge. False when there is no one to tell, or her run is over.
@@ -568,7 +592,7 @@ const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea &
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
-  let helloClock = HELLO_GAP_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
+  let helloClock = HELLO_GAP_S, hellos = 0, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
   let soundCursor = 0;
   /** The latest weather inject she has (host step), and the host step its visibility began. */
@@ -766,7 +790,14 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (reqClock === 0 && wanted) ask(wanted);
       if (!session && (!seat || (setup?.on && !seat.start))) {
         helloClock += dt;
-        if (helloClock >= HELLO_GAP_S) { helloClock = 0; if (!seat) hello(); else ask('setup'); }
+        if (helloClock >= HELLO_GAP_S) {
+          helloClock = 0;
+          if (seat) ask('setup');
+          else {
+            if (++hellos % RELINK_HELLOS === 0) link.announceProfile?.();
+            hello();
+          }
+        }
       }
       // A host gone quiet for HOST_GONE_S: the exercise is over for her (in the muster too).
       if (downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) {

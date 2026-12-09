@@ -369,6 +369,15 @@ trainee on her own bridge and every ship in the others' traffic.
   a **man overboard** from a ship on her bridge (port or starboard); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
+- **Target ships.** On the instructor station, *Place a target* with a type,
+  a course and a speed, then a click on the overview puts her there (in water
+  deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
+  most eight at once). She is in every ship's traffic, AIS and radar like any
+  other ship and holds that course and speed: the rules never make her give
+  way, though the traffic's own last-moment action may turn or slow her close
+  to another ship, and steered at the shore she stops short of it (her row
+  then shows what she is making). *Steer* gives her a new course and speed,
+  *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
 - **VHF.** The exercise's channel, text only: a call goes to every ship under
   the caller's AIS name (at most one a second), with a choice of IMO SMCP
   phrases, and goes into each ship's debrief.
@@ -457,7 +466,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, then sound signals between the ships, this release).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, then the instructor's target ships, this release).
 
 ## License
 
