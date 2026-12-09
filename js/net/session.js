@@ -562,6 +562,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
  *   the ship she asks for, and her rejoin keys (rejoinKeys)
  * @param {{now?: () => number}} [o] the page's clock in ms (the tests give their own)
  */
+/** The same visibility, sea and rain. */
+const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea && a.precip === b.precip;
+
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
@@ -695,11 +698,15 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   offs.push(link.on(MSG.wx, (data, from) => {
     if (!fromHost(from) || closed) return;
     const m = decodeWx(data);
-    if (!m || m.k < wxK) return;   // older than what she has
+    // Older than what she has; two injects in one host step (a pause) share a k, and the later counts.
+    if (!m || m.k < wxK) return;
     wxK = m.k; visK = m.vk;
     const patch = { visibility: m.visibility, sea: m.sea, precip: m.precip };
-    if (session) { if (session.setWeather(patch, { visFrom: visK * STEP - startT0 })) ev.emit('note', 'The instructor has changed the weather.'); }
-    else wx = patch;
+    if (session) {
+      // The host sends the weather again every few seconds: the same weather is no change.
+      if (sameWeather(session.options, patch)) return;
+      if (session.setWeather(patch, { visFrom: visK * STEP - startT0 })) ev.emit('note', 'The instructor has changed the weather.');
+    } else wx = patch;
   }));
   offs.push(link.on(MSG.vhf, (data, from) => {
     if (!fromHost(from)) return;
@@ -742,7 +749,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       session = s;
       summary = sum;
       soundCursor = s.fog.soundsTotal;
-      if (wx) { s.setWeather(wx, { visFrom: visK * STEP - startT0 }); wx = null; }
+      if (wx && !sameWeather(s.options, wx)) s.setWeather(wx, { visFrom: visK * STEP - startT0 });
+      wx = null;
       starting = false;
       clock = createClock({ t0: startT0, lead: onRelays(link) ? 2 * LEAD_S : LEAD_S });
       s.paused = true;
