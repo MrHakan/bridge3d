@@ -131,6 +131,22 @@ const FONT_LABEL = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_OWN = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_OUT = 'italic 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_HUD = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+/** Where a ship's name may go, tried in turn: [dx, dy, align] from her hull (px). */
+const LABEL_SPOTS = [[13, -11, 'left'], [13, 13, 'left'], [-13, -11, 'right'], [-13, 13, 'right']];
+/** Text widths (px) by font, then text: measured once, so a draw makes no TextMetrics. */
+const WIDTHS = new Map();
+function textWidth(ctx, font, text) {
+  let m = WIDTHS.get(font);
+  if (!m) WIDTHS.set(font, m = new Map());
+  let w = m.get(text);
+  if (w === undefined) {
+    ctx.font = font;
+    w = ctx.measureText(text).width;
+    if (m.size > 256) m.clear();
+    m.set(text, w);
+  }
+  return w;
+}
 const FONT_NORTH = '700 9px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const SCALE_NM = [0.25, 0.5, 1, 2, 5];
 const SCALE_LABEL = ['0.25 NM', '0.5 NM', '1 NM', '2 NM', '5 NM'];
@@ -164,8 +180,8 @@ function drawOverviewHud(ctx, C, v, cw, ch) {
   const idx = nmPx > 260 ? 0 : nmPx > 130 ? 1 : nmPx > 55 ? 2 : nmPx > 26 ? 3 : 4;
   const barW = SCALE_NM[idx] * nmPx;
   const sLabel = SCALE_LABEL[idx];
+  const sLabW = Math.ceil(textWidth(ctx, FONT_HUD, sLabel));
   ctx.font = FONT_HUD;
-  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
   const sBoxW = Math.round(barW) + sLabW + 20;
   if (sBoxW + 210 > cw) return;
   const bx = Math.round(cw - sBoxW - 8) + 0.5;
@@ -205,6 +221,7 @@ export function createOverview(canvas) {
   const points = [];   // the seats' ships, reused each draw
   const fitPts = [];   // the seats' ships and the instructor's targets: the view holds them all
   const placed = [];   // where each seat's ship was drawn (px), for pick
+  const boxes = [];    // where each name was written (px), reused each draw
   let used = 0;
   const api = {
     drawn: 0,
@@ -361,18 +378,30 @@ export function createOverview(canvas) {
         const bot = c.state === 'bot';
         const sel = c.seat === selected;
         const colour = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.text;
-        ctx.font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
-        const tw = ctx.measureText(c.name).width;
-        let lx = x + 13;
-        let align = 'left';
-        if (lx + tw > cw - 8) { lx = x - 13; align = 'right'; }
-        let ly = y - 11;
-        // Nudge below the hull if an earlier ship sits right beside this label row.
-        for (let j = 0; j < i; j++) {
-          if (Math.abs(placed[j].y - y) < 16 && Math.abs(placed[j].x - x) < 105) { ly = y + 13; break; }
+        const font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
+        const tw = textWidth(ctx, font, c.name);
+        ctx.font = font;
+        // The first spot clear of the names written before and of every hull, or the least crowded.
+        let lx = x + 13, ly = y - 11, align = 'left', best = Infinity;
+        for (let k = 0; k < LABEL_SPOTS.length; k++) {
+          const spot = LABEL_SPOTS[k], al = spot[2];
+          const sx = x + spot[0], sy = Math.min(ch - 36, Math.max(14, y + spot[1]));
+          const x0 = al === 'left' ? sx : sx - tw, x1 = x0 + tw;
+          let score = x0 < 4 || x1 > cw - 4 ? 100 : 0;
+          for (let j = 0; j < i; j++) {
+            const b = boxes[j];
+            if (x0 < b.x1 && x1 > b.x0 && sy - 7 < b.y1 && sy + 7 > b.y0) score += 10;
+          }
+          for (let j = 0; j < used; j++) {
+            const q = placed[j];
+            if (x0 < q.x + 9 && x1 > q.x - 9 && sy - 7 < q.y + 9 && sy + 7 > q.y - 9) score += 3;
+          }
+          if (score < best) { best = score; lx = sx; ly = sy; align = al; }
+          if (score === 0) break;
         }
-        if (ly < 14) ly = 14;
-        if (ly > ch - 36) ly = ch - 36;
+        const bx0 = align === 'left' ? lx : lx - tw;
+        if (i < boxes.length) { const b = boxes[i]; b.x0 = bx0; b.x1 = bx0 + tw; b.y0 = ly - 7; b.y1 = ly + 7; }
+        else boxes.push({ x0: bx0, x1: bx0 + tw, y0: ly - 7, y1: ly + 7 });
         ctx.textAlign = align;
         if (out) ctx.globalAlpha = 0.7;
         ctx.strokeStyle = C.sea;
@@ -383,6 +412,8 @@ export function createOverview(canvas) {
         if (out) ctx.globalAlpha = 1;
       }
       ctx.textAlign = 'left';
+      ctx.lineJoin = 'miter';
+      ctx.miterLimit = 10;
 
       drawOverviewHud(ctx, C, v, cw, ch);
 
