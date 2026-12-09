@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
-import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX } from '../js/net/codec.js';
+import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { fitView, holds, cardReadout, canMob, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -25,8 +25,8 @@ const NM = 1852;
 /** An exercise over the in-memory netplay: the host, its stations, frame by frame (as net-life's). */
 function exercise({ seed = 21 } = {}) {
   const hub = createHub({ kind: 'peer' });
-  const host = createNetHost(hub.host(), { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
-  const x = { hub, host, ms: 0, stations: [], heard: [], debriefs: [] };
+  const x = { hub, ms: 0, stations: [], heard: [], debriefs: [] };
+  const host = x.host = createNetHost(hub.host(), { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' }, now: () => x.ms });
   host.on('vhf', (m) => x.heard.push(m));
   host.on('debrief', (m) => x.debriefs.push(m));
   x.join = (id) => {
@@ -77,6 +77,11 @@ test('instructor overview: the view holds every ship with water round her, at th
   const one = fitView([{ e: 500, n: 500 }], 400, 400);
   assert.ok(one.w / one.scale >= MIN_SPAN_M - 1e-6);
   assert.ok(holds(one, [{ e: 500, n: 500 }]));
+  // Ships far apart: a fresh fit holds them all the same (no refit on every draw).
+  for (const nm of [3, 6.5, 8, 20]) {
+    const far = [{ e: 0, n: 0 }, { e: nm * NM, n: nm * NM * 0.3 }];
+    for (const [w, h] of [[960, 700], [700, 700], [400, 900]]) assert.ok(holds(fitView(far, w, h), far), `${nm} NM at ${w}×${h}`);
+  }
   const none = fitView([], 300, 200);
   assert.ok(Number.isFinite(none.e0) && Number.isFinite(none.scale));
   // A ship with no position yet (in the muster) is left out.
@@ -98,6 +103,9 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.equal(canMob({ state: 'human' }, { ended: true }), false);
   assert.equal(canMob({ state: 'human', mine: true, mob: 'overboard' }), false, 'one in the water already');
   assert.equal(canMob({ state: 'human', mine: true, mob: 'idle' }), true);
+  assert.equal(canMob({ state: 'human', mob: 'overboard' }), false, 'her reports show one in the water');
+  assert.equal(canMob({ state: 'human', mob: 'idle', over: true }), false, 'her run is over');
+  assert.equal(canMob({ state: 'human', mob: null }), true, 'no report yet: the host sends it until one shows it');
 });
 
 test('instructor debriefs: a row per seat in its order; a run not over yet reads under way; the instructor\'s own from her page', () => {
@@ -127,7 +135,9 @@ test('instructor wire: debrief summary, weather inject and VHF calls are checked
   assert.equal(decodeDebrief({ result: { kind: 'ended', text: '' }, sum: { t: 1, d: 1, c: 1, u: 1, r: [['safe', 2, 'l', 'v']] } }), null, 'a pass that is not 0, 1 or null');
   assert.equal(decodeDebrief({ result: { kind: 'ENDED', text: '' } }), null);
 
-  assert.deepEqual(decodeWx(wire(encodeWx({ visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40 }))), { visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40 });
+  assert.deepEqual(decodeWx(wire(encodeWx({ visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40, vk: 12 }))), { visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40, vk: 12 });
+  assert.equal(decodeWx({ visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40 }).vk, 0, 'no vk: the start');
+  assert.equal(decodeWx({ visibility: 'fog', sea: 'rough', precip: 'heavy', k: 40, vk: 41 }), null, 'a visibility from after the inject');
   assert.equal(decodeWx({ visibility: 'smog', sea: 'rough', precip: 'heavy', k: 40 }), null);
   assert.equal(decodeWx({ visibility: 'fog', sea: 'rough', precip: 'heavy', k: -1 }), null);
 
@@ -240,4 +250,129 @@ test('instructor: End exercise: every run is over, each station\'s debrief with 
   assert.equal(x.host.weather({ sea: 'rough' }), true, 'the conditions can still be set (for the record)');
   x.run(5);
   assert.equal(x.debriefs.length, 2, 'each debrief once');
+});
+
+test('instructor wire: a station reports her man overboard and her run over in her report\'s flags', () => {
+  const own = { e: 1, n: 2, heading: 3, speed: 4, status: 'underway', rot: 0, drift: [0, 0], rudder: 0, helm: 0, telegraph: 0, engine: 0 };
+  const m = decodeOwn(wire(encodeOwn({ n: 1, k: 2, own, flags: ownFlags({ mob: 'overboard', over: true }) })));
+  assert.equal(m.controls.mob, 'overboard');
+  assert.equal(m.controls.over, true);
+  const idle = decodeOwn(wire(encodeOwn({ n: 1, k: 2, own })));
+  assert.deepEqual([idle.controls.mob, idle.controls.over], ['idle', false]);
+});
+
+test('instructor: after End, a newcomer is refused, a lost end comes again, and a lost debrief is sent again', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  x.run(3);
+  // b's end and her first debrief go missing; a's debrief goes missing once.
+  let aDebriefs = 0;
+  x.hub.drop = ({ to, from, type }) => (to === 'g1' && type === MSG.end && x.ended < 1)
+    || (from === 'g0' && type === MSG.debrief && aDebriefs++ < 1);
+  x.ended = 0;
+  assert.ok(x.host.end());
+  x.run(0.1);
+  x.ended = 1;
+  assert.equal(a.session.result?.kind, 'ended');
+  assert.equal(b.session.result, null, 'her end went missing');
+  x.run(5);
+  assert.equal(b.session.result?.kind, 'ended', 'her next report brought the end again');
+  assert.deepEqual(x.debriefs.map((d) => d.seat).sort(), [a.st.seat.seat, b.st.seat.seat].sort(), 'both debriefs in, the lost one sent again');
+  // A newcomer after the end: refused, no seat.
+  const late = x.join('late');
+  let refused = null;
+  late.st.on('refused', (t) => { refused = t; });
+  x.run(3);
+  assert.match(refused ?? '', /ended the exercise/);
+  assert.equal(late.session, null);
+  assert.equal(x.host.cards().length, 3, 'no row for her');
+});
+
+test('instructor: a weather inject reaches a station whose message went missing, and an older one is not taken', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  x.run(2);
+  x.hub.drop = ({ to, type }) => to === 'g1' && type === MSG.wx && !x.wxOk;
+  assert.ok(x.host.weather({ visibility: 'fog' }));
+  x.run(1);
+  assert.equal(a.session.options.visibility, 'fog');
+  assert.equal(b.session.options.visibility, 'clear', 'lost');
+  x.wxOk = true;
+  x.run(6);
+  assert.equal(b.session.options.visibility, 'fog', 'it came again');
+  // An old inject, late: not taken.
+  x.hub.forge('host', 'g1', MSG.wx, encodeWx({ visibility: 'haze', sea: 'moderate', precip: 'none', k: 1, vk: 1 }));
+  x.hub.flush();
+  assert.equal(b.session.options.visibility, 'fog');
+});
+
+test('instructor: a fog bank closes in on every ship alike, one that starts later and the instructor\'s own included', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  // Every ship stopped: no run ends (and stops its clock) on the way.
+  const stop = () => { for (const s of [x.hs, ...x.stations.map((t) => t.session)]) s?.setTelegraph(0); };
+  stop();
+  x.run(30, 0.25);
+  assert.ok(x.host.weather({ visibility: 'bank' }));
+  x.run(60, 0.25);
+  const late = x.join('late');
+  x.run(5, 0.25);
+  stop();
+  for (let i = 0; i < 4; i++) {
+    x.run(150, 0.25);
+    assert.equal(x.hs.result, null);
+    const nm = [x.hs, a.session, late.session].map((s) => s.vis.nm);
+    assert.ok(late.session, 'her run started');
+    assert.ok(Math.max(...nm) - Math.min(...nm) < 0.05 * Math.max(...nm) + 0.01, `alike: ${nm.map((v) => v.toFixed(2)).join(', ')}`);
+  }
+  assert.ok(x.hs.vis.restricted, 'closed in by now');
+});
+
+test('instructor: weather set in the muster is the exercise\'s: every station starts in it', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.hub.flush();
+  assert.ok(x.host.weather({ visibility: 'fog', precip: 'rain' }));
+  assert.equal(x.host.conditions.visibility, 'fog');
+  x.begin();
+  x.run(1);
+  assert.equal(a.session.options.visibility, 'fog');
+  assert.equal(a.session.weather.precip, 'rain');
+});
+
+test('instructor: a man overboard goes to her bridge until her reports show it; not again while one is in the water', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  x.run(2);
+  const seatA = a.st.seat.seat;
+  let lost = 2;
+  x.hub.drop = ({ to, type, data }) => to === 'g0' && type === MSG.cmd && data.kind === 'mob' && lost-- > 0;
+  assert.ok(x.host.mob(seatA, -1));
+  assert.equal(x.host.mob(seatA, -1), false, 'one on its way');
+  x.run(1);
+  assert.equal(a.session.mob.state, 'idle', 'lost on the way');
+  x.run(4);
+  assert.equal(a.session.mob.state, 'overboard', 'sent again');
+  const card = x.host.cards().find((c) => c.seat === seatA);
+  assert.equal(card.mob, 'overboard', 'her reports show it');
+  assert.equal(canMob(card), false);
+  assert.equal(x.host.mob(seatA, 1), false, 'not again while one is in the water');
+  assert.equal(a.notes.filter((t) => /Man overboard/.test(t)).length, 1, 'her bridge told once');
+});
+
+test('instructor: VHF calls a second apart at her station both reach the channel through the link\'s jitter', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  x.run(2);
+  assert.ok(a.st.say('First call.'));
+  x.hub.flush();
+  x.run(0.85);
+  assert.ok(a.st.say('Second call.'));
+  x.hub.flush();
+  assert.deepEqual(x.heard.map((m) => m.text), ['First call.', 'Second call.']);
 });

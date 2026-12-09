@@ -16,8 +16,11 @@ const RAD = Math.PI / 180;
 export const VECTOR_S = 360;
 /** The view moves once a ship comes within this share of its size from an edge. */
 export const EDGE = 0.08;
-/** The view shows at least this much across (m), and this much water round the ships (m). */
-export const MIN_SPAN_M = 2 * NM, MARGIN_M = 0.6 * NM;
+/**
+ * The view shows at least this much across (m), and this much water round the ships (m), or this
+ * share of their spread if more (so a fresh fit always holds them clear of EDGE).
+ */
+export const MIN_SPAN_M = 2 * NM, MARGIN_M = 0.6 * NM, MARGIN_SHARE = 0.15;
 /** A click this close to a ship (px) picks her. */
 const PICK_PX = 18;
 const DEFAULT_SIZE = Object.freeze({ L: 100, B: 16 });
@@ -34,7 +37,8 @@ export function fitView(points, w, h, { margin = MARGIN_M, min = MIN_SPAN_M } = 
     if (p.n < n0) n0 = p.n; if (p.n > n1) n1 = p.n;
   }
   if (!Number.isFinite(e0)) { e0 = -NM; e1 = NM; n0 = -NM; n1 = NM; }
-  e0 -= margin; e1 += margin; n0 -= margin; n1 += margin;
+  const m = Math.max(margin, MARGIN_SHARE * Math.max(e1 - e0, n1 - n0));
+  e0 -= m; e1 += m; n0 -= m; n1 += m;
   const ce = (e0 + e1) / 2, cn = (n0 + n1) / 2;
   let we = Math.max(e1 - e0, min), wn = Math.max(n1 - n0, min);
   const aspect = Math.max(1, w) / Math.max(1, h);
@@ -84,7 +88,7 @@ export function cardReadout(c) {
 
 /** A man overboard can be called on her ship: on the bridge (the instructor's own, or a trainee's), in the run. */
 export const canMob = (c, { run = true, ended = false } = {}) =>
-  run && !ended && !!c && c.state === 'human' && (!c.mine || c.mob === 'idle');
+  run && !ended && !!c && c.state === 'human' && !c.over && (c.mob ?? 'idle') === 'idle';
 
 const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60].map((v) => String(v).padStart(2, '0')).join(':');
 const RESULT_WORDS = Object.freeze({
