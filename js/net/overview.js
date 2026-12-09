@@ -16,8 +16,11 @@ const RAD = Math.PI / 180;
 export const VECTOR_S = 360;
 /** The view moves once a ship comes within this share of its size from an edge. */
 export const EDGE = 0.08;
-/** The view shows at least this much across (m), and this much water round the ships (m). */
-export const MIN_SPAN_M = 2 * NM, MARGIN_M = 0.6 * NM;
+/**
+ * The view shows at least this much across (m), and this much water round the ships (m), or this
+ * share of their spread if more (so a fresh fit always holds them clear of EDGE).
+ */
+export const MIN_SPAN_M = 2 * NM, MARGIN_M = 0.6 * NM, MARGIN_SHARE = 0.15;
 /** A click this close to a ship (px) picks her. */
 const PICK_PX = 18;
 const DEFAULT_SIZE = Object.freeze({ L: 100, B: 16 });
@@ -34,7 +37,8 @@ export function fitView(points, w, h, { margin = MARGIN_M, min = MIN_SPAN_M } = 
     if (p.n < n0) n0 = p.n; if (p.n > n1) n1 = p.n;
   }
   if (!Number.isFinite(e0)) { e0 = -NM; e1 = NM; n0 = -NM; n1 = NM; }
-  e0 -= margin; e1 += margin; n0 -= margin; n1 += margin;
+  const m = Math.max(margin, MARGIN_SHARE * Math.max(e1 - e0, n1 - n0));
+  e0 -= m; e1 += m; n0 -= m; n1 += m;
   const ce = (e0 + e1) / 2, cn = (n0 + n1) / 2;
   let we = Math.max(e1 - e0, min), wn = Math.max(n1 - n0, min);
   const aspect = Math.max(1, w) / Math.max(1, h);
@@ -84,7 +88,7 @@ export function cardReadout(c) {
 
 /** A man overboard can be called on her ship: on the bridge (the instructor's own, or a trainee's), in the run. */
 export const canMob = (c, { run = true, ended = false } = {}) =>
-  run && !ended && !!c && c.state === 'human' && (!c.mine || c.mob === 'idle');
+  run && !ended && !!c && c.state === 'human' && !c.over && (c.mob ?? 'idle') === 'idle';
 
 const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60].map((v) => String(v).padStart(2, '0')).join(':');
 const RESULT_WORDS = Object.freeze({
@@ -119,6 +123,74 @@ export function debriefTable(seats, debriefs, own = null) {
     });
   }
   return rows;
+}
+
+const DASH_BOT = [5, 3];
+const DASH_NONE = [];
+const FONT_LABEL = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT_OWN = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT_OUT = 'italic 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT_HUD = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const FONT_NORTH = '700 9px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const SCALE_NM = [0.25, 0.5, 1, 2, 5];
+const SCALE_LABEL = ['0.25 NM', '0.5 NM', '1 NM', '2 NM', '5 NM'];
+
+/** Corner HUD on the overview: North arrow (top-left) and NM scale bar (bottom-right). */
+function drawOverviewHud(ctx, C, v, cw, ch) {
+  // North arrow (top-left, clear of VHF at top-right and coach at top-centre).
+  const nBoxX = 8.5, nBoxY = 8.5, nCx = 20.5;
+  ctx.fillStyle = C.hudBg;
+  ctx.fillRect(nBoxX, nBoxY, 24, 34);
+  ctx.strokeStyle = C.hudBorder;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(nBoxX, nBoxY, 24, 34);
+  ctx.fillStyle = C.text;
+  ctx.font = FONT_NORTH;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('N', nCx, 10.5);
+  ctx.beginPath();
+  ctx.moveTo(nCx, 21); ctx.lineTo(nCx + 4.5, 38.5); ctx.lineTo(nCx, 35.5); ctx.closePath();
+  ctx.fillStyle = C.text;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(nCx, 21); ctx.lineTo(nCx - 4.5, 38.5); ctx.lineTo(nCx, 35.5); ctx.closePath();
+  ctx.strokeStyle = C.muted;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Scale bar (bottom-right, clear of .ov-note at bottom-left).
+  const nmPx = NM * v.scale;
+  const idx = nmPx > 260 ? 0 : nmPx > 130 ? 1 : nmPx > 55 ? 2 : nmPx > 26 ? 3 : 4;
+  const barW = SCALE_NM[idx] * nmPx;
+  const sLabel = SCALE_LABEL[idx];
+  ctx.font = FONT_HUD;
+  const sLabW = Math.ceil(ctx.measureText(sLabel).width);
+  const sBoxW = Math.round(barW) + sLabW + 20;
+  if (sBoxW + 210 > cw) return;
+  const bx = Math.round(cw - sBoxW - 8) + 0.5;
+  const by = Math.round(ch - 27) + 0.5;
+  ctx.fillStyle = C.hudBg;
+  ctx.fillRect(bx, by, sBoxW, 19);
+  ctx.strokeStyle = C.hudBorder;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bx, by, sBoxW, 19);
+  const sx0 = bx + 6, sy0 = by + 11.5;
+  const halfW = barW / 2;
+  ctx.fillStyle = C.text;
+  ctx.fillRect(sx0, sy0 - 2.5, halfW, 3);
+  ctx.strokeStyle = C.text;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(sx0, sy0 - 2.5, barW, 3);
+  ctx.beginPath();
+  ctx.moveTo(sx0, sy0 - 5); ctx.lineTo(sx0, sy0 + 0.5);
+  ctx.moveTo(sx0 + halfW, sy0 - 4); ctx.lineTo(sx0 + halfW, sy0 + 0.5);
+  ctx.moveTo(sx0 + barW, sy0 - 5); ctx.lineTo(sx0 + barW, sy0 + 0.5);
+  ctx.stroke();
+  ctx.fillStyle = C.text;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(sLabel, sx0 + barW + 6, by + 9.5);
 }
 
 /**
@@ -169,40 +241,133 @@ export function createOverview(canvas) {
       const v = view;
       const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
 
-      // The traffic: small and faint, no names (the seats' ships are drawn from their cards).
+      // The traffic: small and quiet, no names (the seats' ships are drawn from their cards).
+      ctx.globalAlpha = 0.5;
       for (const t of traffic) {
         if (t.seat !== undefined || t.alive === false || !Number.isFinite(t.e)) continue;
         const x = X(t.e), y = Y(t.n);
         if (x < -40 || y < -40 || x > cw + 40 || y > ch + 40) continue;
         drawHull(ctx, v, x, y, t.heading ?? 0, t.spec?.L ?? DEFAULT_SIZE.L, t.spec?.B ?? DEFAULT_SIZE.B, C.shipFill, C.ship);
       }
+      ctx.globalAlpha = 1;
 
-      // The seats' ships: vector, hull, name.
+      // Pass 1: vectors, hulls, and state / selection markers for the exercise's ships.
       used = 0;
-      ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
-      ctx.textBaseline = 'middle';
       for (const c of points) {
         const x = X(c.e), y = Y(c.n);
         const out = c.state === 'out';
-        const colour = out ? C.muted : c.mine ? C.own : c.state === 'bot' ? C.caution : C.text;
+        const bot = c.state === 'bot';
+        const sel = c.seat === selected;
+        const colour = out ? C.muted : c.mine ? C.own : bot ? C.caution : C.text;
+
         if (!out && c.sog > 0.05) {
           const d = c.sog * VECTOR_S;
+          const vx = X(c.e + d * Math.sin(c.cog * RAD));
+          const vy = Y(c.n + d * Math.cos(c.cog * RAD));
+          // Subtle dark casing keeps vectors readable over land, contours and water.
           ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(X(c.e + d * Math.sin(c.cog * RAD)), Y(c.n + d * Math.cos(c.cog * RAD)));
-          ctx.strokeStyle = colour; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.8; ctx.stroke(); ctx.globalAlpha = 1;
+          ctx.moveTo(x, y); ctx.lineTo(vx, vy);
+          ctx.strokeStyle = C.sea; ctx.lineWidth = 3.2; ctx.globalAlpha = 0.55;
+          ctx.setLineDash(DASH_NONE);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x, y); ctx.lineTo(vx, vy);
+          ctx.strokeStyle = colour; ctx.lineWidth = c.mine ? 1.65 : 1.45; ctx.globalAlpha = 0.88;
+          ctx.setLineDash(bot ? DASH_BOT : DASH_NONE);
+          ctx.stroke();
+          ctx.setLineDash(DASH_NONE);
+
+          // 6-minute tip marker (filled for human, open for host-steered bot).
+          ctx.beginPath();
+          ctx.arc(vx, vy, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = bot ? C.sea : colour;
+          ctx.fill();
+          if (bot) { ctx.strokeStyle = colour; ctx.lineWidth = 1.2; ctx.stroke(); }
+          ctx.globalAlpha = 1;
         }
-        drawHull(ctx, v, x, y, c.heading ?? 0, c.L ?? DEFAULT_SIZE.L, c.B ?? DEFAULT_SIZE.B, out ? C.shipFill : colour, c.seat === selected ? C.warning : colour);
-        if (c.seat === selected) {
-          ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2);
-          ctx.strokeStyle = C.warning; ctx.lineWidth = 1.5; ctx.stroke();
+
+        if (c.mine && !out) {
+          ctx.beginPath();
+          ctx.arc(x, y, 10.5, 0, Math.PI * 2);
+          ctx.strokeStyle = C.own; ctx.lineWidth = 1; ctx.globalAlpha = 0.45; ctx.stroke();
+          ctx.globalAlpha = 1;
         }
-        ctx.fillStyle = colour;
-        ctx.fillText(c.name, x + 12, y - 10);
+
+        if (bot) {
+          // Hollow diamond marker distinguishes host-steered ships by shape as well as colour.
+          ctx.beginPath();
+          ctx.moveTo(x, y - 11); ctx.lineTo(x + 11, y); ctx.lineTo(x, y + 11); ctx.lineTo(x - 11, y); ctx.closePath();
+          ctx.strokeStyle = C.sea; ctx.lineWidth = 2.6; ctx.globalAlpha = 0.65; ctx.stroke();
+          ctx.strokeStyle = C.caution; ctx.lineWidth = 1.15; ctx.globalAlpha = 0.85; ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        if (out) ctx.globalAlpha = 0.55;
+        drawHull(ctx, v, x, y, c.heading ?? 0, c.L ?? DEFAULT_SIZE.L, c.B ?? DEFAULT_SIZE.B, out ? C.shipFill : colour, sel ? C.warning : out ? C.muted : C.sea);
+        if (out) {
+          ctx.beginPath();
+          ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5);
+          ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5);
+          ctx.strokeStyle = C.muted; ctx.lineWidth = 1.25; ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        if (sel) {
+          ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2);
+          ctx.strokeStyle = C.sea; ctx.lineWidth = 3.6; ctx.globalAlpha = 0.75; ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2);
+          ctx.strokeStyle = C.warning; ctx.lineWidth = 1.6; ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x, y - 19); ctx.lineTo(x, y - 15);
+          ctx.moveTo(x, y + 15); ctx.lineTo(x, y + 19);
+          ctx.moveTo(x - 19, y); ctx.lineTo(x - 15, y);
+          ctx.moveTo(x + 15, y); ctx.lineTo(x + 19, y);
+          ctx.lineWidth = 1.4; ctx.stroke();
+        }
+
         if (used < placed.length) { const p = placed[used]; p.seat = c.seat; p.x = x; p.y = y; }
         else placed.push({ seat: c.seat, x, y });
         used++;
       }
+
+      // Pass 2: ship names above hulls and vectors, with a background halo for legibility over land and water.
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      for (let i = 0; i < used; i++) {
+        const c = points[i], p = placed[i];
+        const x = p.x, y = p.y;
+        const out = c.state === 'out';
+        const bot = c.state === 'bot';
+        const sel = c.seat === selected;
+        const colour = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.text;
+        ctx.font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
+        const tw = ctx.measureText(c.name).width;
+        let lx = x + 13;
+        let align = 'left';
+        if (lx + tw > cw - 8) { lx = x - 13; align = 'right'; }
+        let ly = y - 11;
+        // Nudge below the hull if an earlier ship sits right beside this label row.
+        for (let j = 0; j < i; j++) {
+          if (Math.abs(placed[j].y - y) < 16 && Math.abs(placed[j].x - x) < 105) { ly = y + 13; break; }
+        }
+        if (ly < 14) ly = 14;
+        if (ly > ch - 36) ly = ch - 36;
+        ctx.textAlign = align;
+        if (out) ctx.globalAlpha = 0.7;
+        ctx.strokeStyle = C.sea;
+        ctx.lineWidth = 3.6;
+        ctx.strokeText(c.name, lx, ly);
+        ctx.fillStyle = colour;
+        ctx.fillText(c.name, lx, ly);
+        if (out) ctx.globalAlpha = 1;
+      }
+      ctx.textAlign = 'left';
+
+      drawOverviewHud(ctx, C, v, cw, ch);
+
       api.drawn++;
       return true;
     },

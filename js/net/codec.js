@@ -99,6 +99,10 @@ export function decodeSnap(m) {
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
+/** A man overboard's state as a station reports it (the low two bits of `b3d:own`'s flags). */
+export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
+/** `b3d:own` flags: her man overboard's state (MOB_CODES), and her run over. */
+export const ownFlags = ({ mob = 'idle', over = false } = {}) => Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
 export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0 }) {
   return {
     n, k, s: encodePose(own, true),
@@ -118,7 +122,10 @@ export function decodeOwn(m) {
   if (!isInt(c[0], -45, 45) || !isInt(c[1], -45, 45) || !isInt(c[2], -5, 5) || !isInt(c[3], -1000, 1000) || !isInt(c[4], 0, STEER_CODES.length - 1) || !isInt(c[5], 0, 3599)) return null;
   return {
     n: m.n, k: m.k, pose, flags: m.f,
-    controls: { rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10 }
+    controls: {
+      rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10,
+      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0
+    }
   };
 }
 
@@ -252,10 +259,10 @@ export function decodeSeats(m) {
  * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
  * for none).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1 }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0 }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
-  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you };
+  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
 }
 
 export function decodeSetup(m) {
@@ -271,7 +278,10 @@ export function decodeSetup(m) {
   if ((m.on !== 0 && m.on !== 1) || !isInt(m.k, 0, 1e9) || !WARP_FACTORS.includes(m.w) || (m.p !== 0 && m.p !== 1)) return null;
   const seats = decodeSeats(m);
   if (!seats || !isInt(m.you, -1, MAX_SEATS - 1) || (m.you >= 0 && !seats.some((s) => s.seat === m.you))) return null;
-  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you };
+  // The last weather inject's step, and the step its visibility began (setup's weather: 0).
+  const wk = m.wk ?? 0, vk = m.vk ?? 0;
+  if (!isInt(wk, 0, 1e9) || !isInt(vk, 0, 1e9)) return null;
+  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
 }
 
 /** A station asks again for what it missed: the set-up or the whole traffic list. */
@@ -359,10 +369,16 @@ export function decodeDebrief(m) {
 }
 
 /** A change of weather the instructor injects, from the host's step `k`: the set-up's ids. */
-export const encodeWx = ({ visibility, sea, precip, k }) => ({ visibility, sea, precip, k });
+/**
+ * The weather as the instructor last set it, at host step `k`; its visibility since host step `vk` (a fog
+ * bank closes in from then). Sent again every few seconds: a station takes none older than she has.
+ */
+export const encodeWx = ({ visibility, sea, precip, k, vk = 0 }) => ({ visibility, sea, precip, k, vk });
 export function decodeWx(m) {
   if (!m || typeof m !== 'object' || !own(VISIBILITY, m.visibility) || !own(SEA_STATES, m.sea) || !own(PRECIP, m.precip) || !isInt(m.k, 0, 1e9)) return null;
-  return { visibility: m.visibility, sea: m.sea, precip: m.precip, k: m.k };
+  const vk = m.vk ?? 0;
+  if (!isInt(vk, 0, m.k)) return null;
+  return { visibility: m.visibility, sea: m.sea, precip: m.precip, k: m.k, vk };
 }
 
 /** The longest VHF call (characters). */

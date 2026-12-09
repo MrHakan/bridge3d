@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.4</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.5</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -220,30 +220,42 @@
       </div>
       <div class="ov-side">
         <section class="ov-block ov-clock" aria-label="Clock">
-          <span id="ov-time" class="mono">00:00:00</span>
-          <span id="ov-clock-state" class="fine"></span>
-          <div class="ov-row">
-            <button type="button" data-ov="pause">Pause</button>
-            <button type="button" data-ov="warpDown" title="Time warp down">Warp −</button>
-            <button type="button" data-ov="warpUp" title="Time warp up">Warp +</button>
+          <div class="ov-block-head">
+            <h3>Clock</h3>
+            <span id="ov-clock-state" class="fine"></span>
+          </div>
+          <div class="ov-clock-body">
+            <span id="ov-time" class="mono">00:00:00</span>
+            <div class="ov-row">
+              <button type="button" data-ov="pause">Pause</button>
+              <button type="button" data-ov="warpDown" title="Time warp down">Warp −</button>
+              <button type="button" data-ov="warpUp" title="Time warp up">Warp +</button>
+            </div>
           </div>
         </section>
         <form id="ov-weather" class="ov-block ov-weather" aria-label="Weather">
-          <h3>Weather</h3>
-          <label>Visibility <select name="visibility"></select></label>
-          <label>Sea <select name="sea"></select></label>
-          <label>Rain <select name="precip"></select></label>
-          <button type="submit">Change the weather</button>
+          <div class="ov-block-head">
+            <h3>Weather</h3>
+            <button type="submit">Change the weather</button>
+          </div>
+          <div class="ov-weather-grid">
+            <label><span>Visibility</span><select name="visibility"></select></label>
+            <label><span>Sea</span><select name="sea"></select></label>
+            <label><span>Rain</span><select name="precip"></select></label>
+          </div>
         </form>
-        <section class="ov-block" aria-label="Ships">
+        <section class="ov-block ov-ships" aria-label="Ships">
           <h3>Ships</h3>
           <ul id="ov-cards" class="ov-cards"></ul>
         </section>
         <section class="ov-block ov-end" aria-label="End of the exercise">
-          <button type="button" id="ov-end" class="danger">End exercise</button>
+          <div class="ov-block-head">
+            <h3>Debriefs</h3>
+            <button type="button" id="ov-end" class="danger">End exercise</button>
+          </div>
           <div class="ov-debrief-wrap">
             <table class="ov-debrief">
-              <caption>Debriefs</caption>
+              <caption class="ec-sr">Debriefs</caption>
               <thead><tr><th scope="col">Ship</th><th scope="col">Result</th><th scope="col">Time</th><th scope="col">Run</th><th scope="col">Closest</th><th scope="col">Least UKC</th><th scope="col">Criteria</th></tr></thead>
               <tbody id="ov-debrief"></tbody>
             </table>

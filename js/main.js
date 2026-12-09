@@ -37,7 +37,7 @@ import { createOverview, cardReadout, canMob, debriefTable } from './net/overvie
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.4';
+export const APP_VERSION = '0.15.5';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -1496,7 +1496,8 @@ async function startNetExercise() {
   const net = app.net;
   if (!net?.host || net.host.phase !== 'muster') return;
   $('#muster').close();
-  await startSession(net.opts, { net: net.host.prepare() });
+  // The set-up's options with the weather as the instructor left it in the muster.
+  await startSession({ ...net.opts, ...net.host.conditions }, { net: net.host.prepare() });
   if (app.net !== net) return;
   net.session = app.session;
   net.host.begin(app.session);
@@ -1674,7 +1675,8 @@ function paintInstructor(force = false, now = performance.now()) {
   const run = host.phase === 'run', ended = host.ended;
   const mineOver = !!(net.session && s === net.session && s.result);
 
-  $('#ov-time').textContent = clock(run && s ? s.time : 0);
+  // The exercise's time is the world's: it runs on after her own run is over.
+  $('#ov-time').textContent = clock(run ? host.world?.time ?? s?.time ?? 0 : 0);
   $('#ov-clock-state').textContent = !run ? 'Muster: Start exercise when the ships are in.' : ended ? 'Exercise ended.'
     : mineOver ? 'Your run is over: the world runs on.' : s?.paused ? 'Paused.' : `Time warp ×${WARPS[s?.warpIndex ?? 0]}.`;
   const clockOff = !run || ended || mineOver;
