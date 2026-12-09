@@ -2,8 +2,8 @@
 // seabed grid <id>-grid.bin (Int16 LE, decimetres; negative under water).
 //
 //   node scripts/build-areas.mjs fictional
-//   node scripts/build-areas.mjs istanbul --src ~/Projects/bridge3d-work/src
-//   node scripts/build-areas.mjs canakkale --src ~/Projects/bridge3d-work/src-canakkale
+//   node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
+//   node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 //
 // The Istanbul and Çanakkale sources come from scripts/fetch-istanbul.sh and
 // scripts/fetch-canakkale.sh (OSM coastline and seamarks, EMODnet DTM). Depths
@@ -741,7 +741,7 @@ function buildStrait(src, cfg) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   const srcAt = args.indexOf('--src');
-  const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/bridge3d-work/src`);
+  const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
   if (srcAt >= 0 && which.filter((id) => id === 'istanbul' || id === 'canakkale').length !== 1) {
     throw new Error('--src names the sources of one strait: give exactly one of istanbul or canakkale with it');

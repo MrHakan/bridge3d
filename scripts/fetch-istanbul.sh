@@ -1,8 +1,8 @@
 #!/bin/bash
-# Fetches the raw Istanbul Strait sources into ~/Projects/bridge3d-work/src (not committed):
+# Fetches the raw Istanbul Strait sources into ~/Projects/_work/bridge3d/src (not committed):
 # OSM coastline, seamarks, bridges and lighthouses (Overpass, ODbL) and EMODnet DTM (CC BY 4.0).
 set -u
-mkdir -p ~/Projects/bridge3d-work/src && cd ~/Projects/bridge3d-work/src
+mkdir -p ~/Projects/_work/bridge3d/src && cd ~/Projects/_work/bridge3d/src
 S=40.93; W=28.90; N=41.32; E=29.22
 BBOX="$S,$W,$N,$E"
 UA="bridge3d-chart-build/0.1 (https://github.com/MrHakan)"

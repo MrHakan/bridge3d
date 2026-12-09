@@ -1,9 +1,9 @@
 #!/bin/bash
-# Fetches the raw Canakkale Strait (Dardanelles) sources into ~/Projects/bridge3d-work/src-canakkale
+# Fetches the raw Canakkale Strait (Dardanelles) sources into ~/Projects/_work/bridge3d/src-canakkale
 # (not committed):
 # OSM coastline, seamarks, bridges and lighthouses (Overpass, ODbL) and EMODnet DTM (CC BY 4.0).
 set -u
-mkdir -p ~/Projects/bridge3d-work/src-canakkale && cd ~/Projects/bridge3d-work/src-canakkale
+mkdir -p ~/Projects/_work/bridge3d/src-canakkale && cd ~/Projects/_work/bridge3d/src-canakkale
 S=39.98; W=26.12; N=40.44; E=26.72
 BBOX="$S,$W,$N,$E"
 UA="bridge3d-chart-build/0.1 (https://github.com/MrHakan)"
