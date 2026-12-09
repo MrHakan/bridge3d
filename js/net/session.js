@@ -21,6 +21,11 @@ export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap
 export const REQ_GAP_S = 2;
 /** How often a station without a seat says hello again (s). */
 export const HELLO_GAP_S = 1.5;
+/**
+ * Every this many unanswered hellos a station without a seat says hello on the link (netplay) too:
+ * a host's netplay that let her go (its silence watch, a tab busy too long) hears her no more.
+ */
+const RELINK_HELLOS = 3;
 /** The host answers a station's request for the whole list at most this often (s). */
 const FULL_GAP_S = 2;
 /**
@@ -587,7 +592,7 @@ const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea &
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
-  let helloClock = HELLO_GAP_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
+  let helloClock = HELLO_GAP_S, hellos = 0, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
   let soundCursor = 0;
   /** The latest weather inject she has (host step), and the host step its visibility began. */
@@ -785,7 +790,14 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (reqClock === 0 && wanted) ask(wanted);
       if (!session && (!seat || (setup?.on && !seat.start))) {
         helloClock += dt;
-        if (helloClock >= HELLO_GAP_S) { helloClock = 0; if (!seat) hello(); else ask('setup'); }
+        if (helloClock >= HELLO_GAP_S) {
+          helloClock = 0;
+          if (seat) ask('setup');
+          else {
+            if (++hellos % RELINK_HELLOS === 0) link.announceProfile?.();
+            hello();
+          }
+        }
       }
       // A host gone quiet for HOST_GONE_S: the exercise is over for her (in the muster too).
       if (downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) {

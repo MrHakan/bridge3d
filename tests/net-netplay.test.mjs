@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP, WARPS } from '../js/sim.js';
-import { createNetHost, createNetStation } from '../js/net/session.js';
+import { createNetHost, createNetStation, rejoinKeys } from '../js/net/session.js';
 import { NETPLAY_VERSION, GAME_ID } from '../js/net/link.js';
 
 const VENDOR = new URL('./vendor/netplay.js', import.meta.url);
@@ -111,4 +111,35 @@ test('netplay: a host and two stations muster and run one exercise over the loca
   for (let i = 0; i < 100 && host.seats.get(2).state === 'human'; i++) await sleep(10);
   assert.equal(host.seats.get(2).state, 'bot');
   assert.ok(STEP > 0);
+});
+
+test('netplay: back after a reload, a station the host\'s netplay has let go says hello on the link again, and has her ship back', async (t) => {
+  const istanbul = load('istanbul');
+  const [NPh, NP1, NP1b] = [tab(), tab(), tab()];
+  const hostLink = await NPh.host('local', GAME_ID, null, () => {}, { background: true });
+  t.after(() => hostLink.leave());
+  const host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed: 5, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
+  const store = new Map();
+  const tabStore = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const station = async (NP) => {
+    const link = await NP.join('local', hostLink.code, () => {}, { background: true });
+    t.after(() => link.leave());
+    const st = createNetStation(link, { ship: 'coaster', loading: 'loaded', name: 'Trainee 1', ...(await rejoinKeys(hostLink.code, tabStore)) }, { now: () => 0 });
+    return { link, st };
+  };
+  const a = await station(NP1);
+  for (let i = 0; i < 100 && !a.st.seat; i++) { a.st.tick(0.1, 0); await sleep(10); }
+  const seat = a.st.seat.seat;
+  assert.ok(store.get(`bridge3d.rejoin.${hostLink.code}`), 'her key kept');
+  // The tab reloads: the old link goes quiet and the host lets it go.
+  a.st.close?.();
+  hostLink._onLeave(a.link.id);
+  const b = await station(NP1b);
+  for (let i = 0; i < 100 && !b.link.seated; i++) await sleep(10);
+  // Her new link is in the room, then the host's netplay lets it go too, as its silence watch does a tab busy too long.
+  hostLink._onLeave(b.link.id);
+  assert.ok(!hostLink.players.some((p) => p.id === b.link.id));
+  for (let i = 0; i < 150 && !b.st.seat; i++) { b.st.tick(0.1, 0); await sleep(10); }
+  assert.ok(b.st.seat, 'seated after all');
+  assert.equal(b.st.seat.seat, seat, 'her own seat');
 });
