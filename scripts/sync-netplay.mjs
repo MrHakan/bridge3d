@@ -14,6 +14,11 @@ export const sha256 = (path) => createHash('sha256').update(readFileSync(path)).
 if (import.meta.url === `file://${process.argv[1]}`) {
   const source = resolve(process.argv[2] ?? '../mrhakan.github.io');
   const commit = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  // The commit recorded must be the file copied: not a copy with changes of its own.
+  if (execFileSync('git', ['-C', source, 'status', '--porcelain', '--', 'games/netplay.js'], { encoding: 'utf8' }).trim()) {
+    console.error(`games/netplay.js in ${source} has uncommitted changes: commit them, or sync from a clean tree.`);
+    process.exit(1);
+  }
   copyFileSync(resolve(source, 'games/netplay.js'), VENDOR);
   const manifest = { source: 'https://github.com/MrHakan/mrhakan.github.io', commit, files: { [VENDOR]: sha256(VENDOR) } };
   writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);

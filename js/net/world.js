@@ -6,9 +6,9 @@
 // When the instructor also takes a ship, the host's own session steps this traffic (`world.traffic`)
 // with her as own ship; an instructor who only watches steps it with none.
 import {
-  KN, NM, OWN_SHIPS, colregEntryId, createOwnShip, createTraffic, groundingPoints, makeShipSpec, mulberry32, shipsCollide
+  KN, NM, OWN_SHIPS, colregEntryId, createOwnShip, createTraffic, groundingPoints, makeShipSpec, maxRateOfTurn, mulberry32, shipsCollide
 } from '../colreg/sim-core.js';
-import { norm360 } from '../colreg/navigation.js';
+import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
@@ -30,6 +30,46 @@ export const REFEREE_GUIDE = Object.freeze({
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
+/** A ship the host steers for her trainee keeps to the traffic lane she is in, at no more than this. */
+export const BOT_MAX_KN = 10;
+/** How far from a lane's centre line she may be for the host to take her along it (m). */
+export const BOT_LANE_M = 1500;
+/** Within this of a scheme's lane line a start must head with its flow (m). */
+const LANE_M = 1200;
+
+/** The nearest point of a polyline of [e, n] points: its index, the distance, and the direction on from it. */
+function nearestOf(route, e, n) {
+  let best = { i: -1, d: Infinity, heading: 0 };
+  for (let i = 0; i < route.length; i++) {
+    const d = Math.hypot(route[i][0] - e, route[i][1] - n);
+    if (d < best.d) best = { i, d };
+  }
+  const a = route[Math.min(best.i, route.length - 2)], b = route[Math.min(best.i, route.length - 2) + 1];
+  best.heading = norm360(Math.atan2(b[0] - a[0], b[1] - a[1]) / RAD);
+  return best;
+}
+
+/** The nearest lane line of a scheme (flat [e0, n0, e1, n1, …]) within `max` m: its flow there, or null. */
+function laneFlow(tss, e, n, max) {
+  let best = null;
+  for (const { line } of tss?.lanes ?? []) {
+    for (let k = 2; k < line.length; k += 2) {
+      const ax = line[k - 2], ay = line[k - 1], ex = line[k] - ax, ey = line[k + 1] - ay, L2 = ex * ex + ey * ey || 1;
+      const t = Math.max(0, Math.min(1, ((e - ax) * ex + (n - ay) * ey) / L2));
+      const d = Math.hypot(e - ax - ex * t, n - ay - ey * t);
+      if (d <= max && (!best || d < best.d)) best = { d, heading: norm360(Math.atan2(ex, ey) / RAD) };
+    }
+  }
+  return best;
+}
+
+/**
+ * The traffic retires a vessel on a route far from every trainee, and at her route's end: never a
+ * seat's ship the host steers on one. Her `alive` reads true until she is helmed again.
+ */
+function keepAfloat(ship) {
+  Object.defineProperty(ship, 'alive', { configurable: true, enumerable: true, get: () => true, set() {} });
+}
 
 /**
  * @param {object} p
@@ -50,7 +90,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   const localMid = area.chart?.mid ?? 271;
   const helmed = new Map();        // seat → ship in the traffic
   let host = null;                 // { seat, own } when the instructor has a ship
-  const known = new Set();         // ids every station has been told of
+  const known = new Map();         // id → whether she lay still (anchored, moored) when the stations were told of her
   let rev = 0;
   const hits = new Set();          // collision pairs already judged
 
@@ -70,6 +110,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   }
 
   const humans = () => [...helmed.values(), ...(host ? [host.own] : [])];
+  const still = (s) => s.mode === 'anchored' || s.mode === 'moored';
   /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed. */
   const wire = (s) => (s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
 
@@ -82,7 +123,12 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     return [...inner.ships, ...humans()].every((o) => o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= START_SPACING_M);
   }
 
-  /** Where a seat's ship starts: the area's start, or back from it half a mile at a time, clear of everyone. */
+  /**
+   * Where a seat's ship starts: the area's start, or back from it half a mile at a time (and half a mile
+   * to either side, never into a lane against its flow), clear of every vessel and seat already placed.
+   * Place the instructor's ship first (`setHostShip`), then each trainee's in turn. Null if the water
+   * is full.
+   */
   function startFor(spec) {
     const base = scenario.start(spec);
     const h = base.heading * RAD;
@@ -90,14 +136,39 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       for (const side of k ? [0, 1, -1] : [0]) {
         const back = k * START_SPACING_M, across = side * START_SPACING_M;
         const pose = { ...base, e: base.e - Math.sin(h) * back + Math.cos(h) * across, n: base.n - Math.cos(h) * back - Math.sin(h) * across };
+        const lane = side ? laneFlow(scenario.tss, pose.e, pose.n, LANE_M) : null;
+        if (lane && Math.abs(angleDelta(base.heading, lane.heading)) > 90) continue;
         if (clearAt(spec, pose)) return pose;
       }
     }
-    return { ...base };
+    return null;
+  }
+
+  /** The lane a ship the host now steers keeps to: on with its flow from the nearest point, or null. */
+  function laneFor(ship) {
+    if (typeof scenario.chartLane !== 'function') return null;
+    let best = null;
+    for (const dir of ['north', 'south']) {
+      const route = scenario.chartLane(dir, 0);
+      if (route.length < 2) continue;
+      const at = nearestOf(route, ship.e, ship.n);
+      if (at.d > BOT_LANE_M || Math.abs(angleDelta(ship.heading, at.heading)) > 90) continue;
+      if (!best || at.d < best.d) best = { route, wp: Math.min(at.i + 1, route.length - 1), d: at.d };
+    }
+    return best;
+  }
+
+  /** A seat's ship the host steered on a lane is helmed again (her trainee's, or lying stopped). */
+  function toHelmed(ship) {
+    if (ship.mode !== 'route') return;
+    delete ship.alive;
+    ship.alive = true;
+    Object.assign(ship, { mode: 'helmed', route: null, avoid: null, rot: 0, drift: [0, 0] });
   }
 
   /** Dead-reckons a helmed ship by dt: her trainee's last report, or the host's bot, or stopped when out. */
   function reckon(ship, dt) {
+    if (ship.mode !== 'helmed') return;   // on a lane: the traffic steers her
     const seat = seats.get(ship.seat);
     if (seat?.state === 'out') { ship.speed = 0; ship.rot = 0; return; }
     if (seat?.state === 'bot') ship.rot *= Math.max(0, 1 - dt / 20);
@@ -118,6 +189,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     step(dt, own = null, overtaking = null) {
       for (const ship of helmed.values()) reckon(ship, dt);
       inner.step(dt, own, overtaking);
+      // A lane's end (the chart's edge): she lies stopped there.
+      for (const ship of helmed.values()) {
+        if (ship.mode !== 'route') continue;
+        const end = ship.route[ship.route.length - 1];
+        if (ship.wp === ship.route.length - 1 && Math.hypot(end[0] - ship.e, end[1] - ship.n) < Math.max(70, ship.spec.L * 0.7)) {
+          toHelmed(ship);
+          ship.speed = 0;
+        }
+      }
       // Every vessel's AIS particulars are the host's, so all stations see the same MMSI for her.
       for (const s of inner.ships) if (s.ais === undefined) s.ais = aisFor(s);
     }
@@ -159,7 +239,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
      */
     report(seat, msg) {
       const ship = helmed.get(seat.seat);
-      if (!ship || seat.state !== 'human') return 'stale';
+      if (!ship || seat.state !== 'human' || ship.mode !== 'helmed') return 'stale';
       if (msg.n <= ship.net.n) return 'stale';
       const t = msg.k * STEP;
       const p = msg.pose, g = REFEREE_GUIDE;
@@ -175,7 +255,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const ok = timeOk && statusOk && Math.abs(p.speed) <= vmax && Math.hypot(p.drift[0], p.drift[1]) <= g.driftMs && Math.hypot(p.e - from.e, p.n - from.n) <= reach;
       if (!ok) {
         ship.net.strikes++;
-        if (ship.net.strikes >= g.strikes) { seats.release(seat.peer); return 'bot'; }
+        if (ship.net.strikes >= g.strikes) { seats.release(seat.peer, { refused: true }); world.bot(seat); return 'bot'; }
         return 'refused';
       }
       ship.net.n = msg.n;
@@ -186,17 +266,50 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       Object.assign(ship, { e: p.e, n: p.n, heading: p.heading, speed: p.speed, rot: p.rot, drift: p.drift });
       if (ship.status !== p.status) { ship.status = p.status; ship.entryId = colregEntryId(ship.spec, p.status); }
       ship.controls = msg.controls;
-      // Her report is of station time `t`; the host may be ahead: carry her on to now.
+      // Her report is of station time `t`, behind the host's or ahead of it: carried on (or back) to now.
       const ahead = inner.time - t;
-      if (ahead > 0 && ahead < 10) reckon(ship, ahead);
+      if (ahead !== 0 && ahead < 10) reckon(ship, ahead);
       return 'ok';
+    },
+    /**
+     * Her trainee has gone: the host steers her ship. In a traffic lane she keeps to it with the flow at
+     * no more than BOT_MAX_KN, and gives way by the rules as the traffic does; elsewhere she holds her
+     * course and speed.
+     */
+    bot(seat) {
+      const ship = helmed.get(seat.seat);
+      if (!ship || ship.mode !== 'helmed') return ship ?? null;
+      const lane = laneFor(ship);
+      if (!lane) return ship;
+      const v = Math.min(Math.max(ship.speed, 0), BOT_MAX_KN * KN);
+      Object.assign(ship, {
+        mode: 'route', route: lane.route, wp: lane.wp, loop: 'once', routeKey: 'bot', dwell: 0, waitUntil: 0, avoid: null,
+        speed: v, targetSpeed: v, cruiseSpeed: v, rotMax: maxRateOfTurn(ship.spec.L) * 0.7, slowZone: null, yields: false, rot: 0, drift: [0, 0]
+      });
+      keepAfloat(ship);
+      return ship;
+    },
+    /**
+     * A trainee takes the seat's ship as the host has her now (her own back, or a newcomer's): helmed
+     * again, her referee's count started afresh. Returns her state for `b3d:cmd` take.
+     */
+    take(seat) {
+      const ship = helmed.get(seat.seat);
+      if (!ship) return null;
+      toHelmed(ship);
+      ship.net = { n: -1, t: -Infinity, at: inner.time, strikes: 0 };
+      return {
+        k: Math.round(inner.time / STEP), e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: ship.rot ?? 0,
+        drift: [...(ship.drift ?? [0, 0])], telegraph: ship.controls?.telegraph ?? null
+      };
     },
     /** The snapshot at host step `k`. */
     snapshot(k, w, p) {
       const rows = [];
       for (const ship of helmed.values()) rows.push(wire(ship));
       if (host) rows.push(wire(host.own));
-      const ai = inner.ships.filter((s) => s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
+      // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
+      const ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
       return encodeSnap({ k, w, p, r: rev, humans: rows, ai });
     },
     /** Every vessel the stations should know, as ships (the host's own ship under her seat id). */
@@ -207,15 +320,20 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     },
     /** Steps the world when the instructor only watches (her own ship's session steps it otherwise). */
     step(dt) { traffic.step(dt, null); },
-    /** What changed in the list since the last call (null for nothing), as a `b3d:ships` message. */
+    /**
+     * What changed in the list since the last call (null for nothing), as a `b3d:ships` message. A
+     * vessel that weighs anchor (or comes to one) goes as gone and added again: the stations place a
+     * still vessel from the list, and move one under way on the snapshots.
+     */
     shipsDelta() {
       const list = world.all();
       const ids = new Set(list.map((s) => s.id));
-      const add = list.filter((s) => !known.has(s.id));
-      const del = [...known].filter((id) => !ids.has(id));
+      const turned = list.filter((s) => known.has(s.id) && known.get(s.id) !== still(s));
+      const add = [...list.filter((s) => !known.has(s.id)), ...turned];
+      const del = [...[...known.keys()].filter((id) => !ids.has(id)), ...turned.map((s) => s.id)];
       if (!add.length && !del.length) return null;
-      for (const s of add) known.add(s.id);
-      for (const id of del) known.delete(id);
+      for (const s of add) known.set(s.id, still(s));
+      for (const id of del) if (!ids.has(id)) known.delete(id);
       rev++;
       return encodeShips({ r: rev, add, del });
     },
@@ -255,10 +373,11 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     out(seat) {
       seats.out(seat.seat);
       const ship = helmed.get(seat.seat) ?? (host?.seat === seat ? host.own : null);
+      if (ship) toHelmed(ship);
       if (ship) { ship.speed = 0; ship.rot = 0; ship.drift = [0, 0]; ship.status = 'nuc'; ship.entryId = colregEntryId(ship.spec, 'nuc'); }
     }
   };
   // Revision 0 is the traffic as the world begins; every ship after it comes to all stations in a delta.
-  for (const s of world.all()) known.add(s.id);
+  for (const s of world.all()) known.set(s.id, still(s));
   return world;
 }

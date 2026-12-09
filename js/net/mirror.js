@@ -35,7 +35,7 @@ export function createRemoteTraffic({ selfId = null } = {}) {
     ship.entryId = colregEntryId(ship.spec, status);
   }
 
-  /** Where a ship's last fix puts her at host time `t`. */
+  /** Where a ship's last fix puts her at station time `t`. */
   function reckon(ship, t) {
     const f = ship.fix;
     const dt = Math.max(0, Math.min(10, t - f.t));
@@ -50,6 +50,9 @@ export function createRemoteTraffic({ selfId = null } = {}) {
     };
   }
 
+  /** Her fix at station time `t`: the pose fields only. */
+  const fixOf = (p, t) => ({ t, e: p.e, n: p.n, heading: p.heading, speed: p.speed, rot: p.rot ?? 0, drift: p.drift ?? [0, 0], status: p.status });
+
   function addShip(ship) {
     if (ship.id === selfId || byId.has(ship.id)) return;
     ship.entryId = colregEntryId(ship.spec, ship.status);
@@ -57,7 +60,7 @@ export function createRemoteTraffic({ selfId = null } = {}) {
     byId.set(ship.id, ship);
     // A ship with no position yet waits for the first snapshot that places her.
     if (ship.placed) {
-      ship.fix = { t: time, e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: 0, drift: [0, 0], status: ship.status };
+      ship.fix = fixOf(ship, time);
       ships.push(ship);
     }
   }
@@ -87,7 +90,7 @@ export function createRemoteTraffic({ selfId = null } = {}) {
         for (const s of msg.add) {
           const cur = byId.get(s.id);
           // A ship already known keeps her motion; only her particulars are refreshed.
-          if (cur) { cur.spec = s.spec; cur.ais = s.ais; cur.mode = s.mode; if (s.placed) { place(cur, s); cur.fix = { ...s, t: time }; } }
+          if (cur) { cur.spec = s.spec; cur.ais = s.ais; cur.mode = s.mode; if (s.placed) { place(cur, s); cur.fix = fixOf(s, time); } }
           else addShip(s);
         }
         rev = msg.r;
@@ -100,17 +103,17 @@ export function createRemoteTraffic({ selfId = null } = {}) {
       return true;
     },
     /**
-     * A snapshot (decoded) taken at host time `hostT`. Returns the ids it names that this mirror does not
-     * know yet (the station asks for the list).
+     * A snapshot (decoded) of the host's time `t`, in station time (net/clock.js `local`). Returns the
+     * ids it names that this mirror does not know yet (the station asks for the list).
      */
-    applySnap(snap, hostT) {
+    applySnap(snap, t) {
       const unknown = [];
       for (const row of [...snap.humans, ...snap.ai]) {
         if (row.id === selfId) continue;
         const ship = byId.get(row.id);
         if (!ship) { unknown.push(row.id); continue; }
-        ship.seen = hostT;
-        const fix = { ...row, t: hostT };
+        ship.seen = t;
+        const fix = fixOf(row, t);
         if (!ships.includes(ship)) {
           ship.fix = fix;
           place(ship, fix);
@@ -126,9 +129,10 @@ export function createRemoteTraffic({ selfId = null } = {}) {
         ship.speed = fix.speed; ship.rot = fix.rot ?? 0; ship.drift = fix.drift ?? [0, 0];
         setStatus(ship, fix.status);
       }
-      // Moving ships no longer in the snapshots: gone from the host's traffic without a word.
-      for (const ship of [...ships]) {
-        if (ship.mode !== 'anchored' && ship.mode !== 'moored' && hostT - ship.seen > STALE_S) removeShip(ship.id);
+      // Moving ships no longer in the snapshots (or listed and never placed by one): gone from the host's
+      // traffic without a word.
+      for (const ship of [...byId.values()]) {
+        if (ship.mode !== 'anchored' && ship.mode !== 'moored' && t - ship.seen > STALE_S) removeShip(ship.id);
       }
       return unknown;
     },
@@ -147,8 +151,6 @@ export function createRemoteTraffic({ selfId = null } = {}) {
       }
     },
     /** Whether a snapshot (its traffic-list revision `r`) says a list message went missing. */
-    missed: (snap) => snap.r > rev,
-    /** Sets the mirror's clock (a station joining mid-run starts at the host's time). */
-    setTime(t) { time = t; }
+    missed: (snap) => snap.r > rev
   };
 }

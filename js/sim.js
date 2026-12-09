@@ -190,7 +190,9 @@ export function createSession(area, opts = {}) {
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
     // A change of mode: what the old mode was given is noted first, then the new one's baseline.
     steering: createSteering(own, { beforeMode: () => noteTraineeOrders(), onMode: (mode) => baseline(mode), onOrder: () => noteTraineeOrders() }),
-    vis: visibilityOf(o.visibility, precip, 0),
+    // A station that joins a multiplayer exercise under way starts its run at the host's time `net.t0`:
+    // a fog bank closes on the host's clock, the same for every ship.
+    vis: visibilityOf(o.visibility, precip, -(net?.t0 ?? 0)),
     sea: SEA_STATES[o.sea] ?? SEA_STATES.moderate,
     // The rain (0 none, 0.5 rain, 1 heavy rain): the radar's rain clutter and the ARPA's plots.
     // `rev` counts changes of weather in the run, for the views to redraw.
@@ -557,18 +559,27 @@ export function createSession(area, opts = {}) {
    * the host left them, and the autopilot on her present heading.
    */
   s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }) => {
+    if (s.result) return false;
+    if (![e, n, heading, speed, rot, drift[0], drift[1]].every(Number.isFinite)) return false;
     Object.assign(own, { e, n, heading, speed, rot, drift: [drift[0], drift[1]] });
     if (Number.isInteger(telegraph)) own.telegraph = telegraph;
     own.rudder = 0;
+    // A jump, not a passage: the 3D view draws her where she is now, and her track starts afresh here.
+    remember(own);
     s.steering.setMode('auto');
-    s.record.event(s.time, 'note', 'Taken back from the instructor, on the autopilot.');
+    s.record.sample(s, overGround(own)[1] / KN, true);
+    s.record.event(s.time, 'note', 'Taken over from the host, on the autopilot.');
+    return true;
   };
+
+  /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
+  s.end = (text) => s.result ?? finish('ended', text);
 
   function finish(kind, text) {
     s.result = { kind, text, time: s.time };
     s.record.sample(s, overGround(own)[1] / KN, true);
-    s.record.event(s.time, 'result', text, { level: kind === 'success' ? 'info' : 'alarm' });
-    if (kind !== 'success' && kind !== 'mob-lost' && kind !== 'anchor-lost') { own.speed = 0; own.rot = 0; }
+    s.record.event(s.time, 'result', text, { level: kind === 'success' || kind === 'ended' ? 'info' : 'alarm' });
+    if (kind !== 'success' && kind !== 'mob-lost' && kind !== 'anchor-lost' && kind !== 'ended') { own.speed = 0; own.rot = 0; }
     return s.result;
   }
 

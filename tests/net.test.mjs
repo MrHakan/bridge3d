@@ -68,7 +68,7 @@ test('net codec: anything malformed is dropped, never half-read', () => {
   assert.equal(decodeAisStatic({ mmsi: 271000001, cls: 'A', call: 'ab<i>', name: '', type: '', dims: [1, 1, 1, 1], draught: null }), undefined);
   assert.equal(decodeShips({ r: 1, full: 0, add: [], del: ['x'] }), null);
   // A station's hello: only the set-up's own ships and loadings, never a name off Object's prototype.
-  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT', rejoin: null });
+  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT', rejoin: null, proof: null });
   for (const bad of [{ ship: 'toString' }, { ship: '__proto__' }, { loading: 'toString' }, { loading: 'constructor' }, { name: 7 }, { rejoin: 'abc' }]) {
     assert.equal(decodeHello({ v: NET_VERSION, ship: 'ferry', loading: 'loaded', name: '', ...bad }), null, JSON.stringify(bad));
   }

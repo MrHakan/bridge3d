@@ -78,7 +78,7 @@ test('net codec: the set-up, seats, hello and the host\'s word round trip and re
     { ...good, w: 3 }, { ...good, you: 3 }, { ...good, s: [{ ...good.s[0], loading: 'toString' }] }, { ...good, s: [{ ...good.s[0], id: -11 }] },
     { ...good, s: [good.s[0], good.s[0]] }, { ...good, s: [{ ...good.s[0], ship: '__proto__' }] }
   ]) assert.equal(decodeSetup(bad), null, JSON.stringify(bad).slice(0, 120));
-  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT', rejoin: null });
+  assert.deepEqual(decodeHello(wire(encodeHello({ ship: 'ferry', loading: 'ballast', name: 'Sea Cat' }))), { ship: 'ferry', loading: 'ballast', name: 'SEA CAT', rejoin: null, proof: null });
   assert.equal(decodeHello({ v: NET_VERSION, ship: 'constructor', loading: 'loaded', name: '' }), null);
   assert.equal(decodeHello({ v: NET_VERSION, ship: 'ferry', loading: 'valueOf', name: '' }), null);
   assert.deepEqual(decodeHello({ v: 0 }), { mismatch: true });
