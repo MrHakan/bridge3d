@@ -528,6 +528,11 @@ try {
       await guest.waitForFunction(() => bridge3d.session.options.visibility === 'fog', null, { timeout: T(15000) });
       assert.equal(await host.evaluate(() => bridge3d.session.options.visibility), 'fog');
 
+      // A short blast on her whistle: heard on the instructor's bridge, from her ship, and in his debrief.
+      await guest.click('#btn-short');
+      await host.waitForFunction(() => bridge3d.session.fog.heard.some((h) => h.pattern === 'S' && h.whistle), null, { timeout: T(15000) });
+      assert.ok(await host.evaluate(() => bridge3d.session.record.events.some((e) => /^Whistle heard from SEA CAT: one short blast/.test(e.text))));
+
       // A man overboard from her ship: her bridge has the alarm.
       await host.click(`${card} [data-mob][data-side="1"]`);
       await guest.waitForFunction(() => bridge3d.session.mob.state !== 'idle', null, { timeout: T(15000) });

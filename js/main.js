@@ -37,7 +37,7 @@ import { createOverview, cardReadout, canMob, debriefTable } from './net/overvie
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.5';
+export const APP_VERSION = '0.15.6';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -1893,17 +1893,17 @@ function updateSoundRx(s) {
   const live = !last || now - last.t > FOG_GUIDE.rxTextS;
   const txt = live ? 'Nothing heard' : `${sideWords(last.rel, true)} · ${patternMarks(last.pattern)}`;
   const el = readout('sound-rx-text');
-  if (el && el.textContent !== txt) {
-    el.textContent = txt;
-    el.parentElement.title = live ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
-  }
-  // The hidden live region changes once per signal heard, with its time, so a screen reader
-  // reads every one, the same signal again included.
-  const said = live ? -1 : f.heardTotal;
+  // Another bridge's signal is on the reception from its first blast; its meaning when it is complete.
+  const title = live || !last.label ? '' : `${last.label[0].toUpperCase()}${last.label.slice(1)} (${last.rule}), ${sideWords(last.rel)}`;
+  if (el && el.textContent !== txt) el.textContent = txt;
+  if (el && el.parentElement.title !== title) el.parentElement.title = title;
+  // The hidden live region changes once per signal heard (when its meaning is known), with its time,
+  // so a screen reader reads every one, the same signal again included.
+  const said = live ? -1 : last.label ? f.heardTotal : app.rxSaid;
   if (app.rxSaid !== said) {
     app.rxSaid = said;
     const say = readout('sound-rx-say');
-    if (say) say.textContent = live ? 'Nothing heard' : `${clock(last.t)} fog signal heard: ${last.label}, ${sideWords(last.rel)}.`;
+    if (say) say.textContent = live ? 'Nothing heard' : `${clock(last.t)} ${last.whistle ? 'whistle' : 'fog'} signal heard: ${last.label}, ${sideWords(last.rel)}.`;
   }
   const age = live ? '' : `${Math.max(0, Math.round(now - last.t))} s`;
   const ageEl = readout('sound-rx-age');

@@ -216,6 +216,8 @@ export function stopDistance(own, maxS = 1800) {
 /* ── The fog log: signals given and heard, and what the debrief reads ─── */
 
 const HEARD_KEEP = 200;
+/** Other bridges' signals waiting for the next step, at most. */
+const REMOTE_QUEUE = 32;
 
 /**
  * The run's fog signals: own ship's programme and whistle, the traffic's signals and which of them
@@ -302,22 +304,49 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     return false;
   }
 
-  function hear(ship, sig, time, own, ctx) {
+  /** Where a ship's signal comes from, and whether it carries to own ship (null if not). */
+  function placeOf(ship, pattern, own) {
     const de = ship.e - own.e, dn = ship.n - own.n;
     const range = Math.hypot(de, dn);
-    const audible = (sig.pattern[0] === 'B' ? FOG_GUIDE.bellNm : audibleNm(ship.spec.L)) * NM;
-    if (range > audible) return;
-    const brg = norm360(Math.atan2(de, dn) / RAD);
-    const rel = norm180(brg - own.heading);
-    const h = { t: time, id: ship.id, pattern: sig.pattern, label: sig.label, rule: sig.rule, rel, sector: sectorOf(rel), range, L: ship.spec.L, hz: whistleHz(ship.spec.L, ship.id) };
+    const audible = (pattern[0] === 'B' ? FOG_GUIDE.bellNm : audibleNm(ship.spec.L)) * NM;
+    if (range > audible) return null;
+    const rel = norm180(norm360(Math.atan2(de, dn) / RAD) - own.heading);
+    return { range, audible, rel };
+  }
+
+  /** A signal on the heard list (and the sound reception) at `time`, from where `at` places her. */
+  function entry(ship, sig, time, { range, rel }) {
+    const h = { t: time, id: ship.id, pattern: sig.pattern, label: sig.label, rule: sig.rule, rel, sector: sectorOf(rel), range, L: ship.spec.L, hz: whistleHz(ship.spec.L, ship.id), whistle: sig.whistle ?? null };
     log.heard.push(h);
     log.heardTotal++;
     if (log.heard.length > HEARD_KEEP) log.heard.splice(0, log.heard.length - HEARD_KEEP);
-    sound({ pattern: sig.pattern, at: time, rel, range, hz: h.hz, audible });
+    return h;
+  }
+
+  /**
+   * A signal heard from `ship`. One from another ship's bridge (`bridge`, a multiplayer exercise) has
+   * sounded already blast by blast, and is judged under Rule 19(e) only in restricted visibility and if
+   * it is a fog signal; any other whistle signal (`sig.whistle`: Rule 34's) goes into the debrief as heard.
+   */
+  function hear(ship, sig, time, own, ctx, bridge = false, pending = null) {
+    let h = pending;
+    if (h) Object.assign(h, { pattern: sig.pattern, label: sig.label, rule: sig.rule, whistle: sig.whistle ?? null });
+    else {
+      const at = placeOf(ship, sig.pattern, own);
+      if (!at) return;
+      h = entry(ship, sig, time, at);
+      if (!bridge) sound({ pattern: sig.pattern, at: time, rel: at.rel, range: at.range, hz: h.hz, audible: at.audible });
+    }
+    const rel = h.rel;
+    if (sig.whistle) {
+      record?.event(time, 'note', `Whistle heard from ${ship.spec.name}: ${sig.label} (${sig.whistle}), ${sideWords(rel)}.`, { heard: ship.id });
+      return;
+    }
     if (!firstHeard.has(ship.id)) {
       firstHeard.add(ship.id);
       record?.event(time, 'note', `Fog signal heard: ${sig.label}, ${sideWords(rel)}.`, { heard: ship.id });
     }
+    if (bridge && !ctx.restricted) return;
     // Rule 19(e): heard apparently forward of her beam, and a risk of collision not ruled out.
     if (forwardOfBeam(rel) && !log.cases.has(ship.id)) {
       const { cpa, tcpa } = closestApproach(own, ship);
@@ -330,8 +359,48 @@ export function createFogLog({ seed = 0, record = null } = {}) {
   }
 
   /**
+   * Signals from other ships' bridges (a multiplayer exercise), as they come: `pattern` sounded from
+   * `at` (s, own clock). Each sounds at once and is on the sound reception from its first blast (its
+   * meaning still to come: `label` null); blasts close together are one signal, judged when the next
+   * one is late (as own whistle's are), and timed from when the first came.
+   */
+  const remoteQ = [];
+  const groups = new Map();
+  log.remote = (ship, pattern, at) => {
+    if (remoteQ.length < REMOTE_QUEUE) remoteQ.push({ ship, pattern, at });
+  };
+  function hearRemote(ctx) {
+    const { time, own } = ctx;
+    if (remoteQ.length) {
+      for (const r of remoteQ) {
+        const ship = r.ship;
+        if (ship.alive === false) continue;
+        const at = placeOf(ship, r.pattern, own);
+        if (at) sound({ pattern: r.pattern, at: r.at, rel: at.rel, range: at.range, hz: whistleHz(ship.spec.L, ship.id), audible: at.audible });
+        let g = groups.get(ship.id);
+        if (!g) groups.set(ship.id, g = { ship, t: time, pattern: '', end: -Infinity, h: null });
+        for (const b of timeline(r.pattern)) {
+          if (g.pattern.length >= 12) break;
+          g.pattern += b.kind;
+          g.end = Math.max(g.end, r.at + b.at + b.len);
+        }
+        if (g.h) g.h.pattern = g.pattern;
+        else if (at) g.h = entry(ship, { pattern: g.pattern, label: null, rule: null }, time, at);
+      }
+      remoteQ.length = 0;
+    }
+    if (!groups.size) return;
+    for (const [id, g] of groups) {
+      if (time <= g.end + FOG_GUIDE.signalGapS) continue;
+      groups.delete(id);
+      hear(g.ship, heardSignal(g.pattern, ctx), g.t, own, ctx, true, g.h);
+    }
+  }
+
+  /**
    * @param {number} dt
-   * @param {{time:number, own:object, ships:object[], restricted:boolean, visM:number, riskCpa:number}} ctx
+   * @param {{time:number, own:object, ships:object[], restricted:boolean, visM:number, riskCpa:number, bridged?:(ship:object)=>boolean}} ctx
+   *   `bridged(ship)`: her signals come from her own bridge (a multiplayer exercise's trainee), not the traffic's.
    */
   log.step = (dt, ctx) => {
     const { time, own } = ctx;
@@ -386,10 +455,11 @@ export function createFogLog({ seed = 0, record = null } = {}) {
         else { log.overdueS += dt; log.firstOverdue ??= time; }
       }
     } else log.gap = 0;
-    // Traffic signals, and what own ship hears.
+    // Other bridges' signals, then the traffic's, and what own ship hears.
+    hearRemote(ctx);
     if (ctx.restricted) {
       for (const ship of ctx.ships) {
-        if (ship.alive === false) continue;
+        if (ship.alive === false || ctx.bridged?.(ship)) continue;
         const d = due.get(ship.id);
         if (d === undefined) { due.set(ship.id, time + rng() * FOG_GUIDE.trafficWhistleS[1]); continue; }
         if (time < d) continue;
@@ -434,6 +504,19 @@ export function describe(pattern) {
   const words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
   const parts = (pattern.match(/P+|S+/g) ?? []).map((run) => `${words[run.length] ?? run.length} ${run[0] === 'P' ? 'prolonged' : 'short'} blast${run.length === 1 ? '' : 's'}`);
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? 'no blasts';
+}
+
+/**
+ * A signal as heard: Rule 35's by its pattern, else a whistle signal in words with Rule 34's meaning
+ * (`r34`) when it has one.
+ */
+export function heardSignal(pattern, { restricted = true } = {}) {
+  const known = Object.values(SIGNALS).find((s) => s.pattern === pattern);
+  if (known && restricted) return known;
+  const r34 = RULE34[pattern] ?? (/^S{5,}$/.test(pattern) ? 'Rule 34(d): doubt about the other vessel\'s intentions'
+    : pattern === 'P' ? 'Rule 34(e): nearing a bend or an area where other vessels may be obscured' : null);
+  const whistle = r34 ?? (known ? `${known.rule}'s fog signal, in clear visibility` : 'no signal under the rules');
+  return { pattern, label: describe(pattern), rule: r34 ? r34.slice(0, r34.indexOf(':')) : known?.rule ?? 'no rule', whistle };
 }
 
 /** Rule 34's whistle signals by pattern (vessels in sight of one another). */

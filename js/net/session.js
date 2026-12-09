@@ -6,7 +6,8 @@ import { STEP, WARPS } from '../sim.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
-  encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES
+  encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
+  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat
 } from './codec.js';
 import { createSeats } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -41,6 +42,11 @@ const WX_GAP_S = 5, END_GAP_MS = 1000;
 /** A man overboard again to her station every MOB_GAP_S until her reports show it, for at most MOB_TRY_S (s). */
 const MOB_GAP_S = 1, MOB_TRY_S = 30;
 const END_TEXT = 'The instructor has ended the exercise.';
+/**
+ * A bridge's sound signals (M15e), as the host passes them on: a burst of SOUND_BURST, then one each
+ * SOUND_GAP_MS; and only from within SOUND_WINDOW_S of the host's time (a whistle's blasts queue a little ahead).
+ */
+export const SOUND_BURST = 8, SOUND_GAP_MS = 1500, SOUND_WINDOW_S = 20;
 /** A station reports an order at once, but not more often than this (s). */
 const ORDER_GAP_S = 0.2;
 /** The fastest time warp of an exercise: on a direct link, and through the relays. */
@@ -115,7 +121,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
   const lastCall = new Map();
-  let ended = false;
+  const soundBudget = new Map();
+  let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
   let wk = 0, vk = 0, wxClock = 0;
   /** End again to a station whose run goes on after the end (peer → page ms). */
@@ -307,6 +314,31 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     lastCall.set(seat.seat, t);
     call(seat, m.text);
   }));
+  offs.push(link.on(MSG.sound, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeSound(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || seat === mine || seat.state !== 'human' || phase !== 'run' || ended) return;
+    if (Math.abs(m.k - hostK()) * STEP > SOUND_WINDOW_S || !soundOk(seat.seat)) return;
+    signal(seat, m.pattern, m.k);
+  }));
+  /** A bridge's budget of sound signals: false when she has given too many too fast. */
+  function soundOk(seatNo) {
+    const t = now();
+    const b = soundBudget.get(seatNo) ?? { n: SOUND_BURST, t };
+    b.n = Math.min(SOUND_BURST, b.n + (t - b.t) / SOUND_GAP_MS);
+    b.t = t;
+    soundBudget.set(seatNo, b);
+    if (b.n < 1) return false;
+    b.n -= 1;
+    return true;
+  }
+  /** A sound signal from a seat's bridge: every station hears it (where it carries), and so does the instructor's. */
+  function signal(seat, pattern, k) {
+    link.send(MSG.sig, encodeSig({ id: seatId(seat.seat), pattern, k }));
+    const ship = seat === mine ? null : world?.shipOf(seat.seat);
+    if (ship && session && !session.result) session.fog.remote(ship, pattern, k * STEP);
+  }
   /** A VHF call on the exercise's channel: every station hears it, under the caller's ship's name. */
   function call(seat, text) {
     const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK() });
@@ -337,11 +369,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats });
       const pose = world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
-      return { traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0 };
+      return {
+        traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0,
+        // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
+        bridged: (ship) => ship.seat !== undefined && seats.get(ship.seat)?.state === 'human'
+      };
     },
     /** The exercise is on: the instructor's ship is `s`; every mustered trainee's ship joins. */
     begin(s) {
       session = s;
+      soundCursor = s.fog.soundsTotal;
       world.setHostShip(mine, s.own);
       phase = 'run';
       for (const seat of seats.list) {
@@ -359,6 +396,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       // Once the instructor has ended the exercise the world stops: the stations' debriefs still come.
       if (phase !== 'run' || !session || ended) return;
       realT += dt;
+      // The instructor's own ship's signals, as her bridge gives them.
+      soundCursor = ownSounds(session.fog, soundCursor, (x) => signal(mine, x.pattern, Math.max(0, Math.round(x.at / STEP))));
       // A trainee's station that has said nothing for QUIET_S is gone, whatever netplay says.
       watchClock += dt;
       if (watchClock >= 1) {
@@ -531,6 +570,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
   let helloClock = HELLO_GAP_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
+  let soundCursor = 0;
   /** The latest weather inject she has (host step), and the host step its visibility began. */
   let wxK = 0, visK = 0;
   const offs = [];
@@ -542,6 +582,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     link.sendToHost(MSG.req, encodeReq(what));
   };
   const hello = () => link.sendToHost(MSG.hello, encodeHello(me));
+  /** Another trainee's ship (or the instructor's) sounds what her bridge sounds: none of the fog log's own for her. */
+  const bridged = (ship) => { const no = shipSeat(ship.id); return no !== null && seatList.some((x) => x.seat === no && x.state === 'human'); };
   /** Her run is over from outside (the host's end, or the host gone): the debrief, and no more reports. */
   function end(text) {
     if (session && !session.result) session.end(text);
@@ -595,7 +637,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       // Her run starts in the weather as it is now (the set-up's options); a fog bank closes in from
       // the host's step its visibility began, as for every other ship.
       wxK = m.wk; visK = m.vk;
-      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat, t0, visFrom: m.vk * STEP - t0 } });
+      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat, t0, bridged, visFrom: m.vk * STEP - t0 } });
     }
   }));
   offs.push(link.on(MSG.seats, (data, from) => {
@@ -673,6 +715,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
     ev.emit('vhf', m);
   }));
+  offs.push(link.on(MSG.sig, (data, from) => {
+    if (!fromHost(from) || closed || !session || !clock || session.result) return;
+    const m = decodeSig(data);
+    if (!m || m.id === seat?.id) return;
+    const ship = mirror?.byId(m.id);
+    if (ship) session.fog.remote(ship, m.pattern, m.k * STEP - clock.offset);
+  }));
   offs.push(link.on('net:down', (m) => {
     downSince ??= now();
     ev.emit('down', typeof m === 'string' ? m : 'the host went quiet');
@@ -699,6 +748,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     attach(s, { summary: sum = null } = {}) {
       session = s;
       summary = sum;
+      soundCursor = s.fog.soundsTotal;
       if (wx && !sameWeather(s.options, wx)) s.setWeather(wx, { visFrom: visK * STEP - startT0 });
       wx = null;
       starting = false;
@@ -733,6 +783,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       }
       if (!clock.synced) return 0;
       const steps = clock.drive(session, nowMs);
+      // Her ship's sound signals, for every other bridge (the host passes them on).
+      soundCursor = ownSounds(session.fog, soundCursor, (x) => link.sendToHost(MSG.sound, encodeSound({ pattern: x.pattern, k: Math.max(0, Math.round((x.at + clock.offset) / STEP)) })));
       // Pause and time warp are the host's: shown as they are.
       session.paused = clock.paused;
       const wi = WARPS.indexOf(clock.warp);
@@ -758,4 +810,18 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     },
     close() { closed = true; for (const off of offs.splice(0)) off(); }
   };
+}
+
+/**
+ * Own ship's sound signals given since `cursor` (js/fog.js `sounds`), each to `send`; the new cursor.
+ * Only a bridge's signals go (BRIDGE_SIGNALS).
+ */
+function ownSounds(fog, cursor, send) {
+  if (cursor >= fog.soundsTotal) return cursor;
+  const n = Math.min(fog.sounds.length, fog.soundsTotal - cursor);
+  for (let i = fog.sounds.length - n; i < fog.sounds.length; i++) {
+    const x = fog.sounds[i];
+    if (x.own && BRIDGE_SIGNALS.includes(x.pattern)) send(x);
+  }
+  return fog.soundsTotal;
 }
