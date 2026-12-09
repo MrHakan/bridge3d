@@ -5,7 +5,8 @@
 import { STEP, WARPS } from '../sim.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
-  encodeCmd, decodeCmd, decodeOwn, encodeOwn, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS
+  encodeCmd, decodeCmd, decodeOwn, encodeOwn, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
+  encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES
 } from './codec.js';
 import { createSeats } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -20,6 +21,18 @@ export const REQ_GAP_S = 2;
 export const HELLO_GAP_S = 1.5;
 /** The host answers a station's request for the whole list at most this often (s). */
 const FULL_GAP_S = 2;
+/**
+ * A trainee's station that has said nothing for this long (real seconds) in the exercise is taken for
+ * gone: netplay says so only once, and not at all for a link it already took for gone. A ship just
+ * handed to a station waits longer for her first report (her chart loads first).
+ */
+export const QUIET_S = 8, FIRST_REPORT_S = 90;
+/** The take again, to a station whose reports show she never had it: no more often than this (s). */
+const RETAKE_GAP_S = 2;
+/** A station's result again, until her seat reads out: this often (s). */
+const DEBRIEF_GAP_S = 3;
+/** A station's VHF calls: no more than one in this long (ms). */
+export const VHF_GAP_MS = 1000;
 /** A station reports an order at once, but not more often than this (s). */
 const ORDER_GAP_S = 0.2;
 /** The fastest time warp of an exercise: on a direct link, and through the relays. */
@@ -84,9 +97,22 @@ function emitter() {
  * @param {number} p.seed the exercise's seed
  * @param {object} p.opts the conditions (codec SETUP_CHOICES: density, visibility, …)
  * @param {{ship:string, loading:string, name:string}} p.me the instructor's own ship
+ * @param {() => number} [p.now] the page's clock in ms (the tests give their own)
  */
-export function createNetHost(link, { area, areaId, seed, opts, me }) {
+export function createNetHost(link, { area, areaId, seed, opts: given, me, now = () => globalThis.performance?.now?.() ?? Date.now() }) {
   const ev = emitter();
+  // The conditions as they are now: the instructor's weather injects change them, and a station that
+  // joins later starts in them.
+  const opts = { ...given };
+  /** Each station's debrief once her run is over (seat → {result, sum}). */
+  const debriefs = new Map();
+  const lastCall = new Map();
+  let ended = false;
+  // The host's own real time (s, from its ticks), and when each seated peer must next be heard from.
+  let realT = 0, watchClock = 0;
+  const due = new Map();
+  /** A message from a seated peer: she is there. */
+  const heard = (peer, s = QUIET_S) => { if (due.has(peer)) due.set(peer, Math.max(due.get(peer), realT + s)); };
   const seats = createSeats({ seed, mid: area.chart?.mid ?? 271 });
   const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
@@ -121,6 +147,7 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
     if (!pose) return false;
     seat.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
     world.addSeat(seat, seat.start);
+    due.set(seat.peer, realT + FIRST_REPORT_S);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
     return true;
@@ -128,10 +155,28 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
   /** A trainee takes a ship under way (her own again, or one the host steered): as the host has her now. */
   function handOver(seat) {
     const state = world.take(seat);
+    due.set(seat.peer, realT + FIRST_REPORT_S);
+    seat.retakeAt = realT;
     link.send(MSG.setup, setupFor(seat), seat.peer);
     link.send(MSG.cmd, encodeCmd({ kind: 'take', text: `You have the con of ${seat.name}.`, state }), seat.peer);
     sendFull(seat.peer);
     ev.emit('note', `${seat.name}: a trainee has the con again.`);
+  }
+  /**
+   * The take again, for a station that shows she never had it (her reports are of another place, or she
+   * asks for the set-up again): as the host has her ship now.
+   */
+  function retake(seat, force = false) {
+    if (!force && realT - (seat.retakeAt ?? -Infinity) < RETAKE_GAP_S) return;
+    const state = world.takeState(seat);
+    if (!state) return;
+    seat.retakeAt = realT;
+    link.send(MSG.cmd, encodeCmd({ kind: 'take', text: `You have the con of ${seat.name}.`, state }), seat.peer);
+  }
+  /** The set-up again for a seated station (and the take, if she has not had it by her reports). */
+  function resend(seat, peer) {
+    link.send(MSG.setup, setupFor(seat), peer);
+    if (phase === 'run' && world?.awaitingTake(seat)) retake(seat, true);
   }
   /** A seat for a station (a new one, or one the host keeps going), or a word why not. */
   function seatNew(peer, h) {
@@ -147,9 +192,14 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
   async function prove(peer, h) {
     proving.add(peer);
     let seat = null;
-    try { seat = seats.rejoin(peer, await sha256Hex(h.proof), h.rejoin); }
+    let hash = null;
+    try { hash = await sha256Hex(h.proof); }
     finally { proving.delete(peer); }
     if (closed) return;
+    // Her link left while the hash was worked out: no seat for it (netplay has told its leaving already).
+    if (link.players?.length && !link.players.some((p) => p.id === peer)) return;
+    seat = seats.rejoin(peer, hash, h.rejoin);
+    if (seats.barred(peer)) { say(peer, 'off', 'The host has taken your ship from you in this exercise.'); return; }
     if (!seat) { seatNew(peer, h); return; }
     if (seat.state === 'out') { say(peer, 'off', `The run of ${seat.name} in this exercise is over.`); return; }
     if (phase === 'run') handOver(seat);
@@ -158,6 +208,7 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
   }
   /** Her trainee has gone: the host keeps her ship going. */
   function drop(seat, why) {
+    due.delete(seat.lastPeer);
     world?.bot(seat);
     tellSeats();
     ev.emit('note', `${seat.name}: ${why}; the host steers her now.`);
@@ -170,7 +221,7 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
     if (h.mismatch) { say(from.id, 'full', 'This exercise runs another version of bridge3d: reload the page.'); return; }
     if (seats.barred(from.id)) { say(from.id, 'off', 'The host has taken your ship from you in this exercise.'); return; }
     const had = seats.byPeer(from.id);
-    if (had) { link.send(MSG.setup, setupFor(had), from.id); return; }
+    if (had) { heard(from.id); resend(had, from.id); return; }
     if (h.proof) { prove(from.id, h); return; }
     seatNew(from.id, h);
   }));
@@ -186,8 +237,11 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
     const msg = decodeOwn(data);
     if (!msg) return;
     const peer = seat.peer;
+    heard(peer);
     const v = world.report(seat, msg);
-    if (v === 'bot') {
+    if (v === 'ok' && due.has(peer)) due.set(peer, realT + QUIET_S);
+    else if (v === 'retake') retake(seat);
+    else if (v === 'bot') {
       say(peer, 'off', 'Your reports went beyond what your ship can do: the host steers her from now.');
       drop(seat, 'reports beyond what her ship can do');
     }
@@ -195,23 +249,51 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
   offs.push(link.on(MSG.req, (data, from) => {
     const seat = seatOf(from);
     const what = decodeReq(data);
-    if (!seat || !what) return;
-    if (what === 'setup') link.send(MSG.setup, setupFor(seat), from.id);
+    if (!what || !from || from.id === link.id) return;
+    // A station with no seat here (netplay took her for gone in the muster): she is told so, and says
+    // hello again.
+    if (!seat) { if (what === 'setup') link.send(MSG.setup, setupFor(null), from.id); return; }
+    heard(from.id);
+    if (what === 'setup') resend(seat, from.id);
     else if (world) sendFull(from.id);
   }));
   offs.push(link.on(MSG.debrief, (data, from) => {
     const seat = seatOf(from);
     const m = decodeDebrief(data);
-    if (!seat || !m || !world || seat.state !== 'human') return;
-    world.out(seat);
-    tellSeats();
-    ev.emit('note', `${seat.name}: ${m.result.text}`);
+    if (seat) heard(from.id);
+    if (!seat || !m || !world) return;
+    // Her result again: the roster that shows her out went missing.
+    if (debriefs.has(seat.seat)) { if (seat.state === 'out') link.send(MSG.seats, encodeSeats(seats.public()), from.id); return; }
+    debriefs.set(seat.seat, m);
+    if (seat.state === 'human') { world.out(seat); tellSeats(); }
+    if (!ended) ev.emit('note', `${seat.name}: ${m.result.text}`);
+    ev.emit('debrief', { seat: seat.seat, ...m });
   }));
+  offs.push(link.on(MSG.say, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeSay(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || phase !== 'run') return;
+    const t = now();
+    if (t - (lastCall.get(seat.seat) ?? -Infinity) < VHF_GAP_MS) return;
+    lastCall.set(seat.seat, t);
+    call(seat, m.text);
+  }));
+  /** A VHF call on the exercise's channel: every station hears it, under the caller's ship's name. */
+  function call(seat, text) {
+    const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK() });
+    link.send(MSG.vhf, m);
+    const heard = decodeVhf(JSON.parse(JSON.stringify(m)));
+    if (!heard) return;
+    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
+    ev.emit('vhf', heard);
+  }
   offs.push(link.on('player-leave', (p) => {
     if (!p || p.id === link.id) return;
     if (phase === 'muster') { if (seats.leave(p.id)) tellSeats(); return; }
     const seat = seats.release(p.id);
     if (seat) drop(seat, 'her station has gone quiet');
+    due.delete(p.id);
   }));
 
   return {
@@ -246,7 +328,22 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
      * stations are sent. Once her own run is over the world runs on without her session.
      */
     tick(dt) {
-      if (phase !== 'run' || !session) return;
+      // Once the instructor has ended the exercise the world stops: the stations' debriefs still come.
+      if (phase !== 'run' || !session || ended) return;
+      realT += dt;
+      // A trainee's station that has said nothing for QUIET_S is gone, whatever netplay says.
+      watchClock += dt;
+      if (watchClock >= 1) {
+        watchClock = 0;
+        for (const seat of seats.list) {
+          if (seat === mine || seat.state !== 'human' || !seat.peer) continue;
+          const d = due.get(seat.peer);
+          if (d === undefined || realT <= d) continue;
+          const peer = seat.peer;
+          due.delete(peer);
+          if (seats.release(peer) === seat) drop(seat, 'her station has gone quiet');
+        }
+      }
       // The fastest warp is the link's: through the relays the snapshots come too seldom for more.
       const lim = maxWarpIndex(link);
       if (session.warpIndex > lim) session.warpIndex = lim;
@@ -282,12 +379,87 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
       if (snap.cut) console.warn(`[net] ${snap.cut} ships left out of the snapshot`);
       link.send(MSG.snap, snap);
     },
+    /** Whether the instructor has ended the exercise. */
+    get ended() { return ended; },
+    /** The conditions now (the set-up's, with the weather injects since). */
+    get conditions() { return { ...opts }; },
+    /** The stations' debriefs so far (seat → {result, sum}). */
+    get debriefs() { return debriefs; },
+    /**
+     * The instructor changes the weather (any of `visibility`, `sea`, `precip`): her own ship's session,
+     * every station's, and the conditions a later station starts in. False for an unknown id.
+     */
+    weather(patch = {}) {
+      const next = { visibility: opts.visibility, sea: opts.sea, precip: opts.precip, ...patch };
+      if (!['visibility', 'sea', 'precip'].every((k) => SETUP_CHOICES[k](next[k]))) return false;
+      Object.assign(opts, { visibility: next.visibility, sea: next.sea, precip: next.precip });
+      if (session && !session.result) session.setWeather({ visibility: next.visibility, sea: next.sea, precip: next.precip });
+      if (phase === 'run' && !ended) link.send(MSG.wx, encodeWx({ ...next, k: hostK() }));
+      return true;
+    },
+    /**
+     * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
+     * trainee's on the bridge. False when there is no one to tell, or her run is over.
+     */
+    mob(seatNo, side = 1) {
+      const seat = seats.get(seatNo);
+      if (!seat || phase !== 'run' || ended) return false;
+      if (seat === mine) {
+        if (!session || session.result || session.mob.state !== 'idle') return false;
+        session.mob.start({ side: side < 0 ? -1 : 1 });
+        return true;
+      }
+      if (seat.state !== 'human' || !seat.peer) return false;
+      link.send(MSG.cmd, encodeCmd({ kind: 'mob', side, text: `Man overboard ${side < 0 ? 'port' : 'starboard'} side!` }), seat.peer);
+      return true;
+    },
+    /** The instructor's VHF call. */
+    say(text) {
+      const m = encodeSay(text);
+      if (!m.text || phase !== 'run' || ended) return false;
+      call(mine, m.text);
+      return true;
+    },
+    /**
+     * The instructor ends the exercise for every station: each run is over and its debrief comes back;
+     * the world stops. The link stays open until the host closes.
+     */
+    end() {
+      if (phase !== 'run' || ended) return false;
+      ended = true;
+      link.send(MSG.end, encodeEnd({ text: 'The instructor has ended the exercise.' }));
+      if (session && !session.result) session.end('You ended the exercise.');
+      return true;
+    },
+    /**
+     * Each seat's ship for the instructor's cards: where she is, her heading and speed over the ground,
+     * the bridge's controls as last reported, and her under-keel clearance from the chart.
+     */
+    cards() {
+      return seats.list.map((seat) => {
+        const base = { seat: seat.seat, id: seat.id, name: seat.name, ship: seat.ship, role: seat.role, state: seat.state, mine: seat === mine };
+        const ship = !world ? null : seat === mine ? session?.own : world.shipOf(seat.seat);
+        if (!ship) return base;
+        const h = ship.heading * Math.PI / 180, v = ship.speed ?? 0;
+        const ve = v * Math.sin(h) + (ship.drift?.[0] ?? 0), vn = v * Math.cos(h) + (ship.drift?.[1] ?? 0);
+        const controls = seat === mine
+          ? { rudder: ship.rudder ?? 0, helm: ship.helm ?? 0, telegraph: ship.telegraph ?? 0, steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? null }
+          : ship.controls ?? null;
+        const depth = area.depthAt?.(ship.e, ship.n);
+        const draught = ship.spec?.T;
+        return {
+          ...base, e: ship.e, n: ship.n, heading: ship.heading, sog: Math.hypot(ve, vn), cog: ((Math.atan2(ve, vn) * 180 / Math.PI) + 360) % 360,
+          controls, ukc: Number.isFinite(depth) && Number.isFinite(draught) ? depth - draught : null,
+          mob: seat === mine ? session?.mob?.state ?? null : null, L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
+        };
+      });
+    },
     /** The host leaves: an exercise under way ends for every station. */
     close() {
       if (closed) return;
       closed = true;
-      if (phase === 'run') link.send(MSG.end, encodeEnd({ text: 'The instructor has ended the exercise.' }));
-      else link.send(MSG.end, encodeEnd({ text: 'The instructor has closed the exercise.' }));
+      if (phase === 'run' && !ended) link.send(MSG.end, encodeEnd({ text: 'The instructor has ended the exercise.' }));
+      else if (phase !== 'run') link.send(MSG.end, encodeEnd({ text: 'The instructor has closed the exercise.' }));
       for (const off of offs.splice(0)) off();
     }
   };
@@ -304,8 +476,8 @@ export function createNetHost(link, { area, areaId, seed, opts, me }) {
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
-  let helloClock = HELLO_GAP_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false;
-  let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0;
+  let helloClock = HELLO_GAP_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
+  let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
   const offs = [];
   const fromHost = (from) => !!from && !!link.hostId && from.id === link.hostId;
   const ask = (what) => {
@@ -318,8 +490,19 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   /** Her run is over from outside (the host's end, or the host gone): the debrief, and no more reports. */
   function end(text) {
     if (session && !session.result) session.end(text);
+    tellResult();
     closed = true;
     ev.emit('ended', text);
+  }
+  /** Her result, once, with her debrief's summary for the instructor's table. */
+  function tellResult() {
+    if (told || !session?.result) return;
+    told = true;
+    let sum = null;
+    try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
+    debriefMsg = encodeDebrief(session.result, sum);
+    debriefClock = 0;
+    link.sendToHost(MSG.debrief, debriefMsg);
   }
   const report = () => {
     const k = Math.round((session.time + clock.offset) / STEP);
@@ -337,8 +520,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (mineNow) {
       if (!seat) me.keep?.();
       seat = mineNow;
-    }
-    if (seat && !mirror) mirror = createRemoteTraffic({ selfId: seat.id });
+    } else if (seat && !session && !starting) seat = null;   // no seat for her (any more): hello again
+    // Her traffic is kept as seen from her own seat (made afresh if her seat changed before her run).
+    if (seat && (!mirror || (mirrorFor !== seat.id && !session && !starting))) { mirror = createRemoteTraffic({ selfId: seat.id }); mirrorFor = seat.id; }
     if (first) ev.emit('setup', m);
     ev.emit('seats', seatList);
     // The exercise is on and her ship has its start: the page makes her session (attach). Her run starts
@@ -354,8 +538,16 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const list = decodeSeats(data);
     if (!list) return;
     seatList = list;
-    if (seat) seat = list.find((x) => x.seat === seat.seat) ?? seat;
+    if (seat) {
+      const now = list.find((x) => x.seat === seat.seat);
+      // Netplay took her for gone in the muster and her seat is free again: she says hello again.
+      if (!now && !session && !starting) seat = null;
+      else if (now) seat = now;
+    }
     ev.emit('seats', seatList);
+    // Her ship is out in the host's world while her run goes on (run down while her link was away, or
+    // given to another): her run is over too.
+    if (seat?.state === 'out' && session && !session.result) end(`The run of ${seat.name} in this exercise is over.`);
   }));
   offs.push(link.on(MSG.ships, (data, from) => {
     if (!fromHost(from) || !mirror) return;
@@ -364,6 +556,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   }));
   offs.push(link.on(MSG.snap, (data, from) => {
     if (!fromHost(from) || closed) return;
+    downSince = null;
     // Snapshots and no exercise here: the set-up that started it went missing.
     if (!session && !starting && seat) { ask('setup'); return; }
     if (!mirror || !clock) return;
@@ -378,7 +571,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const c = decodeCmd(data);
     if (!c) return;
     if (c.kind === 'strike') { if (session) session.strike(c.with, c.text); }
-    else if (c.kind === 'take') {
+    else if (c.kind === 'mob') {
+      if (session && !session.result && session.mob.state === 'idle') { session.mob.start({ side: c.side }); ev.emit('note', c.text); }
+    } else if (c.kind === 'take') {
       // Her ship as the host has her now: at once, or once her session is made.
       if (session) session.adopt(c.state);
       else take = c.state;
@@ -392,6 +587,21 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!m) return;
     if (session) end(m.text);
     else { closed = true; ev.emit('refused', m.text); }
+  }));
+  offs.push(link.on(MSG.wx, (data, from) => {
+    if (!fromHost(from) || closed) return;
+    const m = decodeWx(data);
+    if (!m) return;
+    const patch = { visibility: m.visibility, sea: m.sea, precip: m.precip };
+    if (session) { if (session.setWeather(patch)) ev.emit('note', 'The instructor has changed the weather.'); }
+    else wx = patch;
+  }));
+  offs.push(link.on(MSG.vhf, (data, from) => {
+    if (!fromHost(from)) return;
+    const m = decodeVhf(data);
+    if (!m) return;
+    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
+    ev.emit('vhf', m);
   }));
   offs.push(link.on('net:down', (m) => {
     downSince ??= now();
@@ -412,9 +622,14 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     get clock() { return clock; },
     get mirror() { return mirror; },
     get closed() { return closed; },
-    /** Her session is made: from now its clock is the host's. */
-    attach(s) {
+    /**
+     * Her session is made: from now its clock is the host's. `summary()` gives her debrief's summary
+     * for the instructor's table (encodeDebrief) once her run is over.
+     */
+    attach(s, { summary: sum = null } = {}) {
       session = s;
+      summary = sum;
+      if (wx) { s.setWeather(wx); wx = null; }
       starting = false;
       clock = createClock({ t0: startT0, lead: onRelays(link) ? 2 * LEAD_S : LEAD_S });
       s.paused = true;
@@ -428,16 +643,24 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (closed) return 0;
       reqClock = Math.max(0, reqClock - dt);
       if (reqClock === 0 && wanted) ask(wanted);
-      if (!setup || (setup.on && !seat?.start)) {
+      if (!session && (!seat || (setup?.on && !seat.start))) {
         helloClock += dt;
-        if (helloClock >= HELLO_GAP_S) { helloClock = 0; if (!setup) hello(); else ask('setup'); }
+        if (helloClock >= HELLO_GAP_S) { helloClock = 0; if (!seat) hello(); else ask('setup'); }
+      }
+      // A host gone quiet for HOST_GONE_S: the exercise is over for her (in the muster too).
+      if (downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) {
+        if (session) end('The instructor\'s station has gone: the exercise is over.');
+        else { closed = true; ev.emit('refused', 'The instructor\'s station has gone.'); }
+        return 0;
       }
       if (!session || !clock) return 0;
-      // A host gone quiet for HOST_GONE_S: the exercise is over for her.
-      if (downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) { end('The instructor\'s station has gone: the exercise is over.'); return 0; }
       if (session.result) {
-        // Her run is over: her last report, and the result, once.
-        if (!told) { told = true; report(); link.sendToHost(MSG.debrief, encodeDebrief(session.result)); }
+        // Her run is over: her last report, and the result, again until her seat reads out.
+        if (!told) { report(); tellResult(); }
+        else if (debriefMsg && seat?.state !== 'out') {
+          debriefClock += dt;
+          if (debriefClock >= DEBRIEF_GAP_S) { debriefClock = 0; link.sendToHost(MSG.debrief, debriefMsg); }
+        }
         return 0;
       }
       if (!clock.synced) return 0;
@@ -457,6 +680,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       }
       lastOrders = orders;
       return steps;
+    },
+    /** Her VHF call on the exercise's channel (the host passes it on to every station). */
+    say(text) {
+      const m = encodeSay(text);
+      if (!m.text || !seat || closed) return false;
+      link.sendToHost(MSG.say, m);
+      return true;
     },
     close() { closed = true; for (const off of offs.splice(0)) off(); }
   };

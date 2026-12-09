@@ -1526,7 +1526,8 @@ async function stationStart(net, { setup, seat, net: n }) {
   };
   const was = app.session;
   await startSession(opts, { net: n });
-  if (app.net !== net) return;
+  // The exercise ended, refused her or was left while her chart loaded: the run made for it is over.
+  if (app.net !== net) { if (app.session && app.session !== was && !app.session.result) app.session.end('The multiplayer exercise is over.'); return; }
   // Her chart failed to load: no run of hers to attach (startSession said why).
   if (!app.session || app.session === was) { leaveNet(); return; }
   net.station.attach(app.session);
