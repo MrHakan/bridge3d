@@ -136,6 +136,7 @@ test('netplay: back after a reload, a station the host\'s netplay has let go say
   hostLink._onLeave(a.link.id);
   const b = await station(NP1b);
   for (let i = 0; i < 100 && !b.link.seated; i++) await sleep(10);
+  assert.ok(b.link.seated, 'her new link in the room');
   // Her new link is in the room, then the host's netplay lets it go too, as its silence watch does a tab busy too long.
   hostLink._onLeave(b.link.id);
   assert.ok(!hostLink.players.some((p) => p.id === b.link.id));

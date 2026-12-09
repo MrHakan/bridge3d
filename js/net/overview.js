@@ -126,13 +126,13 @@ export function debriefTable(seats, debriefs, own = null) {
 }
 
 const DASH_BOT = [5, 3];
+const DASH_TARGET = [3, 3];
 const DASH_NONE = [];
 const FONT_LABEL = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_OWN = '700 11px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_OUT = 'italic 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+const FONT_TARGET = '600 10.5px system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_HUD = '10px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-/** Where a ship's name may go, tried in turn: [dx, dy, align] from her hull (px). */
-const LABEL_SPOTS = [[13, -11, 'left'], [13, 13, 'left'], [-13, -11, 'right'], [-13, 13, 'right']];
 /** Text widths (px) by font, then text: measured once, so a draw makes no TextMetrics. */
 const WIDTHS = new Map();
 function textWidth(ctx, font, text) {
@@ -150,6 +150,86 @@ function textWidth(ctx, font, text) {
 const FONT_NORTH = '700 9px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const SCALE_NM = [0.25, 0.5, 1, 2, 5];
 const SCALE_LABEL = ['0.25 NM', '0.5 NM', '1 NM', '2 NM', '5 NM'];
+const LBL_OX = [13, 13, -13, -13, 0, 0];
+const LBL_OY = [-11, 13, -11, 13, -22, 24];
+const LBL_ALIGN = ['left', 'left', 'right', 'right', 'center', 'center'];
+const LBL_H = 14;
+
+/** Corner target gate brackets around an instructor-placed target ship. */
+function traceTargetBrackets(ctx, x, y, r, arm) {
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - r + arm); ctx.lineTo(x - r, y - r); ctx.lineTo(x - r + arm, y - r);
+  ctx.moveTo(x + r - arm, y - r); ctx.lineTo(x + r, y - r); ctx.lineTo(x + r, y - r + arm);
+  ctx.moveTo(x + r, y + r - arm); ctx.lineTo(x + r, y + r); ctx.lineTo(x + r - arm, y + r);
+  ctx.moveTo(x - r + arm, y + r); ctx.lineTo(x - r, y + r); ctx.lineTo(x - r, y + r - arm);
+}
+
+/**
+ * Place and draw a haloed ship label, avoiding earlier labels, nearby ship symbols and the North HUD.
+ * Reuses slots in `boxes` so steady-state draws allocate nothing.
+ */
+function drawPlacedLabel(ctx, font, text, x, y, colour, C, cw, ch, boxes, count, seats, seatN, tgts, tgtN, alpha = 1, pad = 0) {
+  if (!text) return count;
+  const tw = textWidth(ctx, font, text);
+  ctx.font = font;
+  let bestLx = x + 13 + pad, bestLy = y - 11 - pad, bestAlign = 'left';
+  let bestX0 = bestLx - 2, bestY0 = bestLy - LBL_H / 2, bestX1 = bestLx + tw + 2, bestY1 = bestLy + LBL_H / 2;
+  let bestScore = Infinity;
+
+  for (let k = 0; k < LBL_OX.length; k++) {
+    const align = LBL_ALIGN[k];
+    const ox = LBL_OX[k];
+    const oy = LBL_OY[k];
+    let lx = x + (ox > 0 ? ox + pad : ox < 0 ? ox - pad : 0);
+    let ly = y + (oy > 0 ? oy + pad : oy < 0 ? oy - pad : 0);
+    if (ly < 14) ly = 14;
+    if (ly > ch - 36) ly = ch - 36;
+    let bx0, bx1;
+    if (align === 'left') { bx0 = lx - 2; bx1 = lx + tw + 2; }
+    else if (align === 'right') { bx0 = lx - tw - 2; bx1 = lx + 2; }
+    else { bx0 = lx - tw / 2 - 2; bx1 = lx + tw / 2 + 2; }
+    const by0 = ly - LBL_H / 2, by1 = ly + LBL_H / 2;
+
+    let score = 0;
+    if (bx0 < 6 || bx1 > cw - 6) score += 100;
+    if (bx0 < 38 && by0 < 48) score += 50;
+    for (let j = 0; j < count; j++) {
+      const b = boxes[j];
+      // Text over text is unreadable: worse than text over a few hulls.
+      if (!(bx1 < b.x0 || bx0 > b.x1 || by1 < b.y0 || by0 > b.y1)) score += 50;
+    }
+    for (let j = 0; j < seatN; j++) {
+      const s = seats[j];
+      if (s.x === x && s.y === y) continue;
+      if (bx1 > s.x - 10 && bx0 < s.x + 10 && by1 > s.y - 10 && by0 < s.y + 10) score += 10;
+    }
+    for (let j = 0; j < tgtN; j++) {
+      const t = tgts[j];
+      if (t.x === x && t.y === y) continue;
+      if (bx1 > t.x - 10 && bx0 < t.x + 10 && by1 > t.y - 10 && by0 < t.y + 10) score += 10;
+    }
+    if (score < bestScore) {
+      bestScore = score;
+      bestLx = lx; bestLy = ly; bestAlign = align;
+      bestX0 = bx0; bestY0 = by0; bestX1 = bx1; bestY1 = by1;
+      if (score === 0) break;
+    }
+  }
+
+  if (count < boxes.length) {
+    const b = boxes[count]; b.x0 = bestX0; b.y0 = bestY0; b.x1 = bestX1; b.y1 = bestY1;
+  } else boxes.push({ x0: bestX0, y0: bestY0, x1: bestX1, y1: bestY1 });
+
+  ctx.textAlign = bestAlign;
+  if (alpha !== 1) ctx.globalAlpha = alpha;
+  ctx.strokeStyle = C.sea;
+  ctx.lineWidth = 3.6;
+  ctx.strokeText(text, bestLx, bestLy);
+  ctx.fillStyle = colour;
+  ctx.fillText(text, bestLx, bestLy);
+  if (alpha !== 1) ctx.globalAlpha = 1;
+  return count + 1;
+}
 
 /** Corner HUD on the overview: North arrow (top-left) and NM scale bar (bottom-right). */
 function drawOverviewHud(ctx, C, v, cw, ch) {
@@ -221,8 +301,10 @@ export function createOverview(canvas) {
   const points = [];   // the seats' ships, reused each draw
   const fitPts = [];   // the seats' ships and the instructor's targets: the view holds them all
   const placed = [];   // where each seat's ship was drawn (px), for pick
-  const boxes = [];    // where each name was written (px), reused each draw
+  const placedTargets = []; // where each instructor target was drawn (px), for pass-2 labels
+  const labelBoxes = [];    // placed label rects (px), reused each draw for de-collision
   let used = 0;
+  let usedTargets = 0;
   const api = {
     drawn: 0,
     get view() { return view; },
@@ -262,28 +344,64 @@ export function createOverview(canvas) {
       const v = view;
       const X = (e) => (e - v.e0) * v.scale, Y = (n) => v.h - (n - v.n0) * v.scale;
 
-      // The traffic: small and quiet, no names (the seats' ships are drawn from their cards).
+      // The traffic: small and quiet, no names (the seats' ships and instructor's targets are drawn separately).
       ctx.globalAlpha = 0.5;
       for (const t of traffic) {
-        if (t.seat !== undefined || t.alive === false || !Number.isFinite(t.e)) continue;
+        if (t.seat !== undefined || t.target || t.alive === false || !Number.isFinite(t.e)) continue;
         const x = X(t.e), y = Y(t.n);
         if (x < -40 || y < -40 || x > cw + 40 || y > ch + 40) continue;
         drawHull(ctx, v, x, y, t.heading ?? 0, t.spec?.L ?? DEFAULT_SIZE.L, t.spec?.B ?? DEFAULT_SIZE.B, C.shipFill, C.ship);
       }
       ctx.globalAlpha = 1;
 
-      // The instructor's targets: a vector, the hull and her name.
-      ctx.textBaseline = 'middle';
-      ctx.font = FONT_LABEL;
+      // Pass 1a: the instructor's targets — cased dotted vector with chevron tip, corner target brackets, hollow hull.
+      usedTargets = 0;
       for (const t of targets) {
         if (!Number.isFinite(t.e)) continue;
-        const x = X(t.e), y = Y(t.n), hr = (t.heading ?? 0) * Math.PI / 180;
-        const run = (t.sog ?? 0) * KN * VECTOR_S * v.scale;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(hr) * run, y - Math.cos(hr) * run);
-        ctx.strokeStyle = C.caution; ctx.lineWidth = 1.2; ctx.stroke();
+        const x = X(t.e), y = Y(t.n);
+        const hr = (t.heading ?? 0) * RAD;
+        if ((t.sog ?? 0) > 0.05) {
+          const run = t.sog * KN * VECTOR_S * v.scale;
+          const dx = Math.sin(hr), dy = -Math.cos(hr);
+          const vx = x + dx * run, vy = y + dy * run;
+          ctx.beginPath();
+          ctx.moveTo(x, y); ctx.lineTo(vx, vy);
+          ctx.strokeStyle = C.sea; ctx.lineWidth = 3.2; ctx.globalAlpha = 0.55;
+          ctx.setLineDash(DASH_NONE);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x, y); ctx.lineTo(vx, vy);
+          ctx.strokeStyle = C.caution; ctx.lineWidth = 1.45; ctx.globalAlpha = 0.9;
+          ctx.setLineDash(DASH_TARGET);
+          ctx.stroke();
+          ctx.setLineDash(DASH_NONE);
+
+          if (run >= 6) {
+            const bx = -dx * 5.5, by = -dy * 5.5;
+            const px = -dy * 3.1, py = dx * 3.1;
+            ctx.beginPath();
+            ctx.moveTo(vx + bx + px, vy + by + py);
+            ctx.lineTo(vx, vy);
+            ctx.lineTo(vx + bx - px, vy + by - py);
+            ctx.strokeStyle = C.sea; ctx.lineWidth = 3; ctx.globalAlpha = 0.55; ctx.stroke();
+            ctx.strokeStyle = C.caution; ctx.lineWidth = 1.4; ctx.globalAlpha = 0.95; ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        const hullLen = Math.max(10, Math.min(34, (t.L ?? DEFAULT_SIZE.L) * v.scale));
+        const br = Math.max(9.5, Math.min(18, hullLen / 2 + 3.5));
+        traceTargetBrackets(ctx, x, y, br, 3.8);
+        ctx.strokeStyle = C.sea; ctx.lineWidth = 2.8; ctx.globalAlpha = 0.65; ctx.stroke();
+        ctx.strokeStyle = C.caution; ctx.lineWidth = 1.25; ctx.globalAlpha = 0.92; ctx.stroke();
+        ctx.globalAlpha = 1;
+
         drawHull(ctx, v, x, y, t.heading ?? 0, t.L ?? DEFAULT_SIZE.L, t.B ?? DEFAULT_SIZE.B, C.shipFill, C.caution);
-        ctx.fillStyle = C.caution;
-        ctx.fillText(t.name, x + 12, y + 12);
+
+        if (usedTargets < placedTargets.length) { const pt = placedTargets[usedTargets]; pt.x = x; pt.y = y; pt.r = br; pt.name = t.name ?? ''; }
+        else placedTargets.push({ x, y, r: br, name: t.name ?? '' });
+        usedTargets++;
       }
 
       // Pass 1: vectors, hulls, and state / selection markers for the exercise's ships.
@@ -367,49 +485,22 @@ export function createOverview(canvas) {
         used++;
       }
 
-      // Pass 2: ship names above hulls and vectors, with a background halo for legibility over land and water.
+      // Pass 2: ship and target names above hulls and vectors, haloed and de-collided.
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
+      let usedLabels = 0;
       for (let i = 0; i < used; i++) {
         const c = points[i], p = placed[i];
-        const x = p.x, y = p.y;
         const out = c.state === 'out';
         const bot = c.state === 'bot';
         const sel = c.seat === selected;
         const colour = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.text;
-        const font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
-        const tw = textWidth(ctx, font, c.name);
-        ctx.font = font;
-        // The first spot clear of the names written before and of every hull, or the least crowded.
-        let lx = x + 13, ly = y - 11, align = 'left', best = Infinity;
-        for (let k = 0; k < LABEL_SPOTS.length; k++) {
-          const spot = LABEL_SPOTS[k], al = spot[2];
-          const sx = x + spot[0], sy = Math.min(ch - 36, Math.max(14, y + spot[1]));
-          const x0 = al === 'left' ? sx : sx - tw, x1 = x0 + tw;
-          let score = x0 < 4 || x1 > cw - 4 ? 100 : 0;
-          for (let j = 0; j < i; j++) {
-            const b = boxes[j];
-            if (x0 < b.x1 && x1 > b.x0 && sy - 7 < b.y1 && sy + 7 > b.y0) score += 10;
-          }
-          for (let j = 0; j < used; j++) {
-            const q = placed[j];
-            if (x0 < q.x + 9 && x1 > q.x - 9 && sy - 7 < q.y + 9 && sy + 7 > q.y - 9) score += 3;
-          }
-          if (score < best) { best = score; lx = sx; ly = sy; align = al; }
-          if (score === 0) break;
-        }
-        const bx0 = align === 'left' ? lx : lx - tw;
-        if (i < boxes.length) { const b = boxes[i]; b.x0 = bx0; b.x1 = bx0 + tw; b.y0 = ly - 7; b.y1 = ly + 7; }
-        else boxes.push({ x0: bx0, x1: bx0 + tw, y0: ly - 7, y1: ly + 7 });
-        ctx.textAlign = align;
-        if (out) ctx.globalAlpha = 0.7;
-        ctx.strokeStyle = C.sea;
-        ctx.lineWidth = 3.6;
-        ctx.strokeText(c.name, lx, ly);
-        ctx.fillStyle = colour;
-        ctx.fillText(c.name, lx, ly);
-        if (out) ctx.globalAlpha = 1;
+        usedLabels = drawPlacedLabel(ctx, c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL, c.name, p.x, p.y, colour, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, out ? 0.7 : 1);
+      }
+      for (let i = 0; i < usedTargets; i++) {
+        const pt = placedTargets[i];
+        usedLabels = drawPlacedLabel(ctx, FONT_TARGET, pt.name, pt.x, pt.y, C.caution, C, cw, ch, labelBoxes, usedLabels, placed, used, placedTargets, usedTargets, 1, Math.max(0, pt.r - 8));
       }
       ctx.textAlign = 'left';
       ctx.lineJoin = 'miter';
