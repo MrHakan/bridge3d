@@ -39,8 +39,8 @@ test('overview: names of ships close together do not overlap one another, and a 
   cards.push({ seat: 9, name: 'FAR AWAY', e: 9000, n: -4000, heading: 90, sog: 5, cog: 90, state: 'human' });
   assert.ok(ov.draw({ area, cards }));
   const boxes = texts.filter((x) => names.includes(x.t)).map((x) => {
-    const w = 6 * x.t.length, x0 = x.align === 'right' ? x.x - w : x.x;
-    return { t: x.t, x0, x1: x0 + w, y0: x.y - 7, y1: x.y + 7 };
+    const w = 6 * x.t.length, x0 = x.align === 'right' ? x.x - w : x.align === 'center' ? x.x - w / 2 : x.x;
+    return { t: x.t, x0, x1: x0 + w, y0: x.y - 5.5, y1: x.y + 5.5 };   // an 11 px font's glyphs
   });
   assert.equal(boxes.length, names.length);
   for (let i = 0; i < boxes.length; i++) {
