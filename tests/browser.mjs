@@ -749,8 +749,8 @@ try {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="fictional"])');
-    assert.deepEqual(await page.$$eval('select[name="precip"] option', (o) => o.map((x) => x.value)), ['none', 'rain', 'heavy']);
-    await page.selectOption('select[name="precip"]', 'heavy');
+    assert.deepEqual(await page.$$eval('#setup select[name="precip"] option', (o) => o.map((x) => x.value)), ['none', 'rain', 'heavy']);
+    await page.selectOption('#setup select[name="precip"]', 'heavy');
     await page.click('#setup button[type="submit"]');
     await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.weather.rain === 1, null, { timeout: T(10000) });
