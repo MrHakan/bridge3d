@@ -359,14 +359,16 @@
         <span class="snd-seg" role="group" aria-label="Unit"><button type="button" data-snd="unit:m">m</button><button type="button" data-snd="unit:ft">ft</button><button type="button" data-snd="unit:fm">fm</button></span>
       </div>
       <div class="snd-row">
-        <label class="snd-in">KEEL <input data-snd-input="keel" type="number" step="0.05" min="0" max="3" inputmode="decimal" title="Keel offset: the transducer's height above the keel (m)"> m</label>
-        <label class="snd-in">DRAFT <input data-snd-input="draft" type="number" step="0.1" min="0" max="30" inputmode="decimal" title="Draught at the transducer, for depth below the surface (m)"> m</label>
+        <label class="snd-in">KEEL <input data-snd-input="keel" type="text" inputmode="decimal" autocomplete="off" title="Keel offset: the transducer's height above the keel (m)"> m</label>
+        <label class="snd-in">DRAFT <input data-snd-input="draft" type="text" inputmode="decimal" autocomplete="off" title="Draught at the transducer, for depth below the surface (m)"> m</label>
+        <span class="snd-push"><span class="snd-k">HIST</span>
+        <span class="snd-seg" role="group" aria-label="History"><button type="button" data-snd="hist:15">15′</button><button type="button" data-snd="hist:30">30′</button></span></span>
       </div>
-      <div class="snd-row">
-        <button type="button" data-snd="alarmOn" aria-pressed="false" title="Shallow-depth alarm on or off">ALM OFF</button>
-        <label class="snd-in">at <input data-snd-input="alarmAt" type="number" step="0.5" min="0" max="500" inputmode="decimal" title="Shallow-depth alarm: sounds below this depth, in the reference shown (m)"> m</label>
-        <span class="snd-seg" role="group" aria-label="Frequency"><button type="button" data-snd="freq:200">200</button><button type="button" data-snd="freq:50">50</button></span>
-        <span class="snd-seg" role="group" aria-label="History"><button type="button" data-snd="hist:15">15′</button><button type="button" data-snd="hist:30">30′</button></span>
+      <div class="snd-row snd-row-gap">
+        <span class="snd-in"><button type="button" data-snd="alarmOn" aria-pressed="false" title="Shallow-depth alarm on or off">ALM OFF</button>
+        <input data-snd-input="alarmAt" type="text" inputmode="decimal" autocomplete="off" aria-label="Shallow-depth alarm depth, in the reference and unit shown" title="Shallow-depth alarm: sounds below this depth, in the reference and unit shown"> <span id="snd-alm-unit">m</span></span>
+        <span><span class="snd-k">FREQ</span>
+        <span class="snd-seg" role="group" aria-label="Frequency, kHz"><button type="button" data-snd="freq:200">200</button><button type="button" data-snd="freq:50">50</button></span></span>
         <button type="button" id="snd-ack" title="Acknowledge the depth alarm">ACK</button>
       </div>
     </div>
