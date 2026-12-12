@@ -349,12 +349,25 @@ const ANCHOR_STATES = Object.freeze({
 });
 const GEAR_WORDS = Object.freeze({ brake: 'brake on', surge: 'surging', walk: 'walking back', heave: 'heaving', run: 'running' });
 
-/** Opens or closes the echo sounder. */
-function sounderPanel(open) {
+/**
+ * Opens or closes the echo sounder. Opened from the keys (`focus`), its first control takes the focus;
+ * closed with the focus in it, the focus goes back to where it came from.
+ */
+function sounderPanel(open, { focus = false } = {}) {
+  const box = $('#sounder');
+  const was = !!app.sounderOpen;
   app.sounderOpen = open && !!app.session?.sounder;
-  $('#sounder').hidden = !app.sounderOpen;
+  if (app.sounderOpen && !was) app.sounderOpener = document.activeElement;
+  if (!app.sounderOpen && box.contains(document.activeElement)) {
+    const back = app.sounderOpener?.isConnected ? app.sounderOpener : $('#btn-sounder');
+    back.focus?.();
+  }
+  box.hidden = !app.sounderOpen;
   $('#btn-sounder').setAttribute('aria-pressed', String(app.sounderOpen));
-  if (app.sounderOpen) app.sounderPanel.paint();
+  if (app.sounderOpen) {
+    app.sounderPanel.paint();
+    if (focus) box.querySelector('button')?.focus();
+  }
 }
 
 /** Opens or closes the forecastle panel (it stays open while an anchor is out of the hawse). */
@@ -511,7 +524,8 @@ function bindConning() {
   app.sounderPanel = createSounderPanel(document.getElementById('sounder'), {
     onSet: (key, value) => { if (app.session?.sounder?.set(key, value)) app.sounderPanel.paint(); },
     onAck: () => acknowledge('depth-alarm', { at: 'sounder' }),
-    onClose: () => sounderPanel(false)
+    onClose: () => sounderPanel(false),
+    alarmState: () => { const a = app.bam.list(app.bamClock).find((x) => x.id === 'depth-alarm'); return a ? (a.state === 'unack' ? 'unack' : 'ack') : null; }
   });
   const helm = $('#helm');
   helm.min = String(-RUDDER_MAX);
@@ -540,7 +554,7 @@ function bindConning() {
   $('#btn-anchors').addEventListener('click', () => anchorPanel(!app.anchorOpen));
   $('#btn-sounder').addEventListener('click', () => sounderPanel(!app.sounderOpen));
   $('#ro-depth').addEventListener('click', () => sounderPanel(true));
-  $('#ro-depth').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sounderPanel(true); } });
+  $('#ro-depth').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); sounderPanel(true, { focus: true }); } });
   $('#anchor-close').addEventListener('click', () => anchorPanel(false));
   $('#anchor-block').addEventListener('click', (ev) => {
     const side = ev.target.closest('[data-anchor-side]');
@@ -1167,7 +1181,7 @@ function conditions(session, targets) {
   if (session.offChartS > 0 && !session.result) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
   // The echo sounder's shallow-depth alarm, at the depth set in the reference shown (MSC.74(69) Annex 4).
   const snd = session.sounder;
-  if (snd?.alarm) out.push({ id: 'depth-alarm', level: 'warning', text: `Echo sounder: shallow depth, under ${snd.settings.alarmAt.toFixed(1)} m ${snd.settings.ref} (${snd.settings.xdcr === 'fwd' ? 'forward' : 'aft'} transducer)` });
+  if (snd?.alarm) out.push({ id: 'depth-alarm', level: 'alarm', text: `Echo sounder: shallow depth, under ${snd.settings.alarmAt.toFixed(1)} m ${snd.settings.ref} (${snd.settings.xdcr === 'fwd' ? 'forward' : 'aft'} transducer)${snd.lost ? '; bottom lost, no sounding to clear it' : ''}` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
   // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
@@ -1513,7 +1527,7 @@ async function hostExercise(data, turn = app.netTurn) {
   });
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
-    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off', sounder: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -1578,7 +1592,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed),
-    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', voice: net.voice
+    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', sounder: 'off', voice: net.voice
   };
   const was = app.session;
   await startSession(opts, { net: n });

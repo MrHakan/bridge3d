@@ -28,12 +28,13 @@ const hash = (i, k) => {
  * @param {(key:string, value:any) => void} o.onSet  a setting changed by the user
  * @param {() => void} o.onAck  the ACK key
  * @param {() => void} o.onClose
+ * @param {() => ('unack'|'ack'|null)} [o.alarmState] the depth alarm as the alert list has it
  */
-export function createSounderPanel(root, { onSet, onAck, onClose }) {
+export function createSounderPanel(root, { onSet, onAck, onClose, alarmState = () => null }) {
   const q = (sel) => root.querySelector(sel);
   const canvas = q('.snd-gram');
   const ctx = canvas.getContext('2d');
-  let snd = null, rev = -1, dim = 'day';
+  let snd = null, rev = -1, dim = 'day', drawn = '';
 
   root.addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
@@ -53,12 +54,25 @@ export function createSounderPanel(root, { onSet, onAck, onClose }) {
     else if (b.id === 'snd-close') onClose();
   });
   root.addEventListener('change', (ev) => {
-    const key = ev.target.dataset?.sndInput;
+    const inp = ev.target, key = inp.dataset?.sndInput;
     if (!key || !snd) return;
-    const v = Number(String(ev.target.value).replace(',', '.'));
+    // An empty or unreadable field is no entry: the value stays as it was.
+    const raw = String(inp.value).trim().replace(',', '.');
+    const v = raw === '' ? NaN : Number(raw);
     if (Number.isFinite(v)) onSet(key, v);
-    rev = -1;   // shows the value as the set took it (rounded, or within its bounds)
+    showInput(inp);   // as the set took it (rounded, or within its bounds)
   });
+  // Enter commits a field and hands the keys back to the ship; Escape closes the drawer.
+  root.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.matches('input[data-snd-input]')) { ev.preventDefault(); ev.target.blur(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); onClose(); }
+  });
+  root.addEventListener('focusout', (ev) => { if (ev.target.matches?.('input[data-snd-input]') && snd) showInput(ev.target); });
+
+  function showInput(inp) {
+    const key = inp.dataset.sndInput;
+    inp.value = snd.settings[key].toFixed(key === 'alarmAt' ? 1 : 2);
+  }
 
   /** The next manual scale up or down from the one in use. */
   function stepRange(dir) {
@@ -70,6 +84,7 @@ export function createSounderPanel(root, { onSet, onAck, onClose }) {
 
   function setDim(d) {
     dim = DIMS.includes(d) ? d : 'day';
+    drawn = '';
     root.dataset.dim = dim;
     const b = q('#snd-dim');
     b.textContent = dim.toUpperCase();
@@ -87,10 +102,7 @@ export function createSounderPanel(root, { onSet, onAck, onClose }) {
       else if (key === 'alarmOn') { on = S.alarmOn; b.textContent = S.alarmOn ? 'ALM ON' : 'ALM OFF'; }
       if (on !== null) b.setAttribute('aria-pressed', String(on));
     }
-    for (const inp of root.querySelectorAll('input[data-snd-input]')) {
-      if (inp === document.activeElement) continue;
-      inp.value = S[inp.dataset.sndInput].toFixed(inp.dataset.sndInput === 'alarmAt' ? 1 : 2);
-    }
+    for (const inp of root.querySelectorAll('input[data-snd-input]')) if (inp !== document.activeElement) showInput(inp);
     q('#snd-unit').textContent = u.label;
     q('#snd-ref').textContent = S.ref;
     q('#snd-draft').textContent = `${S.draft.toFixed(2)} m`;
@@ -110,10 +122,17 @@ export function createSounderPanel(root, { onSet, onAck, onClose }) {
     const text = r.ok ? inUnit(r.value, S.unit) : WHY[r.why];
     if (depth.textContent !== text) depth.textContent = text;
     depth.dataset.state = r.ok ? 'ok' : 'none';
-    root.toggleAttribute('data-alarm', snd.alarm);
+    // Flashing until acknowledged, then steady while the depth is still short (IEC 62923 BAM).
+    if (snd.alarm) root.dataset.alarm = alarmState() === 'ack' ? 'ack' : 'unack';
+    else delete root.dataset.alarm;
     const range = snd.range();
-    q('#snd-range').textContent = `${Math.round(range * SOUNDER_UNITS[S.unit].per)} ${SOUNDER_UNITS[S.unit].label}${S.range === 'auto' ? ' A' : ''}`;
-    drawGram(range);
+    const rangeText = `${Math.round(range * SOUNDER_UNITS[S.unit].per)} ${SOUNDER_UNITS[S.unit].label}${S.range === 'auto' ? ' A' : ''}`;
+    const rEl = q('#snd-range');
+    if (rEl.textContent !== rangeText) rEl.textContent = rangeText;
+    // The echogram only when something on it changed: a new column, the settings, the scale, the dimmer or the size.
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    const key = `${snd.columns.length}:${snd.columns.at(-1)?.t ?? -1}:${snd.rev}:${range}:${dim}:${W}x${H}:${window.devicePixelRatio}`;
+    if (key !== drawn) { drawn = key; drawGram(range); }
   }
 
   function drawGram(range) {
@@ -214,7 +233,7 @@ export function createSounderPanel(root, { onSet, onAck, onClose }) {
 
   return {
     /** The set to show (a new run), and the dimmer the light starts it at. */
-    setSounder(s, daylight) { snd = s; rev = -1; setDim(daylight === 'night' ? 'night' : 'day'); },
+    setSounder(s, daylight) { snd = s; rev = -1; drawn = ''; setDim(daylight === 'night' ? 'night' : 'day'); },
     paint,
     get dim() { return dim; }
   };

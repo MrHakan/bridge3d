@@ -546,14 +546,17 @@ export function createSession(area, opts = {}) {
     return null;
   }
 
-  /** The soundings under each transducer: the water there less the transducer's depth now (her draught there and her squat). */
+  /**
+   * The soundings under each transducer: the water there less the transducer's depth now (her draught
+   * there and her squat, less its height above the keel).
+   */
   function stepSounder(dt, k, charted) {
     const h = own.heading * RAD, L = spec.L;
     const under = (x) => {
       const e = own.e + Math.sin(h) * x, n = own.n + Math.cos(h) * x;
       if (!charted(e, n)) return null;
       const sq = k.squatStern + (k.squatBow - k.squatStern) * (x / L + 0.5);
-      return -seabed(e, n) - draughtAt(keel, x) - sq;
+      return -seabed(e, n) - draughtAt(keel, x) - sq + xdcr.keel;
     };
     s.sounder.step(dt, {
       fwd: under(xdcr.fwd.x), aft: under(xdcr.aft.x), stwKn: own.speed / KN, engine: own.engine ?? 0, sea: o.sea, loading: o.loading

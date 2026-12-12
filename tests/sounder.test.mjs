@@ -76,10 +76,11 @@ test('sounder: the depth in the reference set: below the transducer, the keel or
   b.snd.set('ref', 'DBT');
   assert.equal(b.snd.reading().value, 20);
   b.snd.set('ref', 'DBS');
-  assert.ok(Math.abs(b.snd.reading().value - (20 + S.draft)) < 1e-9);
+  // Below the surface: the transducer sits the keel offset above the keel, the draught's.
+  assert.ok(Math.abs(b.snd.reading().value - (20 + S.draft - S.keel)) < 1e-9);
   // A wrong draught entered reads wrong: the set only knows what it is told.
   b.snd.set('draft', 5);
-  assert.equal(b.snd.reading().value, 25);
+  assert.ok(Math.abs(b.snd.reading().value - (25 - XDCR.keel)) < 1e-9);
   assert.equal(b.snd.set('ref', 'XYZ'), false);
   assert.equal(b.snd.set('draft', 'deep'), false);
   assert.equal(inUnit(20, 'ft'), '66');
@@ -144,6 +145,22 @@ test('sounder: the shallow-depth alarm at the depth shown, with hysteresis; off 
   assert.equal(b.snd.alarm, false, 'switched off');
   b.run(1, { fwd: null });
   assert.deepEqual(b.snd.reading(), { ok: false, why: 'nodata' });
+  // Losing the bottom holds an alarm sounding: only a sounding clears it, or switching it off.
+  b.snd.set('alarmOn', true);
+  b.run(1, { fwd: 4 });
+  assert.equal(b.snd.alarm, true);
+  b.snd.set('gain', 0);
+  assert.equal(b.snd.reading().why, 'weak');
+  assert.equal(b.snd.alarm, true, 'held with the bottom lost');
+  assert.equal(b.snd.lost, true);
+  b.snd.set('gain', 60);
+  b.run(1, { fwd: 9 });
+  assert.equal(b.snd.alarm, false, 'cleared by a sounding');
+  // A change of settings acts at once, with no step (paused).
+  b.run(1, { fwd: 4 });
+  assert.equal(b.snd.alarm, true);
+  b.snd.set('alarmOn', false);
+  assert.equal(b.snd.alarm, false);
   // Set at 2 m DBK, it sounds 2 m below the keel; in DBT with the keel offset not taken off, short of it.
   const S = { ref: 'DBK', keel: 0.2, draft: 0, alarmAt: KEEL_GUIDE.ukcM };
   assert.ok(Math.abs(alarmBelowKeel(S, 0.2) - KEEL_GUIDE.ukcM) < 1e-9);
@@ -180,7 +197,9 @@ test('sounder: the setup drill starts the set as the last watch left it and grad
   b.snd.set('alarmAt', KEEL_GUIDE.ukcM);
   b.run(2);
   assert.ok(b.snd.tasks.every((t) => t.ok && t.doneAt !== null), b.snd.tasks.filter((t) => !t.ok).map((t) => t.id).join());
-  assert.equal(b.events.filter((e) => /Echo sounder/.test(e.text)).length, b.snd.tasks.length);
+  assert.equal(b.events.filter((e) => /Echo sounder: .* set\./.test(e.text)).length, b.snd.tasks.length);
+  assert.ok(b.events.some((e) => e.text === 'Echo sounder set up.'));
+  assert.ok(b.snd.setupAt !== null);
   rows = sounderRows(b.snd, { over: true, time: b.t });
   assert.equal(rows[0].pass, true);
   assert.equal(rows[1].pass, true);
@@ -191,6 +210,26 @@ test('sounder: the setup drill starts the set as the last watch left it and grad
   assert.equal(rows[1].pass, false);
   assert.match(rows[1].value, /draught/);
   assert.deepEqual(sounderRows(bench().snd), [], 'no rows without the drill');
+});
+
+test('sounder: a setting undone before the rest is right is not a setup', () => {
+  const b = bench({ drill: true });
+  b.snd.set('unit', 'm');
+  b.run(2);
+  b.snd.set('unit', 'ft');
+  for (const [k, v] of [['ref', 'DBK'], ['keel', XDCR.keel], ['draft', DRAUGHTS.fwd], ['range', 'auto'], ['gain', 60], ['alarmOn', true], ['alarmAt', KEEL_GUIDE.ukcM]]) b.snd.set(k, v);
+  b.run(2);
+  assert.equal(b.snd.setupAt, null);
+  assert.equal(sounderRows(b.snd, { over: true, time: b.t })[0].pass, false);
+  b.snd.set('unit', 'm');
+  assert.ok(b.snd.setupAt !== null, 'set up the moment the last is right');
+  // Aeration blanking the bottom leaves the gain unjudged, not right.
+  const a = bench({ drill: true });
+  a.snd.set('gain', 60);
+  a.snd.set('xdcr', 'aft');
+  a.run(3, { engine: -0.9, stwKn: 0 });
+  assert.equal(a.snd.reading().why, 'aeration');
+  assert.equal(a.snd.tasks.find((t) => t.id === 'gain').ok, false);
 });
 
 test('sounder: too much gain is not a setup; nor the alarm set in DBT at the keel figure', () => {
@@ -210,6 +249,17 @@ test('sounder: in a session the transducers read the chart less her draught and 
   assert.ok(d !== null && depth !== null);
   // Under the forward transducer, not amidships: within a few metres of the depth less her draught.
   assert.ok(Math.abs(d - (depth - s.sounder.static.fwd)) < 8, `${d} vs ${depth} − ${s.sounder.static.fwd}`);
+  // Exactly: the water under the transducer, less her draught and squat there, plus its height above the keel.
+  {
+    const own = s.own, h = (own.heading * Math.PI) / 180, x = s.sounder.xdcr.fwd.x, k = s.ukc;
+    const e = own.e + Math.sin(h) * x, n = own.n + Math.cos(h) * x;
+    const water = -s.seabed(e, n);
+    const sq = k.squatStern + (k.squatBow - k.squatStern) * (x / s.keel.L + 0.5);
+    const want = water - draughtAt(s.keel, x) - sq + s.sounder.xdcr.keel;
+    assert.ok(Math.abs(d - want) < 1e-6, `${d} vs ${want}`);
+    for (const [key, v] of [['ref', 'DBK'], ['keel', s.sounder.xdcr.keel], ['gain', 60], ['range', 'auto']]) s.sounder.set(key, v);
+    assert.ok(Math.abs(s.sounder.reading().value - (want - s.sounder.xdcr.keel)) < 1e-6, 'DBK: the water under the keel');
+  }
   assert.ok(s.sounder.columns.length >= 3);
   const b = briefing(s, { mode: 'training' });
   const ship = Object.fromEntries(b.ship);

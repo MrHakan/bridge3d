@@ -1262,8 +1262,11 @@ try {
     await page.evaluate(() => { bridge3d.session.sounder.set('alarmAt', 400); const s = bridge3d.session; const end = s.time + 3; while (s.time < end) s.step(); });
     await page.waitForSelector('#sounder[data-alarm]', { timeout: T(5000) });
     await page.waitForFunction(() => bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'depth-alarm' && a.state === 'unack'), null, { timeout: T(5000) });
+    assert.equal(await page.getAttribute('#sounder', 'data-alarm'), 'unack');
     await page.click('#snd-ack');
     await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'depth-alarm' && a.state === 'unack'), null, { timeout: T(5000) });
+    // Acknowledged, steady while the depth is still short of it.
+    await page.waitForSelector('#sounder[data-alarm="ack"]', { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.sounder.set('alarmAt', 2); const s = bridge3d.session; const end = s.time + 5; while (s.time < end) s.step(); });
     await page.click('#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });

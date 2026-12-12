@@ -3577,7 +3577,8 @@ html[data-daylight="night"] .simctl button.primary:hover {
 .snd-in { display: inline-flex; align-items: center; gap: 4px; color: var(--snd-muted); font-size: 10px; }
 .snd-in input { width: 58px; padding: 1px 4px; font: 11px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); background: var(--snd-well); color: var(--snd-text); border: 1px solid var(--snd-line); border-radius: 3px; }
 #snd-ack { margin-left: auto; }
-.sounder[data-alarm] .snd-depth, .sounder[data-alarm] .snd-alm { color: #ff5454; animation: snd-blink 1s steps(2, start) infinite; }
+.sounder[data-alarm] .snd-depth, .sounder[data-alarm] .snd-alm { color: #ff5454; }
+.sounder[data-alarm="unack"] .snd-depth, .sounder[data-alarm="unack"] .snd-alm { animation: snd-blink 1s steps(2, start) infinite; }
 .sounder[data-dim="night"][data-alarm] .snd-depth { color: #e0453a; }
 @keyframes snd-blink { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .sounder[data-alarm] .snd-depth, .sounder[data-alarm] .snd-alm { animation: none; } }

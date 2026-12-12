@@ -11,8 +11,9 @@
 
    What it models:
    · the depth below the transducer (DBT), below the keel (DBK: less the keel
-     offset entered) or below the surface (DBS: plus the draught entered). The
-     set knows neither by itself: a wrong entry reads wrong;
+     offset entered) or below the surface (DBS: plus the draught entered, less
+     the keel offset). The set knows neither by itself: a wrong entry reads
+     wrong;
    · range scales of 10 to 500 m, or AUTO (MSC.74(69) Annex 4, 5.1.2: 20 m and
      200 m at least). A bottom deeper than a manual scale is off it: no depth;
    · gain: too little loses a soft bottom; too much fills the water with
@@ -102,11 +103,12 @@ const TASKS = Object.freeze([
   },
   {
     id: 'range', short: 'range', text: 'A range that keeps the bottom on the scale, or AUTO.',
-    ok: (S, x) => (x.dbt === null ? null : S.range === 'auto' || x.dbt <= S.range)
+    ok: (S, x) => (x.dbt === null ? null : x.dbt <= x.range)
   },
   {
+    // Aeration blanking the bottom says nothing of the gain: not judged meanwhile.
     id: 'gain', short: 'gain', text: `Gain that holds the bottom without clutter (${G.clutterGain} % at most).`,
-    ok: (S, x) => (x.dbt === null ? null : S.gain <= G.clutterGain && x.strength >= G.detect)
+    ok: (S, x) => (x.dbt === null || x.aeration >= G.aerationBlank ? null : S.gain <= G.clutterGain && x.strength >= G.detect)
   },
   {
     id: 'alarm', short: 'shallow-depth alarm', text: `The shallow-depth alarm on, sounding at the exercise's UKC guide: ${KEEL_GUIDE.ukcM} m below the keel, in the reference set.`,
@@ -123,8 +125,11 @@ export function alarmBelowKeel(S, keelTrue) {
   return S.alarmAt - shiftOf(S) - keelTrue;
 }
 
-/** What the reference adds to the depth below the transducer (m). */
-const shiftOf = (S) => (S.ref === 'DBS' ? S.draft : S.ref === 'DBK' ? -S.keel : 0);
+/**
+ * What the reference adds to the depth below the transducer (m): the draught entered is the ship's
+ * at the transducer, which sits the keel offset above the keel.
+ */
+const shiftOf = (S) => (S.ref === 'DBS' ? S.draft - S.keel : S.ref === 'DBK' ? -S.keel : 0);
 
 /**
  * @param {object} o
@@ -153,8 +158,11 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
     /** The soundings now (d: depth below the transducer, or null off the chart; a: aeration 0…1). */
     now: { fwd: { d: null, a: 0 }, aft: { d: null, a: 0 } },
     autoRange: 50,
-    alarm: false,
+    /** The shallow-depth alarm; `lost` while it is held with no bottom to clear it by. */
+    alarm: false, lost: false,
     tasks: drill ? TASKS.map((k) => ({ id: k.id, short: k.short, text: k.text, ok: false, doneAt: null })) : [],
+    /** The drill: when every setting was first right at once (s), or null. */
+    setupAt: null,
     set, reading, range: rangeNow, strength, shown, step
   };
   let colClock = 0, taskClock = 0, burst = 1, fish = null, fishClock = 30 + rng() * 120;
@@ -186,6 +194,9 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
     S[key] = v;
     if (key === 'range' && v === 'auto') snd.autoRange = autoFor(snd.now[S.xdcr].d, snd.autoRange, true);
     snd.rev++;
+    // The alarm and the drill follow the change at once (paused, or the last change before the end).
+    alarmNow();
+    if (snd.drill) checkTasks();
     return true;
   }
 
@@ -247,11 +258,7 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
     };
     snd.now = { fwd: { d: input.fwd, a: aerate('fwd') }, aft: { d: input.aft, a: aerate('aft') } };
     snd.autoRange = autoFor(snd.now[S.xdcr].d, snd.autoRange);
-    // The alarm: the depth shown under the depth set, until it is the hysteresis above it again.
-    const r = reading();
-    if (!S.alarmOn || !r.ok) snd.alarm = false;
-    else if (r.value < S.alarmAt) snd.alarm = true;
-    else if (r.value > S.alarmAt + G.alarmHysteresisM) snd.alarm = false;
+    alarmNow();
     colClock += dt;
     if (colClock >= G.columnS) {
       colClock -= G.columnS;
@@ -270,18 +277,36 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
     }
   }
 
-  /** The drill: each task's state now, and the time it was first right. */
+  /**
+   * The alarm: the depth shown under the depth set, until it is the hysteresis above it again. Losing
+   * the bottom (aeration, too little gain, off the scale) holds an alarm sounding: it clears on a
+   * sounding, or switched off.
+   */
+  function alarmNow() {
+    const S = settings, r = reading();
+    if (!S.alarmOn) { snd.alarm = false; snd.lost = false; return; }
+    if (!r.ok) { snd.lost = snd.alarm; return; }
+    snd.lost = false;
+    if (r.value < S.alarmAt) snd.alarm = true;
+    else if (r.value > S.alarmAt + G.alarmHysteresisM) snd.alarm = false;
+  }
+
+  /** The drill: each task's state now, the time each was first right, and when all of them first were at once. */
   function checkTasks() {
     const S = settings, end = snd.now[S.xdcr];
-    const x = { keel: xdcr.keel, static: snd.static, dbt: end.d, strength: strength(end.d) };
+    const x = { keel: xdcr.keel, static: snd.static, dbt: end.d, aeration: end.a, strength: strength(end.d) * (1 - end.a), range: rangeNow() };
     for (const t of snd.tasks) {
       const ok = TASKS.find((k) => k.id === t.id).ok(S, x);
-      if (ok === null) continue;   // no bottom to judge it by (off the chart)
+      if (ok === null) continue;   // nothing to judge it by now (off the chart, or aeration)
       t.ok = ok;
       if (ok && t.doneAt === null) {
         t.doneAt = clock();
         record?.event(t.doneAt, 'note', `Echo sounder: ${t.short} set.`);
       }
+    }
+    if (snd.setupAt === null && snd.tasks.every((t) => t.ok)) {
+      snd.setupAt = clock();
+      record?.event(snd.setupAt, 'note', 'Echo sounder set up.');
     }
   }
   snd.checkTasks = checkTasks;
@@ -295,18 +320,14 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
  */
 export function sounderRows(snd, { over = false, time = 0 } = {}) {
   if (!snd?.drill) return [];
-  const tasks = snd.tasks;
-  const done = tasks.filter((t) => t.doneAt !== null);
-  const last = done.length ? Math.max(...done.map((t) => t.doneAt)) : null;
-  const missing = tasks.filter((t) => t.doneAt === null);
-  const inTime = !missing.length && last <= G.setupS;
+  const tasks = snd.tasks, at = snd.setupAt;
   const off = tasks.filter((t) => !t.ok);
   return [
     {
-      id: 'sounder-setup', label: `Echo sounder set up (drill; guide: all ${tasks.length} settings within ${G.setupS / 60} min of the start)`,
-      pass: inTime ? true : missing.length && !over && time < G.setupS ? null : false,
-      value: `${done.length} of ${tasks.length} set${last !== null ? `, the last at ${mmss(last)}` : ''}${missing.length ? `; not set: ${missing.map((t) => t.short).join(', ')}` : ''}`,
-      at: last
+      id: 'sounder-setup', label: `Echo sounder set up (drill; guide: all ${tasks.length} settings right at once within ${G.setupS / 60} min of the start)`,
+      pass: at !== null ? at <= G.setupS : !over && time < G.setupS ? null : false,
+      value: at !== null ? `All set at ${mmss(at)}` : `${tasks.length - off.length} of ${tasks.length} right now; not set: ${off.map((t) => t.short).join(', ')}`,
+      at
     },
     {
       id: 'sounder-kept', label: 'Echo sounder still set up at the end (the transducer in use)',
