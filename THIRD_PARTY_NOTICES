@@ -142,3 +142,18 @@ pack four textures derived from Poly Haven's CC0 1.0 assets
 
 Full source metadata is in assets/environment/materials.json and
 assets/environment/README.md.
+
+
+9. Textured 3D models (models/)
+-------------------------------
+
+The ships, shore buildings and wheelhouse furniture in models/ were generated
+for this project with Meshy AI (https://www.meshy.ai) from reference images
+also made with Meshy, by the project owner under Meshy's terms of use
+(https://www.meshy.ai/terms-of-use). They were then normalised (scale, origin,
+texture size, WebP) with glTF Transform (https://gltf-transform.dev, MIT).
+models/manifest.json lists each file with its size and Meshy task id.
+
+vendor/three/addons/loaders/GLTFLoader.js and vendor/three/addons/utils/
+{BufferGeometryUtils,SkeletonUtils}.js are unmodified from three.js 0.185.1
+(MIT, see vendor/three/LICENSE).

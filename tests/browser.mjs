@@ -170,6 +170,38 @@ try {
     assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
   });
 
+  await step('3D window: textured ships, shore buildings and wheelhouse furniture in full FX, none in Lite', async () => {
+    const asked = [];
+    const onRequest = (r) => { if (new URL(r.url()).pathname.includes('/models/')) asked.push(r.url()); };
+    page.on('request', onRequest);
+    try {
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      assert.equal(await page.evaluate(() => bridge3d.view3d.models), null);
+      assert.deepEqual(asked, [], 'Lite FX loads no models');
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
+      const got = await page.evaluate(() => {
+        const v = bridge3d.view3d, { scene } = v.scene;
+        const models = [];
+        scene.traverse((o) => { if (o.name === 'ship-model') models.push({ visible: o.visible, siblings: o.parent.children.filter((c) => c !== o && c.visible).length }); });
+        return { ...v.models, traffic: v.ships, models, town: scene.getObjectByName('town')?.visible };
+      });
+      const total = (await import('node:fs')).readFileSync(new URL('../models/manifest.json', import.meta.url), 'utf8');
+      assert.equal(got.loaded, JSON.parse(total).length, JSON.stringify(got));
+      // Every ship, the own one (for the recovery camera) too, wears its model instead of the procedural hull.
+      assert.equal(got.ships, got.traffic + 1, JSON.stringify(got));
+      assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));
+      assert.equal(got.props, 6);
+      assert.equal(got.town, false, 'the boxes give way to the buildings');
+      await shot(page, 'models-window.png');
+    } finally {
+      page.off('request', onRequest);
+    }
+  });
+
   await step('quick start: fictional strait from the URL', async () => {
     await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
     await ready(page);

@@ -5,6 +5,10 @@ const THREE_VERSION = '0.185.1';
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
 const SHELL_CACHE = `${CACHE_PREFIX}shell-v${APP_VERSION}`;
 const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
+// The textured models (about 11 MB, models/): only the full 3D asks for them, so they are cached on
+// first use and kept across app versions until MODELS_VERSION changes with the set.
+const MODELS_VERSION = '1';
+const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 
 const APP_SHELL = [
   './',
@@ -18,6 +22,7 @@ const APP_SHELL = [
   './js/radar.js',
   './js/view3d.js',
   './js/wheelhouse3d.js',
+  './js/models3d.js',
   './js/ownship3d.js',
   './js/weather3d.js',
   './js/aids3d.js',
@@ -82,6 +87,9 @@ const VENDOR_ASSETS = [
   './vendor/three/three.module.min.js',
   './vendor/three/three.core.min.js',
   './vendor/three/addons/controls/OrbitControls.js',
+  './vendor/three/addons/loaders/GLTFLoader.js',
+  './vendor/three/addons/utils/BufferGeometryUtils.js',
+  './vendor/three/addons/utils/SkeletonUtils.js',
   './vendor/three/LICENSE'
 ];
 // The terrain atlases (1.8 MB): only the full 3D asks for them (Lite FX never does), so they are cached
@@ -93,6 +101,7 @@ const LAZY_ASSETS = [
 const absolute = (path) => new URL(path, self.registration.scope).href;
 const shellURLs = new Set([...APP_SHELL, ...LAZY_ASSETS].map(absolute));
 const vendorURLs = new Set(VENDOR_ASSETS.map(absolute));
+const MODELS_ROOT = absolute('./models/');
 const NAV_TIMEOUT_MS = 3500;
 // Only the app's own pages fall back to the cached index; other documents load as themselves.
 const ENTRY_URLS = new Set([absolute('./'), absolute('./index.html')]);
@@ -111,7 +120,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const keep = new Set([SHELL_CACHE, VENDOR_CACHE]);
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, MODELS_CACHE]);
     await Promise.all((await caches.keys()).filter((name) =>
       name.startsWith(CACHE_PREFIX) && !keep.has(name)).map((name) => caches.delete(name)));
     await self.clients.claim();
@@ -126,6 +135,7 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate' && ENTRY_URLS.has(url.origin + url.pathname)) event.respondWith(navigation(request));
   else if (vendorURLs.has(url.href)) event.respondWith(cacheFirst(request, VENDOR_CACHE));
   else if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
+  else if (url.href.startsWith(MODELS_ROOT) && !url.search) event.respondWith(cacheFirst(request, MODELS_CACHE));
 });
 
 async function cacheFirst(request, name) {
