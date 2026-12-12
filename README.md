@@ -29,7 +29,7 @@ exercise goes through the site's netplay (see *Multiplayer*).
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
 
 <p>
-  <img src="docs/readme/night-lights.webp" width="49%" alt="Night view from the wheelhouse on the Istanbul Strait, a ship's green sidelight ahead and the repeaters lit on the console">
+  <img src="docs/readme/night-lights.webp" width="49%" alt="Night view from the wheelhouse on the Istanbul Strait: shore lights, a green light and its reflection on the water, and the lit console repeaters">
   <img src="docs/readme/three-radar.webp" width="49%" alt="X-band radar PPI on the Istanbul Strait with coastline echoes, EBL, VRM and the control bar">
 </p>
 
@@ -106,7 +106,7 @@ orders.
 | G | Whistle: one prolonged blast (Shift: one short blast) |
 
 ![Keys and controller dialog: key slots for each order, the controller's helm and engine axes, invert and dead zone](docs/readme/controls-dialog.webp)
-*Keys and controller: rebind the keys, the wheel and the telegraph axis.*
+*Keys and controller: rebind the keys and set up the helm and engine lever axes.*
 
 URL options: `?area=istanbul`, `?area=canakkale`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
@@ -223,8 +223,8 @@ bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 
 ## Man overboard
 
-![The container ship's rescue boat with its crew lowering on the davit falls](docs/readme/man-overboard.webp)
-*The rescue boat lowering on the davit falls.*
+![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
+*The rescue boat being lowered on the davit falls.*
 
 Choose **Man overboard: On** in the setup (or `&mob=drill` in a link) and
 someone goes over the side in the first minutes of the run. The lookout reports
@@ -266,7 +266,7 @@ never in the traffic lanes or a narrow channel (Rules 9(g), 10(g)). Where
 there is none, the run says so and has no anchoring drill. One drill a run:
 choosing the anchoring drill turns the man overboard drill off.
 
-![Bridge layout at Istanbul's inspection anchorage: the Forecastle panel shows the port anchor brought up with 7 shackles, the ECDIS the anchor watch circle](docs/readme/anchoring-berth.webp)
+![Bridge layout at Istanbul's inspection anchorage: the Forecastle panel reports her brought up on the port anchor with 7 shackles out, and the ECDIS shows the anchor watch circle](docs/readme/anchoring-berth.webp)
 *Brought up at Istanbul's inspection anchorage: the Forecastle panel and the anchor watch on the ECDIS.*
 
 - **Ground tackle.** Each ship's anchors and cable come from her Equipment
@@ -397,8 +397,8 @@ A-I/12 asks of simulator training.
   leaves it) ends the run. The clock stops for good and the ship takes no more
   orders; the bar says the run is over until **Run again** or **New session**.
 
-![Debrief so far: the bird's-eye replay of the run with the timeline, performance criteria, encounters and events](docs/readme/exercise-debrief.webp)
-*The debrief: replay, criteria, encounters and events.*
+![Debrief so far: the bird's-eye replay of the run with the timeline, performance criteria and encounters](docs/readme/exercise-debrief.webp)
+*The debrief: replay, criteria and encounters.*
 
 The criteria are this exercise's guides, not STCW, COLREG or IMO numbers, and
 the debrief is formative feedback, not a validated assessment of competence.
@@ -413,7 +413,7 @@ trainee on her own bridge and every ship in the others' traffic.
   <img src="docs/readme/mp-guest.webp" width="49%" alt="The guest's ferry bridge window with the host's container ship ahead">
 </p>
 
-*One exercise on two computers: the host's bridge (left) and the guest's (right).*
+*One multiplayer exercise: the host's bridge (left) and the guest's (right).*
 
 - **Host.** In the setup dialog choose *Host a multiplayer exercise*, the area
   and the conditions, your ship and its name for AIS, then *Open the exercise*.
