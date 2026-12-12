@@ -74,6 +74,9 @@ test('display categories add layers: Base ⊂ Standard ⊂ All', () => {
   // Routeing systems are Standard (MSC.232(82) app. 2); Display Base cannot be switched off.
   assert.ok(!layerVisible('tss', base) && layerVisible('tss', std));
   assert.equal(layerVisible('safetyContour', { category: 'all', custom: { safetyContour: false } }), true);
+  // The chart opens on IMO ALL.
+  assert.equal(DEFAULT_SETTINGS.category, 'all');
+  assert.ok(layerVisible('soundings', DEFAULT_SETTINGS));
 });
 
 test('view transform round-trips in every orientation', () => {

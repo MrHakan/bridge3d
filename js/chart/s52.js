@@ -48,8 +48,9 @@ export function layerVisible(layer, settings) {
   return CATEGORIES.indexOf(settings.category) >= CATEGORIES.indexOf(need);
 }
 
+// The chart opens on IMO ALL; STND DISP (js/ecdis.js) still returns to the IMO Standard Display.
 export const DEFAULT_SETTINGS = Object.freeze({
-  palette: 'day', category: 'standard', custom: null,
+  palette: 'day', category: 'all', custom: null,
   shades: 4, shallowPattern: false,
   shallowContour: 2, safetyContour: 30, deepContour: 30, safetyDepth: 30
 });
