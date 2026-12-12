@@ -1377,6 +1377,109 @@ try {
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
+  await step('screens: two screens hold the radar and the ECDIS in one window, three give each its own, and the windows dock back', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    await page.evaluate(() => { localStorage.removeItem('bridge3d.screens'); localStorage.removeItem('bridge3d.panes'); });
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    const box = (p, sel) => p.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, height: r.height }; }, sel);
+    const pressed = () => page.evaluate(() => document.querySelector('[data-screens][aria-pressed="true"]')?.dataset.screens);
+    assert.equal(await pressed(), '1');
+    assert.equal(await page.isHidden('#screens-note'), true, 'nothing to offer on a first visit');
+    const win0 = await box(page, '#window-panel');
+    // Two screens, in a browser without the Window Management API: one window, the radar and the ECDIS side by side.
+    await page.evaluate(() => { window.getScreenDetails = undefined; });
+    const [pair] = await Promise.all([page.waitForEvent('popup'), page.click('[data-screens="2"]')]);
+    pair.on('pageerror', (e) => errors.push(`popup pageerror: ${e.message}`));
+    await pair.waitForSelector('#stations[data-popout="ecdis-radar"] > #ecdis-panel', { state: 'attached' });
+    await pair.waitForSelector('#stations > #radar-panel', { state: 'attached' });
+    await pair.waitForFunction(() => document.querySelector('#radar-canvas').clientWidth > 200 && document.querySelector('#ecdis-panel canvas')?.clientWidth > 200, null, { timeout: T(10000) });
+    const [e, r] = [await box(pair, '#ecdis-panel'), await box(pair, '#radar-panel')];
+    assert.ok(e.right <= r.left && Math.abs(e.height - r.height) < 2, `side by side: ${JSON.stringify([e, r])}`);
+    // A divider between them, over the gap; its arrows move it and give no helm order.
+    const split = await box(pair, '.pane-split-col');
+    assert.ok(split.left < e.right && split.right > r.left, 'the divider sits over the gap');
+    const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
+    await pair.focus('.pane-split-col');
+    await pair.keyboard.press('ArrowRight');
+    await pair.waitForFunction((w) => document.querySelector('#ecdis-panel').getBoundingClientRect().width > w + 10, e.width, { timeout: T(3000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), helm0);
+    // The steps: drag it to screen 2 and go full screen (the button is there).
+    assert.match(await pair.textContent('.pop-bar-text'), /^Drag this window to screen 2, then press Go full screen \(or F11/);
+    assert.equal(await pair.isVisible('.pop-bar .pop-fs'), true);
+    assert.match(await page.textContent('#screens-note'), /2 screens: Drag the radar and ECDIS window to screen 2, then press Go full screen or F11/);
+    // The page keeps the 3D window and the conning, and the window takes the room the displays had.
+    assert.equal(await page.$('#stations > #ecdis-panel'), null);
+    assert.equal(await page.$('#stations > #radar-panel'), null);
+    assert.ok((await box(page, '#window-panel')).height > win0.height * 1.6, 'the 3D window takes the displays\' room');
+    assert.equal(await pressed(), '2');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('bridge3d.screens'))), { count: 2 });
+    // Keys work in that window too.
+    await page.evaluate(() => { bridge3d.session.own.helm = 10; });
+    await pair.evaluate(() => document.activeElement?.blur());
+    await pair.keyboard.press('x');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 0, 'midships from the two-screen window');
+    // Three screens, with the API stubbed (real placement is checked by hand): the page's screen is 1,
+    // the ECDIS goes on the next screen to the right, the radar on the one after, each filling its screen.
+    await page.evaluate(() => {
+      const scr = (left, label) => ({ left, top: 0, width: 1920, height: 1080, availLeft: left, availTop: 0, availWidth: 1920, availHeight: 1040, label });
+      const one = scr(0, 'one'), two = scr(1920, 'two'), three = scr(3840, 'three');
+      window.getScreenDetails = async () => ({ currentScreen: one, screens: [three, one, two] });
+      const open = window.open.bind(window);
+      globalThis.opened = [];
+      window.open = (...a) => { globalThis.opened.push(a[2]); return open(...a); };
+    });
+    const pops = [];
+    const onPop = (p) => { pops.push(p); p.on('pageerror', (err) => errors.push(`popup pageerror: ${err.message}`)); };
+    page.on('popup', onPop);
+    await Promise.all([pair.waitForEvent('close'), page.click('[data-screens="3"]')]);
+    await page.waitForFunction(() => bridge3d.panes.windowOf('ecdis') === 'ecdis' && bridge3d.panes.windowOf('radar') === 'radar', null, { timeout: T(10000) });
+    page.off('popup', onPop);
+    assert.equal(pops.length, 2, 'two windows from one click');
+    assert.deepEqual(await page.evaluate(() => globalThis.opened), ['popup,left=1920,top=0,width=1920,height=1040', 'popup,left=3840,top=0,width=1920,height=1040']);
+    const [ecdisWin, radarWin] = pops;
+    await ecdisWin.waitForSelector('#stations > #ecdis-panel', { state: 'attached' });
+    assert.equal(await ecdisWin.$('#radar-panel'), null);
+    await radarWin.waitForSelector('#stations > #radar-panel', { state: 'attached' });
+    assert.equal(await radarWin.$('#ecdis-panel'), null);
+    assert.match(await ecdisWin.textContent('.pop-bar-text'), /^On screen 2: press Go full screen/);
+    assert.match(await radarWin.textContent('.pop-bar-text'), /^On screen 3: press Go full screen/);
+    assert.match(await page.textContent('#screens-note'), /3 screens: the ECDIS is on screen 2 and the radar is on screen 3/);
+    assert.equal(await pressed(), '3');
+    // Closing a window docks its panel back into the page.
+    await ecdisWin.close();
+    await page.waitForSelector('#stations > #ecdis-panel', { state: 'attached', timeout: T(5000) });
+    assert.equal(await pressed(), '1');
+    assert.equal(await page.isHidden('#screens-note'), true, 'the steps go with their windows');
+    await radarWin.close();
+    await page.waitForSelector('#stations > #radar-panel', { state: 'attached', timeout: T(5000) });
+    assert.equal((await page.textContent('#radar-panel .pop-btn')).trim(), 'POP OUT');
+    // The choice is kept: the next start offers it, and opens nothing until it is clicked.
+    const pages0 = context.pages().length;
+    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await ready(page);
+    await page.waitForSelector('#screens-note:not([hidden])', { timeout: T(5000) });
+    assert.match(await page.textContent('#screens-note'), /Last time the bridge was laid out over 3 screens/);
+    assert.deepEqual(await page.evaluate(() => bridge3d.panes.out), []);
+    assert.equal(context.pages().length, pages0, 'no window opened on its own');
+    await page.evaluate(() => { window.getScreenDetails = undefined; });
+    const again = [];
+    const onAgain = (p) => again.push(p);
+    page.on('popup', onAgain);
+    await page.click('.screens-actions button');
+    await page.waitForFunction(() => bridge3d.panes.windowOf('ecdis') === 'ecdis' && bridge3d.panes.windowOf('radar') === 'radar', null, { timeout: T(10000) });
+    page.off('popup', onAgain);
+    assert.equal(again.length, 2);
+    // One screen brings both back and closes their windows.
+    await Promise.all([...again.map((p) => p.waitForEvent('close')), page.click('[data-screens="1"]')]);
+    await page.waitForSelector('#stations > #ecdis-panel', { state: 'attached', timeout: T(5000) });
+    await page.waitForSelector('#stations > #radar-panel', { state: 'attached', timeout: T(5000) });
+    assert.equal(await pressed(), '1');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('bridge3d.screens'))), { count: 1 });
+    await page.evaluate(() => { localStorage.removeItem('bridge3d.screens'); localStorage.removeItem('bridge3d.panes'); });
+  });
+
   await step('controls: an order on a key of the trainee\'s choice, and a controller\'s wheel and lever', async () => {
     await page.evaluate(() => localStorage.removeItem('bridge3d.input'));
     await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);

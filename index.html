@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.12</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.13</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -49,6 +49,12 @@
       <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
+    <div class="screens" role="group" aria-label="Screens">
+      <span class="screens-label" aria-hidden="true">Screens</span>
+      <button type="button" data-screens="1" aria-pressed="true" aria-label="1 screen" title="One screen: the ECDIS and the radar in this page (the layouts on the left)">1</button>
+      <button type="button" data-screens="2" aria-pressed="false" aria-label="2 screens" title="Two screens: the radar and the ECDIS side by side in one window, full screen on screen 2">2</button>
+      <button type="button" data-screens="3" aria-pressed="false" aria-label="3 screens" title="Three screens: the ECDIS full screen on screen 2, the radar on screen 3">3</button>
+    </div>
     <div class="simctl">
       <span id="sim-time" class="mono" title="Elapsed time">00:00:00</span>
       <button type="button" id="btn-pause" aria-pressed="false" title="Pause (Space)">Pause</button>
@@ -68,6 +74,12 @@
       New version ready. <button type="button" id="update-reload">Reload</button>
     </div>
   </header>
+  <!-- Under the bar, in the page's flow: it covers none of the panels. -->
+  <div id="screens-note" class="screens-note" role="status" hidden>
+    <p class="screens-text"></p>
+    <span class="screens-actions"></span>
+    <button type="button" class="screens-close" aria-label="Hide this line" title="Hide this line">×</button>
+  </div>
 
   <main id="stations" data-layout="bridge">
     <section id="window-panel" class="panel" aria-label="Bridge window">

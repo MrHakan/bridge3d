@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { paneGrid, SPLIT_DEFAULT } from '../js/panes.js';
+import { paneGrid, windowGrid, SPLIT_DEFAULT, PAIR } from '../js/panes.js';
+import { orderScreens, screenPlan, windowSteps, pageSteps, SCREEN_LAYOUTS } from '../js/screens.js';
 
 const none = new Set();
 
@@ -46,4 +47,45 @@ test('on a narrow page a single station keeps a usable height over the conning',
   assert.equal(g.rows, 'minmax(min(420px, 40vh), 1fr) max-content');
   // Wide, it shares the height as before.
   assert.equal(paneGrid('radar', none, SPLIT_DEFAULT, false).rows, 'minmax(0, 1fr) auto');
+});
+
+test('the two-screen window puts the ECDIS and the radar side by side at the chart share', () => {
+  const g = windowGrid(['ecdis', 'radar'], { col: 0.6 });
+  assert.equal(g.areas, '"ecdis radar"');
+  assert.equal(g.cols, 'minmax(0, 0.6000fr) minmax(0, 0.4000fr)');
+  assert.equal(g.rows, 'minmax(0, 1fr)');
+  // Once one of them is docked, the other fills the window.
+  assert.deepEqual(windowGrid(['radar'], { col: 0.6 }), { areas: '"radar"', rows: 'minmax(0, 1fr)', cols: 'minmax(0, 1fr)' });
+});
+
+const scr = (left, top = 0, w = 1920, h = 1080) => ({ left, top, width: w, height: h, availLeft: left, availTop: top + 25, availWidth: w, availHeight: h - 25 });
+
+test('screens: the page\'s screen is screen 1, the others follow left to right', () => {
+  const a = scr(-1920), b = scr(0), c = scr(1920), d = scr(1920, -1080);
+  // The page on the middle screen: it is 1, then the left one, then those on the right (top first).
+  assert.deepEqual(orderScreens([c, a, b, d], b), [b, a, d, c]);
+  // A current screen given as a copy is still found.
+  assert.deepEqual(orderScreens([a, b], { ...a }), [a, b]);
+  assert.deepEqual(orderScreens([c, a], null), [a, c]);
+});
+
+test('screens: each layout\'s windows go on screens 2 and 3, in their usable area', () => {
+  assert.deepEqual(SCREEN_LAYOUTS[1], []);
+  const ordered = [scr(0), scr(1920), scr(3840)];
+  const two = screenPlan(2, ordered);
+  assert.equal(two.length, 1);
+  assert.equal(two[0].key, PAIR);
+  assert.deepEqual(two[0].names, ['ecdis', 'radar']);
+  assert.deepEqual(two[0].at, { left: 1920, top: 25, width: 1920, height: 1055 });
+  const three = screenPlan(3, ordered);
+  assert.deepEqual(three.map((p) => [p.key, p.screen, p.at.left]), [['ecdis', 2, 1920], ['radar', 3, 3840]]);
+  // Without the API (or a screen too few) a window has no place, and its steps say how to finish.
+  const loose = screenPlan(3, [scr(0), scr(1920)]);
+  assert.equal(loose[1].at, null);
+  assert.match(windowSteps(screenPlan(3)[0], 'none'), /^Drag this window to screen 2, then press Go full screen \(or F11/);
+  assert.match(windowSteps(three[1], ''), /^On screen 3: press Go full screen/);
+  assert.match(pageSteps(3, screenPlan(3), 'none'), /Drag the ECDIS window to screen 2 and the radar window to screen 3, then press Go full screen or F11 in each/);
+  assert.match(pageSteps(2, screenPlan(2), 'refused'), /Window placement was not allowed, so drag the radar and ECDIS window to screen 2/);
+  assert.match(pageSteps(3, loose, '', 2), /the browser found 2: the ECDIS is on screen 2; place the radar window/);
+  assert.match(pageSteps(3, three, ''), /the ECDIS is on screen 2 and the radar is on screen 3/);
 });
