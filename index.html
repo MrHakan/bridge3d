@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.13</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.14</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -385,7 +385,7 @@
         <label class="check"><input type="checkbox" name="voice" value="on" checked> Spoken alerts (training)</label>
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul and Çanakkale Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a></p>
-      <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Over the Internet the page loads PeerJS (from unpkg or jsDelivr), which finds the other browsers through the PeerJS broker and public STUN servers. Two tabs of one browser stay in this browser.</p>
+      <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Over the Internet the page loads PeerJS (from unpkg or jsDelivr), which finds the other browsers through the PeerJS broker and public STUN servers. Two tabs of one browser stay in this browser. An exercise the instructor lists in the site's open lobbies puts its code, its area and the instructor's ship's name on public relays until it starts.</p>
       <div class="actions">
         <button type="button" id="setup-cancel">Cancel</button>
         <button type="submit" id="setup-submit" class="primary">Start</button>
@@ -408,6 +408,7 @@
         </div>
         <button type="button" id="muster-copy">Copy invite link</button>
       </div>
+      <label id="muster-list-row" class="muster-list" hidden><input type="checkbox" id="muster-list"> List it in the site's open lobbies: anyone there sees the code, the area and your ship's name, and can join, until the exercise starts</label>
       <p id="muster-brief" class="muster-brief"></p>
       <div class="roster-wrap">
         <table class="roster">

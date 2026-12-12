@@ -13,7 +13,7 @@ import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
 import { createClock } from '../js/net/clock.js';
 import { createRemoteTraffic, STALE_S } from '../js/net/mirror.js';
 import { createHub } from './helpers/fake-net.mjs';
-import { roomCode, inviteLink, netplayUrl, loadNetplay, NETPLAY_VERSION } from '../js/net/link.js';
+import { roomCode, inviteLink, netplayUrl, loadNetplay, listRoom, NETPLAY_VERSION } from '../js/net/link.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -395,6 +395,26 @@ test('net link: room codes, invite links, where netplay is, and a netplay of ano
   try {
     globalThis.Netplay = { VERSION: NETPLAY_VERSION + 1, host() {}, join() {} };
     await assert.rejects(loadNetplay('x'), /reload the page/);
+  } finally { globalThis.Netplay = was; }
+});
+
+test('net link: an exercise on the site\'s open lobby list: its area and the host\'s name, while it musters', async () => {
+  const was = globalThis.Netplay;
+  const calls = [];
+  const L = { announce(s, opts) { calls.push({ options: { ...s.gameOptions }, opts }); return (s.listing = { stop() { s.listing = null; } }); } };
+  let lobbies = () => Promise.resolve(L);
+  const link = (o = {}) => ({ isHost: true, alive: true, state: 'lobby', gameOptions: {}, listing: null, ...o });
+  try {
+    globalThis.Netplay = { VERSION: NETPLAY_VERSION, host() {}, join() {}, loadLobbies: () => lobbies() };
+    const l = link();
+    const listing = await listRoom(l, { area: 'canakkale', name: 'Capt Demo' });
+    assert.equal(listing, l.listing);
+    assert.deepEqual(calls, [{ options: { area: 'canakkale' }, opts: { name: 'Capt Demo' } }]);
+    // A room that is not (or no longer) a host's open lobby is not listed.
+    for (const o of [{ isHost: false }, { alive: false }, { state: 'game' }]) assert.equal(await listRoom(link(o), { area: 'istanbul' }), null);
+    assert.equal(calls.length, 1);
+    lobbies = () => Promise.reject(new Error('the open lobby list did not load'));
+    await assert.rejects(listRoom(link(), {}), /^Error: The open lobby list could not be reached: The open lobby list did not load\.$/);
   } finally { globalThis.Netplay = was; }
 });
 

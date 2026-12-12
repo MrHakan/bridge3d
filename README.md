@@ -364,6 +364,11 @@ trainee on her own bridge and every ship in the others' traffic.
 - **Join.** *Join a multiplayer exercise* with the code (or open the invite
   link), your ship and its name. The area and the conditions are the
   instructor's.
+- **Open lobbies.** The instructor of an Internet exercise can tick *List it in
+  the site's open lobbies* in the muster: the exercise shows on the open lobby
+  list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's
+  ship's name, with its area, until it starts, fills or the instructor leaves.
+  *Join* there opens this page in the site's games window on that exercise.
 - **One exercise.** The instructor's station runs the traffic and the clock:
   pause and time warp are the instructor's, and the instructor's station judges
   collisions between ships. Every ship has her seat's MMSI and call sign on

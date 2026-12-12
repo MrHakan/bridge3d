@@ -36,10 +36,10 @@ import { summariseEncounters } from './colreg/debrief.js';
 import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } from './net/session.js';
 import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
-import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
+import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.13';
+export const APP_VERSION = '0.15.14';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -1494,6 +1494,8 @@ async function hostExercise(data, turn = app.netTurn) {
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
   net.offs.push(host.on('vhf', (m) => hearVhf(m)));
   watchLink(net);
+  // On the site's open lobby list or off it (the list itself takes it off when the exercise fills).
+  net.offs.push(link.on('listing', () => paintMuster()));
   status(`Exercise ${net.code} open: share the code or the invite link, then Start exercise.`);
   showMuster();
 }
@@ -1502,6 +1504,8 @@ async function hostExercise(data, turn = app.netTurn) {
 async function startNetExercise() {
   const net = app.net;
   if (!net?.host || net.host.phase !== 'muster') return;
+  // Netplay never sees this exercise start, so its open lobby listing is taken off here.
+  net.link.listing?.stop('started');
   $('#muster').close();
   // The set-up's options with the weather as the instructor left it in the muster.
   await startSession({ ...net.opts, ...net.host.conditions }, { net: net.host.prepare() });
@@ -1573,6 +1577,7 @@ function leaveNet() {
   for (const off of net.offs.splice(0)) off();
   if (app.layout === 'instructor') setLayout('bridge');
   resetVhf();
+  net.link.listing?.stop('left');
   (net.host ?? net.station).close();
   try { net.link.leave(); } catch (err) { console.warn('[net] leave', err); }
   // A run that was the exercise's is over where it is: alone, with no referee, it can't go on (the
@@ -1618,11 +1623,43 @@ function paintMuster() {
     : 'Waiting for the instructor\'s set-up…';
   $('#muster-start').hidden = !net.host || net.host.phase !== 'muster';
   $('#muster-wait').hidden = !net.station || !!net.session;
+  // Strangers can join an Internet exercise only, and only while it musters.
+  $('#muster-list-row').hidden = !listable(net);
+  // While the list loads the box stays as ticked.
+  if (!net.listingBusy) $('#muster-list').checked = !!net.link.listing;
+  $('#muster-list').disabled = !!net.listingBusy;
+}
+
+const listable = (net) => !!net?.host && net.mode === 'auto' && net.host.phase === 'muster';
+
+/** Puts the host's exercise on the site's open lobby list, or takes it off. */
+async function listExercise(on) {
+  const net = app.net;
+  if (!listable(net)) return;
+  if (!on) {
+    net.link.listing?.stop('hidden');
+    status(`Exercise ${net.code} is off the open lobbies: only the code gets in now.`);
+    return;
+  }
+  net.listingBusy = true;
+  paintMuster();
+  try {
+    const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor' });
+    // Started or left while the list loaded: not listed after all.
+    if (app.net !== net || !listable(net)) { listing?.stop(app.net === net ? 'started' : 'left'); return; }
+    if (listing) status(`Exercise ${net.code} is in the site's open lobbies until it starts.`);
+  } catch (err) {
+    if (app.net === net) status(err.message, 'warning');
+  } finally {
+    net.listingBusy = false;
+    if (app.net === net) paintMuster();
+  }
 }
 
 function bindMuster() {
   $('#muster-start').addEventListener('click', () => startNetExercise());
   $('#muster-close').addEventListener('click', () => $('#muster').close());
+  $('#muster-list').addEventListener('change', (e) => listExercise(e.target.checked));
   $('#muster-leave').addEventListener('click', () => {
     const host = !!app.net?.host;
     if (host && app.net.seats.length > 1 && !confirm('Leave the exercise? It ends for every station.')) return;

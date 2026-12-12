@@ -560,6 +560,78 @@ try {
     }
   });
 
+  await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    // The site's open lobby list (mrhakan.github.io games/lobbies.js, which netplay loads from
+    // /games/) stands in as a stub that logs what it is asked: the real one is on public relays.
+    await ctx.route('**/games/lobbies.js', (route) => route.fulfill({ contentType: 'text/javascript', body: `(() => {
+      const NP = window.Netplay, log = window.listingLog = [];
+      NP.Lobbies = { announce(s, opts) {
+        if (s.listing) return s.listing;
+        const a = { stop(why) { if (s.listing !== a) return; s.listing = null; log.push(['stop', why]); s.emit('listing', null); } };
+        log.push(['announce', s.code, s.state, s.gameOptions && s.gameOptions.area, opts && opts.name]);
+        s.listing = a;
+        s.on('closed', () => a.stop('left'));
+        s.emit('listing', a);
+        return a;
+      } };
+    })();` }));
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Capt%20Demo&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="canakkale"])');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      assert.equal(await host.isVisible('#muster-list'), false, 'not offered in this browser: no stranger can join that');
+      // Netplay's local transport stands in for the Internet's (the tests make no third-party
+      // requests): the muster offers the list for an Internet exercise.
+      await host.evaluate(() => { bridge3d.net.mode = 'auto'; document.querySelector('#muster-close').click(); });
+      await host.click('#net-chip');
+      await host.waitForSelector('#muster[open] #muster-list');
+      assert.equal(await host.isChecked('#muster-list'), false, 'listed only when the instructor says so');
+      await host.check('#muster-list');
+      await host.waitForFunction(() => globalThis.listingLog?.length === 1 && bridge3d.net.link.listing && !document.querySelector('#muster-list').disabled);
+      assert.deepEqual(await host.evaluate(() => listingLog), [['announce', code, 'lobby', 'canakkale', 'Capt Demo']]);
+      assert.match(await host.textContent('#status'), /open lobbies until it starts/);
+      // Off the list and back on it.
+      await host.uncheck('#muster-list');
+      await host.waitForFunction(() => !bridge3d.net.link.listing);
+      await host.check('#muster-list');
+      await host.waitForFunction(() => listingLog.length === 3 && bridge3d.net.link.listing);
+      assert.deepEqual((await host.evaluate(() => listingLog)).slice(1), [['stop', 'hidden'], ['announce', code, 'lobby', 'canakkale', 'Capt Demo']]);
+
+      // A trainee comes in the way a listing's join does on the site: its games window on the room.
+      const guest = watch(await ctx.newPage());
+      await open(guest, `${srv.url}?embed=1&room=${code}&play=join&net=local&name=Sea%20Cat&no3d=1&fx=lite`);
+      await guest.waitForSelector('#setup[open]');
+      assert.equal(await guest.inputValue('select[name="play"]'), 'join');
+      assert.equal(await guest.inputValue('input[name="room"]'), code);
+      await guest.click('#setup-submit');
+      await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      assert.equal(await guest.isVisible('#muster-list'), false, 'a trainee has no listing to give');
+
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      assert.deepEqual((await host.evaluate(() => listingLog)).slice(3), [['stop', 'started']], 'off the list once the exercise starts');
+      assert.equal(await host.evaluate(() => bridge3d.net.link.listing), null);
+      await host.click('#net-chip');
+      await host.waitForSelector('#muster[open]');
+      assert.equal(await host.isVisible('#muster-list'), false, 'and not offered again under way');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
