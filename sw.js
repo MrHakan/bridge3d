@@ -169,4 +169,19 @@ async function navigation(request) {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
+  // Models a first visit loaded before this worker controlled it: cached here, so that a failed
+  // fetch (offline meanwhile) never reaches the page's console.
+  if (event.data?.type === 'CACHE_MODELS' && Array.isArray(event.data.urls)) event.waitUntil(cacheModels(event.data.urls));
 });
+
+async function cacheModels(urls) {
+  const cache = await caches.open(MODELS_CACHE);
+  for (const href of urls) {
+    if (typeof href !== 'string' || !href.startsWith(MODELS_ROOT) || href.includes('?')) continue;
+    try {
+      if (await cache.match(href)) continue;
+      const response = await fetch(href);
+      if (response.ok && response.status === 200 && response.type === 'basic') await cache.put(href, response);
+    } catch { /* offline: the next online visit caches it on use */ }
+  }
+}

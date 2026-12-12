@@ -12,8 +12,15 @@ export function createModels(THREE) {
   let disposed = false;
   const loader = new GLTFLoader();
 
+  // Offline, only the files already cached are asked for: a miss would be a failed request.
+  const offline = globalThis.navigator?.onLine === false;
+  const at = async (url) => {
+    if (offline && !(await globalThis.caches?.match(url).catch(() => null))) throw new Error(`${url}: offline, not cached`);
+    return url;
+  };
+
   async function loadOne(entry) {
-    const gltf = await loader.loadAsync(new URL(entry.file.replace(/^models\//, ''), BASE).href);
+    const gltf = await loader.loadAsync(await at(new URL(entry.file.replace(/^models\//, ''), BASE).href));
     let mesh = null;
     gltf.scene.traverse((o) => { if (!mesh && o.isMesh) mesh = o; });
     if (!mesh) throw new Error(`No mesh in ${entry.file}`);
@@ -30,7 +37,7 @@ export function createModels(THREE) {
   }
 
   const ready = (async () => {
-    const response = await fetch(new URL('manifest.json', BASE));
+    const response = await fetch(await at(new URL('manifest.json', BASE).href));
     if (!response.ok) throw new Error(`models/manifest.json: ${response.status}`);
     const entries = await response.json();
     const loaded = await Promise.allSettled(entries.map(loadOne));

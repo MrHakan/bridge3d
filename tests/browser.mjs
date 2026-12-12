@@ -741,10 +741,23 @@ try {
         const name = (await caches.keys()).find((n) => n.includes('shell-v'));
         return (await (await caches.open(name)).keys()).filter((r) => r.url.includes('/assets/environment/')).length === 2;
       }, T(15000), 'the terrain atlases this first visit used are cached once the service worker controls it');
+      // The textured models are in (full FX) before the network goes: offline, the page asks only for
+      // the ones the worker has cached, so no request fails.
+      await until(() => !bridge3d.view3d?.models || bridge3d.view3d.models.loaded > 0, T(30000), 'the models are in');
       await ctx.setOffline(true);
       await first.reload();
       await ready(first);
       assert.equal(await first.evaluate(() => bridge3d.area.id), 'istanbul');
+      const offlineModels = await first.evaluate(async () => {
+        const name = (await caches.keys()).find((n) => n.includes('models-'));
+        const cached = name ? (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length : 0;
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        for (let i = 0; i < 100 && !bridge3d.view3d; i++) await wait(100);
+        for (let i = 0; i < 100 && bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached; i++) await wait(100);
+        return { online: navigator.onLine, cached, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
+      });
+      assert.equal(offlineModels.online, false);
+      if (offlineModels.loaded !== null) assert.equal(offlineModels.loaded, offlineModels.cached, JSON.stringify(offlineModels));
       // The notices are cached too, and are served as themselves rather than as the app page.
       const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
       assert.match(notices, /EMODnet Digital Bathymetry/);
