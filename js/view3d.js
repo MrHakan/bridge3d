@@ -36,7 +36,20 @@ export const LOOK_LIMITS = Object.freeze({ pitchMin: -25, pitchMax: 20, fovMin: 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
  */
-export async function createView3d({ host, entries, lite = false }) {
+/** True on a software WebGL renderer (SwiftShader, llvmpipe): no GPU to spare for big textures. */
+function softwareRenderer(renderer) {
+  try {
+    const gl = renderer.getContext();
+    let name = String(gl.getParameter(gl.RENDERER) ?? '');
+    if (/^WebKit WebGL$/i.test(name)) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
+    }
+    return /swiftshader|llvmpipe|softpipe|software/i.test(name);
+  } catch { return false; }
+}
+
+export async function createView3d({ host, entries, lite = false, models: modelsWanted = null }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
     return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
@@ -61,14 +74,21 @@ export async function createView3d({ host, entries, lite = false }) {
   const look = { yaw: 0, pitch: -1.5, fov: 48 };
   const visuals = new Map();
   const tmp = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const tmpPos = new THREE.Vector3();
   let world = null;
   let aids = null;
   let worldArea = null;
   let chartBridges = null;
   let cityLights = null;
   let shore = null;
-  // Textured ships, shore buildings and wheelhouse furniture: the full 3D only.
-  const models = scene.lite ? null : createModels(THREE);
+  // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
+  // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
+  // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
+  // sets it.
+  const modelTier = ['hd', 'std', 'none'].includes(modelsWanted) ? modelsWanted
+    : softwareRenderer(renderer) ? (scene.lite ? 'none' : 'std') : (scene.lite ? 'std' : 'hd');
+  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd' });
   models?.ready.then(() => {
     if (!models.size) return;
     for (const v of visuals.values()) fitModel(v);
@@ -151,6 +171,57 @@ export async function createView3d({ host, entries, lite = false }) {
     v.built.group.add(v.model);
   }
 
+  /*
+   * Lite FX: the ship nearest the middle of the binoculars, within HD_RANGE, swaps to its HD
+   * file; it goes back to the standard one when the binoculars come down or move off it.
+   */
+  const HD_RANGE = 6000;
+  let hdFocus = null;
+  let hdCheck = 0;
+  function wearHd(v, on) {
+    if (!v?.model) return;
+    const key = v.model.userData.model;
+    if (on) {
+      if (v.hdWanted) return;
+      v.hdWanted = true;
+      models.hd(key).then((m) => {
+        if (!m || !v.hdWanted || !v.model) return;
+        v.model.geometry = m.geometry;
+        v.model.material = m.material;
+        v.hdOn = true;
+      });
+    } else if (v.hdWanted) {
+      v.hdWanted = false;
+      const std = models.get(key);
+      if (v.hdOn && std) { v.model.geometry = std.geometry; v.model.material = std.material; }
+      v.hdOn = false;
+      models.release(key);
+    }
+  }
+  function focusHd(elapsed) {
+    if (!models || models.hdSet || !models.size) return;
+    if (look.fov > 20) { if (hdFocus) { wearHd(hdFocus, false); hdFocus = null; } return; }
+    if (elapsed - hdCheck < 0.4) return;
+    hdCheck = elapsed;
+    camera.getWorldDirection(tmpDir);
+    let best = null, bestScore = Infinity;
+    const limit = Math.cos(Math.min(look.fov, 20) * RAD * 0.6);
+    for (const v of visuals.values()) {
+      if (!v.model) continue;
+      v.holder.getWorldPosition(tmpPos).sub(camera.position);
+      const d = tmpPos.length();
+      if (d > HD_RANGE || d < 1) continue;
+      const c = tmpPos.dot(tmpDir) / d;
+      if (c < limit) continue;
+      const score = (1 - c) * 1e4 + d * 1e-3;
+      if (score < bestScore) { bestScore = score; best = v; }
+    }
+    if (best === hdFocus) return;
+    if (hdFocus) wearHd(hdFocus, false);
+    hdFocus = best;
+    if (best) wearHd(best, true);
+  }
+
   function addShore(area) {
     shore = buildShore(THREE, models, area, world.group.getObjectByName('town'));
     world.group.add(shore.group);
@@ -177,6 +248,8 @@ export async function createView3d({ host, entries, lite = false }) {
   }
 
   function disposeVisual(v) {
+    if (v === hdFocus) hdFocus = null;
+    wearHd(v, false);
     disposeConfiguration(v);
     v.cabin?.dispose();
     v.near?.dispose();
@@ -469,6 +542,7 @@ export async function createView3d({ host, entries, lite = false }) {
     ownVisual.cabin.group.visible = !outside && look.fov > 20;
     if (!outside) ownVisual.near.setDaylight(dayMix);
     if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed);
+    focusHd(f.elapsed);
     terrainMat.update(camera.position);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
@@ -1029,7 +1103,8 @@ export async function createView3d({ host, entries, lite = false }) {
     get models() {
       if (!models) return null;
       const fitted = [...visuals.values(), ownVisual].filter((v) => v?.model).length;
-      return { loaded: models.size, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0 };
+      const hd = [...visuals.values()].filter((v) => v.hdOn).map((v) => v.model.userData.model);
+      return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0 };
     },
     get renders() { return renders; },
     get mobCinematic() { return mobCinematic; },

@@ -170,27 +170,49 @@ try {
     assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
   });
 
-  await step('3D window: textured ships, shore buildings and wheelhouse furniture in full FX, none in Lite', async () => {
+  await step('3D window: HD models in full FX; the standard set in Lite, HD in the binoculars', async () => {
     const asked = [];
-    const onRequest = (r) => { if (new URL(r.url()).pathname.includes('/models/')) asked.push(r.url()); };
+    const onRequest = (r) => { const p = new URL(r.url()).pathname; if (p.endsWith('.glb')) asked.push(p); };
     page.on('request', onRequest);
+    const manifest = JSON.parse((await import('node:fs')).readFileSync(new URL('../models/manifest.json', import.meta.url), 'utf8'));
     try {
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite`);
+      // The runner's software WebGL would get a step less (none in Lite, the standard set in full FX):
+      // ?models= gives these pages what a GPU gets.
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite&models=std`);
       await ready(page);
-      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
-      assert.equal(await page.evaluate(() => bridge3d.view3d.models), null);
-      assert.deepEqual(asked, [], 'Lite FX loads no models');
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day`);
+      await page.waitForFunction((n) => bridge3d.view3d?.models?.loaded === n, manifest.length, { timeout: T(60000) });
+      assert.equal(await page.evaluate(() => bridge3d.view3d.models.hdSet), false);
+      assert.ok(asked.length && asked.every((p) => !p.includes('/models/hd/')), `Lite FX loads the standard set: ${asked.filter((p) => p.includes('/models/hd/'))}`);
+      // A ship 1.5 km dead ahead, in the binoculars: it wears its HD file, and gives it back after.
+      const key = await page.evaluate(() => {
+        const { own, traffic } = bridge3d.session;
+        const s = traffic.ships.find((t) => t.alive !== false);
+        const h = own.heading * Math.PI / 180;
+        s.e = own.e + 1500 * Math.sin(h); s.n = own.n + 1500 * Math.cos(h); s.pose0 = null;
+        bridge3d.view3d.setLook({ yaw: 0, pitch: 0, fov: 9 });
+        return s.spec.type;
+      });
+      await page.waitForFunction((k) => bridge3d.view3d.models.hd.includes(k), key, { timeout: T(30000) });
+      assert.ok(asked.some((p) => p.endsWith(`/models/hd/ships/${key}.glb`)), `HD ${key} asked for`);
+      await shot(page, 'models-lite-binoculars.png');
+      await page.evaluate(() => bridge3d.view3d.setLook({ fov: 48 }));
+      await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
+
+      asked.length = 0;
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
       const got = await page.evaluate(() => {
         const v = bridge3d.view3d, { scene } = v.scene;
         const models = [];
         scene.traverse((o) => { if (o.name === 'ship-model') models.push({ visible: o.visible, siblings: o.parent.children.filter((c) => c !== o && c.visible).length }); });
-        return { ...v.models, traffic: v.ships, models, town: scene.getObjectByName('town')?.visible };
+        let gear = 0;
+        scene.traverse((o) => { if (o.name === 'deck-gear') gear++; });
+        return { ...v.models, traffic: v.ships, models, gear, town: scene.getObjectByName('town')?.visible };
       });
-      const total = (await import('node:fs')).readFileSync(new URL('../models/manifest.json', import.meta.url), 'utf8');
-      assert.equal(got.loaded, JSON.parse(total).length, JSON.stringify(got));
+      assert.equal(got.loaded, manifest.length, JSON.stringify(got));
+      assert.equal(got.hdSet, true);
+      assert.ok(asked.length && asked.every((p) => p.includes('/models/hd/')), `full FX loads the HD set only: ${asked.filter((p) => !p.includes('/models/hd/'))}`);
       // Every ship, the own one (for the recovery camera) too, wears its model instead of the procedural hull.
       assert.equal(got.ships, got.traffic + 1, JSON.stringify(got));
       assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));

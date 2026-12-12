@@ -1,13 +1,13 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.15.14';
+const APP_VERSION = '0.15.15';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
 const SHELL_CACHE = `${CACHE_PREFIX}shell-v${APP_VERSION}`;
 const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
-// The textured models (about 11 MB, models/): only the full 3D asks for them, so they are cached on
-// first use and kept across app versions until MODELS_VERSION changes with the set.
-const MODELS_VERSION = '1';
+// The textured models (models/: the standard set for Lite FX, models/hd/ for full FX) are cached on
+// first use and kept across app versions until MODELS_VERSION changes with the sets.
+const MODELS_VERSION = '2';
 const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 
 const APP_SHELL = [
@@ -171,11 +171,11 @@ async function navigation(request) {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
   // A first visit loaded the models before this worker controlled it: the worker caches the whole
-  // set here, so that a failed fetch (offline meanwhile) never reaches the page's console.
-  if (event.data?.type === 'CACHE_MODELS') event.waitUntil(cacheModels());
+  // set that FX level uses here, so that a failed fetch (offline meanwhile) never reaches the console.
+  if (event.data?.type === 'CACHE_MODELS') event.waitUntil(cacheModels(event.data.set === 'hd' ? 'hd' : 'std'));
 });
 
-async function cacheModels() {
+async function cacheModels(set) {
   const cache = await caches.open(MODELS_CACHE);
   const store = async (href) => {
     const response = await fetch(href);
@@ -187,8 +187,8 @@ async function cacheModels() {
     const manifestURL = `${MODELS_ROOT}manifest.json`;
     const manifest = (await cache.match(manifestURL)) ?? (await store(manifestURL));
     if (!manifest) return;
-    for (const { file } of await manifest.json()) {
-      const href = absolute(`./${file}`);
+    for (const entry of await manifest.json()) {
+      const href = absolute(`./${(set === 'hd' && entry.hd?.file) || entry.file}`);
       if (href.startsWith(MODELS_ROOT) && !(await cache.match(href))) await store(href);
     }
   } catch { /* offline: the next online visit caches them on use */ }

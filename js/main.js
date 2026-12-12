@@ -39,7 +39,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.14';
+export const APP_VERSION = '0.15.15';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -55,7 +55,7 @@ const pad3 = (v) => String(Math.round(norm360(v)) % 360).padStart(3, '0');
 const app = {
   version: APP_VERSION,
   session: null, area: null, areas: new Map(), entries: [],
-  layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false,
+  layout: 'bridge', view3d: null, ecdis: null, radar: null, lite: false, modelSet: null,
   frames: 0, lastFrame: 0, ready: false,
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
   bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), fogSound: createFogSound(), routeStats: newRouteStats(),
@@ -896,7 +896,7 @@ const binoculars = (fov) => fov <= 20;
 async function init3d() {
   const host = $('#view3d');
   const { createView3d } = await import('./view3d.js');
-  app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite });
+  app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
@@ -2554,12 +2554,12 @@ async function registerWorker() {
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
     // install) before the service worker takes the page over, so they would never be cached. Once it
     // does, ask again for the atlases this page used (Lite FX uses none), and have the worker itself
-    // fetch the models, so the full 3D has them offline.
+    // fetch the model set this FX level uses (HD in full FX), so the 3D window has it offline.
     if (!navigator.serviceWorker.controller) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         const used = performance.getEntriesByType('resource').map((e) => e.name);
         for (const name of used) if (name.includes('/assets/environment/')) fetch(name).catch(() => {});
-        if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS' });
+        if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS', set: app.view3d?.models?.hdSet ? 'hd' : 'std' });
       }, { once: true });
     }
     const offer = () => {
@@ -2585,6 +2585,7 @@ async function registerWorker() {
 async function boot() {
   const params = new URLSearchParams(location.search);
   app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
+  app.modelSet = params.get('models');
   document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {

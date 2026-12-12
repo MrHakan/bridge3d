@@ -13,6 +13,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-0076-723d-a538-c211f98fdc05"
+    },
+    "hd": {
+      "file": "models/hd/ships/container.glb",
+      "bytes": 1336388
     }
   },
   {
@@ -29,6 +33,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-04f1-763e-8e6d-ad7599e90255"
+    },
+    "hd": {
+      "file": "models/hd/ships/coaster.glb",
+      "bytes": 1076796
     }
   },
   {
@@ -45,6 +53,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-09c4-7235-833a-b615dd6a25e2"
+    },
+    "hd": {
+      "file": "models/hd/ships/ferry.glb",
+      "bytes": 1344640
     }
   },
   {
@@ -61,6 +73,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-0e3a-73d1-89ff-3a0bfc38f012"
+    },
+    "hd": {
+      "file": "models/hd/ships/tug.glb",
+      "bytes": 877528
     }
   },
   {
@@ -70,13 +86,91 @@
     "lengthM": 180,
     "widthM": 32.4,
     "heightM": 46,
-    "faces": 9178,
-    "bytes": 714140,
+    "faces": 4837,
+    "bytes": 463268,
     "materials": 1,
     "credits": 24,
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-133c-7260-ba9a-f01cc770c761"
+    },
+    "hd": {
+      "file": "models/hd/ships/tanker.glb",
+      "bytes": 938964
+    },
+    "deck": {
+      "from": -53,
+      "to": 78.5,
+      "gear": "tanker",
+      "profile": [
+        [-53, 6, 15.541],
+        [-51, 6.001, 15.541],
+        [-49, 6.002, 16.113],
+        [-47, 6.003, 16.113],
+        [-45, 6.004, 16.113],
+        [-43, 6.005, 16.113],
+        [-41, 6.005, 16.113],
+        [-39, 6.006, 16.113],
+        [-37, 6.007, 16.113],
+        [-35, 6.008, 16.15],
+        [-33, 6.009, 16.15],
+        [-31, 6.01, 16.15],
+        [-29, 6.011, 16.15],
+        [-27, 6.012, 16.15],
+        [-25, 6.013, 16.15],
+        [-23, 6.014, 16.15],
+        [-21, 6.014, 16.002],
+        [-19, 6.015, 16.002],
+        [-17, 6.016, 16.002],
+        [-15, 6.017, 16.002],
+        [-13, 6.018, 16.002],
+        [-11, 6.019, 16.002],
+        [-9, 6.02, 16.002],
+        [-7, 6.021, 16.157],
+        [-5, 6.022, 16.157],
+        [-3, 6.023, 16.157],
+        [-1, 6.023, 16.157],
+        [1, 6.024, 16.157],
+        [3, 6.025, 16.157],
+        [5, 6.026, 16.157],
+        [7, 6.027, 16.153],
+        [9, 6.028, 16.153],
+        [11, 6.029, 16.153],
+        [13, 6.03, 16.153],
+        [15, 6.031, 16.153],
+        [17, 6.032, 16.153],
+        [19, 6.032, 16.084],
+        [21, 6.033, 16.084],
+        [23, 6.034, 16.084],
+        [25, 6.035, 16.084],
+        [27, 6.036, 16.084],
+        [29, 6.037, 16.084],
+        [31, 6.038, 16.084],
+        [33, 6.039, 16.084],
+        [35, 6.04, 16.084],
+        [37, 6.041, 16.084],
+        [39, 6.041, 16.084],
+        [41, 6.042, 16.084],
+        [43, 6.043, 16.084],
+        [45, 6.044, 16.027],
+        [47, 6.045, 16.027],
+        [49, 6.046, 16.027],
+        [51, 6.047, 16.027],
+        [53, 6.048, 16.027],
+        [55, 6.049, 16.027],
+        [57, 6.05, 15.825],
+        [59, 6.1, 15.825],
+        [61, 6.2, 15.825],
+        [63, 6.3, 15.825],
+        [65, 6.4, 15.401],
+        [67, 6.5, 15.401],
+        [69, 6.6, 15.401],
+        [71, 6.7, 14.096],
+        [73, 6.8, 14.096],
+        [75, 6.9, 14.096],
+        [77, 7.129, 14.096],
+        [78.5, 7.3, 12.913]
+      ]
     }
   },
   {
@@ -93,6 +187,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-182b-7155-a2af-2727cc8df077"
+    },
+    "hd": {
+      "file": "models/hd/ships/bulk.glb",
+      "bytes": 1061344
     }
   },
   {
@@ -109,6 +207,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-1cbc-72f8-8b0e-36c991aa8677"
+    },
+    "hd": {
+      "file": "models/hd/ships/lng.glb",
+      "bytes": 1050204
     }
   },
   {
@@ -125,6 +227,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-2147-71c8-963b-94365b9bb749"
+    },
+    "hd": {
+      "file": "models/hd/ships/cruise.glb",
+      "bytes": 1609116
     }
   },
   {
@@ -141,6 +247,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-2ae9-701e-86b4-9c212a7960c7"
+    },
+    "hd": {
+      "file": "models/hd/ships/trawler.glb",
+      "bytes": 1001232
     }
   },
   {
@@ -157,6 +267,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-300b-7386-8efc-0e191a01ae17"
+    },
+    "hd": {
+      "file": "models/hd/ships/pilot.glb",
+      "bytes": 412904
     }
   },
   {
@@ -173,6 +287,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-34c0-71c0-83ed-02f9ece27dd9"
+    },
+    "hd": {
+      "file": "models/hd/ships/barge.glb",
+      "bytes": 344264
     }
   },
   {
@@ -189,6 +307,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-3933-71c7-a6d4-7b070db393dd"
+    },
+    "hd": {
+      "file": "models/hd/ships/motorboat.glb",
+      "bytes": 420228
     }
   },
   {
@@ -205,6 +327,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-3fec-714c-97af-c80d4e0e6d92"
+    },
+    "hd": {
+      "file": "models/hd/ships/sailboat.glb",
+      "bytes": 418120
     }
   },
   {
@@ -221,6 +347,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-451e-7376-bc83-0a047b45b339"
+    },
+    "hd": {
+      "file": "models/hd/bridge/bridge_console.glb",
+      "bytes": 379976
     }
   },
   {
@@ -237,6 +367,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-49bc-77f8-8549-51c2adfa678c"
+    },
+    "hd": {
+      "file": "models/hd/bridge/helm_stand.glb",
+      "bytes": 208384
     }
   },
   {
@@ -253,6 +387,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-4dfc-7493-8c2b-d2bc80aabb7e"
+    },
+    "hd": {
+      "file": "models/hd/bridge/bridge_chair.glb",
+      "bytes": 287064
     }
   },
   {
@@ -269,6 +407,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-5273-751e-b026-3e1f53ba794a"
+    },
+    "hd": {
+      "file": "models/hd/bridge/engine_telegraph.glb",
+      "bytes": 227160
     }
   },
   {
@@ -285,6 +427,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-56e2-7052-ab88-ddd5ae923e4b"
+    },
+    "hd": {
+      "file": "models/hd/bridge/chart_table.glb",
+      "bytes": 213976
     }
   },
   {
@@ -301,6 +447,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-5bf4-7729-b9c4-154ccc5adcc0"
+    },
+    "hd": {
+      "file": "models/hd/bridge/overhead_panel.glb",
+      "bytes": 233200
     }
   },
   {
@@ -317,6 +467,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-6081-70ab-b2e4-a7b0e2822911"
+    },
+    "hd": {
+      "file": "models/hd/shore/yali_a.glb",
+      "bytes": 294392
     }
   },
   {
@@ -333,6 +487,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-6533-739b-8b97-51fa1a6b830a"
+    },
+    "hd": {
+      "file": "models/hd/shore/yali_b.glb",
+      "bytes": 458840
     }
   },
   {
@@ -349,6 +507,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-69ed-76c6-9bac-4c36a6d893fb"
+    },
+    "hd": {
+      "file": "models/hd/shore/apartment_a.glb",
+      "bytes": 272144
     }
   },
   {
@@ -365,6 +527,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-6fa5-727c-8b4c-b8326b871a49"
+    },
+    "hd": {
+      "file": "models/hd/shore/apartment_b.glb",
+      "bytes": 407528
     }
   },
   {
@@ -381,6 +547,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-748b-7282-b75d-f33f4ce0c800"
+    },
+    "hd": {
+      "file": "models/hd/shore/house_tile.glb",
+      "bytes": 371532
     }
   },
   {
@@ -397,6 +567,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-78f8-770b-9ad5-5523c030bb63"
+    },
+    "hd": {
+      "file": "models/hd/shore/mosque.glb",
+      "bytes": 554924
     }
   },
   {
@@ -413,6 +587,10 @@
     "task": {
       "resource": "image-to-3d",
       "id": "01a26795-839d-72ee-956d-fdfa5e802453"
+    },
+    "hd": {
+      "file": "models/hd/shore/tower_glass.glb",
+      "bytes": 376136
     }
   }
 ]
