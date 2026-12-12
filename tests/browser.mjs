@@ -1285,6 +1285,49 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
+    await ready(page);
+    // Stopped, with the strait to herself: the watch at the radio, not the passage.
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; });
+    const run = (sec) => page.evaluate((n) => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + n; while (s.time < end && !s.result) s.step(); }, sec);
+    // 6 opens the station; the terminal is still logged in to AOR-E, below the horizon here.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.waitForSelector('#gmdss-panel:not([hidden])', { timeout: T(5000) });
+    assert.equal(await page.getAttribute('[data-layout-btn="gmdss"]', 'aria-pressed'), 'true');
+    await page.waitForFunction(() => /NO SYNC/.test(document.querySelector('#satc .satc-status')?.textContent ?? ''), null, { timeout: T(5000) });
+    assert.match(await page.textContent('#satc .satc-screen'), /EMEA.*AOR-E|AOR-E.*EMEA/s);
+    await page.click('#satc input[name="satc-region"][value="IOR"]');
+    await page.click('#satc [data-satc="login"]');
+    await run(45);
+    await page.waitForSelector('#satc .satc-status [data-sync="true"]', { timeout: T(5000) });
+    // F3: the position report; F6: the PV test.
+    await page.click('#satc [data-page="posrep"]');
+    await page.click('#satc [data-satc="posrep"]');
+    await page.click('#satc [data-page="test"]');
+    await page.click('#satc [data-satc="pv"]');
+    await run(300);
+    // The distress relay raises the alarm and lights the GMDSS pip; reading it in F4 clears both.
+    await run(500);
+    await page.waitForFunction(() => bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'egc-distress'), null, { timeout: T(5000) });
+    await page.waitForSelector('#gmdss-pip.alarm:not([hidden])', { timeout: T(5000) });
+    await page.click('#satc [data-page="egc"]');
+    for (const uid of await page.$$eval('#satc .satc-egc', (l) => l.map((b) => b.dataset.satc).reverse())) await page.click(`#satc [data-satc="${uid}"]`);
+    await page.waitForSelector('#satc .satc-pre[data-priority="distress"]', { timeout: T(5000) });
+    assert.match(await page.textContent('#satc .satc-pre[data-priority="distress"]'), /MRCC ANKARA/);
+    await run(2);
+    await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'egc-distress' && (a.state === 'unack' || a.state === 'rectified')), null, { timeout: T(5000) });
+    assert.equal(await page.isHidden('#gmdss-pip'), true);
+    // The distress button: nothing without the cover lifted.
+    assert.equal(await page.isDisabled('#satc .satc-distress'), true);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['satc-login', 'satc-posrep', 'satc-pv', 'satc-egc']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await shot(page, 'gmdss.png');
+    await page.keyboard.press('Escape');
+  });
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

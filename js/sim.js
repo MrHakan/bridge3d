@@ -26,6 +26,7 @@ import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
+import { createSatC } from './gmdss/satc.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -61,7 +62,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** offChartS: off the chart this long ends the run (s). laneM: this far from a lane line is inside the
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
@@ -405,6 +406,12 @@ export function createSession(area, opts = {}) {
     seabed: area.seabed ?? scenario.seabed ?? 'mud', drill: o.sounder === 'drill',
     record: s.familiarise ? null : s.record, clock: () => s.time
   });
+  // The GMDSS station's Inmarsat-C terminal, where she is; the drill starts it as the last passage left it.
+  const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
+  s.satc = createSatC({
+    seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill', utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
+    record: s.familiarise ? null : s.record, clock: () => s.time
+  });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -541,6 +548,7 @@ export function createSession(area, opts = {}) {
       return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
     }
     stepSounder(dt, k, charted);
+    stepSatC(dt);
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
@@ -557,6 +565,13 @@ export function createSession(area, opts = {}) {
     }
     if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
     return null;
+  }
+
+  /** The Inmarsat-C terminal, with the GNSS fix: her position and her course and speed over the ground. */
+  function stepSatC(dt) {
+    const [lat, lon] = area.projection.toLatLon(own.e, own.n);
+    const [cog, sog] = overGround(own);
+    s.satc.step(dt, { lat, lon, cog, sog: sog / KN });
   }
 
   /**
