@@ -226,8 +226,8 @@ export function deckGear(THREE, model) {
  * Oil or chemical tanker. Meshy's accommodation came out as a blotchy box under a forest of lumps
  * (no funnel) and its foremast as a bent pole, so normalise.mjs cut the hull down to its deck from
  * stern to stem and this draws it all: on the cargo deck (`deck.cargo`) the cargo lines, catwalk,
- * manifold with hose cranes and tank hatches; the house aft (`deck.house`) with its funnel, radar
- * mast and free-fall lifeboat; the mooring winches aft; the windlasses and foremast forward.
+ * manifold with hose cranes and tank hatches; the house aft (`deck.house`) with its funnel and radar
+ * mast; the free-fall lifeboat and mooring winches on the poop; the windlasses and foremast forward.
  */
 function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   const [from, to] = deck.cargo ?? [deck.from, deck.to], L = to - from;
@@ -242,11 +242,17 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   for (let z = from + 3; z < lineEnd; z += 6) box('pipe', 4.2, 0.75, 0.35, 0, y0(z) + 0.4, z);
 
   // The fore-and-aft catwalk to starboard of the lines, from the house front to the forecastle: a
-  // walkway with toe plates and handrails on H-frames (two legs and a cross-tree) every 9 m, so it
-  // reads as a structure standing on the deck and not a line floating over it.
-  const cx = 3.6, ch = 2.7, cz0 = deck.house ? deck.house[1] : from;
-  for (let z = cz0; z < to - 2; z += 9) {
-    const z2 = Math.min(to - 2, z + 9);
+  // walkway with toe plates and handrails on H-frames (two legs and a cross-tree) every 9 m and at
+  // its fore end, so it reads as a structure standing on the deck and not a line floating over it.
+  const cx = 3.6, ch = 1.9, cz0 = deck.house ? deck.house[1] : from, cz1 = to - 2;
+  const frame = (z) => {
+    const a = y0(z) + ch;
+    for (const sx of [-0.56, 0.56]) rod('pipe', 0.16, [cx + sx, y0(z), z], [cx + sx, a - 0.15, z], 6);
+    box('pipe', 1.6, 0.25, 0.25, cx, a - 0.3, z);
+  };
+  frame(cz1);
+  for (let z = cz0; z < cz1; z += 9) {
+    const z2 = Math.min(cz1, z + 9);
     const a = y0(z) + ch, b = y0(z2) + ch, tilt = -Math.atan2(b - a, z2 - z);
     const g = new THREE.BoxGeometry(1.3, 0.3, z2 - z);
     g.rotateX(tilt);
@@ -258,9 +264,8 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
         const t = k / 3, zz = z + (z2 - z) * t, yy = a + (b - a) * t;
         rod('white', 0.045, [cx + sx, yy, zz], [cx + sx, yy + 1.05, zz], 3, true);
       }
-      rod('pipe', 0.16, [cx + sx * 0.9, y0(z), z], [cx + sx * 0.9, a - 0.15, z], 6);
     }
-    box('pipe', 2.2, 0.3, 0.3, cx, a - 0.3, z);
+    frame(z);
   }
 
   // The manifold amidships: cross-overs to both sides, valves, and a hose crane on each side.
@@ -291,35 +296,72 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   }
   if (!deck.house) return;
 
-  // The house aft: six decks, the wheelhouse with its wings, the funnel and the radar mast.
-  const DECK = 2.9, [h0] = deck.house;
-  house({ THREE, deck, parts, box, rod, y0, half }, { decks: 6, funnel: [6.2, 8, 5.2] });
-
-  // The free-fall lifeboat on its ramp over the house's after end, bow down towards the stern.
-  // The ramp is carried off the house wall by a strut each side; the hoist frame stands over its head.
-  const tilt = -0.55, lz = h0 - 4.6, ly = y0(h0) + 2.4 * DECK;
-  const boat = new THREE.SphereGeometry(1, 12, 6);
-  parts.orange.push(boat.scale(1.6, 1.5, 4.8).rotateX(tilt).translate(0, ly + 1.3, lz));
-  const ramp = (dz) => [ly + 0.2 + Math.sin(-tilt) * dz, lz + Math.cos(-tilt) * dz];
-  const [yh, zh] = ramp(5.4), [yl, zl] = ramp(-4.6), [ym, zmid] = ramp(-2);
-  for (const sx of [-1.1, 1.1]) {
-    rod('white', 0.14, [sx, yh, zh], [sx, yl, zl], 4);
-    rod('white', 0.14, [sx, ym, zmid], [sx * 1.4, ly - 3.2, h0], 4);
-    rod('white', 0.16, [sx * 1.6, yh, zh], [sx * 1.6, yh + 4.4, zh - 1.6], 6);
-  }
-  box('white', 3.6, 0.3, 0.3, 0, yh + 4.4, zh - 1.6);
-
-  // The mooring deck aft: a winch each side, bitts, and a rail across the transom.
-  const zs = deck.from, ys = y0(zs);
+  // The house aft, stepped as a tanker's is: a plain deck and a deck of cabins the full plan, two
+  // more of cabins narrower and shorter aft, the wheelhouse on top with its wings out to the ship's
+  // sides. Abaft the wheelhouse a casing carries the funnel: tapered, raked aft, navy with a white
+  // band under the soot, two exhaust pipes out of its crown. Radar mast on the wheelhouse top.
+  const DECK = 2.9, [h0, h1] = deck.house, l = h1 - h0, base = y0((h0 + h1) / 2);
+  const beam = 2 * Math.min(half(h0), half(h1)), w = beam * 0.78, wu = beam * 0.65, lu = l - 3.5;
+  box('white', w, DECK, l, 0, base + DECK / 2, (h0 + h1) / 2);
+  cabins(THREE, parts, w, 1, l, base + DECK, (h0 + h1) / 2);
+  cabins(THREE, parts, wu, 2, lu, base + 2 * DECK, h1 - lu / 2);
+  box('white', w + 0.1, 0.18, l + 0.1, 0, base + 2 * DECK + 0.09, (h0 + h1) / 2);
+  const top = base + 4 * DECK, wl = 9, wz = h1 - wl / 2, ww = wu * 0.92;
+  box('white', ww, DECK, wl, 0, top + DECK / 2, wz);
+  box('glass', ww + 0.08, 0.9, wl + 0.08, 0, top + 1.75, wz);
+  box('soot', ww + 0.1, 0.25, wl + 0.1, 0, top + DECK + 0.12, wz);
+  box('white', beam - 0.6, 0.35, 3.2, 0, top + 0.18, h1 - 1.6);
+  box('white', beam - 0.6, 1.1, 0.12, 0, top + 0.9, h1 - 0.05);
   for (const sx of [-1, 1]) {
-    const x = sx * Math.min(6, half(zs + 7) - 4);
+    box('white', 0.12, 1.1, 3.2, sx * (beam / 2 - 0.3), top + 0.9, h1 - 1.6);
+    for (const z of [h1 - 0.5, h1 - 2.7]) rod('white', 0.12, [sx * wu / 2, top - 2.6, z], [sx * (beam / 2 - 0.5), top, z], 4);
+  }
+  const fz = h1 - wl - 3.4, cy = top + 2.5;
+  box('white', 5.2, 2.5, 6, 0, top + 1.25, fz);
+  // The stack in slices between heights (from the casing top): each a box tapered and raked aft.
+  const FH = 5.5, rake = 1.4, stack = (mat, ya, yb) => {
+    const g = new THREE.BoxGeometry(1, 1, 1), p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const t = (p.getY(i) < 0 ? ya : yb) / FH;
+      p.setXYZ(i, p.getX(i) * (4.2 - t), cy + (p.getY(i) < 0 ? ya : yb), fz - t * rake + p.getZ(i) * (4.5 - 1.3 * t));
+    }
+    g.computeVertexNormals();
+    parts[mat].push(g);
+  };
+  stack('funnel', 0, FH - 1.8);
+  stack('white', FH - 1.8, FH - 1);
+  stack('soot', FH - 1, FH);
+  for (const sx of [-0.6, 0.6]) rod('soot', 0.4, [sx, cy + FH - 0.2, fz - rake], [sx, cy + FH + 0.8, fz - rake], 10);
+  const mt = top + DECK + 0.25, mh = 8.5;
+  rod('white', 0.22, [0, mt, wz], [0, mt + mh, wz], 8);
+  box('white', 5.5, 0.18, 0.35, 0, mt + mh - 1.9, wz);
+  box('white', 0.16, 0.16, 1.0, 0, mt + mh - 1.1, wz + 0.5);
+  box('soot', 3.8, 0.2, 0.3, 0, mt + mh - 0.95, wz + 1.0);
+  box('white', 0.16, 0.16, 1.3, 0, mt + mh - 4.4, wz - 0.65);
+  box('soot', 2.6, 0.2, 0.3, 0, mt + mh - 4.25, wz - 1.3);
+
+  // The poop deck aft: the free-fall lifeboat on its skid on the centre line, bow down over the
+  // transom, the skid on deck-seated legs and a hoist frame over its head; a mooring winch each
+  // side, bitts, and a rail across the transom either side of the skid.
+  const zs = deck.from, ys = y0(zs), slope = Math.tan(0.56), up = zs + 7.5, sh = 5.6;
+  const skid = (z) => ys + sh - (up - z) * slope;
+  for (const sx of [-1.1, 1.1]) {
+    rod('white', 0.14, [sx, skid(up), up], [sx, skid(zs - 1.5), zs - 1.5], 4);
+    for (const z of [up, zs + 3]) rod('pipe', 0.16, [sx * 1.4, y0(z), z], [sx, skid(z), z], 6);
+    rod('white', 0.16, [sx * 2, ys, up - 1.2], [sx * 2, ys + sh + 3.2, up - 1.2], 6);
+  }
+  box('white', 4.4, 0.3, 0.3, 0, ys + sh + 3.2, up - 1.2);
+  const bz = zs + 2.6, boat = new THREE.SphereGeometry(1, 12, 6);
+  parts.orange.push(boat.scale(1.4, 1.2, 4).rotateX(-0.56).translate(0, skid(bz) + 1.3, bz));
+  for (const sx of [-1, 1]) {
+    const x = sx * Math.min(7, half(zs + 7) - 4);
     box('cover', 2.2, 1.4, 3.2, x, y0(zs + 7) + 0.7, zs + 7);
     rod('soot', 0.75, [x - 1.6, y0(zs + 7) + 0.9, zs + 7], [x + 1.6, y0(zs + 7) + 0.9, zs + 7], 10);
     for (const dz of [2.5, 4.2]) rod('cover', 0.3, [sx * (half(zs + dz) - 1.5), ys, zs + dz], [sx * (half(zs + dz) - 1.5), ys + 0.8, zs + dz], 8);
+    const hs = half(zs) - 0.25;
+    rod('white', 0.04, [sx * 2.4, ys + 1, zs + 0.2], [sx * hs, ys + 1, zs + 0.2], 3, true);
+    rod('white', 0.03, [sx * 2.4, ys + 0.5, zs + 0.2], [sx * hs, ys + 0.5, zs + 0.2], 3, true);
   }
-  const hs = half(zs) - 0.25;
-  rod('white', 0.04, [-hs, ys + 1, zs + 0.2], [hs, ys + 1, zs + 0.2], 3, true);
-  rod('white', 0.03, [-hs, ys + 0.5, zs + 0.2], [hs, ys + 0.5, zs + 0.2], 3, true);
 
   // The forecastle: a windlass each side with its chain pipe to the hawse, bitts, a breakwater, and
   // the foremast with its lamp platform on the centre line.
@@ -334,7 +376,8 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   }
   box('white', 2 * (half(to) - 1.2), 1.3, 0.2, 0, y0(to) + 0.65, to);
   const mz = deck.to - 6, my = y0(mz);
-  rod('white', 0.35, [0, my, mz], [0, my + 11, mz], 10);
+  rod('white', 0.26, [0, my, mz], [0, my + 6, mz], 10);
+  rod('white', 0.18, [0, my + 6, mz], [0, my + 11, mz], 8);
   box('white', 2.2, 0.15, 1.6, 0, my + 8.2, mz);
   box('white', 3, 0.14, 0.2, 0, my + 10.2, mz);
 }
@@ -405,26 +448,33 @@ function containerDeck({ THREE, deck, parts, box, rod, y0, half }) {
 }
 
 /**
- * A container ship's accommodation: two decks of plain plating, five of cabins with a window each
- * 2.6 m, the wheelhouse on top with a glass band and its wings out to the ship's sides on brackets,
- * the funnel abaft it in the company blue and the radar mast.
+ * Decks of cabins as one block (w wide, l long, its floor at y): BoxGeometry's faces are +x, -x,
+ * +y, -y, +z, -z, four corners each. One window cell per deck and 2.6 m on the walls; the roof and
+ * floor sample plain plating.
  */
-function house({ THREE, deck, parts, box, rod, y0, half }, { decks = 7, funnel = [4.6, 6.5, 3.2] } = {}) {
-  const [z0, z1] = deck.house, zc = (z0 + z1) / 2, l = z1 - z0;
-  const DECK = 2.9, PITCH = 2.6, PLAIN = 2, n = decks, base = y0(zc), top = base + n * DECK;
-  const beam = 2 * Math.min(half(z0), half(z1)), w = beam * 0.78;
-  box('white', w, PLAIN * DECK, l, 0, base + PLAIN * DECK / 2, zc);
-  // The cabin decks: BoxGeometry's faces are +x, -x, +y, -y, +z, -z, four corners each. One
-  // window cell per deck and pitch on the walls; the roof samples plain plating.
-  const g = new THREE.BoxGeometry(w, (n - PLAIN) * DECK, l);
+function cabins(THREE, parts, w, decks, l, y, zc) {
+  const DECK = 2.9, PITCH = 2.6, g = new THREE.BoxGeometry(w, decks * DECK, l);
   const uv = g.getAttribute('uv'), across = [l, l, 0, 0, w, w];
   for (let f = 0; f < 6; f++) {
     for (let i = f * 4; i < f * 4 + 4; i++) {
       if (!across[f]) uv.setXY(i, 0.05, 0.9);
-      else uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(across[f] / PITCH)), uv.getY(i) * (n - PLAIN));
+      else uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(across[f] / PITCH)), uv.getY(i) * decks);
     }
   }
-  parts.house.push(g.translate(0, base + (PLAIN + n) * DECK / 2, zc));
+  parts.house.push(g.translate(0, y + decks * DECK / 2, zc));
+}
+
+/**
+ * A container ship's accommodation: two decks of plain plating, five of cabins with a window each
+ * 2.6 m, the wheelhouse on top with a glass band and its wings out to the ship's sides on brackets,
+ * the funnel abaft it in the company blue and the radar mast.
+ */
+function house({ THREE, deck, parts, box, rod, y0, half }) {
+  const [z0, z1] = deck.house, zc = (z0 + z1) / 2, l = z1 - z0;
+  const DECK = 2.9, PLAIN = 2, n = 7, base = y0(zc), top = base + n * DECK;
+  const beam = 2 * Math.min(half(z0), half(z1)), w = beam * 0.78;
+  box('white', w, PLAIN * DECK, l, 0, base + PLAIN * DECK / 2, zc);
+  cabins(THREE, parts, w, n - PLAIN, l, base + PLAIN * DECK, zc);
   // The wheelhouse at the block's fore end: white, a dark glass band round it, the roof.
   const wl = l * 0.55, wz = z1 - wl / 2, ww = w * 0.82;
   box('white', ww, DECK, wl, 0, top + DECK / 2, wz);
@@ -438,9 +488,9 @@ function house({ THREE, deck, parts, box, rod, y0, half }, { decks = 7, funnel =
     for (const z of [z1 - 0.5, z1 - 2.7]) rod('white', 0.12, [s * w / 2, top - 2.6, z], [s * (beam / 2 - 0.5), top, z], 4);
   }
   // The funnel clear abaft the wheelhouse, a soot band at its crown.
-  const [fw, fh, fl] = funnel, fz = z0 + 0.3 + fl / 2;
-  box('funnel', fw, fh, fl, 0, top + fh / 2, fz);
-  box('soot', fw + 0.1, 1.2, fl + 0.1, 0, top + fh + 0.6, fz);
+  const fz = z0 + 1.9;
+  box('funnel', 4.6, 6.5, 3.2, 0, top + 3.25, fz);
+  box('soot', 4.7, 1.2, 3.3, 0, top + 6.5 + 0.6, fz);
   // Radar mast on the wheelhouse top, clear of the funnel: a post, a yard and two scanners on
   // their arms.
   const mt = top + DECK + 0.25, mh = 8.5;
