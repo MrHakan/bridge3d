@@ -152,9 +152,9 @@ export function shipMesh(THREE, model, spec) {
  * metres, so it is fitted with the hull. `deck.profile` is [z, deck height, half-breadth] every
  * couple of metres from `from` to `to`. A container ship's `deck.bays` are its cargo blocks and
  * `deck.house` the accommodation between them (z from/to); `deck.cranes` are the crane pedestals
- * a bulk carrier keeps (z on the centre line). A cruise ship's and a tanker's cut takes the whole
- * superstructure: the profile is the hull's top and the gear is everything above it (a tanker's
- * `deck.cargo` is its cargo deck, `deck.house` the accommodation aft).
+ * a bulk carrier keeps (z on the centre line). For cruise ships and tankers, the cut removes the
+ * entire superstructure: the profile is the hull's top and the gear is everything above it (a
+ * tanker's `deck.cargo` is its cargo deck, `deck.house` the accommodation aft).
  */
 export function deckGear(THREE, model) {
   const deck = model.deck;
@@ -254,7 +254,7 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   for (let z = cz0; z < cz1; z += 9) {
     const z2 = Math.min(cz1, z + 9);
     const a = y0(z) + ch, b = y0(z2) + ch, tilt = -Math.atan2(b - a, z2 - z);
-    const g = new THREE.BoxGeometry(1.3, 0.3, z2 - z);
+    const g = new THREE.BoxGeometry(1.3, 0.3, Math.hypot(z2 - z, b - a));
     g.rotateX(tilt);
     parts.white.push(g.translate(cx, (a + b) / 2, (z + z2) / 2));
     for (const sx of [-0.62, 0.62]) {
@@ -302,7 +302,9 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   // band under the soot, two exhaust pipes out of its crown. Radar mast on the wheelhouse top.
   const DECK = 2.9, [h0, h1] = deck.house, l = h1 - h0, base = y0((h0 + h1) / 2);
   const beam = 2 * Math.min(half(h0), half(h1)), w = beam * 0.78, wu = beam * 0.65, lu = l - 3.5;
-  box('white', w, DECK, l, 0, base + DECK / 2, (h0 + h1) / 2);
+  // The plain deck reaches down to the deck plate at both ends (the deck rises forward).
+  const foot = Math.min(y0(h0), y0(h1));
+  box('white', w, base + DECK - foot, l, 0, (foot + base + DECK) / 2, (h0 + h1) / 2);
   cabins(THREE, parts, w, 1, l, base + DECK, (h0 + h1) / 2);
   cabins(THREE, parts, wu, 2, lu, base + 2 * DECK, h1 - lu / 2);
   box('white', w + 0.1, 0.18, l + 0.1, 0, base + 2 * DECK + 0.09, (h0 + h1) / 2);
@@ -352,15 +354,16 @@ function tankerDeck({ THREE, deck, parts, box, rod, y0, half }) {
   }
   box('white', 4.4, 0.3, 0.3, 0, ys + sh + 3.2, up - 1.2);
   const bz = zs + 2.6, boat = new THREE.SphereGeometry(1, 12, 6);
-  parts.orange.push(boat.scale(1.4, 1.2, 4).rotateX(-0.56).translate(0, skid(bz) + 1.3, bz));
+  parts.orange.push(boat.scale(1.4, 1.2, 4).rotateX(-0.56).translate(0, skid(bz) + 0.95, bz));
   for (const sx of [-1, 1]) {
     const x = sx * Math.min(7, half(zs + 7) - 4);
     box('cover', 2.2, 1.4, 3.2, x, y0(zs + 7) + 0.7, zs + 7);
     rod('soot', 0.75, [x - 1.6, y0(zs + 7) + 0.9, zs + 7], [x + 1.6, y0(zs + 7) + 0.9, zs + 7], 10);
     for (const dz of [2.5, 4.2]) rod('cover', 0.3, [sx * (half(zs + dz) - 1.5), ys, zs + dz], [sx * (half(zs + dz) - 1.5), ys + 0.8, zs + dz], 8);
-    const hs = half(zs) - 0.25;
+    const hs = half(zs + 0.2) - 0.25;
     rod('white', 0.04, [sx * 2.4, ys + 1, zs + 0.2], [sx * hs, ys + 1, zs + 0.2], 3, true);
     rod('white', 0.03, [sx * 2.4, ys + 0.5, zs + 0.2], [sx * hs, ys + 0.5, zs + 0.2], 3, true);
+    rod('white', 0.05, [sx * 2.4, ys, zs + 0.2], [sx * 2.4, ys + 1, zs + 0.2], 4);
   }
 
   // The forecastle: a windlass each side with its chain pipe to the hawse, bitts, a breakwater, and
