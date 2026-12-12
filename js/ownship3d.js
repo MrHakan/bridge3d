@@ -82,7 +82,7 @@ function forecastle(b, spec, deck, lite) {
   const y = deck(z) + 0.09;
   // Raised forecastle landing, twin windlasses and cable runs to the hawse.
   const width = B * (tug ? 0.58 : 0.65);
-  b.box(width, 0.65, L * 0.078, [0, y - 0.04, z], tug || ferry ? GREEN : RED);
+  b.box(width, 0.65, L * 0.078, [0, y - 0.04, z], tug || ferry || type === 'tanker' ? GREEN : RED);
   for (const s of SIDES) {
     const x = s * width * 0.258;
     if (!tug) {
@@ -302,77 +302,172 @@ function bays(b, spec, eye, deck, lite) {
   }
 }
 
-// A tanker's main deck from her bridge: the catwalk a little to port of the centre line, the cargo
-// and vapour lines to starboard of it on their supports, the manifold amidships with a hose crane
-// each side, mast risers, tank-cleaning hatches, and foam monitors on their platforms before the house.
+// A tanker's main deck from her bridge: the catwalk a little to port of the centre line, cargo,
+// inert-gas and fire lines on pipe-rack sleepers, the manifold amidships with hose cranes each
+// side, mast risers, cargo tank hatches, and foam monitors on railed platforms along the deck.
 function tankerDeck(b, spec, eyeZ, deck, lite) {
   const { L, B } = spec;
   const z0 = eyeZ + 5, z1 = L * 0.375, mid = (z0 + z1) / 2;
-  const PIPE = 0x8f9d92, CATWALK = 0x2f4a44;
+  const PIPE = 0xa6b0ac, PIPE_ALT = 0x8f9b98, CATWALK = 0x586664, FIRE = 0xb5392e, TRAY = 0x33403e;
   const run = (from, to, fn) => {
     // In lengths of at most 24 m, so each follows the deck's sheer.
     for (let z = from; z < to - 0.01; z += 24) { const e = Math.min(to, z + 24); fn((z + e) / 2, e - z); }
   };
   const cx = -B * 0.045;
+  // Fore-and-aft catwalk: grating deck, dark side stringers, white handrails on stanchions.
   run(z0, z1, (zm, len) => {
     const y = deck(zm) + 2.3;
-    b.box(1.25, 0.09, len, [cx, y, zm], CATWALK);
-    if (lite) return;
+    b.box(1.26, 0.10, len, [cx, y, zm], CATWALK);
     for (const s of SIDES) {
-      b.box(0.05, 0.05, len, [cx + s * 0.62, y + 1.05, zm], WHITE);
-      b.box(0.04, 0.04, len, [cx + s * 0.62, y + 0.55, zm], WHITE);
+      b.box(0.06, 0.16, len, [cx + s * 0.64, y + 0.04, zm], DARK);
+      if (lite) continue;
+      b.box(0.05, 0.05, len, [cx + s * 0.62, y + 1.06, zm], WHITE);
+      b.box(0.04, 0.04, len, [cx + s * 0.62, y + 0.56, zm], WHITE);
     }
   });
   for (let z = z0; z <= z1; z += 6) {
     const y = deck(z);
-    for (const s of SIDES) b.box(0.14, 2.3, 0.14, [cx + s * 0.5, y + 1.15, z], STEEL);
-    // A pipe support every 6 m: a low bent across the lines.
-    b.box(B * 0.16, 0.12, 0.25, [cx + 0.9 + B * 0.08, y + 0.35, z], DARK);
-  }
-  const lines = [[0.8, 0.62], [1.55, 0.62], [2.3, 0.56], [3.0, 0.42], [3.6, 0.3]];
-  for (const [dx, d] of lines) {
-    run(z0, z1, (zm, len) => b.cyl(d, len, d, [cx + 0.6 + dx, deck(zm) + 0.42 + d / 2, zm], PIPE, { rot: [Math.PI / 2, 0, 0] }));
-  }
-  // The manifold: the lines turned athwartships to the ship's side each way, with their valves.
-  const mz = mid + L * 0.02, my = deck(mz);
-  for (let i = 0; i < 4; i++) {
-    const z = mz + (i - 1.5) * 2.4;
-    b.cyl(0.5, B * 0.86, 0.5, [0, my + 1.0, z], PIPE, AXLE);
-    if (lite) continue;
     for (const s of SIDES) {
-      b.cyl(0.9, 0.18, 0.9, [s * B * 0.43, my + 1.0, z], DARK, AXLE);
-      b.box(0.5, 0.9, 0.5, [s * B * 0.3, my + 1.5, z], 0x3f6f63);
+      b.box(0.14, 2.3, 0.14, [cx + s * 0.52, y + 1.15, z], STEEL);
+      if (!lite) b.box(0.045, 1.08, 0.045, [cx + s * 0.62, y + 2.84, z], WHITE);
+    }
+    b.box(1.24, 0.12, 0.16, [cx, y + 2.20, z], STEEL);
+    // Pipe-rack sleeper bent across the cargo and vapour lines every 6 m.
+    b.box(4.6, 0.18, 0.28, [cx + 3.25, y + 0.36, z], DARK);
+    if (!lite) {
+      for (const px of [cx + 1.1, cx + 5.4]) b.box(0.16, 0.42, 0.24, [px, y + 0.21, z], DARK);
     }
   }
-  b.box(B * 0.88, 0.1, 11, [0, my + 0.08, mz], 0x3b4a45);
-  for (const s of SIDES) {
-    // The hose-handling crane abaft the manifold.
-    const x = s * B * 0.36, z = mz - 9, y = deck(z);
-    b.cyl(1.2, 7.5, 1.2, [x, y + 3.75, z], WHITE);
-    beam(b, [x, y + 7.2, z], [x - s * B * 0.2, y + 11.5, z + 12], 0.6, WHITE);
-    beam(b, [x - s * B * 0.2, y + 11.5, z + 12], [x - s * B * 0.21, y + 6, z + 12.5], 0.06, DARK);
+  // Longitudinal lines: red fire/foam main to port of catwalk; cargo mains and yellow IG line to starboard.
+  run(z0, z1, (zm, len) => b.cyl(0.28, len, 0.28, [cx - 0.96, deck(zm) + 0.55, zm], FIRE, { rot: [Math.PI / 2, 0, 0] }));
+  const lines = [
+    [0.95, 0.64, PIPE],
+    [1.75, 0.64, PIPE_ALT],
+    [2.55, 0.58, PIPE],
+    [3.35, 0.48, OCHRE],
+    [4.05, 0.36, PIPE_ALT]
+  ];
+  for (const [dx, d, col] of lines) {
+    run(z0, z1, (zm, len) => b.cyl(d, len, d, [cx + 0.6 + dx, deck(zm) + 0.46 + d / 2, zm], col, { rot: [Math.PI / 2, 0, 0] }));
   }
-  // Mast risers (vapour vents) and the tank-cleaning hatches over each tank.
+
+  // Midships cargo manifold: drip tray with coaming, athwartships headers, valves, flanges & risers.
+  const mz = mid + L * 0.02, my = deck(mz);
+  const trayW = B * 0.88, trayL = 12.8;
+  b.box(trayW, 0.10, trayL, [0, my + 0.06, mz], TRAY);
   for (const s of SIDES) {
-    const z = z0 + (z1 - z0) * 0.08, y = deck(z);
-    b.cyl(0.55, 9, 0.55, [s * B * 0.12, y + 4.5, z], WHITE);
-    b.cyl(0.9, 0.9, 0.9, [s * B * 0.12, y + 9.3, z], DARK);
+    b.box(trayW, 0.34, 0.14, [0, my + 0.22, mz + s * (trayL / 2)], DARK);
+    b.box(0.14, 0.34, trayL, [s * (trayW / 2), my + 0.22, mz], DARK);
+    // Yellow safety walkway strips fore and aft of the manifold.
+    if (!lite) b.box(trayW * 0.94, 0.04, 0.72, [0, my + 0.05, mz + s * (trayL / 2 + 1.0)], 0x455853);
+    if (!lite) b.box(trayW * 0.94, 0.045, 0.10, [0, my + 0.055, mz + s * (trayL / 2 + 1.42)], SAFETY);
   }
+  const manifoldHeaders = [
+    [-3.6, 0.54, PIPE, 0x3b6e62],
+    [-1.2, 0.54, PIPE_ALT, 0x3b6e62],
+    [1.2, 0.54, PIPE, 0x3b6e62],
+    [3.6, 0.46, OCHRE, OCHRE]
+  ];
+  for (const [dz, diam, col, valveCol] of manifoldHeaders) {
+    const z = mz + dz;
+    b.cyl(diam, B * 0.86, diam, [0, my + 1.12, z], col, AXLE);
+    // Vertical branch risers tying longitudinal mains into the transverse headers.
+    b.cyl(diam * 0.85, 0.78, diam * 0.85, [cx + 2.35, my + 0.78, z], col);
+    for (const s of SIDES) {
+      // Presentation flange, support stool and manifold valve body with handwheel.
+      b.cyl(diam * 1.7, 0.18, diam * 1.7, [s * B * 0.43, my + 1.12, z], DARK, AXLE);
+      b.box(0.24, 1.0, 0.32, [s * B * 0.37, my + 0.55, z], DARK);
+      if (lite) continue;
+      b.box(0.58, 0.96, 0.58, [s * B * 0.31, my + 1.38, z], valveCol);
+      b.cyl(0.14, 0.56, 0.14, [s * B * 0.31, my + 2.08, z], STEEL);
+      b.cyl(0.54, 0.08, 0.54, [s * B * 0.31, my + 2.36, z], SAFETY);
+    }
+  }
+
+  // Hose-handling cranes abaft the manifold (port and starboard).
+  for (const s of SIDES) {
+    const x = s * B * 0.35, z = mz - 10.5, y = deck(z);
+    const top = y + 5.6;
+    b.taper(0.82, 1.15, 5.6, [x, y + 2.8, z], WHITE);
+    b.cyl(2.15, 0.42, 2.15, [x, top, z], DARK);
+    b.cyl(2.26, 0.18, 2.26, [x, top + 0.28, z], OCHRE);
+    b.box(2.05, 2.25, 2.95, [x, top + 1.48, z - 0.35], OCHRE);
+    b.box(2.18, 0.18, 3.10, [x, top + 2.66, z - 0.35], SAFETY);
+    // Side operator cab facing forward toward the manifold.
+    b.box(0.95, 1.55, 1.45, [x - s * 1.18, top + 1.62, z + 0.32], WHITE);
+    b.box(1.00, 0.86, 1.50, [x - s * 1.18, top + 1.82, z + 0.32], 0x234053);
+    // Box-section ochre jib angled forward and slightly inboard over the manifold, with luffing stay & hook.
+    const heel = [x, top + 1.85, z + 0.95];
+    const tip = [x - s * B * 0.13, top + 6.4, z + 15.2];
+    const peak = [x, top + 4.9, z - 0.6];
+    beam(b, heel, tip, 0.68, OCHRE, 0.84);
+    b.cyl(0.74, 0.92, 0.74, tip, DARK, AXLE);
+    beam(b, [x, top + 2.6, z - 1.3], peak, 0.24, OCHRE);
+    beam(b, [x, top + 2.6, z + 0.7], peak, 0.24, SAFETY);
+    beam(b, peak, tip, 0.055, DARK);
+    // Hydraulic luffing ram & stowed hook block hanging cleanly beneath the jib head.
+    if (!lite) beam(b, [x, top + 0.6, z + 1.0], [x - s * B * 0.04, top + 3.4, z + 5.6], 0.26, STEEL);
+    const hookY = top + 2.4;
+    beam(b, tip, [tip[0], hookY, tip[2]], 0.05, DARK);
+    b.box(0.46, 0.68, 0.38, [tip[0], hookY - 0.34, tip[2]], SAFETY);
+    b.box(0.50, 0.16, 0.42, [tip[0], hookY - 0.18, tip[2]], DARK);
+  }
+
+  // Mast risers (cargo tank / inert-gas vent stacks) forward of the manifold, clear of the dead-ahead line.
+  for (const [rx, rz, h] of [[-B * 0.15, mz + 24, 10.5], [B * 0.16, mz + 62, 9.6]]) {
+    const y = deck(rz);
+    b.cyl(1.15, 0.35, 1.15, [rx, y + 0.18, rz], DARK);
+    b.cyl(0.56, h, 0.56, [rx, y + h / 2, rz], WHITE);
+    b.cyl(0.62, 0.75, 0.62, [rx, y + h * 0.78, rz], FIRE);
+    // Flame-arrestor vent head and angled base stays.
+    b.cyl(0.86, 0.72, 0.86, [rx, y + h + 0.36, rz], DARK);
+    b.cyl(1.04, 0.14, 1.04, [rx, y + h + 0.74, rz], WHITE);
+    if (!lite) {
+      for (const s of SIDES) beam(b, [rx + s * 1.4, y + 0.1, rz], [rx, y + h * 0.45, rz], 0.08, STEEL);
+    }
+  }
+
+  // Cargo tank access hatches, Butterworth plates and P/V valves over each of the 6 tank pairs.
   const tanks = 6, tankLen = (z1 - z0) / tanks;
   for (let k = 0; k < tanks; k++) {
     const z = z0 + tankLen * (k + 0.5), y = deck(z);
     for (const s of SIDES) {
-      b.cyl(1.1, 0.5, 1.1, [s * B * 0.28, y + 0.25, z], 0x3f6f63);
-      if (!lite) b.cyl(0.7, 0.9, 0.7, [s * B * 0.18, y + 0.45, z + tankLen * 0.3], DARK);
+      const hx = s * B * 0.27;
+      b.cyl(1.45, 0.56, 1.45, [hx, y + 0.28, z], STEEL);
+      b.cyl(1.56, 0.14, 1.56, [hx, y + 0.62, z], WHITE);
+      if (!lite) {
+        b.cyl(0.68, 0.92, 0.68, [s * B * 0.18, y + 0.46, z + tankLen * 0.28], DARK);
+        b.cyl(0.32, 0.78, 0.32, [s * B * 0.18, y + 1.16, z + tankLen * 0.28], WHITE);
+      }
     }
   }
-  // Foam monitors on their platforms either side before the house.
-  for (const s of SIDES) {
-    const z = z0 + 3, y = deck(z), x = s * B * 0.33;
-    b.box(2.2, 0.12, 2.2, [x, y + 2.6, z], DARK);
-    for (const k of SIDES) b.box(0.12, 2.6, 0.12, [x + k * 0.9, y + 1.3, z], STEEL);
-    b.cyl(0.35, 1.0, 0.35, [x, y + 3.1, z], RED);
-    beam(b, [x, y + 3.5, z], [x, y + 3.9, z + 1.6], 0.22, RED);
+
+  // Deck foam monitors on railed platforms flanking the catwalk and pipe rack along the cargo deck.
+  const monitorStations = [z0 + 30, mz - 17, mz + 36];
+  for (let mi = 0; mi < monitorStations.length; mi++) {
+    const z = monitorStations[mi];
+    if (z < z0 + 4 || z > z1 - 8) continue;
+    const y = deck(z);
+    const sides = mi === 1 ? [cx - 1.95, cx + 6.1] : [mi === 0 ? cx - 1.95 : cx + 6.1];
+    for (const x of sides) {
+      b.box(2.1, 0.12, 2.1, [x, y + 2.45, z], DARK);
+      for (const sx of SIDES) {
+        for (const sz of SIDES) {
+          b.box(0.11, 2.45, 0.11, [x + sx * 0.92, y + 1.22, z + sz * 0.92], STEEL);
+          if (!lite) b.box(0.045, 1.02, 0.045, [x + sx * 0.98, y + 2.98, z + sz * 0.98], WHITE);
+        }
+      }
+      if (!lite) {
+        for (const s of SIDES) {
+          b.box(2.02, 0.045, 0.045, [x, y + 3.46, z + s * 0.98], WHITE);
+          b.box(0.045, 0.045, 2.02, [x + s * 0.98, y + 3.46, z], WHITE);
+        }
+      }
+      b.cyl(0.30, 3.05, 0.30, [x, y + 1.52, z], FIRE);
+      b.cyl(0.40, 0.56, 0.40, [x, y + 3.10, z], FIRE);
+      beam(b, [x, y + 3.35, z], [x, y + 3.85, z + 1.75], 0.22, FIRE);
+      b.cyl(0.28, 0.22, 0.28, [x, y + 3.88, z + 1.82], SAFETY, { rot: [Math.PI / 2, 0, 0] });
+    }
   }
 }
 

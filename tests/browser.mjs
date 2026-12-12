@@ -481,7 +481,8 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
-  // Second group, the multiplayer exercises in their own tabs: about 400 s of CI's 1400 s.
+  // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
+  // Çanakkale Strait to the echo sounder drill.
   group = 2;
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
@@ -836,8 +837,8 @@ try {
     }
   });
 
-  // Third group: about 580 s of CI's 1400 s; the first, before the multiplayer steps, about 420 s.
-  group = 3;
+  // The second group goes on: Çanakkale, offline, targets and the drills (about 420 s of CI's
+  // 1500 s with the multiplayer steps above).
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
     await open(page, `${srv.url}?area=canakkale&seed=2`);
     await ready(page);
@@ -1274,6 +1275,9 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
+  // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
+  group = 3;
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);
