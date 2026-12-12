@@ -22,8 +22,8 @@ const errors = [];
 // short waits that suit a desktop are stretched there (BROWSER_TIMEOUT_SCALE overrides).
 const SLOW = Number(process.env.BROWSER_TIMEOUT_SCALE ?? (process.env.CI ? 4 : 1)) || 1;
 const T = (ms) => ms * SLOW;
-// BROWSER_GROUP=1 or 2 runs one half of the steps (CI runs the halves side by side, each well inside the
-// job's timeout); unset, every step. The second half starts with a step that opens its own link.
+// BROWSER_GROUP=1, 2 or 3 runs one third of the steps (CI runs them side by side, each well inside the
+// job's timeout); unset, every step. Groups 2 and 3 each start with a step that opens its own page.
 const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 let group = 1;
 
@@ -378,6 +378,8 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  // Second group, the multiplayer exercises in their own tabs: about 400 s of CI's 1400 s.
+  group = 2;
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -601,8 +603,8 @@ try {
     }
   });
 
-  // Second half: about 430 s of the 760 s on CI's software renderer, against 330 s before it.
-  group = 2;
+  // Third group: about 580 s of CI's 1400 s; the first, before the multiplayer steps, about 420 s.
+  group = 3;
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
     await open(page, `${srv.url}?area=canakkale&seed=2`);
     await ready(page);

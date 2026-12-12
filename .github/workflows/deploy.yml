@@ -29,15 +29,15 @@ jobs:
         run: npm run check
 
   browser:
-    # Two halves side by side: the whole suite had grown to about 14 of the 15 minutes on the runner's
-    # software renderer, and the push run on main timed out (the deploy was skipped).
-    name: Browser flows (${{ matrix.group }}/2)
+    # Three groups side by side: the suite runs about 1400 s of steps on the runner's software renderer, and
+    # the first of two halves had reached 15 of the 15 minutes on main (a timeout skips the deploy).
+    name: Browser flows (${{ matrix.group }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2]
+        group: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
