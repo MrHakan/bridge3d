@@ -12,6 +12,8 @@
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
+import { buildWheelhouse } from './wheelhouse3d.js';
+import { buildOwnShip } from './ownship3d.js';
 import { createTerrainMaterial } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
@@ -135,12 +137,22 @@ export async function createView3d({ host, entries, lite = false }) {
     holder.add(built.group);
     root.add(holder);
     const v = { ship, built, holder, isOwn, lights: [], shapes: null, entryId: undefined, phase: (ship.spec.seed % 1000) / 159, prevHeading: ship.heading, rot: 0, roll: 0 };
+    if (isOwn) {
+      // Keep the original exterior for the recovery camera. The cabin is a sibling
+      // of the near hull, never a child of the light-occluding geometry.
+      v.near = buildOwnShip(THREE, ship.spec, built.mounts, scene.lite);
+      v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite);
+      holder.add(v.near.group, v.cabin.group);
+      built.group.visible = false;
+    }
     setConfiguration(v, ship.entryId);
     return v;
   }
 
   function disposeVisual(v) {
     disposeConfiguration(v);
+    v.cabin?.dispose();
+    v.near?.dispose();
     v.built.dispose();
     v.holder.removeFromParent();
   }
@@ -232,7 +244,8 @@ export async function createView3d({ host, entries, lite = false }) {
     eyeLocal.copy(camera.position);
     holder.worldToLocal(eyeLocal);
     // A new visual (another ship or configuration) or another eye position starts a new cache.
-    const key = `${ownVisual.built.group.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
+    const structure = ownVisual.near.group.visible ? ownVisual.near.group : ownVisual.built.group;
+    const key = `${structure.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
     if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
     holder.getWorldQuaternion(shipTurn).invert();
     const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
@@ -247,7 +260,7 @@ export async function createView3d({ host, entries, lite = false }) {
       ray.near = 0.3;
       ray.far = ownVisual.ship.spec.L * 1.2;
       rayHits.length = 0;
-      ray.intersectObject(ownVisual.built.group, true, rayHits);
+      ray.intersectObject(structure, true, rayHits);
       near = rayHits.find((h) => opaque(h.object))?.distance ?? Infinity;
       occlusion.near.set(bucket, near);
     }
@@ -423,6 +436,12 @@ export async function createView3d({ host, entries, lite = false }) {
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
     updateCamera();
+    const outside = !!mobCinematic?.active;
+    ownVisual.built.group.visible = outside;
+    ownVisual.near.group.visible = !outside;
+    ownVisual.cabin.group.visible = !outside && look.fov > 20;
+    if (!outside) ownVisual.near.setDaylight(dayMix);
+    if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed);
     terrainMat.update(camera.position);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();

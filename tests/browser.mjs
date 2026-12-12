@@ -131,6 +131,45 @@ try {
     await shot(page, 'istanbul-bridge.png');
   });
 
+  await step('3D window: wheelhouse, own deck, light sightlines and Lite FX', async () => {
+    const counts = [];
+    for (const lite of [false, true]) {
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      const result = await page.evaluate(() => {
+        const v = bridge3d.view3d, { THREE, scene, camera } = v.scene;
+        const cabin = scene.getObjectByName('wheelhouse'), hull = scene.getObjectByName('ownship-near');
+        if (!cabin?.visible || !hull?.visible || cabin.parent !== hull.parent) return null;
+        bridge3d.session.paused = true;
+        // Aim one aid through a real mullion, not just through the empty pane.
+        // The second ray slopes down into the container stacks.
+        const origin = camera.position.clone();
+        const aim = (x, y) => cabin.localToWorld(new THREE.Vector3(x, y, 1)).sub(origin).normalize();
+        const ray = new THREE.Raycaster(origin, aim(0.86 / 2.06, 0));
+        const lights = v.aids.lights.slice(0, 2);
+        for (const [i, light] of lights.entries()) {
+          light.owner.floating = false;
+          light.sprite.position.copy(origin).addScaledVector(i ? aim(0, -0.18) : ray.ray.direction, 100);
+          light.sight = -1;
+        }
+        const triangles = (group) => group.children.reduce((n, m) => n + m.geometry.index.count / 3, 0);
+        return { layout: bridge3d.layout, lite: v.scene.lite, atEye: cabin.getWorldPosition(new THREE.Vector3()).distanceTo(origin) < 0.001,
+          hitsFrame: ray.intersectObject(cabin).length > 0, cabin: triangles(cabin), hull: triangles(hull) };
+      });
+      assert.ok(result?.atEye && result.hitsFrame, 'ship-fixed wheelhouse at the eye, with a mullion ahead');
+      assert.equal(result.layout, 'window');
+      assert.equal(result.lite, lite);
+      await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
+      assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
+      counts.push(result);
+      await page.keyboard.press('b');
+      await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });
+      assert.ok(await page.evaluate(() => bridge3d.view3d.scene.scene.getObjectByName('ownship-near').visible));
+    }
+    assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
+  });
+
   await step('quick start: fictional strait from the URL', async () => {
     await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
     await ready(page);
