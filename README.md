@@ -554,6 +554,14 @@ contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The Çanakkale
 Strait's traffic separation scheme is the exercise's own, laid along the
 mid-channel axis, not the charted one.
 
+**New session** picks the area on a chart-folio index: the Sea of Marmara with
+the Istanbul and Çanakkale charts framed where they lie, and a *Training
+waters* column with the fictional strait and the open sea, which shows the
+chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
+chart comes from `data/areas/previews.json`, a 24 kB file built by
+`node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
+domain) and the areas' own charts.
+
 ![Bridge layout in the Çanakkale Strait: the 1915 Çanakkale Bridge out of the window, the OpenStreetMap and EMODnet chart on the ECDIS and the strait on the radar](docs/readme/areas-canakkale.webp)
 *The Çanakkale Strait and the 1915 Çanakkale Bridge.*
 

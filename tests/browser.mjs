@@ -91,6 +91,17 @@ try {
   await step('setup dialog starts an Istanbul Strait session', async () => {
     await open(page, srv.url);
     await page.waitForSelector('#setup[open]');
+    // The areas are frames on the start chart: Istanbul's over the Bosphorus, north-east of Çanakkale's.
+    await page.waitForSelector('#area-chart.on-chart');
+    const box = async (id) => page.locator(`.area-card:has(input[value="${id}"])`).boundingBox();
+    const [ist, can] = [await box('istanbul'), await box('canakkale')];
+    assert.ok(ist.x > can.x + can.width && ist.y < can.y, 'Istanbul north-east of Çanakkale');
+    assert.match(await page.textContent('#area-caption'), /winding strait/);
+    // A radio group: the arrow keys move the choice and the caption follows.
+    await page.focus('input[name="area"][value="fictional"]');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
+    assert.match(await page.textContent('#area-caption'), /Bosphorus/);
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
     await page.selectOption('select[name="daylight"]', 'day');

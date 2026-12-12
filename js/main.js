@@ -41,8 +41,9 @@ import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from '.
 import { SETUP_CHOICES } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
+import { drawStartChart } from './start-chart.js';
 
-export const APP_VERSION = '0.15.25';
+export const APP_VERSION = '0.15.26';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -78,14 +79,32 @@ app.input = loadInput();
 
 /* ── Setup dialog ─────────────────────────────────────────────────────── */
 
+/** The start chart (js/start-chart.js) under the area frames, redrawn for the Imazu case chosen. */
+async function buildStartChart(f) {
+  let previews;
+  try { previews = await (await fetch('./data/areas/previews.json')).json(); }
+  catch { return; }   // the frames stay a plain list
+  const pct = (v, of) => `${(100 * v / of).toFixed(3)}%`;
+  const draw = () => {
+    const L = drawStartChart($('#area-canvas'), previews, { imazuCase: Number(f.elements.drill.value) || 1 });
+    for (const el of $('#area-cards').querySelectorAll('.area-card')) {
+      const r = L.frames[el.dataset.area];
+      if (r) Object.assign(el.style, { left: pct(r.x, L.width), top: pct(r.y, L.height), width: pct(r.w, L.width), height: pct(r.h, L.height) });
+    }
+  };
+  draw();
+  $('#area-chart').classList.add('on-chart');
+  f.elements.drill.addEventListener('change', draw);
+}
+
 function buildSetup() {
   const dlg = $('#setup');
   const f = $('#setup-form');
+  // The areas: frames on the start chart (a plain list until it has loaded, or if it cannot).
   $('#area-cards').innerHTML = AREA_LIST.map((a, i) => `
-    <label class="area-card">
-      <input type="radio" name="area" value="${a.id}" ${i === 0 ? 'checked' : ''}>
+    <label class="area-card" data-area="${a.id}">
+      <input type="radio" name="area" value="${a.id}" ${i === 0 ? 'checked' : ''} aria-describedby="area-caption">
       <span class="area-name">${esc(a.label)}</span>
-      <span class="area-brief">${esc(a.brief)}</span>
     </label>`).join('');
   f.elements.ship.innerHTML = Object.entries(OWN_SHIPS).map(([id, s]) => `<option value="${id}">${esc(s.label)}</option>`).join('');
   f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
@@ -116,12 +135,14 @@ function buildSetup() {
     f.elements.room.disabled = play !== 'join';
     f.elements.seed.disabled = play === 'join';
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
+    $('#area-caption').textContent = AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
   f.addEventListener('change', syncDrill);
   f.elements.room.addEventListener('input', () => { f.elements.room.value = roomCode(f.elements.room.value); });
   app.syncSetup = syncDrill;
   syncDrill();
+  buildStartChart(f);
   f.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f));

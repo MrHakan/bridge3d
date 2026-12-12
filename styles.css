@@ -6705,3 +6705,47 @@ html[data-daylight="night"] #vhf-send:hover {
     max-height: min(360px, calc(100dvh - 16px));
   }
 }
+
+/* ── Start chart: the areas as frames on a chart-folio index (js/start-chart.js) ── */
+#setup:has(.area-chart.on-chart) { width: min(1160px, calc(100vw - 18px)); max-width: none; }
+.setup-main { display: grid; grid-template-columns: minmax(0, 680px) minmax(0, 1fr); gap: 0 16px; align-items: start; }
+.setup-main:has(> fieldset[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.setup-main > .setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+.setup-main > .setup-grid [data-imazu-only] { grid-column: span 2; }
+.area-chart { position: relative; }
+.area-chart:not(.on-chart) #area-canvas { display: none; }
+.area-chart.on-chart { width: 100%; aspect-ratio: 680 / 440; }
+.area-chart.on-chart #area-canvas { display: block; width: 100%; height: 100%; border-radius: 3px; }
+.area-chart.on-chart .area-cards { position: absolute; inset: 0; display: block; }
+.area-chart.on-chart .area-card {
+  position: absolute;
+  padding: 0;
+  border: 1px solid #485666;
+  border-radius: 2px;
+  background: rgba(14, 18, 24, 0.25);
+  box-shadow: none;
+}
+.area-chart.on-chart .area-card:hover { border: 1.5px solid #7ccbf8; background: rgba(124, 203, 248, 0.12); }
+.area-chart.on-chart .area-card:has(input:checked) { border: 2px solid #52b8f5; background: transparent; box-shadow: none; }
+.area-chart.on-chart .area-card:has(input:focus-visible) { outline: 2px solid #52b8f5; outline-offset: 2px; }
+.area-chart.on-chart .area-name {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: -1px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #141920;
+  color: #c8d2dc;
+  border: 1px solid #485666;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.area-chart.on-chart .area-card:has(input:checked) .area-name { background: #174c6e; color: #ffffff; border-color: #52b8f5; }
+.area-caption { margin: 6px 0 0; min-height: 2.8em; font-size: 11px; line-height: 1.38; color: var(--sheet-muted, var(--muted)); }
+@media (max-width: 1100px) {
+  .setup-main { grid-template-columns: minmax(0, 1fr); }
+  .area-chart.on-chart { max-width: 680px; }
+}

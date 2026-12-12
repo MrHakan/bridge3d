@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.25</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.26</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -418,9 +418,14 @@
           <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
         </div>
       </div>
-      <fieldset data-exercise>
+      <div class="setup-main">
+      <fieldset data-exercise class="area-set">
         <legend>Area</legend>
-        <div id="area-cards" class="area-cards"></div>
+        <div id="area-chart" class="area-chart">
+          <canvas id="area-canvas" aria-hidden="true"></canvas>
+          <div id="area-cards" class="area-cards"></div>
+        </div>
+        <p id="area-caption" class="area-caption"></p>
       </fieldset>
       <div class="setup-grid">
         <label>Own ship <select name="ship"></select></label>
@@ -438,6 +443,7 @@
         <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label data-exercise>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>
         <label class="check"><input type="checkbox" name="voice" value="on" checked> Spoken alerts (training)</label>
+      </div>
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul and Çanakkale Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a></p>
       <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Over the Internet the page loads PeerJS (from unpkg or jsDelivr), which finds the other browsers through the PeerJS broker and public STUN servers. Two tabs of one browser stay in this browser. An exercise the instructor lists in the site's open lobbies puts its code, its area and the instructor's ship's name on public relays until it starts.</p>

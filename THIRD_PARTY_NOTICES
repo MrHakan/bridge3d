@@ -157,3 +157,11 @@ models/manifest.json lists each file with its size and Meshy task id.
 vendor/three/addons/loaders/GLTFLoader.js and vendor/three/addons/utils/
 {BufferGeometryUtils,SkeletonUtils}.js are unmodified from three.js 0.185.1
 (MIT, see vendor/three/LICENSE).
+
+
+10. Natural Earth (start screen overview)
+-----------------------------------------
+
+The Sea of Marmara overview in data/areas/previews.json is clipped and
+simplified from Natural Earth's 1:10m land polygons (https://www.naturalearthdata.com),
+which are in the public domain. Made with Natural Earth.
