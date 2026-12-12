@@ -7,6 +7,10 @@ fictional strait, the **Istanbul** and **Çanakkale Straits** built from
 OpenStreetMap and EMODnet data, or the open sea through the **Imazu encounter
 cases**.
 
+[![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
+
+**[Play in the browser](https://mrhakan.github.io/bridge3d)** · **[Watch the 1:46 trailer](https://youtu.be/3xKbiEdxcC0)**
+
 **Training simulator. The charts are simulated or approximate — never use them
 for navigation.**
 
@@ -23,6 +27,19 @@ exercise goes through the site's netplay (see *Multiplayer*).
 | ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain, sea and rain clutter (RAIN: the rain control, FTC), EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
+
+<p>
+  <img src="docs/readme/night-lights.webp" width="49%" alt="Night view from the wheelhouse on the Istanbul Strait: shore lights, a green light and its reflection on the water, and the lit console repeaters">
+  <img src="docs/readme/three-radar.webp" width="49%" alt="X-band radar PPI on the Istanbul Strait with coastline echoes, EBL, VRM and the control bar">
+</p>
+
+*Window at night and the radar on the Istanbul Strait.*
+
+![S-52 Day ECDIS on the Istanbul Strait with the monitored lane route, sensor boxes and a selected AIS target](docs/readme/stations-ecdis.webp)
+*ECDIS (S-52 Day) on the Istanbul Strait with route monitoring.*
+
+![Conning panel: helm order with steering modes, engine telegraph with order and output, fog signal, and heading, speed, depth and squat readouts](docs/readme/stations-conning.webp)
+*Conning panel: helm, steering modes, telegraph, fog signals and ship readouts.*
 
 Layouts: the full **Bridge** (all four) or one station full screen
 (**ECDIS**, **Radar**, **Window**), and for the host of a multiplayer exercise
@@ -88,6 +105,9 @@ orders.
 | F | Fog signal programme: off, making way, stopped |
 | G | Whistle: one prolonged blast (Shift: one short blast) |
 
+![Keys and controller dialog: key slots for each order, the controller's helm and engine axes, invert and dead zone](docs/readme/controls-dialog.webp)
+*Keys and controller: rebind the keys and set up the helm and engine lever axes.*
+
 URL options: `?area=istanbul`, `?area=canakkale`, `?area=fictional` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
@@ -116,6 +136,9 @@ Alerts are managed after the bridge alert management (BAM) idea:
   level), and for heel beyond 5°.
 - **Caution** (be aware: arrival, end of route, traffic rules) is steady,
   silent and clears itself.
+
+![ECDIS in the S-52 Dusk palette with an unacknowledged red safety contour alarm, an amber wheel-over warning and the ACK and SILENCE buttons](docs/readme/alerts-bam.webp)
+*ECDIS in Dusk with an alarm and a warning waiting for ACK.*
 
 The priorities follow MSC.530(106) appendix 5 for the ECDIS alerts (deviation
 from route an alarm, approach to a critical point a warning).
@@ -148,6 +171,13 @@ the echoes behind it; the **RAIN** control (FTC) clears the clutter at the cost
 of a little of every echo. Small craft close to the ship are tracked less
 reliably, and ships far off a little less. The strengths are the exercise's
 training model, not a propagation model.
+
+<p>
+  <img src="docs/readme/fog-hook.webp" width="49%" alt="Bridge window of the container ship in fog, a ship's grey shape and masthead lights fine on the starboard bow">
+  <img src="docs/readme/vis-rain-radar.webp" width="49%" alt="Radar in heavy rain on the Çanakkale Strait: clutter around own ship, coastline and ship echoes, and the RAIN control">
+</p>
+
+*Fog from the bridge window; heavy rain on the radar in the Çanakkale Strait.*
 
 - **Fog signals (Rule 35).** The conning panel's fog signal programme sounds
   one prolonged blast (making way, Rule 35(a)) or two (stopped, Rule 35(b));
@@ -193,6 +223,9 @@ bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 
 ## Man overboard
 
+![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
+*The rescue boat being lowered on the davit falls.*
+
 Choose **Man overboard: On** in the setup (or `&mob=drill` in a link) and
 someone goes over the side in the first minutes of the run. The lookout reports
 it, the alarm sounds and the **Man overboard** panel opens:
@@ -232,6 +265,9 @@ her cable suits (the guide's scope within 90% of it, and 40 m at most), and
 never in the traffic lanes or a narrow channel (Rules 9(g), 10(g)). Where
 there is none, the run says so and has no anchoring drill. One drill a run:
 choosing the anchoring drill turns the man overboard drill off.
+
+![Bridge layout at Istanbul's inspection anchorage: the Forecastle panel reports her brought up on the port anchor with 7 shackles out, and the ECDIS shows the anchor watch circle](docs/readme/anchoring-berth.webp)
+*Brought up at Istanbul's inspection anchorage: the Forecastle panel and the anchor watch on the ECDIS.*
 
 - **Ground tackle.** Each ship's anchors and cable come from her Equipment
   Number (IACS UR A1): the container ship carries 8 700 kg anchors on 11
@@ -304,6 +340,9 @@ own ship heads north at 12 kn and meets one of H. Imazu's 22 standard encounter
 cases (one to three ships that hold their course and speed), as tabulated by
 Sawada, Sato & Majima (2021). Pick the case in the setup dialog.
 
+![Radar in open water on Imazu case 16: three ships converging with relative vectors](docs/readme/targets-imazu.webp)
+*Imazu case 16 on the radar, relative vectors on.*
+
 ## Loading, squat and under-keel clearance
 
 Pick the loading condition in setup (loaded, part loaded or ballast; or
@@ -323,6 +362,9 @@ Under way the keel sees:
   ½ B sin φ.
 - **Wave allowance**: half the significant height of the sea state, less for
   long ships.
+
+![Ship's condition dialog for the loaded container ship in the Istanbul Strait: draughts, stability, squat and net UKC, and the Barrass and ICORELS squat curves](docs/readme/loading-condition.webp)
+*Ship's condition: hydrostatics, under-keel clearance and the squat curves.*
 
 Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
@@ -355,6 +397,9 @@ A-I/12 asks of simulator training.
   leaves it) ends the run. The clock stops for good and the ship takes no more
   orders; the bar says the run is over until **Run again** or **New session**.
 
+![Debrief so far: the bird's-eye replay of the run with the timeline, performance criteria and encounters](docs/readme/exercise-debrief.webp)
+*The debrief: replay, criteria and encounters.*
+
 The criteria are this exercise's guides, not STCW, COLREG or IMO numbers, and
 the debrief is formative feedback, not a validated assessment of competence.
 
@@ -362,6 +407,13 @@ the debrief is formative feedback, not a validated assessment of competence.
 
 An instructor and trainees on other computers run one exercise together, each
 trainee on her own bridge and every ship in the others' traffic.
+
+<p>
+  <img src="docs/readme/mp-host.webp" width="49%" alt="The host's container ship bridge window with the guest's ferry ahead">
+  <img src="docs/readme/mp-guest.webp" width="49%" alt="The guest's ferry bridge window with the host's container ship ahead">
+</p>
+
+*One multiplayer exercise: the host's bridge (left) and the guest's (right).*
 
 - **Host.** In the setup dialog choose *Host a multiplayer exercise*, the area
   and the conditions, your ship and its name for AIS, then *Open the exercise*.
@@ -437,6 +489,9 @@ modelled and how to rebuild them. Istanbul and Çanakkale data © OpenStreetMap
 contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The Çanakkale
 Strait's traffic separation scheme is the exercise's own, laid along the
 mid-channel axis, not the charted one.
+
+![Bridge layout in the Çanakkale Strait: the 1915 Çanakkale Bridge out of the window, the OpenStreetMap and EMODnet chart on the ECDIS and the strait on the radar](docs/readme/areas-canakkale.webp)
+*The Çanakkale Strait and the 1915 Çanakkale Bridge.*
 
 ## Development
 
