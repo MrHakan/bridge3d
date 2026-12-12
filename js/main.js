@@ -38,7 +38,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.12';
+export const APP_VERSION = '0.15.15';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -2514,12 +2514,12 @@ async function registerWorker() {
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
     // install) before the service worker takes the page over, so they would never be cached. Once it
     // does, ask again for the atlases this page used (Lite FX uses none), and have the worker itself
-    // fetch the models, so the full 3D has them offline.
+    // fetch the model set this FX level uses (HD in full FX), so the 3D window has it offline.
     if (!navigator.serviceWorker.controller) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         const used = performance.getEntriesByType('resource').map((e) => e.name);
         for (const name of used) if (name.includes('/assets/environment/')) fetch(name).catch(() => {});
-        if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS' });
+        if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS', set: app.lite ? 'std' : 'hd' });
       }, { once: true });
     }
     const offer = () => {

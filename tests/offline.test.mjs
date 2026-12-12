@@ -31,17 +31,31 @@ test('the service worker precaches every reachable module and data file', () => 
 
 test('the textured models: every manifest file is a GLB within its budget, shipped and cached on use', () => {
   const models = JSON.parse(read('models/manifest.json'));
-  const budget = { ships: 1.2e6, bridge: 0.4e6, shore: 0.35e6 };
-  let total = 0;
-  for (const m of models) {
-    const bytes = readFileSync(join(root, m.file));
-    assert.equal(bytes.subarray(0, 4).toString('latin1'), 'glTF', m.file);
-    assert.equal(bytes.length, m.bytes, m.file);
-    assert.ok(bytes.length <= budget[m.group], `${m.file}: ${bytes.length} B`);
-    assert.doesNotMatch(bytes.toString('latin1'), /https?:\/\/|KHR_draco|EXT_meshopt/, m.file);
-    total += bytes.length;
+  // The standard set (Lite FX) and the HD one (full FX, models/hd/), each within its budget.
+  const sets = {
+    std: { budget: { ships: 1.2e6, bridge: 0.4e6, shore: 0.35e6 }, total: 18e6, file: (m) => [m.file, m.bytes] },
+    hd: { budget: { ships: 1.8e6, bridge: 0.5e6, shore: 0.7e6 }, total: 20e6, file: (m) => [m.hd?.file, m.hd?.bytes] }
+  };
+  for (const [name, set] of Object.entries(sets)) {
+    let total = 0;
+    for (const m of models) {
+      const [file, size] = set.file(m);
+      assert.ok(file, `${m.key}: no ${name} file`);
+      if (name === 'hd') assert.equal(file, m.file.replace(/^models\//, 'models/hd/'), file);
+      const bytes = readFileSync(join(root, file));
+      assert.equal(bytes.subarray(0, 4).toString('latin1'), 'glTF', file);
+      assert.equal(bytes.length, size, file);
+      assert.ok(bytes.length <= set.budget[m.group], `${file}: ${bytes.length} B`);
+      assert.doesNotMatch(bytes.toString('latin1'), /https?:\/\/|KHR_draco|EXT_meshopt/, file);
+      total += bytes.length;
+    }
+    assert.ok(total <= set.total, `${total} B of ${name} models`);
   }
-  assert.ok(total <= 18e6, `${total} B of models`);
+  // A cleaned deck comes with the profile its gear is laid along.
+  for (const m of models.filter((x) => x.deck)) {
+    assert.ok(m.deck.from < m.deck.to && m.deck.profile.length > 10, m.key);
+    for (const [z, y, h] of m.deck.profile) assert.ok(z >= m.deck.from && z <= m.deck.to && y > 0 && h > 0 && h <= m.widthM / 2 + 0.2, `${m.key} deck ${z}`);
+  }
   const keys = new Set(models.map((m) => m.key));
   const types = [...read('js/colreg/sim-core.js').matchAll(/^  (\w+): \{ label: '[^']*', L: \[/gm)].map((m) => m[1]);
   assert.ok(types.length >= 13);

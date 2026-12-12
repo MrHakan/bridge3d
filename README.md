@@ -34,10 +34,13 @@ others take its room, and **DOCK** or closing that window brings it back. The
 simulation runs in the main page, so keep it shown (a browser that blocks
 pop-ups asks to allow them for the site).
 
-In full FX the window shows textured models (`models/`, made with Meshy AI, about 11 MB, cached on first
-use): every traffic ship type, the Bosphorus yalıs, apartment blocks, village houses, mosques and towers on
-the shore within about 2 km (simple blocks farther out), and the wheelhouse's steering stand, chairs,
-telegraph, chart table and overhead repeaters. Lite FX never downloads them and keeps the procedural models.
+The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
+Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore within about 2 km
+(simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph, chart table and
+overhead repeaters. Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
+ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
+its HD file. The tanker's cargo deck (pipes, catwalk, manifold, hose cranes, rails) is drawn as plain
+geometry on a cleaned deck, as Meshy turns such thin gear into lumps.
 
 ## Controls
 
