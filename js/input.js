@@ -31,6 +31,7 @@ export const ACTIONS = Object.freeze([
   { id: 'anchorLetGo', group: 'Anchors', label: "Let go the panel's anchor", keys: [] },
   { id: 'anchorHoldOn', group: 'Anchors', label: "Hold on the panel's cable", keys: [] },
   { id: 'anchorHeaveUp', group: 'Anchors', label: "Heave up the panel's anchor", keys: [] },
+  { id: 'sounder', group: 'Echo sounder', label: 'Echo sounder: open or close', keys: ['u'] },
   { id: 'ack', group: 'Alerts', label: 'Acknowledge the top alert', keys: ['k'] },
   { id: 'silence', group: 'Alerts', label: 'Silence the sound for 30 s', keys: ['m'] },
   { id: 'cancelTrack', group: 'Radar', label: 'Cancel the selected track (Shift: every track)', keys: ['Delete'] },

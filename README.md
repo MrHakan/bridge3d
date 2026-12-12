@@ -370,6 +370,40 @@ Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
 a loading computer or stability booklet.
 
+## Echo sounder
+
+**Sounder** in the app bar (key U), or a click on the conning panel's
+**DEPTH**, opens the echo sounder: the depth under one of two hull
+transducers, forward (0.15 L abaft the stem) and aft (0.2 L forward of the
+stern), as the set has been set up.
+
+- **Reference.** Depth below the transducer (DBT), below the keel (DBK: less
+  the keel offset entered) or below the surface (DBS: plus the draught
+  entered). The set knows neither figure by itself: a wrong entry reads wrong.
+- **Range and gain.** Scales of 10 to 500 m, or AUTO; a bottom below a manual
+  scale is off it. Too little gain loses a soft bottom, or a deep one at
+  200 kHz (50 kHz reaches further); past 80% the water fills with clutter, and
+  over a firm bottom a second echo shows at twice the depth.
+- **Aeration.** Going astern throws the wash under the aft transducer; a
+  ballasted bow in a rough sea brings air under the forward one. Either blanks
+  the bottom under it.
+- **Alarm.** A shallow-depth alarm at a depth in the reference shown, clear
+  again 0.3 m above it; **ACK** on the panel acknowledges it.
+- **Echogram.** 15 or 30 minutes of soundings, newest on the right, with the
+  depth lines in the unit shown, five-minute marks and the alarm depth dashed;
+  day, dusk and night dimming.
+- **Setup drill.** Choose **Echo sounder: On** in the setup (or
+  `&sounder=drill` in a link): the set starts as the last watch left it in
+  ballast (feet, DBS on a shallow draught, the alarm off, little gain, a short
+  scale). Set it up from the briefing's figures within 10 minutes: metres, DBK
+  with the keel offset, the draught at the transducer in use, a range and gain
+  that hold the bottom, and the alarm at 2 m below the keel. The debrief grades
+  the time, and whether it was still set up at the end.
+
+MSC.74(69) Annex 4 asks for 2 to 200 m under the transducer, a 20 m and a
+200 m scale, at least 15 minutes of soundings on the display and a depth
+alarm. The rest are this exercise's figures, not a type-approved set.
+
 ## Exercise: briefing, familiarisation, debrief
 
 A run follows the brief → familiarise → run → debrief shape that STCW Code
@@ -552,6 +586,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, then the instructor's target ships, this release).
+16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill (in progress: then a ship constrained by her draught in a busy TSS, scripted crossings, a chart start screen and GMDSS).
 
 ## License
 

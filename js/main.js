@@ -38,8 +38,10 @@ import { createOverview, cardReadout, canMob, debriefTable } from './net/overvie
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
+import { SOUNDER_DRILLS } from './sounder.js';
+import { createSounderPanel } from './sounder-panel.js';
 
-export const APP_VERSION = '0.15.23';
+export const APP_VERSION = '0.15.24';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -93,6 +95,7 @@ function buildSetup() {
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
@@ -164,7 +167,7 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, sounder: opts.sounder, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net
   });
   app.session = session;
@@ -173,6 +176,9 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   const guideSh = session.anchorBerth ? Math.round(session.anchors.scopeGuide(session.anchorBerth.depth) / SHACKLE) : 6;
   app.anchorShackles = { port: guideSh, stbd: guideSh };
   $('#btn-anchors').setAttribute('aria-pressed', 'false');
+  // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
+  app.sounderPanel.setSounder(session.sounder, opts.daylight);
+  sounderPanel(!!session.sounder?.drill);
   // Run again repeats this run: same options, same seed (and the plan it was briefed with).
   app.opts = { ...opts, seed: String(session.seed), familiarise: false };
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
@@ -343,6 +349,14 @@ const ANCHOR_STATES = Object.freeze({
 });
 const GEAR_WORDS = Object.freeze({ brake: 'brake on', surge: 'surging', walk: 'walking back', heave: 'heaving', run: 'running' });
 
+/** Opens or closes the echo sounder. */
+function sounderPanel(open) {
+  app.sounderOpen = open && !!app.session?.sounder;
+  $('#sounder').hidden = !app.sounderOpen;
+  $('#btn-sounder').setAttribute('aria-pressed', String(app.sounderOpen));
+  if (app.sounderOpen) app.sounderPanel.paint();
+}
+
 /** Opens or closes the forecastle panel (it stays open while an anchor is out of the hawse). */
 function anchorPanel(open) {
   app.anchorOpen = open;
@@ -494,6 +508,11 @@ function buildTelegraph() {
 }
 
 function bindConning() {
+  app.sounderPanel = createSounderPanel(document.getElementById('sounder'), {
+    onSet: (key, value) => { if (app.session?.sounder?.set(key, value)) app.sounderPanel.paint(); },
+    onAck: () => acknowledge('depth-alarm', { at: 'sounder' }),
+    onClose: () => sounderPanel(false)
+  });
   const helm = $('#helm');
   helm.min = String(-RUDDER_MAX);
   helm.max = String(RUDDER_MAX);
@@ -519,6 +538,9 @@ function bindConning() {
   $('#btn-mob').addEventListener('click', () => mobMark());
   $('#btn-boat').addEventListener('click', () => launchBoat());
   $('#btn-anchors').addEventListener('click', () => anchorPanel(!app.anchorOpen));
+  $('#btn-sounder').addEventListener('click', () => sounderPanel(!app.sounderOpen));
+  $('#ro-depth').addEventListener('click', () => sounderPanel(true));
+  $('#ro-depth').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sounderPanel(true); } });
   $('#anchor-close').addEventListener('click', () => anchorPanel(false));
   $('#anchor-block').addEventListener('click', (ev) => {
     const side = ev.target.closest('[data-anchor-side]');
@@ -783,6 +805,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
       case 'anchors': anchorPanel(!app.anchorOpen); break;
+      case 'sounder': sounderPanel(!app.sounderOpen); break;
       case 'anchorLetGo': anchorOrder('letGo'); break;
       case 'anchorHoldOn': anchorOrder('holdOn'); break;
       case 'anchorHeaveUp': anchorOrder('heaveUp'); break;
@@ -1142,6 +1165,9 @@ function conditions(session, targets) {
   // A foundation ahead is its own alarm, so acknowledging the safety contour does not silence it.
   if (ahead) out.push({ id: ahead.tower ? 'tower-ahead' : 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `${ahead.tower ? `A tower of ${ahead.tower}` : `Safety contour ${S.safetyContour} m`} ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
   if (session.offChartS > 0 && !session.result) out.push({ id: 'off-chart', level: 'warning', text: `Off the chart: no depth data. Steer back into the charted area; the run ends after ${AREA_GUIDE.offChartS / 60} min off it (exercise guide)` });
+  // The echo sounder's shallow-depth alarm, at the depth set in the reference shown (MSC.74(69) Annex 4).
+  const snd = session.sounder;
+  if (snd?.alarm) out.push({ id: 'depth-alarm', level: 'warning', text: `Echo sounder: shallow depth, under ${snd.settings.alarmAt.toFixed(1)} m ${snd.settings.ref} (${snd.settings.xdcr === 'fwd' ? 'forward' : 'aft'} transducer)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
   // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
@@ -1388,7 +1414,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (showRadar) paintRadarTarget(); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (showRadar) paintRadarTarget(); }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
@@ -1418,7 +1444,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor', 'sounder']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }

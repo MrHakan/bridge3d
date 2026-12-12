@@ -1222,6 +1222,55 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('echo sounder: the setup drill from a link, the drawer, the controls, the echogram and the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&sounder=drill`);
+    await ready(page);
+    await page.waitForSelector('#sounder:not([hidden])', { timeout: T(10000) });
+    assert.equal(await page.getAttribute('#btn-sounder', 'aria-pressed'), 'true');
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + 30; while (s.time < end) s.step(); });
+    // As the last watch left it: feet, the surface and the alarm off.
+    await page.waitForFunction(() => document.querySelector('#snd-unit')?.textContent === 'ft', null, { timeout: T(5000) });
+    assert.equal(await page.textContent('#snd-ref'), 'DBS');
+    // Set it up from the briefing's figures, by the drawer's keys and fields.
+    const x = await page.evaluate(() => { const S = bridge3d.session.sounder; return { keel: S.xdcr.keel, draft: S.static.fwd }; });
+    await page.click('#sounder [data-snd="unit:m"]');
+    await page.click('#sounder [data-snd="ref:DBK"]');
+    await page.fill('#sounder [data-snd-input="keel"]', String(x.keel));
+    await page.press('#sounder [data-snd-input="keel"]', 'Enter');
+    await page.fill('#sounder [data-snd-input="draft"]', x.draft.toFixed(2));
+    await page.press('#sounder [data-snd-input="draft"]', 'Enter');
+    await page.click('#sounder [data-snd="range:auto"]');
+    for (let i = 0; i < 9; i++) await page.click('#sounder [data-snd="gain:5"]');
+    await page.click('#sounder [data-snd="alarmOn"]');
+    await page.fill('#sounder [data-snd-input="alarmAt"]', '2');
+    await page.press('#sounder [data-snd-input="alarmAt"]', 'Enter');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 30; while (s.time < end) s.step(); });
+    const tasks = await page.evaluate(() => bridge3d.session.sounder.tasks.filter((t) => !t.ok).map((t) => t.id));
+    assert.deepEqual(tasks, []);
+    await page.waitForFunction(() => /^\d+\.\d$/.test(document.querySelector('#snd-depth')?.textContent ?? ''), null, { timeout: T(5000) });
+    assert.equal(await page.textContent('#snd-ref'), 'DBK');
+    const gram = await canvasStats(page, '#sounder .snd-gram', true);
+    assert.ok(gram.colours > 4 && gram.lit > 0, JSON.stringify(gram));
+    await shot(page, 'sounder.png');
+    // U closes it and opens it again; the conning panel's DEPTH opens it too.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('u');
+    await page.waitForSelector('#sounder[hidden]', { state: 'attached', timeout: T(5000) });
+    await page.click('#ro-depth');
+    await page.waitForSelector('#sounder:not([hidden])', { timeout: T(5000) });
+    // A shallow alarm set deeper than the water sounds, and the drawer's ACK acknowledges it.
+    await page.evaluate(() => { bridge3d.session.sounder.set('alarmAt', 400); const s = bridge3d.session; const end = s.time + 3; while (s.time < end) s.step(); });
+    await page.waitForSelector('#sounder[data-alarm]', { timeout: T(5000) });
+    await page.waitForFunction(() => bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'depth-alarm' && a.state === 'unack'), null, { timeout: T(5000) });
+    await page.click('#snd-ack');
+    await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'depth-alarm' && a.state === 'unack'), null, { timeout: T(5000) });
+    await page.evaluate(() => { bridge3d.session.sounder.set('alarmAt', 2); const s = bridge3d.session; const end = s.time + 5; while (s.time < end) s.step(); });
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="sounder-setup"]', 'data-pass'), 'true');
+    await page.keyboard.press('Escape');
+  });
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

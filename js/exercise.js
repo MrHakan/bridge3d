@@ -24,6 +24,7 @@ import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
+import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -101,6 +102,10 @@ export function briefing(session, ctx = {}) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
     tasks.splice(1, 0, `Anchor in ${berth.name} (${berth.depth} m, within ${berth.r} m of its centre): about ${sh} shackles of cable there, and brought up, the anchor holding for ${ANCHOR_GUIDE.holdS / 60} minutes.${anchorShortWords(session.anchors, berth)}`);
   }
+  const snd = session.sounder;
+  if (snd?.drill) {
+    tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
+  }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
@@ -110,6 +115,10 @@ export function briefing(session, ctx = {}) {
     ['Displacement', `${Math.round(c.disp).toLocaleString('en-GB')} t`],
     ['GM fluid', `${f2(c.gmFluid)} m`]
   ];
+  if (snd) {
+    const x = snd.xdcr;
+    ship.push(['Echo sounder', `transducers ${x.fwd.fromStem} m abaft the stem and ${x.aft.fromStern} m forward of the stern, ${f2(x.keel)} m above the keel`]);
+  }
   const windFrom = session.own.env.windFrom, windKn = session.own.env.windKn;
   const conditions = [
     ['Area', area.label],
@@ -355,6 +364,7 @@ export function assess(session, ctx = {}) {
     at: late ? firstLate ?? null : pending.length ? pending[0].t : slowest ? slowest.raisedAt ?? slowest.t : alarms[0]?.t ?? null
   });
   rows.push(...fogRows(session.fog));
+  rows.push(...sounderRows(session.sounder, { over: !!session.result, time: session.time }));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
