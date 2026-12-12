@@ -15,6 +15,8 @@ const TYPES = {
 const ALIASES = { '/games/netplay.js': '/tests/vendor/netplay.js', '/data/site.json': '/tests/vendor/site.json' };
 
 export async function serve(root, port = 0) {
+  // A step can serve a changed copy of a file (a new sw.js build) with override(path, fn); fn(null) ends it.
+  const overrides = new Map();
   const server = createServer(async (req, res) => {
     try {
       let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -24,11 +26,16 @@ export async function serve(root, port = 0) {
       if (!file.startsWith(normalize(root))) { res.writeHead(403).end(); return; }
       if (!(await stat(file)).isFile()) throw new Error('not a file');
       res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
-      res.end(await readFile(file));
+      const body = await readFile(file);
+      const change = overrides.get(path);
+      res.end(change ? change(body.toString('utf8')) : body);
     } catch {
       res.writeHead(404).end('Not found');
     }
   });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
-  return { server, url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => server.close(r)) };
+  return {
+    server, url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => server.close(r)),
+    override: (path, fn) => (fn ? overrides.set(path, fn) : overrides.delete(path))
+  };
 }

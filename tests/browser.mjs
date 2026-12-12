@@ -778,6 +778,64 @@ try {
     }
   });
 
+  await step('updates: a new version applies itself as the site opens; a page in use waits for the next open', async () => {
+    await page.goto('about:blank');
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    ctx.setDefaultTimeout(T(30000));
+    const tab = await ctx.newPage();
+    const errs = [];
+    tab.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    let loads = 0;
+    tab.on('load', () => { loads++; });
+    const until = async (fn, ms, what) => {
+      for (const t0 = Date.now(); !(await tab.evaluate(fn).catch(() => false));) {
+        if (Date.now() - t0 > ms) assert.fail(what);
+        await tab.waitForTimeout(250);
+      }
+    };
+    const waiting = () => navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting);
+    // The open itself, then the page's own reload once the new worker has taken over.
+    const reloaded = async (n, what) => {
+      for (const t0 = Date.now(); loads < n + 2;) {
+        if (Date.now() - t0 > T(20000)) {
+          const state = await tab.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return { waiting: r?.waiting?.state, active: r?.active?.state }; });
+          assert.fail(`${what} (${loads - n} loads, ${JSON.stringify(state)})`);
+        }
+        await tab.waitForTimeout(250);
+      }
+      await ready(tab);
+      assert.equal(await tab.evaluate(waiting), false, 'nothing left waiting');
+    };
+    try {
+      await open(tab, `${srv.url}?area=fictional&seed=4&no3d=1`);
+      await ready(tab);
+      await until(async () => !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller,
+        60000, 'the service worker controls the page');
+      assert.equal(await tab.$('#update'), null, 'no Reload notice');
+      // A new build on the server: the next open finds it and reloads into it by itself.
+      srv.override('/sw.js', (text) => `${text}\n// test build 2\n`);
+      let n = loads;
+      await tab.reload();
+      await reloaded(n, 'the open reloaded into the new version by itself');
+      // Someone at the controls: a build found now waits instead of reloading under them ...
+      await tab.dispatchEvent('#stations', 'pointerdown');
+      srv.override('/sw.js', (text) => `${text}\n// test build 3\n`);
+      n = loads;
+      await tab.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+      await until(waiting, T(20000), 'the new build is installed and waiting');
+      await tab.waitForTimeout(T(1500));
+      assert.equal(loads, n, 'no reload while the page is in use');
+      assert.equal(await tab.evaluate(waiting), true);
+      // ... and the next open applies it.
+      await tab.reload();
+      await reloaded(n, 'the next open reloaded into the waiting build');
+      assert.deepEqual(errs, []);
+    } finally {
+      srv.override('/sw.js', null);
+      await ctx.close();
+    }
+  });
+
   // Third group: about 580 s of CI's 1400 s; the first, before the multiplayer steps, about 420 s.
   group = 3;
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
@@ -1814,13 +1872,6 @@ try {
     await page.click('#ecdis-panel [data-act="palette"]');
     const pal = await page.evaluate(() => [bridge3d.ecdis.state.settings.palette, bridge3d.radar.state.palette]);
     assert.equal(pal[1], pal[0] === 'day' ? 'day' : 'night');
-    // The new-version notice sits in the top bar, over none of the stations' panels.
-    await page.evaluate(() => { document.querySelector('#update').hidden = false; });
-    const [bar, note, stations] = await page.evaluate(() => ['.appbar', '#update', '#stations']
-      .map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right }; }));
-    assert.ok(note.top >= bar.top && note.bottom <= bar.bottom && note.bottom <= stations.top, JSON.stringify({ bar, note, stations }));
-    assert.ok(note.right <= await page.evaluate(() => innerWidth));
-    await page.evaluate(() => { document.querySelector('#update').hidden = true; });
   });
 
   await step('no page errors', async () => {

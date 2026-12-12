@@ -39,7 +39,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.20';
+export const APP_VERSION = '0.15.21';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -2549,6 +2549,9 @@ function status(text, kind = 'info') {
 
 async function registerWorker() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  // When the page last finished loading a file (see the update below).
+  let lastTraffic = performance.now();
+  new PerformanceObserver(() => { lastTraffic = performance.now(); }).observe({ type: 'resource' });
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
@@ -2562,18 +2565,28 @@ async function registerWorker() {
         if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS', set: app.view3d?.models?.hdSet ? 'hd' : 'std' });
       }, { once: true });
     }
-    const offer = () => {
-      const bar = $('#update');
-      bar.hidden = false;
-      $('#update-reload').onclick = () => {
-        navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-        reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
-      };
+    // A new version applies itself as the site opens: the update check runs on load, and a page nobody
+    // has used yet loses nothing by reloading. Once someone is at the controls, or the page is on a
+    // multiplayer session, the new worker waits and the next open applies it.
+    let fresh = true;
+    const used = () => { fresh = false; };
+    for (const type of ['pointerdown', 'keydown']) addEventListener(type, used, { capture: true, once: true });
+    let applying = false;
+    const ready = () => fresh && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
+    const apply = async () => {
+      if (applying || !ready()) return;
+      applying = true;
+      // Ask for the takeover once the page's start-up traffic has settled: asked while the old worker was
+      // still serving the page's files, Chrome left the new one waiting until every tab had closed.
+      while (ready() && (document.readyState !== 'complete' || performance.now() - lastTraffic < 1500)) await new Promise((r) => setTimeout(r, 300));
+      if (!ready()) { applying = false; return; }
+      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
     };
-    if (reg.waiting && navigator.serviceWorker.controller) offer();
+    apply();
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
-      w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(); });
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') apply(); });
     });
   } catch (err) {
     console.warn('[pwa] registration failed', err);
