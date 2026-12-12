@@ -34,6 +34,19 @@ others take its room, and **DOCK** or closing that window brings it back. The
 simulation runs in the main page, so keep it shown (a browser that blocks
 pop-ups asks to allow them for the site).
 
+**Screens** (1 / 2 / 3, in the app bar) lays the bridge out over several
+monitors in one click: with **3** the page keeps the 3D window and the controls,
+the ECDIS goes full screen on screen 2 and the radar on screen 3; with **2** the
+radar and the ECDIS stand side by side (with a divider) in one window, full
+screen on screen 2; **1** brings them back into the page. In Chromium, allow
+*window management* when asked and each window is placed on its screen (the
+page's own screen is screen 1, the others follow left to right) and asked to go
+full screen there. Elsewhere, or if it is refused, the same windows open with a
+line of steps: drag each to its screen and press **Go full screen** (or F11; on a
+Mac, the green full-screen button). The choice is remembered and offered again at
+the next start; browsers open windows only from a click, so nothing opens on its
+own.
+
 The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
 Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore within about 2 km
 (simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph, chart table and
@@ -354,6 +367,11 @@ trainee on her own bridge and every ship in the others' traffic.
 - **Join.** *Join a multiplayer exercise* with the code (or open the invite
   link), your ship and its name. The area and the conditions are the
   instructor's.
+- **Open lobbies.** The instructor of an Internet exercise can tick *List it in
+  the site's open lobbies* in the muster: the exercise shows on the open lobby
+  list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's
+  ship's name, with its area, until it starts, fills or the instructor leaves.
+  *Join* there opens this page in the site's games window on that exercise.
 - **One exercise.** The instructor's station runs the traffic and the clock:
   pause and time warp are the instructor's, and the instructor's station judges
   collisions between ships. Every ship has her seat's MMSI and call sign on
@@ -447,6 +465,7 @@ to the service worker's `APP_SHELL` (a test walks the imports).
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
+| `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
