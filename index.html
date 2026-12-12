@@ -72,6 +72,11 @@
   <main id="stations" data-layout="bridge">
     <section id="window-panel" class="panel" aria-label="Bridge window">
       <div id="view3d" class="view3d"></div>
+      <div id="bino" class="bino" hidden aria-hidden="true">
+        <div class="bino-scale"></div>
+        <output id="bino-brg" class="bino-brg">—</output>
+        <span class="bino-spec">7×50</span>
+      </div>
       <p id="window-note" class="note" hidden>The 3D window needs WebGL, which this browser could not start. ECDIS, radar and conning still work.</p>
       <div id="look-bar" class="look-bar" role="toolbar" aria-label="Look direction">
         <button type="button" data-look="-90" title="Look to port (Q turns left)">Port</button>
