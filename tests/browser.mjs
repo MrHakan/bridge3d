@@ -217,6 +217,9 @@ try {
       assert.equal(got.ships, got.traffic + 1, JSON.stringify(got));
       assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));
       assert.equal(got.props, 6);
+      // Every cleaned cargo deck gets its gear back, within a budget a few ships of a type can carry.
+      assert.deepEqual(Object.keys(got.decks).sort(), manifest.filter((m) => m.deck).map((m) => m.key).sort());
+      for (const [key, n] of Object.entries(got.decks)) assert.ok(n > 500 && n < 12000, `${key}: ${n} deck triangles`);
       assert.equal(got.town, false, 'the boxes give way to the buildings');
       await shot(page, 'models-window.png');
     } finally {

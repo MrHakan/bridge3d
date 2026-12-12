@@ -75,6 +75,11 @@ export function createModels(THREE, { hd = false } = {}) {
     /** True when every model already is the HD one (full FX). */
     hdSet: hd,
     get size() { return library.size; },
+    /** Deck gear drawn per model, in triangles, for tests. */
+    get decks() {
+      return Object.fromEntries([...library.values()].filter((m) => m.gear)
+        .map((m) => [m.key, m.gear.geometries.reduce((n, g) => n + g.getAttribute('position').count / 3, 0)]));
+    },
     /** HD files loaded on demand (Lite FX), for tests. */
     get hdLoaded() { return [...hdFiles.values()].filter((f) => f.value).length; },
     get(key) { return library.get(key) ?? null; },
@@ -112,7 +117,7 @@ export function createModels(THREE, { hd = false } = {}) {
       for (const m of library.values()) {
         release(m);
         for (const g of m.gear?.geometries ?? []) g.dispose();
-        for (const mat of m.gear?.materials ?? []) mat.dispose();
+        for (const mat of m.gear?.materials ?? []) { mat.map?.dispose(); mat.dispose(); }
       }
       for (const f of hdFiles.values()) if (f.value) release(f.value);
       library.clear();
@@ -141,14 +146,18 @@ export function shipMesh(THREE, model, spec) {
 /* ── Deck gear ─────────────────────────────────────────────────────────── */
 
 /*
- * Meshy turns thin deck equipment (pipes, rails, catwalks) into lumps. For the ships whose
- * manifest entry has a `deck`, normalise.mjs cut that cargo deck down to a flat plate; this puts
- * the equipment back as plain geometry in the model's own metres, so it is fitted with the hull.
- * `deck.profile` is [z, deck height, half-breadth] every couple of metres from `from` to `to`.
+ * Meshy turns thin deck equipment (pipes, rails, catwalks) and deck cargo (container stacks, hatch
+ * covers) into lumps. For the ships whose manifest entry has a `deck`, normalise.mjs cut that cargo
+ * deck down to a flat plate; this puts the equipment back as plain geometry in the model's own
+ * metres, so it is fitted with the hull. `deck.profile` is [z, deck height, half-breadth] every
+ * couple of metres from `from` to `to`. A container ship's `deck.bays` are its cargo blocks and
+ * `deck.house` the accommodation between them (z from/to); `deck.cranes` are the crane pedestals
+ * a bulk carrier keeps (z on the centre line).
  */
 export function deckGear(THREE, model) {
   const deck = model.deck;
-  if (!deck?.profile?.length || deck.gear !== 'tanker') return null;
+  const build = deck?.profile?.length && DECKS[deck.gear];
+  if (!build) return null;
   const prof = deck.profile;
   const at = (z) => {
     if (z <= prof[0][0]) return prof[0];
@@ -159,28 +168,59 @@ export function deckGear(THREE, model) {
     }
     return prof.at(-1);
   };
-  const parts = { pipe: [], white: [], red: [] };
+  const parts = { pipe: [], white: [], red: [], cover: [], hatch: [], box: [], house: [], soot: [], glass: [], funnel: [] };
   const box = (kind, w, h, l, x, y, z, ry = 0) => {
     const g = new THREE.BoxGeometry(w, h, l);
     if (ry) g.rotateY(ry);
     parts[kind].push(g.translate(x, y, z));
+    return g;
   };
-  // A cylinder from point a to point b.
-  const rod = (kind, r, a, b, sides = 8) => {
+  // A cylinder from point a to point b (open: no end caps).
+  const rod = (kind, r, a, b, sides = 8, open = false) => {
     const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
     const len = va.distanceTo(vb);
     if (len < 1e-3) return;
-    const g = new THREE.CylinderGeometry(r, r, len, sides, 1, false);
+    const g = new THREE.CylinderGeometry(r, r, len, sides, 1, open);
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
     g.applyQuaternion(q);
     const mid = va.add(vb).multiplyScalar(0.5);
     parts[kind].push(g.translate(mid.x, mid.y, mid.z));
   };
   const { from, to } = deck;
-  const L = to - from;
   const y0 = (z) => at(z)[1];
   const half = (z) => at(z)[2];
+  build({ THREE, deck, parts, box, rod, y0, half, from, to, L: to - from });
 
+  // Deck rails along both sides: stanchions and two courses.
+  for (let i = 0; i < prof.length - 1; i++) {
+    const [za, ya, ha] = prof[i], [zb, yb, hb] = prof[i + 1];
+    for (const sx of [-1, 1]) {
+      const xa = sx * (ha - 0.25), xb = sx * (hb - 0.25);
+      // Three-sided and open: a rail is a hair at any range, and there are hundreds of them.
+      rod('white', 0.04, [xa, ya + 1.0, za], [xb, yb + 1.0, zb], 3, true);
+      rod('white', 0.03, [xa, ya + 0.5, za], [xb, yb + 0.5, zb], 3, true);
+      rod('white', 0.035, [xa, ya, za], [xa, ya + 1.0, za], 3, true);
+    }
+  }
+
+  const colors = { pipe: 0xaeb5b8, white: 0xe9ebe6, red: 0xa63a2c, cover: 0x46544c, hatch: 0x8a3a2b, soot: 0x26282a, glass: 0x24303c, funnel: 0x1d3557 };
+  const maps = { box: corrugation, house: windows };
+  const geometries = [], materials = [];
+  for (const [kind, list] of Object.entries(parts)) {
+    if (!list.length) continue;
+    const merged = mergeGeometries(list.map((g) => g.index ? g.toNonIndexed() : g), false);
+    for (const g of list) g.dispose();
+    merged.computeBoundingSphere();
+    geometries.push(merged);
+    materials.push(maps[kind]
+      ? new THREE.MeshStandardMaterial({ vertexColors: kind === 'box', map: maps[kind](THREE), roughness: 0.8, metalness: 0.05 })
+      : new THREE.MeshStandardMaterial({ color: colors[kind], roughness: kind === 'red' ? 0.55 : 0.7, metalness: 0.08 }));
+  }
+  return { geometries, materials };
+}
+
+/** Oil or chemical tanker: cargo lines, catwalk, manifold with hose cranes, tank hatches. */
+function tankerDeck({ THREE, parts, box, rod, y0, half, from, to, L }) {
   // Cargo lines along the centre line on low stools, from the accommodation to the forecastle.
   const lineEnd = to - 3;
   for (const x of [-1.5, -0.5, 0.5, 1.5]) {
@@ -230,29 +270,190 @@ export function deckGear(THREE, model) {
       rod('pipe', 0.12, [sx * 8.5, y0(z), z + 4], [sx * 8.5, y0(z) + 3.2, z + 4], 6);
     }
   }
+}
 
-  // Deck rails along both sides: stanchions and two courses.
-  for (let i = 0; i < prof.length - 1; i++) {
-    const [za, ya, ha] = prof[i], [zb, yb, hb] = prof[i + 1];
-    for (const sx of [-1, 1]) {
-      const xa = sx * (ha - 0.25), xb = sx * (hb - 0.25);
-      rod('white', 0.04, [xa, ya + 1.0, za], [xb, yb + 1.0, zb], 4);
-      rod('white', 0.03, [xa, ya + 0.5, za], [xb, yb + 0.5, zb], 4);
-      rod('white', 0.035, [xa, ya, za], [xa, ya + 1.0, za], 4);
+// Container paint: mostly blues, reds and greys, a few bright boxes.
+const BOX_PAINT = [0x1f4e79, 0x2d6aa3, 0x1f4e79, 0x8fa9c2, 0xb23a2e, 0x8b2f25, 0xb23a2e, 0xc9772e, 0xd9b23a,
+  0x2f6b3f, 0x5e7a3a, 0x7a7f84, 0x7a7f84, 0xd8d8d2, 0x6b4a3a, 0xa23b6e, 0x3d3d40, 0xcfc8b4];
+
+/**
+ * Container ship: 40 ft boxes stacked on the hatch covers bay by bay, rows across what the beam
+ * takes, stacks lower near the bow and at the sides, and a lashing bridge between the bays. The
+ * paint is seeded by the deck, so every ship of the type carries the same cargo.
+ */
+function containerDeck({ THREE, deck, parts, box, rod, y0, half }) {
+  const FEU = 12.19, W = 2.44, H = 2.59, GAP = 1.1, ROW = 2.5, COVER = 1.5;
+  let seed = deck.profile.length * 7919 + 17;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const paint = BOX_PAINT.map((c) => new THREE.Color(c));
+  const tint = (g, c) => {
+    const n = g.getAttribute('position').count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  };
+  const blocks = deck.bays ?? [[deck.from, deck.to]];
+  const fore = Math.max(...blocks.map(([, b]) => b));
+  for (const [a, b] of blocks) {
+    const n = Math.max(1, Math.floor((b - a - 1.2 + GAP) / (FEU + GAP)));
+    const span = n * FEU + (n - 1) * GAP;
+    const bays = [];
+    for (let i = 0, z = (a + b) / 2 - span / 2; i < n; i++, z += FEU + GAP) bays.push([z, z + FEU]);
+    const widths = [];
+    for (const [z0, z1] of bays) {
+      const zc = (z0 + z1) / 2, base = Math.max(y0(z0), y0(z1));
+      const rows = Math.floor(2 * (Math.min(half(z0), half(z1), half(zc)) - 1) / ROW);
+      const width = rows * ROW;
+      widths.push(width);
+      box('cover', width + 0.6, COVER + 0.3, FEU + 0.4, 0, base + COVER / 2 - 0.15, zc);
+      // Two tiers fewer in the last bays before the forecastle, so the bridge keeps its view.
+      const low = fore - z1 < 30 ? 1 : 0;
+      let colour = null;
+      for (let r = 0; r < rows; r++) {
+        const x = -width / 2 + ROW * (r + 0.5), outer = r === 0 || r === rows - 1;
+        let tiers = 4 + (rand() < 0.55 ? 1 : 0) - low - (outer && rand() < 0.5 ? 1 : 0);
+        if (rand() < 0.04) tiers = rand() < 0.5 ? 0 : 1;
+        for (let t = 0; t < tiers; t++) {
+          if (!colour || rand() < 0.6) colour = paint[Math.floor(rand() * paint.length)];
+          tint(box('box', W, H - 0.04, FEU - 0.08, x, base + COVER + H * (t + 0.5), zc), colour);
+        }
+      }
+    }
+    // Lashing bridges: posts every second row, two walkways, between each pair of bays.
+    for (let i = 1; i < bays.length; i++) {
+      const z = (bays[i - 1][1] + bays[i][0]) / 2, w = Math.min(widths[i - 1], widths[i]);
+      const base = y0(z) + COVER, top = base + 2 * H;
+      for (let x = -w / 2; x <= w / 2 + 0.01; x += 2 * ROW) rod('pipe', 0.09, [x, base, z], [x, top, z], 4, true);
+      for (const y of [base + H, top]) {
+        box('pipe', w, 0.08, 0.8, 0, y, z);
+        rod('pipe', 0.03, [-w / 2, y + 1, z + 0.35], [w / 2, y + 1, z + 0.35], 3, true);
+      }
     }
   }
+  if (deck.house) house({ THREE, deck, parts, box, rod, y0, half });
+}
 
-  const colors = { pipe: 0xaeb5b8, white: 0xe9ebe6, red: 0xa63a2c };
-  const geometries = [], materials = [];
-  for (const [kind, list] of Object.entries(parts)) {
-    if (!list.length) continue;
-    const merged = mergeGeometries(list.map((g) => g.index ? g.toNonIndexed() : g), false);
-    for (const g of list) g.dispose();
-    merged.computeBoundingSphere();
-    geometries.push(merged);
-    materials.push(new THREE.MeshStandardMaterial({ color: colors[kind], roughness: kind === 'red' ? 0.55 : 0.7, metalness: 0.08 }));
+/**
+ * A container ship's accommodation: two decks of plain plating, five of cabins with a window each
+ * 2.6 m, the wheelhouse on top with a glass band and its wings out to the ship's sides on brackets,
+ * the funnel abaft it in the company blue and the radar mast.
+ */
+function house({ THREE, deck, parts, box, rod, y0, half }) {
+  const [z0, z1] = deck.house, zc = (z0 + z1) / 2, l = z1 - z0;
+  const DECK = 2.9, PITCH = 2.6, PLAIN = 2, n = 7, base = y0(zc), top = base + n * DECK;
+  const beam = 2 * Math.min(half(z0), half(z1)), w = beam * 0.78;
+  box('white', w, PLAIN * DECK, l, 0, base + PLAIN * DECK / 2, zc);
+  // The cabin decks: BoxGeometry's faces are +x, -x, +y, -y, +z, -z, four corners each. One
+  // window cell per deck and pitch on the walls; the roof samples plain plating.
+  const g = new THREE.BoxGeometry(w, (n - PLAIN) * DECK, l);
+  const uv = g.getAttribute('uv'), across = [l, l, 0, 0, w, w];
+  for (let f = 0; f < 6; f++) {
+    for (let i = f * 4; i < f * 4 + 4; i++) {
+      if (!across[f]) uv.setXY(i, 0.05, 0.9);
+      else uv.setXY(i, uv.getX(i) * Math.max(1, Math.round(across[f] / PITCH)), uv.getY(i) * (n - PLAIN));
+    }
   }
-  return { geometries, materials };
+  parts.house.push(g.translate(0, base + (PLAIN + n) * DECK / 2, zc));
+  // The wheelhouse at the block's fore end: white, a dark glass band round it, the roof.
+  const wl = l * 0.55, wz = z1 - wl / 2, ww = w * 0.82;
+  box('white', ww, DECK, wl, 0, top + DECK / 2, wz);
+  box('glass', ww + 0.08, 0.9, wl + 0.08, 0, top + 1.75, wz);
+  box('soot', ww + 0.1, 0.25, wl + 0.1, 0, top + DECK + 0.12, wz);
+  // The wings: deck, dodger and ends, carried on two brackets a side off the house front.
+  box('white', beam - 0.6, 0.35, 3.2, 0, top + 0.18, z1 - 1.6);
+  box('white', beam - 0.6, 1.1, 0.12, 0, top + 0.9, z1 - 0.05);
+  for (const s of [-1, 1]) {
+    box('white', 0.12, 1.1, 3.2, s * (beam / 2 - 0.3), top + 0.9, z1 - 1.6);
+    for (const z of [z1 - 0.5, z1 - 2.7]) rod('white', 0.12, [s * w / 2, top - 2.6, z], [s * (beam / 2 - 0.5), top, z], 4);
+  }
+  // The funnel clear abaft the wheelhouse, a soot band at its crown.
+  const fz = z0 + 1.9;
+  box('funnel', 4.6, 6.5, 3.2, 0, top + 3.25, fz);
+  box('soot', 4.7, 1.2, 3.3, 0, top + 6.5 + 0.6, fz);
+  // Radar mast on the wheelhouse top, clear of the funnel: a post, a yard and two scanners on
+  // their arms.
+  const mt = top + DECK + 0.25, mh = 8.5;
+  rod('white', 0.22, [0, mt, wz], [0, mt + mh, wz], 8);
+  box('white', 5.5, 0.18, 0.35, 0, mt + mh - 1.9, wz);
+  box('white', 0.16, 0.16, 1.0, 0, mt + mh - 1.1, wz + 0.5);
+  box('soot', 3.8, 0.2, 0.3, 0, mt + mh - 0.95, wz + 1.0);
+  box('white', 0.16, 0.16, 1.3, 0, mt + mh - 4.4, wz - 0.65);
+  box('soot', 2.6, 0.2, 0.3, 0, mt + mh - 4.25, wz - 1.3);
+}
+
+/**
+ * Bulk carrier: a hatch coaming and a pair of rolling covers on each hold between the cranes, a
+ * masthouse under each crane and a crutch post under each boom's end.
+ */
+function bulkDeck({ deck, box, y0, half, from, to }) {
+  const cranes = [...(deck.cranes ?? [])].sort((a, b) => a - b);
+  const stops = [from + 1.5, ...cranes.flatMap((c) => [c - 3.6, c + 3.6]), to - 2];
+  for (let i = 0; i + 1 < stops.length; i += 2) {
+    const z0 = stops[i], z1 = stops[i + 1], l = z1 - z0;
+    if (l < 6) continue;
+    const zc = (z0 + z1) / 2, y = Math.max(y0(z0), y0(z1)), w = 1.2 * Math.min(half(z0), half(z1));
+    box('hatch', w, 1.9, l, 0, y + 0.8, zc);
+    box('hatch', w + 0.5, 0.75, l + 0.5, 0, y + 2.1, zc);
+    // The panels' meeting line and the cross stiffeners on top.
+    box('pipe', 0.35, 0.3, l + 0.5, 0, y + 2.55, zc);
+    for (let z = z0 + 1.2; z < z1 - 0.6; z += 2.4) box('hatch', w + 0.3, 0.28, 0.35, 0, y + 2.6, z);
+    // Coaming stays along both sides.
+    for (let z = z0 + 1; z < z1; z += 3) for (const s of [-1, 1]) box('hatch', 0.5, 1.2, 0.12, s * (w / 2 + 0.25), y + 0.6, z);
+  }
+  for (const z of cranes) box('pipe', 4.5, 2.4, 4.5, 0, y0(z) + 1.2, z);
+  for (const [z, top] of deck.crutches ?? []) {
+    const y = y0(z) + 2.4;
+    box('pipe', 0.35, top - y, 0.35, 0, (y + top) / 2, z);
+    box('pipe', 1.4, 0.25, 0.6, 0, top - 0.12, z);
+  }
+}
+
+const DECKS = { tanker: tankerDeck, container: containerDeck, bulk: bulkDeck };
+
+/** One cell of accommodation wall: off-white plating, a window, the deck line under it. */
+function windows(THREE) {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let c = [236, 236, 230];
+      if (y < 2) c = [176, 178, 176];
+      else if (x >= 20 && x < 44 && y >= 23 && y < 41) c = x < 21 || x >= 43 || y < 24 || y >= 40 ? [196, 198, 196] : [52, 64, 78];
+      data.set([...c, 255], (y * n + x) * 4);
+    }
+  }
+  const t = new THREE.DataTexture(data, n, n);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Corrugated steel: vertical ribs and a dark frame round each face, a multiplier for the paint. */
+function corrugation(THREE) {
+  const w = 256, h = 32, data = new Uint8Array(w * h * 4);
+  const rib = [255, 250, 236, 214, 200, 214, 236, 250];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const v = x < 3 || x >= w - 3 || y < 2 || y >= h - 2 ? 120 : rib[x % rib.length];
+      data.set([v, v, v, 255], (y * w + x) * 4);
+    }
+  }
+  const t = new THREE.DataTexture(data, w, h);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
 }
 
 /* ── Shore buildings ───────────────────────────────────────────────────── */

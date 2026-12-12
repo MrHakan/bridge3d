@@ -1104,7 +1104,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (!models) return null;
       const fitted = [...visuals.values(), ownVisual].filter((v) => v?.model).length;
       const hd = [...visuals.values()].filter((v) => v.hdOn).map((v) => v.model.userData.model);
-      return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0 };
+      return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
     },
     get renders() { return renders; },
     get mobCinematic() { return mobCinematic; },

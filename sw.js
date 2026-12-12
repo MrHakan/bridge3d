@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.15.15';
+const APP_VERSION = '0.15.16';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -7,7 +7,7 @@ const SHELL_CACHE = `${CACHE_PREFIX}shell-v${APP_VERSION}`;
 const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
 // The textured models (models/: the standard set for Lite FX, models/hd/ for full FX) are cached on
 // first use and kept across app versions until MODELS_VERSION changes with the sets.
-const MODELS_VERSION = '2';
+const MODELS_VERSION = '3';
 const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 
 const APP_SHELL = [
