@@ -27,6 +27,9 @@
 //
 // Games register themselves here and get a lobby for free — see
 // NP.CATALOG at the bottom and games/wizardz/wizardz.js for a worked example.
+// A game whose lobby lives on its own page sets `page: '<folder>/'` and
+// `scripts: []`: it stays in NP.CATALOG for inviteLink() and open lobbies,
+// while the desktop's own lobby window skips it in its game pickers.
 // ===================================================================
 (function () {
     'use strict';
@@ -1194,6 +1197,8 @@
     // games use this one: send(type, payload) reaches everybody else
     Session.prototype.send = function (type, data, to) {
         if (!this.transport || !this.alive) return;
+        // a goodbye of our own: a roster without us after it is no reason to knock again
+        if (type === 'np:bye') this.saidBye = true;
         const env = { v: NP.VERSION, t: type, d: data, f: this.id, to: to || '*' };
         if (this.connectionOptions.matchId) env.matchId = this.connectionOptions.matchId;
         if (this.isHost) this.transport.send(to && to !== '*' ? this._peerFor(to) : '*', env);
@@ -1280,7 +1285,13 @@
         if (this.isHost && this.connectionOptions.admit && env.t !== 'np:hello' && !this.players.some(p => p.id === env.f)) return;
         // Only authenticated, authorized traffic keeps a player alive.
         this.lastRx = Date.now();
-        if (this._downSent) { this._downSent = false; this.emit('net:up'); }
+        if (this._downSent) {
+            this._downSent = false;
+            this.emit('net:up');
+            // the host may have let us go in that silence, and the roster that
+            // said so went missing with the rest: a hello puts us back if so
+            if (!this.saidBye) this.announceProfile();
+        }
         const seen = this.players.find(p => p.id === env.f);
         if (seen) seen.seen = this.lastRx;
         // host is the switchboard: anything not addressed to it moves on, to
@@ -1397,7 +1408,22 @@
         this.players = list.map(p => Object.assign({}, p, { me: p.id === mine }));
         this.me = this.players.find(p => p.me) || this.me;
         if (this.players.some(p => p.me)) this.seated = true;
+        else if (this.seated && this.alive && !this.saidBye) {
+            // the host let us go (its silence watch, a tab busy too long) and we
+            // are still here: not seated any more, so knock again until we are
+            this.seated = false;
+            this.announceProfile();
+            this._knock();
+        }
         this.emit('roster', this.players);
+    };
+    // a hello can fall between two relays, so a guest keeps knocking until seated
+    Session.prototype._knock = function () {
+        if (this.isHost || this._knocking) return;
+        this._knocking = setInterval(() => {
+            if (!this.alive || this.seated || this.saidBye) { clearInterval(this._knocking); this._knocking = null; }
+            else this.announceProfile();
+        }, 1500);
     };
     Session.prototype._onStart = function (d) {
         if (this.partyOnly || !this.alive || !d || !d.gameId) return;
@@ -1542,6 +1568,9 @@
     //
     // Static so the lobby can list games before their code is loaded;
     // each game calls NP.registerGame() when its script arrives.
+    // Optional `page` names a standalone page that runs its own lobby
+    // (e.g. 'bridge3d/'): the desktop lobby window skips those in its
+    // pickers, while NP.inviteLink() and NP.byId() still know them.
     // ===============================================================
     NP.CATALOG = [
         {
@@ -1707,8 +1736,21 @@
             min: 2, max: 2,
             blurb: 'hide five ships, fire one shot a turn, sink theirs first. one on one, and the fleets are checked at the end so nobody can lie',
             scripts: ['games/battleship/battleship-sim.js', 'games/battleship/battleship.js']
+        },
+        {
+            id: 'bridge3d',
+            name: 'bridge3d',
+            icon: 'explore',
+            min: 1, max: 6,
+            blurb: 'an instructor and up to five trainees on their own ship\'s bridges, in one exercise in the istanbul or çanakkale strait',
+            page: 'bridge3d/',
+            options: [
+                { key: 'area', label: 'area', values: [['istanbul', 'istanbul strait'], ['canakkale', 'çanakkale strait'], ['fictional', 'fictional strait'], ['imazu', 'open sea']] }
+            ],
+            scripts: []
         }
     ];
+    const lobbyCatalog = () => NP.CATALOG.filter(g => !g.page);
     NP.games = {};
     NP.registerGame = function (g) {
         if (!g || !g.id || typeof g.start !== 'function') return;
@@ -1773,7 +1815,7 @@
             s.id = t.id || s.id;
             s.me.id = s.id;
             s.me.host = true;
-            s.gameId = gameId || NP.CATALOG[0].id;
+            s.gameId = gameId || (lobbyCatalog()[0] || NP.CATALOG[0]).id;
             s.startPings();
             if (!s.connectionOptions.background) NP.current = s;
             return s;
@@ -1791,11 +1833,7 @@
             s.startPings();          // the guest side only watches for silence
             if (!s.connectionOptions.background) NP.current = s;
             setTimeout(() => s.announceProfile(), 30);
-            // a hello can fall between two relays, so keep knocking until seated
-            const knock = setInterval(() => {
-                if (!s.alive || s.seated) clearInterval(knock);
-                else s.announceProfile();
-            }, 1500);
+            s._knock();
             return s;
         });
     };
@@ -1823,7 +1861,9 @@
         // an invite is for the internet whatever this browser was last used for,
         // and auto can reach a host on any of the internet modes
         if (!NP.TRANSPORTS[mode] || NP.TRANSPORTS[mode].hidden || opts.joinCode) mode = 'auto';
-        let gameId = opts.gameId || (session && session.gameId) || NP.CATALOG[0].id;
+        const defaultGameId = (lobbyCatalog()[0] || NP.CATALOG[0]).id;
+        let gameId = opts.gameId || (session && session.gameId) || defaultGameId;
+        if (!lobbyCatalog().some(g => g.id === gameId)) gameId = defaultGameId;
         let busy = false;
         const unsubs = [];
         // the open lobby list on the first screen, and a quick match lobby
@@ -1951,7 +1991,7 @@
 
         // ---------- the two screens ----------
         function renderConnect() {
-            const game = NP.byId(gameId) || NP.CATALOG[0];
+            const game = NP.byId(gameId) || lobbyCatalog()[0] || NP.CATALOG[0];
             body.innerHTML = `
                 <div class="np-head">
                     <span class="material-symbols-outlined">sports_esports</span>
@@ -1966,7 +2006,7 @@
                 <div class="np-row">
                     <label class="np-label">game</label>
                     <select id="np-game" class="np-input">
-                        ${NP.CATALOG.map(g => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.name)} — ${esc(g.blurb)}</option>`).join('')}
+                        ${lobbyCatalog().map(g => `<option value="${esc(g.id)}" ${g.id === gameId ? 'selected' : ''}>${esc(g.name)} — ${esc(g.blurb)}</option>`).join('')}
                     </select>
                 </div>
                 <div class="np-row">
@@ -2082,7 +2122,7 @@
             const s = session;
             if (!s) return renderConnect();
             stopList();
-            const game = NP.byId(s.gameId) || NP.CATALOG[0];
+            const game = NP.byId(s.gameId) || lobbyCatalog()[0] || NP.CATALOG[0];
             body.innerHTML = `
                 <div class="np-head">
                     <span class="material-symbols-outlined">group</span>
@@ -2104,7 +2144,7 @@
                 ${s.isHost ? `<div class="np-row">
                     <label class="np-label">game</label>
                     <select id="np-game2" class="np-input">
-                        ${NP.CATALOG.map(g => `<option value="${esc(g.id)}" ${g.id === s.gameId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+                        ${lobbyCatalog().map(g => `<option value="${esc(g.id)}" ${g.id === s.gameId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
                     </select>
                 </div>` : ''}
                 <div id="np-options"></div>
