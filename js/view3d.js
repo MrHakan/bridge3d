@@ -24,6 +24,7 @@ import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navi
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
+import { createGearVisual } from './gear3d.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
@@ -432,6 +433,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     for (const v of visuals.values()) for (const l of v.lights) take(l.sprite);
     if (world?.beacons) for (const b of world.beacons) take(b.sprite);
     if (aids) for (const sp of aids.sprites) take(sp);
+    for (const sp of gear.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -495,6 +497,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null
   };
+  const gear = createGearVisual(THREE, root, { glowTexture, lite: !!scene.lite });
+  const gearOpts = {
+    elapsed: 0, chop: 0.35, dayMix: 0, restricted: false, fogFar: 14000,
+    camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite
+  };
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -552,6 +559,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       scene.setHaze?.(session.vis.haze ?? 0);
     }
     updateShipLights();
+    gearOpts.elapsed = f.elapsed;
+    gearOpts.chop = session.sea.chop;
+    gearOpts.dayMix = dayMix;
+    gearOpts.restricted = !!session.vis.restricted;
+    gearOpts.fogFar = session.vis.fogFar;
+    gearOpts.windFrom = session.own.env?.windFrom ?? 0;
+    gearOpts.lite = !!scene.lite;
+    gear.update(visuals, session.time + session.acc, gearOpts);
     world?.update(session.time, {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
@@ -1062,6 +1077,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function clearShips() {
+    gear.clear();
     for (const v of visuals.values()) disposeVisual(v);
     visuals.clear();
     if (ownVisual) disposeVisual(ownVisual);
@@ -1150,6 +1166,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       chartBridges?.dispose();
       mobVisual?.dispose();
       mobCinematic?.dispose();
+      gear.dispose();
       aids?.dispose();
       cityLights?.dispose();
       shore?.dispose();

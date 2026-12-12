@@ -22,8 +22,8 @@
    she did (her largest alteration and her lowest speed while it lasted).
    ========================================================================== */
 
-import { KN, NM, STRAIT, entity, spawnTow, mulberry32, setAt } from './colreg/sim-core.js';
-import { DEEP_WATER, inDeepWaterRoute, routeCentre } from './areas/deepwater.js';
+import { KN, NM, STRAIT, entity, spawnTow, mulberry32, setAt, overGround } from './colreg/sim-core.js';
+import { DEEP_WATER, bankWeight, routeCentre, routeHalf } from './areas/deepwater.js';
 
 /** The passage's guides (this exercise's, not COLREG or IMO numbers). */
 export const PASSAGE_GUIDE = Object.freeze({
@@ -44,13 +44,17 @@ export const PASSAGE_GUIDE = Object.freeze({
 export const CROSSINGS = Object.freeze([
   // Working in the separation zone south of the narrows, she crosses the northbound lane trawling.
   { id: 'trawler', label: 'Trawler crossing the lane', rules: 'Rules 10(i), 18(d), 26', meetN: -6200, from: -1, wait: 'zone', speedKn: 3.5, leadS: 70, gear: { kind: 'trawl', length: 260 } },
-  // Down the eastern inshore zone, then across the lanes at right angles (Rule 10(c)) over the bank.
-  { id: 'tow', label: 'Tug and barge crossing', rules: 'Rules 10(c), 15, 18(d), 24', meetN: -2500, from: 1, wait: 'inshore', along: 600, speedKn: 6.5, leadS: 28 },
-  // Lying in the eastern inshore zone with her nets streamed west towards the route.
-  { id: 'netter', label: 'Drift-netter by the route', rules: 'Rules 10(i), 18(d), 26', meetN: -1200, from: 1, lies: true, speedKn: 0, gear: { kind: 'nets', length: 280 } },
+  // Down the eastern inshore zone, then across the lanes at right angles (Rule 10(c)) over the bank,
+  // clear of the slip ferries' crossing at n = -2600 (sim-core's ferryCrossings).
+  { id: 'tow', label: 'Tug and barge crossing', rules: 'Rules 10(c), 15, 18(d), 24', meetN: -1950, from: 1, wait: 'inshore', along: 300, speedKn: 6.5, leadS: 28 },
+  // Lying in the eastern inshore zone with her nets streamed west towards the route, north of the tow.
+  { id: 'netter', label: 'Drift-netter by the route', rules: 'Rules 10(i), 18(d), 26', meetN: -700, from: 1, lies: true, speedKn: 0, gear: { kind: 'nets', length: 280 } },
   { id: 'yacht', label: 'Yacht crossing', rules: 'Rules 10(j), 12, 18', meetN: 500, from: -1, wait: 'inshore', skew: -150, speedKn: 6, leadS: 45 },
   // From her slip on the western shore across the narrows north of the bridge; she gives way as the traffic does.
-  { id: 'ferry', label: 'Ferry crossing', rules: 'Rules 10(c), 15, 17', meetN: 3300, from: -1, wait: 'shore', speedKn: 13, leadS: -10, yields: true }
+  // Put at her slip only when own ship is within `nearM` of the meeting: a route ship far ahead of
+  // her and heading across is retired by the traffic engine otherwise. She is the last wave, so the
+  // crossings' generator draws in the same order.
+  { id: 'ferry', label: 'Ferry crossing', rules: 'Rules 10(c), 15, 17', meetN: 3300, from: -1, wait: 'shore', speedKn: 13, leadS: -10, yields: true, nearM: 9000 }
 ]);
 
 const laneHalf = (n) => STRAIT.laneHalf(n);
@@ -101,15 +105,22 @@ export function withCrossings(scenario, seed) {
     const lateral = DEEP_WATER.k * laneHalf(w.meetN);
     let s;
     if (w.lies) {
-      const e = STRAIT.centre(w.meetN) + w.from * (laneHalf(w.meetN) + 120);
-      const route = [[e, w.meetN], [e, w.meetN + 600]];
+      // Lying by the lane's edge, moved north until clear of the ships already there.
+      const at = (n) => STRAIT.centre(n) + w.from * (laneHalf(n) + 120);
+      let n = w.meetN;
+      for (let i = 0; i < 6 && ctx.ships.some((o) => Math.hypot(o.e - at(n), o.n - n) < 250); i++) n += 150;
+      const e = at(n);
+      const route = [[e, n], [e, n + 600]];
       s = add(entity('trawler', rng, { L: 18, status: 'fishing', route, mode: 'route', loop: 'once', speedKn: w.speedKn }));
       s.gear = { kind: w.gear.kind, length: w.gear.length, bearing: w.from > 0 ? 270 : 90 };
       // Stopped, lying to her nets.
       hold(s);
     } else {
-      const nS = w.meetN + (w.along ?? w.skew ?? 0);
-      const S = [STRAIT.centre(nS) + w.from * waitOff(w.wait, nS), nS];
+      // Where she waits, moved north along her side until it is clear of the ships already there.
+      let nS = w.meetN + (w.along ?? w.skew ?? 0);
+      const at = (n) => STRAIT.centre(n) + w.from * waitOff(w.wait, n);
+      for (let i = 0; i < 6 && ctx.ships.some((o) => Math.hypot(o.e - at(nS), o.n - nS) < 250); i++) nS += 150;
+      const S = [at(nS), nS];
       const { route } = crossingRoute(w, S, lateral);
       if (w.id === 'tow') {
         // On the crossings' own generator, so the strait's traffic is the same with them as without.
@@ -141,19 +152,25 @@ export function withCrossings(scenario, seed) {
     crossings: { waves, crossers },
     populate(ctx, own, add) {
       scenario.populate(ctx, own, add);
-      for (const w of waves) place(ctx, add, w);
+      for (const w of waves) if (!w.nearM) place(ctx, add, w);
     },
     maintain(ctx, own, add, ships) {
       scenario.maintain(ctx, own, add, ships);
       if (!own) return;
-      const vn = (own.speed ?? 0) * Math.cos((own.heading ?? 0) * Math.PI / 180);
+      for (const w of waves) {
+        if (w.nearM && !crossers.some((c) => c.wave === w) && w.meetN - own.n < w.nearM) place(ctx, add, w);
+      }
+      // Her velocity over the ground: the strait sets south.
+      const [cog, sog] = overGround(own);
+      const vn = sog * Math.cos(cog * Math.PI / 180);
       for (const c of crossers) {
         const { wave: w, ship: s } = c;
         if (c.sent || s.alive === false) continue;
         const ahead = w.meetN - own.n;
         // Northbound only; once she is nearly there it is too late to set it up.
         if (vn < 1 || ahead < 100) continue;
-        const lateral = own.e - STRAIT.centre(own.n);
+        // Her offset across her lane, carried to the meeting as the same share of the lane there.
+        const lateral = (own.e - STRAIT.centre(own.n)) / laneHalf(own.n) * laneHalf(w.meetN);
         const { route, length } = crossingRoute(w, [s.e, s.n], lateral);
         if (w.speedKn * KN * (ahead / vn - w.leadS) > length) continue;
         // Away, for where own ship is now across the strait.
@@ -214,10 +231,11 @@ export function createPassageLog({ cbd, scenario }) {
     /** Per crossing: the closest the ship and its gear came, and what own ship did meanwhile. */
     crossings: new Map(),
     step(dt, own, time) {
-      if (cbd && overBank(own.n) && !inDeepWaterRoute(own.e, own.n)) {
+      // Northbound, her route is the eastern one; over the bank and its tapers only.
+      const off = Math.abs(own.e - routeCentre(own.n, 1)) - routeHalf(own.n);
+      if (cbd && bankWeight(own.n) > 0 && off > 0) {
         log.outsideS += dt;
         log.outsideAt ??= time;
-        const off = Math.min(...[1, -1].map((dir) => Math.abs(own.e - routeCentre(own.n, dir)))) - DEEP_WATER.halfK * laneHalf(own.n);
         log.worstOff = Math.max(log.worstOff, off);
       }
       for (const x of scenario.crossings?.crossers ?? []) {
@@ -252,8 +270,6 @@ export function createPassageLog({ cbd, scenario }) {
   };
   return log;
 }
-
-const overBank = (n) => n >= DEEP_WATER.n0 - DEEP_WATER.chartBeyond && n <= DEEP_WATER.n1 + DEEP_WATER.chartBeyond;
 
 /** The debrief's rows for the passage: the deep-water route (constrained by her draught) and each crossing met. */
 export function passageRows(log) {
@@ -291,9 +307,9 @@ export function passageNotes(scenario, { cbd, draught }) {
   if (!scenario.deepWater) return [];
   const D = DEEP_WATER;
   const notes = [
-    `South of the bridge the strait crosses a bank: ${D.bankM} m outside two deep-water routes dredged to ${D.routeM} m along the traffic lanes (the magenta dashed limits on the chart).`,
-    'Fishing vessels work the bank and tows cross the strait between the bank and the bridge: they shall not impede a vessel following a lane (Rule 10(i), (j)), but keep clear of them and their gear if they do.'
+    `South of the bridge the strait crosses a bank: ${D.bankM} m outside two deep-water routes dredged to ${D.routeM} m along the traffic lanes (the magenta dashed limits on the chart).`
   ];
+  if (scenario.crossings) notes.push('Fishing vessels work the bank and tows cross the strait between the bank and the bridge: they shall not impede a vessel following a lane (Rule 10(i), (j)), but keep clear of them and their gear if they do.');
   if (cbd) notes.unshift(`At ${draught.toFixed(1)} m she is constrained by her draught: keep to the northbound deep-water route over the bank. She shows three all-round red lights in a vertical line, or a cylinder by day (Rule 28).`);
   return notes;
 }
