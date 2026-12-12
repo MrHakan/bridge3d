@@ -2067,7 +2067,7 @@ function radarEnv(s) {
     own: s.own,
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
-    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec) })),
+    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
     bridges: fixed.bridges, buoys: fixed.buoys,
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
