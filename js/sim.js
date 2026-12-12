@@ -6,13 +6,16 @@
    ========================================================================== */
 
 import {
-  KN, NM, OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
+  KN, NM, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
   colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach, STRAIT
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
+import { OWN_SHIPS } from './fleet.js';
+import { withCrossings, createPassageLog } from './passage.js';
+import { DEEP_WATER } from './areas/deepwater.js';
 import { markWarnings } from './chart/iala.js';
 import { TOWER_RADIUS } from './chart/geo.js';
-import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
+import { loadingCondition, keelClearance, RHO_SW, KEEL_GUIDE } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
@@ -122,7 +125,9 @@ export function createSession(area, opts = {}) {
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
-  const scenario = area.scenario;
+  // The fictional strait's crossings come with the passage (js/passage.js); a multiplayer exercise's
+  // traffic is the host's.
+  const scenario = o.net || o.familiarise ? area.scenario : withCrossings(area.scenario, seed);
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
@@ -150,8 +155,13 @@ export function createSession(area, opts = {}) {
   spec.T = Math.round(keel.mean * 100) / 100;
   const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
   own.id = -1;
-  own.status = 'underway';
-  own.entryId = colregEntryId(spec, 'underway');
+  // Over the strait's bank a ship that cannot keep the guide's clearance outside its deep-water
+  // routes is constrained by her draught (Rule 3(h)): she shows it (Rule 28), and under way she is
+  // that again whenever she weighs anchor.
+  const cbd = !net && !!scenario.deepWater && keel.mean + KEEL_GUIDE.ukcM > DEEP_WATER.bankM;
+  own.underwayStatus = cbd ? 'cbd' : 'underway';
+  own.status = own.underwayStatus;
+  own.entryId = colregEntryId(spec, own.status);
   const seabed = (e, n) => (scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   own.env = {
     current: scenario.current ?? null,
@@ -369,6 +379,8 @@ export function createSession(area, opts = {}) {
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
   s.forecastle = [];
+  // The strait's passage for the debrief: the deep-water route and the crossings (js/passage.js).
+  s.passage = s.familiarise || !scenario.crossings ? null : createPassageLog({ cbd, scenario });
   s.anchors = createAnchors({
     own, spec, disp: keel.disp, cb: keel.cb, depthAt: seabed, sea: o.sea, seabed: area.seabed ?? scenario.seabed ?? 'mud',
     record: s.familiarise ? null : s.record, clock: () => s.time,
@@ -492,6 +504,7 @@ export function createSession(area, opts = {}) {
       else trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext());
     }
     s.record.sample(s, overGround(own)[1] / KN);
+    s.passage?.step(dt, own, s.time);
     for (const t of traffic.ships) {
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }

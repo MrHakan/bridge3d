@@ -18,6 +18,7 @@ import {
 import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { createProjection } from '../chart/geo.js';
 import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
+import { withDeepWater } from './deepwater.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -80,10 +81,13 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
   return makeArea(chart, new Int16Array(await bin.arrayBuffer()));
 }
 
+const FICTIONAL = withDeepWater(SCENARIOS.strait);
+
 export function makeArea(chart, gridData) {
   const sample = createSampler(chart.grid, gridData);
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
-  const scenario = chart.id === 'fictional' ? SCENARIOS.strait : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
+  // The fictional strait is colreg3d's, with this simulator's bank and deep-water routes under it.
+  const scenario = chart.id === 'fictional' ? FICTIONAL : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.

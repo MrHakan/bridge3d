@@ -370,6 +370,36 @@ Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
 a loading computer or stability booklet.
 
+## Deep water and crossing traffic
+
+The fictional strait has a bank across its widest reach, south of the bridge:
+17 m outside two **deep-water routes** dredged to 24 m along the traffic
+lanes. The chart shows the routes' limits (magenta dashes) with **DW** and
+their depth; the 3D world, the echo sounder and the keel all see the same
+seabed.
+
+- **Constrained by her draught.** Take the **Suezmax tanker** (274 m) loaded:
+  at 16.4 m she cannot keep the 2 m UKC guide on the bank, so she is
+  constrained by her draught. She shows three all-round red lights, or a
+  cylinder by day (Rule 28), and a **CBD** badge sits beside her name. The
+  debrief times any spell outside the northbound route over the bank.
+- **Crossing traffic.** Northbound, she meets a trawler crossing the lane with
+  her trawl astern, a tug and barge crossing at right angles, a drift-netter
+  lying with her nets streamed towards the route, a yacht and a ferry. They
+  set out as she comes within a set distance of where they would meet, so the
+  same seed gives the same passage at any speed. The trawler, the tow, the
+  netter and the yacht hold their course and speed: they should not impede a
+  ship in the lane (Rules 10(i), 10(j) and 18(d)), but they do. Own ship keeps
+  clear under Rules 2, 8 and 17. The ferry gives way, like the rest of the
+  traffic.
+- **Debrief.** Each crossing gets a row: how close she came to the vessel and
+  to its gear (the trawl, the nets, or the tow's hawser, guide 0.1 NM), her
+  largest alteration from the lane and her lowest speed. Only clearing the
+  gear is judged; the rest is there for the discussion.
+
+The briefing's passage notes describe the bank, the routes and what works across
+them. They do not say where or when anything will cross.
+
 ## Echo sounder
 
 **Sounder** in the app bar (key U), or a click on the conning panel's

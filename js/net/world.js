@@ -6,9 +6,10 @@
 // When the instructor also takes a ship, the host's own session steps this traffic (`world.traffic`)
 // with her as own ship; an instructor who only watches steps it with none.
 import {
-  KN, NM, OWN_SHIPS, SHIP_TYPES, colregEntryId, createOwnShip, createTraffic, entity, groundingPoints, makeShipSpec, maxRateOfTurn, mulberry32, shipsCollide
+  KN, NM, SHIP_TYPES, colregEntryId, createOwnShip, createTraffic, entity, groundingPoints, makeShipSpec, maxRateOfTurn, mulberry32, shipsCollide
 } from '../colreg/sim-core.js';
 import { angleDelta, norm360 } from '../colreg/navigation.js';
+import { OWN_SHIPS } from '../fleet.js';
 import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';

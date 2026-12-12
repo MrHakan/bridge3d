@@ -77,6 +77,8 @@ function preparePaths(chart) {
     tssZones: ringsPath(tss.zones ?? []),
     tssBoundaries: linePath(tss.boundaries ?? []),
     tssLines: linePath(tss.lines ?? []),
+    // Deep-water routes (INT 1 M27): their limits.
+    dwLimits: linePath((tss.deepWater ?? []).flatMap((d) => d.limits)),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
     bridges: linePath((chart.bridges ?? []).map((b) => b.line)),
     towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) =>
@@ -418,6 +420,7 @@ export function createChartRenderer(canvas) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
       ctx.strokeStyle = P.TRFCF; ctx.lineWidth = px(3); ctx.stroke(paths.tssLines);
       ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.4); ctx.setLineDash([px(8), px(5)]); ctx.stroke(paths.tssBoundaries); ctx.setLineDash([]);
+      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.1); ctx.setLineDash([px(3), px(3)]); ctx.stroke(paths.dwLimits); ctx.setLineDash([]);
     }
     if (show('anchorages')) {
       ctx.strokeStyle = P.CHMGF; ctx.lineWidth = px(1.3); ctx.setLineDash([px(9), px(4)]); ctx.stroke(paths.anchorages); ctx.setLineDash([]);
@@ -446,6 +449,16 @@ export function createChartRenderer(canvas) {
     }
     const tss = chart.tss ?? {};
     if (show('tss')) {
+      // "DW" and the maintained depth along each deep-water route, beside its lane arrows.
+      for (const dw of tss.deepWater ?? []) {
+        const L = dw.line, every = Math.max(6, Math.round(1400 / Math.hypot(L[2] - L[0], L[3] - L[1])));
+        for (let i = Math.floor(every / 2) * 2; i + 3 < L.length; i += every * 2) {
+          const p = ws(L[i], L[i + 1]);
+          if (!onScreen(p)) continue;
+          text('DW', p[0] + 12, p[1] - 2, P.TRFCD, { size: 12, weight: '700', base: 'middle' });
+          text(`${dw.depth}m`, p[0] + 12, p[1] + 11, P.TRFCD, { size: 10, base: 'middle' });
+        }
+      }
       const spacing = 260 * view.scale;
       for (const lane of tss.lanes ?? []) {
         const L = lane.line;

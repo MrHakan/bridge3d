@@ -16,6 +16,7 @@ import { readTiff } from './tiff.mjs';
 import { createProjection, TOWER_RADIUS } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
 import { SCENARIOS, STRAIT, valueNoise } from '../js/colreg/sim-core.js';
+import { withDeepWater } from '../js/areas/deepwater.js';
 import { parseLight, COLOUR_LETTER } from '../js/chart/lights.js';
 
 const OUT = resolve('data/areas');
@@ -129,7 +130,8 @@ export function lightCharacter(tags, prefix = 'seamark:light:', fix = {}) {
 /* ── Fictional strait (colreg3d) ───────────────────────────────────────── */
 
 function buildFictional() {
-  const sc = SCENARIOS.strait;
+  // With Bridge 3D's bank and deep-water routes (js/areas/deepwater.js) under colreg3d's strait.
+  const sc = withDeepWater(SCENARIOS.strait);
   const step = 25;
   const T = sc.terrain;
   const bounds = { e0: T.e0, e1: T.e1, n0: T.n0, n1: T.n1 };
@@ -180,7 +182,8 @@ function buildFictional() {
     lanes: [
       { direction: 'north', line: along((n) => [STRAIT.centre(n) + 0.45 * STRAIT.laneHalf(n)]) },
       { direction: 'south', line: reversePairs(along((n) => [STRAIT.centre(n) - 0.45 * STRAIT.laneHalf(n)])) }
-    ]
+    ],
+    deepWater: sc.deepWater
   };
   const b = sc.bridge();
   const json = {

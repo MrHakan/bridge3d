@@ -1832,8 +1832,11 @@ try {
     assert.deepEqual(await page.evaluate(() => bridge3d.session.fog.blasts.map((b) => b.kind).join('')), 'PSS');
     // A ship 0.8 nm ahead sounds within two minutes: heard ahead on the sound reception system.
     await page.evaluate(() => {
-      const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway');
+      // A lane ship (the strait's crossings wait on their own errands; js/passage.js).
+      const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway' && !x.crossing);
       t.e = s.own.e; t.n = s.own.n + 1500; t.heading = 180;
+      // The only one in earshot: the rest (the crossings waiting in the strait among them) well away.
+      for (const x of s.traffic.ships) if (x !== t && x.status !== 'towed' && Math.hypot(x.e - s.own.e, x.n - s.own.n) < 4000) x.n = s.own.n + 9000 + 300 * (x.id % 10);
       const end = s.time + 130;
       while (s.time < end && !s.result && !s.fog.heard.some((h) => h.id === t.id)) s.step();
     });
@@ -1843,8 +1846,10 @@ try {
     const said1 = await page.textContent('#sound-rx-say');
     assert.match(said1, /^\d\d:\d\d:\d\d fog signal heard: one prolonged blast, ahead\.$/);
     await page.evaluate(() => {
-      const s = bridge3d.session, n = s.fog.heardTotal, end = s.time + 130;
-      while (s.time < end && !s.result && s.fog.heardTotal === n) s.step();
+      // Kept dead ahead for her next signal (the sector's edge is only ±11°).
+      const s = bridge3d.session, n = s.fog.heardTotal, end = s.time + 130, id = s.fog.heard.at(-1).id;
+      const t = s.traffic.ships.find((x) => x.id === id);
+      while (s.time < end && !s.result && s.fog.heardTotal === n) { t.e = s.own.e; t.n = s.own.n + 800; t.heading = 180; s.step(); }
     });
     await page.waitForFunction((was) => document.querySelector('#sound-rx-say').textContent !== was, said1, { timeout: T(5000) });
     assert.match(await page.textContent('#sound-rx-say'), /fog signal heard: one prolonged blast, ahead\.$/);

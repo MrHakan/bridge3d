@@ -24,7 +24,7 @@ function shell(b, spec, lite) {
     transom: tug ? 0.82 : ferry ? 0.85 : coaster ? 0.75 : 0.78, overhang: tug || ferry ? 0.02 : 0.03,
     sheerFwd: D * (tug ? 0.45 : ferry ? 0.1 : coaster ? 0.2 : 0.12), sheerAft: tug || ferry ? 0 : D * 0.02,
     bulwark: tug ? 0.9 : ferry ? 1 : 1.2, stations: lite ? 32 : 64,
-    colors: { top: 0x233646, deck: coaster || tug ? GREEN : RED }
+    colors: { top: 0x233646, deck: coaster || tug || type === 'tanker' ? GREEN : RED }
   };
   const hull = hullGeometry(b.THREE, h);
   b.add(hull);
@@ -302,6 +302,80 @@ function bays(b, spec, eye, deck, lite) {
   }
 }
 
+// A tanker's main deck from her bridge: the catwalk a little to port of the centre line, the cargo
+// and vapour lines to starboard of it on their supports, the manifold amidships with a hose crane
+// each side, mast risers, tank-cleaning hatches, and foam monitors on their platforms before the house.
+function tankerDeck(b, spec, eyeZ, deck, lite) {
+  const { L, B } = spec;
+  const z0 = eyeZ + 5, z1 = L * 0.375, mid = (z0 + z1) / 2;
+  const PIPE = 0x8f9d92, CATWALK = 0x2f4a44;
+  const run = (from, to, fn) => {
+    // In lengths of at most 24 m, so each follows the deck's sheer.
+    for (let z = from; z < to - 0.01; z += 24) { const e = Math.min(to, z + 24); fn((z + e) / 2, e - z); }
+  };
+  const cx = -B * 0.045;
+  run(z0, z1, (zm, len) => {
+    const y = deck(zm) + 2.3;
+    b.box(1.25, 0.09, len, [cx, y, zm], CATWALK);
+    if (lite) return;
+    for (const s of SIDES) {
+      b.box(0.05, 0.05, len, [cx + s * 0.62, y + 1.05, zm], WHITE);
+      b.box(0.04, 0.04, len, [cx + s * 0.62, y + 0.55, zm], WHITE);
+    }
+  });
+  for (let z = z0; z <= z1; z += 6) {
+    const y = deck(z);
+    for (const s of SIDES) b.box(0.14, 2.3, 0.14, [cx + s * 0.5, y + 1.15, z], STEEL);
+    // A pipe support every 6 m: a low bent across the lines.
+    b.box(B * 0.16, 0.12, 0.25, [cx + 0.9 + B * 0.08, y + 0.35, z], DARK);
+  }
+  const lines = [[0.8, 0.62], [1.55, 0.62], [2.3, 0.56], [3.0, 0.42], [3.6, 0.3]];
+  for (const [dx, d] of lines) {
+    run(z0, z1, (zm, len) => b.cyl(d, len, d, [cx + 0.6 + dx, deck(zm) + 0.42 + d / 2, zm], PIPE, { rot: [Math.PI / 2, 0, 0] }));
+  }
+  // The manifold: the lines turned athwartships to the ship's side each way, with their valves.
+  const mz = mid + L * 0.02, my = deck(mz);
+  for (let i = 0; i < 4; i++) {
+    const z = mz + (i - 1.5) * 2.4;
+    b.cyl(0.5, B * 0.86, 0.5, [0, my + 1.0, z], PIPE, AXLE);
+    if (lite) continue;
+    for (const s of SIDES) {
+      b.cyl(0.9, 0.18, 0.9, [s * B * 0.43, my + 1.0, z], DARK, AXLE);
+      b.box(0.5, 0.9, 0.5, [s * B * 0.3, my + 1.5, z], 0x3f6f63);
+    }
+  }
+  b.box(B * 0.88, 0.1, 11, [0, my + 0.08, mz], 0x3b4a45);
+  for (const s of SIDES) {
+    // The hose-handling crane abaft the manifold.
+    const x = s * B * 0.36, z = mz - 9, y = deck(z);
+    b.cyl(1.2, 7.5, 1.2, [x, y + 3.75, z], WHITE);
+    beam(b, [x, y + 7.2, z], [x - s * B * 0.2, y + 11.5, z + 12], 0.6, WHITE);
+    beam(b, [x - s * B * 0.2, y + 11.5, z + 12], [x - s * B * 0.21, y + 6, z + 12.5], 0.06, DARK);
+  }
+  // Mast risers (vapour vents) and the tank-cleaning hatches over each tank.
+  for (const s of SIDES) {
+    const z = z0 + (z1 - z0) * 0.08, y = deck(z);
+    b.cyl(0.55, 9, 0.55, [s * B * 0.12, y + 4.5, z], WHITE);
+    b.cyl(0.9, 0.9, 0.9, [s * B * 0.12, y + 9.3, z], DARK);
+  }
+  const tanks = 6, tankLen = (z1 - z0) / tanks;
+  for (let k = 0; k < tanks; k++) {
+    const z = z0 + tankLen * (k + 0.5), y = deck(z);
+    for (const s of SIDES) {
+      b.cyl(1.1, 0.5, 1.1, [s * B * 0.28, y + 0.25, z], 0x3f6f63);
+      if (!lite) b.cyl(0.7, 0.9, 0.7, [s * B * 0.18, y + 0.45, z + tankLen * 0.3], DARK);
+    }
+  }
+  // Foam monitors on their platforms either side before the house.
+  for (const s of SIDES) {
+    const z = z0 + 3, y = deck(z), x = s * B * 0.33;
+    b.box(2.2, 0.12, 2.2, [x, y + 2.6, z], DARK);
+    for (const k of SIDES) b.box(0.12, 2.6, 0.12, [x + k * 0.9, y + 1.3, z], STEEL);
+    b.cyl(0.35, 1.0, 0.35, [x, y + 3.1, z], RED);
+    beam(b, [x, y + 3.5, z], [x, y + 3.9, z + 1.6], 0.22, RED);
+  }
+}
+
 // Keep a clear sector directly astern between the uptake and the railings.
 function afterDeck(b, spec, eyeZ, floor, depth, lite) {
   const { B, type } = spec;
@@ -346,6 +420,7 @@ export function buildOwnShip(THREE, spec, mounts, lite) {
   foremast(b, spec, mounts, deck, lite);
   if (type === 'coaster') holds(b, spec, deck, lite);
   if (type === 'container') bays(b, spec, mounts.eye, deck, lite);
+  if (type === 'tanker') tankerDeck(b, spec, eyeZ, deck, lite);
   const { paint, cargo } = b.finish();
   const enamel = new THREE.MeshLambertMaterial({ vertexColors: true });
   group.add(new THREE.Mesh(paint, enamel));

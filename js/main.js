@@ -18,7 +18,8 @@ import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
-import { OWN_SHIPS, TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
+import { TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
+import { OWN_SHIPS } from './fleet.js';
 import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
@@ -41,7 +42,7 @@ import { SETUP_CHOICES } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
 
-export const APP_VERSION = '0.15.24';
+export const APP_VERSION = '0.15.25';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -212,6 +213,7 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
   $('#area-name').textContent = area.label;
   $('#ship-name').textContent = session.shipLabel;
+  $('#ship-status').hidden = session.own.underwayStatus !== 'cbd';
   if (app.view3d) {
     app.view3d.setSession(session);
     app.view3d.setDaylight(opts.daylight);
