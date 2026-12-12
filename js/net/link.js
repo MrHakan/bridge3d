@@ -24,11 +24,11 @@ function checked(NP) {
 }
 
 /** Loads netplay once (a script tag; it sets window.Netplay). */
-export function loadNetplay(url = netplayUrl()) {
+export function loadNetplay(url) {
   if (globalThis.Netplay) return Promise.resolve().then(() => checked(globalThis.Netplay));
   loading ??= new Promise((resolve, reject) => {
     const el = document.createElement('script');
-    el.src = url;
+    el.src = url ?? netplayUrl();
     el.async = true;
     el.onload = () => resolve(globalThis.Netplay);
     el.onerror = () => { loading = null; el.remove(); reject(new Error('The multiplayer service could not be reached: check the connection and try again.')); };
@@ -57,6 +57,23 @@ export async function joinRoom(code, { mode = 'auto', onStatus = () => {} } = {}
   const NP = await loadNetplay();
   try { return await NP.join(NET_MODES[mode] ? mode : 'auto', c, onStatus, { background: true }); }
   catch (err) { throw new Error(sentence(err)); }
+}
+
+/**
+ * Puts the host's room on the site's open lobby list (mrhakan.github.io games/lobbies.js, which netplay
+ * loads), under `name` and with the chart `area` (an option of netplay's bridge3d entry), while the
+ * exercise musters. Netplay never sees this exercise start, so the caller takes the listing off with
+ * `listing.stop(why)` when it does; leaving the room takes it off by itself. Resolves with the listing,
+ * or null when the room is no longer open (left while the list's code loaded).
+ */
+export async function listRoom(link, { area, name } = {}) {
+  const NP = await loadNetplay();
+  let L;
+  try { L = await NP.loadLobbies(); }
+  catch (err) { throw new Error(`The open lobby list could not be reached: ${sentence(err)}`); }
+  if (!link?.isHost || !link.alive || link.state !== 'lobby') return null;
+  if (area) link.gameOptions = { ...link.gameOptions, area };
+  return L.announce(link, { name }) ?? null;
 }
 
 /** The link that opens this page on the join form for room `code`. */
