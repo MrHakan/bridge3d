@@ -29,6 +29,7 @@ import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
+import { createScreens } from './screens.js';
 import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisValue, helmFromAxis, telegraphFromAxis, steadyStep } from './input.js';
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
@@ -217,6 +218,8 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   else if (session.familiarise) { setPhase('familiarise'); pause(false); }
   else if (brief) { setPhase('planning'); pause(true); showBriefing(); }
   else { setPhase('run'); pause(false); }
+  // A layout over several screens used last time is offered again (windows open only from a click).
+  app.screens?.offer();
 }
 
 /* ── Exercise: briefing, phases, coaching ─────────────────────────────── */
@@ -2614,8 +2617,17 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   app.panes = createPanes($('#stations'), {
     bindWindow: bindPanelWindow,
     onBlocked: () => status('The browser blocked the new window: allow pop-ups for this site to open a panel on a second screen.'),
-    onChange: () => { app.radar?.clear(); readoutClock = 0; },
+    onChange: () => { app.radar?.clear(); readoutClock = 0; app.screens?.sync(); },
   });
+  // One, two or three screens: the ECDIS and the radar in windows of their own on the other screens.
+  app.screens = createScreens({
+    panes: app.panes,
+    buttons: document.querySelectorAll('[data-screens]'),
+    note: $('#screens-note'),
+    // The page keeps the 3D window and the controls (a station layout of a panel going away would be empty).
+    onOpen: () => { if (app.layout === 'ecdis' || app.layout === 'radar') setLayout('bridge'); },
+  });
+  app.screens.sync();
   setLayout(params.get('layout') ?? 'bridge');
   requestAnimationFrame(loop);
   if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });
