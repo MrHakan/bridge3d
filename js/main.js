@@ -38,7 +38,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.11';
+export const APP_VERSION = '0.15.12';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
