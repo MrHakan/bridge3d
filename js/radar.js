@@ -79,7 +79,7 @@ const HULL_X = Float64Array.of(1, 0, -1, -1, 0), HULL_Y = Float64Array.of(0, 1, 
  * long in range, beam-on wide and short; the near edge is the brightest and the tail fades.
  * `d` is the ray's bearing minus the target's (rad), `w` the beam's half width at her range (m).
  */
-function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength) {
+function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength, rng) {
   const L = t.size, B = t.beam ?? L * 0.16;
   const a = (t.heading - brgT) * RAD;   // her heading against the line of sight
   const ca = Math.cos(a), sa = Math.sin(a);
@@ -116,8 +116,10 @@ function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength) {
   const s = strength * (1 - 0.55 * off * off);
   const c0 = Math.max(0, Math.floor((r + near) / cell));
   const c1 = Math.min(CELLS - 1, Math.max(c0, Math.floor((r + far + pulseM) / cell)));
+  // The near edge paints solid; behind it the hull's own structure breaks the echo up, a little
+  // differently every scan.
   for (let c = c0; c <= c1; c++) {
-    const v = s * (1 - 0.4 * (c - c0) / (c1 - c0 + 1));
+    const v = s * (1 - 0.4 * (c - c0) / (c1 - c0 + 1)) * (c - c0 < 2 ? 1 : 0.6 + 0.4 * rng());
     if (v > out[c]) out[c] = v;
   }
 }
@@ -173,8 +175,11 @@ export function echoRay(out, brg, rangeM, env) {
         if (!litBefore) runStart = c;
         const rise = Math.min(1, Math.max(0, (elev - block) * r / 25));
         const slope = Math.min(1, Math.max(0, ((g - prevG) / cell) * 4));
-        const face = c - runStart < 2 ? 0.3 : 0;
-        v = Math.min(1, 0.26 + 0.2 * rise + 0.3 * slope + face + 0.36 * landGrain(e, n)) * (0.86 + 0.14 * rng());
+        // Inland returns are about a third weaker than the face and break up more from scan to scan.
+        const base = 0.26 + 0.2 * rise + 0.3 * slope + 0.36 * landGrain(e, n);
+        v = c - runStart < 2
+          ? Math.min(1, base + 0.3) * (0.86 + 0.14 * rng())
+          : Math.min(1, 0.62 * base) * (0.72 + 0.28 * rng());
       }
       if (elev > maxLand) maxLand = elev;
     } else if ((-antenna - drop) / r < maxLand) {
@@ -239,7 +244,7 @@ export function echoRay(out, brg, rangeM, env) {
     if (hull) {
       const strength = Math.min(1, t.rcs) * fade * (0.8 + 0.2 * rng());
       if (strength * (0.4 + gain) < 0.12) continue;
-      paintHull(out, t, r, brgT / RAD, d, r * Math.tan(beam), cell, pulseM, strength);
+      paintHull(out, t, r, brgT / RAD, d, r * Math.tan(beam), cell, pulseM, strength, rng);
       continue;
     }
     const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle))) * fade;
