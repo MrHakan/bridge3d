@@ -39,7 +39,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.18';
+export const APP_VERSION = '0.15.19';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -2067,7 +2067,7 @@ function radarEnv(s) {
     own: s.own,
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
-    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec) })),
+    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
     bridges: fixed.bridges, buoys: fixed.buoys,
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random

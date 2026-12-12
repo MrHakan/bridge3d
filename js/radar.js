@@ -23,8 +23,10 @@ export const RADAR_RANGES = Object.freeze([
 ]);
 export const PRESENTATIONS = Object.freeze(['H UP', 'N UP', 'C UP']);
 
-export const BINS = 1024;
-export const CELLS = 320;
+// Azimuth samples per turn and range cells per ray: about what a modern X-band display resolves, so the
+// picture does not show steps at the rim of a full-screen PPI.
+export const BINS = 2048;
+export const CELLS = 512;
 const RPM = 24;
 const BEAM_DEG = 1.2;
 const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
@@ -36,6 +38,89 @@ const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation ang
  */
 export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000, plotM: 22224 });
 const rainFade = (r, rain) => (rain > 0 ? Math.exp(-r * rain / RAIN_GUIDE.fadeM) : 1);
+/**
+ * Pulse length (µs) the exercise's radar uses on each range scale, as [scale up to (NM), µs]: short pulse
+ * on the close ranges, medium, then long (a typical X-band set; the exercise's guide, not a type-approval
+ * figure). Every echo is drawn c·τ/2 = 150 m per µs longer in range than the target.
+ */
+export const PULSE_GUIDE = Object.freeze([[0.75, 0.08], [1.5, 0.15], [3, 0.3], [6, 0.5], [12, 0.8], [Infinity, 1]]);
+/** Range smear (m) of an echo on the scale `rangeM` (half the pulse length in space). */
+export function pulseLengthM(rangeM) {
+  const nm = rangeM / NM;
+  for (let i = 0; i < PULSE_GUIDE.length; i++) if (nm <= PULSE_GUIDE[i][0] + 1e-9) return 150 * PULSE_GUIDE[i][1];
+  return 150;
+}
+// Smooth value noise fixed to the place, 0…1 (integer hash, no allocations).
+const hash2 = (i, j) => {
+  let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+function vnoise(x, y) {
+  const i = Math.floor(x), j = Math.floor(y);
+  let fx = x - i, fy = y - j;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = hash2(i, j), b = hash2(i + 1, j), c = hash2(i, j + 1), d = hash2(i + 1, j + 1);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+// Grain of the land (buildings, trees, rock) in two sizes of patch, so the land paints as the speckled
+// picture a radar gives and not as a flat fill; it stays put as the ship moves.
+const landGrain = (e, n) => 0.6 * vnoise(e / 28, n / 28) + 0.4 * vnoise(e / 110 + 917.5, n / 110 - 331.5);
+// The height grid's cells are 50–75 m, so its coast lines run in steps; the radar samples the ground a
+// little off each point (up to ±WARP_M, smoothly), which turns the steps into a ragged natural shore.
+const WARP_M = 24;
+// A ship's hull outline (bow, shoulders, stern corners) in line-of-sight axes, refilled per target.
+const HULL_RAD = new Float64Array(5), HULL_LAT = new Float64Array(5);
+const HULL_X = Float64Array.of(1, 0, -1, -1, 0), HULL_Y = Float64Array.of(0, 1, 1, -1, -1);
+
+/**
+ * Paint a ship's echo on a ray: the part of her hull inside the horizontal beam, at the aspect she shows the
+ * radar, from its nearest point out to its farthest plus the pulse length. A ship end-on paints narrow and
+ * long in range, beam-on wide and short; the near edge is the brightest and the tail fades.
+ * `d` is the ray's bearing minus the target's (rad), `w` the beam's half width at her range (m).
+ */
+function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength) {
+  const L = t.size, B = t.beam ?? L * 0.16;
+  const a = (t.heading - brgT) * RAD;   // her heading against the line of sight
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const shoulder = L / 2 - Math.min(B, L * 0.18);
+  let latMin = Infinity, latMax = -Infinity;
+  for (let i = 0; i < 5; i++) {
+    // Forward along her heading, then to starboard; range grows away from the radar, lat with bearing.
+    const x = HULL_X[i] === 1 ? L / 2 : HULL_X[i] === 0 ? shoulder : -L / 2, y = HULL_Y[i] * B / 2;
+    HULL_RAD[i] = x * ca - y * sa;
+    HULL_LAT[i] = x * sa + y * ca;
+    if (HULL_LAT[i] < latMin) latMin = HULL_LAT[i];
+    if (HULL_LAT[i] > latMax) latMax = HULL_LAT[i];
+  }
+  const xr = r * Math.sin(d), lo = xr - w, hi = xr + w;
+  if (latMax < lo || latMin > hi) return;
+  // Nearest and farthest hull point inside the beam: clip each outline edge to the beam's lateral slab.
+  let near = Infinity, far = -Infinity;
+  for (let i = 0; i < 5; i++) {
+    const j = (i + 1) % 5;
+    const l0 = HULL_LAT[i], l1 = HULL_LAT[j], r0 = HULL_RAD[i], r1 = HULL_RAD[j];
+    let t0 = 0, t1 = 1;
+    if (Math.abs(l1 - l0) < 1e-9) { if (l0 < lo || l0 > hi) continue; } else {
+      const ta = (lo - l0) / (l1 - l0), tb = (hi - l0) / (l1 - l0);
+      t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb));
+      if (t0 > t1) continue;
+    }
+    const ra = r0 + (r1 - r0) * t0, rb = r0 + (r1 - r0) * t1;
+    if (ra < near) near = ra; if (rb < near) near = rb;
+    if (ra > far) far = ra; if (rb > far) far = rb;
+  }
+  if (near > far) return;
+  // The beam's edges see her weaker than its centre.
+  const off = Math.max(0, latMin - xr, xr - latMax) / w;
+  const s = strength * (1 - 0.55 * off * off);
+  const c0 = Math.max(0, Math.floor((r + near) / cell));
+  const c1 = Math.min(CELLS - 1, Math.max(c0, Math.floor((r + far + pulseM) / cell)));
+  for (let c = c0; c <= c1; c++) {
+    const v = s * (1 - 0.4 * (c - c0) / (c1 - c0 + 1));
+    if (v > out[c]) out[c] = v;
+  }
+}
 
 /** Radar horizon (m) for an antenna `ha` m and target `ht` m above the sea. */
 export const radarHorizon = (ha, ht = 0) => Math.sqrt(2 * EARTH_K) * (Math.sqrt(Math.max(0, ha)) + Math.sqrt(Math.max(0, ht)));
@@ -67,22 +152,29 @@ export function echoRay(out, brg, rangeM, env) {
   const seaElev = (r) => { const x = Math.min(r, seaHorizon); return (-antenna - (x * x) / (2 * EARTH_K)) / x; };
   let maxLand = -Infinity;
   const noiseLevel = Math.max(0, gain - 0.55) * 0.9;
+  let prevG = -1, runStart = -9, litBefore = false;
   for (let c = 0; c < CELLS; c++) {
     const r = (c + 0.5) * cell;
     const e = own.e + se * r, n = own.n + cn * r;
-    const g = heightAt(e, n);
+    const g = heightAt(e + WARP_M * (2 * vnoise(e / 90 + 41.5, n / 90) - 1), n + WARP_M * (2 * vnoise(e / 90, n / 90 - 77.5) - 1));
     const drop = (r * r) / (2 * EARTH_K);
     // Highest elevation angle between the antenna and this cell: anything lower is hidden.
     const block = Math.max(maxLand, seaElev(r));
     SHADOW[c] = maxLand;
-    let v = 0;
+    let v = 0, lit = false;
     if (g > 0.5) {
       const top = g + 6;   // buildings and trees above the bare ground
       const elev = (top - antenna - drop) / r;
       if (elev > block) {
-        // Lit land: stronger where it rises towards the radar.
+        // Lit land: ground rising away from the radar faces it and returns most, the first cells of a lit
+        // run (the shore line, a cliff, the face of a hill) the most of all; level ground returns less, in
+        // a grain fixed to the place, and every scan varies a little.
+        lit = true;
+        if (!litBefore) runStart = c;
         const rise = Math.min(1, Math.max(0, (elev - block) * r / 25));
-        v = 0.55 + 0.45 * rise;
+        const slope = Math.min(1, Math.max(0, ((g - prevG) / cell) * 4));
+        const face = c - runStart < 2 ? 0.3 : 0;
+        v = Math.min(1, 0.26 + 0.2 * rise + 0.3 * slope + face + 0.36 * landGrain(e, n)) * (0.86 + 0.14 * rng());
       }
       if (elev > maxLand) maxLand = elev;
     } else if ((-antenna - drop) / r < maxLand) {
@@ -104,6 +196,8 @@ export function echoRay(out, brg, rangeM, env) {
     }
     if (noiseLevel > 0 && rng() < noiseLevel * 0.06) v = Math.max(v, 0.2 + 0.4 * rng());
     out[c] = v;
+    prevG = g;
+    litBefore = lit;
   }
   // Bridges: decks and towers give a strong line where the ray crosses them, if not hidden.
   // Visible if above nearer land (cells before its own) and the sea horizon at its exact range.
@@ -120,25 +214,37 @@ export function echoRay(out, brg, rangeM, env) {
       }
     }
   }
-  // Point targets: smeared over the horizontal beam width and the pulse length.
+  // Targets: ships with a heading paint their hull at the aspect they show (paintHull); buoys and other
+  // point targets are smeared over the horizontal beam width and the pulse length.
   const beam = (BEAM_DEG / 2) * RAD;
   const horizonOwn = Math.sqrt(2 * EARTH_K) * Math.sqrt(antenna);
-  for (const t of [...targets, ...buoys]) {
+  const pulseM = env.pulseM ?? pulseLengthM(rangeM);
+  for (let k = 0, nt = targets.length, nb = buoys.length; k < nt + nb; k++) {
+    const t = k < nt ? targets[k] : buoys[k - nt];
     const de = t.e - own.e, dn = t.n - own.n;
     const r = Math.hypot(de, dn);
     if (r < 20 || r > rangeM) continue;
     if (r > horizonOwn + Math.sqrt(2 * EARTH_K) * Math.sqrt(t.height)) continue;
-    let d = Math.atan2(de, dn) - brg * RAD;
+    const brgT = Math.atan2(de, dn);
+    let d = brg * RAD - brgT;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    const halfAngle = Math.atan2(t.size / 2, r) + beam;
+    const hull = Number.isFinite(t.heading);
+    const halfAngle = Math.atan2((hull ? t.size + (t.beam ?? 0) : t.size) / 2, r) + beam;
     if (Math.abs(d) > halfAngle) continue;
     // Below the horizon or in the shadow of land in front?
     const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
     if (!visibleTop(t.height, r, c0)) continue;
-    // FTC also takes a little off the echoes it is meant to keep.
-    const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle))) * rainFade(r, rain) * (1 - RAIN_GUIDE.ftcTargetCut * ftc);
+    // FTC also takes a little off the echoes it is meant to keep; every scan the echo varies a little.
+    const fade = rainFade(r, rain) * (1 - RAIN_GUIDE.ftcTargetCut * ftc);
+    if (hull) {
+      const strength = Math.min(1, t.rcs) * fade * (0.8 + 0.2 * rng());
+      if (strength * (0.4 + gain) < 0.12) continue;
+      paintHull(out, t, r, brgT / RAD, d, r * Math.tan(beam), cell, pulseM, strength);
+      continue;
+    }
+    const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle))) * fade;
     if (strength * (0.4 + gain) < 0.12) continue;
-    const span = Math.max(1, Math.ceil((t.size * 0.5 + 25) / cell));
+    const span = Math.max(1, Math.ceil((t.size * 0.5 + pulseM) / cell));
     for (let c = c0; c < Math.min(CELLS, c0 + span); c++) out[c] = Math.max(out[c], strength);
   }
   // Gain scales everything; below the threshold an echo is not painted.
@@ -149,9 +255,16 @@ export function echoRay(out, brg, rangeM, env) {
   return out;
 }
 
-/** Radar cross-section proxy 0…1 and visible size (m) for a ship spec. */
-export function shipEcho(spec) {
-  return { rcs: Math.min(1, 0.25 + spec.L / 200), size: spec.L, height: Math.max(4, spec.D - spec.T + Math.min(30, spec.L * 0.09)) };
+/**
+ * Radar cross-section proxy 0…1, length and beam (m) and echo height for a ship spec; with her `heading`
+ * (deg) the radar paints her hull at the aspect she shows it.
+ */
+export function shipEcho(spec, heading) {
+  return {
+    rcs: Math.min(1, 0.25 + spec.L / 200), size: spec.L, beam: spec.B ?? spec.L * 0.16,
+    height: Math.max(4, spec.D - spec.T + Math.min(30, spec.L * 0.09)),
+    ...(Number.isFinite(heading) ? { heading } : {})
+  };
 }
 
 export function createRadar(canvas, { onReady, lite = false } = {}) {
@@ -163,7 +276,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const overlayCanvas = document.createElement('canvas');
   const octx = overlayCanvas.getContext('2d');
   let ovImg = null, ov32 = null;
-  let pixBin = null, pixCell = null, buckets = null;
+  let pixBin = null, pixCell = null, pixFrac = null, buckets = null;
   const ray = new Float32Array(CELLS);
   let sweep = 0;                // antenna angle relative to the display's up (deg)
   let lastPresent = null;
@@ -366,6 +479,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ov32 = new Uint32Array(ovImg.data.buffer);
     pixBin = new Int16Array(size * size).fill(-1);
     pixCell = new Int16Array(size * size);
+    pixFrac = new Uint8Array(size * size);   // 0…255 of the way to the next cell
     const counts = new Int32Array(BINS);
     const half = size / 2;
     for (let y = 0; y < size; y++) {
@@ -377,7 +491,10 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         const k = y * size + x;
         const b = Math.floor((a / 360) * BINS) % BINS;
         pixBin[k] = b;
-        pixCell[k] = Math.min(CELLS - 1, Math.floor(r * CELLS));
+        // Range position against the cell centres, so a pixel blends its two nearest cells (no range steps).
+        const pos = Math.max(0, r * CELLS - 0.5);
+        pixCell[k] = Math.min(CELLS - 1, Math.floor(pos));
+        pixFrac[k] = pixCell[k] < CELLS - 1 ? Math.round((pos - Math.floor(pos)) * 255) : 0;
         counts[b]++;
       }
     }
@@ -422,6 +539,12 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     return own.heading;
   }
 
+  // The ray's strength at pixel k, between its two nearest range cells.
+  const sampleRay = (k) => {
+    const c = pixCell[k], f = pixFrac[k], v0 = ray[c];
+    return f > 0 ? v0 + (ray[c + 1] - v0) * f * (1 / 255) : v0;
+  };
+
   /**
    * Advance the antenna by `dt` real seconds and paint the swept bins.
    * @param {object} env {own, heightAt, antenna, targets, bridges, buoys, rng}
@@ -441,14 +564,13 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       const list = buckets[b];
       for (let i = 0; i < list.length; i++) {
         const k = list[i];
-        const v = ray[pixCell[k]];
-        data32[k] = echoPx[Math.round(v * 32)];
+        data32[k] = echoPx[Math.round(sampleRay(k) * 32)];
       }
       if (wantOverlay) {
         // The same ray into the north-up overlay bin it falls in.
         const bo = Math.floor(((((up + (b + 0.5) * (360 / BINS)) % 360) + 360) % 360) / 360 * BINS) % BINS;
         const lo = buckets[bo];
-        for (let i = 0; i < lo.length; i++) ov32[lo[i]] = overlayPx[Math.round(ray[pixCell[lo[i]]] * 32)];
+        for (let i = 0; i < lo.length; i++) ov32[lo[i]] = overlayPx[Math.round(sampleRay(lo[i]) * 32)];
       }
     }
     sweep = to % 360;

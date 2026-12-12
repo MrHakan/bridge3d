@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
+import { echoRay, radarHorizon, shipEcho, pulseLengthM, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -40,6 +40,56 @@ test('ship echoes appear at their range, within the beam, and not beyond the hor
   const far = { e: 0, n: 20 * NM, rcs: 0.6, size: 12, height: 4 };
   const beyond = echoRay(ray(), 0, 24 * NM, { ...quiet, antenna: 15, heightAt, targets: [far] });
   assert.ok(beyond.every((v) => v === 0));
+});
+
+test('a ship paints her hull at the aspect she shows: end-on narrow and long, beam-on wide and short', () => {
+  const rangeM = 3 * NM, cell = rangeM / CELLS;
+  const heightAt = () => -50;
+  const look = (heading) => {
+    const ship = { e: 0, n: 3000, ...shipEcho({ L: 200, B: 32, D: 20, T: 10 }, heading) };
+    let bearings = 0, centre = null;
+    for (let b = -8; b <= 8; b += 0.05) {
+      const out = echoRay(ray(), (b + 360) % 360, rangeM, { ...quiet, heightAt, targets: [ship] });
+      if (out.some((v) => v > 0)) bearings++;
+      if (Math.abs(b) < 0.01) centre = out;
+    }
+    const lit = [...centre.keys()].filter((c) => centre[c] > 0);
+    return { width: bearings * 0.05, cells: lit.length, first: centre[lit[0]], last: centre[lit.at(-1)], from: lit[0] * cell };
+  };
+  const endOn = look(0), beamOn = look(90), sternOn = look(180), oblique = look(45);
+  // 200 × 32 m at 3 km: end-on about B/r plus the 1.2° beam, beam-on about L/r plus the beam.
+  assert.ok(beamOn.width > 2 * endOn.width, `width end-on ${endOn.width}° beam-on ${beamOn.width}°`);
+  assert.ok(endOn.width < 2.4 && beamOn.width > 4.2, `width end-on ${endOn.width}° beam-on ${beamOn.width}°`);
+  // In range: her length plus the pulse end-on, her beam plus the pulse beam-on.
+  const pulse = pulseLengthM(rangeM);
+  assert.equal(pulse, 45);
+  assert.ok(Math.abs(endOn.cells * cell - (200 + pulse)) < 3 * cell, `end-on ${endOn.cells * cell} m`);
+  assert.ok(Math.abs(beamOn.cells * cell - (32 + pulse)) < 3 * cell, `beam-on ${beamOn.cells * cell} m`);
+  assert.ok(oblique.width > endOn.width && oblique.width < beamOn.width + 0.1, `oblique ${oblique.width}°`);
+  // Bow or stern towards the radar paints the same footprint, starting at her near end.
+  assert.ok(Math.abs(sternOn.cells - endOn.cells) <= 1 && Math.abs(endOn.from - 2900) < 2 * cell, `from ${endOn.from} m`);
+  // The near edge is the brightest, the tail fades.
+  assert.ok(endOn.first > endOn.last, `edge ${endOn.first} tail ${endOn.last}`);
+});
+
+test('pulse length grows with the range scale', () => {
+  const m = RADAR_RANGES.map((r) => pulseLengthM(r.nm * NM));
+  for (let i = 1; i < m.length; i++) assert.ok(m[i] >= m[i - 1], m.join(' '));
+  assert.ok(m[0] <= 15 && m.at(-1) >= 120, m.join(' '));
+});
+
+test('lit land paints in a grain with its shore line brightest, not as a flat fill', () => {
+  const rangeM = 3 * NM;
+  // Level land 20 m high from 3 km out: every cell is lit (it rises out of the antenna's view line).
+  const out = echoRay(ray(), 30, rangeM, { ...quiet, heightAt: (e, n) => (Math.hypot(e, n) > 3000 ? 20 : -30) });
+  // The shore lies within the ground sampling's ±24 m of 3 km.
+  const shore = out.findIndex((v, c) => c >= cellOf(2950, rangeM) && v > 0);
+  assert.ok(Math.abs(shore - cellOf(3000, rangeM)) <= cellOf(30, rangeM) + 1, `shore at cell ${shore}`);
+  const land = [...out.slice(shore, cellOf(5400, rangeM))];
+  assert.ok(land.every((v) => v > 0), 'lit throughout');
+  assert.ok(new Set(land.map((v) => Math.round(v * 20))).size >= 5, `levels ${[...new Set(land.map((v) => Math.round(v * 20)))]}`);
+  const sorted = land.slice(1).sort((a, b) => a - b);
+  assert.ok(land[0] >= sorted[Math.floor(sorted.length * 0.9)], `shore ${land[0]} vs 90th ${sorted[Math.floor(sorted.length * 0.9)]}`);
 });
 
 test('bridges return a line where the ray crosses them', () => {
