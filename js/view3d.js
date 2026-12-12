@@ -36,7 +36,20 @@ export const LOOK_LIMITS = Object.freeze({ pitchMin: -25, pitchMax: 20, fovMin: 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
  */
-export async function createView3d({ host, entries, lite = false }) {
+/** True on a software WebGL renderer (SwiftShader, llvmpipe): no GPU to spare for big textures. */
+function softwareRenderer(renderer) {
+  try {
+    const gl = renderer.getContext();
+    let name = String(gl.getParameter(gl.RENDERER) ?? '');
+    if (/^WebKit WebGL$/i.test(name)) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
+    }
+    return /swiftshader|llvmpipe|softpipe|software/i.test(name);
+  } catch { return false; }
+}
+
+export async function createView3d({ host, entries, lite = false, models: modelsWanted = null }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
     return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
@@ -70,8 +83,12 @@ export async function createView3d({ host, entries, lite = false }) {
   let cityLights = null;
   let shore = null;
   // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
-  // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd).
-  const models = createModels(THREE, { hd: !scene.lite });
+  // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
+  // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
+  // sets it.
+  const modelTier = ['hd', 'std', 'none'].includes(modelsWanted) ? modelsWanted
+    : softwareRenderer(renderer) ? (scene.lite ? 'none' : 'std') : (scene.lite ? 'std' : 'hd');
+  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd' });
   models?.ready.then(() => {
     if (!models.size) return;
     for (const v of visuals.values()) fitModel(v);
@@ -182,7 +199,7 @@ export async function createView3d({ host, entries, lite = false }) {
     }
   }
   function focusHd(elapsed) {
-    if (models.hdSet || !models.size) return;
+    if (!models || models.hdSet || !models.size) return;
     if (look.fov > 20) { if (hdFocus) { wearHd(hdFocus, false); hdFocus = null; } return; }
     if (elapsed - hdCheck < 0.4) return;
     hdCheck = elapsed;

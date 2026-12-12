@@ -176,7 +176,9 @@ try {
     page.on('request', onRequest);
     const manifest = JSON.parse((await import('node:fs')).readFileSync(new URL('../models/manifest.json', import.meta.url), 'utf8'));
     try {
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite`);
+      // The runner's software WebGL would get a step less (none in Lite, the standard set in full FX):
+      // ?models= gives these pages what a GPU gets.
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite&models=std`);
       await ready(page);
       await page.waitForFunction((n) => bridge3d.view3d?.models?.loaded === n, manifest.length, { timeout: T(60000) });
       assert.equal(await page.evaluate(() => bridge3d.view3d.models.hdSet), false);
@@ -197,7 +199,7 @@ try {
       await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
 
       asked.length = 0;
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day`);
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
       const got = await page.evaluate(() => {

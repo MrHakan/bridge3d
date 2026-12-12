@@ -52,7 +52,8 @@ Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the sh
 (simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph, chart table and
 overhead repeaters. Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
 ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
-its HD file. The tanker's cargo deck (pipes, catwalk, manifold, hose cranes, rails) is drawn as plain
+its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full
+FX, none in Lite; `?models=hd|std|none` overrides it. The tanker's cargo deck (pipes, catwalk, manifold, hose cranes, rails) is drawn as plain
 geometry on a cleaned deck, as Meshy turns such thin gear into lumps.
 
 ## Controls
