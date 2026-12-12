@@ -2514,20 +2514,6 @@ html[data-daylight="night"] .area-name { color: var(--text); }
 .result-stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
 .result-stats dt { color: var(--muted); }
 .result-stats dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.update {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  font-size: 11.5px;
-  white-space: nowrap;
-  background: var(--panel-2);
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  padding: 2px 3px 2px 9px;
-}
-.update button { font-size: 11.5px; padding: 2px 8px; }
-.update[hidden] { display: none; }
 
 /* Panes: dividers in the bridge layout, POP OUT / DOCK, panels in their own windows */
 #stations { position: relative; }
