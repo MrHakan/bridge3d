@@ -1155,6 +1155,42 @@ try {
     await page.keyboard.press('1');
   });
 
+  await step('binoculars: the button and B open the binocular field with its bearing, and close it again', async () => {
+    await open(page, `${srv.url}?area=fictional&seed=4&daylight=day`);
+    await ready(page);
+    await page.click('#c-hdg');
+    await page.keyboard.press('4');
+    await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: T(20000) });
+    assert.equal(await page.isHidden('#bino'), true);
+    await page.click('#look-bar [data-look="bino"]');
+    await page.waitForSelector('#bino:not([hidden])', { timeout: T(5000) });
+    const on = await page.evaluate(() => ({
+      fov: bridge3d.view3d.look.fov,
+      pressed: document.querySelector('#look-bar [data-look="bino"]').getAttribute('aria-pressed'),
+      brg: document.querySelector('#bino-brg').textContent,
+      look: document.querySelector('#look-brg').textContent,
+      box: document.querySelector('#bino').getBoundingClientRect().toJSON(),
+      view: document.querySelector('#view3d').getBoundingClientRect().toJSON()
+    }));
+    assert.ok(on.fov <= 20, JSON.stringify(on));
+    assert.equal(on.pressed, 'true');
+    // The field's bearing is the look bar's, to the whole degree.
+    const deg = Number(on.look.match(/BRG (\d+\.\d)/)[1]);
+    assert.equal(Number(on.brg.replace('°', '')), Math.round(deg) % 360, JSON.stringify(on));
+    assert.deepEqual([on.box.width, on.box.height], [on.view.width, on.view.height]);
+    // Outside the two fields the window is black; the centre shows the view.
+    await shot(page, 'binoculars.png');
+    await page.click('#look-bar [data-look="bino"]');
+    await page.waitForSelector('#bino', { state: 'hidden', timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.view3d.look.fov), 48);
+    await page.click('#c-hdg');
+    await page.keyboard.press('b');
+    await page.waitForSelector('#bino:not([hidden])', { timeout: T(5000) });
+    await page.keyboard.press('b');
+    await page.waitForSelector('#bino', { state: 'hidden', timeout: T(5000) });
+    await page.keyboard.press('1');
+  });
+
   await step('panes: dividers size the bridge layout, a panel opens in its own window and comes back', async () => {
     await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
     await ready(page);
