@@ -169,19 +169,26 @@ async function navigation(request) {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
-  // Models a first visit loaded before this worker controlled it: cached here, so that a failed
-  // fetch (offline meanwhile) never reaches the page's console.
-  if (event.data?.type === 'CACHE_MODELS' && Array.isArray(event.data.urls)) event.waitUntil(cacheModels(event.data.urls));
+  // A first visit loaded the models before this worker controlled it: the worker caches the whole
+  // set here, so that a failed fetch (offline meanwhile) never reaches the page's console.
+  if (event.data?.type === 'CACHE_MODELS') event.waitUntil(cacheModels());
 });
 
-async function cacheModels(urls) {
+async function cacheModels() {
   const cache = await caches.open(MODELS_CACHE);
-  for (const href of urls) {
-    if (typeof href !== 'string' || !href.startsWith(MODELS_ROOT) || href.includes('?')) continue;
-    try {
-      if (await cache.match(href)) continue;
-      const response = await fetch(href);
-      if (response.ok && response.status === 200 && response.type === 'basic') await cache.put(href, response);
-    } catch { /* offline: the next online visit caches it on use */ }
-  }
+  const store = async (href) => {
+    const response = await fetch(href);
+    if (!response.ok || response.status !== 200 || response.type !== 'basic') return null;
+    await cache.put(href, response.clone());
+    return response;
+  };
+  try {
+    const manifestURL = `${MODELS_ROOT}manifest.json`;
+    const manifest = (await cache.match(manifestURL)) ?? (await store(manifestURL));
+    if (!manifest) return;
+    for (const { file } of await manifest.json()) {
+      const href = absolute(`./${file}`);
+      if (href.startsWith(MODELS_ROOT) && !(await cache.match(href))) await store(href);
+    }
+  } catch { /* offline: the next online visit caches them on use */ }
 }

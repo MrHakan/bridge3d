@@ -2519,8 +2519,7 @@ async function registerWorker() {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         const used = performance.getEntriesByType('resource').map((e) => e.name);
         for (const name of used) if (name.includes('/assets/environment/')) fetch(name).catch(() => {});
-        const models = used.filter((name) => new URL(name).pathname.includes('/models/'));
-        if (models.length) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS', urls: models });
+        if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS' });
       }, { once: true });
     }
     const offer = () => {

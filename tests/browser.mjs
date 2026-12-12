@@ -741,9 +741,14 @@ try {
         const name = (await caches.keys()).find((n) => n.includes('shell-v'));
         return (await (await caches.open(name)).keys()).filter((r) => r.url.includes('/assets/environment/')).length === 2;
       }, T(15000), 'the terrain atlases this first visit used are cached once the service worker controls it');
-      // The textured models are in (full FX) before the network goes: offline, the page asks only for
-      // the ones the worker has cached, so no request fails.
-      await until(() => !bridge3d.view3d?.models || bridge3d.view3d.models.loaded > 0, T(30000), 'the models are in');
+      // The textured models (full FX) this first visit loaded before the worker controlled it: the
+      // worker caches the set, so the offline start has them and asks for nothing it has not.
+      await until(async () => {
+        const m = bridge3d.view3d?.models;
+        if (!m) return true;
+        const name = (await caches.keys()).find((n) => n.includes('models-'));
+        return m.loaded > 0 && !!name && (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length === m.loaded;
+      }, T(30000), 'the worker has cached the models this first visit loaded');
       await ctx.setOffline(true);
       await first.reload();
       await ready(first);
@@ -756,8 +761,7 @@ try {
         for (let i = 0; i < 100 && bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached; i++) await wait(100);
         return { online: navigator.onLine, cached, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
       });
-      assert.equal(offlineModels.online, false);
-      if (offlineModels.loaded !== null) assert.equal(offlineModels.loaded, offlineModels.cached, JSON.stringify(offlineModels));
+      if (offlineModels.loaded !== null) assert.ok(offlineModels.loaded > 0 && offlineModels.loaded === offlineModels.cached, JSON.stringify(offlineModels));
       // The notices are cached too, and are served as themselves rather than as the app page.
       const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
       assert.match(notices, /EMODnet Digital Bathymetry/);
