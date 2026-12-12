@@ -420,7 +420,7 @@ export function createChartRenderer(canvas) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
       ctx.strokeStyle = P.TRFCF; ctx.lineWidth = px(3); ctx.stroke(paths.tssLines);
       ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.4); ctx.setLineDash([px(8), px(5)]); ctx.stroke(paths.tssBoundaries); ctx.setLineDash([]);
-      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.1); ctx.setLineDash([px(3), px(3)]); ctx.stroke(paths.dwLimits); ctx.setLineDash([]);
+      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.2); ctx.setLineDash([px(4), px(3)]); ctx.stroke(paths.dwLimits); ctx.setLineDash([]);
     }
     if (show('anchorages')) {
       ctx.strokeStyle = P.CHMGF; ctx.lineWidth = px(1.3); ctx.setLineDash([px(9), px(4)]); ctx.stroke(paths.anchorages); ctx.setLineDash([]);
@@ -449,17 +449,8 @@ export function createChartRenderer(canvas) {
     }
     const tss = chart.tss ?? {};
     if (show('tss')) {
-      // "DW" and the maintained depth along each deep-water route, beside its lane arrows.
-      for (const dw of tss.deepWater ?? []) {
-        const L = dw.line, every = Math.max(6, Math.round(1400 / Math.hypot(L[2] - L[0], L[3] - L[1])));
-        for (let i = Math.floor(every / 2) * 2; i + 3 < L.length; i += every * 2) {
-          const p = ws(L[i], L[i + 1]);
-          if (!onScreen(p)) continue;
-          text('DW', p[0] + 12, p[1] - 2, P.TRFCD, { size: 12, weight: '700', base: 'middle' });
-          text(`${dw.depth}m`, p[0] + 12, p[1] + 11, P.TRFCD, { size: 10, base: 'middle' });
-        }
-      }
       const spacing = 260 * view.scale;
+      const arrowPts = [];
       for (const lane of tss.lanes ?? []) {
         const L = lane.line;
         let acc = spacing / 2;
@@ -468,10 +459,70 @@ export function createChartRenderer(canvas) {
           const seg = Math.hypot(be - ae, bn - an);
           while (acc < seg) {
             const t = acc / seg, p = ws(ae + (be - ae) * t, an + (bn - an) * t);
-            if (onScreen(p)) laneArrow(p[0], p[1], Math.atan2(be - ae, bn - an) / RAD - view.rot, P);
+            if (onScreen(p)) {
+              laneArrow(p[0], p[1], Math.atan2(be - ae, bn - an) / RAD - view.rot, P);
+              arrowPts.push(p[0], p[1]);
+            }
             acc += spacing;
           }
           acc -= seg;
+        }
+      }
+      // "DW" and maintained depth (INT 1 M27): spaced by screen length, centred in the route, nudged clear of lane arrows.
+      const pointAt = (L, dist) => {
+        let acc = 0;
+        for (let i = 2; i < L.length; i += 2) {
+          const ae = L[i - 2], an = L[i - 1], be = L[i], bn = L[i + 1];
+          const seg = Math.hypot(be - ae, bn - an);
+          if (acc + seg >= dist || i + 2 >= L.length) {
+            const t = seg > 0 ? Math.max(0, Math.min(1, (dist - acc) / seg)) : 0;
+            return [ae + (be - ae) * t, an + (bn - an) * t];
+          }
+          acc += seg;
+        }
+        return [L[0], L[1]];
+      };
+      const nearArrow = (x, y) => {
+        for (let k = 0; k < arrowPts.length; k += 2) {
+          if (Math.hypot(x - arrowPts[k], y - arrowPts[k + 1]) < 30) return true;
+        }
+        return false;
+      };
+      for (const dw of tss.deepWater ?? []) {
+        const L = dw.line;
+        if (!L || L.length < 4) continue;
+        let total = 0;
+        for (let i = 2; i < L.length; i += 2) total += Math.hypot(L[i] - L[i - 2], L[i + 1] - L[i - 1]);
+        const scrLen = total / view.scale;
+        if (scrLen < 60) continue;
+        const count = Math.max(1, Math.min(4, Math.round(scrLen / 190)));
+        const nudges = [0, 34, -34, 58, -58];
+        for (let k = 0; k < count; k++) {
+          const baseD = total * (count === 1 ? 0.5 : (k + 0.5) / count);
+          let best = null;
+          for (const offPx of nudges) {
+            const d = Math.max(total * 0.12, Math.min(total * 0.88, baseD + offPx * view.scale));
+            const [e, n] = pointAt(L, d);
+            const p = ws(e, n);
+            if (!onScreen(p)) continue;
+            best ??= p;
+            if (!nearArrow(p[0], p[1])) { best = p; break; }
+          }
+          if (!best) continue;
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.strokeStyle = P.DEPDW;
+          ctx.lineWidth = 2.6;
+          ctx.lineJoin = 'round';
+          ctx.fillStyle = P.TRFCD;
+          ctx.font = '700 11px "Arial Narrow", Arial, Helvetica, sans-serif';
+          ctx.strokeText('DW', best[0], best[1] - 4.5);
+          ctx.fillText('DW', best[0], best[1] - 4.5);
+          ctx.font = '600 9.5px "Arial Narrow", Arial, Helvetica, sans-serif';
+          ctx.strokeText(`${dw.depth}m`, best[0], best[1] + 5.5);
+          ctx.fillText(`${dw.depth}m`, best[0], best[1] + 5.5);
+          ctx.restore();
         }
       }
     }

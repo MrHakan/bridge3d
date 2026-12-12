@@ -234,7 +234,7 @@ test('net life: ten reports beyond her ship take it from her station; her run en
   assert.equal(a.session.result?.kind, 'ended', 'her run is over');
   assert.ok(a.events.some(([t, v]) => t === 'ended' && /beyond/.test(v)));
   // A fresh hello from the same link is refused.
-  x.hub.forge('g0', 'host', MSG.hello, { v: 2, ship: 'ferry', loading: 'loaded', name: 'again' });
+  x.hub.forge('g0', 'host', MSG.hello, { v: 3, ship: 'ferry', loading: 'loaded', name: 'again' });
   let said = null;
   const off = a.link.on(MSG.cmd, (d) => { said = decodeCmd(d); });
   x.hub.flush();

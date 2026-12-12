@@ -124,7 +124,8 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 }
 #area-name { color: var(--text); font-weight: 600; }
 /* Constrained by her draught (Rule 28): the badge in the colour of her three red lights. */
-.ship-status { margin-left: 6px; padding: 0 5px; border: 1px solid #d0463c; border-radius: 3px; color: #ff8a80; font: 700 11px/16px var(--mono); letter-spacing: 0.06em; }
+.ship-status { flex: none; display: inline-block; margin: 0 6px 0 -4px; padding: 0 5px; background: rgb(208 70 60 / 16%); border: 1px solid #d0463c; border-radius: 3px; color: #ff8a80; font: 700 11px/16px var(--mono); letter-spacing: 0.06em; }
+.ship-status[hidden] { display: none; }
 .voyage .dot { margin: 0 6px; color: var(--dim); }
 .layouts {
   display: flex;
@@ -6725,17 +6726,41 @@ html[data-daylight="night"] #vhf-send:hover {
   background: rgba(14, 18, 24, 0.25);
   box-shadow: none;
 }
-.area-chart.on-chart .area-card:hover { border: 1.5px solid #7ccbf8; background: rgba(124, 203, 248, 0.12); }
-.area-chart.on-chart .area-card:has(input:checked) { border: 2px solid #52b8f5; background: transparent; box-shadow: none; }
+.area-chart.on-chart .area-card:hover { border: 1.5px solid #7ccbf8; background: rgba(124, 203, 248, 0.12); z-index: 2; }
+.area-chart.on-chart .area-card:has(input:checked) {
+  border: 2px solid #52b8f5;
+  background: transparent;
+  box-shadow: inset 0 0 14px rgba(82, 184, 245, 0.08);
+  z-index: 3;
+}
+/* ECDIS corner ticks around the active chart frame */
+.area-chart.on-chart .area-card:has(input:checked)::after {
+  --tick: #52b8f5;
+  content: "";
+  position: absolute;
+  inset: -4px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--tick), var(--tick)) top left / 6px 2px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top left / 2px 6px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top right / 6px 2px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) top right / 2px 6px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom left / 6px 2px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom left / 2px 6px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom right / 6px 2px no-repeat,
+    linear-gradient(var(--tick), var(--tick)) bottom right / 2px 6px no-repeat;
+}
 .area-chart.on-chart .area-card:has(input:focus-visible) { outline: 2px solid #52b8f5; outline-offset: 2px; }
 .area-chart.on-chart .area-name {
   position: absolute;
-  bottom: calc(100% + 3px);
+  bottom: calc(100% + 4px);
   left: -1px;
+  z-index: 1;
   padding: 1px 6px;
   white-space: nowrap;
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.3;
   letter-spacing: 0.02em;
   background: #141920;
   color: #c8d2dc;
@@ -6743,8 +6768,35 @@ html[data-daylight="night"] #vhf-send:hover {
   border-radius: 2px;
   pointer-events: none;
 }
+/* Keep Istanbul's tag inside the Marmara overview, clear of the Training Waters border. */
+.area-chart.on-chart .area-card[data-area="istanbul"] .area-name { left: auto; right: -1px; }
+.area-chart.on-chart .area-card:hover .area-name { border-color: #7ccbf8; color: #eef6fc; }
 .area-chart.on-chart .area-card:has(input:checked) .area-name { background: #174c6e; color: #ffffff; border-color: #52b8f5; }
-.area-caption { margin: 6px 0 0; min-height: 2.8em; font-size: 11px; line-height: 1.38; color: var(--sheet-muted, var(--muted)); }
+.area-caption {
+  margin: 7px 0 0;
+  padding: 5px 9px;
+  min-height: 3.1em;
+  background: var(--sheet-well, var(--well));
+  border: 1px solid var(--sheet-sep, var(--line));
+  border-left: 2px solid var(--sheet-accent, var(--accent));
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.36;
+  color: var(--sheet-muted, var(--muted));
+}
+/* Night bridge lighting: dim frames, tags and selection ticks to match the S-52 night chart. */
+html[data-daylight="night"] .area-chart.on-chart .area-card { border-color: #323e4a; background: rgba(7, 10, 14, 0.32); }
+html[data-daylight="night"] .area-chart.on-chart .area-card:hover { border-color: #5a9cc2; background: rgba(61, 133, 173, 0.12); }
+html[data-daylight="night"] .area-chart.on-chart .area-card:has(input:checked) {
+  border-color: #3d85ad;
+  background: transparent;
+  box-shadow: inset 0 0 12px rgba(61, 133, 173, 0.08);
+}
+html[data-daylight="night"] .area-chart.on-chart .area-card:has(input:checked)::after { --tick: #3d85ad; }
+html[data-daylight="night"] .area-chart.on-chart .area-card:has(input:focus-visible) { outline-color: #3d85ad; }
+html[data-daylight="night"] .area-chart.on-chart .area-name { background: #0d1117; color: #9aa7b4; border-color: #323e4a; }
+html[data-daylight="night"] .area-chart.on-chart .area-card:hover .area-name { border-color: #5a9cc2; color: #cdd9e3; }
+html[data-daylight="night"] .area-chart.on-chart .area-card:has(input:checked) .area-name { background: #123952; color: #dde6ee; border-color: #3d85ad; }
 @media (max-width: 1100px) {
   .setup-main { grid-template-columns: minmax(0, 1fr); }
   .area-chart.on-chart { max-width: 680px; }

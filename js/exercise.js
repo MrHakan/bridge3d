@@ -113,7 +113,8 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
   }
   // The strait's passage notes: the bank, its deep-water routes, and what works across the lanes.
-  if (session.passage) tasks.splice(1, 0, ...passageNotes(session.scenario, { cbd: session.passage.cbd, draught: c.mean }));
+  // In every run in the strait (familiarisation and multiplayer too): the bank is there for all.
+  tasks.splice(1, 0, ...passageNotes(session.scenario, { cbd: session.own.underwayStatus === 'cbd', draught: c.mean }));
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],

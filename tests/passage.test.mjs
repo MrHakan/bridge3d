@@ -132,3 +132,30 @@ test('a constrained ship that leaves the route over the bank is told how long an
   assert.equal(row.pass, false);
   assert.match(row.value, /20 s outside, up to 30 m/);
 });
+
+test('Fable review: a CBD tanker sounds Rule 35(c) in fog; the tow crosses clear of the slip ferries; the ferry is put out late', () => {
+  const area = load('fictional');
+  // Rule 35(c): her making-way programme sounds one prolonged and two short blasts, and that is right.
+  const s = createSession(area, { ship: 'tanker', loading: 'loaded', seed: 3, visibility: 'fog' });
+  assert.equal(s.own.status, 'cbd');
+  s.setFogProgramme('way');
+  for (let i = 0; i < 30 / STEP; i++) { holdRoute(s); s.step(STEP); }
+  assert.ok(s.fog.ok >= 1, `signals right: ${s.fog.ok}`);
+  assert.equal(s.fog.wrong.length, 0, JSON.stringify(s.fog.wrong));
+  s.whistle('P');
+  for (let i = 0; i < 20 / STEP; i++) { holdRoute(s); s.step(STEP); }
+  assert.equal(s.fog.wrong.at(-1)?.want, 'PSS');
+  // The tow's line keeps 400 m from every slip ferry crossing, on every seed's variation.
+  const tow = CROSSINGS.find((w) => w.id === 'tow');
+  for (const c of SCENARIOS.strait.ferryCrossings) assert.ok(Math.abs(tow.meetN - c) - 200 >= 400, `tow ${tow.meetN} against ferry ${c}`);
+  // The ferry waits until own ship is within her `nearM` of the meeting.
+  const f = createSession(area, { ship: 'container', loading: 'loaded', seed: 3 });
+  const ferry = () => f.scenario.crossings.crossers.find((c) => c.wave.id === 'ferry');
+  const meet = f.scenario.crossings.waves.find((w) => w.id === 'ferry').meetN;
+  assert.ok(meet - f.own.n > CROSSINGS.at(-1).nearM && !ferry());
+  for (let i = 0; i < 2400 / STEP && !f.result && meet - f.own.n > CROSSINGS.at(-1).nearM - 200; i++) { holdRoute(f); f.step(STEP); }
+  assert.ok(ferry() && f.traffic.ships.includes(ferry().ship), 'the ferry at her slip');
+  // Familiarisation gets the bank's note too.
+  const fam = createSession(area, { ship: 'tanker', loading: 'loaded', seed: 3, familiarise: true });
+  assert.ok(briefing(fam).tasks.some((x) => /bank/.test(x)));
+});
