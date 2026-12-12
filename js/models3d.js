@@ -152,7 +152,8 @@ export function shipMesh(THREE, model, spec) {
  * metres, so it is fitted with the hull. `deck.profile` is [z, deck height, half-breadth] every
  * couple of metres from `from` to `to`. A container ship's `deck.bays` are its cargo blocks and
  * `deck.house` the accommodation between them (z from/to); `deck.cranes` are the crane pedestals
- * a bulk carrier keeps (z on the centre line).
+ * a bulk carrier keeps (z on the centre line). A cruise ship's cut takes its whole superstructure:
+ * the profile is the hull's top and the gear is everything above it.
  */
 export function deckGear(THREE, model) {
   const deck = model.deck;
@@ -168,7 +169,7 @@ export function deckGear(THREE, model) {
     }
     return prof.at(-1);
   };
-  const parts = { pipe: [], white: [], red: [], cover: [], hatch: [], box: [], house: [], soot: [], glass: [], funnel: [] };
+  const parts = { pipe: [], white: [], red: [], cover: [], hatch: [], box: [], house: [], soot: [], glass: [], funnel: [], balcony: [], orange: [], teak: [], pool: [] };
   const box = (kind, w, h, l, x, y, z, ry = 0) => {
     const g = new THREE.BoxGeometry(w, h, l);
     if (ry) g.rotateY(ry);
@@ -189,7 +190,7 @@ export function deckGear(THREE, model) {
   const { from, to } = deck;
   const y0 = (z) => at(z)[1];
   const half = (z) => at(z)[2];
-  build({ THREE, deck, parts, box, rod, y0, half, from, to, L: to - from });
+  build({ THREE, deck, parts, box, rod, y0, half, from, to, L: to - from, prof });
 
   // Deck rails along both sides: stanchions and two courses.
   for (let i = 0; i < prof.length - 1; i++) {
@@ -203,8 +204,9 @@ export function deckGear(THREE, model) {
     }
   }
 
-  const colors = { pipe: 0xaeb5b8, white: 0xe9ebe6, red: 0xa63a2c, cover: 0x46544c, hatch: 0x8a3a2b, soot: 0x26282a, glass: 0x24303c, funnel: 0x1d3557 };
-  const maps = { box: corrugation, house: windows };
+  const colors = { pipe: 0xaeb5b8, white: 0xe9ebe6, red: 0xa63a2c, cover: 0x46544c, hatch: 0x8a3a2b, soot: 0x26282a, glass: 0x24303c, funnel: 0x1d3557,
+    orange: 0xe2622a, teak: 0x9c7a55, pool: 0x3a9fc4 };
+  const maps = { box: corrugation, house: windows, balcony: balconies };
   const geometries = [], materials = [];
   for (const [kind, list] of Object.entries(parts)) {
     if (!list.length) continue;
@@ -412,7 +414,169 @@ function bulkDeck({ deck, box, y0, half, from, to }) {
   }
 }
 
-const DECKS = { tanker: tankerDeck, container: containerDeck, bulk: bulkDeck };
+/**
+ * A stack of decks on a plan: walls round the plan (x, z points; closed unless `open`), a roof and
+ * a floor. The walls take one texture cell per `pitch` metres along the plan and per `deck` metres
+ * up from `v0`; roof and floor sample the cell at `flat` (plain plating).
+ */
+function prism(THREE, plan, ya, yb, { pitch = 1, deck = 1, v0 = ya, flat = [0.05, 0.9], open = false } = {}) {
+  let pts = plan;
+  if (!open) {
+    // Walls face out: walk the plan with the +x side from fore to aft (negative area in x, z).
+    let area = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [xa, za] = pts[i], [xb, zb] = pts[(i + 1) % pts.length];
+      area += xa * zb - xb * za;
+    }
+    if (area > 0) pts = [...pts].reverse();
+  }
+  const pos = [], uv = [];
+  let run = 0;
+  const n = open ? pts.length - 1 : pts.length;
+  for (let i = 0; i < n; i++) {
+    const [xa, za] = pts[i], [xb, zb] = pts[(i + 1) % pts.length];
+    const len = Math.hypot(xb - xa, zb - za);
+    const u0 = run / pitch, u1 = (run + len) / pitch, va = (ya - v0) / deck, vb = (yb - v0) / deck;
+    run += len;
+    pos.push(xa, ya, za, xb, ya, zb, xb, yb, zb, xa, ya, za, xb, yb, zb, xa, yb, za);
+    uv.push(u0, va, u1, va, u1, vb, u0, va, u1, vb, u0, vb);
+  }
+  const walls = new THREE.BufferGeometry();
+  walls.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  walls.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  walls.computeVertexNormals();
+  if (open) return [walls];
+  const cap = (y, up) => {
+    // ShapeGeometry faces +z; turned about x it faces up (roof) or down (floor).
+    const g = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, up ? -z : z))));
+    g.rotateX(up ? -Math.PI / 2 : Math.PI / 2);
+    const a = g.getAttribute('uv');
+    for (let i = 0; i < a.count; i++) a.setXY(i, flat[0], flat[1]);
+    return g.translate(0, y, 0).toNonIndexed();
+  };
+  return [walls, cap(yb, true), cap(ya, false)];
+}
+
+/**
+ * Cruise ship. Meshy melted the whole superstructure (smeared decks, lumpy boats), so normalise.mjs
+ * cut it down to the hull and this builds it on level decks from the hull's top amidships: the
+ * promenade with the lifeboats in a recess along each side, two stacks of balcony cabins with the
+ * bridge deck between them, its wings out past the sides, the sun-deck house, the pool and the
+ * funnel aft, the windlasses on the forecastle. Each stack ends in a blunt rounded front and steps
+ * back fore and aft as it rises.
+ */
+function cruiseDeck({ THREE, parts, rod, box, y0, half, prof }) {
+  const DECK = 2.9, B = y0(0), low = Math.min(...prof.map((p) => p[1])) - 0.4;
+  const BOATS = [-88, 60], RECESS = 4.5;
+  // The promenade is recessed over the lifeboats, flush with the side elsewhere (a metre's ramp).
+  const promenade = (z) => {
+    const d = Math.min(z - (BOATS[0] - 9), BOATS[1] + 7 - z);
+    return d <= 0 ? 0.4 : d >= 1 ? RECESS : 0.4 + (RECESS - 0.4) * d;
+  };
+  const plan = (za, zf, inset, breaks = []) => {
+    const hw = (z) => Math.max(1, half(z) - inset(z));
+    const R = 0.4 * hw(zf), zn = zf - R, side = [];
+    for (let t = 6; t >= 0; t--) {
+      const a = (t / 6) * Math.PI / 2;
+      side.push([hw(zn) * Math.cos(a), zn + R * Math.sin(a)]);
+    }
+    const zs = new Set([za + 1.5, ...breaks.filter((z) => z > za + 1.5 && z < zn)]);
+    for (let z = zn - 6; z > za + 1.5; z -= 6) zs.add(z);
+    for (const z of [...zs].sort((a, b) => b - a)) side.push([hw(z), z]);
+    side.push([hw(za) - 1.5, za]);
+    return [...side, ...side.slice(1).reverse().map(([x, z]) => [-x, z])];
+  };
+  const add = (kind, geoms) => parts[kind].push(...geoms);
+  const flush = () => 0.3;
+  const breaks = [BOATS[0] - 9, BOATS[0] - 8, BOATS[1] + 6, BOATS[1] + 7];
+
+  // The promenade, two decks of big windows, and the lifeboats under the cabins' overhang.
+  const yA = B + 2 * 3;
+  add('house', prism(THREE, plan(-134, 92, promenade, breaks), low, yA, { pitch: 3.2, deck: 3, v0: B }));
+  for (let i = 0; i < 9; i++) {
+    const z = BOATS[0] + (i * (BOATS[1] - BOATS[0])) / 8;
+    for (const s of [-1, 1]) {
+      const x = s * (half(z) - 2.3), y = B + 3.4;
+      const hull = new THREE.SphereGeometry(1, 10, 4, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+      parts.white.push(hull.scale(1.8, 1.2, 5.1).translate(x, y, z));
+      const top = new THREE.SphereGeometry(1, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2);
+      parts.orange.push(top.scale(1.8, 1.6, 5.1).translate(x, y, z));
+      // Two davits off the recess wall, a fall down to the boat from each.
+      for (const dz of [-3.2, 3.2]) {
+        const wall = s * (half(z + dz) - RECESS), head = [x, yA - 0.5, z + dz];
+        rod('white', 0.16, [wall, yA - 0.2, z + dz], head, 4);
+        rod('pipe', 0.05, head, [x, y + 1.5, z + dz], 3, true);
+      }
+    }
+  }
+
+  // Four decks of balcony cabins over the promenade, flush with the side.
+  const yW = yA + 4 * DECK;
+  add('balcony', prism(THREE, plan(-138, 90, flush), yA, yW, { pitch: 3.4, deck: DECK, v0: yA, flat: [0.02, 0.97] }));
+  // The bridge deck: windows along the sides, the wheelhouse's glass round the nose, and the wings
+  // out past the ship's sides with their dodgers.
+  const yC = yW + DECK, bridgePlan = plan(-126, 86, () => 0.6);
+  add('house', prism(THREE, bridgePlan, yW, yC, { pitch: 2.6, deck: DECK, v0: yW }));
+  // Round the nose from the port side to starboard, so the open strip faces out.
+  const fore = bridgePlan.filter(([x, z]) => x >= 0 && z > 70).map(([x, z]) => [x * 1.01 + 0.05, z + 0.05]);
+  const nose = [...fore.slice(1).reverse().map(([x, z]) => [-x, z]), ...fore];
+  add('glass', prism(THREE, nose, yW + 1.0, yW + 2.3, { open: true }));
+  const wz = 74, ww = 2 * half(wz) + 2.4;
+  box('white', ww, 0.35, 4, 0, yW + 0.18, wz);
+  box('white', ww, 1.1, 0.12, 0, yW + 0.9, wz + 2);
+  for (const s of [-1, 1]) {
+    box('white', 0.12, 1.1, 4, s * (ww / 2 - 0.06), yW + 0.9, wz);
+    box('glass', 1.3, 1.3, 3.6, s * (ww / 2 - 0.9), yW + 1.65, wz);
+  }
+  // Four more decks of balconies, set back from the bridge front and from the stern.
+  const yR = yC + 4 * DECK;
+  add('balcony', prism(THREE, plan(-126, 80, () => 0.6), yC, yR, { pitch: 3.4, deck: DECK, v0: yC, flat: [0.02, 0.97] }));
+
+  // The sun deck: its house of big windows forward, the pool and its teak aft, rails round it all.
+  add('house', prism(THREE, plan(-50, 58, () => 5), yR, yR + 2 * DECK, { pitch: 3.2, deck: DECK, v0: yR }));
+  box('teak', 2 * half(-100) - 5, 0.1, 44, 0, yR + 0.05, -98);
+  box('pool', 10, 0.3, 16, 0, yR + 0.15, -100);
+  box('white', 11.2, 0.5, 17.2, 0, yR + 0.1, -100);
+  for (let z = -124; z < 76; z += 10) {
+    for (const s of [-1, 1]) {
+      const xa = s * (half(z) - 0.9), xb = s * (half(z + 10) - 0.9);
+      rod('white', 0.04, [xa, yR + 1.1, z], [xb, yR + 1.1, z + 10], 3, true);
+      rod('white', 0.035, [xa, yR, z], [xa, yR + 1.1, z], 3, true);
+    }
+  }
+
+  // The funnel aft: a teardrop in plan on a white casing, the company blue, a soot band at its crown.
+  const fz = -70, fh = 15, fp = [];
+  for (let t = 0; t <= 8; t++) {
+    const a = (t / 8) * Math.PI;
+    fp.push([5.5 * Math.cos(a), fz + 8 + 5.5 * Math.sin(a)]);
+  }
+  fp.push([-3, fz - 12], [3, fz - 12]);
+  add('house', prism(THREE, fp.map(([x, z]) => [x * 1.25, fz + (z - fz) * 1.12]), yR, yR + DECK, { pitch: 3.2, deck: DECK, v0: yR }));
+  add('funnel', prism(THREE, fp, yR + DECK, yR + fh));
+  add('soot', prism(THREE, fp.map(([x, z]) => [x * 1.03, fz + (z - fz) * 1.02]), yR + fh - 1.6, yR + fh + 0.05));
+
+  // The forecastle: a windlass each side with its chain pipe to the hawse, bollards, a breakwater.
+  for (const s of [-1, 1]) {
+    const z = 124, y = y0(z), x = s * Math.min(4, half(z) - 3);
+    box('cover', 2.4, 1.3, 2.8, x, y + 0.65, z);
+    box('soot', 0.8, 1.7, 0.8, x, y + 0.85, z + 2);
+    rod('soot', 0.25, [x, y + 0.2, z + 2.4], [s * (half(z + 9) - 0.6), y - 1, z + 9], 6);
+    for (const bz of [112, 134]) rod('cover', 0.35, [s * (half(bz) - 1.6), y0(bz), bz], [s * (half(bz) - 1.6), y0(bz) + 0.9, bz], 8);
+  }
+  const bw = 108, bwh = half(bw) - 1;
+  box('white', 2 * bwh, 1.4, 0.2, 0, y0(bw) + 0.7, bw, 0);
+
+  // The radar mast on the sun-deck house: a post, a yard and two scanners on their arms.
+  const mt = yR + 2 * DECK, mz = 50, mh = 8;
+  rod('white', 0.25, [0, mt, mz], [0, mt + mh, mz], 8);
+  box('white', 6, 0.2, 0.4, 0, mt + mh - 1.9, mz);
+  box('soot', 4.2, 0.22, 0.32, 0, mt + mh - 0.95, mz + 1);
+  box('white', 0.18, 0.18, 1.3, 0, mt + mh - 4.4, mz - 0.65);
+  box('soot', 2.8, 0.22, 0.32, 0, mt + mh - 4.25, mz - 1.3);
+}
+
+const DECKS = { tanker: tankerDeck, container: containerDeck, bulk: bulkDeck, cruise: cruiseDeck };
 
 /** One cell of accommodation wall: off-white plating, a window, the deck line under it. */
 function windows(THREE) {
@@ -422,6 +586,35 @@ function windows(THREE) {
       let c = [236, 236, 230];
       if (y < 2) c = [176, 178, 176];
       else if (x >= 20 && x < 44 && y >= 23 && y < 41) c = x < 21 || x >= 43 || y < 24 || y >= 40 ? [196, 198, 196] : [52, 64, 78];
+      data.set([...c, 255], (y * n + x) * 4);
+    }
+  }
+  const t = new THREE.DataTexture(data, n, n);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * One balcony cabin a deck high: the slab edge, the glass railing with its top rail, the dark
+ * door glass with a mullion, the slab over it and the white divider at one side.
+ */
+function balconies(THREE) {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let c;
+      if (x < 4) c = [236, 236, 230];
+      else if (y < 3) c = [214, 216, 212];
+      else if (y < 21) c = [92, 114, 132];
+      else if (y < 23) c = [226, 228, 224];
+      else if (y < 57) c = x === 33 || x === 34 ? [120, 128, 134] : [40, 52, 66];
+      else c = [236, 236, 230];
       data.set([...c, 255], (y * n + x) * 4);
     }
   }
