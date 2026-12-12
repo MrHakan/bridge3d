@@ -252,6 +252,79 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 }
 .note { padding: 2rem; color: var(--muted); }
 
+/* Binoculars: two overlapping round fields, the eyepieces' soft dark edge, a mil scale and a compass bearing. */
+.bino {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  container-type: size;
+  --r: min(47cqh, 30cqw);
+  --dx: calc(var(--r) * 0.7);
+  --soft: calc(var(--r) * 0.06);
+}
+.bino[hidden] { display: none; }
+.bino::before,
+.bino::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+/* Black outside both fields: each gradient is opaque outside its circle, intersected. */
+.bino::before {
+  background: #020304;
+  --edge: transparent calc(var(--r) - var(--soft)), #000 var(--r);
+  -webkit-mask:
+    radial-gradient(circle at calc(50% - var(--dx)) 50%, var(--edge)),
+    radial-gradient(circle at calc(50% + var(--dx)) 50%, var(--edge));
+  -webkit-mask-composite: source-in;
+  mask:
+    radial-gradient(circle at calc(50% - var(--dx)) 50%, var(--edge)),
+    radial-gradient(circle at calc(50% + var(--dx)) 50%, var(--edge));
+  mask-composite: intersect;
+}
+/* Fall-off toward the rim of each eyepiece and a faint blue coating tint. */
+.bino::after {
+  background:
+    radial-gradient(circle at calc(50% - var(--dx)) 50%, transparent 62%, rgb(0 0 0 / 38%) calc(var(--r) - var(--soft)), transparent var(--r)),
+    radial-gradient(circle at calc(50% + var(--dx)) 50%, transparent 62%, rgb(0 0 0 / 38%) calc(var(--r) - var(--soft)), transparent var(--r)),
+    rgb(40 70 110 / 6%);
+  mix-blend-mode: multiply;
+}
+.bino-scale {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--r) * 0.9);
+  height: calc(var(--r) * 0.06);
+  transform: translate(-50%, -50%);
+  background:
+    linear-gradient(rgb(20 26 32 / 85%), rgb(20 26 32 / 85%)) center / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, rgb(20 26 32 / 85%) 0 1px, transparent 1px 10%) center / 100% 45% no-repeat,
+    linear-gradient(90deg, transparent calc(50% - 0.5px), rgb(20 26 32 / 90%) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)) center / 100% 100% no-repeat;
+  z-index: 1;
+}
+.bino-brg {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% - var(--r) + var(--r) * 0.14);
+  transform: translateX(-50%);
+  font: 600 clamp(12px, calc(var(--r) * 0.07), 22px) / 1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  color: #ffb547;
+  text-shadow: 0 0 6px rgb(255 160 40 / 55%);
+  z-index: 1;
+}
+.bino-spec {
+  position: absolute;
+  right: calc(50% - var(--dx) - var(--r) + var(--r) * 0.2);
+  top: calc(50% - var(--r) + var(--r) * 0.12);
+  font: 600 11px / 1 var(--mono, ui-monospace, monospace);
+  color: rgb(205 217 234 / 55%);
+  z-index: 1;
+}
+[data-daylight="night"] .bino-brg { color: #e0453a; text-shadow: 0 0 5px rgb(224 69 58 / 50%); }
+.look-bar button[data-look="bino"][aria-pressed="true"] { background: rgb(42 66 96 / 80%); color: #fff; }
+
 /* ECDIS (type-approved console chrome without vendor marks) */
 .ecdis {
   display: grid;
@@ -3390,6 +3463,7 @@ html[data-mob-cinematic="true"] #window-panel {
   border-radius: 0;
 }
 html[data-mob-cinematic="true"] #look-bar,
+html[data-mob-cinematic="true"] #bino,
 html[data-mob-cinematic="true"] #bearing-mark,
 html[data-mob-cinematic="true"] .mob-block,
 html[data-mob-cinematic="true"] .coach {

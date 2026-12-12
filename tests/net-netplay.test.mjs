@@ -144,3 +144,41 @@ test('netplay: back after a reload, a station the host\'s netplay has let go say
   assert.ok(b.st.seat, 'seated after all');
   assert.equal(b.st.seat.seat, seat, 'her own seat');
 });
+
+test('netplay: in the run, a station the host\'s netplay lets go while she is still there is back in its room on her own, and has her ship again', async (t) => {
+  const istanbul = load('istanbul');
+  const [NPh, NP1] = [tab(), tab()];
+  const hostLink = await NPh.host('local', GAME_ID, null, () => {}, { background: true });
+  t.after(() => hostLink.leave());
+  const host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed: 5, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
+  let ms = 0;
+  const link = await NP1.join('local', hostLink.code, () => {}, { background: true });
+  t.after(() => link.leave());
+  const st = createNetStation(link, { ship: 'coaster', loading: 'loaded', name: 'Trainee 1' }, { now: () => ms });
+  let start = null;
+  st.on('start', (x) => { start = x; });
+  for (let i = 0; i < 100 && !st.seat; i++) { st.tick(0.1, ms); await sleep(10); }
+  const seat = st.seat.seat;
+  const hs = createSession(istanbul, { seed: 5, ...OPTS, net: host.prepare() });
+  host.begin(hs);
+  for (let i = 0; i < 100 && !start; i++) await sleep(10);
+  const session = createSession(istanbul, { seed: start.setup.seed, ...start.setup.opts, net: start.net });
+  st.attach(session);
+  const run = async (seconds, dt = 0.1) => {
+    for (let x = 0; x < seconds; x += dt) { ms += dt * 1000; hs.advance(dt); host.tick(dt); st.tick(dt, ms); await sleep(2); }
+  };
+  await run(3);
+  assert.equal(host.seats.get(seat).state, 'human');
+  // The host's netplay lets her go as its silence watch does a tab busy too long, and tells the room.
+  hostLink._onLeave(link.id);
+  assert.ok(!hostLink.players.some((p) => p.id === link.id));
+  assert.equal(host.seats.get(seat).state, 'bot', 'the host steers her');
+  // Her netplay, not her station (which does not tick meanwhile), says hello again: she is back in its room.
+  for (let i = 0; i < 300 && !hostLink.players.some((p) => p.id === link.id); i++) await sleep(10);
+  assert.ok(hostLink.players.some((p) => p.id === link.id), 'back in the host\'s room');
+  assert.ok(link.seated && link.players.some((p) => p.id === link.id), 'and she knows it');
+  await run(3);
+  assert.equal(host.seats.get(seat).state, 'human', 'her ship hers again');
+  assert.equal(host.seats.get(seat).peer, link.id);
+  assert.ok(!session.result, 'her run goes on');
+});

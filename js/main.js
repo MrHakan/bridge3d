@@ -38,7 +38,7 @@ import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world
 import { hostRoom, joinRoom, inviteLink, roomCode, NET_MODES } from './net/link.js';
 import { SETUP_CHOICES } from './net/codec.js';
 
-export const APP_VERSION = '0.15.8';
+export const APP_VERSION = '0.15.10';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
@@ -775,7 +775,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'astern': s.setTelegraph(s.own.telegraph - 1); break;
       case 'lookPort': look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 }); break;
       case 'lookStbd': look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 }); break;
-      case 'binoculars': look({ fov: (app.view3d?.look.fov ?? 48) > 20 ? 9 : 48 }); break;
+      case 'binoculars': look({ fov: binoculars(app.view3d?.look.fov ?? 48) ? 48 : BINO_FOV }); break;
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
@@ -884,6 +884,9 @@ function bindPanelWindow(w) {
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
+/** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
+const BINO_FOV = 9;
+const binoculars = (fov) => fov <= 20;
 
 /* ── 3D window ────────────────────────────────────────────────────────── */
 
@@ -908,7 +911,7 @@ async function init3d() {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
     const v = b.dataset.look;
-    if (v === 'bino') look({ fov: app.view3d.look.fov > 20 ? 9 : 48 });
+    if (v === 'bino') look({ fov: binoculars(app.view3d.look.fov) ? 48 : BINO_FOV });
     else look({ yaw: Number(v), pitch: -1.5 });
   });
 }
@@ -2068,6 +2071,11 @@ function updateConning(s, list) {
   // Bearing of the view's centre.
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
+  // Binoculars: the two-circle field with a compass bearing, while the view is narrowed to them.
+  const bino = !!v3 && !v3.failed && binoculars(v3.look.fov);
+  const binoEl = readout('bino');
+  if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
+  if (bino) set('bino-brg', `${pad3(Math.round(norm360(sen.hdg + v3.look.yaw)) % 360)}°`);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);
