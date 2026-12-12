@@ -86,7 +86,8 @@ async function buildStartChart(f) {
   catch { return; }   // the frames stay a plain list
   const pct = (v, of) => `${(100 * v / of).toFixed(3)}%`;
   const draw = () => {
-    const L = drawStartChart($('#area-canvas'), previews, { imazuCase: Number(f.elements.drill.value) || 1 });
+    const night = document.documentElement.dataset.daylight === 'night';
+    const L = drawStartChart($('#area-canvas'), previews, { imazuCase: Number(f.elements.drill.value) || 1, night });
     for (const el of $('#area-cards').querySelectorAll('.area-card')) {
       const r = L.frames[el.dataset.area];
       if (r) Object.assign(el.style, { left: pct(r.x, L.width), top: pct(r.y, L.height), width: pct(r.w, L.width), height: pct(r.h, L.height) });
@@ -95,6 +96,7 @@ async function buildStartChart(f) {
   draw();
   $('#area-chart').classList.add('on-chart');
   f.elements.drill.addEventListener('change', draw);
+  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-daylight'] });
 }
 
 function buildSetup() {
@@ -2663,6 +2665,7 @@ async function boot() {
   app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
   app.modelSet = params.get('models');
   document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
+  if (params.get('daylight') === 'night') document.documentElement.dataset.daylight = 'night';
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');

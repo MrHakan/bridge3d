@@ -115,9 +115,12 @@ function frameOf(chart) {
 function fictionalInset(chart) {
   const ring = (flat, tol) => flatten(simplifyRing(pairs(flat), tol), 0.1);
   const line = (flat, tol) => flatten(simplify(pairs(flat), tol), 0.1);
+  const r10 = (v) => Math.round(v / 10) * 10;
   return {
     bounds: chart.bounds,
     land: chart.land.map((r) => ring(r, 40)).filter((r) => r.length >= 6),
+    bridges: (chart.bridges ?? []).map((b) => ({ line: b.line.map(r10), clearance: b.clearance })),
+    lights: (chart.lights ?? []).filter((l) => l.major).map((l) => [r10(l.e), r10(l.n)]),
     tss: {
       lanes: chart.tss.lanes.map((l) => ({ direction: l.direction, line: line(l.line, 25) })),
       zones: chart.tss.zones.map((z) => ring(z, 25)),
