@@ -7,7 +7,7 @@ import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP, WARPS } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
 import { MSG, encodeCmd, decodeCmd, encodeOwn, encodeShips, encodeSnap, MAX_SHIPS, decodeShips, seatId } from '../js/net/codec.js';
-import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP, QUIET_S, FIRST_REPORT_S } from '../js/net/session.js';
+import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP, QUIET_S, FIRST_REPORT_S, RELINK_S } from '../js/net/session.js';
 import { createSeats } from '../js/net/seats.js';
 import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
 import { createClock } from '../js/net/clock.js';
@@ -153,6 +153,52 @@ test('net life: the same link back after netplay took her for gone is handed her
   assert.equal(x.host.seats.get(seat).state, 'human', 'hers again from her next report');
   assert.ok(a.events.some(([t]) => t === 'note'), 'her station is told');
   assert.ok(gap(a.session.own, ship) < 30, 'her station took the host\'s pose');
+});
+
+test('net life: in the run, a station the host\'s netplay roster no longer lists says hello on the link again, at most once every RELINK_S', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  let relinks = 0;
+  a.link.announceProfile = () => { relinks++; };
+  a.link.players = [{ id: 'host', host: true }, { id: 'g0', me: true }];
+  x.run(10);
+  assert.equal(relinks, 0, 'not while the roster lists her');
+  // The host's netplay lets her go (its silence watch, her tab busy too long): she runs on.
+  a.link.players = [{ id: 'host', host: true }];
+  x.run(4 * RELINK_S + 0.5);
+  assert.ok(relinks >= 4 && relinks <= 5, `once every RELINK_S (${relinks})`);
+  assert.ok(a.session && !a.session.result, 'her run goes on');
+  // Seated on the link again: no more of it.
+  a.link.players = [{ id: 'host', host: true }, { id: 'g0', me: true }];
+  const had = relinks;
+  x.run(3 * RELINK_S);
+  assert.equal(relinks, had);
+});
+
+test('net life: a first-time station that is not on the host\'s link takes no seat, until netplay seats her (then at once)', () => {
+  const x = exercise();
+  const b = x.join('g1');
+  x.begin();
+  x.run(3);
+  assert.ok(b.session, 'a station on the link has her run');
+  // Netplay's room: the host and g1. g0 is not in it (its silence watch let her go before she ever had a seat).
+  x.hostLink.players = [{ id: 'host', host: true }, { id: 'g1' }];
+  const a = x.join('g0');
+  x.run(3 * RELINK_S);
+  assert.equal(x.host.seats.byPeer('g0'), null, 'no seat for a peer netplay does not have');
+  assert.equal(a.st.seat, null);
+  assert.equal(x.host.seats.public().length, 2);
+  // Netplay seats her: her last hello is answered now, not on her next one.
+  x.hostLink.players.push({ id: 'g0' });
+  x.hostLink.emit('player-join', { id: 'g0', name: 'g0' });
+  x.hub.flush();
+  assert.equal(x.host.seats.byPeer('g0')?.state, 'human', 'seated');
+  assert.ok(a.st.seat, 'and told so');
+  x.run(3);
+  assert.ok(a.session, 'her run under way');
 });
 
 test('net life: a newcomer to a full exercise takes the ship the host has steered longest; the referee\'s refusals bar a peer', () => {

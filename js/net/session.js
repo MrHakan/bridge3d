@@ -26,6 +26,11 @@ export const HELLO_GAP_S = 1.5;
  * a host's netplay that let her go (its silence watch, a tab busy too long) hears her no more.
  */
 const RELINK_HELLOS = 3;
+/**
+ * In any phase (the run too), a station that the host's netplay roster no longer lists says hello on
+ * the link again, at most this often (s).
+ */
+export const RELINK_S = HELLO_GAP_S * RELINK_HELLOS;
 /** The host answers a station's request for the whole list at most this often (s). */
 const FULL_GAP_S = 2;
 /**
@@ -45,6 +50,8 @@ const DEBRIEF_GAP_S = 3;
 export const VHF_GAP_MS = 1000, HOST_VHF_GAP_MS = 700;
 /** The weather again to every station this often (s), and the end to a station still running this often (ms). */
 const WX_GAP_S = 5, END_GAP_MS = 1000;
+/** Hellos from peers netplay has not seated (yet) the host keeps for when it does, at most this many. */
+const OFF_LINK_MAX = 32;
 /** A man overboard again to her station every MOB_GAP_S until her reports show it, for at most MOB_TRY_S (s). */
 const MOB_GAP_S = 1, MOB_TRY_S = 30;
 const END_TEXT = 'The instructor has ended the exercise.';
@@ -155,6 +162,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
   const proving = new Set();
+  /** The last hello of each peer not on the link, until netplay seats her (peer → hello). */
+  const offLink = new Map();
   const weatherNow = () => ({ visibility: opts.visibility, sea: opts.sea, precip: opts.precip });
   function tellSeats() {
     link.send(MSG.seats, encodeSeats(seats.public()));
@@ -213,9 +222,15 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     lastEnd.set(peer, t);
     link.send(MSG.end, encodeEnd({ text: END_TEXT }), peer);
   }
+  /** Whether netplay has this peer in the room (a link with no roster, as the tests' hub, has everyone). */
+  const onLink = (peer) => !link.players?.length || link.players.some((p) => p.id === peer);
   /** A seat for a station (a new one, or one the host keeps going), or a word why not. */
   function seatNew(peer, h) {
     if (ended) { say(peer, 'off', END_TEXT); return; }
+    // Not on the host's link (its netplay let her go, or has not seated her yet): no seat, and no word,
+    // which would not reach her there. Her hello waits for netplay to seat her ('player-join'); a station
+    // it let go says hello on the link again (createNetStation).
+    if (!onLink(peer)) { offLink.delete(peer); offLink.set(peer, h); if (offLink.size > OFF_LINK_MAX) offLink.delete(offLink.keys().next().value); return; }
     const seat = seats.claim(peer, { ship: h.ship, loading: h.loading, name: h.name, rejoinHash: h.rejoin });
     if (!seat) { say(peer, 'full', 'Every seat in this exercise is taken.'); return; }
     if (phase === 'run') {
@@ -234,7 +249,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (closed) return;
     if (ended) { say(peer, 'off', END_TEXT); return; }
     // Her link left while the hash was worked out: no seat for it (netplay has told its leaving already).
-    if (link.players?.length && !link.players.some((p) => p.id === peer)) return;
+    if (!onLink(peer)) return;
     seat = seats.rejoin(peer, hash, h.rejoin);
     if (seats.barred(peer)) { say(peer, 'off', 'The host has taken your ship from you in this exercise.'); return; }
     if (!seat) { seatNew(peer, h); return; }
@@ -354,8 +369,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
     ev.emit('vhf', heard);
   }
+  // Netplay seats a station whose hello came first: her hello is answered now, not on her next one.
+  offs.push(link.on('player-join', (p) => {
+    const h = p && offLink.get(p.id);
+    if (!h) return;
+    offLink.delete(p.id);
+    if (!closed && !seats.byPeer(p.id) && !proving.has(p.id) && !seats.barred(p.id)) seatNew(p.id, h);
+  }));
   offs.push(link.on('player-leave', (p) => {
     if (!p || p.id === link.id) return;
+    offLink.delete(p.id);
     if (phase === 'muster') { if (seats.leave(p.id)) tellSeats(); return; }
     const seat = seats.release(p.id);
     if (seat) drop(seat, 'her station has gone quiet');
@@ -592,7 +615,7 @@ const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea &
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
-  let helloClock = HELLO_GAP_S, hellos = 0, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
+  let helloClock = HELLO_GAP_S, hellos = 0, relinkClock = RELINK_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
   let soundCursor = 0;
   /** The latest weather inject she has (host step), and the host step its visibility began. */
@@ -606,6 +629,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     link.sendToHost(MSG.req, encodeReq(what));
   };
   const hello = () => link.sendToHost(MSG.hello, encodeHello(me));
+  /** Hello on the link (netplay) again; the next no sooner than RELINK_S, or RELINK_HELLOS hellos, from now. */
+  const relink = () => { relinkClock = 0; hellos = 0; link.announceProfile?.(); };
   /** Another trainee's ship (or the instructor's) sounds what her bridge sounds: none of the fog log's own for her. */
   const bridged = (ship) => { const no = shipSeat(ship.id); return no !== null && seatList.some((x) => x.seat === no && x.state === 'human'); };
   /** Her run is over from outside (the host's end, or the host gone): the debrief, and no more reports. */
@@ -788,17 +813,22 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (closed) { resendDebrief(dt); return 0; }
       reqClock = Math.max(0, reqClock - dt);
       if (reqClock === 0 && wanted) ask(wanted);
+      relinkClock += dt;
       if (!session && (!seat || (setup?.on && !seat.start))) {
         helloClock += dt;
         if (helloClock >= HELLO_GAP_S) {
           helloClock = 0;
           if (seat) ask('setup');
           else {
-            if (++hellos % RELINK_HELLOS === 0) link.announceProfile?.();
+            if (++hellos % RELINK_HELLOS === 0) relink();
             hello();
           }
         }
       }
+      // The host's roster (netplay's) no longer lists her, in the muster or the run: its silence watch
+      // let her go while she is still here. Hello on the link, so it has her (and routes to her) again.
+      const players = link.players;
+      if (relinkClock >= RELINK_S && players?.length && !players.some((p) => p.id === link.id)) relink();
       // A host gone quiet for HOST_GONE_S: the exercise is over for her (in the muster too).
       if (downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) {
         if (session) end('The instructor\'s station has gone: the exercise is over.');
