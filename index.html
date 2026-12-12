@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.23</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.24</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -66,6 +66,7 @@
       <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
       <button type="button" id="btn-vhf" aria-pressed="false" aria-controls="vhf" title="VHF: the exercise's channel" hidden>VHF <span id="vhf-unread" class="vhf-unread" hidden></span></button>
       <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors</button>
+      <button type="button" id="btn-sounder" aria-pressed="false" aria-controls="sounder" title="Echo sounder (U)">Sounder</button>
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
     </div>
@@ -205,7 +206,7 @@
       <dl class="readouts">
         <div class="ro ro-primary ro-hdg"><dt>HDG</dt><dd id="c-hdg">—</dd></div>
         <div class="ro ro-primary ro-sog"><dt>SOG</dt><dd id="c-sog">—</dd></div>
-        <div class="ro ro-primary ro-depth"><dt>DEPTH</dt><dd id="c-depth">—</dd></div>
+        <div class="ro ro-primary ro-depth" id="ro-depth" role="button" tabindex="0" title="The echo sounder (U)"><dt>DEPTH</dt><dd id="c-depth">—</dd></div>
         <div class="ro"><dt>COG</dt><dd id="c-cog">—</dd></div>
         <div class="ro"><dt>STW</dt><dd id="c-stw">—</dd></div>
         <div class="ro"><dt>UKC</dt><dd id="c-ukc">—</dd></div>
@@ -317,6 +318,62 @@
     <span id="mob-status" class="mob-status" role="status" aria-live="polite"></span>
   </div>
 
+  <!-- Echo sounder: opened from the app bar (U) or the conning panel's DEPTH; js/sounder-panel.js draws it. -->
+  <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
+    <header class="snd-head">
+      <h3>Echo sounder</h3>
+      <div class="snd-seg" role="group" aria-label="Transducer">
+        <button type="button" data-snd="xdcr:fwd" aria-pressed="true" title="The forward transducer">FWD</button>
+        <button type="button" data-snd="xdcr:aft" aria-pressed="false" title="The aft transducer">AFT</button>
+      </div>
+      <button type="button" id="snd-dim" title="Dimmer: day, dusk, night">DAY</button>
+      <button type="button" id="snd-close" aria-label="Close the echo sounder">×</button>
+    </header>
+    <div class="snd-bay">
+      <div class="snd-main">
+        <output id="snd-depth" class="snd-depth" aria-live="off">—</output>
+        <span class="snd-tags"><span id="snd-ref" class="snd-pill">DBK</span><span id="snd-unit" class="snd-unit">m</span></span>
+        <span id="snd-alm" class="snd-alm">ALM</span>
+      </div>
+      <dl class="snd-side">
+        <dt>DRAFT</dt><dd id="snd-draft"></dd>
+        <dt>KEEL</dt><dd id="snd-keel"></dd>
+        <dt>RANGE</dt><dd id="snd-range"></dd>
+        <dt>GAIN</dt><dd id="snd-gain"></dd>
+        <dt>FREQ</dt><dd id="snd-freq"></dd>
+        <dt>HIST</dt><dd id="snd-hist"></dd>
+      </dl>
+    </div>
+    <canvas class="snd-gram" width="336" height="200" role="img" aria-label="Echogram: the depth over the last minutes, newest on the right"></canvas>
+    <div class="snd-ctl">
+      <div class="snd-row">
+        <span class="snd-k">RANGE</span>
+        <button type="button" data-snd="range:-" aria-label="Range down">−</button><button type="button" data-snd="range:+" aria-label="Range up">+</button><button type="button" data-snd="range:auto" aria-pressed="false">AUTO</button>
+        <span class="snd-k">GAIN</span>
+        <button type="button" data-snd="gain:-5" aria-label="Gain down 5 %">−</button><button type="button" data-snd="gain:5" aria-label="Gain up 5 %">+</button>
+      </div>
+      <div class="snd-row">
+        <span class="snd-k">REF</span>
+        <span class="snd-seg" role="group" aria-label="Depth reference"><button type="button" data-snd="ref:DBT" title="Depth below the transducer">DBT</button><button type="button" data-snd="ref:DBK" title="Depth below the keel">DBK</button><button type="button" data-snd="ref:DBS" title="Depth below the surface">DBS</button></span>
+        <span class="snd-k">UNIT</span>
+        <span class="snd-seg" role="group" aria-label="Unit"><button type="button" data-snd="unit:m">m</button><button type="button" data-snd="unit:ft">ft</button><button type="button" data-snd="unit:fm">fm</button></span>
+      </div>
+      <div class="snd-row">
+        <label class="snd-in">KEEL <input data-snd-input="keel" type="text" inputmode="decimal" autocomplete="off" title="Keel offset: the transducer's height above the keel (m)"> m</label>
+        <label class="snd-in">DRAFT <input data-snd-input="draft" type="text" inputmode="decimal" autocomplete="off" title="Draught at the transducer, for depth below the surface (m)"> m</label>
+        <span class="snd-push"><span class="snd-k">HIST</span>
+        <span class="snd-seg" role="group" aria-label="History"><button type="button" data-snd="hist:15">15′</button><button type="button" data-snd="hist:30">30′</button></span></span>
+      </div>
+      <div class="snd-row snd-row-gap">
+        <span class="snd-in"><button type="button" data-snd="alarmOn" aria-pressed="false" title="Shallow-depth alarm on or off">ALM OFF</button>
+        <input data-snd-input="alarmAt" type="text" inputmode="decimal" autocomplete="off" aria-label="Shallow-depth alarm depth, in the reference and unit shown" title="Shallow-depth alarm: sounds below this depth, in the reference and unit shown"> <span id="snd-alm-unit">m</span></span>
+        <span><span class="snd-k">FREQ</span>
+        <span class="snd-seg" role="group" aria-label="Frequency, kHz"><button type="button" data-snd="freq:200">200</button><button type="button" data-snd="freq:50">50</button></span></span>
+        <button type="button" id="snd-ack" title="Acknowledge the depth alarm">ACK</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Anchors (M14): the forecastle, opened from the app bar (J) and kept open while an anchor is out. -->
   <div id="anchor-block" class="anchor-block" role="group" aria-label="Anchors" hidden>
     <div class="anchor-head">
@@ -375,6 +432,7 @@
         <label data-exercise>AIS <select name="ais"></select></label>
         <label data-solo>Man overboard <select name="mob"></select></label>
         <label data-solo>Anchoring <select name="anchor"></select></label>
+        <label data-solo>Echo sounder <select name="sounder"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label data-exercise>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>

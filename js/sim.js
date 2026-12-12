@@ -22,6 +22,7 @@ import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
+import { createSounder, transducers, draughtAt } from './sounder.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -57,7 +58,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** offChartS: off the chart this long ends the run (s). laneM: this far from a lane line is inside the
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
@@ -385,6 +386,13 @@ export function createSession(area, opts = {}) {
     s.anchorDrillNote = `No anchor berth for her here: no water of ${BERTH_DEPTH[0]}–${Math.round(maxDepth)} m within ${BERTH_SEARCH_NM} NM with room to swing, clear of any traffic lane or narrow channel. No anchoring drill in this run; the anchors are still there to use.`;
     s.record.event(0, 'note', s.anchorDrillNote);
   }
+  // The echo sounder: two transducers under the hull; the drill starts it as the last watch left it.
+  const xdcr = transducers(spec, seed);
+  s.sounder = createSounder({
+    seed, xdcr, static: { fwd: draughtAt(keel, xdcr.fwd.x), aft: draughtAt(keel, xdcr.aft.x) },
+    seabed: area.seabed ?? scenario.seabed ?? 'mud', drill: o.sounder === 'drill',
+    record: s.familiarise ? null : s.record, clock: () => s.time
+  });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -519,6 +527,7 @@ export function createSession(area, opts = {}) {
       const p = k.points.find((x) => x.at === k.at);
       return finish('grounding', `Touched bottom at the ${k.at} in ${p.depth.toFixed(1)} m of water (draught ${p.draft.toFixed(1)} m, squat ${p.squat.toFixed(1)} m${p.heel > 0.05 ? `, heel ${p.heel.toFixed(1)} m` : ''}).`);
     }
+    stepSounder(dt, k, charted);
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
@@ -535,6 +544,23 @@ export function createSession(area, opts = {}) {
     }
     if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
     return null;
+  }
+
+  /**
+   * The soundings under each transducer: the water there less the transducer's depth now (her draught
+   * there and her squat, less its height above the keel).
+   */
+  function stepSounder(dt, k, charted) {
+    const h = own.heading * RAD, L = spec.L;
+    const under = (x) => {
+      const e = own.e + Math.sin(h) * x, n = own.n + Math.cos(h) * x;
+      if (!charted(e, n)) return null;
+      const sq = k.squatStern + (k.squatBow - k.squatStern) * (x / L + 0.5);
+      return -seabed(e, n) - draughtAt(keel, x) - sq + xdcr.keel;
+    };
+    s.sounder.step(dt, {
+      fwd: under(xdcr.fwd.x), aft: under(xdcr.aft.x), stwKn: own.speed / KN, engine: own.engine ?? 0, sea: o.sea, loading: o.loading
+    });
   }
 
   // As colreg3d judges encounters: narrow water shrinks the risk CPA and own ship's domain.
