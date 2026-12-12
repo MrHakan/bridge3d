@@ -14,6 +14,7 @@ import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
 import { buildOwnShip } from './ownship3d.js';
+import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
@@ -65,6 +66,15 @@ export async function createView3d({ host, entries, lite = false }) {
   let worldArea = null;
   let chartBridges = null;
   let cityLights = null;
+  let shore = null;
+  // Textured ships, shore buildings and wheelhouse furniture: the full 3D only.
+  const models = scene.lite ? null : createModels(THREE);
+  models?.ready.then(() => {
+    if (!models.size) return;
+    for (const v of visuals.values()) fitModel(v);
+    if (ownVisual) { fitModel(ownVisual); ownVisual.cabin?.furnish(models); }
+    if (worldArea && !shore) addShore(worldArea);
+  });
   let session = null;
   let ownVisual = null;
   let visible = true;
@@ -131,6 +141,21 @@ export async function createView3d({ host, entries, lite = false }) {
     if (v.shapes) v.holder.add(v.shapes);
   }
 
+  /** Swaps a ship's procedural hull for its textured model; lights and shapes keep their mounts. */
+  function fitModel(v) {
+    if (v.model || !models?.size) return;
+    const m = models.get(v.ship.spec.type);
+    if (!m) return;
+    for (const child of v.built.group.children) child.visible = false;
+    v.model = shipMesh(THREE, m, v.ship.spec);
+    v.built.group.add(v.model);
+  }
+
+  function addShore(area) {
+    shore = buildShore(THREE, models, area, world.group.getObjectByName('town'));
+    world.group.add(shore.group);
+  }
+
   function createVisual(ship, isOwn = false) {
     const built = buildShip(THREE, ship.spec, materials);
     const holder = new THREE.Group();
@@ -144,7 +169,9 @@ export async function createView3d({ host, entries, lite = false }) {
       v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite);
       holder.add(v.near.group, v.cabin.group);
       built.group.visible = false;
+      if (models?.size) v.cabin.furnish(models);
     }
+    fitModel(v);
     setConfiguration(v, ship.entryId);
     return v;
   }
@@ -462,6 +489,7 @@ export async function createView3d({ host, entries, lite = false }) {
     });
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
+    shore?.update(camera);
     reflectLights();
     updateWaterShips();
     weatherFrame.dt = f.dt;
@@ -491,6 +519,8 @@ export async function createView3d({ host, entries, lite = false }) {
     chartBridges?.dispose();
     aids?.dispose();
     cityLights?.dispose();
+    shore?.dispose();
+    shore = null;
     // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
     const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
@@ -507,6 +537,7 @@ export async function createView3d({ host, entries, lite = false }) {
     if (chartBridges) root.add(chartBridges.group);
     cityLights = area.id === 'istanbul' ? buildCityLights(area, world) : null;
     if (cityLights) root.add(cityLights.group);
+    if (models?.size) addShore(area);
   }
 
   /** Soft radial glow texture shared by shore and bridge night points. */
@@ -994,6 +1025,12 @@ export async function createView3d({ host, entries, lite = false }) {
     get aids() { return aids; },
     /** Visual count and frames drawn, for tests. */
     get ships() { return visuals.size; },
+    /** The textured models in use, for tests: loaded files, fitted ships, shore buildings, cabin props. */
+    get models() {
+      if (!models) return null;
+      const fitted = [...visuals.values(), ownVisual].filter((v) => v?.model).length;
+      return { loaded: models.size, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0 };
+    },
     get renders() { return renders; },
     get mobCinematic() { return mobCinematic; },
     playRecovery(info) {
@@ -1040,6 +1077,8 @@ export async function createView3d({ host, entries, lite = false }) {
       mobCinematic?.dispose();
       aids?.dispose();
       cityLights?.dispose();
+      shore?.dispose();
+      models?.dispose();
       dotTexture.dispose();
       glowTexture.dispose();
       materials.dispose();

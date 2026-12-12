@@ -170,6 +170,38 @@ try {
     assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
   });
 
+  await step('3D window: textured ships, shore buildings and wheelhouse furniture in full FX, none in Lite', async () => {
+    const asked = [];
+    const onRequest = (r) => { if (new URL(r.url()).pathname.includes('/models/')) asked.push(r.url()); };
+    page.on('request', onRequest);
+    try {
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      assert.equal(await page.evaluate(() => bridge3d.view3d.models), null);
+      assert.deepEqual(asked, [], 'Lite FX loads no models');
+      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
+      const got = await page.evaluate(() => {
+        const v = bridge3d.view3d, { scene } = v.scene;
+        const models = [];
+        scene.traverse((o) => { if (o.name === 'ship-model') models.push({ visible: o.visible, siblings: o.parent.children.filter((c) => c !== o && c.visible).length }); });
+        return { ...v.models, traffic: v.ships, models, town: scene.getObjectByName('town')?.visible };
+      });
+      const total = (await import('node:fs')).readFileSync(new URL('../models/manifest.json', import.meta.url), 'utf8');
+      assert.equal(got.loaded, JSON.parse(total).length, JSON.stringify(got));
+      // Every ship, the own one (for the recovery camera) too, wears its model instead of the procedural hull.
+      assert.equal(got.ships, got.traffic + 1, JSON.stringify(got));
+      assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));
+      assert.equal(got.props, 6);
+      assert.equal(got.town, false, 'the boxes give way to the buildings');
+      await shot(page, 'models-window.png');
+    } finally {
+      page.off('request', onRequest);
+    }
+  });
+
   await step('quick start: fictional strait from the URL', async () => {
     await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
     await ready(page);
@@ -709,10 +741,27 @@ try {
         const name = (await caches.keys()).find((n) => n.includes('shell-v'));
         return (await (await caches.open(name)).keys()).filter((r) => r.url.includes('/assets/environment/')).length === 2;
       }, T(15000), 'the terrain atlases this first visit used are cached once the service worker controls it');
+      // The textured models (full FX) this first visit loaded before the worker controlled it: the
+      // worker caches the set, so the offline start has them and asks for nothing it has not.
+      await until(async () => {
+        const m = bridge3d.view3d?.models;
+        if (!m) return true;
+        const name = (await caches.keys()).find((n) => n.includes('models-'));
+        return m.loaded > 0 && !!name && (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length === m.loaded;
+      }, T(30000), 'the worker has cached the models this first visit loaded');
       await ctx.setOffline(true);
       await first.reload();
       await ready(first);
       assert.equal(await first.evaluate(() => bridge3d.area.id), 'istanbul');
+      const offlineModels = await first.evaluate(async () => {
+        const name = (await caches.keys()).find((n) => n.includes('models-'));
+        const cached = name ? (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length : 0;
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        for (let i = 0; i < 100 && !bridge3d.view3d; i++) await wait(100);
+        for (let i = 0; i < 100 && bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached; i++) await wait(100);
+        return { online: navigator.onLine, cached, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
+      });
+      if (offlineModels.loaded !== null) assert.ok(offlineModels.loaded > 0 && offlineModels.loaded === offlineModels.cached, JSON.stringify(offlineModels));
       // The notices are cached too, and are served as themselves rather than as the app page.
       const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
       assert.match(notices, /EMODnet Digital Bathymetry/);

@@ -1,0 +1,418 @@
+[
+  {
+    "key": "container",
+    "file": "models/ships/container.glb",
+    "group": "ships",
+    "lengthM": 220,
+    "widthM": 30.8,
+    "heightM": 49,
+    "faces": 9244,
+    "bytes": 797944,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-0076-723d-a538-c211f98fdc05"
+    }
+  },
+  {
+    "key": "coaster",
+    "file": "models/ships/coaster.glb",
+    "group": "ships",
+    "lengthM": 95,
+    "widthM": 15.2,
+    "heightM": 29,
+    "faces": 9092,
+    "bytes": 663096,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-04f1-763e-8e6d-ad7599e90255"
+    }
+  },
+  {
+    "key": "ferry",
+    "file": "models/ships/ferry.glb",
+    "group": "ships",
+    "lengthM": 140,
+    "widthM": 23.8,
+    "heightM": 35,
+    "faces": 10303,
+    "bytes": 846180,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-09c4-7235-833a-b615dd6a25e2"
+    }
+  },
+  {
+    "key": "tug",
+    "file": "models/ships/tug.glb",
+    "group": "ships",
+    "lengthM": 32,
+    "widthM": 11.2,
+    "heightM": 16,
+    "faces": 5450,
+    "bytes": 475888,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-0e3a-73d1-89ff-3a0bfc38f012"
+    }
+  },
+  {
+    "key": "tanker",
+    "file": "models/ships/tanker.glb",
+    "group": "ships",
+    "lengthM": 180,
+    "widthM": 32.4,
+    "heightM": 46,
+    "faces": 9178,
+    "bytes": 714140,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-133c-7260-ba9a-f01cc770c761"
+    }
+  },
+  {
+    "key": "bulk",
+    "file": "models/ships/bulk.glb",
+    "group": "ships",
+    "lengthM": 190,
+    "widthM": 30.4,
+    "heightM": 47,
+    "faces": 9232,
+    "bytes": 678844,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-182b-7155-a2af-2727cc8df077"
+    }
+  },
+  {
+    "key": "lng",
+    "file": "models/ships/lng.glb",
+    "group": "ships",
+    "lengthM": 280,
+    "widthM": 44.8,
+    "heightM": 66,
+    "faces": 8364,
+    "bytes": 665768,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-1cbc-72f8-8b0e-36c991aa8677"
+    }
+  },
+  {
+    "key": "cruise",
+    "file": "models/ships/cruise.glb",
+    "group": "ships",
+    "lengthM": 290,
+    "widthM": 36.25,
+    "heightM": 76,
+    "faces": 11314,
+    "bytes": 956504,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-2147-71c8-963b-94365b9bb749"
+    }
+  },
+  {
+    "key": "trawler",
+    "file": "models/ships/trawler.glb",
+    "group": "ships",
+    "lengthM": 30,
+    "widthM": 7.8,
+    "heightM": 14.2,
+    "faces": 4427,
+    "bytes": 477256,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-2ae9-701e-86b4-9c212a7960c7"
+    }
+  },
+  {
+    "key": "pilot",
+    "file": "models/ships/pilot.glb",
+    "group": "ships",
+    "lengthM": 17,
+    "widthM": 5.27,
+    "heightM": 7.15,
+    "faces": 3603,
+    "bytes": 355432,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-300b-7386-8efc-0e191a01ae17"
+    }
+  },
+  {
+    "key": "barge",
+    "file": "models/ships/barge.glb",
+    "group": "ships",
+    "lengthM": 60,
+    "widthM": 15.6,
+    "heightM": 4.85,
+    "faces": 1910,
+    "bytes": 149176,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-34c0-71c0-83ed-02f9ece27dd9"
+    }
+  },
+  {
+    "key": "motorboat",
+    "file": "models/ships/motorboat.glb",
+    "group": "ships",
+    "lengthM": 12,
+    "widthM": 3.96,
+    "heightM": 4.5,
+    "faces": 3997,
+    "bytes": 357132,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-3933-71c7-a6d4-7b070db393dd"
+    }
+  },
+  {
+    "key": "sailboat",
+    "file": "models/ships/sailboat.glb",
+    "group": "ships",
+    "lengthM": 12,
+    "widthM": 3.6,
+    "heightM": 16.56,
+    "faces": 3813,
+    "bytes": 352776,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-3fec-714c-97af-c80d4e0e6d92"
+    }
+  },
+  {
+    "key": "bridge_console",
+    "file": "models/bridge/bridge_console.glb",
+    "group": "bridge",
+    "lengthM": 0.95,
+    "widthM": 4,
+    "heightM": 1.1,
+    "faces": 5998,
+    "bytes": 305084,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-451e-7376-bc83-0a047b45b339"
+    }
+  },
+  {
+    "key": "helm_stand",
+    "file": "models/bridge/helm_stand.glb",
+    "group": "bridge",
+    "lengthM": 0.5,
+    "widthM": 0.55,
+    "heightM": 1.13,
+    "faces": 2998,
+    "bytes": 157848,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-49bc-77f8-8549-51c2adfa678c"
+    }
+  },
+  {
+    "key": "bridge_chair",
+    "file": "models/bridge/bridge_chair.glb",
+    "group": "bridge",
+    "lengthM": 0.72,
+    "widthM": 0.67,
+    "heightM": 1.5,
+    "faces": 2998,
+    "bytes": 188336,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-4dfc-7493-8c2b-d2bc80aabb7e"
+    }
+  },
+  {
+    "key": "engine_telegraph",
+    "file": "models/bridge/engine_telegraph.glb",
+    "group": "bridge",
+    "lengthM": 0.62,
+    "widthM": 0.52,
+    "heightM": 1.14,
+    "faces": 2998,
+    "bytes": 163000,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-5273-751e-b026-3e1f53ba794a"
+    }
+  },
+  {
+    "key": "chart_table",
+    "file": "models/bridge/chart_table.glb",
+    "group": "bridge",
+    "lengthM": 0.92,
+    "widthM": 1.65,
+    "heightM": 1.39,
+    "faces": 2590,
+    "bytes": 157452,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-56e2-7052-ab88-ddd5ae923e4b"
+    }
+  },
+  {
+    "key": "overhead_panel",
+    "file": "models/bridge/overhead_panel.glb",
+    "group": "bridge",
+    "lengthM": 0.22,
+    "widthM": 2.1,
+    "heightM": 0.4,
+    "faces": 2181,
+    "bytes": 153024,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-5bf4-7729-b9c4-154ccc5adcc0"
+    }
+  },
+  {
+    "key": "yali_a",
+    "file": "models/shore/yali_a.glb",
+    "group": "shore",
+    "lengthM": 12,
+    "widthM": 22,
+    "heightM": 10,
+    "faces": 2099,
+    "bytes": 259692,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-6081-70ab-b2e4-a7b0e2822911"
+    }
+  },
+  {
+    "key": "yali_b",
+    "file": "models/shore/yali_b.glb",
+    "group": "shore",
+    "lengthM": 12,
+    "widthM": 22,
+    "heightM": 10,
+    "faces": 2456,
+    "bytes": 308252,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-6533-739b-8b97-51fa1a6b830a"
+    }
+  },
+  {
+    "key": "apartment_a",
+    "file": "models/shore/apartment_a.glb",
+    "group": "shore",
+    "lengthM": 15,
+    "widthM": 18,
+    "heightM": 20,
+    "faces": 1854,
+    "bytes": 229424,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-69ed-76c6-9bac-4c36a6d893fb"
+    }
+  },
+  {
+    "key": "apartment_b",
+    "file": "models/shore/apartment_b.glb",
+    "group": "shore",
+    "lengthM": 14,
+    "widthM": 16,
+    "heightM": 20,
+    "faces": 1639,
+    "bytes": 329016,
+    "materials": 1,
+    "credits": 36,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-6fa5-727c-8b4c-b8326b871a49"
+    }
+  },
+  {
+    "key": "house_tile",
+    "file": "models/shore/house_tile.glb",
+    "group": "shore",
+    "lengthM": 8,
+    "widthM": 9,
+    "heightM": 7.5,
+    "faces": 1666,
+    "bytes": 311704,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-748b-7282-b75d-f33f4ce0c800"
+    }
+  },
+  {
+    "key": "mosque",
+    "file": "models/shore/mosque.glb",
+    "group": "shore",
+    "lengthM": 32,
+    "widthM": 38,
+    "heightM": 51,
+    "faces": 4610,
+    "bytes": 330448,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-78f8-770b-9ad5-5523c030bb63"
+    }
+  },
+  {
+    "key": "tower_glass",
+    "file": "models/shore/tower_glass.glb",
+    "group": "shore",
+    "lengthM": 26,
+    "widthM": 31,
+    "heightM": 96,
+    "faces": 1589,
+    "bytes": 304600,
+    "materials": 1,
+    "credits": 24,
+    "task": {
+      "resource": "image-to-3d",
+      "id": "01a26795-839d-72ee-956d-fdfa5e802453"
+    }
+  }
+]

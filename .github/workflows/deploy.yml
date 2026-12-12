@@ -67,7 +67,7 @@ jobs:
       - name: Assemble the static site (no build step; shipped files only)
         run: |
           mkdir _site
-          cp -R index.html styles.css sw.js manifest.json LICENSE THIRD_PARTY_NOTICES assets js data vendor _site/
+          cp -R index.html styles.css sw.js manifest.json LICENSE THIRD_PARTY_NOTICES assets js data vendor models _site/
           touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v5
         with:

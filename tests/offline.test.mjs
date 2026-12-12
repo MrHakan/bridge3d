@@ -29,6 +29,27 @@ test('the service worker precaches every reachable module and data file', () => 
   for (const f of shell.filter(Boolean)) assert.ok(existsSync(join(root, f)), `precached ${f} does not exist`);
 });
 
+test('the textured models: every manifest file is a GLB within its budget, shipped and cached on use', () => {
+  const models = JSON.parse(read('models/manifest.json'));
+  const budget = { ships: 1.2e6, bridge: 0.4e6, shore: 0.35e6 };
+  let total = 0;
+  for (const m of models) {
+    const bytes = readFileSync(join(root, m.file));
+    assert.equal(bytes.subarray(0, 4).toString('latin1'), 'glTF', m.file);
+    assert.equal(bytes.length, m.bytes, m.file);
+    assert.ok(bytes.length <= budget[m.group], `${m.file}: ${bytes.length} B`);
+    assert.doesNotMatch(bytes.toString('latin1'), /https?:\/\/|KHR_draco|EXT_meshopt/, m.file);
+    total += bytes.length;
+  }
+  assert.ok(total <= 18e6, `${total} B of models`);
+  const keys = new Set(models.map((m) => m.key));
+  const types = [...read('js/colreg/sim-core.js').matchAll(/^  (\w+): \{ label: '[^']*', L: \[/gm)].map((m) => m[1]);
+  assert.ok(types.length >= 13);
+  for (const t of types) assert.ok(keys.has(t), `no model for ship type ${t}`);
+  assert.match(read('.github/workflows/deploy.yml'), /cp -R [^\n]* models _site\//);
+  assert.match(sw, /MODELS_ROOT/);
+});
+
 test('one version everywhere', () => {
   const pkg = JSON.parse(read('package.json')).version;
   assert.equal(sw.match(/APP_VERSION = '([^']+)'/)[1], pkg);

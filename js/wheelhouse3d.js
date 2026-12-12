@@ -264,12 +264,48 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
   const night = new THREE.Color(0x242838), day = new THREE.Color(0xf7fcff);
   group.add(new THREE.Mesh(paint, material), instruments.mesh);
+  const props = [];
   return {
     group,
+    get props() { return props.length; },
+    /**
+     * Textured furniture from the model library (models3d.js), unlit like the cabin and
+     * tinted with it: the steering stand behind the conning position, two chairs, the
+     * telegraph to starboard, the chart table aft to port and the overhead repeaters.
+     */
+    furnish(models) {
+      if (props.length) return;
+      const floor = -1.65, side = Math.min(w - 0.9, 2.3);
+      const place = [
+        ['helm_stand', 0, floor, -0.8, Math.PI],
+        ['bridge_chair', 1.3, floor, 0.45, 0],
+        ['bridge_chair', -1.3, floor, 0.45, 0],
+        ['engine_telegraph', -side, floor, 0.8, Math.PI],
+        ['chart_table', w - 1.15, floor, 0.55 - aft, 0],
+        ['overhead_panel', 0, 0.58, 1.82, Math.PI]
+      ];
+      for (const [key, x, y, z, rot] of place) {
+        const m = models.get(key);
+        if (!m) continue;
+        const mat = new THREE.MeshBasicMaterial({ map: m.material.map ?? null, toneMapped: false, fog: false });
+        mat.color.copy(material.color);
+        const mesh = new THREE.Mesh(m.geometry, mat);
+        mesh.name = `prop-${key}`;
+        mesh.position.set(x, y, z);
+        mesh.rotation.y = rot;
+        group.add(mesh);
+        props.push(mesh);
+      }
+    },
     update(t, ship, elapsed) {
       material.color.copy(night).lerp(day, t);
+      for (const p of props) p.material.color.copy(material.color);
       instruments.update(t, ship, elapsed);
     },
-    dispose() { paint.dispose(); material.dispose(); instruments.dispose(); group.removeFromParent(); }
+    dispose() {
+      paint.dispose(); material.dispose(); instruments.dispose();
+      for (const p of props) p.material.dispose();
+      group.removeFromParent();
+    }
   };
 }
