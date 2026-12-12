@@ -175,11 +175,11 @@ export function echoRay(out, brg, rangeM, env) {
         if (!litBefore) runStart = c;
         const rise = Math.min(1, Math.max(0, (elev - block) * r / 25));
         const slope = Math.min(1, Math.max(0, ((g - prevG) / cell) * 4));
-        // Inland returns are about a third weaker than the face and break up more from scan to scan.
+        // Inland returns are about 30% weaker than the face and break up more from scan to scan.
         const base = 0.26 + 0.2 * rise + 0.3 * slope + 0.36 * landGrain(e, n);
         v = c - runStart < 2
           ? Math.min(1, base + 0.3) * (0.86 + 0.14 * rng())
-          : Math.min(1, 0.62 * base) * (0.72 + 0.28 * rng());
+          : Math.min(1, 0.7 * base) * (0.72 + 0.28 * rng());
       }
       if (elev > maxLand) maxLand = elev;
     } else if ((-antenna - drop) / r < maxLand) {
