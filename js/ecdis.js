@@ -38,7 +38,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <button type="button" class="ec-mode" data-act="plan" aria-pressed="false" title="Route planning: waypoints, XTD limits, turn radii and the route check">PLAN</button>
       <button type="button" class="ec-toggle" data-act="chartOnly" aria-pressed="false" title="Hide own ship, targets and tools">CHART ONLY</button>
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
-      <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO STND</button>
+      <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO ALL</button>
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
       <span class="ec-spacer"></span>
       <span class="ec-clock" data-out="clock">00:00:00</span>

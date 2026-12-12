@@ -289,6 +289,13 @@ try {
 
   await step('ECDIS controls: category, palette, range, pick report, settings', async () => {
     const cat = page.locator('#ecdis-panel [data-act="category"]');
+    // The chart opens on IMO ALL; the button cycles Base, Standard, All.
+    assert.equal(await cat.textContent(), 'IMO ALL');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.category), 'all');
+    await cat.click();
+    assert.equal(await cat.textContent(), 'IMO BASE');
+    await cat.click();
+    assert.equal(await cat.textContent(), 'IMO STND');
     await cat.click();
     assert.equal(await cat.textContent(), 'IMO ALL');
     await page.click('#ecdis-panel [data-act="palette"]');
