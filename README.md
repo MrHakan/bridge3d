@@ -7,7 +7,7 @@ fictional strait, the **Istanbul** and **Çanakkale Straits** built from
 OpenStreetMap and EMODnet data, or the open sea through the **Imazu encounter
 cases**.
 
-[![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](https://img.youtube.com/vi/3xKbiEdxcC0/maxresdefault.jpg)](https://youtu.be/3xKbiEdxcC0)
+[![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
 **[Play in the browser](https://mrhakan.github.io/bridge3d)** · **[Watch the 1:46 trailer](https://youtu.be/3xKbiEdxcC0)**
 
