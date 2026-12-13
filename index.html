@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.30</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.31</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -239,12 +239,14 @@
             <span class="satc-status mono" role="status"></span>
             <span class="satc-clock mono"></span>
           </header>
-          <nav class="satc-keys" aria-label="Terminal menu"></nav>
           <div class="satc-screen mono"></div>
+          <nav class="satc-keys" aria-label="Terminal menu"></nav>
           <footer class="satc-foot">
-            <button type="button" class="satc-cover" data-satc="cover" aria-pressed="false" title="Lift the cover over the distress button">Cover</button>
-            <label class="satc-nature">Nature <select name="satc-nature"></select></label>
-            <button type="button" class="satc-distress" disabled title="Hold for 3 seconds to send the distress alert">DISTRESS <span class="satc-hold" aria-hidden="true"></span></button>
+            <label class="satc-nature"><span>Nature</span><select name="satc-nature"></select></label>
+            <div class="satc-distress-bay">
+              <button type="button" class="satc-cover" data-satc="cover" aria-pressed="false" title="Lift the cover over the distress button"><span class="satc-cover-tab">LIFT COVER</span></button>
+              <button type="button" class="satc-distress" disabled title="Hold for 3 seconds to send the distress alert"><span class="satc-distress-label">DISTRESS</span><span class="satc-distress-sub">HOLD 3s</span><span class="satc-hold" aria-hidden="true"></span></button>
+            </div>
           </footer>
         </article>
         <article id="navtex" class="navtex" aria-label="NAVTEX receiver">
@@ -253,9 +255,10 @@
             <span class="navtex-status mono" role="status"></span>
             <span class="navtex-clock mono"></span>
           </header>
-          <nav class="navtex-keys" aria-label="Receiver menu"></nav>
           <div class="navtex-screen mono"></div>
+          <nav class="navtex-keys" aria-label="Receiver menu"></nav>
           <footer class="navtex-foot">
+            <span class="navtex-spec mono" aria-hidden="true">518 kHz INTL · B1/B2</span>
             <button type="button" class="navtex-ack" data-navtex="ack" disabled title="Silence the alarm">ALARM ACK</button>
           </footer>
         </article>
@@ -265,13 +268,15 @@
             <span class="dsc-status mono" role="status"></span>
             <span class="dsc-clock mono"></span>
           </header>
-          <nav class="dsc-keys" aria-label="Set menu"></nav>
           <div class="dsc-screen mono"></div>
+          <nav class="dsc-keys" aria-label="Set menu"></nav>
           <footer class="dsc-foot">
             <button type="button" class="dsc-ack" data-dsc="ack" disabled title="Silence the alarm">ALARM ACK</button>
-            <button type="button" class="dsc-cover" data-dsc="cover" aria-pressed="false" title="Lift the cover over the distress key">Cover</button>
-            <label class="dsc-nature">Nature <select name="dsc-nature"></select></label>
-            <button type="button" class="dsc-distress" disabled title="Hold for 3 seconds to send the distress alert">DISTRESS <span class="dsc-hold" aria-hidden="true"></span></button>
+            <label class="dsc-nature"><span>Nature</span><select name="dsc-nature"></select></label>
+            <div class="dsc-distress-bay">
+              <button type="button" class="dsc-cover" data-dsc="cover" aria-pressed="false" title="Lift the cover over the distress key"><span class="dsc-cover-tab">LIFT COVER</span></button>
+              <button type="button" class="dsc-distress" disabled title="Hold for 3 seconds to send the distress alert"><span class="dsc-distress-label">DISTRESS</span><span class="dsc-distress-sub">HOLD 3s</span><span class="dsc-hold" aria-hidden="true"></span></button>
+            </div>
           </footer>
         </article>
       </div>

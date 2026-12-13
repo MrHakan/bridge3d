@@ -80,6 +80,8 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
       case 'cover': {
         const open = b.getAttribute('aria-pressed') !== 'true';
         b.setAttribute('aria-pressed', String(open));
+        const tab = b.querySelector('.satc-cover-tab');
+        if (tab) tab.textContent = open ? 'COVER OPEN' : 'LIFT COVER';
         q('.satc-distress').disabled = !open;
         root.classList.toggle('cover-open', open);
         return;
@@ -138,7 +140,10 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
 
   const prioLine = () => `VIA LES ${sat.les} · ${draft.to === 'rcc' ? 'PRIORITY: DISTRESS' : 'PRIORITY: ROUTINE'}`;
   const resetCover = () => {
-    q('.satc-cover').setAttribute('aria-pressed', 'false');
+    const cover = q('.satc-cover');
+    cover.setAttribute('aria-pressed', 'false');
+    const tab = cover.querySelector('.satc-cover-tab');
+    if (tab) tab.textContent = 'LIFT COVER';
     btn.disabled = true;
     root.classList.remove('cover-open');
   };
@@ -151,6 +156,8 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
     q(`[data-page="${id}"]`)?.focus();
   }
 
+  const titleBar = (title, meta = '') => `<div class="satc-title"><span>${title}</span>${meta ? `<span class="satc-title-meta">${meta}</span>` : ''}</div>`;
+
   /** The page's body: rebuilt when the terminal changes, so the fields being typed in are kept. */
   function body() {
     const n = sat.nav;
@@ -158,47 +165,67 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
       case 'login': {
         const rows = sat.regions().map((r) => {
           const ok = r.elevation >= SATC_GUIDE.minElevationDeg;
-          return `<label class="satc-row${ok ? '' : ' satc-dim'}"><input type="radio" name="satc-region" value="${r.id}" ${r.id === (pick ?? sat.region) ? 'checked' : ''}>
-            <span>${r.label}</span><span>${r.name}</span><span>${esc(r.sat)} ${Math.abs(r.lon)}°${r.lon < 0 ? 'W' : 'E'}</span><span class="mono">${r.elevation >= 0 ? `${r.elevation.toFixed(0)}°` : 'below horizon'}</span></label>`;
+          const frac = Math.max(0, Math.min(90, r.elevation)) / 90;
+          const active = r.id === sat.region;
+          return `<label class="satc-row${ok ? '' : ' satc-dim'}${active ? ' is-current' : ''}"><input type="radio" name="satc-region" value="${r.id}" ${r.id === (pick ?? sat.region) ? 'checked' : ''}>
+            <span class="satc-reg-lbl">${r.label}</span><span class="satc-reg-code">${r.name}</span><span class="satc-reg-sat">${esc(r.sat)} ${Math.abs(r.lon)}°${r.lon < 0 ? 'W' : 'E'}</span><span class="satc-elev mono"><span class="satc-bar" aria-hidden="true"><i style="--elev:${frac.toFixed(3)}"></i></span><span class="satc-elev-val">${r.elevation >= 0 ? `${r.elevation.toFixed(0)}°` : 'below horizon'}</span></span></label>`;
         }).join('');
         const les = SATC_STATIONS.map((s) => `<option value="${s.code}" ${lesId(sat.region, s.code) === sat.les ? 'selected' : ''}>${lesId(sat.region, s.code)} ${esc(s.name)} (${esc(s.operator)})</option>`).join('');
-        return `<p class="satc-line">OCEAN REGION · elevation from ${fmtPos(n.lat, n.lon)}</p>
-          <div class="satc-table" role="radiogroup" aria-label="Ocean region">${rows}</div>
-          <label class="satc-field">LES <select name="satc-les">${les}</select></label>
-          <div class="satc-actions"><button type="button" data-satc="login">Log in</button><button type="button" data-satc="logout">Log out</button></div>`;
+        return `${titleBar('F1 · OCEAN REGION LOG-IN', `GNSS ${fmtPos(n.lat, n.lon)}`)}
+          <div class="satc-table" role="radiogroup" aria-label="Ocean region">
+            <div class="satc-row satc-row-head" aria-hidden="true"><span></span><span>REGION</span><span>CODE</span><span>SATELLITE</span><span>ELEVATION</span></div>
+            ${rows}
+          </div>
+          <div class="satc-controls">
+            <label class="satc-field"><span>LES</span><select name="satc-les">${les}</select></label>
+            <div class="satc-actions"><button type="button" data-satc="login">Log in</button><button type="button" data-satc="logout">Log out</button></div>
+          </div>`;
       }
       case 'compose': {
         const to = Object.entries(SATC_ADDRESSES).map(([id, a]) => `<option value="${id}" ${id === draft.to ? 'selected' : ''}>${esc(a.label)} (${esc(a.via)})</option>`).join('');
-        return `<label class="satc-field">TO <select name="satc-to">${to}</select></label>
+        return `${titleBar('F2 · COMPOSE MESSAGE', `LES ${sat.les}`)}
+          <label class="satc-field"><span>TO</span><select name="satc-to">${to}</select></label>
           <p class="satc-line satc-prio">${prioLine()}</p>
           <textarea class="satc-text" rows="6" spellcheck="false" aria-label="Message text">${esc(draft.text)}</textarea>
-          <div class="satc-actions"><button type="button" data-satc="send">Send</button>${sat.distress ? '<button type="button" data-satc="cancelTemplate">Cancel the distress alert…</button>' : ''}</div>`;
+          <div class="satc-actions"><button type="button" data-satc="send">Send</button>${sat.distress ? '<button type="button" class="satc-btn-alarm" data-satc="cancelTemplate">Cancel the distress alert…</button>' : ''}</div>`;
       }
       case 'posrep':
-        return `<p class="satc-line">TO ${esc(SATC_ADDRESSES.company.label)} · VIA LES ${sat.les}</p>
-          <pre class="satc-pre">${esc(sat.posrepText())}</pre>
+        return `${titleBar('F3 · POSITION REPORT', `LES ${sat.les}`)}
+          <p class="satc-line">TO ${esc(SATC_ADDRESSES.company.label)} · VIA LES ${sat.les}</p>
+          <div class="satc-printout">
+            <div class="satc-printout-head" aria-hidden="true"><span>GNSS POSITION REPORT</span><span>${sat.hhmm()} UTC</span></div>
+            <pre class="satc-pre">${esc(sat.posrepText())}</pre>
+          </div>
           <p class="satc-line satc-dim">Position from the GNSS, as the terminal has it now.</p>
           <div class="satc-actions"><button type="button" data-satc="posrep">Send position report</button></div>`;
       case 'egc': {
+        const unreadCount = sat.egc.filter((x) => x.readAt === null).length;
         const list = sat.egc.slice().reverse().map((m) => `<button type="button" class="satc-egc${m.readAt === null ? ' unread' : ''}" data-satc="egc:${m.uid}" data-priority="${m.priority}" aria-pressed="${m.uid === shownEgc}">
-            <span>${m.utc}</span><span>${m.priority.toUpperCase()}</span><span>${esc(m.id)}</span></button>`).join('');
+            <span class="satc-dot" aria-hidden="true"></span><span>${m.utc}</span><span class="satc-prio-tag">${m.priority.toUpperCase()}</span><span class="satc-egc-id">${esc(m.id)}</span></button>`).join('');
         const m = sat.egc.find((x) => x.uid === shownEgc);
-        return `<div class="satc-egcs">${list || '<p class="satc-line satc-dim">NO EGC MESSAGES</p>'}</div>
-          ${m ? `<pre class="satc-pre" data-priority="${m.priority}">${esc(`${m.priority.toUpperCase()} · ${m.from} · ${m.utc} UTC\n${m.text}`)}</pre>` : ''}
-          ${sat.alarm && !sat.alarmAck ? '<div class="satc-actions"><button type="button" data-satc="ack">Stop the alarm</button></div>' : ''}`;
+        return `${titleBar('F4 · EGC SAFETYNET INBOX', `${sat.egc.length} MSG${unreadCount ? ` · ${unreadCount} UNREAD` : ''}`)}
+          <div class="satc-egc-head" aria-hidden="true"><span></span><span>UTC</span><span>PRIORITY</span><span>MESSAGE</span></div>
+          <div class="satc-egcs">${list || '<p class="satc-line satc-dim">NO EGC MESSAGES</p>'}</div>
+          ${m ? `<div class="satc-printout" data-priority="${m.priority}"><div class="satc-printout-head" aria-hidden="true"><span>EGC PRINTOUT · ${m.priority.toUpperCase()}</span><span>${m.utc} UTC · ${esc(m.from)}</span></div><pre class="satc-pre" data-priority="${m.priority}">${esc(`${m.priority.toUpperCase()} · ${m.from} · ${m.utc} UTC\n${m.text}`)}</pre></div>` : '<p class="satc-line satc-dim satc-empty">Select a message above to display the printout.</p>'}
+          ${sat.alarm && !sat.alarmAck ? '<div class="satc-actions"><button type="button" class="satc-btn-alarm" data-satc="ack">Stop the alarm</button></div>' : ''}`;
       }
       case 'log': {
-        const rows = sat.outbox.slice().reverse().map((m) => `<li><span class="mono">${m.ref}</span> <span>${esc(SATC_ADDRESSES[m.to].label)}</span> <span class="mono">LES ${m.les}</span> <span data-state="${m.state}">${STATE[m.state]}</span>${m.priority === 'distress' ? ' <span class="satc-distress-tag">DISTRESS</span>' : ''}</li>`).join('');
+        const rows = sat.outbox.slice().reverse().map((m) => `<li><span class="mono">${m.ref}</span><span>${esc(SATC_ADDRESSES[m.to].label)}</span><span class="mono">LES ${m.les}</span><span class="satc-log-state" data-state="${m.state}">${STATE[m.state]}${m.priority === 'distress' ? ' <span class="satc-distress-tag">DISTRESS</span>' : ''}</span></li>`).join('');
         const d = sat.distress;
-        return `${d ? `<p class="satc-line satc-alert">DISTRESS ALERT ${esc(SATC_NATURES[d.nature]).toUpperCase()} · LES ${d.les} · ${d.ackAt === null ? 'AWAITING ACKNOWLEDGEMENT' : 'ACKNOWLEDGED BY LES'}</p>` : ''}
-          <ul class="satc-log">${rows || '<li class="satc-dim">NO MESSAGES SENT</li>'}</ul>`;
+        return `${titleBar('F5 · TRANSMISSION LOG', `${sat.outbox.length} SENT`)}
+          ${d ? `<p class="satc-line satc-alert">DISTRESS ALERT ${esc(SATC_NATURES[d.nature]).toUpperCase()} · LES ${d.les} · ${d.ackAt === null ? 'AWAITING ACKNOWLEDGEMENT' : 'ACKNOWLEDGED BY LES'}</p>` : ''}
+          <div class="satc-log-head" aria-hidden="true"><span>REF</span><span>DESTINATION</span><span>LES</span><span>STATUS</span></div>
+          <ul class="satc-log">${rows || '<li class="satc-dim satc-log-empty">NO MESSAGES SENT</li>'}</ul>`;
       }
       case 'test': {
         const p = sat.pv, id = sat.id;
-        return `<p class="satc-line">PERFORMANCE VERIFICATION (PV) TEST</p>
-          <p class="satc-line">${p.state === 'running' ? 'RUNNING…' : p.result === 'pass' ? 'LAST RESULT: PASS' : p.result === 'fail' ? 'LAST RESULT: FAIL' : 'NOT RUN THIS WATCH'}</p>
+        return `${titleBar('F6 · PERFORMANCE VERIFICATION', `IMN ${id.imn}`)}
+          <p class="satc-line satc-pv-state" data-pv="${p.state === 'running' ? 'running' : p.result ?? 'idle'}">${p.state === 'running' ? 'STATUS: RUNNING…' : p.result === 'pass' ? 'LAST RESULT: PASS' : p.result === 'fail' ? 'LAST RESULT: FAIL' : 'STATUS: NOT RUN THIS WATCH'}</p>
           <div class="satc-actions"><button type="button" data-satc="pv" aria-disabled="${p.state === 'running'}">Start PV test</button></div>
-          <pre class="satc-pre">${esc(`${id.name}  ${id.callSign}\nIMO ${id.imo}  INMARSAT-C ${id.imn}`)}</pre>`;
+          <div class="satc-printout">
+            <div class="satc-printout-head" aria-hidden="true"><span>SHIP EARTH STATION IDENTITY</span><span>INMARSAT-C</span></div>
+            <pre class="satc-pre">${esc(`${id.name}  ${id.callSign}\nIMO ${id.imo}  INMARSAT-C ${id.imn}`)}</pre>
+          </div>`;
       }
       default: return '';
     }
@@ -211,8 +238,14 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
   function paint(force = false) {
     if (!sat) return;
     const r = SATC_REGIONS.find((x) => x.id === sat.region);
+    const ringing = sat.alarm && !sat.alarmAck;
+    const tx = sat.outbox.some((m) => m.state === 'sending') || sat.pv.state === 'running' || sat.login === 'loggingIn' || sat.login === 'loggingOut';
     // The status line is a live region: written only when it changes.
-    const html = `<span>${r.label}</span><span>${LOGIN[sat.login]}</span><span data-sync="${sat.sync}">${sat.sync ? 'SYNC' : 'NO SYNC'}</span><span>${sat.elevation >= 0 ? `${sat.elevation.toFixed(0)}°` : 'BELOW HORIZON'}</span><span>LES ${sat.les}</span>${sat.alarm && !sat.alarmAck ? '<span data-alarm="true">ALARM</span>' : ''}`;
+    const html = `<span class="gmdss-lamp" data-lamp="sync" data-sync="${sat.sync}">${sat.sync ? 'SYNC' : 'NO SYNC'}</span>`
+      + `<span class="gmdss-lamp" data-lamp="login" data-state="${sat.login}">${LOGIN[sat.login]}</span>`
+      + `<span class="gmdss-lamp" data-lamp="txrx" data-state="${tx ? 'tx' : sat.sync ? 'rx' : 'idle'}">${tx ? 'TX' : 'TX/RX'}</span>`
+      + `<span class="gmdss-lamp" data-lamp="alarm" data-alarm="${ringing}"${sat.alarm && sat.alarmAck ? ' data-ack="true"' : ''}>ALARM</span>`
+      + `<span class="satc-telem">${r.label} · ${sat.elevation >= 0 ? `${sat.elevation.toFixed(0)}°` : 'HORIZ'} · LES ${sat.les}</span>`;
     if (html !== statusHtml) { q('.satc-status').innerHTML = html; statusHtml = html; }
     const clock = `${sat.hhmm()} UTC`;
     if (q('.satc-clock').textContent !== clock) q('.satc-clock').textContent = clock;
@@ -247,6 +280,8 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
     },
     /** The focus to the unit (the page's key), as the station opens. */
     focus() { q(`[data-page="${page}"]`)?.focus({ preventScroll: true }); },
+    /** True when the element is in the unit. */
+    has: (el) => root.contains(el),
     /** The terminal for this run (null: none). */
     setSatC(next) {
       sat = next; page = next?.drill ? 'login' : 'egc'; shownEgc = null; pick = null; draft.to = 'company'; draft.text = '';
