@@ -510,8 +510,8 @@ try {
   });
 
   await step('own ships: the set-up\'s list in three groups; a Moss LNG carrier seen from her own bridge over her spheres', async () => {
-    const own = await context.newPage();
-    own.on('pageerror', (e) => errors.push(`own ships: ${e.message}`));
+    // On the main page: a second tab's first 3D frames starve on a CI runner while this one renders.
+    const own = page;
     await open(own, `${srv.url}?area=istanbul&layout=window&ship=lng&seed=3&density=light`);
     await ready(own);
     const groups = await own.$$eval('select[name="ship"] optgroup', (gs) => gs.map((g) => [g.label, g.children.length]));
@@ -522,7 +522,6 @@ try {
       return { type: s.own.spec.type, L: s.own.spec.L, near: scene.getObjectByName('ownship-near')?.visible ?? false, cabin: scene.getObjectByName('wheelhouse')?.visible };
     });
     assert.deepEqual(seen, { type: 'lng', L: 290, near: true, cabin: true });
-    await own.close();
   });
 
   // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the

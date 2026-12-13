@@ -88,9 +88,17 @@ Setup's **Own ship** list (or `?ship=`) holds eleven ships in three groups:
 
 Each one handles, squats and loads as its type: her form coefficients, KG and free-surface correction,
 anchor gear and air draught are her own. The tug, cruise ship and small craft keep at least 90 % of their
-design draught in any loading. The container ship, tanker, general cargo ship, ferry and tug have a detailed near
-deck for the window. The others are seen from their bridge as their traffic model, which keeps the
-conning position's sightline clear (SOLAS V/22): over the Moss carrier's spheres, for one.
+design draught in any loading. Each has a near deck of her own for the window:
+- the bulk carrier's hatch coamings and covers;
+- the Moss carrier's tank domes and pipe rack;
+- the cruise ship's mooring deck, far below a bridge set well forward;
+- the trawler's whaleback, and her working deck and gantry astern;
+- the pilot boat's fender collar and boarding platform;
+- the yacht's sun pad and bow rail.
+
+The trawler and the pilot boat have a compact wheelhouse, and the yacht a helm station. Tests check that
+the conning position's sightline stays clear (SOLAS V/22): the sea is in view from min(2 L, 500 m) ahead of
+the bow, 10° either side.
 
 ## Controls
 
@@ -764,6 +772,11 @@ drift-netters lying stopped to a kilometre and more of nets. There are 36, 64 or
 (Rule 18), and many show only lights and shapes: fishing vessels under 15 m
 carry no AIS, or Class B. Shanghai MRCC keeps the coast's VHF DSC watch, but
 some 90 NM away, out of VHF range. Shanghai NAVTEX (Q) does the broadcasts.
+In the window the sea takes the Yangtze plume's yellow-grey and the day haze
+is warm grey. A pair's one net is drawn as two warps converging on a single
+cod-end. Beyond 1.5 NM (1 NM in Lite FX) the fleet is one instanced low-poly
+hull (`js/fishing3d.js`), so a hundred boats cost a few draw calls; at night
+their lights 2.5–12 NM off make a band along the horizon.
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of

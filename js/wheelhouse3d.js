@@ -464,7 +464,7 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
      * telegraph to starboard, the chart table aft to port and the overhead repeaters.
      */
     furnish(models) {
-      if (props.length || yacht) return;
+      if (lite || props.length || yacht) return;
       const floor = pilot ? -1.48 : -1.65;
       const side = Math.min(w - 0.9, 2.3);
       const place = pilot ? [
