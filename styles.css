@@ -6838,6 +6838,9 @@ html[data-daylight="night"] .satc { --satc-fg: #3fbf5e; --satc-dim: #2a6a3a; --s
 }
 .satc-screen button { padding: 2px 10px; cursor: pointer; }
 .satc-screen button:hover, .satc-screen button:focus-visible { background: rgba(125, 255, 154, 0.12); outline: none; }
+.satc-screen button:focus-visible, .satc-screen input:focus-visible, .satc-screen select:focus-visible, .satc-screen textarea:focus-visible { outline: 1px solid var(--satc-fg); outline-offset: 1px; }
+.satc-screen button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.satc-status [data-alarm="true"] { color: var(--satc-alert); font-weight: 700; }
 .satc-screen textarea { width: 100%; box-sizing: border-box; padding: 6px; resize: vertical; }
 .satc-line { margin: 0 0 6px; }
 .satc-dim { color: var(--satc-dim); }

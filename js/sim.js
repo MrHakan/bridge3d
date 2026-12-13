@@ -410,7 +410,8 @@ export function createSession(area, opts = {}) {
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
   s.satc = createSatC({
     seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill', utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
-    record: s.familiarise ? null : s.record, clock: () => s.time
+    record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
   });
   let wasRestricted = s.vis.restricted;
 

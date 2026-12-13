@@ -110,7 +110,7 @@ export function briefing(session, ctx = {}) {
   }
   const sat = session.satc;
   if (sat?.drill) {
-    tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
+    tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6; the master has the conn while you are there): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
   }
   // The strait's passage notes: the bank, its deep-water routes, and what works across the lanes.
   // In every run in the strait (familiarisation and multiplayer too): the bank is there for all.
@@ -375,7 +375,9 @@ export function assess(session, ctx = {}) {
   });
   rows.push(...fogRows(session.fog));
   rows.push(...sounderRows(session.sounder, { over: !!session.result, time: session.time }));
-  rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time }));
+  // An alert is no false alert with a person in the water, or after a collision or a grounding.
+  const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
+  rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.

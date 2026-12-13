@@ -532,7 +532,7 @@ function paintGmdssPip() {
   const unread = sat ? sat.egc.filter((m) => m.readAt === null).length : 0;
   pip.hidden = !unread;
   pip.textContent = String(unread);
-  pip.classList.toggle('alarm', !!sat?.alarm);
+  pip.classList.toggle('alarm', !!sat?.alarm && !sat.alarmAck);
 }
 
 function setLayout(name) {
@@ -546,7 +546,7 @@ function setLayout(name) {
   app.layout = name;
   $('#instructor-panel').hidden = name !== 'instructor';
   $('#gmdss-panel').hidden = name !== 'gmdss';
-  if (name === 'gmdss') app.satcPanel?.paint(true);
+  if (name === 'gmdss') { app.satcPanel?.paint(true); app.satcPanel?.focus(); }
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
@@ -924,6 +924,9 @@ function bindKeys(win = window) {
     // A dialog open in the page (briefing, debrief, keys) holds the keys of the panels' windows too.
     if (document.querySelector('dialog[open]')) return;
     if (!app.session) return;
+    // At the GMDSS station F1–F6 are the Inmarsat-C terminal's menu wherever the focus is
+    // (F1 is not the keys there, and F5 does not reload the page).
+    if (app.layout === 'gmdss' && /^F[1-6]$/.test(ev.key) && app.satcPanel?.key(ev.key)) { ev.preventDefault(); return; }
     const k = keyOf(ev);
     // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
     if (ev.repeat && !down.has(held(ev))) return;

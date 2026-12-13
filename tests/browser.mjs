@@ -1299,7 +1299,19 @@ try {
     assert.equal(await page.getAttribute('[data-layout-btn="gmdss"]', 'aria-pressed'), 'true');
     await page.waitForFunction(() => /NO SYNC/.test(document.querySelector('#satc .satc-status')?.textContent ?? ''), null, { timeout: T(5000) });
     assert.match(await page.textContent('#satc .satc-screen'), /EMEA.*AOR-E|AOR-E.*EMEA/s);
+    // The station opens with the focus on the unit; F1–F6 are its menu wherever the focus is
+    // (F1 is not the keys dialog here).
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('#satc')), true);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('F3');
+    assert.equal(await page.evaluate(() => bridge3d.satcPanel.page()), 'posrep');
+    await page.keyboard.press('F1');
+    assert.equal(await page.evaluate(() => bridge3d.satcPanel.page()), 'login');
+    assert.equal(await page.$('dialog[open]'), null);
+    // The region picked stays picked while the page redraws (a minute of the run).
     await page.click('#satc input[name="satc-region"][value="IOR"]');
+    await run(61);
+    assert.equal(await page.$eval('#satc input[name="satc-region"]:checked', (e) => e.value), 'IOR');
     await page.click('#satc [data-satc="login"]');
     await run(45);
     await page.waitForSelector('#satc .satc-status [data-sync="true"]', { timeout: T(5000) });
