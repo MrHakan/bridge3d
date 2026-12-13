@@ -1,0 +1,58 @@
+/* ==========================================================================
+   Bridge 3D — the setup's choice icons
+   --------------------------------------------------------------------------
+   24×24 line icons for js/setup-choices.js, keyed `field:value`. Drawn with
+   currentColor strokes (CSS sets the stroke); `class="f"` marks a filled part.
+   ========================================================================== */
+
+const ship = (cx, y) => `<path d="M${cx} ${y}c2.4 2.2 2.5 4.8 2.5 6.3v6h-5v-6c0-1.5.1-4.1 2.5-6.3z"/>`;
+const loadingHull = (wy) => {
+  const t = (wy - 10.5) / 9;
+  const bx = (21.5 - 3 * t).toFixed(1);
+  const sx = (2.5 + 2 * t).toFixed(1);
+  return `<path class="w" d="M${sx} ${wy}H${bx}L18.5 19.5H4.5Z"/>`
+    + '<path d="M5.5 10.5V7h4.2v3.5M7.2 7V5.2"/>'
+    + '<path d="M2.5 10.5h19l-3 9h-14z"/>'
+    + `<path d="M1.2 ${wy}h21.6"/>`;
+};
+const cloud = (dy = 0) => `<path d="M7 ${(14.5 + dy).toFixed(1)}h9.5a3.5 3.5 0 0 0 .2-7 5 5 0 0 0-9.6 1.4A2.8 2.8 0 0 0 7 ${(14.5 + dy).toFixed(1)}z"/>`;
+const sun = (r = 3.6) => `<circle cx="12" cy="12" r="${r}"/>` + [0, 45, 90, 135, 180, 225, 270, 315].map((a) => {
+  const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+  return `<path d="M${(12 + c * (r + 2.2)).toFixed(1)} ${(12 + s * (r + 2.2)).toFixed(1)}L${(12 + c * (r + 4.4)).toFixed(1)} ${(12 + s * (r + 4.4)).toFixed(1)}"/>`;
+}).join('');
+
+/** The common icon for a drill that is off. */
+export const CHOICE_OFF = '<circle cx="12" cy="12" r="7.5"/><path d="M6.7 17.3L17.3 6.7"/>';
+
+export const CHOICE_ICONS = Object.freeze({
+  'density:light': ship(12, 5.8),
+  'density:moderate': ship(7.5, 4.2) + ship(16.5, 7.6),
+  'density:heavy': ship(4.4, 7.2) + ship(12, 3.2) + ship(19.6, 8.2),
+  'visibility:clear': sun(),
+  'visibility:haze': '<circle cx="12" cy="9.5" r="3.4"/><path d="M4 15h16M6 18.5h12"/>',
+  'visibility:fog': '<path d="M4 6.5h16M3 10.2h18M5 13.8h14M7 17.5h10"/>',
+  'visibility:bank': '<path d="M11 8h9M9 12h11M11 16h9"/><path d="M3 12h3.5M5 10l2 2-2 2"/>',
+  'sea:calm': '<path d="M3 12h18"/>',
+  'sea:moderate': '<path d="M3 12c2.2-2.4 4.3-2.4 6.5 0s4.3 2.4 6.5 0 3.5-1.6 5 0"/>',
+  'sea:rough': '<path d="M3 9c2.6-3.4 5.4-3.4 8 0s5.4 3.4 8 0"/><path d="M3 15.5c2.6-3.4 5.4-3.4 8 0s5.4 3.4 8 0"/>',
+  'precip:none': cloud(1.5),
+  'precip:rain': cloud() + '<path d="M9 17.5l-.8 2.2M14 17.5l-.8 2.2"/>',
+  'precip:heavy': cloud() + '<path d="M7.5 17l-1 2.8M11 17l-1 2.8M14.5 17l-1 2.8M18 17l-1 2.8"/>',
+  'daylight:day': sun(),
+  'daylight:night': '<path d="M15.5 4.5a7.5 7.5 0 1 0 4 11.6A6 6 0 0 1 15.5 4.5z"/>',
+  'loading:loaded': loadingHull(13),
+  'loading:part': loadingHull(15.2),
+  'loading:ballast': loadingHull(17.5),
+  'ais:required': '<path d="M12 4l5 14-5-3-5 3z"/>',
+  'ais:none': '<circle cx="12" cy="12" r="8"/><path d="M12 12L17.6 6.4"/><circle class="f" cx="12" cy="12" r="1.2"/>',
+  'mode:training': '<path d="M4 6.5c3-1 5.5-.6 8 1 2.5-1.6 5-2 8-1v11c-3-1-5.5-.6-8 1-2.5-1.6-5-2-8-1z"/><path d="M12 7.5v11"/>',
+  'mode:assessment': '<rect x="6" y="4.5" width="12" height="16" rx="1.5"/><path d="M9.5 4.5v-1h5v1"/><path d="M9 13l2 2 4-4.5"/>',
+  'mob:drill': '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4.5v4M12 15.5v4M4.5 12h4M15.5 12h4"/>',
+  'anchor:drill': '<circle cx="12" cy="5.5" r="1.8"/><path d="M12 7.3V20M8.5 10.5h7"/><path d="M5 14c.5 3.5 3.5 6 7 6s6.5-2.5 7-6"/><path d="M5 14l-1.5 1.5M19 14l1.5 1.5"/>',
+  'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',
+  'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
+  'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',
+  'dsc:receive': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M9.5 3.5L12 7l2.5-3.5"/><path d="M12 11v4"/><circle class="f" cx="12" cy="17.5" r=".9"/>',
+  'dsc:false': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M12 7V3"/><path d="M9.5 11.5l5 5M14.5 11.5l-5 5"/>',
+  'dsc:position': '<circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle class="f" cx="12" cy="12" r="1.3"/>'
+});

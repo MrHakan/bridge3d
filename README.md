@@ -668,6 +668,13 @@ chart comes from `data/areas/previews.json`, a 24 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
+The short choices (loading, traffic, visibility, sea, rain, light, AIS, mode
+and the drills) are rows of small icon buttons under their names, a radio
+group each (Tab to the row, the arrow keys to move); a line under a row gives
+the choice in full. **Spoken alerts** is a switch at the top right of the
+dialog, on by default; the browser keeps it (`?voice=off` in a link still
+turns it off for that run).
+
 ![Bridge layout in the Çanakkale Strait: the 1915 Çanakkale Bridge out of the window, the OpenStreetMap and EMODnet chart on the ECDIS and the strait on the radar](docs/readme/areas-canakkale.webp)
 *The Çanakkale Strait and the 1915 Çanakkale Bridge.*
 

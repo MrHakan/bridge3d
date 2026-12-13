@@ -48,8 +48,9 @@ import { createNavtexPanel } from './gmdss/navtex-panel.js';
 import { DSC_DRILLS } from './gmdss/dsc.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
+import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.31';
+export const APP_VERSION = '0.15.32';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -105,6 +106,12 @@ async function buildStartChart(f) {
   new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-daylight'] });
 }
 
+const VOICE_STORE = 'bridge3d.voice';
+/** Spoken alerts, as this browser last left them (on by default). */
+function voicePref() {
+  try { return localStorage.getItem(VOICE_STORE) !== 'off'; } catch { return true; }
+}
+
 function buildSetup() {
   const dlg = $('#setup');
   const f = $('#setup-form');
@@ -131,6 +138,12 @@ function buildSetup() {
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
+  // Spoken alerts: a preference of this browser, on until turned off.
+  f.elements.voice.checked = voicePref();
+  f.elements.voice.addEventListener('change', () => { try { localStorage.setItem(VOICE_STORE, f.elements.voice.checked ? 'on' : 'off'); } catch { /* storage off */ } });
+  // The short choices as rows of icon buttons; they follow values set in code when the dialog opens.
+  const choices = app.setupChoices = createChoices(f);
+  new MutationObserver(() => { if (dlg.open) choices.paint(); }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
   // One drill a run: choosing the man overboard or the anchoring drill turns the other off.
   f.elements.mob.addEventListener('change', () => { if (f.elements.mob.value === 'drill') f.elements.anchor.value = 'off'; });
   f.elements.anchor.addEventListener('change', () => { if (f.elements.anchor.value === 'drill') f.elements.mob.value = 'off'; });
@@ -1544,7 +1557,7 @@ function frame() {
 function linkOptions(params, area) {
   const f = $('#setup-form');
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
-  const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
+  const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
   for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor', 'sounder', 'satc', 'navtex', 'dsc']) {
     const v = params.get(name);

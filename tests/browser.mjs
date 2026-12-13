@@ -102,16 +102,33 @@ try {
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
     assert.match(await page.textContent('#area-caption'), /Bosphorus/);
+    // The short choices: icon buttons, a radio group each; the select behind them follows.
+    const [first, second] = await page.$eval('#setup select[name="visibility"]', (s) => [s.options[0].value, s.options[1].value]);
+    await page.focus(`[data-choice="visibility"] .choice[data-value="${first}"]`);
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.inputValue('#setup select[name="visibility"]'), second);
+    assert.equal(await page.getAttribute(`[data-choice="visibility"] .choice[data-value="${second}"]`, 'aria-checked'), 'true');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.inputValue('#setup select[name="visibility"]'), first);
+    // A drill's full wording under its row.
+    await page.click('[data-choice="navtex"] .choice[data-value="warning"]');
+    assert.match(await page.textContent('#choice-navtex-note'), /\w{4}/);
+    await page.click('[data-choice="navtex"] .choice[data-value="off"]');
+    // Spoken alerts: a switch, kept in this browser.
+    await page.click('.setup-switch');
+    assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.voice')), 'off');
+    await page.click('.setup-switch');
+    assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.voice')), 'on');
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
-    await page.selectOption('select[name="daylight"]', 'day');
+    await page.click('[data-choice="daylight"] .choice[data-value="day"]');
     // One drill a run: the anchoring drill turns the man overboard drill off, and the other way round.
-    await page.selectOption('select[name="mob"]', 'drill');
-    await page.selectOption('select[name="anchor"]', 'drill');
+    await page.click('[data-choice="mob"] .choice[data-value="drill"]');
+    await page.click('[data-choice="anchor"] .choice[data-value="drill"]');
     assert.equal(await page.inputValue('select[name="mob"]'), 'off');
-    await page.selectOption('select[name="mob"]', 'drill');
+    await page.click('[data-choice="mob"] .choice[data-value="drill"]');
     assert.equal(await page.inputValue('select[name="anchor"]'), 'off');
-    await page.selectOption('select[name="mob"]', 'off');
+    await page.click('[data-choice="mob"] .choice[data-value="off"]');
     await page.click('#setup button[type="submit"]');
     await ready(page);
     await startBriefed(page);
@@ -511,13 +528,13 @@ try {
       await host.waitForSelector('#setup[open]');
       assert.equal(await host.inputValue('select[name="play"]'), 'host');
       assert.equal(await host.isVisible('input[name="room"]'), false, 'no code to type when hosting');
-      assert.equal(await host.isVisible('select[name="mob"]'), false, 'no drills in a multiplayer exercise');
+      assert.equal(await host.isVisible('[data-choice="mob"]'), false, 'no drills in a multiplayer exercise');
       // A code typed for a join, then hidden, does not block Open the exercise.
       await host.selectOption('select[name="play"]', 'join');
       await host.fill('input[name="room"]', 'AB');
       await host.selectOption('select[name="play"]', 'host');
       await host.click('.area-card:has(input[value="istanbul"])');
-      await host.selectOption('select[name="density"]', 'light');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
       await host.click('#setup-submit');
       await host.waitForSelector('#muster[open]');
       const code = (await host.textContent('#muster-code')).trim();
@@ -690,7 +707,7 @@ try {
       await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
       await host.waitForSelector('#setup[open]');
       await host.click('.area-card:has(input[value="istanbul"])');
-      await host.selectOption('select[name="density"]', 'light');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
       await host.click('#setup-submit');
       await host.waitForSelector('#muster[open]');
       const code = (await host.textContent('#muster-code')).trim();
@@ -1040,7 +1057,7 @@ try {
     await page.click('.area-card:has(input[value="imazu"])');
     assert.equal(await page.isVisible('[data-imazu-only]'), true);
     await page.selectOption('select[name="drill"]', '22');
-    await page.selectOption('select[name="ais"]', 'none');
+    await page.click('[data-choice="ais"] .choice[data-value="none"]');
     await page.click('#setup button[type="submit"]');
     await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.options.drill === 22 || bridge3d.session?.options.drill === '22', null, { timeout: T(10000) });
@@ -1054,7 +1071,7 @@ try {
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="fictional"])');
     assert.deepEqual(await page.$$eval('#setup select[name="precip"] option', (o) => o.map((x) => x.value)), ['none', 'rain', 'heavy']);
-    await page.selectOption('#setup select[name="precip"]', 'heavy');
+    await page.click('[data-choice="precip"] .choice[data-value="heavy"]');
     await page.click('#setup button[type="submit"]');
     await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.weather.rain === 1, null, { timeout: T(10000) });
@@ -1071,7 +1088,7 @@ try {
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'container');
-    await page.selectOption('select[name="loading"]', 'ballast');
+    await page.click('[data-choice="loading"] .choice[data-value="ballast"]');
     await page.click('#setup button[type="submit"]');
     await startBriefed(page);
     await page.waitForFunction(() => bridge3d.session?.options.loading === 'ballast' && bridge3d.session.area.id === 'istanbul', null, { timeout: 60000 });
@@ -1098,7 +1115,7 @@ try {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
     await page.click('.area-card:has(input[value="fictional"])');
-    await page.selectOption('select[name="mode"]', 'assessment');
+    await page.click('[data-choice="mode"] .choice[data-value="assessment"]');
     await page.fill('input[name="seed"]', '21');
     await page.click('#setup button[type="submit"]');
     await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
