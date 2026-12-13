@@ -32,21 +32,24 @@ export const SATC_REGIONS = Object.freeze([
   { id: 'IOR', name: 'IOR', label: 'EMEA', digit: 3, sat: 'Alphasat', lon: 25 }
 ].map(Object.freeze));
 
-/** Land earth stations open in every region: the LES ID is the region's digit then the code. */
+/**
+ * Land earth stations open in every region: the LES ID is the region's digit then the code. Named
+ * by the operator: the IDs are the operator's in each region, wherever its dishes stand.
+ */
 export const SATC_STATIONS = Object.freeze([
-  { code: 2, name: 'Burum', operator: 'Inmarsat' },
-  { code: 12, name: 'Burum 2', operator: 'Inmarsat' },
-  { code: 3, name: 'Yamaguchi', operator: 'KDDI' },
-  { code: 4, name: 'Eik', operator: 'Marlink' },
-  { code: 21, name: 'Aussaguel', operator: 'Marlink' }
+  { code: 2, name: 'Inmarsat', operator: 'Inmarsat' },
+  { code: 12, name: 'Inmarsat 2', operator: 'Inmarsat' },
+  { code: 3, name: 'KDDI', operator: 'KDDI' },
+  { code: 4, name: 'Marlink', operator: 'Marlink' },
+  { code: 21, name: 'Marlink 2', operator: 'Marlink' }
 ].map(Object.freeze));
 
-/** The natures of distress the alert can carry (the unit's menu). */
+/** The natures of distress the alert can carry (the unit's menu, as the FELCOM 15 lists them). */
 export const SATC_NATURES = Object.freeze({
   undesignated: 'Undesignated', fire: 'Fire, explosion', flooding: 'Flooding', collision: 'Collision',
   grounding: 'Grounding', listing: 'Listing, in danger of capsizing', sinking: 'Sinking',
-  adrift: 'Disabled and adrift', abandoning: 'Abandoning ship', piracy: 'Piracy, armed robbery attack',
-  mob: 'Person overboard'
+  adrift: 'Disabled and adrift', abandoning: 'Abandoning ship', assistance: 'Further assistance required',
+  piracy: 'Piracy or armed attack'
 });
 
 /** This simulator's timings and guides (s, NM, °), not Inmarsat's. */
@@ -62,6 +65,9 @@ export const SATC_ADDRESSES = Object.freeze({
   company: { label: 'Company operations', via: 'e-mail', to: 'ops@company.example' },
   rcc: { label: 'RCC (by way of the LES)', via: 'distress priority', to: 'RCC' }
 });
+
+/** A cancellation's wording (IMO A.814(19), appendix). */
+const CANCEL = /CANCEL MY INMARSAT-C DISTRESS ALERT/i;
 
 const TASKS = [
   { id: 'login', short: 'logged in', text: 'Log in to an ocean region whose satellite is in view (F1).' },
@@ -89,8 +95,9 @@ export const lesId = (region, code) => String(SATC_REGIONS.find((r) => r.id === 
 
 /** Latitude and longitude as a terminal prints them: 41-03.2N 029-02.7E. */
 export function fmtPos(lat, lon) {
+  // Rounded to the tenth of a minute first, so 59.97' prints as the next degree, not 60.0'.
   const part = (v, w, h) => {
-    const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
+    const t = Math.round(Math.abs(v) * 600), d = Math.floor(t / 600), m = (t % 600) / 10;
     return `${String(d).padStart(w, '0')}-${m.toFixed(1).padStart(4, '0')}${h}`;
   };
   return `${part(lat, 2, lat >= 0 ? 'N' : 'S')} ${part(lon, 3, lon >= 0 ? 'E' : 'W')}`;
@@ -102,14 +109,32 @@ const hhmm = (s) => {
   return `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}`;
 };
 
-/** A ship's identity for the exercise: name, call sign, IMO number (with its check digit) and Inmarsat mobile number. */
-export function satcIdentity(seed) {
+/** Maritime identification digits by call-sign prefix: Malta (9H) and Türkiye (TC). */
+const MIDS = { '9H': ['215', '229', '248', '249', '256'], TC: ['271'] };
+
+/**
+ * A ship's identity for the exercise: name, call sign, IMO number (with its check digit) and
+ * Inmarsat mobile number (4, the flag's MID, five digits). A multiplayer seat's name and call
+ * sign are kept.
+ */
+export function satcIdentity(seed, { name = null, callSign = null } = {}) {
   const r = mulberry32((seed ^ 0x5a7c) >>> 0);
   const digits = (n) => Array.from({ length: n }, () => Math.floor(r() * 10)).join('');
   const imo6 = String(9 * 100000 + Math.floor(r() * 99999)).slice(0, 6);
   const check = [...imo6].reduce((a, d, i) => a + Number(d) * (7 - i), 0) % 10;
   const names = ['BOSPHORUS STAR', 'AEGEAN TRADER', 'MARMARA SPIRIT', 'ATLANTIC DAWN', 'NORTHERN CREST', 'CAPE ANATOLIA'];
-  return { name: names[Math.floor(r() * names.length)], callSign: `9HA${digits(4)}`, imo: `${imo6}${check}`, imn: `4${digits(8)}` };
+  const pickName = names[Math.floor(r() * names.length)], pickCall = `9HA${digits(4)}`;
+  const call = callSign ? String(callSign).toUpperCase() : pickCall;
+  const mids = MIDS[call.slice(0, 2)] ?? MIDS['9H'];
+  const mid = mids[Math.floor(r() * mids.length)];
+  return { name: name ? String(name).toUpperCase() : pickName, callSign: call, imo: `${imo6}${check}`, imn: `4${mid}${digits(5)}` };
+}
+
+/** The exercise's date (dd/mm/yy), from the seed: a day of 2026. */
+export function satcDate(seed) {
+  const day = Math.floor(mulberry32((seed ^ 0xda7e) >>> 0)() * 365);
+  const d = new Date(Date.UTC(2026, 0, 1 + day));
+  return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/26`;
 }
 
 /**
@@ -125,16 +150,18 @@ export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
   // Positions in open water: central Marmara; the Black Sea off Şile or the Aegean east of
   // Limnos; in the Atlantic, offsets from the area's origin clear of the Azores.
   const derelict = med ? [40.75, 28.0] : [lat - 0.3, lon - 0.6];
-  const relay = !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.7, 25.6];
+  // Off Şile in the Black Sea; west of Bozcaada (MRCC Ankara's waters, clear of Limnos).
+  const relay = !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
   const mrcc = med ? 'MRCC ANKARA' : 'MRCC DELGADA';
+  const metNr = n(100, 900), navNr = n(100, 999);
   const list = [
     {
-      at: 60, priority: 'safety', kind: 'met', id: `${met} ${n(100, 900)}`, from: met,
-      text: `${met} WARNING NR ${n(100, 900)}. ${med ? 'NORTH AEGEAN' : 'AZORES'}: ${med ? 'NORTHEASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
+      at: 60, priority: 'safety', kind: 'met', id: `${met} ${metNr}`, from: met,
+      text: `${met} WARNING NR ${metNr}. ${med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : 'AZORES'}: ${med ? 'NORTHEASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
     },
     {
-      at: 150, priority: 'safety', kind: 'nav', id: `${nav} ${n(100, 999)}/26`, from: nav,
-      text: `${nav} ${n(100, 999)}/26. DERELICT FISHING VESSEL ADRIFT IN ${fmtPos(...derelict)}, NOT LIT. VESSELS REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS. CANCEL THIS MESSAGE 48 HOURS AFTER TIME OF ISSUE.`
+      at: 150, priority: 'safety', kind: 'nav', id: `${nav} ${navNr}/26`, from: nav,
+      text: `${nav} ${navNr}/26. DERELICT FISHING VESSEL ADRIFT IN ${fmtPos(...derelict)}, NOT LIT. VESSELS REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS. CANCEL THIS MESSAGE 48 HOURS AFTER TIME OF ISSUE.`
     }
   ];
   if (drill) {
@@ -155,9 +182,10 @@ export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
  * @param {object|null} [o.record] the run's recorder, or null
  * @param {() => number} [o.clock] the run's time (s)
  */
-export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0 }) {
+export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0, over = () => false, identity = {} }) {
   const rng = mulberry32((seed ^ 0x5a7) >>> 0);
-  const id = satcIdentity(seed);
+  const id = satcIdentity(seed, identity);
+  const date = satcDate(seed);
   const view = regionsFrom(at.lat, at.lon);
   // Set up: logged in to the best region. The drill: still logged in to the region the last
   // passage used, now out of view (the one nearest the horizon).
@@ -169,14 +197,14 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     /** 'loggedIn', 'loggedOut', 'loggingIn', 'loggingOut'. */
     login: 'loggedIn', loginAt: drill ? null : 0, timer: 0,
     /** In sync with the region's NCS: logged in and the satellite above the minimum elevation. */
-    sync: false, elevation: 0,
+    sync: false, elevation: 0, inView: false,
     nav: { lat: at.lat, lon: at.lon, cog: 0, sog: 0, fixAt: 0 },
     outbox: [], egc: [], egcClock: 0, egcNext: 0,
-    pv: { state: 'idle', startedAt: null, doneAt: null, result: null },
+    pv: { state: 'idle', startedAt: null, doneAt: null, result: null }, pvPassedAt: null,
     distress: null, cancelled: null,
     alarm: false, alarmAck: false,
     tasks: drill ? TASKS.map((k) => ({ ...k, ok: false, doneAt: null })) : [],
-    rev: 0,
+    rev: 0, date,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
     regions: () => regionsFrom(sat.nav.lat, sat.nav.lon),
     loginTo, logout, setLes, send, posrepText, startPv, sendDistress, read, ack, cancelText, step
@@ -188,6 +216,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
 
   /** Log in to an ocean region: the terminal tunes to its NCS; false when it cannot try now. */
   function loginTo(regionId) {
+    if (over()) return false;
     if (!SATC_REGIONS.some((r) => r.id === regionId) || sat.login === 'loggingIn' || sat.login === 'loggingOut') return false;
     sat.region = regionId;
     sat.les = lesId(regionId, Number(sat.les.slice(1)));
@@ -198,7 +227,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
   }
 
   function logout() {
-    if (sat.login !== 'loggedIn') return false;
+    if (over() || sat.login !== 'loggedIn') return false;
     sat.login = 'loggingOut'; sat.timer = 0;
     bump();
     return true;
@@ -215,39 +244,40 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
   /** A position report from the GNSS fix as the terminal has it. */
   function posrepText() {
     const n = sat.nav;
-    return `POSITION REPORT ${id.name} ${id.callSign} IMO ${id.imo}\n${hhmm(sat.utc())} UTC ${fmtPos(n.lat, n.lon)} COG ${String(Math.round(n.cog) % 360).padStart(3, '0')} SOG ${n.sog.toFixed(1)} KN`;
+    return `POSITION REPORT ${id.name} ${id.callSign} IMO ${id.imo}\n${date} ${hhmm(sat.utc())} UTC ${fmtPos(n.lat, n.lon)} COG ${String(Math.round(n.cog) % 360).padStart(3, '0')} SOG ${n.sog.toFixed(1)} KN`;
   }
 
   /**
    * Sends a message: { to: address id, text, priority: 'routine'|'distress', kind?: 'posrep' }.
-   * Queued with its reference; null when the terminal is not in sync (it says why).
+   * Queued with its reference; null when the terminal is not in sync, except a distress-priority
+   * message with the satellite in view (it goes logged in or not).
    */
   function send({ to, text, priority = 'routine', kind = 'msg' }) {
-    if (!SATC_ADDRESSES[to] || !String(text ?? '').trim()) return null;
-    if (!sat.sync) return null;
+    if (over() || !SATC_ADDRESSES[to] || !String(text ?? '').trim()) return null;
+    const distress = to === 'rcc' || priority === 'distress';
+    if (!sat.sync && !(distress && sat.inView)) return null;
     const m = {
       ref: ref++, to, text: String(text).slice(0, 2000), priority: to === 'rcc' ? 'distress' : priority, kind, les: sat.les, region: sat.region,
       at: clock(), state: 'sending', sentAt: null, deliveredAt: null, deliverIn: SATC_GUIDE.deliverS[0] + rng() * (SATC_GUIDE.deliverS[1] - SATC_GUIDE.deliverS[0]),
       pos: kind === 'posrep' ? { lat: sat.nav.lat, lon: sat.nav.lon } : null
     };
+    // A cancellation: its wording, to the RCC, after an alert; it counts once it reaches the LES.
+    m.cancel = m.priority === 'distress' && CANCEL.test(m.text) && !!sat.distress;
     sat.outbox.push(m);
-    if (m.priority === 'distress' && /CANCEL/i.test(m.text) && sat.distress && !sat.cancelled) {
-      sat.cancelled = { at: m.at, ref: m.ref, sameLes: m.les === sat.distress.les };
-      note(`distress-priority cancellation to the RCC via LES ${m.les}${m.les === sat.distress.les ? '' : `, not the LES the alert went through (${sat.distress.les})`}.`);
-    }
     bump();
     return m;
   }
 
-  /** The cancellation of a false alert, as IMO A.814(19) Annex 2 words it. */
+  /** The cancellation of a false alert, as IMO A.814(19), appendix, words it. */
   function cancelText() {
     const d = sat.distress;
-    return `${id.name} ${id.callSign} IMO ${id.imo} INMARSAT-C ${id.imn} ${fmtPos(sat.nav.lat, sat.nav.lon)}\nCANCEL MY INMARSAT-C DISTRESS ALERT OF ${d ? hhmm(sat.utc() - (clock() - d.at)) : '----'} UTC\nMASTER`;
+    const t = d ? sat.utc() - (clock() - d.at) : null;
+    return `${id.name} ${id.callSign} IMO ${id.imo} INMARSAT-C ${id.imn} ${fmtPos(sat.nav.lat, sat.nav.lon)}\nCANCEL MY INMARSAT-C DISTRESS ALERT OF ${d ? `${t < 0 ? 'PREVIOUS DAY' : date} ${hhmm(t)}` : '----'} UTC\n= MASTER`;
   }
 
   /** The PV test: the LES's test calls the terminal; false unless it is in sync. */
   function startPv() {
-    if (!sat.sync || sat.pv.state === 'running') return false;
+    if (over() || !sat.sync || sat.pv.state === 'running') return false;
     sat.pv = { state: 'running', startedAt: clock(), doneAt: null, result: null };
     note('PV test started.');
     bump();
@@ -256,11 +286,11 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
 
   /**
    * The distress alert (the cover lifted and the button held): ship's ID, position and its time,
-   * course, speed and the nature, to the RCC by way of the LES. Sent even out of sync: the
+   * course, speed and the nature, to the RCC by way of the LES. Sent logged in or not; the
    * terminal keeps trying, as a real one does, until it is acknowledged.
    */
   function sendDistress(nature = 'undesignated') {
-    if (sat.distress && !sat.distress.ackAt) return false;
+    if (over() || (sat.distress && !sat.distress.ackAt)) return false;
     sat.distress = { at: clock(), nature: SATC_NATURES[nature] ? nature : 'undesignated', les: sat.les, region: sat.region, ackAt: null, pos: { ...sat.nav } };
     sat.cancelled = null;
     record?.event(clock(), 'warning', `Inmarsat-C distress alert sent (${SATC_NATURES[sat.distress.nature]}) via LES ${sat.les}.`);
@@ -280,17 +310,21 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     return true;
   }
 
-  /** The alarm acknowledged (it stops sounding; the message stays unread). */
+  /** The alarm acknowledged (it stops sounding; the message stays unread until it is read). */
   function ack() {
     const m = sat.egc.find((x) => x.priority === 'distress' && x.ackAt === null);
     if (!m) return false;
     m.ackAt = clock();
+    alarmNow();
     bump();
     return true;
   }
 
+  /** The alarm is on while a distress relay is unread; acknowledged once every such one was answered. */
   function alarmNow() {
-    sat.alarm = sat.egc.some((x) => x.priority === 'distress' && x.readAt === null);
+    const open = sat.egc.filter((x) => x.priority === 'distress' && x.readAt === null);
+    sat.alarm = open.length > 0;
+    sat.alarmAck = sat.alarm && open.every((x) => x.ackAt !== null);
   }
 
   /**
@@ -302,6 +336,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     const r = region();
     sat.elevation = elevation(sat.nav.lat, sat.nav.lon, r.lon);
     const inView = sat.elevation >= SATC_GUIDE.minElevationDeg;
+    sat.inView = inView;
     const was = sat.sync;
     if (sat.login === 'loggingIn') {
       sat.timer += dt;
@@ -322,18 +357,20 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     if (sat.sync !== was) bump();
     // Messages: sent to the LES while in sync, then delivered (the PDN comes back).
     for (const m of sat.outbox) {
-      if (m.state === 'sending' && sat.sync && clock() - m.at >= SATC_GUIDE.sendS) { m.state = 'atLes'; m.sentAt = clock(); bump(); }
-      else if (m.state === 'atLes' && clock() - m.sentAt >= m.deliverIn) {
+      if (m.state === 'sending' && (sat.sync || (m.priority === 'distress' && inView)) && clock() - m.at >= SATC_GUIDE.sendS) {
+        m.state = 'atLes'; m.sentAt = clock(); bump();
+        if (m.cancel) cancelled(m);
+      } else if (m.state === 'atLes' && clock() - m.sentAt >= m.deliverIn) {
         m.state = 'delivered'; m.deliveredAt = clock(); bump();
         if (m.kind === 'posrep') note(`position report ${m.ref} delivered.`);
       }
     }
     if (sat.pv.state === 'running') {
       if (!sat.sync) { sat.pv = { ...sat.pv, state: 'done', doneAt: clock(), result: 'fail' }; note('PV test failed: lost the NCS.'); bump(); }
-      else if (clock() - sat.pv.startedAt >= SATC_GUIDE.pvS) { sat.pv = { ...sat.pv, state: 'done', doneAt: clock(), result: 'pass' }; note('PV test passed.'); bump(); }
+      else if (clock() - sat.pv.startedAt >= SATC_GUIDE.pvS) { sat.pv = { ...sat.pv, state: 'done', doneAt: clock(), result: 'pass' }; sat.pvPassedAt ??= clock(); note('PV test passed.'); bump(); }
     }
     const d = sat.distress;
-    if (d && !d.ackAt && sat.sync && clock() - d.at >= SATC_GUIDE.alertAckS) {
+    if (d && !d.ackAt && inView && clock() - d.at >= SATC_GUIDE.alertAckS) {
       d.ackAt = clock();
       record?.event(clock(), 'note', `Inmarsat-C: distress alert acknowledged by LES ${d.les}.`);
       bump();
@@ -353,16 +390,25 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     checkTasks();
   }
 
+  /** A cancellation at the LES: through the alert's LES it passes, whatever went before. */
+  function cancelled(m) {
+    const same = m.les === sat.distress.les;
+    if (sat.cancelled?.sameLes) return;
+    sat.cancelled = { at: m.at, ref: m.ref, sameLes: same, les: m.les };
+    note(`distress-priority cancellation ${m.ref} at LES ${m.les}${same ? '' : `, not the LES the alert went through (${sat.distress.les})`}.`);
+    bump();
+  }
+
   function checkTasks() {
     if (!sat.drill) return;
     const t = (k) => sat.tasks.find((x) => x.id === k);
     const done = (task, ok) => {
       task.ok = ok;
-      if (ok && task.doneAt === null) task.doneAt = clock();
+      if (ok && task.doneAt === null) { task.doneAt = clock(); task.region = sat.region; }
     };
     done(t('login'), sat.sync);
     done(t('posrep'), sat.outbox.some((m) => m.kind === 'posrep' && m.to === 'company' && m.state === 'delivered' && posrepRight(m)));
-    done(t('pv'), sat.pv.result === 'pass');
+    done(t('pv'), sat.pvPassedAt !== null);
     done(t('egc'), sat.egc.length > 0 && sat.egc.every((m) => m.readAt !== null));
   }
 
@@ -383,7 +429,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
  * The debrief's rows: the drill's tasks, the distress relay, and any distress alert with its
  * cancellation (in every run).
  */
-export function satcRows(sat, { over = false, time = 0 } = {}) {
+export function satcRows(sat, { over = false, time = 0, genuine = false } = {}) {
   if (!sat) return [];
   const G = SATC_GUIDE, rows = [];
   const mmss = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -393,7 +439,7 @@ export function satcRows(sat, { over = false, time = 0 } = {}) {
     rows.push({
       id: 'satc-login', label: `Inmarsat-C logged in to a region in view (guide: within ${G.setupS / 60} min)`,
       pass: login.doneAt !== null ? login.doneAt <= G.setupS : !over && time < G.setupS ? null : false,
-      value: login.doneAt !== null ? `In sync with ${SATC_REGIONS.find((r) => r.id === sat.region).label} at ${mmss(login.doneAt)}` : 'Never in sync', at: login.doneAt
+      value: login.doneAt !== null ? `In sync with ${SATC_REGIONS.find((r) => r.id === login.region).label} at ${mmss(login.doneAt)}` : 'Never in sync', at: login.doneAt
     });
     const rep = sat.outbox.filter((m) => m.kind === 'posrep');
     rows.push({
@@ -404,15 +450,15 @@ export function satcRows(sat, { over = false, time = 0 } = {}) {
     });
     rows.push({
       id: 'satc-pv', label: 'Performance verification test passed',
-      pass: sat.pv.result === 'pass' ? true : over ? false : null,
-      value: sat.pv.result === 'pass' ? `Passed at ${mmss(sat.pv.doneAt)}` : sat.pv.result === 'fail' ? 'Failed: lost the NCS during the test' : sat.pv.state === 'running' ? 'Running' : 'Not run', at: sat.pv.doneAt
+      pass: sat.pvPassedAt !== null ? true : over ? false : null,
+      value: sat.pvPassedAt !== null ? `Passed at ${mmss(sat.pvPassedAt)}` : sat.pv.result === 'fail' ? 'Failed: lost the NCS during the test' : sat.pv.state === 'running' ? 'Running' : 'Not run', at: sat.pvPassedAt
     });
     const relay = sat.egc.find((m) => m.priority === 'distress');
     if (relay) {
       const ackS = (relay.ackAt ?? relay.readAt ?? Infinity) - relay.at;
       rows.push({
         id: 'satc-relay', label: `EGC distress relay: the alarm answered (guide: within ${G.relayAckS} s) and the message read`,
-        pass: relay.readAt !== null && ackS <= G.relayAckS ? true : relay.readAt === null && !over ? null : false,
+        pass: relay.readAt !== null && ackS <= G.relayAckS ? true : ackS > G.relayAckS && time - relay.at > G.relayAckS ? false : relay.readAt === null && !over ? null : false,
         value: relay.readAt === null ? 'Not read' : `Answered after ${Math.round(ackS)} s, read at ${mmss(relay.readAt)}`, at: relay.at
       });
     }
@@ -424,12 +470,19 @@ export function satcRows(sat, { over = false, time = 0 } = {}) {
     });
   }
   const d = sat.distress;
-  if (d) {
+  if (d && genuine) {
+    // A real emergency (a person in the water, a collision or a grounding): the alert stands.
+    rows.push({
+      id: 'satc-alert', label: 'Inmarsat-C distress alert in a real emergency, acknowledged by the LES',
+      pass: sat.cancelled ? false : d.ackAt !== null ? true : over ? false : null,
+      value: sat.cancelled ? 'Cancelled, though the emergency was real' : d.ackAt !== null ? `Sent at ${mmss(d.at)}, acknowledged at ${mmss(d.ackAt)}` : `Sent at ${mmss(d.at)}, not acknowledged`, at: d.at
+    });
+  } else if (d) {
     const c = sat.cancelled;
     rows.push({
-      id: 'satc-false-alert', label: 'Inmarsat-C distress alert sent with no distress: cancelled by a distress-priority message to the RCC via the same LES (IMO A.814(19))',
+      id: 'satc-false-alert', label: 'Inmarsat-C false alert: cancelled via the same LES',
       pass: c ? c.sameLes : over ? false : null,
-      value: c ? `Cancelled ${Math.round(c.at - d.at)} s after the alert${c.sameLes ? '' : ', but through another LES'}` : `Alert at ${mmss(d.at)} via LES ${d.les}, not cancelled`, at: d.at
+      value: c ? `Cancelled ${Math.round(c.at - d.at)} s after the alert${c.sameLes ? '' : ', but through another LES'}` : `Alert at ${mmss(d.at)} via LES ${d.les}, not cancelled (IMO A.814(19))`, at: d.at
     });
   }
   return rows;

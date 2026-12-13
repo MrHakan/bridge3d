@@ -29,7 +29,9 @@ const LOGIN = { loggedIn: 'LOGGED IN', loggedOut: 'LOGGED OUT', loggingIn: 'LOGG
 export function createSatcPanel(root, { status, onAck = () => {} }) {
   const q = (sel) => root.querySelector(sel);
   const screen = q('.satc-screen');
-  let sat = null, page = 'login', drawn = '', shownEgc = null, hold = null;
+  let sat = null, page = 'login', drawn = '', shownEgc = null, hold = null, statusHtml = '';
+  // The region picked on the Log-in page, kept across redraws until she logs in.
+  let pick = null;
   const draft = { to: 'company', text: '' };
 
   root.addEventListener('click', (ev) => {
@@ -39,11 +41,15 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
     switch (act) {
       case 'page': show(arg); return;
       case 'login': {
-        const r = q('input[name="satc-region"]:checked')?.value ?? sat.region;
-        if (sat.loginTo(r)) status(`Inmarsat-C: logging in to ${SATC_REGIONS.find((x) => x.id === r).label}.`);
+        const r = pick ?? sat.region;
+        if (sat.loginTo(r)) { pick = null; status(`Inmarsat-C: logging in to ${SATC_REGIONS.find((x) => x.id === r).label}.`); }
+        else status(sat.login === 'loggingIn' || sat.login === 'loggingOut' ? 'Inmarsat-C: wait, the terminal is still logging in or out.' : 'Inmarsat-C: the terminal cannot log in now.', 'warning');
         break;
       }
-      case 'logout': sat.logout(); break;
+      case 'logout':
+        if (sat.logout()) status('Inmarsat-C: logging out.');
+        else status('Inmarsat-C: not logged in.', 'warning');
+        break;
       case 'send': {
         const text = q('.satc-text')?.value ?? draft.text;
         const m = sat.send({ to: draft.to, text });
@@ -66,8 +72,11 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
         if (was && !sat.alarm) onAck();
         break;
       }
-      case 'pv': if (!sat.startPv()) status('Inmarsat-C: the PV test needs the terminal in sync (F1).', 'warning'); break;
-      case 'ack': sat.ack(); onAck(); break;
+      case 'pv':
+        if (sat.pv.state === 'running') status('Inmarsat-C: the PV test is running.');
+        else if (!sat.startPv()) status('Inmarsat-C: the PV test needs the terminal in sync (F1).', 'warning');
+        break;
+      case 'ack': if (sat.ack()) onAck(); break;
       case 'cover': {
         const open = b.getAttribute('aria-pressed') !== 'true';
         b.setAttribute('aria-pressed', String(open));
@@ -82,7 +91,12 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
   root.addEventListener('change', (ev) => {
     if (!sat) return;
     if (ev.target.name === 'satc-les') { sat.setLes(ev.target.value); paint(true); }
-    if (ev.target.name === 'satc-to') { draft.to = ev.target.value; }
+    if (ev.target.name === 'satc-to') {
+      draft.to = ev.target.value;
+      const line = q('.satc-prio');
+      if (line) line.textContent = prioLine();
+    }
+    if (ev.target.name === 'satc-region') pick = ev.target.value;
   });
   root.addEventListener('input', (ev) => { if (ev.target.classList.contains('satc-text')) draft.text = ev.target.value; });
   root.addEventListener('keydown', (ev) => {
@@ -95,6 +109,7 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
   const startHold = (ev) => {
     if (!sat || btn.disabled || hold) return;
     ev.preventDefault();
+    status(`Inmarsat-C: hold DISTRESS for ${SATC_GUIDE.holdS} s to send the alert; let go to stop.`, 'warning');
     const t0 = performance.now();
     const bar = q('.satc-hold');
     hold = { timer: setInterval(() => {
@@ -121,6 +136,13 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
   q('select[name="satc-nature"]').innerHTML = Object.entries(SATC_NATURES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   q('.satc-keys').innerHTML = SATC_PAGES.map((p) => `<button type="button" data-satc="page:${p.id}" data-page="${p.id}" aria-pressed="false"><kbd>${p.key}</kbd> ${p.label}${p.id === 'egc' ? ' <span class="satc-unread" hidden></span>' : ''}</button>`).join('');
 
+  const prioLine = () => `VIA LES ${sat.les} · ${draft.to === 'rcc' ? 'PRIORITY: DISTRESS' : 'PRIORITY: ROUTINE'}`;
+  const resetCover = () => {
+    q('.satc-cover').setAttribute('aria-pressed', 'false');
+    btn.disabled = true;
+    root.classList.remove('cover-open');
+  };
+
   function show(id) {
     if (!SATC_PAGES.some((p) => p.id === id)) return;
     page = id;
@@ -136,7 +158,7 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
       case 'login': {
         const rows = sat.regions().map((r) => {
           const ok = r.elevation >= SATC_GUIDE.minElevationDeg;
-          return `<label class="satc-row${ok ? '' : ' satc-dim'}"><input type="radio" name="satc-region" value="${r.id}" ${r.id === sat.region ? 'checked' : ''}>
+          return `<label class="satc-row${ok ? '' : ' satc-dim'}"><input type="radio" name="satc-region" value="${r.id}" ${r.id === (pick ?? sat.region) ? 'checked' : ''}>
             <span>${r.label}</span><span>${r.name}</span><span>${esc(r.sat)} ${Math.abs(r.lon)}°${r.lon < 0 ? 'W' : 'E'}</span><span class="mono">${r.elevation >= 0 ? `${r.elevation.toFixed(0)}°` : 'below horizon'}</span></label>`;
         }).join('');
         const les = SATC_STATIONS.map((s) => `<option value="${s.code}" ${lesId(sat.region, s.code) === sat.les ? 'selected' : ''}>${lesId(sat.region, s.code)} ${esc(s.name)} (${esc(s.operator)})</option>`).join('');
@@ -148,7 +170,7 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
       case 'compose': {
         const to = Object.entries(SATC_ADDRESSES).map(([id, a]) => `<option value="${id}" ${id === draft.to ? 'selected' : ''}>${esc(a.label)} (${esc(a.via)})</option>`).join('');
         return `<label class="satc-field">TO <select name="satc-to">${to}</select></label>
-          <p class="satc-line">VIA LES ${sat.les} · ${draft.to === 'rcc' ? 'PRIORITY: DISTRESS' : 'PRIORITY: ROUTINE'}</p>
+          <p class="satc-line satc-prio">${prioLine()}</p>
           <textarea class="satc-text" rows="6" spellcheck="false" aria-label="Message text">${esc(draft.text)}</textarea>
           <div class="satc-actions"><button type="button" data-satc="send">Send</button>${sat.distress ? '<button type="button" data-satc="cancelTemplate">Cancel the distress alert…</button>' : ''}</div>`;
       }
@@ -163,7 +185,7 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
         const m = sat.egc.find((x) => x.uid === shownEgc);
         return `<div class="satc-egcs">${list || '<p class="satc-line satc-dim">NO EGC MESSAGES</p>'}</div>
           ${m ? `<pre class="satc-pre" data-priority="${m.priority}">${esc(`${m.priority.toUpperCase()} · ${m.from} · ${m.utc} UTC\n${m.text}`)}</pre>` : ''}
-          ${sat.alarm ? '<div class="satc-actions"><button type="button" data-satc="ack">Stop the alarm</button></div>' : ''}`;
+          ${sat.alarm && !sat.alarmAck ? '<div class="satc-actions"><button type="button" data-satc="ack">Stop the alarm</button></div>' : ''}`;
       }
       case 'log': {
         const rows = sat.outbox.slice().reverse().map((m) => `<li><span class="mono">${m.ref}</span> <span>${esc(SATC_ADDRESSES[m.to].label)}</span> <span class="mono">LES ${m.les}</span> <span data-state="${m.state}">${STATE[m.state]}</span>${m.priority === 'distress' ? ' <span class="satc-distress-tag">DISTRESS</span>' : ''}</li>`).join('');
@@ -175,7 +197,7 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
         const p = sat.pv, id = sat.id;
         return `<p class="satc-line">PERFORMANCE VERIFICATION (PV) TEST</p>
           <p class="satc-line">${p.state === 'running' ? 'RUNNING…' : p.result === 'pass' ? 'LAST RESULT: PASS' : p.result === 'fail' ? 'LAST RESULT: FAIL' : 'NOT RUN THIS WATCH'}</p>
-          <div class="satc-actions"><button type="button" data-satc="pv" ${p.state === 'running' ? 'disabled' : ''}>Start PV test</button></div>
+          <div class="satc-actions"><button type="button" data-satc="pv" aria-disabled="${p.state === 'running'}">Start PV test</button></div>
           <pre class="satc-pre">${esc(`${id.name}  ${id.callSign}\nIMO ${id.imo}  INMARSAT-C ${id.imn}`)}</pre>`;
       }
       default: return '';
@@ -189,30 +211,46 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
   function paint(force = false) {
     if (!sat) return;
     const r = SATC_REGIONS.find((x) => x.id === sat.region);
-    q('.satc-status').innerHTML = `<span>${r.label}</span><span>${LOGIN[sat.login]}</span><span data-sync="${sat.sync}">${sat.sync ? 'SYNC' : 'NO SYNC'}</span><span>${sat.elevation >= 0 ? `${sat.elevation.toFixed(0)}°` : 'BELOW HORIZON'}</span><span>LES ${sat.les}</span>`;
-    q('.satc-clock').textContent = `${sat.hhmm()} UTC`;
+    // The status line is a live region: written only when it changes.
+    const html = `<span>${r.label}</span><span>${LOGIN[sat.login]}</span><span data-sync="${sat.sync}">${sat.sync ? 'SYNC' : 'NO SYNC'}</span><span>${sat.elevation >= 0 ? `${sat.elevation.toFixed(0)}°` : 'BELOW HORIZON'}</span><span>LES ${sat.les}</span>${sat.alarm && !sat.alarmAck ? '<span data-alarm="true">ALARM</span>' : ''}`;
+    if (html !== statusHtml) { q('.satc-status').innerHTML = html; statusHtml = html; }
+    const clock = `${sat.hhmm()} UTC`;
+    if (q('.satc-clock').textContent !== clock) q('.satc-clock').textContent = clock;
     const unread = sat.egc.filter((m) => m.readAt === null).length;
     const u = q('.satc-unread');
     u.hidden = !unread;
-    u.textContent = String(unread);
-    root.classList.toggle('alarm', sat.alarm);
+    if (u.textContent !== String(unread)) u.textContent = String(unread);
+    root.classList.toggle('alarm', sat.alarm && !sat.alarmAck);
     for (const b of root.querySelectorAll('[data-page]')) b.setAttribute('aria-pressed', String(b.dataset.page === page));
     // The page follows the terminal (and the GNSS on the position pages).
     const key = `${page}:${sat.rev}:${page === 'posrep' || page === 'login' ? sat.hhmm() : ''}`;
     if (!force && key === drawn) return;
     if (page === 'compose' && !force && screen.contains(document.activeElement)) return;
     drawn = key;
-    // The control that had the focus keeps it across the redraw.
-    const had = screen.contains(document.activeElement) ? document.activeElement.dataset.satc ?? document.activeElement.name : null;
+    // The control that had the focus keeps it across the redraw (a radio by its name and value).
+    const a = screen.contains(document.activeElement) ? document.activeElement : null;
+    const sel = a ? (a.dataset.satc ? `[data-satc="${a.dataset.satc}"]` : a.name ? `[name="${a.name}"]${a.type === 'radio' ? `[value="${a.value}"]` : ''}` : null) : null;
     screen.innerHTML = body();
-    if (had) screen.querySelector(`[data-satc="${had}"], [name="${had}"]`)?.focus();
+    if (sel) screen.querySelector(sel)?.focus();
   }
 
   return {
     paint,
     show,
     page: () => page,
+    /** An F-key of the unit's menu pressed anywhere at the GMDSS station: true when it was one. */
+    key(k) {
+      const p = SATC_PAGES.find((x) => x.key === k);
+      if (!p || !sat) return false;
+      show(p.id);
+      return true;
+    },
+    /** The focus to the unit (the page's key), as the station opens. */
+    focus() { q(`[data-page="${page}"]`)?.focus({ preventScroll: true }); },
     /** The terminal for this run (null: none). */
-    setSatC(next) { sat = next; page = next?.drill ? 'login' : 'egc'; shownEgc = null; draft.to = 'company'; draft.text = ''; stopHold(); drawn = ''; paint(true); }
+    setSatC(next) {
+      sat = next; page = next?.drill ? 'login' : 'egc'; shownEgc = null; pick = null; draft.to = 'company'; draft.text = '';
+      stopHold(); resetCover(); drawn = ''; statusHtml = ''; paint(true);
+    }
   };
 }

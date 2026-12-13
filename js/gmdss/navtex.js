@@ -165,7 +165,7 @@ export function createNavtex({
   const nav = {
     mode, drill: mode === 'warning', stations, home, mrcc, waters,
     accept: { stations: new Set(NAVTEX_LETTERS), subjects: new Set(NAVTEX_LETTERS) },
-    messages: [], rejected: [], alarm: false,
+    messages: [], rejected: [], alarm: false, alarmAck: false,
     hazard: null, unlit: mode === 'warning' ? unlit : null,
     rev: 0,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
@@ -229,7 +229,7 @@ export function createNavtex({
       const m = { ...p, uid: `ntx${next}`, id, utc: hhmm(atUtc), readAt: null, ackAt: null, stored: p.at <= 0 };
       nav.messages.push(m);
       if (p.subject === 'D') {
-        nav.alarm = true;
+        alarmNow();
         record?.event(clock(), 'warning', `NAVTEX: SAR message ${id} from ${mrcc}.`);
       } else if (p.at > 0) record?.event(clock(), 'note', `NAVTEX: ${id} received (${NAVTEX_SUBJECTS[p.subject].toLowerCase()}).`);
       bump();
@@ -250,21 +250,31 @@ export function createNavtex({
     return true;
   }
 
-  /** Open a message: read, and a SAR message read answers its alarm. */
+  /** Open a message: read; a SAR message read answers its alarm. */
   function read(uid) {
     const m = nav.messages.find((x) => x.uid === uid);
     if (!m) return null;
+    if (m.subject === 'D' && m.ackAt === null) m.ackAt = clock();
     if (m.readAt === null) { m.readAt = clock(); bump(); }
-    if (m.subject === 'D') ack();
+    alarmNow();
     return m;
   }
 
-  /** The alarm silenced at the receiver (or from the alert list). */
+  /** The alarm silenced at the receiver or from the alert list (the message stays unread). */
   function ack() {
-    if (!nav.alarm) return;
-    nav.alarm = false;
-    for (const m of nav.messages) if (m.subject === 'D' && m.ackAt === null) m.ackAt = clock();
+    let any = false;
+    for (const m of nav.messages) if (m.subject === 'D' && m.ackAt === null) { m.ackAt = clock(); any = true; }
+    if (!any) return false;
+    alarmNow();
     bump();
+    return true;
+  }
+
+  /** The alarm is on while a SAR message is unread; acknowledged once each was answered. */
+  function alarmNow() {
+    const open = nav.messages.filter((x) => x.subject === 'D' && x.readAt === null);
+    nav.alarm = open.length > 0;
+    nav.alarmAck = nav.alarm && open.every((x) => x.ackAt !== null);
   }
 
   /** The message as printed: the frame, the station's line, the text. */

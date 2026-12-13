@@ -48,7 +48,7 @@
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
       <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
-      <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
+      <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C and NAVTEX (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
     <div class="screens" role="group" aria-label="Screens">
@@ -240,7 +240,7 @@
             <span class="satc-clock mono"></span>
           </header>
           <nav class="satc-keys" aria-label="Terminal menu"></nav>
-          <div class="satc-screen mono" aria-live="polite"></div>
+          <div class="satc-screen mono"></div>
           <footer class="satc-foot">
             <button type="button" class="satc-cover" data-satc="cover" aria-pressed="false" title="Lift the cover over the distress button">Cover</button>
             <label class="satc-nature">Nature <select name="satc-nature"></select></label>
@@ -254,7 +254,7 @@
             <span class="navtex-clock mono"></span>
           </header>
           <nav class="navtex-keys" aria-label="Receiver menu"></nav>
-          <div class="navtex-screen mono" aria-live="polite"></div>
+          <div class="navtex-screen mono"></div>
           <footer class="navtex-foot">
             <button type="button" class="navtex-ack" data-navtex="ack" disabled title="Silence the alarm">ALARM ACK</button>
           </footer>

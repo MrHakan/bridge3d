@@ -59,6 +59,10 @@ test('the receiver: messages framed ZCZC … NNNN, A/B/D/L cannot be rejected, a
   assert.equal(nav.alarm, true);
   assert.ok(events.some((e) => e.kind === 'warning' && /SAR message DD00/.test(e.text)));
   t += 30;
+  // Silenced from the alert list: answered, still unread.
+  assert.equal(nav.ack(), true);
+  assert.equal(nav.alarm, true);
+  assert.equal(nav.alarmAck, true);
   nav.read(sar.uid);
   assert.equal(nav.alarm, false);
   assert.equal(sar.ackAt, t);

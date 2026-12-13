@@ -24,7 +24,7 @@ const SHORT = { A: 'NAV WARNING', B: 'MET WARNING', D: 'SAR', E: 'FORECAST', L: 
 export function createNavtexPanel(root, { status, onAck = () => {} }) {
   const q = (sel) => root.querySelector(sel);
   const screen = q('.navtex-screen');
-  let nav = null, page = 'msgs', shown = null, drawn = '';
+  let nav = null, page = 'msgs', shown = null, drawn = '', statusHtml = '';
 
   root.addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
@@ -39,7 +39,7 @@ export function createNavtexPanel(root, { status, onAck = () => {} }) {
         if (was && !nav.alarm) onAck();
         break;
       }
-      case 'ack': if (nav.alarm) { nav.ack(); onAck(); } break;
+      case 'ack': if (nav.ack()) onAck(); break;
       case 'station': nav.toggleStation(arg); break;
       case 'subject':
         if (!nav.toggleSubject(arg)) status(`NAVTEX: ${arg} (${NAVTEX_SUBJECTS[arg] ?? 'not used'}) cannot be rejected.`, 'warning');
@@ -88,14 +88,18 @@ export function createNavtexPanel(root, { status, onAck = () => {} }) {
 
   function paint(force = false) {
     if (!nav) return;
-    q('.navtex-status').innerHTML = `<span>518 kHz</span><span data-rx="true">RX</span><span>${nav.home ? `${nav.home.id} ${esc(nav.home.name.replace(' (fictional)', ''))}` : 'NO STATION'}</span>${nav.alarm ? '<span data-alarm="true">ALARM</span>' : ''}`;
-    q('.navtex-clock').textContent = `${nav.hhmm()} UTC`;
+    const ringing = nav.alarm && !nav.alarmAck;
+    // The status line is a live region: written only when it changes.
+    const html = `<span>518 kHz</span><span>${nav.home ? `${nav.home.id} ${esc(nav.home.name.replace(' (fictional)', ''))}` : 'NO STATION'}</span>${ringing ? '<span data-alarm="true">ALARM</span>' : ''}`;
+    if (html !== statusHtml) { q('.navtex-status').innerHTML = html; statusHtml = html; }
+    const clock = `${nav.hhmm()} UTC`;
+    if (q('.navtex-clock').textContent !== clock) q('.navtex-clock').textContent = clock;
     const unread = nav.messages.filter((x) => x.readAt === null).length;
     const u = q('.navtex-unread');
     u.hidden = !unread;
-    u.textContent = String(unread);
-    q('.navtex-ack').disabled = !nav.alarm;
-    root.classList.toggle('alarm', nav.alarm);
+    if (u.textContent !== String(unread)) u.textContent = String(unread);
+    q('.navtex-ack').disabled = !ringing;
+    root.classList.toggle('alarm', ringing);
     for (const b of root.querySelectorAll('[data-page]')) b.setAttribute('aria-pressed', String(b.dataset.page === page));
     const key = `${page}:${nav.rev}:${shown}`;
     if (!force && key === drawn) return;
@@ -110,6 +114,6 @@ export function createNavtexPanel(root, { status, onAck = () => {} }) {
     show,
     page: () => page,
     /** The receiver for this run (null: none). */
-    setNavtex(next) { nav = next; page = 'msgs'; shown = null; drawn = ''; paint(true); }
+    setNavtex(next) { nav = next; page = 'msgs'; shown = null; drawn = ''; statusHtml = ''; paint(true); }
   };
 }

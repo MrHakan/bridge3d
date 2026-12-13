@@ -6805,9 +6805,10 @@ html[data-daylight="night"] .area-chart.on-chart .area-card:has(input:checked) .
 /* ── GMDSS station (6): the rack and the Inmarsat-C terminal (js/gmdss/satc-panel.js) ── */
 #stations[data-layout="gmdss"] { grid-template: "gmdss" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
 #gmdss-panel { grid-area: gmdss; overflow: auto; padding: 12px; }
-#gmdss-panel[hidden], .gmdss-pip[hidden], .satc-unread[hidden] { display: none; }
-.gmdss-rack { display: grid; grid-template-columns: minmax(0, 760px); justify-content: center; gap: 12px; }
-.gmdss-pip, .satc-unread {
+#gmdss-panel[hidden], .gmdss-pip[hidden], .satc-unread[hidden], .navtex-unread[hidden] { display: none; }
+.gmdss-rack { display: grid; grid-template-columns: minmax(0, 760px) minmax(0, 520px); justify-content: center; align-items: start; gap: 12px; }
+@media (max-width: 1100px) { .gmdss-rack { grid-template-columns: minmax(0, 760px); } }
+.gmdss-pip, .satc-unread, .navtex-unread {
   display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px;
   font: 700 10px/16px var(--mono, ui-monospace, monospace); text-align: center; background: #2b6fa0; color: #fff;
 }
@@ -6838,6 +6839,9 @@ html[data-daylight="night"] .satc { --satc-fg: #3fbf5e; --satc-dim: #2a6a3a; --s
 }
 .satc-screen button { padding: 2px 10px; cursor: pointer; }
 .satc-screen button:hover, .satc-screen button:focus-visible { background: rgba(125, 255, 154, 0.12); outline: none; }
+.satc-screen button:focus-visible, .satc-screen input:focus-visible, .satc-screen select:focus-visible, .satc-screen textarea:focus-visible { outline: 1px solid var(--satc-fg); outline-offset: 1px; }
+.satc-screen button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.satc-status [data-alarm="true"] { color: var(--satc-alert); font-weight: 700; }
 .satc-screen textarea { width: 100%; box-sizing: border-box; padding: 6px; resize: vertical; }
 .satc-line { margin: 0 0 6px; }
 .satc-dim { color: var(--satc-dim); }
@@ -6868,3 +6872,48 @@ html[data-daylight="night"] .satc { --satc-fg: #3fbf5e; --satc-dim: #2a6a3a; --s
 }
 .satc-distress:disabled { opacity: 0.45; cursor: not-allowed; }
 .satc-hold { position: absolute; inset: auto 0 0 0; height: 3px; background: #ffd0cc; transform-origin: left; transform: scaleX(var(--hold, 0)); }
+
+/* ── NAVTEX receiver (js/gmdss/navtex-panel.js): amber on black, the rack's second unit ── */
+.navtex {
+  --ntx-bg: #0d0903; --ntx-fg: #ffbf47; --ntx-dim: #9a7330; --ntx-line: #4a3713; --ntx-alert: #ff6b5e;
+  display: grid; grid-template-rows: auto auto minmax(260px, 1fr) auto; gap: 8px;
+  padding: 10px; border: 1px solid var(--line); border-radius: 4px; background: #1a1f24;
+}
+html[data-daylight="night"] .navtex { --ntx-fg: #c98f2c; --ntx-dim: #6e5222; --ntx-line: #33260d; background: #101316; }
+.navtex-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.navtex-head h3 { margin: 0; font-size: 13px; letter-spacing: 0.04em; }
+.navtex-status { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.navtex-status [data-alarm="true"] { color: var(--ntx-alert); font-weight: 700; }
+.navtex-clock { margin-left: auto; font-size: 11px; color: var(--muted); }
+.navtex-keys { display: flex; gap: 4px; flex-wrap: wrap; }
+.navtex-keys button { font-size: 11px; padding: 3px 8px; }
+.navtex-keys button[aria-pressed="true"] { border-color: var(--accent, #52b8f5); }
+.navtex-keys kbd { font: 700 10px var(--mono, ui-monospace, monospace); opacity: 0.8; }
+.navtex-screen {
+  min-height: 260px; padding: 10px 12px; border: 1px solid var(--ntx-line); border-radius: 3px;
+  background: var(--ntx-bg); color: var(--ntx-fg); font-size: 12px; line-height: 1.45; overflow: auto;
+}
+.navtex.alarm .navtex-screen { box-shadow: inset 0 0 0 2px var(--ntx-alert); }
+.navtex-screen button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--ntx-line); border-radius: 2px; cursor: pointer; }
+.navtex-screen button:hover { background: rgba(255, 191, 71, 0.1); }
+.navtex-screen button:focus-visible { outline: 1px solid var(--ntx-fg); outline-offset: 1px; }
+.navtex-line { margin: 0 0 6px; }
+.navtex-dim { color: var(--ntx-dim); }
+.navtex-split { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr); gap: 10px; align-items: start; }
+.navtex-list { display: grid; gap: 2px; }
+.navtex-msg { display: grid; grid-template-columns: 44px 40px minmax(0, 1fr); gap: 6px; text-align: left; padding: 2px 6px; border-color: transparent !important; }
+.navtex-msg.unread { font-weight: 700; }
+.navtex-msg[aria-pressed="true"] { border-color: var(--ntx-dim) !important; }
+.navtex-msg[data-subject="D"] { color: var(--ntx-alert); }
+.navtex-pre { margin: 0; white-space: pre-wrap; font: inherit; }
+.navtex-pre[data-subject="D"] { color: var(--ntx-alert); }
+.navtex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 3px; margin: 0 0 10px; }
+.navtex-subjects { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.navtex-cell { display: grid; gap: 1px; padding: 3px 5px; text-align: left; }
+.navtex-cell small { font-size: 10px; color: var(--ntx-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navtex-cell[aria-pressed="false"] { opacity: 0.45; }
+.navtex-cell[aria-pressed="true"] { border-color: var(--ntx-dim); }
+.navtex-cell.near { font-weight: 700; }
+.navtex-cell.locked { cursor: not-allowed; }
+.navtex-foot { display: flex; gap: 10px; }
+.navtex-ack:not(:disabled) { border-color: var(--ntx-alert); color: var(--ntx-alert); font-weight: 700; }
