@@ -69,7 +69,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });

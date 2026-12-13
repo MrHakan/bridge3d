@@ -144,10 +144,11 @@ export function satcDate(seed) {
  * Strait of Gibraltar (west of 0°) is NAVAREA III's and METAREA III's western end, MRCC Tarifa's.
  * The Singapore Strait (east of 90°) is in NAVAREA XI (Japan) and METAREA XI (China), MRCC Singapore's.
  * The Dover Strait (north of 48°) is in NAVAREA I and METAREA I (the United Kingdom), MRCC Dover's.
+ * The East China Sea off Zhoushan (east of 110°, north of 20°) is in NAVAREA XI and METAREA XI, MRCC Shanghai's.
  */
 export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
   const r = mulberry32((seed ^ 0xe9c) >>> 0);
-  const asia = lon > 90, chan = !asia && lat > 48 && lon > -10, med = lon > 10 && !asia && !chan, spain = !med && !asia && !chan && lon > -10;
+  const asia = lon > 90, china = asia && lon > 110 && lat > 20, chan = !asia && lat > 48 && lon > -10, med = lon > 10 && !asia && !chan, spain = !med && !asia && !chan && lon > -10;
   const nav = asia ? 'NAVAREA XI' : chan ? 'NAVAREA I' : med || spain ? 'NAVAREA III' : 'NAVAREA II', met = asia ? 'METAREA XI' : chan ? 'METAREA I' : med || spain ? 'METAREA III' : 'METAREA II';
   const n = (a, b) => a + Math.floor(r() * (b - a));
   // Positions in open water: central Marmara; the Black Sea off Şile or the Aegean east of
@@ -155,13 +156,13 @@ export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
   // clear of the Azores.
   // East of Horsburgh in the South China Sea.
   // The southern North Sea off the Thames.
-  const derelict = asia ? [1.55, 104.75] : chan ? [51.55, 1.9] : med ? [40.75, 28.0] : spain ? [36.05, -4.6] : [lat - 0.3, lon - 0.6];
+  const derelict = china ? [30.95, 123.6] : asia ? [1.55, 104.75] : chan ? [51.55, 1.9] : med ? [40.75, 28.0] : spain ? [36.05, -4.6] : [lat - 0.3, lon - 0.6];
   // Off Şile in the Black Sea; west of Bozcaada (MRCC Ankara's waters, clear of Limnos); in the
   // Gulf of Cádiz (MRCC Tarifa's).
-  const relay = asia ? [2.1, 105.1] : chan ? [50.6, 0.9] : spain ? [36.2, -6.6] : !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
-  const mrcc = asia ? 'MRCC SINGAPORE' : chan ? 'MRCC DOVER' : med ? 'MRCC ANKARA' : spain ? 'MRCC TARIFA' : 'MRCC DELGADA';
+  const relay = china ? [29.55, 123.45] : asia ? [2.1, 105.1] : chan ? [50.6, 0.9] : spain ? [36.2, -6.6] : !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
+  const mrcc = china ? 'MRCC SHANGHAI' : asia ? 'MRCC SINGAPORE' : chan ? 'MRCC DOVER' : med ? 'MRCC ANKARA' : spain ? 'MRCC TARIFA' : 'MRCC DELGADA';
   const metNr = n(100, 900), navNr = n(100, 999);
-  const waters = asia ? 'SOUTHERN SOUTH CHINA SEA' : chan ? 'DOVER STRAIT' : med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : spain ? 'ALBORAN' : 'AZORES';
+  const waters = china ? 'EAST CHINA SEA' : asia ? 'SOUTHERN SOUTH CHINA SEA' : chan ? 'DOVER STRAIT' : med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : spain ? 'ALBORAN' : 'AZORES';
   const list = [
     {
       at: 60, priority: 'safety', kind: 'met', id: `${met} ${metNr}`, from: met,

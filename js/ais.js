@@ -92,7 +92,10 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** A transponder's static data for a ship (message 5 / 24). */
 export function staticData(ship, cls, rng, localMid) {
   const { spec } = ship;
-  const mid = cls === 'B' || spec.type === 'pilot' || spec.type === 'tug' || spec.type === 'ferry' ? localMid : MIDS[Math.floor(rng() * MIDS.length)];
+  const local = cls === 'B' || spec.type === 'pilot' || spec.type === 'tug' || spec.type === 'ferry';
+  const flag = local ? null : MIDS[Math.floor(rng() * MIDS.length)];
+  // Fishing vessels are the coast's own, Class A or B (the draw above kept, so the others' numbers stay the same).
+  const mid = local || spec.type === 'trawler' ? localMid : flag;
   const mmsi = mid * 1e6 + Math.floor(rng() * 1e6);
   const callsign = cls === 'B' && rng() < 0.4 ? '' : `${LETTERS[Math.floor(rng() * 26)]}${LETTERS[Math.floor(rng() * 26)]}${LETTERS[Math.floor(rng() * 26)]}${Math.floor(rng() * 10)}`;
   const a = Math.round(spec.L * (ANTENNA_FROM_BOW[spec.type] ?? 0.5));

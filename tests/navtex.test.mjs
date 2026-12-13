@@ -7,7 +7,7 @@ import { assess, briefing } from '../js/exercise.js';
 import { openSeaChart } from '../js/areas/areas.js';
 import { laneRoute } from '../js/route.js';
 import {
-  createNavtex, stationsFrom, lastSlot, navtexRows, ntxPos, ntxText, NAVTEX_GUIDE, NAVTEX_LOCKED, NAVTEX_STATIONS
+  createNavtex, stationsFrom, lastSlot, navtexRows, navtexRegion, ntxPos, ntxText, NAVTEX_GUIDE, NAVTEX_LOCKED, NAVTEX_STATIONS
 } from '../js/gmdss/navtex.js';
 
 function load(id) {
@@ -259,6 +259,26 @@ test('the Dover Strait: Niton (K) first, the UK\'s WZ warnings, MRCC Dover, no T
   assert.doesNotMatch(text, /TURNHOS|BANDIRMA|BLACK SEA|ANKARA|TARIFA|ALBORAN|SINGAPORE/);
   const m = nav.messages.find((x) => x.kind === 'unlit');
   assert.match(nav.frame(m), /^ZCZC KA\d\d\n13\d{4} UTC DEC 26\nNITON RADIO\n/);
+});
+
+test('off Zhoushan: Shanghai (Q) first, its own warnings, MRCC Shanghai, no Singapore, Turkish or Spanish texts', () => {
+  const at = { lat: 30.2, lon: 123.0 };
+  assert.equal(navtexRegion('zhoushan', at), 'china');
+  assert.equal(navtexRegion('singapore', { lat: 1.1, lon: 103.7 }), 'singapore');
+  const st = stationsFrom(at.lat, at.lon);
+  assert.equal(st[0].id, 'Q');
+  assert.ok(st[0].distNm > 80 && st[0].distNm < 120, `${st[0].distNm} NM`);
+  assert.ok(!st.some((s) => ['C', 'D', 'G', 'K', 'X'].includes(s.id)));
+  // Shanghai's slots: 02:40 and every 4 h; at 09:30 the last was 06:40.
+  assert.equal(lastSlot(NAVTEX_STATIONS.find((s) => s.id === 'Q'), 9.5 * 3600), 6 * 3600 + 40 * 60);
+  const nav = createNavtex({ seed: 5, mode: 'warning', at, areaId: 'zhoushan', waters: 'EAST CHINA SEA OFF ZHOUSHAN', hazard: { e: 0, n: 0 }, unlit: { name: 'Zhongjieshan', chart: 'Fl 5s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 13)) });
+  const text = nav.plan.map((p) => p.text).join('\n');
+  assert.match(text, /SHANGHAI NAV WARNING \d+\/26/);
+  assert.match(text, /EAST CHINA SEA OFF ZHOUSHAN/);
+  assert.match(text, /MRCC SHANGHAI|SHANGHAI MRCC/);
+  assert.doesNotMatch(text, /TURNHOS|BANDIRMA|ANKARA|TARIFA|SINGAPORE|NITON/);
+  const m = nav.messages.find((x) => x.kind === 'unlit');
+  assert.match(nav.frame(m), /^ZCZC QA\d\d\n13\d{4} UTC DEC 26\nSHANGHAI RADIO\n/);
 });
 
 test('the Singapore Strait: Singapore (C) first, its own warnings, MRCC Singapore, no Turkish or Spanish texts', () => {

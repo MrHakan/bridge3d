@@ -236,6 +236,18 @@ test('the Dover Strait: Dover Coastguard keeps the DSC watch for MRCC Dover; the
   assert.ok(['ETOILE DU NORD', 'NOTRE DAME DES FLOTS', 'MARIE-JEANNE', 'LA BOULONNAISE'].includes(d.casualty.name), d.casualty.name);
 });
 
+test('off Zhoushan: Shanghai MRCC keeps the coast\'s DSC watch but is out of VHF range; the casualty is a Zhoushan trawler', () => {
+  const at = { lat: 30.2, lon: 123.0 };
+  const d = createDsc({ seed: 4, mode: 'receive', at, areaId: 'zhoushan', casualtyAt: { lat: 30.25, lon: 123.05 } });
+  assert.equal(d.cs.name, 'SHANGHAI MRCC');
+  assert.equal(d.cs.mmsi, '004122100');
+  assert.equal(d.mrcc, 'MRCC SHANGHAI');
+  const distNm = Math.hypot((d.cs.lat - at.lat) * 60, (d.cs.lon - at.lon) * 60 * Math.cos(30.6 * Math.PI / 180));
+  assert.ok(distNm > DSC_GUIDE.rangeNm, `${distNm.toFixed(0)} NM`);
+  assert.match(String(d.casualty.mmsi), /^412\d{6}$/);
+  assert.match(d.casualty.name, /^ZHE[A-Z]+YU \d{5}$/);
+});
+
 test('the Singapore Strait: Singapore POCC keeps the DSC watch for MRCC Singapore; the casualty is an Indonesian fishing boat', () => {
   const d = createDsc({ seed: 4, mode: 'receive', at: { lat: 1.10, lon: 103.70 }, areaId: 'singapore', casualtyAt: { lat: 1.14, lon: 103.76 } });
   assert.equal(d.cs.name, 'SINGAPORE POCC');

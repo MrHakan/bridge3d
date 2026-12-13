@@ -222,3 +222,11 @@ test('EGC traffic in the Singapore Strait: NAVAREA XI and METAREA XI, MRCC Singa
   assert.equal(m.mrcc, 'MRCC SINGAPORE');
   assert.match(m.list[0].text, /^METAREA XI WARNING NR \d+\. SOUTHERN SOUTH CHINA SEA: NORTHEASTERLY/);
 });
+
+test('EGC traffic off Zhoushan: NAVAREA XI and METAREA XI, MRCC Shanghai, the East China Sea', () => {
+  const m = egcPlan(30.2, 123.0, { drill: true });
+  assert.equal(m.nav, 'NAVAREA XI');
+  assert.equal(m.mrcc, 'MRCC SHANGHAI');
+  assert.match(m.list[0].text, /^METAREA XI WARNING NR \d+\. EAST CHINA SEA: NORTHEASTERLY/);
+  assert.equal(egcPlan(1.10, 103.70).mrcc, 'MRCC SINGAPORE', 'Singapore stays Singapore');
+});

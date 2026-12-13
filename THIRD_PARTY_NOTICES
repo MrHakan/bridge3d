@@ -76,14 +76,15 @@ Bridge 3D's "Open sea: Imazu cases" area (js/areas/areas.js) places these
 cases around own ship; the generated chart of that area holds no other data.
 
 
-5. OpenStreetMap data (Istanbul, Çanakkale, Gibraltar, Dover and Singapore Strait areas)
-----------------------------------------------------------------------------------------
+5. OpenStreetMap data (Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan areas)
+-------------------------------------------------------------------------------------------
 
 data/areas/istanbul.json, data/areas/istanbul-grid.bin,
 data/areas/canakkale.json, data/areas/canakkale-grid.bin,
 data/areas/gibraltar.json, data/areas/gibraltar-grid.bin,
 data/areas/dover.json, data/areas/dover-grid.bin,
-data/areas/singapore.json and data/areas/singapore-grid.bin are built by
+data/areas/singapore.json, data/areas/singapore-grid.bin,
+data/areas/zhoushan.json and data/areas/zhoushan-grid.bin are built by
 scripts/build-areas.mjs from OpenStreetMap data (coastline, seamarks,
 lighthouses, bridges, and in the Istanbul, Gibraltar, Dover and Singapore areas the
 traffic separation scheme):
@@ -119,16 +120,18 @@ OpenStreetMap coastline. In the Gibraltar and Dover areas the depths are
 EMODnet's throughout, tapered towards the shore where its cells read too
 shallow.
 
-The Singapore Strait lies outside EMODnet's coverage. The depths in
-data/areas/singapore.json and data/areas/singapore-grid.bin are built from:
+The Singapore Strait and the Zhoushan grounds lie outside EMODnet's coverage.
+The depths in data/areas/singapore.json, data/areas/singapore-grid.bin,
+data/areas/zhoushan.json and data/areas/zhoushan-grid.bin are built from:
 
   GEBCO Compilation Group (2026): GEBCO 2026 Grid (15 arc-second).
   https://www.gebco.net/
 
 which is in the public domain; GEBCO asks users to acknowledge the source, as
 this notice and the chart's own notice do. The grid is changed from the
-source: the depths along the scheme's main lanes are modelled to at least
-23 m, where GEBCO's 460 m cells read the narrow channels too shallow.
+source: the depths along the Singapore scheme's main lanes are modelled to at
+least 23 m, where GEBCO's 460 m cells read the narrow channels too shallow, and
+off Zhoushan the depths are tapered within 400 m of the shore.
 
 
 7. IHO S-52 colour tables

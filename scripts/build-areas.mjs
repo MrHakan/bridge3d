@@ -6,9 +6,12 @@
 //   node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 //   node scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
 //   node scripts/build-areas.mjs dover --src ~/Projects/_work/bridge3d/src-dover
+//   node scripts/build-areas.mjs singapore --src ~/Projects/_work/bridge3d/src-singapore
+//   node scripts/build-areas.mjs zhoushan --src ~/Projects/_work/bridge3d/src-zhoushan
 //
-// The sources come from scripts/fetch-istanbul.sh, fetch-canakkale.sh,
-// fetch-gibraltar.sh and fetch-dover.sh (OSM coastline and seamarks, EMODnet DTM). Depths inside
+// The sources come from scripts/fetch-istanbul.sh, fetch-canakkale.sh, fetch-gibraltar.sh,
+// fetch-dover.sh, fetch-singapore.sh and fetch-zhoushan.sh (OSM coastline and seamarks, EMODnet
+// DTM or GEBCO). Depths inside
 // the Turkish Straits are MODELLED from the distance to the OSM coastline and an
 // along-strait axis depth profile, then blended into the EMODnet DTM offshore;
 // the Straits of Gibraltar's and Dover's are EMODnet's. All are approximate and must never
@@ -398,6 +401,44 @@ const SINGAPORE = {
 };
 
 /**
+ * The Zhoushan fishing grounds (East China Sea, 29°50′–30°51′N, 122°23′–123°13′E): a coastal route
+ * northbound along 123°00′E through China MSA's merchant and fishing vessel collision warning zones
+ * 19 and 17, off the Zhoushan archipelago, where thousands of fishing vessels work after the
+ * moratorium. No charted scheme: the exercise lays its own coastal route along the meridian.
+ */
+const ZHOUSHAN = {
+  id: 'zhoushan', label: 'Zhoushan Fishing Grounds',
+  origin: { lat: 30.20, lon: 122.70 },
+  // Zhoushan Island and Daishan to the west, the collision warning zones to the east.
+  bounds: { e0: -50000, e1: 50000, n0: -42000, n1: 72000 },
+  // GEBCO's 460 m cells: a 50 m build grid is fine enough for the islands' coastlines.
+  step: 50,
+  axisDepth: () => 40,
+  outside: () => true,
+  wide: true,
+  // Zhujiajian's and the Zhongjieshan islands' hills are under 400 m.
+  landMax: 400,
+  // The coastal route along 123°00′E, south to north.
+  axisLine: [[29.83, 123.00], [30.84, 123.00]],
+  axisSmoothW: 4,
+  // The shelf is 10–20 m among the islands: the taper only within 400 m of the shore.
+  shoreTaperM: 400,
+  bridges: {},
+  bathy: 'gebco',
+  tss: 'axis', gridFactor: 4, soundCell: 900, contourTol: 15,
+  // Class B transponders and the local fleet's are Chinese (MID 412).
+  mid: 412,
+  // China MSA's merchant and fishing vessel collision warning zones (Nos. 17, 18 and 19 of 38).
+  cautions: [
+    { name: 'Collision warning zone 17 (west of Haijiao)', ring: [[30.5692, 122.9752], [30.5692, 123.0312], [30.8100, 123.0312], [30.8100, 122.9752]] },
+    { name: 'Collision warning zone 18 (Xiaobanmen)', ring: [[29.9000, 122.5833], [29.9000, 122.6667], [30.3500, 122.6667], [30.3500, 122.5833]] },
+    { name: 'Collision warning zone 19 (east of Waishuijiao)', circle: { at: [30.165889, 123.006194], radiusNm: 5.5 } }
+  ],
+  depthNote: 'Depths from GEBCO_2026 with a taper within 400 m of the shore; the shelf\'s depths are indicative.',
+  notice: 'Coastline and aids from OpenStreetMap; depths from GEBCO, approximate. The coastal route and its lanes are the exercise\'s, not charted; the collision warning zones as China MSA publishes them. Not for navigation.'
+};
+
+/**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
  * south to north): the axis is the separation line (a line, as in the real scheme inside the
  * strait), and each lane's centre line runs 40 % of the local half-width off it (150 m to 1000 m),
@@ -482,7 +523,7 @@ function densify(pts, step) {
 function buildStrait(src, cfg) {
   const { id, origin, bounds } = cfg;
   const P = createProjection(origin.lat, origin.lon);
-  const step = 25;
+  const step = cfg.step ?? 25;
   const cols = Math.round((bounds.e1 - bounds.e0) / step) + 1, rows = Math.round((bounds.n1 - bounds.n0) / step) + 1;
   const grid = { e0: bounds.e0, n0: bounds.n0, cols, rows };
   const N = cols * rows;
@@ -916,6 +957,13 @@ function buildStrait(src, cfg) {
   }
   if (cfg.laneNames) for (const l of tss.lanes) if (cfg.laneNames[l.direction]) l.bound = cfg.laneNames[l.direction];
   for (const a of cfg.anchorages ?? []) anchorages.push({ name: a.name, ring: a.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round), info: a.info, exercise: true });
+  // Caution areas the exercise charts from a published notice (CTNARE).
+  const cautions = (cfg.cautions ?? []).map((c) => {
+    if (!c.circle) return { name: c.name, ring: c.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round) };
+    // A circle about its centre, 36 points.
+    const [ce, cn] = P.toEN(...c.circle.at), r = c.circle.radiusNm * 1852;
+    return { name: c.name, ring: Array.from({ length: 36 }, (_, k) => [ce + r * Math.sin(k * Math.PI / 18), cn + r * Math.cos(k * Math.PI / 18)]).flat().map(Math.round) };
+  });
 
   const json = {
     id, label: cfg.label, kind: 'real', origin,
@@ -929,7 +977,7 @@ function buildStrait(src, cfg) {
     ],
     fetched: meta.fetched,
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
-    lights, buoys, beacons, wrecks, anchorages, landmarks, tss, bridges, axis
+    lights, buoys, beacons, wrecks, anchorages, ...(cautions.length ? { cautions } : {}), ...(cfg.mid ? { mid: cfg.mid } : {}), landmarks, tss, bridges, axis
   };
   write(id, json, runtimeGrid({ grid, seabed, step }, cfg.gridFactor));
 }
@@ -939,7 +987,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore'];
+  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan'];
   if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
     throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
@@ -950,6 +998,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (id === 'gibraltar') buildStrait(srcAt >= 0 ? src : `${src}-gibraltar`, GIBRALTAR);
     else if (id === 'dover') buildStrait(srcAt >= 0 ? src : `${src}-dover`, DOVER);
     else if (id === 'singapore') buildStrait(srcAt >= 0 ? src : `${src}-singapore`, SINGAPORE);
+    else if (id === 'zhoushan') buildStrait(srcAt >= 0 ? src : `${src}-zhoushan`, ZHOUSHAN);
     else throw new Error(`Unknown area ${id}`);
   }
 }
