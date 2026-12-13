@@ -17,7 +17,7 @@ import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
-import { createFishingFleetVisual, selectFleetLod } from './fishing3d.js';
+import { createFishingFleetVisual, selectFleetLod, buildStowNet, stowNetMounts } from './fishing3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -225,10 +225,18 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (v.shapes) v.holder.add(v.shapes);
   }
 
+  /** Anchored stow-net boats show Rule 30 anchor light(s) and ball, never fishing lights. */
+  function visualEntryId(s) {
+    if (s.gear?.kind === 'stow' && (s.status === 'anchored' || s.speed === 0)) {
+      return s.spec.L >= 50 ? 'anchored-50m-and-over' : 'anchored-under-50m';
+    }
+    return s.entryId;
+  }
+
   /** Swaps a ship's procedural hull for its textured model; lights and shapes keep their mounts. */
   function fitModel(v) {
     // Her bridge looks out over her own procedural model: a textured hull is closed around the eye.
-    if (v.ship.hsc || v.model || !models?.size || (v.isOwn && !v.decked)) return;
+    if (v.ship.hsc || v.ship.gear?.kind === 'stow' || v.model || !models?.size || (v.isOwn && !v.decked)) return;
     const m = models.get(v.ship.spec.type);
     if (!m) return;
     for (const child of v.built.group.children) child.visible = false;
@@ -293,7 +301,9 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function createVisual(ship, isOwn = false) {
-    const built = ship.hsc ? buildHsc(THREE, ship.spec, materials, { lite: scene.lite }) : buildShip(THREE, ship.spec, materials);
+    const built = ship.hsc ? buildHsc(THREE, ship.spec, materials, { lite: scene.lite })
+      : ship.gear?.kind === 'stow' ? buildStowNet(THREE, ship.spec, materials)
+      : buildShip(THREE, ship.spec, materials);
     const holder = new THREE.Group();
     holder.add(built.group);
     root.add(holder);
@@ -310,7 +320,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (models?.size) v.cabin.furnish(models);
     }
     fitModel(v);
-    setConfiguration(v, ship.entryId);
+    setConfiguration(v, visualEntryId(ship));
     return v;
   }
 
@@ -334,22 +344,28 @@ export async function createView3d({ host, entries, lite = false, models: models
   // Agent trawlers of the same length have the same dimensions and mounts. Keep
   // just the light layout for an instanced hull, not a model or a set of sprites.
   const trawlerMounts = new Map();
-  const trawlLights = new Map(), netLights = new Map();
+  const trawlLights = new Map(), netLights = new Map(), stowLights = new Map();
   function agentLights(s) {
     const L = s.spec.L;
-    const net = s.gear?.kind === 'nets';
-    const layouts = net ? netLights : trawlLights;
+    const kind = s.gear?.kind;
+    const isStow = kind === 'stow';
+    const layouts = isStow ? stowLights : (kind === 'nets' ? netLights : trawlLights);
     let lights = layouts.get(L);
     if (lights) return lights;
-    let mounts = trawlerMounts.get(L);
-    if (!mounts) {
-      const built = buildShip(THREE, s.spec, materials);
-      mounts = built.mounts;
-      trawlerMounts.set(L, mounts);
-      built.dispose();
+    let mounts;
+    if (isStow) {
+      mounts = stowNetMounts(s.spec);
+    } else {
+      mounts = trawlerMounts.get(L);
+      if (!mounts) {
+        const built = buildShip(THREE, s.spec, materials);
+        mounts = built.mounts;
+        trawlerMounts.set(L, mounts);
+        built.dispose();
+      }
     }
     lights = [];
-    const entry = entryById.get(s.entryId);
+    const entry = entryById.get(visualEntryId(s));
     for (const def of mountLights(entry, mounts)) {
       lights.push({ def, range: lightRangeNm(def.id, L) * NM, color: new THREE.Color(LIGHT_COLOURS[def.colour]) });
     }
@@ -656,12 +672,14 @@ export async function createView3d({ host, entries, lite = false, models: models
   const gear = createGearVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const gearOpts = {
     elapsed: 0, chop: 0.35, dayMix: 0, restricted: false, fogFar: 14000,
-    camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite
+    camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite,
+    markers: null, markerStamp: 0
   };
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const fishingOpts = {
     camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
-    pixelRatio: 1, viewHeight: 768, lineOfSight, glowScale, elapsed: 0
+    pixelRatio: 1, viewHeight: 768, lineOfSight, glowScale, elapsed: 0,
+    markers: null, markerStamp: 0
   };
   const aidsOpts = {
     camera, dayMix: 0, visNm: 10, fogFar: 14000, restricted: false, chop: 0.35,
@@ -680,7 +698,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (s.alive === false) continue;
       let v = visuals.get(s.id);
       if (!v) { v = createVisual(s); visuals.set(s.id, v); gearVisuals.set(s.id, v); }
-      if (v.entryId !== s.entryId) setConfiguration(v, s.entryId);
+      const eid = visualEntryId(s);
+      if (v.entryId !== eid) setConfiguration(v, eid);
       v.mark = mark;
       place(v, s, f.elapsed, simDt, alpha);
     }
@@ -742,6 +761,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.pixelRatio = renderer.getPixelRatio();
     fishingOpts.viewHeight = host.clientHeight || 768;
     fishingOpts.elapsed = f.elapsed;
+    fishingOpts.markers = session.agents?.markers ?? null;
+    fishingOpts.markerStamp = session.agents?.markerStamp ?? 0;
     fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;
@@ -750,6 +771,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     gearOpts.fogFar = session.vis.fogFar;
     gearOpts.windFrom = session.own.env?.windFrom ?? 0;
     gearOpts.lite = !!scene.lite;
+    gearOpts.markers = session.agents?.markers ?? null;
+    gearOpts.markerStamp = session.agents?.markerStamp ?? 0;
     gear.update(gearVisuals, session.time + session.acc, gearOpts);
     world?.update(session.time, {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
@@ -1321,7 +1344,18 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     get renders() { return renders; },
     get renderInfo() { return renderer.info.render; },
-    get fleet() { return { near: fishing.nearCount, far: fishing.farCount, lightPoints: fishing.lightPoints }; },
+    get fleet() {
+      return {
+        near: fishing.nearCount, far: fishing.farCount, stowFar: fishing.stowFarCount,
+        lightPoints: fishing.lightPoints, markerLightPoints: fishing.markerLightPoints
+      };
+    },
+    get gear() {
+      return {
+        wires: gear.wireCount, floats: gear.floatCount, dans: gear.danCount,
+        stowStakes: gear.stowStakeCount, stowFlags: gear.stowFlagCount, markers: gear.markerCount
+      };
+    },
     get mobCinematic() { return mobCinematic; },
     playRecovery(info) {
       // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.

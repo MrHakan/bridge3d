@@ -250,13 +250,15 @@ function radarInNode(px = 400) {
 }
 
 test('radar trails: true trails stay on the ground, relative ones on own ship; a fading teal behind the echo, none when off', () => {
-  const run = (minutes, mode) => {
+  const run = (minutes, mode, rough = false) => {
     const { radar, image } = radarInNode();
     radar.setRange(3);
-    Object.assign(radar.state, { trails: minutes, trailMode: mode });
+    Object.assign(radar.state, { trails: minutes, trailMode: mode, ...(rough ? { gain: 0.8 } : {}) });
     const own = { e: 0, n: 0, heading: 0, spec: { L: 100 } };
     const still = { e: 600, n: 1200 }, mover = { e: -900, n: 700 };
-    const v = 10 * 0.514444, env = { own, heightAt: () => -50, antenna: 20, bridges: [], buoys: [], seaState: 0, rng: () => 0.5 };
+    let seed = 7;
+    const rng = rough ? () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296) : () => 0.5;
+    const v = 10 * 0.514444, env = { own, heightAt: () => -50, antenna: 20, bridges: [], buoys: [], seaState: 0, rng };
     for (let t = 0; t < 90; t += 0.1) {
       own.n = v * t;
       mover.e = -900 + v * t;
@@ -293,4 +295,8 @@ test('radar trails: true trails stay on the ground, relative ones on own ship; a
   assert.ok(tru.northOfStill < 4, `none for a target that is still on the ground (${tru.northOfStill} px)`);
   assert.ok(rel.northOfStill > 40, `a relative trail for her, as own ship passes (${rel.northOfStill} px)`);
   assert.ok(tru.longAgo > 8 && short.longAgo < tru.longAgo / 3, `a 1 min trail shorter than 3 min (${short.longAgo} px against ${tru.longAgo} px over a minute astern)`);
+  // Noise, new on each sweep, leaves no trail (a high gain: a speckle all over the PPI); the ship still does.
+  const rough = run(3, 'T', true);
+  assert.ok(rough.behindMover > 30, `a trail astern of the mover through the noise (${rough.behindMover} px)`);
+  assert.ok(rough.all < tru.all * 3, `the noise leaves hardly any trail (${rough.all} px against ${tru.all} px without it)`);
 });

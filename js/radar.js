@@ -327,7 +327,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const octx = overlayCanvas.getContext('2d');
   let ovImg = null, ov32 = null;
   let pixBin = null, pixCell = null, pixFrac = null, buckets = null;
-  let trailHit = null, trailTag = null, trailPx = [];
+  let trailHit = null, trailTag = null, trailSeen = null, seenTag = null, trailPx = [];
   /** The radar's own clock (s), for the trails; and what the trails were drawn for. */
   let clock = 0, trailKey = '';
   const sectorLists = Array.from({ length: SECTORS }, () => []);
@@ -370,7 +370,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       vrm: '#ffad42',
       sweepHead: 'rgba(255, 222, 118, 0.46)',
       sweepRgb: [255, 198, 66],
-      trail: [[16, 52, 62], [73, 180, 189]]
+      trail: [[9, 38, 46], [29, 148, 140]]
     },
     day: {
       surround: '#050a14',
@@ -392,7 +392,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       vrm: '#ffbc54',
       sweepHead: 'rgba(255, 234, 140, 0.5)',
       sweepRgb: [255, 216, 94],
-      trail: [[24, 68, 88], [92, 194, 214]]
+      trail: [[14, 53, 69], [41, 169, 162]]
     }
   };
   const SWEEP_WEDGES = Object.freeze([
@@ -541,6 +541,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // grid it was (1…64, 0 none), so a pixel a grid's width away is not taken for it.
     trailHit = new Uint16Array(size * size);
     trailTag = new Uint8Array(size * size);
+    // And when it was last above the trail level, not yet a trail (scan-to-scan correlation).
+    trailSeen = new Uint16Array(size * size);
+    seenTag = new Uint8Array(size * size);
     const counts = new Int32Array(BINS);
     const half = size / 2;
     for (let y = 0; y < size; y++) {
@@ -595,6 +598,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     for (let k = 0; k < data32.length; k++) data32[k] = pixBin[k] >= 0 ? bgPx : 0;
     ov32?.fill(0);
     trailTag?.fill(0);
+    seenTag?.fill(0);
   }
 
   /** Display rotation: the true bearing at the top of the PPI. */
@@ -611,11 +615,11 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   };
 
   // The trails' frame for this update: north up, on the ground (true) or on own ship (relative).
-  const tf = { c: 1, s: 0, ox: 0, oy: 0, half: 0, now: 0, life: 0 };
+  const tf = { c: 1, s: 0, ox: 0, oy: 0, half: 0, now: 0, life: 0, scanMin: 0, scanMax: 0 };
   function trailFrame(own, rangeM, up) {
     const key = `${state.trailMode}${state.range}${size}`;
     // A new mode or scale starts the trails again.
-    if (key !== trailKey) { trailKey = key; trailTag.fill(0); }
+    if (key !== trailKey) { trailKey = key; trailTag.fill(0); seenTag.fill(0); }
     const mpp = rangeM / (size / 2);
     tf.c = Math.cos(up * RAD); tf.s = Math.sin(up * RAD);
     tf.ox = state.trailMode === 'T' ? own.e / mpp : 0;
@@ -623,6 +627,10 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     tf.half = size / 2;
     tf.now = Math.round(clock * 10) & 0xffff;
     tf.life = state.trails * 600;
+    // One antenna turn (0.1 s), and the window in which a cell's last echo counts as the sweep before.
+    const turn = 600 / RPM;
+    tf.scanMin = Math.round(turn * 0.5);
+    tf.scanMax = Math.round(turn * 1.6);
   }
 
   /** The pixel k with echo level q (0…32): the echo, or the trail where it was. */
@@ -634,8 +642,16 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const g = (gy - wy * size) * size + (gx - wx * size);
     const tag = (((wx & 7) << 3) | (wy & 7)) + 1;
     if (q >= TRAIL_GUIDE.hitLevel) {
-      trailHit[g] = tf.now;
-      trailTag[g] = tag;
+      // A cell makes a trail only when it had an echo on the sweep before too (or is one already), so
+      // noise, rain and sea clutter, new on each sweep, leave none: the trail processors' scan-to-scan
+      // correlation.
+      const since = (tf.now - trailSeen[g]) & 0xffff;
+      if (trailTag[g] === tag || (seenTag[g] === tag && since >= tf.scanMin && since <= tf.scanMax)) {
+        trailHit[g] = tf.now;
+        trailTag[g] = tag;
+      }
+      trailSeen[g] = tf.now;
+      seenTag[g] = tag;
       return echoPx[q];
     }
     if (trailTag[g] !== tag) return echoPx[q];

@@ -14,6 +14,7 @@ import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
 import { pickTarget, targetData } from './target-symbols.js';
+import { FILTER_GUIDE } from './target-filter.js';
 
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
@@ -29,7 +30,20 @@ function anchorMarks(session) {
   return { berth: session.anchorBerth ?? null, down, watch: A.broughtUp ? A.watch : null, dragging: A.dragging || A.draggingNow };
 }
 
-export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onPalette } = {}) {
+// Built once with the chart controls. A wider ring means a longer sleeping range.
+function filterButton(key, label, title, path, range = '') {
+  return html`<button type="button" data-filter="${key}" value="${range}" aria-pressed="false" aria-label="${title}" title="${title}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>${label}
+  </button>`;
+}
+
+function rangeButton(nm, i) {
+  if (!Number.isFinite(nm)) return filterButton('rangeNm', 'ALL', 'All ranges', 'M8 12a4 4 0 1 1 0 .01ZM3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5', nm);
+  const r = 4 + i * 3;
+  return filterButton('rangeNm', nm, `${nm} NM`, `M12 12h.1M${12 - r} 12a${r} ${r} 0 1 1 0 .01Z`, nm);
+}
+
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
@@ -55,10 +69,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         <button type="button" data-act="track" aria-pressed="true" title="Own ship's past track">TRK</button>
         <button type="button" data-act="overlay" aria-pressed="false" title="Radar overlay on the chart">RAD</button>
         <button type="button" data-act="ais" aria-pressed="true" title="AIS and tracked radar targets">TGT</button>
+        <button type="button" data-act="filter" aria-label="FLT · Target filter" aria-pressed="false" aria-expanded="false" aria-controls="ec-filter" title="Filter sleeping AIS targets on ECDIS and radar">FLT</button>
       </nav>
       <div class="ec-chart">
         <canvas aria-label="Electronic chart" tabindex="0"></canvas>
         <div class="ec-scale" data-out="scale"></div>
+        <span class="filter-chip" hidden></span>
         <form class="ec-settings" data-out="settings" hidden aria-label="Chart display settings" tabindex="-1">
           <h3>Chart display</h3>
           <label>Safety contour <select name="safetyContour"></select> m</label>
@@ -73,6 +89,24 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
           <button type="button" data-act="charts">Close</button>
         </form>
+        <section class="ec-settings ec-filter" id="ec-filter" data-out="filter" hidden aria-label="Target filter" tabindex="-1">
+          <header>
+            <h3>Target filter</h3>
+            <label><input type="checkbox" role="switch" data-out="filterOn" aria-label="Target filter"><span class="switch-track" aria-hidden="true"></span><span data-out="filterState"></span></label>
+            <button type="button" data-act="filter" aria-label="Close target filter">×</button>
+          </header>
+          <div class="ec-filter-label">Sleeping AIS · Range (NM)</div>
+          <div role="group" aria-label="Sleeping target range in nautical miles">
+            ${FILTER_GUIDE.rangesNm.map(rangeButton).join('')}
+          </div>
+          <div class="ec-filter-label">Hide<span>Compact &gt; ${FILTER_GUIDE.compactNm} NM</span></div>
+          <div role="group" aria-label="Sleeping target options">
+            ${filterButton('classB', 'Class B', 'Hide Class B', 'M7 3v18h6a4.5 4.5 0 0 0 0-9H7h5a4.5 4.5 0 0 0 0-9Z')}
+            ${filterButton('netBuoys', 'Net buoys', 'Hide net buoys', 'M12 2l10 10-10 10L2 12Z M11.5 12h1')}
+            ${filterButton('slow', `&lt; ${FILTER_GUIDE.slowKn} kn`, `Hide slow or stationary targets under ${FILTER_GUIDE.slowKn} kn`, 'M3 18a10 10 0 1 1 18 0M12 14l-5-4M11 14a1 1 0 1 0 0 .01')}
+            ${filterButton('compact', 'Compact', `Compact sleeping targets beyond ${FILTER_GUIDE.compactNm} NM`, 'M6 4l4 16H2ZM12 12h5m-2-2 2 2-2 2M21 9l2 7h-4Z')}
+          </div>
+        </section>
         <section class="ec-settings ec-chart1" data-out="chart1" hidden aria-label="Chart 1 symbols" tabindex="-1">
           <header class="ec-c1-head">
             <div class="ec-c1-title-wrap">
@@ -290,6 +324,23 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: ${passedWhat(st.area, st.settings.safetyContour)} (every ${ROUTE_GUIDE.checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
   }
 
+  function syncFilter(f) {
+    buttons.filter.setAttribute('aria-pressed', String(f.on));
+    out.filterOn.checked = f.on;
+    out.filterState.textContent = f.on ? 'ON' : 'OFF';
+    for (const b of out.filter.querySelectorAll('[data-filter]')) {
+      const key = b.dataset.filter;
+      b.setAttribute('aria-pressed', String(key === 'rangeNm' ? f.rangeNm === Number(b.value) : f[key]));
+    }
+  }
+  out.filterOn.addEventListener('change', () => onFilter?.({ on: out.filterOn.checked }));
+  out.filter.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-filter]');
+    if (!b) return;
+    const key = b.dataset.filter;
+    onFilter?.({ [key]: key === 'rangeNm' ? Number(b.value) : b.getAttribute('aria-pressed') !== 'true' });
+  });
+
   function syncForm() {
     const S = st.settings;
     for (const k of ['safetyContour', 'shallowContour', 'deepContour', 'safetyDepth', 'shades']) form.elements[k].value = String(S[k]);
@@ -309,6 +360,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     press(buttons.track, st.track);
     press(buttons.overlay, st.overlay);
     press(buttons.ais, st.ais);
+    buttons.filter.setAttribute('aria-expanded', String(!out.filter.hidden));
     press(buttons.chartOnly, st.chartOnly);
     press(buttons.charts, !form.hidden);
     press(buttons.chart1, !out.chart1.hidden);
@@ -407,7 +459,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       const a = d.activeElement;
       panelOpener = a && a.nodeType === 1 && a !== d.body && !out[name].contains(a) ? a : buttons[name === 'settings' ? 'charts' : name];
     }
-    for (const k of ['settings', 'chart1', 'plan']) out[k].hidden = true;
+    for (const k of ['settings', 'chart1', 'plan', 'filter']) out[k].hidden = true;
     panel.hidden = !open;
     // Chart 1 focuses its scrolling list, so the arrow and page keys scroll it; the settings
     // take the focus too, so a key pressed next goes to them and does not steer the ship.
@@ -424,6 +476,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   }
   const actions = {
     charts() { togglePanel('settings'); },
+    filter() { togglePanel('filter'); },
     chart1() { togglePanel('chart1'); },
     chart1Close() { if (!out.chart1.hidden) togglePanel('chart1'); },
     plan() { togglePanel('plan'); },
@@ -461,13 +514,17 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const b = ev.target.closest('[data-act]');
     if (b && root.contains(b)) actions[b.dataset.act]?.(b);
   });
-  for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan']]) {
+  for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan'], ['filter', 'filter']]) {
     out[panel].addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
       actions[act]();
     });
   }
+
+  root.addEventListener('pointerdown', (ev) => {
+    if (!out.filter.hidden && !ev.target.closest('.ec-filter, [data-act="filter"]')) togglePanel('filter');
+  });
 
   /* Chart interaction: drag to pan, wheel to change range, click to pick. */
   let drag = null;
@@ -647,7 +704,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     shownTgtId = t?.id ?? null;
     out.tgtName.textContent = t ? (t.kind === 'ais' ? t.static.name || String(t.mmsi) : `TT ${t.number}`) : 'NONE';
     const rows = targetData(t);
-    const html = rows.length ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') : '<dt>SEL</dt><dd>Click a target</dd>';
+    const html = rows.length ? rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === 'TYPE' ? ' class="tgt-type"' : ''}>${esc(v)}</dd>`).join('') : '<dt>SEL</dt><dd>Click a target</dd>';
     if (html !== lastTgtHtml) { out.tgt.innerHTML = html; lastTgtHtml = html; }
     out.tgt.classList.toggle('is-danger', !!t?.dangerous);
   }
@@ -677,7 +734,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   }
 
   return {
-    state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, runCheck,
+    state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, runCheck, syncFilter,
     setRadarImage(img) { radarImage = img; },
     setPalette(p) { st.settings.palette = p; syncForm(); }
   };

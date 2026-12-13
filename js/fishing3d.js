@@ -43,8 +43,20 @@ export const FLEET_HULL_PALETTE = Object.freeze([
 
 // The fleet's craft on their tracks (js/fleet-agents.js) as well as those in the traffic: up to 400 shown.
 const MAX_FLEET_HULLS = 448;
+const MAX_STOW_HULLS = 128;
 const MAX_LIGHT_POINTS = 1024;
+const MAX_MARKERS = 96;
 const WALL_NEAR_M = 2.5 * NM;
+export const STOW_RANGE_M = 1.8 * NM;
+
+/** Per-instance wooden hull colour palette for Zhoushan stow-net boats (zhangwang). */
+export const STOW_HULL_PALETTE = Object.freeze([
+  0x8d5b34,
+  0x6d4528,
+  0xa66f3a,
+  0x7e5f3d,
+  0x593d28
+]);
 
 /** Distance envelope (m) for the night horizon wall: fades out before traffic retires opening vessels at 11 km. */
 export const WALL_ENVELOPE = Object.freeze({
@@ -119,6 +131,17 @@ export function pointSizePxFromDepth(worldScale, viewDepth, pxPerUnit) {
 export function fleetHullColorHex(ship) {
   const seed = Math.abs((ship?.spec?.seed ?? ship?.id ?? 0) | 0);
   return FLEET_HULL_PALETTE[seed % FLEET_HULL_PALETTE.length];
+}
+
+/** Deterministic wooden hull palette colour for a Zhoushan stow-net boat. */
+export function stowHullColorHex(ship) {
+  const seed = Math.abs((ship?.spec?.seed ?? ship?.id ?? 0) | 0);
+  return STOW_HULL_PALETTE[seed % STOW_HULL_PALETTE.length];
+}
+
+/** Deterministic check for whether a stow-net marker buoy carries a weak white night strobe (~1/3). */
+export function markerHasNightLight(id) {
+  return ((Math.imul((id | 0), 2654435761) >>> 0) % 3) === 0;
 }
 
 /**
@@ -222,6 +245,216 @@ export function buildFleetHullGeometry(THREE) {
   return geo;
 }
 
+/**
+ * Builds the ~206-triangle anchored Zhoushan stow-net boat (zhangwang, `stow_net`)
+ * at reference dimensions (L = 30 m, B = 7.8 m, waterline y = 0): wooden-look hull
+ * with a high flared bow, low aft wheelhouse, and twin raked forward stowing derricks
+ * with forestays and backstays. `uv.x = 1` marks hull topsides (tinted per boat).
+ */
+export function buildStowNetHullGeometry(THREE) {
+  const pos = [];
+  const nrm = [];
+  const col = [];
+  const uv = [];
+  const tmpC = new THREE.Color();
+
+  function addTri(a, b, c, hex, tint) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    tmpC.setHex(hex);
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    col.push(tmpC.r, tmpC.g, tmpC.b, tmpC.r, tmpC.g, tmpC.b, tmpC.r, tmpC.g, tmpC.b);
+    uv.push(tint, 0, tint, 0, tint, 0);
+  }
+
+  function addQuad(a, b, c, d, hex, tint) {
+    addTri(a, b, c, hex, tint);
+    addTri(a, c, d, hex, tint);
+  }
+
+  function addBox(w, h, l, cx, cy, cz, hex, tint, skipBottom = false) {
+    const hx = w * 0.5, hy = h * 0.5, hz = l * 0.5;
+    const x0 = cx - hx, x1 = cx + hx;
+    const y0 = cy - hy, y1 = cy + hy;
+    const z0 = cz - hz, z1 = cz + hz;
+    addQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], hex, tint);
+    addQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], hex, tint);
+    addQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], hex, tint);
+    addQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], hex, tint);
+    addQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], hex, tint);
+    if (!skipBottom) addQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], hex, tint);
+  }
+
+  /** Four-sided oriented spar/boom/stay from point `a` to point `b` with half-width `r`. */
+  function addBeam(a, b, r, hex, tint, topCap = false) {
+    let dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    dx /= len; dy /= len; dz /= len;
+    const rx = Math.abs(dy) < 0.9 ? 0 : 1;
+    const ry = Math.abs(dy) < 0.9 ? 1 : 0;
+    const rz = 0;
+    // u = normalize(ref x dir), v = dir x u  => right-handed (u, v, dir)
+    let ux = ry * dz - rz * dy, uy = rz * dx - rx * dz, uz = rx * dy - ry * dx;
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    ux /= uLen; uy /= uLen; uz /= uLen;
+    const vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
+
+    const a0 = [a[0] + r * (ux + vx), a[1] + r * (uy + vy), a[2] + r * (uz + vz)];
+    const a1 = [a[0] + r * (-ux + vx), a[1] + r * (-uy + vy), a[2] + r * (-uz + vz)];
+    const a2 = [a[0] + r * (-ux - vx), a[1] + r * (-uy - vy), a[2] + r * (-uz - vz)];
+    const a3 = [a[0] + r * (ux - vx), a[1] + r * (uy - vy), a[2] + r * (uz - vz)];
+    const b0 = [b[0] + r * (ux + vx), b[1] + r * (uy + vy), b[2] + r * (uz + vz)];
+    const b1 = [b[0] + r * (-ux + vx), b[1] + r * (-uy + vy), b[2] + r * (-uz + vz)];
+    const b2 = [b[0] + r * (-ux - vx), b[1] + r * (-uy - vy), b[2] + r * (-uz - vz)];
+    const b3 = [b[0] + r * (ux - vx), b[1] + r * (uy - vy), b[2] + r * (uz - vz)];
+
+    addQuad(a0, a1, b1, b0, hex, tint);
+    addQuad(a1, a2, b2, b1, hex, tint);
+    addQuad(a2, a3, b3, b2, hex, tint);
+    addQuad(a3, a0, b0, b3, hex, tint);
+    if (topCap) addQuad(b0, b1, b2, b3, hex, tint);
+  }
+
+  // Lofted wooden zhangwang hull: 6 stations from transom (-15 m) to high flared bow (+15 m).
+  // Each station: [z, halfBeam, keelHalfW, yKeel, yDeck, ySheer].
+  const stations = [
+    [-15.0, 2.75, 0.85, -1.6, 1.85, 2.65],
+    [-9.5,  3.65, 1.70, -2.2, 1.80, 2.60],
+    [-1.0,  3.90, 2.00, -2.3, 1.90, 2.80],
+    [6.5,   3.55, 1.50, -2.1, 2.25, 3.35],
+    [11.8,  2.25, 0.65, -1.5, 3.05, 4.45],
+    [15.0,  0.14, 0.06, -0.8, 3.85, 5.45]
+  ];
+  const HULL_WOOD = 0xffffff;    // tinted per boat by STOW_HULL_PALETTE (uv.x = 1)
+  const HULL_BOTTOM = 0x5c2e22;  // dark tarred / oxide underwater timber (uv.x = 0)
+  const DECK_WOOD = 0x8c7355;    // weathered plank working deck
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    const [za, hba, ka, yka, yda, ysa] = stations[i];
+    const [zb, hbb, kb, ykb, ydb, ysb] = stations[i + 1];
+    // Port (+X) side
+    addQuad([kb, ykb, zb], [ka, yka, za], [hba, yda, za], [hbb, ydb, zb], HULL_BOTTOM, 0);
+    addQuad([hbb, ydb, zb], [hba, yda, za], [hba, ysa, za], [hbb, ysb, zb], HULL_WOOD, 1);
+    // Starboard (-X) side
+    addQuad([-ka, yka, za], [-kb, ykb, zb], [-hbb, ydb, zb], [-hba, yda, za], HULL_BOTTOM, 0);
+    addQuad([-hba, yda, za], [-hbb, ydb, zb], [-hbb, ysb, zb], [-hba, ysa, za], HULL_WOOD, 1);
+    // Working deck (+Y)
+    addQuad([-hba, yda, za], [-hbb, ydb, zb], [hbb, ydb, zb], [hba, yda, za], DECK_WOOD, 0);
+  }
+  // Transom stern (-Z)
+  {
+    const [z0, hb0, k0, yk0, yd0, ys0] = stations[0];
+    addQuad([k0, yk0, z0], [-k0, yk0, z0], [-hb0, yd0, z0], [hb0, yd0, z0], HULL_BOTTOM, 0);
+    addQuad([hb0, yd0, z0], [-hb0, yd0, z0], [-hb0, ys0, z0], [hb0, ys0, z0], HULL_WOOD, 1);
+  }
+  // Narrow bow stem (+Z)
+  {
+    const [z1, hb1, k1, yk1, yd1, ys1] = stations[stations.length - 1];
+    addQuad([-k1, yk1, z1], [k1, yk1, z1], [hb1, yd1, z1], [-hb1, yd1, z1], HULL_BOTTOM, 0);
+    addQuad([-hb1, yd1, z1], [hb1, yd1, z1], [hb1, ys1, z1], [-hb1, ys1, z1], HULL_WOOD, 1);
+  }
+
+  // Low aft deckhouse, aft wheelhouse, dark bridge glass, exhaust stack and short aft mast.
+  addBox(4.6, 1.90, 5.4, 0, 2.75, -9.6, 0xddd4c2, 0, true);
+  addBox(3.9, 1.55, 3.2, 0, 4.45, -8.5, 0xeae4d6, 0, true);
+  addBox(4.3, 0.20, 3.6, 0, 5.30, -8.4, 0x4b3f34, 0, true);
+  addBox(4.02, 0.62, 3.32, 0, 4.62, -8.4, 0x1b242d, 0, true);
+  addBox(0.62, 2.10, 0.62, 0, 4.65, -11.5, 0x3a3d42, 0, true);
+  addBox(0.18, 2.80, 0.18, 0, 6.75, -9.0, 0x7c5a38, 0, true);
+
+  // Mid-foredeck net hold coaming and forward stow-net winch drum.
+  addBox(3.6, 0.85, 4.6, 0, 2.30, -0.8, 0x555c4e, 0, true);
+  addBox(2.8, 1.05, 1.3, 0, 2.72, 5.2, 0x323b44, 0, true);
+
+  // Twin forward stowing derricks: two raked timber booms with cross-spreaders, forestays and backstays.
+  const BOOM_COL = 0xa6743c;
+  const CROSS_COL = 0x8c5e30;
+  const STAY_COL = 0x2b3036;
+  for (const side of [-1, 1]) {
+    addBeam([side * 1.85, 2.15, 4.2], [side * 2.65, 10.6, 12.2], 0.22, BOOM_COL, 0, true);
+    // Forestay down to the high bow stem
+    addBeam([side * 2.60, 10.3, 11.9], [side * 0.42, 5.10, 14.5], 0.065, STAY_COL, 0, false);
+    // Backstay aft to amidships bulwark
+    addBeam([side * 2.60, 10.3, 11.9], [side * 3.45, 2.85, -1.5], 0.065, STAY_COL, 0, false);
+  }
+  // Upper spreader and lower yoke linking the twin booms
+  addBeam([-2.55, 9.5, 11.1], [2.55, 9.5, 11.1], 0.14, CROSS_COL, 0, false);
+  addBeam([-2.15, 5.4, 7.2], [2.15, 5.4, 7.2], 0.12, CROSS_COL, 0, false);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** COLREG light and day-shape mounts for a Zhoushan stow-net boat of the given spec. */
+export function stowNetMounts(spec) {
+  const L = spec.L ?? REF_L;
+  const B = spec.B ?? REF_B;
+  const sx = B / REF_B;
+  const sy = L / REF_L;
+  const sz = L / REF_L;
+  const step = L >= 20 ? 2 : 1;
+  return {
+    mastheadFwd: [0, 10.4 * sy, 11.1 * sz],
+    mastheadAft: [0, 8.4 * sy, -9.0 * sz],
+    side: { x: 2.1 * sx, y: 4.5 * sy, z: -7.5 * sz },
+    stern: [0, 3.0 * sy, -14.6 * sz],
+    stack: { x: 0, z: -9.0 * sz, top: 8.2 * sy, step },
+    // Rule 30: all-round white anchor light on the forward derrick cross-spreader, anchor ball suspended beneath it.
+    anchorFwd: [0, 10.0 * sy, 11.1 * sz],
+    anchorAft: [0, 6.4 * sy, -11.5 * sz],
+    shapes: { x: 0, z: 11.1 * sz, top: 8.1 * sy, step: 1.2 * sy },
+    eye: [0, 4.7 * sy, -6.8 * sz],
+    vertStep: step
+  };
+}
+
+/**
+ * Builds a single near Zhoushan stow-net boat (`stow_net`, ~206 tris, 1 draw call)
+ * returning the same `{ group, mounts, spec, dispose }` shape as `buildShip`.
+ */
+export function buildStowNet(THREE, spec, materials) {
+  const geo = buildStowNetHullGeometry(THREE);
+  const tint = new THREE.Color(stowHullColorHex({ spec }));
+  const col = geo.getAttribute('color');
+  const uv = geo.getAttribute('uv');
+  for (let i = 0; i < col.count; i++) {
+    if (uv.getX(i) > 0.5) {
+      col.setXYZ(i, col.getX(i) * tint.r, col.getY(i) * tint.g, col.getZ(i) * tint.b);
+    }
+  }
+  col.needsUpdate = true;
+  const sx = (spec.B ?? REF_B) / REF_B;
+  const sy = (spec.L ?? REF_L) / REF_L;
+  const mesh = new THREE.Mesh(geo, materials.paint);
+  mesh.name = 'stow_net';
+  mesh.scale.set(sx, sy, sy);
+  mesh.userData.model = 'stow_net';
+  const group = new THREE.Group();
+  group.name = 'stow_net';
+  group.add(mesh);
+  return {
+    group,
+    mounts: stowNetMounts(spec),
+    spec,
+    dispose() {
+      group.removeFromParent();
+      geo.dispose();
+    }
+  };
+}
+
 const WALL_VERT = /* glsl */`
   attribute float aSize;
   attribute vec4 aColor;
@@ -293,6 +526,20 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   if (hullMesh.instanceColor) hullMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   group.add(hullMesh);
 
+  /* ── 1b. Instanced far stow-net boat hulls (1 DC, shared material) ──── */
+
+  const stowHullGeo = buildStowNetHullGeometry(THREE);
+  const stowHullMesh = new THREE.InstancedMesh(stowHullGeo, hullMat, MAX_STOW_HULLS);
+  stowHullMesh.name = 'fishing-fleet-stow-far';
+  stowHullMesh.frustumCulled = false;
+  stowHullMesh.count = 0;
+  stowHullMesh.visible = false;
+  stowHullMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const _initStowCol = new THREE.Color(STOW_HULL_PALETTE[0]);
+  for (let i = 0; i < MAX_STOW_HULLS; i++) stowHullMesh.setColorAt(i, _initStowCol);
+  if (stowHullMesh.instanceColor) stowHullMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  group.add(stowHullMesh);
+
   /* ── 2. Night "wall of lights" + Lite far Rule 26 batch (1 DC) ──────── */
 
   const ptPos = new Float32Array(MAX_LIGHT_POINTS * 3);
@@ -346,6 +593,17 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   const _losPt = [0, 0, 0];
   const _cDeck = new THREE.Color(0xfff0cc);
   const _palette = FLEET_HULL_PALETTE.map((hex) => new THREE.Color(hex));
+  const _stowPalette = STOW_HULL_PALETTE.map((hex) => new THREE.Color(hex));
+  const reducedMotion = typeof globalThis.matchMedia === 'function'
+    && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Cached subset of stow-net marker buoys that carry a weak white night flashing light (rebuilt only on markerStamp change).
+  const litMarkers = Array.from({ length: MAX_MARKERS }, () => ({
+    id: 0, x: 0, z: 0, phase: 0, period: 3.0, sight: 1, sightNext: 0
+  }));
+  let litMarkerCount = 0;
+  let lastMarkerStamp = -1;
+  let lastMarkersRef = null;
 
   // Pre-allocated reflection proxies for batched / handed-off Rule 26 lights (zero per-frame allocs).
   const sprites = [];
@@ -360,8 +618,10 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   });
 
   let farCount = 0;
+  let stowFarCount = 0;
   let nearCount = 0;
   let pointCount = 0;
+  let markerLightPoints = 0;
   let reflectCount = 0;
 
   function emitPoint(x, y, z, r, g, b, a, sizePx) {
@@ -392,13 +652,20 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
   function clear() {
     farCount = 0;
+    stowFarCount = 0;
     nearCount = 0;
     pointCount = 0;
+    markerLightPoints = 0;
     reflectCount = 0;
+    litMarkerCount = 0;
+    lastMarkerStamp = -1;
+    lastMarkersRef = null;
     sprites.length = 0;
     _all.length = 0;
     hullMesh.count = 0;
     hullMesh.visible = false;
+    stowHullMesh.count = 0;
+    stowHullMesh.visible = false;
     ptGeo.setDrawRange(0, 0);
     wallPoints.visible = false;
   }
@@ -407,8 +674,10 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     group,
     sprites,
     get farCount() { return farCount; },
+    get stowFarCount() { return stowFarCount; },
     get nearCount() { return nearCount; },
     get lightPoints() { return pointCount; },
+    get markerLightPoints() { return markerLightPoints; },
     /**
      * Updates fleet hull LODs (near full model vs far instanced hull) and the
      * 1-DC night horizon light layer. Must run after `place()` and
@@ -447,10 +716,13 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       const showShapes = dayMix > 0.35;
 
       let instIdx = 0;
+      let stowInstIdx = 0;
       let deckChecks = 0;
       farCount = 0;
+      stowFarCount = 0;
       nearCount = 0;
       pointCount = 0;
+      markerLightPoints = 0;
       reflectCount = 0;
       allCount = 0;
       visuals.forEach(collect);
@@ -485,13 +757,26 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
         if (isFar) {
           farCount++;
-          if (inView && instIdx < MAX_FLEET_HULLS && isFarHullVisible(viewDepth, fogFar)) {
-            _scl.set(s.spec.B / REF_B, s.spec.L / REF_L, s.spec.L / REF_L);
-            _m4.compose(v.holder.position, v.holder.quaternion, _scl);
-            hullMesh.setMatrixAt(instIdx, _m4);
-            const seed = Math.abs((s.spec.seed ?? s.id ?? 0) | 0);
-            hullMesh.setColorAt(instIdx, _palette[seed % _palette.length]);
-            instIdx++;
+          const isStow = s.gear?.kind === 'stow';
+          if (isStow) stowFarCount++;
+          if (inView && isFarHullVisible(viewDepth, fogFar)) {
+            if (isStow) {
+              if (stowInstIdx < MAX_STOW_HULLS) {
+                _scl.set(s.spec.B / REF_B, s.spec.L / REF_L, s.spec.L / REF_L);
+                _m4.compose(v.holder.position, v.holder.quaternion, _scl);
+                stowHullMesh.setMatrixAt(stowInstIdx, _m4);
+                const seed = Math.abs((s.spec.seed ?? s.id ?? 0) | 0);
+                stowHullMesh.setColorAt(stowInstIdx, _stowPalette[seed % _stowPalette.length]);
+                stowInstIdx++;
+              }
+            } else if (instIdx < MAX_FLEET_HULLS) {
+              _scl.set(s.spec.B / REF_B, s.spec.L / REF_L, s.spec.L / REF_L);
+              _m4.compose(v.holder.position, v.holder.quaternion, _scl);
+              hullMesh.setMatrixAt(instIdx, _m4);
+              const seed = Math.abs((s.spec.seed ?? s.id ?? 0) | 0);
+              hullMesh.setColorAt(instIdx, _palette[seed % _palette.length]);
+              instIdx++;
+            }
           }
         } else {
           nearCount++;
@@ -591,8 +876,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
           }
         }
 
-        // Warm working deck glow (Full FX, night-only, line-of-sight occluded).
-        if (!isLite && showWall && inView && farFade > 0) {
+        // Warm working deck glow (Full FX, night-only, line-of-sight occluded; fishing vessels only, not anchored stow-net boats).
+        if (!isLite && showWall && inView && farFade > 0 && (topLight || midLight)) {
           const pairRange = topLight?.range || midLight?.range || (2 * NM);
           const pairWallW = smooth(pairRange * 1.05, pairRange * 1.6, d3);
           if (pairWallW > 0.01) {
@@ -626,12 +911,81 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
         }
       }
 
+      // Weak white flashing lights on a subset of stow-net marker buoys at night (rebuilt only on markerStamp change).
+      const markers = opts.markers ?? null;
+      const mStamp = opts.markerStamp ?? 0;
+      if (markers !== lastMarkersRef || mStamp !== lastMarkerStamp) {
+        lastMarkersRef = markers;
+        lastMarkerStamp = mStamp;
+        litMarkerCount = 0;
+        if (markers && markers.length > 0) {
+          for (let i = 0, n = markers.length; i < n && litMarkerCount < MAX_MARKERS; i++) {
+            const m = markers[i];
+            if (!markerHasNightLight(m.id)) continue;
+            const h = Math.imul((m.id | 0), 2654435761) >>> 0;
+            const rec = litMarkers[litMarkerCount++];
+            rec.id = m.id;
+            rec.x = -m.e;
+            rec.z = m.n;
+            rec.phase = ((h >>> 8) & 1023) / 1024;
+            rec.period = 2.4 + ((h >>> 18) & 15) * 0.12;
+            rec.sight = 1;
+            rec.sightNext = 0;
+          }
+        }
+      }
+      if (showWall && litMarkerCount > 0) {
+        const range2 = STOW_RANGE_M * STOW_RANGE_M;
+        const mFovBoost = Math.sqrt(clamp(fovBoost, 0.7, 4.0));
+        for (let i = 0; i < litMarkerCount; i++) {
+          const m = litMarkers[i];
+          const dx = m.x - camX;
+          const dz = m.z - camZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > range2) continue;
+          const ahead = dx * fx + dz * fz;
+          const lat = Math.abs(-dx * fz + dz * fx);
+          if (ahead <= -10 || lat > Math.max(0, ahead) * tanHalfH + 30) continue;
+          const vz = dx * _fwd.x + (3.65 - camY) * _fwd.y + dz * _fwd.z;
+          if (vz <= 0.5) continue;
+          let flash;
+          if (reducedMotion) {
+            flash = 0.52;
+          } else {
+            const u = ((elapsed / m.period) + m.phase) % 1;
+            flash = u < 0.24 ? 1.0 : (u < 0.30 ? 0.35 : 0.0);
+          }
+          if (flash <= 0.01) continue;
+          if (lineOfSight && elapsed >= m.sightNext) {
+            _losPt[0] = m.x; _losPt[1] = 3.65; _losPt[2] = m.z;
+            m.sight = lineOfSight(_losPt) ? 1 : 0;
+            m.sightNext = elapsed + 0.5 + (m.id & 7) * 0.04;
+          }
+          if (m.sight === 0) continue;
+          const d = Math.sqrt(d2);
+          const rangeFade = 1 - smooth(STOW_RANGE_M * 0.72, STOW_RANGE_M, d);
+          const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, d) : 1;
+          const a = wallLit * rangeFade * fogFade * flash * 0.70;
+          if (a <= 0.015) continue;
+          const sizePx = clamp((2.8 + 2.2 * (1 - smooth(120, STOW_RANGE_M, d))) * mFovBoost, 2.2, 9.5);
+          emitPoint(m.x, 3.65, m.z, 0.94, 0.96, 1.0, a, sizePx);
+          markerLightPoints++;
+        }
+      }
+
       sprites.length = reflectCount;
       hullMesh.count = instIdx;
       hullMesh.visible = instIdx > 0;
       if (instIdx > 0) {
         hullMesh.instanceMatrix.needsUpdate = true;
         if (hullMesh.instanceColor) hullMesh.instanceColor.needsUpdate = true;
+      }
+
+      stowHullMesh.count = stowInstIdx;
+      stowHullMesh.visible = stowInstIdx > 0;
+      if (stowInstIdx > 0) {
+        stowHullMesh.instanceMatrix.needsUpdate = true;
+        if (stowHullMesh.instanceColor) stowHullMesh.instanceColor.needsUpdate = true;
       }
 
       ptUniforms.uPixelRatio.value = pixelRatio;
@@ -649,6 +1003,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       group.removeFromParent();
       hullMesh.dispose();
       hullGeo.dispose();
+      stowHullMesh.dispose();
+      stowHullGeo.dispose();
       hullMat.dispose();
       ptGeo.dispose();
       ptMat.dispose();

@@ -1294,8 +1294,16 @@ try {
     // The target filter (js/target-filter.js): off as it starts; on, sleeping targets beyond 3 NM are
     // hidden and counted, none dangerous or activated among them; the choice kept.
     assert.equal(await page.evaluate(() => bridge3d.hiddenTargets), 0);
-    await page.evaluate(() => bridge3d.setTargetFilter({ on: true, rangeNm: 3 }));
+    await page.click('.ec-instant [data-act="filter"]');
+    await page.click('#ec-filter [data-filter="rangeNm"][value="3"]');
+    await page.getByRole('switch', { name: 'Target filter' }).press('Space');
     await page.waitForFunction(() => bridge3d.hiddenTargets > 0, null, { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => {
+      const chips = document.querySelectorAll('.filter-chip');
+      return chips.length === 2 && [...chips].every((el) => el.offsetWidth && el.textContent === `FLT · ${bridge3d.hiddenTargets} HID`);
+    }), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.querySelector('#ec-filter').hidden && document.activeElement.dataset.act === 'filter'), true);
     const flt = await page.evaluate(() => {
       const shown = new Set(bridge3d.shownTargets.map((t) => t.id));
       const gone = bridge3d.sensorTargets.filter((t) => !shown.has(t.id));
@@ -1303,6 +1311,28 @@ try {
     });
     assert.deepEqual(flt, { kept: true, stored: true });
     await page.evaluate(() => { bridge3d.setTargetFilter({ on: false }); localStorage.removeItem('bridge3d.targetFilter'); });
+    await page.waitForSelector('.filter-chip:not([hidden])', { state: 'detached', timeout: T(5000) });
+    // Stow nets in 3D: move within 1 NM of a stow-net group and check boat, stakes and marker flags.
+    const hasStow = await page.evaluate(() => {
+      const ss = bridge3d.session, g = ss.agents.groups.find((x) => x.gear?.kind === 'stow');
+      if (!g) return false;
+      const b = g.gear.bearing * Math.PI / 180;
+      ss.own.e = g.ce - Math.sin(b) * 320;
+      ss.own.n = g.cn - Math.cos(b) * 320;
+      ss.own.heading = g.gear.bearing;
+      ss.own.pose0 = null;
+      ss.step(1.2);
+      return true;
+    });
+    if (hasStow) {
+      await page.waitForFunction(() => bridge3d.view3d.gear.stowStakes > 0 && bridge3d.view3d.gear.stowFlags > 0, null, { timeout: T(5000) });
+      const stow3d = await page.evaluate(() => ({
+        boat: !!bridge3d.view3d.scene.scene.getObjectByName('stow_net'),
+        stakes: bridge3d.view3d.gear.stowStakes > 0,
+        flags: bridge3d.view3d.gear.stowFlags > 0
+      }));
+      assert.deepEqual(stow3d, { boat: true, stakes: true, flags: true });
+    }
   });
 
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {

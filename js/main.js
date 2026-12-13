@@ -98,6 +98,7 @@ app.targetFilter = loadTargetFilter();
 /** Sets the target filter and keeps the choice. */
 app.setTargetFilter = (next) => {
   const f = app.targetFilter.set(next);
+  app.ecdis?.syncFilter(f);
   try { localStorage.setItem(FILTER_GUIDE.storageKey, JSON.stringify(storedSettings(f))); } catch { /* storage off */ }
   return f;
 };
@@ -1266,7 +1267,7 @@ function paintRadarTarget() {
     const at = rows.findIndex(([k]) => k === 'TCPA');
     rows.splice(at < 0 ? rows.length : at + 1, 0, ['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
   }
-  const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === 'TYPE' ? ' class="tgt-type"' : ''}>${esc(v)}</dd>`).join('');
   if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
   $('#radar-tgt').classList.toggle('is-danger', !!t?.dangerous);
 }
@@ -1497,6 +1498,19 @@ function pollPad(s) {
 
 /* ── Frame loop ───────────────────────────────────────────────────────── */
 
+let filterChips, lastHidden = -1;
+function paintFilterChips() {
+  // Zero hidden is still a filtered picture. Only rewrite the labels when the count changes.
+  const count = app.targetFilter.settings.on ? app.hiddenTargets : -1;
+  if (count === lastHidden) return;
+  lastHidden = count;
+  const text = count < 0 ? '' : `FLT · ${count} HID`;
+  for (const chip of filterChips) {
+    chip.hidden = count < 0;
+    chip.textContent = text;
+  }
+}
+
 let readoutClock = 0;
 function loop() {
   requestAnimationFrame(loop);
@@ -1542,6 +1556,7 @@ function frame() {
   const shown = view.shown;
   app.shownTargets = shown;
   app.hiddenTargets = view.hidden;
+  paintFilterChips();
   // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
   const blink = (app.blink ??= new Set());
   blink.clear();
@@ -2826,10 +2841,13 @@ async function boot() {
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'), {
   onAck: () => acknowledge(null, { at: 'ecdis' }),
+  onFilter: app.setTargetFilter,
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
   onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); }
 });
+  app.ecdis.syncFilter(app.targetFilter.settings);
+  filterChips = $$('.filter-chip');
 // Browsers only start audio from a user gesture.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });

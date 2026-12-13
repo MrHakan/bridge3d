@@ -3,6 +3,7 @@
    --------------------------------------------------------------------------
    The radar and the ECDIS draw AIS targets and tracked radar targets with
    the same symbols, after IEC 62288 (SN/Circ.243):
+     AIS net buoy   AtoN diamond with a centre dot, no vector
      AIS sleeping   small triangle on heading (COG when HDG is missing)
      AIS activated  triangle, heading line with a turn flag, dashed COG/SOG vector
      TT acquiring   broken circle; acquired automatically: bold, red, flashing until acknowledged
@@ -65,10 +66,33 @@ export function drawTargetSymbol(ctx, t, o) {
   const vecLen = Math.hypot(ve, vn) * 60 * o.vectorMin * o.pxPerM;
 
   let half;
-  if (t.kind === 'ais') {
+  if (t.netBuoy) {
+    // A net marker reports a position, not a ship's heading or motion.
+    half = 5 * dpr;
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(x, y - half);
+    ctx.lineTo(x + half, y);
+    ctx.lineTo(x, y + half);
+    ctx.lineTo(x - half, y);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 1.15 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+    if (lost) cross(ctx, x, y, 7 * dpr, 1.6 * dpr);
+    if (o.selected) {
+      ctx.font = labelFont;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NET', x + 14 * dpr, y);
+    }
+  } else if (t.kind === 'ais') {
     const sleeping = t.state === 'sleeping';
-    const h = (sleeping ? 11.5 : danger ? 18 : 16.5) * dpr;
-    const b = (sleeping ? 6.8 : danger ? 10.4 : 9.5) * dpr;
+    const compact = sleeping && !danger && t.compact;
+    if (compact) ctx.globalAlpha = 0.55;
+    const h = (compact ? 6.5 : sleeping ? 11.5 : danger ? 18 : 16.5) * dpr;
+    const b = (compact ? 4 : sleeping ? 6.8 : danger ? 10.4 : 9.5) * dpr;
     half = h / 2;
     const a = ((t.hdg ?? t.cog) - up) * RAD;
     const s = Math.sin(a), c = Math.cos(a);
@@ -283,6 +307,7 @@ export function targetData(t) {
   if (t.kind === 'ais') {
     rows.push(['NAME', t.static.name || '—'], ['MMSI', String(t.mmsi)], ['CALL', t.static.callsign || '—'],
       ['AIS', `Class ${t.static.cls}${t.tt ? ` · TT ${t.tt}` : ''} · ${Math.round(t.age)} s`]);
+    if (t.netBuoy) rows.push(['TYPE', 'AIS net buoy (from its particulars)']);
   } else rows.push(['TT', `No. ${t.number}`]);
   rows.push(['BRG', `${pad3(t.bearing)}°T`], ['RNG', nm(t.range)]);
   if (t.kind === 'tt' && t.state === 'acquiring') {
