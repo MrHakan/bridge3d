@@ -21,6 +21,7 @@ import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
 import { withDeepWater } from './deepwater.js';
 import { DOVER_TIDE } from '../tide.js';
 import { createFleet, FLEET_GUIDE } from '../fishing.js';
+import { laneJoin } from '../route.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -89,11 +90,30 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
 
 const FICTIONAL = withDeepWater(SCENARIOS.strait);
 
+/**
+ * Own ship's start on the exercise's passage plan (route.js `laneRoute`, along the lane whose
+ * direction is 'north'). She is moved onto the line of that lane if she starts abreast of it, or if
+ * `snap` (a start the area names on the lane's line carried back). She then heads for the plan's
+ * first waypoint, so she starts on its track and on its course. Without the lane, the pose is unchanged.
+ */
+function onPlan(tss, { e, n, heading }, snap) {
+  const line = tss?.lanes?.find((l) => l.direction === 'north')?.line;
+  if (!(line?.length >= 4)) return { e, n, heading };
+  const pts = [];
+  for (let k = 0; k < line.length; k += 2) pts.push([line[k], line[k + 1]]);
+  const j = laneJoin(pts, e, n);
+  if (snap || (j.at >= 0 && j.at <= j.length)) ({ e, n } = j);
+  const [we, wn] = pts[laneJoin(pts, e, n).k];
+  return { e, n, heading: norm360(Math.atan2(we - e, wn - n) / RAD) };
+}
+
 export function makeArea(chart, gridData) {
   const sample = createSampler(chart.grid, gridData);
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
   // The fictional strait is colreg3d's, with this simulator's bank and deep-water routes under it.
-  const scenario = chart.id === 'fictional' ? FICTIONAL : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
+  // colreg3d's start there heads due north; here she heads for the passage plan's first waypoint.
+  const fictional = () => Object.freeze({ ...FICTIONAL, start: (spec) => { const p = FICTIONAL.start(spec); return { ...p, ...onPlan(chart.tss, p, false) }; } });
+  const scenario = chart.id === 'fictional' ? fictional() : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
@@ -481,18 +501,11 @@ function straitScenario(chart, sample) {
       return p.dist > 600 && p.dist < axis.length - 600 && Math.abs(p.lateral) < p.half + 300;
     },
     start: (spec) => {
-      if (cfg.startAt) {
-        // On the line of the lane she is to join, heading along it.
-        const [e, n] = P.toEN(...cfg.startAt), lane = chartLane('north', 0, { ext: cfg.laneExt });
-        let heading = axis.at(START).heading;
-        for (let k = 0; k + 1 < lane.length; k++) {
-          if (Math.hypot(lane[k][0] - e, lane[k][1] - n) < 400) { heading = norm360(Math.atan2(lane[k + 1][0] - lane[k][0], lane[k + 1][1] - lane[k][1]) / RAD); break; }
-        }
-        return { e, n, heading, telegraph: spec.L > 60 ? 3 : 2 };
-      }
-      const p = axis.at(START);
-      const off = 0.45 * Math.max(60, p.half - 140);
-      return { e: p.e + p.un * off, n: p.n - p.ue * off, heading: p.heading, telegraph: spec.L > 60 ? 3 : 2 };
+      // A named start (`startAt`) is put on the line of the lane she is to join. Otherwise she starts
+      // on the starboard side of the strait's axis. Either way she heads along the passage plan.
+      const p = axis.at(START), off = 0.45 * Math.max(60, p.half - 140);
+      const [e, n] = cfg.startAt ? P.toEN(...cfg.startAt) : [p.e + p.un * off, p.n - p.ue * off];
+      return { ...onPlan(tss, { e, n, heading: p.heading }, !!cfg.startAt), telegraph: spec.L > 60 ? 3 : 2 };
     },
     isLand,
     heightAt: (e, n) => sample(e, n),

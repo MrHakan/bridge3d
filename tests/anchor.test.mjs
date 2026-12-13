@@ -372,6 +372,8 @@ test('anchors: at anchor, Rule 35(g) for the fog signal and no give-way part in 
   assert.equal(row.pass, false);
   // Encounters: none opens while she lies at anchor.
   const s = createSession(istanbul, { anchor: 'drill', seed: 3, density: 'heavy' });
+  // Lying stopped, as at anchor: under way she would meet the traffic in the lane.
+  s.setTelegraph(0); s.own.speed = 0;
   s.own.status = 'anchored';
   const lock = Object.getOwnPropertyDescriptor(s.own, 'status');
   Object.defineProperty(s.own, 'status', { get: () => 'anchored', set: () => {}, configurable: true });

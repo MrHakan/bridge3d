@@ -2,8 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { makeArea } from '../js/areas/areas.js';
-import { buildRoute, createMonitor, checkRoute, lookAhead, laneRoute, trackSamples, simplify, bandGap, pointOn, ROUTE_GUIDE } from '../js/route.js';
+import { makeArea, AREA_LIST } from '../js/areas/areas.js';
+import { buildRoute, createMonitor, checkRoute, lookAhead, laneRoute, laneJoin, trackSamples, simplify, bandGap, pointOn, ROUTE_GUIDE } from '../js/route.js';
+import { createSession, STEP } from '../js/sim.js';
+import { overGround } from '../js/colreg/sim-core.js';
 import { createAlertManager, BAM_TIMING } from '../js/bam.js';
 
 function load(id) {
@@ -58,6 +60,48 @@ test('route monitoring: XTD sign, waypoint switching, wheel-over time, end of ro
   assert.ok(m.update({ e: 2100, n: 2000 }).finished, 'past the last waypoint');
   // Monitoring never steps back on its own.
   assert.equal(m.update({ e: 0, n: 100 }).leg, 1);
+});
+
+test('lane join: ahead of her on the line, at a fine angle off it, the first point from before it', () => {
+  // A lane north 0–4000 m, then north-east.
+  const pts = [[0, 0], [0, 1000], [0, 2000], [0, 3000], [0, 4000], [2000, 6000]];
+  // On the line between two points: the next one ahead, never the nearest one abeam or astern.
+  let j = laneJoin(pts, 0, 1960);
+  assert.equal(j.k, 3, 'the point at 2000 m is within 50 m: the one after it');
+  near(j.off, 0, 1e-9, 'on the line');
+  near(j.heading, 0, 1e-9, 'heading north');
+  assert.equal(laneJoin(pts, 0, 1400).k, 2);
+  // 300 m off: at least 900 m on from abeam, closing at under 18.5°.
+  j = laneJoin(pts, 300, 1400);
+  near(j.off, 300, 1e-9, 'off the line');
+  assert.deepEqual([j.e, j.n], [0, 1400]);
+  assert.equal(j.k, 3);
+  assert.ok(Math.atan2(300, pts[j.k][1] - 1400) * 180 / Math.PI < 18.5);
+  // Before the line: on it carried back, she steers for its first point.
+  j = laneJoin(pts, 40, -5000);
+  assert.equal(j.k, 0);
+  near(j.at, -5000, 1e-9, 'along the line, before it');
+  assert.deepEqual([j.e, j.n], [0, -5000]);
+  // Past the end: the last point.
+  assert.equal(laneJoin(pts, 2500, 6500).k, pts.length - 1);
+});
+
+test('every strait: she starts on her passage plan\'s track and course, and holds it a minute without an order', () => {
+  for (const { id } of AREA_LIST.filter((a) => !a.generated)) {
+    const area = load(id);
+    const s = createSession(area, { seed: 3, density: 'light' });
+    const plan = laneRoute(area, s.own, { direction: s.scenario.routeDirection ?? 'north' });
+    const m = createMonitor(plan).locate(s.own.e, s.own.n);
+    const r = m.update(s.own);
+    near(r.xtd, 0, 0.5, `${id}: XTD at the start`);
+    const off = ((s.own.heading - r.course + 540) % 360) - 180;
+    near(off, 0, 0.1, `${id}: heading ${s.own.heading.toFixed(1)}° on a ${r.course.toFixed(1)}° leg`);
+    assert.ok(area.depthAt(s.own.e, s.own.n) > s.own.spec.T + 2, `${id}: in deep water`);
+    // Wheel amidships: only the set moves her off the track, and not past its limit in a minute.
+    for (let t = 0; t < 60; t += STEP) s.step(STEP);
+    const [cog, sog] = overGround(s.own), q = m.update(s.own, { sog, cog });
+    assert.ok(Math.abs(q.xtd) < q.xtdLimit / 2, `${id}: XTD ${q.xtd.toFixed(0)} m after a minute (limit ${q.xtdLimit} m)`);
+  }
 });
 
 test('route check finds land, the safety contour and separation zones; the lane plans pass', () => {

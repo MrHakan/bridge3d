@@ -149,7 +149,8 @@ test('net exercise: host and stations see each other on AIS, under one clock; pa
     // The host has her where her station has her.
     const onHost = x.host.world.shipOf(seat.seat);
     assert.ok(Math.hypot(onHost.e - s.session.own.e, onHost.n - s.session.own.n) < 30, `trainee ${i} on the host within 30 m`);
-    assert.ok(Math.hypot(s.session.own.e - seat.start.e, s.session.own.n - seat.start.n) > 20, 'and she made way');
+    // Through the water: over the ground the Bosphorus's current holds her back in her first minute.
+    assert.ok(s.session.own.speed > 0.5, 'and she made way');
   }
   // The host pauses: every station stops. The host warps: every station follows.
   hs.paused = true;
