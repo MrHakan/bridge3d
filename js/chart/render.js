@@ -589,8 +589,11 @@ export function createChartRenderer(canvas) {
     if (show('soundings')) {
       const need = [300, 600, 1200, 2400].find((sp) => sp >= view.scale * 55) ?? Infinity;
       if (need !== Infinity) {
+        // Culled by the world's bounds first (a circle round the view's centre holding the screen): only those
+        // near enough projected.
+        const R = (Math.hypot(w, h) * 0.5 + 10) * view.scale;
         for (const s of chart.soundings) {
-          if (s[3] < need) continue;
+          if (s[3] < need || Math.abs(s[0] - view.ce) > R || Math.abs(s[1] - view.cn) > R) continue;
           const p = ws(s[0], s[1]);
           if (!onScreen(p, 10)) continue;
           const { whole, tenth } = soundingParts(s[2]);

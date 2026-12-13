@@ -369,9 +369,13 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     }
     return `no land, ${contour} m safety contour, separation zone or separation line found at the points checked across each leg's corridor`;
   }
+  // The heights the shown check read (the chart's, and a basin's tiles): when they change it is run again.
+  let checkChart = null, checkBasin = null;
+  const revised = () => (st.area.chart?.rev ?? 0) !== checkChart || (st.area.basin?.rev ?? 0) !== checkBasin;
   function runCheck() {
     const p = st.plan;
     if (!p.route) return;
+    checkChart = st.area.chart?.rev ?? 0; checkBasin = st.area.basin?.rev ?? 0;
     p.checks = checkRoute(p.route, st.area, st.settings);
     out.check.innerHTML = p.checks.length
       ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
@@ -690,6 +694,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   function update(dt, extra = {}) {
     if (!session || !st.area) return;
+    // A route check shown against heights since revised (tiles come or let go) no longer holds: check again.
+    if (checkChart !== null && out.check.childElementCount && st.plan.route && revised()) runCheck();
     const own = session.own;
     const sen = session.sensors();
     const { w, h } = renderer.size.w ? renderer.size : { w: canvas.clientWidth, h: canvas.clientHeight };

@@ -164,6 +164,7 @@ function build(src) {
   };
   // Lights of 10 nm and more on the folio's coasts: the landfall and coasting lights.
   const osm = JSON.parse(readFileSync(`${src}/lights.json`, 'utf8'));
+  if (!Array.isArray(osm.elements) || !osm.elements.length || osm.remark) throw new Error(`med: lights.json is not a whole answer${osm.remark ? `: ${osm.remark}` : ''}`);
   const lights = [], dropped = [];
   const seen = new Set();
   for (const el of osm.elements) {
@@ -171,19 +172,27 @@ function build(src) {
     if (!['light_major', 'light_minor'].includes(type) || !covered(el.lat, el.lon)) continue;
     // A sector is one with both its bearings given: a directional record without them is left out (and
     // reported), never made a light all round; one all round (no bearings at all) is the light itself.
-    const sectors = [];
-    let partial = false, allRound = null;
+    // An indexed record with no bearings is the light all round only where it is the only kind: alone, or
+    // its fellows the same character and colour. With sectors beside it, or another all round different
+    // (a red and a green with no bearings), which is which is not known: left out (and reported).
+    const sectors = [], bare = [];
+    let partial = false;
     for (let s = 1; t[`seamark:light:${s}:character`]; s++) {
       const c = lightCharacter(t, `seamark:light:${s}:`);
       if (!c) continue;
       const a = t[`seamark:light:${s}:sector_start`], b = t[`seamark:light:${s}:sector_end`];
       const from = Number(a), to = Number(b);
-      if (a === undefined && b === undefined) { allRound ??= c; continue; }
+      if (a === undefined && b === undefined) { bare.push(c); continue; }
       if (a === undefined || b === undefined || a.trim() === '' || b.trim() === '' || !Number.isFinite(from) || !Number.isFinite(to)) { partial = true; continue; }
       sectors.push({ ...c, from, to });
     }
-    if (partial) dropped.push(`${t['seamark:name'] ?? t.name ?? el.id} (${el.lat.toFixed(5)}, ${el.lon.toFixed(5)})`);
-    const light = lightCharacter(t) ?? allRound ?? (sectors.length ? { ...sectors[0], range: null } : null);
+    const same = bare.every((c) => c.chart === bare[0].chart && c.colour === bare[0].colour);
+    const ambiguous = bare.length > 0 && (sectors.length > 0 || !same);
+    const allRound = bare.length && !ambiguous ? bare[0] : null;
+    if (partial || ambiguous) dropped.push(`${t['seamark:name'] ?? t.name ?? el.id} (${el.lat.toFixed(5)}, ${el.lon.toFixed(5)})`);
+    const top = lightCharacter(t);
+    if (ambiguous && !top && !sectors.length) continue;
+    const light = top ?? allRound ?? (sectors.length ? { ...sectors[0], range: null } : null);
     if (!light) continue;
     const range = Math.max(light.range ?? 0, ...sectors.map((s) => s.range ?? 0));
     if (range < 10) continue;
@@ -211,9 +220,19 @@ function build(src) {
     ]
   };
   writeFileSync(`${OUT}/manifest.json`, `${JSON.stringify(manifest)}\n`);
-  rmSync(DEST, { recursive: true, force: true });
-  renameSync(OUT, DEST);
-  if (dropped.length) console.log(`med: sectors without both bearings left out of ${dropped.length} lights: ${dropped.join('; ')}`);
+  // Swapped in whole: the old folio set aside, the new renamed into its place, the old back if that fails.
+  const OLD = `${DEST}.old`;
+  rmSync(OLD, { recursive: true, force: true });
+  let had = false;
+  try { renameSync(DEST, OLD); had = true; } catch (err) { if (err.code !== 'ENOENT') throw err; }
+  try {
+    renameSync(OUT, DEST);
+  } catch (err) {
+    if (had) renameSync(OLD, DEST);
+    throw err;
+  }
+  rmSync(OLD, { recursive: true, force: true });
+  if (dropped.length) console.log(`med: records without both bearings, or all round but which is which unknown, left out of ${dropped.length} lights: ${dropped.join('; ')}`);
   const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
   console.log(`med: ${tiles.length} tiles ${kb(tileBytes)}, overview ${ow}×${oh} ${kb(overBytes.length)}, folio ${kb(coverBytes.length)}, `
     + `${lights.length} lights ${kb(JSON.stringify(lights).length)}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);

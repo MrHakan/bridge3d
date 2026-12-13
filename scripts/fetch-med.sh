@@ -20,7 +20,7 @@ for lat in $(seq $S $((N - 1))); do
   for attempt in 1 2 3 4; do
     code=$(curl -s -m 600 -o "$out.part" -w "%{http_code}" "https://dap.ceda.ac.uk/thredds/dodsC/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc.ascii?elevation%5B$J0:$J1%5D%5B$I0:$I1%5D")
     echo "gebco $lat try $attempt -> $code $(wc -c < "$out.part")"
-    if [ "$code" = 200 ] && grep -q "^elevation.lon" "$out.part"; then mv "$out.part" "$out"; ok=1; break; fi
+    if [ "$code" = 200 ] && grep -q "^elevation.lon" "$out.part" && mv "$out.part" "$out"; then ok=1; break; fi
     sleep $((attempt * 15))
   done
   [ $ok = 1 ] || { echo "gebco $lat FAILED"; rm -f "$out.part"; failed=1; }
@@ -32,7 +32,8 @@ fetch() {  # name query min-bytes
       code=$(curl -s -m 300 -A "$UA" -o "$1.json.part" -w "%{http_code}" --data-urlencode "data=$2" "$ep")
       size=$(wc -c < "$1.json.part")
       echo "$1 try $attempt $ep -> $code $size"
-      if [ "$code" = 200 ] && [ "$size" -gt "$3" ] && head -c 50 "$1.json.part" | grep -q '{'; then mv "$1.json.part" "$1.json"; return 0; fi
+      # Whole JSON with its elements, and no remark (Overpass's word of a timeout or a query cut short).
+      if [ "$code" = 200 ] && [ "$size" -gt "$3" ] && node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!Array.isArray(j.elements) || !j.elements.length || j.remark) process.exit(1)' "$1.json.part" 2>/dev/null && mv "$1.json.part" "$1.json"; then return 0; fi
     done
     sleep $wait; wait=$((wait * 2))
   done
@@ -41,5 +42,5 @@ fetch() {  # name query min-bytes
 # Lights of 15 nm nominal range and more round the basin: the landfall and coasting lights.
 fetch lights "[out:json][timeout:280];(node[\"seamark:light:range\"]($S,$W,$N,$E);node[\"seamark:light:1:range\"]($S,$W,$N,$E););out;" 10000 || failed=1
 if [ $failed != 0 ]; then echo "fetch-med FAILED: run it again (what came is kept)"; exit 1; fi
-echo "{\"bbox\":[$S,$W,$N,$E],\"fetched\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > meta.json
+echo "{\"bbox\":[$S,$W,$N,$E],\"fetched\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > meta.json.part && mv meta.json.part meta.json || { echo "fetch-med FAILED: meta.json not written"; exit 1; }
 echo fetch-all-done

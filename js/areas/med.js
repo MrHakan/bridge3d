@@ -44,7 +44,7 @@ export const MED_LEVELS = Object.freeze([2, 5, 10, 20, 30, 50, 100, 200]);
  * through (m) and how far her route is looked along (m); and how long a voyage's start waits for its tiles
  * (`tileWaitMs`: one that comes later is drawn when it comes).
  */
-export const MED_GUIDE = Object.freeze({ near: 1, far: 4, keep: 16, simplify: 0.2, soundEvery: 6, trafficDepth: 15, routeM: 60000, terrainM: 40000, terrainStep: 250, tileWaitMs: 8000 });
+export const MED_GUIDE = Object.freeze({ near: 1, far: 4, keep: 16, simplify: 0.2, soundEvery: 6, trafficDepth: 15, routeM: 60000, terrainM: 40000, terrainStep: 250, tileWaitMs: 8000, tileExpireMs: 30000 });
 
 /**
  * The passage plan's guide (js/route.js `ROUTE_GUIDE`): an open-sea passage's cross-track limits, a mile
@@ -66,9 +66,9 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  */
 export const MED_VOYAGES = Object.freeze([
   { id: 'gibraltar-portsaid', label: 'Passage: Gibraltar to Port Said', start: [36.0, -5.25, 75],
-    route: [[36.0, -5.25], [36.55, -2.0], [37.4, 3.0], [37.6, 8.0], [37.55, 10.8], [37.2, 11.9], [35.6, 14.3], [34.45, 24.1], [31.55, 32.3]] },
+    route: [[36.0, -5.25], [36.55, -2.0], [37.4, 3.0], [37.75, 8.0], [37.55, 10.8], [37.2, 11.9], [35.6, 14.3], [34.45, 24.1], [31.55, 32.3]] },
   { id: 'gibraltar-canakkale', label: 'Passage: Gibraltar to the Çanakkale Strait', start: [36.0, -5.25, 75],
-    route: [[36.0, -5.25], [36.55, -2.0], [37.4, 3.0], [37.6, 8.0], [37.55, 10.8], [37.2, 11.9], [36.3, 15.4], [36.1, 22.45], [36.0, 23.15], [36.5, 23.4], [37.0, 23.75], [37.45, 24.15], [37.68, 24.2], [37.8, 24.35], [37.97, 24.64], [38.12, 24.78], [39.3, 25.4], [39.98, 26.02]] },
+    route: [[36.0, -5.25], [36.55, -2.0], [37.4, 3.0], [37.75, 8.0], [37.55, 10.8], [37.2, 11.9], [36.75, 12.6], [36.3, 15.4], [36.1, 22.45], [36.0, 23.15], [36.5, 23.4], [37.0, 23.75], [37.45, 24.15], [37.68, 24.2], [37.8, 24.35], [37.97, 24.64], [38.12, 24.78], [39.3, 25.4], [39.75, 25.75], [39.98, 26.02]] },
   { id: 'free-gibraltar', label: 'Free sailing from the Strait of Gibraltar', start: [36.0, -5.25, 75], route: null },
   { id: 'free-marseille', label: 'Free sailing off Marseille', start: [43.12, 5.25, 150], route: null },
   { id: 'free-malta', label: 'Free sailing off Malta', start: [36.0, 14.65, 90], route: null },
@@ -271,18 +271,18 @@ const DATA = new WeakMap();
  * again in the same turn. So the chart, the 3D ground and the keel always read the same heights. A tile
  * that comes after its batch is published when it comes; one no window wants any more is dropped.
  */
-export function loadMedData({ base = 'data/med/', fetchImpl = globalThis.fetch } = {}) {
+export function loadMedData({ base = 'data/med/', fetchImpl = globalThis.fetch, waitMs = MED_GUIDE.tileWaitMs, expireMs = MED_GUIDE.tileExpireMs } = {}) {
   let byBase = DATA.get(fetchImpl);
   if (!byBase) DATA.set(fetchImpl, byBase = new Map());
   if (!byBase.has(base)) {
-    const p = openData(base, fetchImpl);
+    const p = openData(base, fetchImpl, { waitMs, expireMs });
     byBase.set(base, p);
     p.catch(() => byBase.delete(base));
   }
   return byBase.get(base);
 }
 
-async function openData(base, fetchImpl) {
+async function openData(base, fetchImpl, { waitMs, expireMs }) {
   const get = async (file, json) => {
     const res = await fetchImpl(`${base}${file}`);
     if (!res.ok) throw new Error(`Mediterranean ${file}: HTTP ${res.status}`);
@@ -304,7 +304,7 @@ async function openData(base, fetchImpl) {
       if (cover[J * OW + I] && !squares[q] && overview[J * OW + I] < 0) squares[q] = 1;
     }
   }
-  const tiles = new Map(), pending = new Map(), staged = new Map(), coarse = new Map(), outside = new Map();
+  const tiles = new Map(), pending = new Map(), staged = new Map(), coarse = new Map(), outside = new Map(), blocks = new Map();
   /** Each user's window (owner → the keys of its squares with tiles), and who is told of new tiles. */
   const windows = new Map(), listeners = new Set();
   let clock = 0;
@@ -314,37 +314,73 @@ async function openData(base, fetchImpl) {
   const block = (j, i) => overview[Math.min(OH - 1, Math.floor(j / Q)) * OW + Math.min(OW - 1, Math.floor(i / Q))];
   const data = {
     manifest, overview, cover, lights, squares, tiles,
+    /** Counts each change of the heights `heightLL` reads: tiles published, or let go. */
+    rev: 0,
     /**
      * A degree square's coast and depth contours from the overview's 1′ heights (`squareContours`: the land,
      * then each of `MED_LEVELS`), kept once made. Each 1′ cell is its 15″ samples' highest, so its depth
-     * areas are never deeper than the tile's.
+     * areas are never deeper than the tile's; and each area holds the whole of every cell in it (its edge
+     * drawn some way into the next cell, not where the heights cross between the cells' centres), so an
+     * islet or a shoal of a single cell is drawn round all of it.
      */
     overviewContours(r, c) {
       const key = r * TC + c;
       let v = coarse.get(key);
       if (!v) {
-        const n = OV + 1, h = new Int16Array(n * n);
+        const n = OV + 1, h = new Int16Array(n * n), up = new Int16Array(n * n);
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = overview[Math.min(OH - 1, r * OV + j) * OW + Math.min(OW - 1, c * OV + i)];
-        v = squareContours(h, n, OV, r, c, [0, ...MED_LEVELS.map((l) => -l)], 0.35);
+        // Per threshold: in or out, 99 against −1, so the edge is 0.99 of the way to the next cell's centre.
+        v = [0, ...MED_LEVELS.map((l) => -l)].map((t) => {
+          for (let k = 0; k < h.length; k++) up[k] = h[k] >= t ? 99 : -1;
+          return squareContours(up, n, OV, r, c, [0], 0.35)[0];
+        });
         coarse.set(key, v);
       }
       return v;
     },
-    /** A degree square's rings of what the chart does not cover (null when it covers it all), kept once made. */
+    /**
+     * A degree square's rings of what the chart does not cover (null when it covers it all), kept once made:
+     * its 1′ cells' own edges (coversLL's), as rectangles of runs of cells, a run carried on while the rows
+     * below have the same.
+     */
     outsideRings(r, c) {
       const key = r * TC + c;
       if (outside.has(key)) return outside.get(key);
-      const n = OV + 1, h = new Int16Array(n * n);
-      let any = false;
-      for (let j = 0; j < n; j++) {
-        for (let i = 0; i < n; i++) {
-          const J = r * OV + j, I = c * OV + i, off = J >= OH || I >= OW || !cover[J * OW + I];
-          h[j * n + i] = off ? 1 : -1;
-          any ||= off;
+      const rings = [], open = new Map();
+      const close = (i0, i1, j0, j1) => {
+        const w0 = LON0 + (c * OV + i0) / OV, w1 = LON0 + (c * OV + i1) / OV, s0 = LAT0 + (r * OV + j0) / OV, s1 = LAT0 + (r * OV + j1) / OV;
+        rings.push([w0, s0, w1, s0, w1, s1, w0, s1]);
+      };
+      for (let j = 0; j <= OV; j++) {
+        const runs = new Map();
+        for (let i = 0; j < OV && i < OV;) {
+          const J = r * OV + j, off = (I) => J >= OH || c * OV + I >= OW || !cover[J * OW + c * OV + I];
+          if (!off(i)) { i++; continue; }
+          const i0 = i;
+          while (i < OV && off(i)) i++;
+          runs.set(`${i0},${i}`, [i0, i]);
         }
+        for (const [k, [i0, i1, j0]] of open) if (!runs.has(k)) { close(i0, i1, j0, j); open.delete(k); }
+        for (const [k, [i0, i1]] of runs) if (!open.has(k)) open.set(k, [i0, i1, j]);
       }
-      const v = any ? squareContours(h, n, OV, r, c, [1], 0.35)[0].rings : null;
+      const v = rings.length ? rings : null;
       outside.set(key, v);
+      return v;
+    },
+    /**
+     * A degree square's contours as heightLL has it where its tile has not come: each 15″ sample its overview
+     * block's highest, contoured as a tile is, so the chart's land and shoals are where she would find them
+     * (an isolated peak of the overview included). Kept once made.
+     */
+    blockContours(r, c) {
+      const key = r * TC + c;
+      let v = blocks.get(key);
+      if (!v) {
+        const h = new Int16Array(N * N);
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) h[j * N + i] = block(r * C + j, c * C + i);
+        v = tileContours(h, r, c, [0, ...MED_LEVELS.map((l) => -l)]);
+        blocks.set(key, v);
+      }
       return v;
     },
     /**
@@ -389,12 +425,15 @@ async function openData(base, fetchImpl) {
       const missing = keys.filter((key) => !tiles.has(key));
       evict();
       if (!missing.length) return null;
-      const batch = Promise.all(missing.map(fetchTile));
-      // The ones that hang are published when they come.
-      batch.then(publish);
+      const fetches = missing.map(fetchTile), batch = Promise.all(fetches);
       let timer = null;
-      const waited = new Promise((done) => { timer = setTimeout(done, MED_GUIDE.tileWaitMs); });
-      return Promise.race([batch, waited]).then(() => { clearTimeout(timer); publish(); });
+      const waited = new Promise((done) => { timer = setTimeout(done, waitMs); });
+      return Promise.race([batch, waited]).then(() => {
+        clearTimeout(timer);
+        publish();
+        // The ones still on their way are published each as it comes.
+        for (const p of fetches) p.then(publish);
+      });
     },
     /** Whether `owner`'s window has the square of `key` (r × cols + c). */
     wants: (owner, key) => !!windows.get(owner)?.has(key),
@@ -405,16 +444,19 @@ async function openData(base, fetchImpl) {
   };
   /** A tile fetched and decoded, held back until its batch is published; nothing when it does not come. */
   function fetchTile(key) {
-    if (pending.has(key)) return pending.get(key);
+    // One that has hung past the guide's `tileExpireMs` is asked for again.
+    const was = pending.get(key);
+    if (was && Date.now() - was.at < expireMs) return was.p;
     const r = Math.floor(key / TC), c = key % TC;
-    const p = get(manifest.files.tile.replace('{r}', r).replace('{c}', c))
+    const entry = { at: Date.now(), p: null };
+    entry.p = get(manifest.files.tile.replace('{r}', r).replace('{c}', c))
       .then(inflate)
-      .then((bytes) => { staged.set(key, { r, c, h: unpackGrid(bytes, N, N), used: clock, contours: null }); })
+      .then((bytes) => { if (!tiles.has(key)) staged.set(key, { r, c, h: unpackGrid(bytes, N, N), used: clock, contours: null }); })
       // A tile that does not come leaves the overview in its place; the next want tries again.
       .catch(() => {})
-      .finally(() => pending.delete(key));
-    pending.set(key, p);
-    return p;
+      .finally(() => { if (pending.get(key) === entry) pending.delete(key); });
+    pending.set(key, entry);
+    return entry.p;
   }
   /** The tiles held back that a window still wants, into use at once; every user told. */
   function publish() {
@@ -428,6 +470,7 @@ async function openData(base, fetchImpl) {
     }
     staged.clear();
     evict();
+    if (keys.length) data.rev++;
     if (keys.length) for (const f of [...listeners]) f(keys);
     return keys.length > 0;
   }
@@ -436,12 +479,19 @@ async function openData(base, fetchImpl) {
     const want = pinned(), cap = MED_GUIDE.keep + want.size;
     if (tiles.size <= cap) return;
     const old = [...tiles.entries()].filter(([k]) => !want.has(k)).sort((a, b) => a[1].used - b[1].used);
-    for (const [k] of old.slice(0, tiles.size - cap)) tiles.delete(k);
+    for (const [k] of old.slice(0, tiles.size - cap)) { tiles.delete(k); data.rev++; }
   }
   return data;
 }
 
 /* ── The area ───────────────────────────────────────────────────────── */
+
+/** Whether `atSea` holds every `step` m along a line from (e0, n0), and at its far end (e1, n1) itself. */
+export function lineAtSea(atSea, e0, n0, e1, n1, step = 25) {
+  const L = Math.hypot(e1 - e0, n1 - n0);
+  for (let d = 0; d < L; d += step) if (!atSea(e0 + (e1 - e0) * d / L, n0 + (n1 - n0) * d / L)) return false;
+  return atSea(e1, n1);
+}
 
 /** Metres along a route of [lat, lon] waypoints, each leg on its own mid-latitude's scale. */
 function routeLegs(route) {
@@ -527,8 +577,9 @@ export function createMedArea(data) {
           const s = MED_GUIDE.soundEvery;
           for (let j = s / 2; j < C; j += s) {
             for (let i = s / 2; i < C; i += s) {
-              const d = t.h[j * N + i];
-              if (d < -1) soundings.push([E(LON0 + (c * C + i + 0.5) / C), Nn(LAT0 + (r * C + j + 0.5) / C), -d, 2400]);
+              const d = t.h[j * N + i], lat = LAT0 + (r * C + j + 0.5) / C, lon = LON0 + (c * C + i + 0.5) / C;
+              // Only where the chart covers: none drawn or picked in no data.
+              if (d < -1 && data.coversLL(lat, lon)) soundings.push([E(lon), Nn(lat), -d, 2400]);
             }
           }
           continue;
@@ -544,8 +595,9 @@ export function createMedArea(data) {
           }
           continue;
         }
-        // Farther off, or a tile not here (yet): the overview's coast and depth areas.
-        const [ground, ...levels] = data.overviewContours(r, c);
+        // Farther off, the overview's coast and depth areas; in her window a tile not here (yet) is drawn as
+        // the physics has it then (blockContours).
+        const [ground, ...levels] = inner && kind === 2 ? data.blockContours(r, c) : data.overviewContours(r, c);
         for (const ring of ground.rings) land.push(toEN(ring));
         for (const line of ground.lines) coast.push(toEN(line));
         levels.forEach((lv, k) => {
@@ -636,7 +688,7 @@ export function createMedArea(data) {
       const barge = tug.tow ? dry.find((x) => x.mode === 'towed' && x !== tug && Math.hypot(x.e - tug.e, x.n - tug.n) < 2000) : null;
       if (!barge) continue;
       const de = barge.e - tug.e, dn = barge.n - tug.n, L = Math.hypot(de, dn) || 1, past = L + tug.spec.L / 2;
-      for (let d = 0; d <= past; d += 50) if (!atSea(tug.e + de / L * d, tug.n + dn / L * d)) return null;
+      if (!lineAtSea(atSea, tug.e, tug.n, tug.e + de / L * past, tug.n + dn / L * past)) return null;
     }
     if (!lead?.route || dry.some((x) => x.towedBy || x.tow)) {
       // A tow (two ships on one line): only where the whole run is clear.
@@ -736,9 +788,9 @@ export function createMedArea(data) {
       area.plannedTrack = voyage.route ? trackIn(to) : null;
       const t = area.plannedTrack;
       startHeading = t ? (Math.atan2(t[2] - t[0], t[3] - t[1]) / RAD + 360) % 360 : voyage.start[2];
-      // Her chart is drawn again whenever tiles of her window come.
-      unlisten ??= data.listen((keys) => { if (keys.some((k) => data.wants(area, k))) refresh(); });
       await data.want(lat, lon, MED_GUIDE.near, area);
+      // Her chart is drawn once now, and again whenever tiles of her window come later.
+      unlisten ??= data.listen((keys) => { if (keys.some((k) => data.wants(area, k))) refresh(); });
       refresh();
       return area;
     },

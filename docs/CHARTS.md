@@ -277,16 +277,20 @@ far too big for one grid):
 | Overview | GEBCO 2026 at 1′ (`overview.bin`, 2580 × 960) | Each cell is the highest of its 15″ samples, so it never reads deeper than the tiles it stands for. Away from the coast (two cells and more from a folio square) it keeps only land or deep water, which is all the start chart reads there. |
 | Folio | One byte for each 1′ cell of the overview (`folio.bin`, 2580 × 960, deflated) | 1: the basin's water (flooded from the box's `seed`, 35°N 18°E, never across a limit) and the land within some 5 km of it; 0: outside the chart, drawn as no data. At run time each degree square is a tile square (in the manifest), open water deeper than the deepest contour (no tile: the overview's soundings), or neither. |
 | Tiles | GEBCO 2026 at its native 15″ (`t/<row>-<col>.bin`, 241 × 241) | Every degree square with land and basin water, or basin water under 500 m (278 of them). A tile's last row and column are its neighbours' first, so contours meet across the seams. Each session wants the 3 × 3 squares round her frame's origin; a batch is published at once when all of it has come (or after 8 s, a late one when it comes), and up to 16 tiles no one wants are kept besides. |
-| Lights | OpenStreetMap (ODbL), `lights.json` | The coast's `light_major` and `light_minor` seamarks of 10 NM range and more (718), with their characters parsed by `js/lights.js`; those whose character does not parse are left out and named in the build's log, and so are sectors without both bearings (never made all round). |
+| Lights | OpenStreetMap (ODbL), `lights.json` | The coast's `light_major` and `light_minor` seamarks of 10 NM range and more (717), with their characters parsed by `js/lights.js`; those whose character does not parse are left out and named in the build's log, and so are sectors without both bearings (never made all round) and records all round with nothing to tell which is the light (a red and a green with no bearings: the light left out). |
 
-The basin's water is a flood fill of GEBCO's sea from the Alboran Sea, so the
-Atlantic, the Black Sea beyond the Çanakkale Strait and the Red Sea beyond Suez
-are outside it. The chart is drawn again in each frame (`js/areas/med.js`
-`refresh`): the tiles' contours, coast and soundings within a square of her
-frame, the overview's coast and depth areas for the longer ranges and where a
-tile has not come (the overview is never deeper than the tiles, so the chart
-never shows water deeper than it is), and outside the folio no data. The
-contours of a tile are worked out once and kept with it.
+The basin's water is a flood fill of GEBCO's sea from the box's seed (35°N
+18°E, the Ionian Sea), so the Atlantic, the Black Sea beyond the Çanakkale
+Strait and the Red Sea beyond Suez are outside it. The chart is drawn again in
+each frame (`js/areas/med.js` `refresh`): within a square of her frame the
+tiles' contours, coast and soundings, and where a tile has not come its
+overview cells' highest at the tile's spacing (the heights the ship reads
+then); for the longer ranges the overview's coast and depth areas, each drawn
+round the whole of every 1′ cell in it (each cell its tile's highest, so an
+islet or shoal of one cell is never lost); and, cell by cell, no data where
+the folio does not cover. These are the GEBCO grid's heights interpolated,
+not a survey: a sounding or a shoal smaller than its cells may not be there.
+The contours of a tile are worked out once and kept with it.
 
 The coastal services are the basin's own (`js/gmdss/med-services.js`): the
 NAVTEX stations of NAVAREA III from the ITU list, the VHF DSC coast stations,

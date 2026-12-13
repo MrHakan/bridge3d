@@ -249,6 +249,8 @@ async function startSession(opts, { brief = false, net = null } = {}) {
     }
     if (!own) app.areas.set(opts.area, area);
   }
+  // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
+  if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,

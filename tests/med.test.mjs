@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import {
-  MED_BOX, MED_VOYAGES, MED_LEVELS, MED_GUIDE, packGrid, unpackGrid, tileContours, loadMedData, createMedArea, loadMed
+  MED_BOX, MED_VOYAGES, MED_LEVELS, MED_GUIDE, packGrid, unpackGrid, tileContours, loadMedData, createMedArea, loadMed, lineAtSea
 } from '../js/areas/med.js';
 import { loadArea } from '../js/areas/areas.js';
 import { metresPerDegree } from '../js/chart/geo.js';
@@ -151,17 +151,20 @@ test('a session\'s chart is drawn again when the tiles of her window come, and a
   assert.ok(Math.abs(own.heading - course) < 1e-9, `${own.heading} against ${course}`);
   // A rebase on to squares whose tiles have not come: drawn from the overview, then again from the tiles,
   // with no call from the session.
-  const other = createMedArea(await loadMedData({ fetchImpl: slow }));
-  const opening = other.begin('free-malta');
-  await new Promise((done) => setTimeout(done, 20));
-  release();
-  await opening;
+  // Only the new window's tiles (round 37.2°N 11.3°E) wait: Malta's come at once.
+  const gated = (u) => { const m = u.match(/t\/(\d+)-(\d+)\.bin/); return m && Math.abs(m[1] - 7) <= 1 && Math.abs(m[2] - 17) <= 1; };
+  const other = createMedArea(await loadMedData({ fetchImpl: (u) => (gated(u) ? gate.then(() => disk(u)) : disk(u)) }));
+  await other.begin('free-malta');
   const s = createSession(other, { seed: 4, density: 'light' });
   s.rebase(37.2, 11.3);
-  const rev = other.chart.rev, coarse = other.chart.land.length;
+  const rev = other.chart.rev, coarse = JSON.stringify(other.chart.contours[20]);
+  assert.ok(other.chart.land.length > 0, 'drawn before its tiles come');
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(other.chart.rev, rev, 'nothing yet');
+  release();
   for (let i = 0; i < 50 && other.chart.rev === rev; i++) await new Promise((done) => setTimeout(done, 10));
   assert.ok(other.chart.rev > rev, 'drawn again when the tiles came');
-  assert.ok(other.chart.land.length > 0 && coarse >= 0);
+  assert.notEqual(JSON.stringify(other.chart.contours[20]), coarse, 'the 20 m areas from the tiles');
   other.close();
 });
 
@@ -197,8 +200,21 @@ test('contours: rings close along the tile\'s edge, and the land they hold is th
 
 test('every voyage starts at sea in the basin; a passage\'s legs keep to water, and a passage plan is checked clear', async () => {
   for (const v of MED_VOYAGES) {
-    const area = await loadMed({ fetchImpl, voyage: v.id });
+    // Cold: data of its own, no tile but her window's, the plan made and checked before any other is asked for.
+    const area = await loadMed({ fetchImpl: diskFetch(), voyage: v.id });
     const own = area.scenario.start({});
+    if (v.route) {
+      const s = createSession(area, { seed: 3, density: 'light' });
+      const plan = laneRoute(area, s.own);
+      assert.ok(plan && plan.waypoints.length >= v.route.length - 1, v.id);
+      const at = createMonitor(plan).locate(s.own.e, s.own.n).update(s.own);
+      assert.ok(Math.abs(at.xtd) < 1, `${v.id}: XTD ${at.xtd} m at the start`);
+      const levels = Object.keys(area.chart.contours).map(Number).sort((a, b) => a - b);
+      const safetyContour = levels.find((l) => l >= s.own.spec.T + 2) ?? levels[levels.length - 1];
+      assert.deepEqual(checkRoute(plan, area, { safetyContour }).map((f) => f.text), [], `${v.id}, ${safetyContour} m contour, cold`);
+      const total = plan.legs.reduce((sum, l) => sum + l.length, 0) / NM;
+      assert.ok(total > 1000, `${v.id}: ${total.toFixed(0)} nm`);
+    }
     assert.ok(area.covers(own.e, own.n), `${v.id}: on the chart`);
     assert.ok(area.depthAt(own.e, own.n) > 40, `${v.id}: ${area.depthAt(own.e, own.n).toFixed(0)} m at the start`);
     assert.equal(!!area.plannedTrack, !!v.route);
@@ -214,18 +230,6 @@ test('every voyage starts at sea in the basin; a passage\'s legs keep to water, 
         assert.ok(-area.basin.heightLL(la, lo) > 18, `${v.id} leg ${k}: ${(-area.basin.heightLL(la, lo)).toFixed(0)} m at ${la.toFixed(3)}, ${lo.toFixed(3)}`);
       }
     }
-    // She starts on the plan, heading along its first leg's track.
-    const s = createSession(area, { seed: 3, density: 'light' });
-    const plan = laneRoute(area, s.own);
-    assert.ok(plan && plan.waypoints.length >= v.route.length - 1, v.id);
-    const at = createMonitor(plan).locate(s.own.e, s.own.n).update(s.own);
-    assert.ok(Math.abs(at.xtd) < 1, `${v.id}: XTD ${at.xtd} m at the start`);
-    // Its corridors: no land, and the plan's own check passes for her draught's contour.
-    const levels = Object.keys(area.chart.contours).map(Number).sort((a, b) => a - b);
-    const safetyContour = levels.find((l) => l >= s.own.spec.T + 2) ?? levels[levels.length - 1];
-    assert.deepEqual(checkRoute(plan, area, { safetyContour }).map((f) => f.text), [], `${v.id}, ${safetyContour} m contour`);
-    const total = plan.legs.reduce((sum, l) => sum + l.length, 0) / NM;
-    assert.ok(total > 1000, `${v.id}: ${total.toFixed(0)} nm`);
     assert.ok(/nm/.test(area.scenario.objective));
   }
 });
@@ -377,4 +381,103 @@ test('a NAVTEX message is signed by the station that sent it, not by its letter:
   for (const m of n.messages) assert.equal(n.frame(m).split('\n')[2], 'CABO DE LA NAO RADIO');
   const a = createNavtex({ seed: 2, mode: 'warning', at: { lat: 37.2, lon: 3.0 }, areaId: 'med', hazard: { e: 0, n: 3000 } });
   assert.deepEqual([a.home.id, a.home.name, a.mrcc], ['B', 'Ain Taya', 'CNOSS ALGER']);
+});
+
+test('a tile that hangs holds back none of its batch: the rest published at the wait, a late one when it comes, and one hung past expiry asked for again', async () => {
+  const disk = diskFetch(), asked = new Map(), gates = new Map();
+  const [lat, lon] = [35.85, 14.62];
+  const r0 = Math.floor(lat - lat0), c0 = Math.floor(lon - lon0);
+  const keys = manifest.tiles.filter(([r, c]) => Math.abs(r - r0) <= 1 && Math.abs(c - c0) <= 1).map(([r, c]) => `${r}-${c}`);
+  assert.ok(keys.length >= 3, keys.join());
+  const [late, hung] = keys;
+  const slowFetch = (u) => {
+    const k = u.match(/t\/(\d+-\d+)\.bin/)?.[1];
+    if (k) asked.set(k, (asked.get(k) ?? 0) + 1);
+    if (k === late || (k === hung && asked.get(k) === 1)) return new Promise((done) => gates.set(k, () => done(disk(u))));
+    return disk(u);
+  };
+  const data = await loadMedData({ fetchImpl: slowFetch, base: './data/med/', waitMs: 30, expireMs: 60 });
+  const told = [];
+  data.listen((k) => told.push(...k));
+  const key = (s) => { const [r, c] = s.split('-').map(Number); return r * cols + c; };
+  await data.want(lat, lon, 1, {});
+  assert.equal(data.tiles.size, keys.length - 2, 'the rest published at the wait');
+  const rev = data.rev;
+  gates.get(late)();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.ok(data.tiles.has(key(late)) && told.includes(key(late)), 'the late one published by itself');
+  assert.ok(data.rev > rev);
+  assert.ok(!data.tiles.has(key(hung)));
+  // Past expiry the hung one is asked for again (and comes).
+  await new Promise((done) => setTimeout(done, 80));
+  await data.want(lat, lon, 1, {});
+  assert.equal(asked.get(hung), 2);
+  assert.ok(data.tiles.has(key(hung)));
+});
+
+test('a single-cell islet off western Crete is drawn as land whether her window has its tile, the tile has not come, or it is in the overview beyond', async () => {
+  const [la, lo] = [35.58541667, 23.47708333];
+  const disk = diskFetch();
+  const fails = (u) => (u.endsWith('/t/5-29.bin') ? Promise.reject(new Error('offline')) : disk(u));
+  // Each its own data (a fetch of its own): no tile held from the case before.
+  for (const [name, fetch, start] of [['tile', (u) => disk(u), [35.7, 23.3, 0]], ['no tile', fails, [35.7, 23.3, 0]], ['overview', (u) => disk(u), [35.55, 25.15, 270]]]) {
+    const area = createMedArea(await loadMedData({ fetchImpl: fetch }));
+    await area.begin({ id: `islet-${name}`, label: 'islet', start, route: null });
+    assert.ok(area.basin.heightLL(la, lo) > 0, `${name}: ${area.basin.heightLL(la, lo)} m`);
+    const p = area.projection, m = metresPerDegree(p.lat0);
+    assert.ok(inside(area.chart.land, (lo - p.lon0) * m.lon, (la - p.lat0) * m.lat), `${name}: drawn as land`);
+    area.close();
+  }
+});
+
+test('no data is drawn where the chart does not cover, cell by cell, and no sounding there: off Cape Spartel', async () => {
+  const g = await loadMed({ fetchImpl, voyage: 'free-gibraltar' });
+  const p = g.projection, m = metresPerDegree(p.lat0), kLat = 1 / m.lat, kLon = 1 / m.lon;
+  const at = (lat, lon) => [(lon - p.lon0) * m.lon, (lat - p.lat0) * m.lat];
+  assert.ok(!g.basin.coversLL(35.85, -6.004));
+  assert.ok(inside(g.chart.noData, ...at(35.85, -6.004)), 'not covered: no data');
+  // Every 1′ cell's centre in the window: in no data exactly when the chart does not cover it.
+  let wrong = 0;
+  for (let lat = 35.0083; lat < 37; lat += 1 / 60) for (let lon = -6.4917; lon < -4; lon += 1 / 60) if (inside(g.chart.noData, ...at(lat, lon)) === g.basin.coversLL(lat, lon)) wrong++;
+  assert.equal(wrong, 0);
+  assert.equal(g.chart.soundings.filter(([e, n]) => !g.basin.coversLL(p.lat0 + n * kLat, p.lon0 + e * kLon)).length, 0);
+});
+
+test('tiles meet at a degree line: the coast of 6-2 and 6-3 ends on -3.5° at the same latitude', () => {
+  const ends = (t, lon) => t[0].lines.flatMap((l) => [0, l.length - 2].filter((k) => Math.abs(l[k] - lon) < 1e-9).map((k) => l[k + 1].toFixed(6))).sort();
+  const a = ends(tileContours(tileOf(6, 2), 6, 2, [0]), -3.5), b = ends(tileContours(tileOf(6, 3), 6, 3, [0]), -3.5);
+  assert.ok(a.length > 0);
+  assert.deepEqual(a, b);
+});
+
+test('a session\'s area let go: its window and its listener', async () => {
+  const data = await loadMedData({ fetchImpl });
+  const area = createMedArea(data);
+  await area.begin('free-malta');
+  const k = [...data.tiles.keys()].find((x) => data.wants(area, x));
+  assert.ok(k !== undefined);
+  const rev = area.chart.rev;
+  area.close();
+  assert.ok(!data.wants(area, k));
+  assert.equal(area.chart.rev, rev);
+});
+
+test('a tow\'s line is clear to its very end: astern of the barge, the last metre counts', () => {
+  // Land only past 1,999.9 m: a line of 2,000 m every 25 m (and 50) never lands on it but at its end.
+  const atSea = (e) => e < 1999.9;
+  assert.equal(lineAtSea(atSea, 0, 0, 2000, 0), false);
+  assert.equal(lineAtSea(atSea, 0, 0, 1999, 0), true);
+  assert.equal(lineAtSea(() => true, 5, 5, 5, 5), true);
+});
+
+test('the recorder lets go of the ships no kept sample has: a long passage does not keep every ship it met', async () => {
+  const { createRecorder, EXERCISE_GUIDE } = await import('../js/exercise.js');
+  const rec = createRecorder({ guide: { ...EXERCISE_GUIDE, sampleS: 1, maxSamples: 10 } });
+  const own = { e: 0, n: 0, heading: 0, speed: 0 };
+  for (let t = 0; t < 2000; t++) {
+    const ship = { id: `s${t}`, e: 0, n: 0, heading: 0, spec: { name: 'X', L: 100, B: 20 } };
+    rec.sample({ time: t, own, traffic: { ships: [ship] } }, 0);
+  }
+  assert.ok(rec.ships.size <= 10 + 720, `${rec.ships.size} ships kept`);
+  for (const x of rec.samples) assert.ok(rec.ships.has(x.traffic[0]), 'every kept sample\'s ship known');
 });
