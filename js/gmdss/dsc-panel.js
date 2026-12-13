@@ -302,6 +302,10 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
     paint,
     show,
     page: () => page,
+    /** The focus to the unit (the page's key). */
+    focus() { q(`[data-page="${page}"]`)?.focus({ preventScroll: true }); },
+    /** True when the element is in the unit. */
+    has: (el) => root.contains(el),
     /** The set for this run (null: none). */
     setDsc(next) {
       dsc = next; shown = null; stopHold(); resetCover();

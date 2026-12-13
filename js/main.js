@@ -49,7 +49,7 @@ import { DSC_DRILLS } from './gmdss/dsc.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 
-export const APP_VERSION = '0.15.30';
+export const APP_VERSION = '0.15.31';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -544,6 +544,13 @@ function paintGmdssPip() {
   pip.classList.toggle('alarm', (!!sat?.alarm && !sat.alarmAck) || (!!ntx?.alarm && !ntx.alarmAck) || (!!dsc?.alarm && !dsc.alarmAck));
 }
 
+/** At the GMDSS station: the focus to the next unit along the rack (its key pressed again). */
+function nextGmdssUnit() {
+  const units = [app.satcPanel, app.navtexPanel, app.dscPanel].filter(Boolean);
+  const at = units.findIndex((u) => u.has(document.activeElement));
+  units[(at + 1) % units.length]?.focus();
+}
+
 function setLayout(name) {
   if (!LAYOUTS.includes(name)) return;
   // The instructor's station is the host's, in a multiplayer exercise.
@@ -900,7 +907,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'layoutRadar': setLayout('radar'); break;
       case 'layoutWindow': setLayout('window'); break;
       case 'layoutInstructor': setLayout('instructor'); break;
-      case 'layoutGmdss': setLayout('gmdss'); break;
+      case 'layoutGmdss': if (app.layout === 'gmdss') nextGmdssUnit(); else setLayout('gmdss'); break;
       case 'help': showHelp(); break;
       default: return false;
     }
@@ -943,7 +950,11 @@ function bindKeys(win = window) {
     if (!app.session) return;
     // At the GMDSS station F1–F6 are the Inmarsat-C terminal's menu wherever the focus is
     // (F1 is not the keys there, and F5 does not reload the page).
-    if (app.layout === 'gmdss' && /^F[1-6]$/.test(ev.key) && app.satcPanel?.key(ev.key)) { ev.preventDefault(); return; }
+    // In the NAVTEX and DSC units the F-keys are theirs (NAVTEX takes F1 and F2), not the terminal's.
+    if (app.layout === 'gmdss' && /^F[1-6]$/.test(ev.key)) {
+      if (ev.target.closest?.('#navtex, #dsc')) { ev.preventDefault(); return; }
+      if (app.satcPanel?.key(ev.key)) { ev.preventDefault(); return; }
+    }
     const k = keyOf(ev);
     // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
     if (ev.repeat && !down.has(held(ev))) return;

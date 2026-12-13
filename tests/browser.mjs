@@ -1355,7 +1355,9 @@ try {
     const warn = await page.evaluate(() => bridge3d.session.navtex.messages.find((m) => m.kind === 'container').uid);
     await page.click(`#navtex [data-navtex="msg:${warn}"]`);
     const text = await page.textContent('#navtex .navtex-pre');
-    assert.match(text, /^ZCZC DA\d\d\n/);
+    // Opened, the printout takes the focus (a screen reader reads it).
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('navtex-pre')), true);
+    assert.match(text, /^ZCZC DA\d\d\n\d{6} UTC [A-Z]{3} \d\d\nISTANBUL TURK RADIO\n/);
     assert.match(text, /DRIFTING CONTAINER/);
     assert.match(text, /NNNN$/);
     // Setup: A cannot be rejected; E can.
@@ -1364,6 +1366,18 @@ try {
     assert.equal(await page.getAttribute('#navtex [data-navtex="subject:A"]', 'aria-pressed'), 'true');
     await page.click('#navtex [data-navtex="subject:E"]');
     assert.equal(await page.getAttribute('#navtex [data-navtex="subject:E"]', 'aria-pressed'), 'false');
+    // The grid is one tab stop; the arrows move along it. F-keys in NAVTEX are not the terminal's.
+    assert.equal(await page.$$eval('#navtex .navtex-subjects button[tabindex="0"]', (b) => b.length), 1);
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.navtex), 'subject:F');
+    await page.keyboard.press('F4');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('#navtex') !== null), true);
+    assert.equal(await page.evaluate(() => bridge3d.satcPanel?.page?.() ?? 'egc'), 'egc');
+    // 6 again: the focus along the rack, NAVTEX to DSC to Inmarsat-C.
+    await page.keyboard.press('6');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('#dsc') !== null), true);
+    await page.keyboard.press('6');
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('#satc') !== null), true);
     await page.click('#navtex [data-page="msgs"]');
     // The SAR message: the alarm, answered on the unit, then read.
     await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + 900; while (s.time < end && !s.navtex.alarm && !s.result) s.step(); });

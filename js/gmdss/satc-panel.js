@@ -280,6 +280,8 @@ export function createSatcPanel(root, { status, onAck = () => {} }) {
     },
     /** The focus to the unit (the page's key), as the station opens. */
     focus() { q(`[data-page="${page}"]`)?.focus({ preventScroll: true }); },
+    /** True when the element is in the unit. */
+    has: (el) => root.contains(el),
     /** The terminal for this run (null: none). */
     setSatC(next) {
       sat = next; page = next?.drill ? 'login' : 'egc'; shownEgc = null; pick = null; draft.to = 'company'; draft.text = '';
