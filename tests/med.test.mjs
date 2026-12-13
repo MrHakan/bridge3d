@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import {
-  MED_BOX, MED_VOYAGES, MED_LEVELS, packGrid, unpackGrid, tileContours, loadMedData, createMedArea, loadMed
+  MED_BOX, MED_VOYAGES, MED_LEVELS, MED_GUIDE, packGrid, unpackGrid, tileContours, loadMedData, createMedArea, loadMed
 } from '../js/areas/med.js';
 import { loadArea } from '../js/areas/areas.js';
 import { metresPerDegree } from '../js/chart/geo.js';
 import { createSession } from '../js/sim.js';
 import { laneRoute, createMonitor, checkRoute } from '../js/route.js';
+import { medDistNm, MED_COAST } from '../js/gmdss/med-services.js';
 
 const root = new URL('../', import.meta.url);
 const NM = 1852;
@@ -74,11 +75,16 @@ test('where a tile has not come the overview stands in, and is never deeper than
   const r = Math.floor(lat - lat0), c = Math.floor(lon - lon0);
   assert.equal(data.squares[r * cols + c], 2);
   assert.equal(data.tiles.size, 0);
-  const coarse = data.heightLL(lat, lon);
+  // Over the whole square, between the samples too.
+  const probe = [];
+  for (let k = 0; k < 400; k++) probe.push([lat0 + r + ((k * 0.618034) % 1), lon0 + c + ((k * 0.754877) % 1)]);
+  const coarse = probe.map(([la, lo]) => data.heightLL(la, lo));
   await data.want(lat, lon, 0);
   assert.ok(data.tiles.has(r * cols + c));
-  const fine = data.heightLL(lat, lon);
-  assert.ok(coarse >= fine - 1e-9, `overview ${coarse} m, tile ${fine} m`);
+  probe.forEach(([la, lo], k) => {
+    const fine = data.heightLL(la, lo);
+    assert.ok(coarse[k] >= fine - 1e-9, `${la.toFixed(4)}, ${lo.toFixed(4)}: overview ${coarse[k]} m, tile ${fine} m`);
+  });
   // Every 1′ cell of the folio's water in the tile is at least as high as each of its 15″ samples.
   const t = data.tiles.get(r * cols + c).h, k = C / OV;
   for (let J = 0; J < OV; J++) {
@@ -99,8 +105,63 @@ test('a tile is fetched once, and the tiles held are bounded', async () => {
   assert.ok(n > 0 && n <= 9);
   assert.equal(data.want(36.0, 14.65), null, 'all here: nothing to wait for');
   assert.equal(tiles(), n);
-  // A passage east along 36°N: never more than the guide's tiles held.
-  for (let lon = 12; lon < 28; lon += 0.5) { await data.want(36, lon); assert.ok(data.tiles.size <= 16, `${data.tiles.size} at ${lon}°E`); }
+  // A passage east along 36°N: never more than the guide's tiles held beyond her window's.
+  for (let lon = 12; lon < 28; lon += 0.5) { await data.want(36, lon); assert.ok(data.tiles.size <= MED_GUIDE.keep + 9, `${data.tiles.size} at ${lon}°E`); }
+  // Two windows far apart (two ships of one sea): each keeps its own tiles through the other's passage.
+  const a = {}, b = {};
+  await data.want(36.0, 14.65, 1, a);
+  const malta = [...data.tiles.keys()].filter((k) => data.wants(a, k));
+  for (let lon = -5; lon < 12; lon += 0.5) await data.want(36, lon, 1, b);
+  for (const k of malta) assert.ok(data.tiles.has(k), `Malta's tile ${k} kept`);
+  data.release(a);
+  for (let lon = 12; lon < 30; lon += 0.5) await data.want(36, lon, 1, b);
+  assert.ok(data.tiles.size <= MED_GUIDE.keep + 9);
+});
+
+test('tiles that come are published at once: the heights change and every window with one of their squares is told in the same turn', async () => {
+  let release;
+  const gate = new Promise((done) => { release = done; });
+  const disk = diskFetch();
+  const data = await loadMedData({ fetchImpl: (u) => (u.includes('/t/') ? gate.then(() => disk(u)) : disk(u)) });
+  const [lat, lon] = [35.85, 14.62], key = Math.floor(lat - lat0) * cols + Math.floor(lon - lon0);
+  const near = {}, far = {}, told = [];
+  data.listen((keys) => told.push({ keys, h: data.heightLL(lat, lon) }));
+  const coarse = data.heightLL(lat, lon);
+  const p = data.want(lat, lon, 0, near);
+  data.want(43.1, 5.3, 0, far);
+  assert.equal(data.tiles.size, 0);
+  release();
+  await p;
+  const fine = data.heightLL(lat, lon);
+  assert.ok(told.length >= 1 && told.some((t) => t.keys.includes(key)));
+  assert.equal(told.find((t) => t.keys.includes(key)).h, fine, 'the listener reads the new heights');
+  assert.ok(data.wants(near, key) && !data.wants(far, key));
+  assert.ok(coarse >= fine - 1e-9);
+});
+
+test('a session\'s chart is drawn again when the tiles of her window come, and a passage starts on her first leg\'s course', async () => {
+  let release;
+  const gate = new Promise((done) => { release = done; });
+  const disk = diskFetch();
+  const slow = (u) => (u.includes('/t/') ? gate.then(() => disk(u)) : disk(u));
+  const area = await loadMed({ fetchImpl: diskFetch(), voyage: 'gibraltar-portsaid' });
+  const own = area.scenario.start({}), t = area.plannedTrack;
+  const course = (Math.atan2(t[2] - t[0], t[3] - t[1]) * 180 / Math.PI + 360) % 360;
+  assert.ok(Math.abs(own.heading - course) < 1e-9, `${own.heading} against ${course}`);
+  // A rebase on to squares whose tiles have not come: drawn from the overview, then again from the tiles,
+  // with no call from the session.
+  const other = createMedArea(await loadMedData({ fetchImpl: slow }));
+  const opening = other.begin('free-malta');
+  await new Promise((done) => setTimeout(done, 20));
+  release();
+  await opening;
+  const s = createSession(other, { seed: 4, density: 'light' });
+  s.rebase(37.2, 11.3);
+  const rev = other.chart.rev, coarse = other.chart.land.length;
+  for (let i = 0; i < 50 && other.chart.rev === rev; i++) await new Promise((done) => setTimeout(done, 10));
+  assert.ok(other.chart.rev > rev, 'drawn again when the tiles came');
+  assert.ok(other.chart.land.length > 0 && coarse >= 0);
+  other.close();
 });
 
 test('contours: rings close along the tile\'s edge, and the land they hold is the land of the tile', () => {
@@ -120,13 +181,17 @@ test('contours: rings close along the tile\'s edge, and the land they hold is th
   for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) if (h[j * (C + 1) + i] > 0) dry++;
   const share = Math.abs(area / 2), want = dry / (C * C);
   assert.ok(Math.abs(share - want) < 0.03, `land ${share.toFixed(3)} deg² against ${want.toFixed(3)}`);
-  // Each line of coast lies inside the tile's samples (its cells' centres, the next tile's first included).
-  const lo = (x) => lon0 + (c * C + x + 0.5) / C, la = (y) => lat0 + (r * C + y + 0.5) / C;
-  for (const line of land.lines) {
+  // Each line of coast and ring lies in the square, its rings' edges on its degree lines (so the rings of
+  // neighbouring squares, a tile's and the overview's, meet there).
+  const [w, e, s, n] = [lon0 + c, lon0 + c + 1, lat0 + r, lat0 + r + 1];
+  let onEdge = 0;
+  for (const line of [...land.lines, ...land.rings]) {
     for (let k = 0; k < line.length; k += 2) {
-      assert.ok(line[k] >= lo(0) - 1e-9 && line[k] <= lo(C) + 1e-9 && line[k + 1] >= la(0) - 1e-9 && line[k + 1] <= la(C) + 1e-9);
+      assert.ok(line[k] >= w - 1e-9 && line[k] <= e + 1e-9 && line[k + 1] >= s - 1e-9 && line[k + 1] <= n + 1e-9);
     }
   }
+  for (const ring of land.rings) for (let k = 0; k < ring.length; k += 2) if ([w, e].some((x) => Math.abs(ring[k] - x) < 1e-9) || [s, n].some((y) => Math.abs(ring[k + 1] - y) < 1e-9)) onEdge++;
+  assert.ok(onEdge > 0, 'the land runs over the square\'s edge');
 });
 
 test('every voyage starts at sea in the basin; a passage\'s legs keep to water, and a passage plan is checked clear', async () => {
@@ -155,7 +220,9 @@ test('every voyage starts at sea in the basin; a passage\'s legs keep to water, 
     const at = createMonitor(plan).locate(s.own.e, s.own.n).update(s.own);
     assert.ok(Math.abs(at.xtd) < 1, `${v.id}: XTD ${at.xtd} m at the start`);
     // Its corridors: no land, and the plan's own check passes for her draught's contour.
-    assert.deepEqual(checkRoute(plan, area, { safetyContour: -Infinity }).filter((f) => f.kind === 'land'), [], v.id);
+    const levels = Object.keys(area.chart.contours).map(Number).sort((a, b) => a - b);
+    const safetyContour = levels.find((l) => l >= s.own.spec.T + 2) ?? levels[levels.length - 1];
+    assert.deepEqual(checkRoute(plan, area, { safetyContour }).map((f) => f.text), [], `${v.id}, ${safetyContour} m contour`);
     const total = plan.legs.reduce((sum, l) => sum + l.length, 0) / NM;
     assert.ok(total > 1000, `${v.id}: ${total.toFixed(0)} nm`);
     assert.ok(/nm/.test(area.scenario.objective));
@@ -193,6 +260,56 @@ test('traffic: every ship of an encounter starts at sea, on a route that keeps t
     for (let i = 0; i < 4 * 600 && !s.result; i++) s.step();
     for (const x of s.traffic.ships) if (x.alive !== false) assert.ok(area.depthAt(x.e, x.n) > 3, `${voyage} ship ${x.id} aground`);
   }
+});
+
+/** Whether (e, n) is inside rings [e, n, …] (even-odd). */
+function inside(rings, e, n) {
+  let odd = false;
+  for (const r of rings) {
+    for (let k = 0, j = r.length - 2; k < r.length; j = k, k += 2) {
+      if ((r[k + 1] > n) !== (r[j + 1] > n) && e < r[j] + (n - r[j + 1]) / (r[k + 1] - r[j + 1]) * (r[k] - r[j])) odd = !odd;
+    }
+  }
+  return odd;
+}
+
+test('the chart never shows deep water it does not know: a tile that fails is drawn from the overview\'s depth areas, and beyond the basin is no data', async () => {
+  const disk = diskFetch();
+  const area = await loadMed({ fetchImpl: (u) => (u.endsWith('/t/1-38.bin') ? Promise.reject(new Error('offline')) : disk(u)), voyage: 'free-portsaid' });
+  assert.ok(!area.basin.tiles.has(1 * cols + 38));
+  const at = (lat, lon) => { const p = area.projection, m = metresPerDegree(p.lat0); return [(lon - p.lon0) * m.lon, (lat - p.lat0) * m.lat]; };
+  // (31.32, 32.31): about 10 m, in the failed square; inside the 20 m depth area's rings (shoal water).
+  const [e, n] = at(31.32, 32.31);
+  assert.ok(-area.sample(e, n) <= 10, `${-area.sample(e, n)} m`);
+  assert.ok(inside(area.chart.contours[20], e, n), 'drawn shoal');
+  // Off Gibraltar: the Atlantic beyond Cape Trafalgar is no data, the Alboran Sea is not; the window ends at the box.
+  const g = await loadMed({ fetchImpl: disk, voyage: 'free-gibraltar' });
+  const atG = (lat, lon) => { const p = g.projection, m = metresPerDegree(p.lat0); return [(lon - p.lon0) * m.lon, (lat - p.lat0) * m.lat]; };
+  assert.ok(inside(g.chart.noData, ...atG(35.9, -6.3)), 'the Atlantic is no data');
+  assert.ok(!inside(g.chart.noData, ...atG(36.0, -4.0)), 'the Alboran Sea is charted');
+  assert.ok(g.chart.bounds.e0 >= atG(36, lon0)[0] - 1);
+});
+
+test('the coastal services are her waters\': every voyage\'s NAVTEX drill comes from a station in range, and the DSC and EGC name the MRCC whose watch it is', async () => {
+  for (const v of MED_VOYAGES) {
+    const area = await loadMed({ fetchImpl, voyage: v.id });
+    const s = createSession(area, { seed: 7, navtex: 'warning', dsc: 'receive', satc: 'drill', density: 'light' });
+    const n = s.navtex, [lat, lon] = v.start;
+    assert.ok(n.home && medDistNm([lat, lon], n.home) <= n.home.rangeNm, `${v.id}: ${n.home?.name}`);
+    for (let i = 0; i < 4 * 700 && !s.result; i++) s.step();
+    const kinds = n.messages.map((m) => m.kind);
+    for (const k of ['container', 'sar', 'forecast']) assert.ok(kinds.includes(k), `${v.id}: ${kinds}`);
+    assert.ok(n.messages.every((m) => m.station === n.home.id), v.id);
+    // One MRCC for all three; the DSC coast station is one of the basin's, or the strait's.
+    assert.equal(s.dsc.mrcc, n.mrcc, v.id);
+    assert.equal(s.satc.plan.mrcc, n.mrcc, v.id);
+    assert.ok(MED_COAST.some((c) => c.name === s.dsc.cs.name), `${v.id}: ${s.dsc.cs.name}`);
+  }
+  // Off Marseille La Maddalena's NAVTEX serves, but the watch is CROSS La Garde's; off Malta, Malta's.
+  const m = createSession(await loadMed({ fetchImpl, voyage: 'free-marseille' }), { seed: 7, navtex: 'warning', dsc: 'receive', density: 'light' });
+  assert.deepEqual([m.navtex.home.name, m.navtex.mrcc, m.dsc.cs.name], ['La Maddalena', 'MRCC LA GARDE', 'CROSS LA GARDE']);
+  const t = createSession(await loadMed({ fetchImpl, voyage: 'free-malta' }), { seed: 7, navtex: 'warning', dsc: 'receive', density: 'light' });
+  assert.deepEqual([t.navtex.home.name, t.navtex.mrcc, t.dsc.cs.name], ['Malta', 'RCC MALTA', 'MALTA RADIO']);
 });
 
 test('loadArea opens the Mediterranean as each session\'s own area', async () => {

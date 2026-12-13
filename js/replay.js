@@ -177,14 +177,18 @@ export function paintStatic(ctx, { C, v, cw, ch, area, route }) {
       if (close) ctx.closePath();
     }
   };
+  // A chart drawn in squares (js/areas/med.js) has its areas closed along the squares' edges: its
+  // contour and coast lines (`contourLines`, `coast`) are stroked, not the areas' rings.
   const chart = area?.chart ?? {};
-  rings(chart.contours?.[20], false);
+  const lines = (k) => chart.contourLines?.[k] ?? null;
+  if (lines(20)) rings(lines(20), false); else rings(chart.contours?.[20], false);
   ctx.strokeStyle = C.contour20; ctx.lineWidth = 1; ctx.setLineDash(dashContour20); ctx.stroke();
-  rings(chart.contours?.[10], false);
+  if (lines(10)) rings(lines(10), false); else rings(chart.contours?.[10], false);
   ctx.strokeStyle = C.contour10; ctx.lineWidth = 1.15; ctx.setLineDash(dashNone); ctx.stroke();
 
   rings(chart.land, true);
   ctx.fillStyle = C.land; ctx.fill('evenodd');
+  if (chart.coast && chart.contourLines) rings(chart.coast, false);
   ctx.strokeStyle = C.landEdge; ctx.lineWidth = 1.4; ctx.lineJoin = 'round'; ctx.stroke();
 
   // Planned route (dashed) with open waypoint rings.
@@ -258,9 +262,9 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   // The static layer (sea, grid, contours, land, route) is drawn once per view, size, theme,
   // chart and route, and copied in on each draw; only the moving picture is drawn again.
   if (themed || cache.w !== canvas.width || cache.h !== canvas.height || cache.e0 !== v.e0 || cache.n0 !== v.n0
-    || cache.scale !== v.scale || cache.area !== area || cache.route !== route) {
+    || cache.scale !== v.scale || cache.area !== area || cache.route !== route || cache.rev !== area?.chart?.rev) {
     cache.w = canvas.width; cache.h = canvas.height; cache.e0 = v.e0; cache.n0 = v.n0; cache.scale = v.scale;
-    cache.area = area; cache.route = route;
+    cache.area = area; cache.route = route; cache.rev = area?.chart?.rev;
     const layer = cache.layer ??= canvas.ownerDocument.createElement('canvas');
     layer.width = canvas.width; layer.height = canvas.height;
     const lctx = layer.getContext('2d');

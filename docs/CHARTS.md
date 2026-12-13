@@ -275,16 +275,23 @@ far too big for one grid):
 | Level | What | Notes |
 |---|---|---|
 | Overview | GEBCO 2026 at 1′ (`overview.bin`, 2580 × 960) | Each cell is the highest of its 15″ samples, so it never reads deeper than the tiles it stands for. Away from the coast (two cells and more from a folio square) it keeps only land or deep water, which is all the start chart reads there. |
-| Folio | One byte for each one-degree square (`folio.bin`) | 0: land or outside the basin, 1: open water deeper than the deepest contour everywhere, 2: a coast or shoal square that has a tile. |
-| Tiles | GEBCO 2026 at its native 15″ (`t/<row>-<col>.bin`, 241 × 241) | Only for folio squares of kind 2 (278 of them). A tile's last row and column are its neighbours' first, so contours meet across the seams. Fetched for the 3 × 3 squares round her frame's origin and dropped beyond 16. |
-| Lights | OpenStreetMap (ODbL), `lights.json` | The coast's `light_major` and `light_minor` seamarks of 10 NM range and more (718), with their characters parsed by `js/lights.js`; those whose character does not parse are left out and named in the build's log. |
+| Folio | One byte for each 1′ cell of the overview (`folio.bin`, 2580 × 960, deflated) | 1: the basin's water (flooded from the box's `seed`, 35°N 18°E, never across a limit) and the land within some 5 km of it; 0: outside the chart, drawn as no data. At run time each degree square is a tile square (in the manifest), open water deeper than the deepest contour (no tile: the overview's soundings), or neither. |
+| Tiles | GEBCO 2026 at its native 15″ (`t/<row>-<col>.bin`, 241 × 241) | Every degree square with land and basin water, or basin water under 500 m (278 of them). A tile's last row and column are its neighbours' first, so contours meet across the seams. Each session wants the 3 × 3 squares round her frame's origin; a batch is published at once when all of it has come (or after 8 s, a late one when it comes), and up to 16 tiles no one wants are kept besides. |
+| Lights | OpenStreetMap (ODbL), `lights.json` | The coast's `light_major` and `light_minor` seamarks of 10 NM range and more (718), with their characters parsed by `js/lights.js`; those whose character does not parse are left out and named in the build's log, and so are sectors without both bearings (never made all round). |
 
 The basin's water is a flood fill of GEBCO's sea from the Alboran Sea, so the
 Atlantic, the Black Sea beyond the Çanakkale Strait and the Red Sea beyond Suez
 are outside it. The chart is drawn again in each frame (`js/areas/med.js`
 `refresh`): the tiles' contours, coast and soundings within a square of her
-frame, the overview's coast for the longer ranges. The contours of a tile are
-worked out once and kept with it.
+frame, the overview's coast and depth areas for the longer ranges and where a
+tile has not come (the overview is never deeper than the tiles, so the chart
+never shows water deeper than it is), and outside the folio no data. The
+contours of a tile are worked out once and kept with it.
+
+The coastal services are the basin's own (`js/gmdss/med-services.js`): the
+NAVTEX stations of NAVAREA III from the ITU list, the VHF DSC coast stations,
+their sites and MRCCs from the GMDSS Master Plan; a drill's warnings come from
+her nearest station in range, its SAR from the MRCC whose watch it is.
 
 The voyages' waypoints (`MED_VOYAGES`) keep 18 m and more under the passage
 everywhere on GEBCO's grid; the Gibraltar to Çanakkale passage goes up the
@@ -294,8 +301,8 @@ from every quarter, as in the open sea, on tracks that keep to water.
 To rebuild (the sources, some 400 MB, are not committed):
 
 ```sh
-scripts/fetch-med.sh                              # into ~/Projects/_work/bridge3d/src-med
-node --max-old-space-size=4096 scripts/build-med.mjs
+scripts/fetch-med.sh                              # into ~/Projects/_work/bridge3d/src-med; fails if anything did not come
+node --max-old-space-size=4096 scripts/build-med.mjs   # built beside data/med, which it replaces when done
 node scripts/build-previews.mjs
 ```
 

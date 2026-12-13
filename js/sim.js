@@ -29,7 +29,8 @@ import { createMob } from './mob.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
-import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
 import { createFleetAgents, referenceStart, AGENT_GUIDE } from './fleet-agents.js';
@@ -73,7 +74,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT', med: 'THE MEDITERRANEAN' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -512,10 +513,15 @@ export function createSession(area, opts = {}) {
   });
   // The GMDSS station's Inmarsat-C terminal, where she is; the drill starts it as the last passage left it.
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
+  // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
+  const basinEgc = area.id === 'med' ? (() => {
+    const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
+    return { mrcc: medWatch(lat0, lon0, medServiceKey(lat0, lon0)).mrcc, waters: medWaters(lat0, lon0), derelict: near(0xe9c), relay: near(0xe9d) };
+  })() : null;
   s.satc = createSatC({
     seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
-    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }, basin: basinEgc
   });
   // The NAVTEX receiver; with the warning set up, the run's container on her passage and the unlit light.
   const navWarn = o.navtex === 'warning' && !s.familiarise;

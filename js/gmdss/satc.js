@@ -146,8 +146,9 @@ export function satcDate(seed) {
  * The Dover Strait (north of 48°) is in NAVAREA I and METAREA I (the United Kingdom), MRCC Dover's.
  * The East China Sea off Zhoushan (east of 110°, north of 20°) is in NAVAREA XI and METAREA XI, MRCC Shanghai's.
  */
-export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
+export function egcPlan(lat, lon, { drill = false, seed = 1, basin = null } = {}) {
   const r = mulberry32((seed ^ 0xe9c) >>> 0);
+  if (basin) return basinPlan(r, basin, drill);
   const asia = lon > 90, china = asia && lon > 110 && lat > 20, chan = !asia && lat > 48 && lon > -10, med = lon > 10 && !asia && !chan, spain = !med && !asia && !chan && lon > -10;
   const nav = asia ? 'NAVAREA XI' : chan ? 'NAVAREA I' : med || spain ? 'NAVAREA III' : 'NAVAREA II', met = asia ? 'METAREA XI' : chan ? 'METAREA I' : med || spain ? 'METAREA III' : 'METAREA II';
   const n = (a, b) => a + Math.floor(r() * (b - a));
@@ -183,6 +184,34 @@ export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
 }
 
 /**
+ * The EGC traffic in the Mediterranean basin (js/areas/med.js), all NAVAREA III and METAREA III: the
+ * MRCC of her waters' service and the waters' name, the derelict and the relayed distress at sea
+ * positions near her (`basin`: { mrcc, waters, derelict: [lat, lon], relay: [lat, lon] }).
+ */
+function basinPlan(r, basin, drill) {
+  const nav = 'NAVAREA III', met = 'METAREA III', { mrcc, waters } = basin;
+  const n = (a, b) => a + Math.floor(r() * (b - a));
+  const metNr = n(100, 900), navNr = n(100, 999);
+  const list = [
+    {
+      at: 60, priority: 'safety', kind: 'met', id: `${met} ${metNr}`, from: met,
+      text: `${met} WARNING NR ${metNr}. ${waters}: NORTHWESTERLY 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
+    },
+    {
+      at: 150, priority: 'safety', kind: 'nav', id: `${nav} ${navNr}/26`, from: nav,
+      text: `${nav} ${navNr}/26. DERELICT FISHING VESSEL ADRIFT IN ${fmtPos(...basin.derelict)}, NOT LIT. VESSELS REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS. CANCEL THIS MESSAGE 48 HOURS AFTER TIME OF ISSUE.`
+    }
+  ];
+  if (drill) {
+    list.push({
+      at: n(480, 720), priority: 'distress', kind: 'sar', id: `SAR ${mrcc}`, from: mrcc,
+      text: `DISTRESS RELAY. FISHING VESSEL TAKING WATER, 6 PERSONS ON BOARD, IN ${fmtPos(...basin.relay)}. VESSELS IN THE VICINITY ARE REQUESTED TO KEEP A SHARP LOOKOUT, ASSIST IF POSSIBLE AND REPORT TO ${mrcc}.`
+    });
+  }
+  return { nav, met, mrcc, list };
+}
+
+/**
  * @param {object} o
  * @param {number} [o.seed]
  * @param {{lat:number, lon:number}} o.at  where she starts: the regions in view
@@ -190,8 +219,9 @@ export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
  * @param {number} [o.utc0] the run's start, seconds of the day UTC
  * @param {object|null} [o.record] the run's recorder, or null
  * @param {() => number} [o.clock] the run's time (s)
+ * @param {object|null} [o.basin] in the Mediterranean basin, its EGC traffic's MRCC, waters and positions (basinPlan)
  */
-export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0, over = () => false, identity = {} }) {
+export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0, over = () => false, identity = {}, basin = null }) {
   const rng = mulberry32((seed ^ 0x5a7) >>> 0);
   const id = satcIdentity(seed, identity);
   const date = satcDate(seed);
@@ -199,7 +229,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
   // Set up: logged in to the best region. The drill: still logged in to the region the last
   // passage used, now out of view (the one nearest the horizon).
   const start = drill ? view.find((r) => r.elevation < SATC_GUIDE.minElevationDeg) ?? view[view.length - 1] : view[0];
-  const plan = egcPlan(at.lat, at.lon, { drill, seed });
+  const plan = egcPlan(at.lat, at.lon, { drill, seed, basin });
   const sat = {
     drill: !!drill, id, plan,
     region: start.id, les: lesId(start.id, SATC_STATIONS[0].code),

@@ -302,7 +302,12 @@ async function startSession(opts, { brief = false, net = null } = {}) {
     app.radar.shiftGround(e - (e - T.tx) / T.sx, n - (n - T.ty) / T.sy);
   });
   syncRadarButtons();
-  if (opts.plan) app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map((w) => ({ ...w })), { name: opts.plan.name }));
+  // A plan kept from a run before: its waypoints by latitude and longitude, into this session's frame.
+  if (opts.plan) {
+    const P = session.projection;
+    const into = (w) => { if (w.lat === undefined || !P) return { ...w }; const [e, n] = P.toEN(w.lat, w.lon); return { ...w, e, n }; };
+    app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map(into), { name: opts.plan.name }));
+  }
   app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
   app.radar.setPalette(opts.daylight === 'day' ? 'day' : 'night');
   app.radar.clear();
@@ -381,9 +386,10 @@ function bindExercise() {
     if (app.net) return;
     $('#briefing').close();
     const r = app.ecdis.state.plan.route;
-    // The waypoints in the frame the session starts in: the area's, where the passage has moved it.
-    const P = app.session?.projection, A = app.area?.projection;
-    const at = (w) => { if (!P || !A || P === A) return { ...w }; const [e, n] = A.toEN(...P.toLatLon(w.e, w.n)); return { ...w, e, n }; };
+    // Where the frame moves with her, the waypoints by latitude and longitude: the next session's frame
+    // is its own (and the area's has moved with this one's).
+    const P = app.session?.movingFrame ? app.session.projection : null;
+    const at = (w) => { if (!P) return { ...w }; const [lat, lon] = P.toLatLon(w.e, w.n); return { ...w, lat, lon }; };
     app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map(at) } : null };
     await startSession({ ...app.opts, familiarise: true });
   });

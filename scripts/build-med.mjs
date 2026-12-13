@@ -16,14 +16,16 @@
 // Heights are metres (negative under water), coarser away from the coast (`quantise`), each grid
 // predicted from its west, south and south-west neighbours and deflated (raw): `unpack` in
 // js/areas/med.js reverses it. Depths are GEBCO's, interpolated: approximate, never for navigation.
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { readGebcoAscii } from './gebco.mjs';
 import { lightCharacter } from './build-areas.mjs';
 import { MED_BOX, MED_LIMITS, packGrid } from '../js/areas/med.js';
 
-const OUT = resolve('data/med');
+// Built into a staging folder beside data/med, which replaces it only once the whole build is written:
+// a build that fails leaves the folio as it was.
+const DEST = resolve('data/med'), OUT = resolve('data/.med-build');
 const { lat0: LAT0, lon0: LON0, rows: TR, cols: TC, cells: C, overview: OV } = MED_BOX;
 const W = TC * C, H = TR * C;
 
@@ -83,6 +85,8 @@ function build(src) {
   const folio = floodFolio(grid);
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(`${OUT}/t`, { recursive: true });
+  const meta = JSON.parse(readFileSync(`${src}/meta.json`, 'utf8'));
+  if (!meta.fetched) throw new Error('build-med: the sources\' meta.json has no fetch date (an unfinished fetch-med.sh)');
   // Tiles: every degree square with land and folio water, or folio water under 500 m.
   const tiles = [];
   let tileBytes = 0;
@@ -160,17 +164,26 @@ function build(src) {
   };
   // Lights of 10 nm and more on the folio's coasts: the landfall and coasting lights.
   const osm = JSON.parse(readFileSync(`${src}/lights.json`, 'utf8'));
-  const lights = [];
+  const lights = [], dropped = [];
   const seen = new Set();
   for (const el of osm.elements) {
     const t = el.tags ?? {}, type = t['seamark:type'];
     if (!['light_major', 'light_minor'].includes(type) || !covered(el.lat, el.lon)) continue;
+    // A sector is one with both its bearings given: a directional record without them is left out (and
+    // reported), never made a light all round; one all round (no bearings at all) is the light itself.
     const sectors = [];
+    let partial = false, allRound = null;
     for (let s = 1; t[`seamark:light:${s}:character`]; s++) {
       const c = lightCharacter(t, `seamark:light:${s}:`);
-      if (c) sectors.push({ ...c, from: Number(t[`seamark:light:${s}:sector_start`]), to: Number(t[`seamark:light:${s}:sector_end`]) });
+      if (!c) continue;
+      const a = t[`seamark:light:${s}:sector_start`], b = t[`seamark:light:${s}:sector_end`];
+      const from = Number(a), to = Number(b);
+      if (a === undefined && b === undefined) { allRound ??= c; continue; }
+      if (a === undefined || b === undefined || a.trim() === '' || b.trim() === '' || !Number.isFinite(from) || !Number.isFinite(to)) { partial = true; continue; }
+      sectors.push({ ...c, from, to });
     }
-    const light = lightCharacter(t) ?? (sectors.length ? { ...sectors[0], range: null } : null);
+    if (partial) dropped.push(`${t['seamark:name'] ?? t.name ?? el.id} (${el.lat.toFixed(5)}, ${el.lon.toFixed(5)})`);
+    const light = lightCharacter(t) ?? allRound ?? (sectors.length ? { ...sectors[0], range: null } : null);
     if (!light) continue;
     const range = Math.max(light.range ?? 0, ...sectors.map((s) => s.range ?? 0));
     if (range < 10) continue;
@@ -187,7 +200,6 @@ function build(src) {
   }
   lights.sort((a, b) => a.lat - b.lat || a.lon - b.lon);
   writeFileSync(`${OUT}/lights.json`, JSON.stringify(lights));
-  const meta = JSON.parse(readFileSync(`${src}/meta.json`, 'utf8'));
   const manifest = {
     version: 1, fetched: meta.fetched,
     box: { lat0: LAT0, lon0: LON0, rows: TR, cols: TC, cells: C, overview: OV }, frame,
@@ -199,6 +211,9 @@ function build(src) {
     ]
   };
   writeFileSync(`${OUT}/manifest.json`, `${JSON.stringify(manifest)}\n`);
+  rmSync(DEST, { recursive: true, force: true });
+  renameSync(OUT, DEST);
+  if (dropped.length) console.log(`med: sectors without both bearings left out of ${dropped.length} lights: ${dropped.join('; ')}`);
   const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
   console.log(`med: ${tiles.length} tiles ${kb(tileBytes)}, overview ${ow}×${oh} ${kb(overBytes.length)}, folio ${kb(coverBytes.length)}, `
     + `${lights.length} lights ${kb(JSON.stringify(lights).length)}; ${((Date.now() - t0) / 1000).toFixed(1)} s`);

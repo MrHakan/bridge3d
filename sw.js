@@ -13,7 +13,7 @@ const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // shell, and the Mediterranean's tiles, data/med/) are cached on first use, not at install, and kept
 // across app versions until the data changes: AREAS_VERSION is a hash of those files
 // (tests/offline.test.mjs checks it and gives the new value).
-const AREAS_VERSION = '8c7cca6b3329';
+const AREAS_VERSION = '47cafdaaf074';
 const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
@@ -62,6 +62,7 @@ const APP_SHELL = [
   './js/gmdss/satc-panel.js',
   './js/gmdss/navtex.js',
   './js/gmdss/navtex-panel.js',
+  './js/gmdss/med-services.js',
   './js/gmdss/dsc.js',
   './js/vts.js',
   './js/gmdss/dsc-panel.js',

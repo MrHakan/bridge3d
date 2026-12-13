@@ -21,11 +21,14 @@
    numbering and the forecast's wording here are this simulator's. Niton (K,
    slots from 0140 UTC) serves the Dover Strait with the UK's WZ coastal
    warnings; its forecast's wording here is this simulator's. The fictional
-   strait's station is this simulator's. The 490 kHz national service is
-   not modelled.
+   strait's station is this simulator's. In the Mediterranean basin the
+   other stations of NAVAREA III on the same list serve too, each its own
+   waters (js/gmdss/med-services.js). The 490 kHz national service is not
+   modelled.
    ========================================================================== */
 
 import { mulberry32, STRAIT } from '../colreg/sim-core.js';
+import { MED_SERVICES, medWaters, medWatch } from './med-services.js';
 
 /** Exercise guide (not IMO figures). */
 export const NAVTEX_GUIDE = Object.freeze({
@@ -75,8 +78,33 @@ export const NAVTEX_STATIONS = Object.freeze([
   { id: 'K', name: 'Niton', lat: 50.5863, lon: -1.2548, rangeNm: 300, slot: 100 },
   // NAVAREA XI: China MSA's Shanghai station, for the East China Sea off Zhoushan.
   { id: 'Q', name: 'Shanghai', lat: 31.6245, lon: 121.7307, rangeNm: 250, slot: 160 },
-  { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true }
+  { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true },
+  // NAVAREA III's other stations, heard in the Mediterranean basin only (`basin`): each its service's
+  // (js/gmdss/med-services.js). La Garde (W) is off the air, Alexandria's service intermittent.
+  { id: 'X', name: 'Cabo de la Nao', lat: 38.717, lon: 0.177, rangeNm: 220, slot: 230, basin: true, service: 'valencia' },
+  { id: 'R', name: 'La Maddalena', lat: 41.22, lon: 9.393, rangeNm: 320, slot: 170, basin: true, service: 'italy' },
+  { id: 'U', name: 'Mondolfo', lat: 43.742, lon: 13.139, rangeNm: 320, slot: 200, basin: true, service: 'italy' },
+  { id: 'V', name: 'Sellia Marina', lat: 38.87, lon: 16.718, rangeNm: 320, slot: 210, basin: true, service: 'italy' },
+  { id: 'O', name: 'Malta', lat: 35.838, lon: 14.49, rangeNm: 400, slot: 140, basin: true, service: 'malta' },
+  { id: 'Q', name: 'Split', lat: 43.176, lon: 16.423, rangeNm: 200, slot: 160, basin: true, service: 'croatia' },
+  { id: 'K', name: 'Kerkyra', lat: 39.607, lon: 19.891, rangeNm: 400, slot: 100, basin: true, service: 'greece' },
+  { id: 'H', name: 'Irakleio', lat: 35.322, lon: 25.749, rangeNm: 400, slot: 70, basin: true, service: 'greece' },
+  { id: 'M', name: 'Cyprus', lat: 34.738, lon: 32.659, rangeNm: 200, slot: 120, basin: true, service: 'cyprus' },
+  { id: 'N', name: 'Alexandria', lat: 31.2, lon: 29.867, rangeNm: 350, slot: 130, basin: true, service: 'egypt' },
+  { id: 'P', name: 'Haifa', lat: 32.915, lon: 35.118, rangeNm: 200, slot: 150, basin: true, service: 'israel' }
 ].map(Object.freeze));
+/** The service of the stations that are not the basin's own: Turkey's and Spain's (Tarifa), Limnos Greece's. */
+const SERVICE_OF = Object.freeze({ D: 'turkey', E: 'turkey', F: 'turkey', I: 'turkey', G: 'spain', L: 'greece' });
+/** A station's service in the basin (null: none, as Varna's), Turkey's and Spain's as the straits' regions. */
+const serviceOf = (s) => {
+  const k = s.service ?? (s.fictional ? null : SERVICE_OF[s.id]);
+  return k === 'turkey' ? REGIONS.turkey : k === 'spain' ? REGIONS.spain : MED_SERVICES[k] ?? null;
+};
+/** A position's NAVTEX service in the basin: the key of its nearest station in range that has one. */
+export function medServiceKey(lat, lon) {
+  const s = stationsFrom(lat, lon, { basin: true }).find(serviceOf);
+  return s ? s.service ?? SERVICE_OF[s.id] : 'turkey';
+}
 
 const RAD = Math.PI / 180;
 const hhmm = (s) => {
@@ -141,8 +169,8 @@ const BEAUFORT = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64];
 const force = (kn) => BEAUFORT.findIndex((k) => kn < k) === -1 ? 12 : BEAUFORT.findIndex((k) => kn < k);
 
 /** The stations in range of (lat, lon), nearest first; the fictional strait's only in its own waters. */
-export function stationsFrom(lat, lon, { fictional = false } = {}) {
-  return NAVTEX_STATIONS.filter((s) => !!s.fictional === fictional)
+export function stationsFrom(lat, lon, { fictional = false, basin = false } = {}) {
+  return NAVTEX_STATIONS.filter((s) => !!s.fictional === fictional && (basin || !s.basin))
     .map((s) => ({ ...s, distNm: distNm({ lat, lon }, s) }))
     .filter((s) => s.distNm <= s.rangeNm)
     .sort((a, b) => a.distNm - b.distNm);
@@ -176,7 +204,8 @@ export function hazardAhead({ scenario, areaId, own, seed = 1, ahead = NAVTEX_GU
 
 /**
  * A light on her passage to report unlit: a charted light 1.5 to 12 km on along the axis, near the
- * water; a minor one if there is one. Null in open water.
+ * water; a minor one if there is one. Where the frame moves with her (an open basin: no axis), one
+ * within 40 km and 70° of her heading. Null in open water.
  */
 export function lightAhead({ scenario, chart, own, seed = 1 }) {
   const lights = (chart?.lights ?? []).filter((l) => l.name && l.chart);
@@ -187,6 +216,12 @@ export function lightAhead({ scenario, chart, own, seed = 1 }) {
     pick = lights.filter((l) => {
       const p = scenario.axis.locate(l.e, l.n);
       return p.dist > d0 + 1500 && p.dist < d0 + 12000 && Math.abs(p.lateral) < p.half + 900;
+    });
+  } else if (scenario?.rebases) {
+    const se = Math.sin((own.heading ?? 0) * Math.PI / 180), sn = Math.cos((own.heading ?? 0) * Math.PI / 180);
+    pick = lights.filter((l) => {
+      const de = l.e - own.e, dn = l.n - own.n, d = Math.hypot(de, dn);
+      return d > 1500 && d < 40000 && de * se + dn * sn > d * Math.cos(70 * Math.PI / 180);
     });
   } else pick = lights.filter((l) => l.n > own.n + 1500);
   const minor = pick.filter((l) => !l.major);
@@ -219,11 +254,18 @@ export function createNavtex({
   toLatLon = () => [at.lat, at.lon], weather = {}, utc0 = 9.5 * 3600, record = null, clock = () => 0
 }) {
   const rng = mulberry32((seed ^ 0x7e8) >>> 0);
-  const region = REGIONS[navtexRegion(areaId, at)];
-  const stations = stationsFrom(at.lat, at.lon, { fictional: region === REGIONS.atlantic });
+  // The Mediterranean basin: every station of NAVAREA III in range; the nearest with a service is
+  // home, its service the region, and the warnings name the waters she is in.
+  const basin = areaId === 'med';
+  const local = basin ? stationsFrom(at.lat, at.lon, { basin }).find(serviceOf) ?? null : null;
+  // Its SAR messages are the MRCC's whose watch it is there (off Marseille, CROSS La Garde's).
+  const watch = local ? medWatch(at.lat, at.lon, local.service ?? SERVICE_OF[local.id]) : null;
+  const region = local ? { ...serviceOf(local), home: local.id, mrcc: watch.mrcc, ...(watch.mrcc !== serviceOf(local).mrcc ? { report: watch.cs.name } : {}) } : REGIONS[navtexRegion(areaId, at)];
+  if (basin) waters = medWaters(at.lat, at.lon);
+  const stations = stationsFrom(at.lat, at.lon, { fictional: region === REGIONS.atlantic, basin });
   // The station whose coverage this is: Istanbul's covers the Marmara and both straits (FWC Bandırma),
-  // Tarifa's the Strait of Gibraltar.
-  const home = stations.find((s) => s.id === region.home) ?? null;
+  // Tarifa's the Strait of Gibraltar; in the basin, the nearest with a service.
+  const home = local ?? stations.find((s) => s.id === region.home) ?? null;
   const mrcc = region.mrcc;
   const day0 = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   const yy = String(date.getUTCFullYear()).slice(-2);

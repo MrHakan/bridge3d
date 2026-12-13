@@ -78,6 +78,8 @@ function preparePaths(chart) {
     levels, contour, contourLine, rev: chart.rev,
     land: ringsPath(chart.land),
     coast: chart.coast ? linePath(chart.coast) : null,
+    // A chart in tiles: what it does not cover (painted as no data).
+    noData: chart.noData?.length ? ringsPath(chart.noData) : null,
     tssZones: ringsPath(tss.zones ?? []),
     tssBoundaries: linePath(tss.boundaries ?? []),
     tssLines: linePath(tss.lines ?? []),
@@ -98,12 +100,14 @@ export function createChartRenderer(canvas) {
   let chart = null, paths = null, area = null, litAids = [];
   // The frame positions are in: the area's, until a passage moves it with her (js/rebase.js).
   let frame = null;
-  // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is.
-  const seaBox = { e0: 0, n0: 0, e1: 0, n1: 0 };
+  // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is. One drawn round
+  // her as she goes, in tiles (its `noData`): within the window drawn now (its bounds); beyond, no data.
+  const seaBox = { e0: 0, n0: 0, e1: 0, n1: 0 }, ALL = { e0: -Infinity, n0: -Infinity, e1: Infinity, n1: Infinity };
   const boxOf = (view) => {
     if (!area.scenario?.rebases) return chart.bounds;
-    const half = Math.hypot(w, h) * 0.5 * view.scale + 1;
-    seaBox.e0 = view.ce - half; seaBox.e1 = view.ce + half; seaBox.n0 = view.cn - half; seaBox.n1 = view.cn + half;
+    const half = Math.hypot(w, h) * 0.5 * view.scale + 1, B = chart.noData ? chart.bounds : ALL;
+    seaBox.e0 = Math.max(B.e0, view.ce - half); seaBox.e1 = Math.max(seaBox.e0, Math.min(B.e1, view.ce + half));
+    seaBox.n0 = Math.max(B.n0, view.cn - half); seaBox.n1 = Math.max(seaBox.n0, Math.min(B.n1, view.cn + half));
     return seaBox;
   };
   let w = 0, h = 0, dpr = 1;
@@ -429,6 +433,11 @@ export function createChartRenderer(canvas) {
     if (show('safetyContour')) {
       ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
       ctx.stroke(paths.contourLine[safety]);
+    }
+    // Outside the chart's coverage: no data (its land drawn over it).
+    if (paths.noData) {
+      ctx.fillStyle = P.NODTA;
+      ctx.fill(paths.noData, 'evenodd');
     }
     // Land and coastline.
     ctx.fillStyle = P.LANDA;

@@ -39,10 +39,12 @@ export const MED_LEVELS = Object.freeze([2, 5, 10, 20, 30, 50, 100, 200]);
 
 /**
  * The exercise's guide: tiles fetched this many either side of the frame's (`near`), the overview's coast
- * drawn this many (`far`), and at most `keep` tiles held; contours simplified to this share of a cell; a sounding every `soundEvery` cells; the shallowest
- * water an encounter's ship is sent through (m) and how far her route is looked along (m).
+ * drawn this many (`far`), and at most `keep` tiles held beyond those wanted now; contours simplified to this
+ * share of a cell; a sounding every `soundEvery` cells; the shallowest water an encounter's ship is sent
+ * through (m) and how far her route is looked along (m); and how long a voyage's start waits for its tiles
+ * (`tileWaitMs`: one that comes later is drawn when it comes).
  */
-export const MED_GUIDE = Object.freeze({ near: 1, far: 4, keep: 16, simplify: 0.2, soundEvery: 6, trafficDepth: 15, routeM: 60000, terrainM: 40000, terrainStep: 250 });
+export const MED_GUIDE = Object.freeze({ near: 1, far: 4, keep: 16, simplify: 0.2, soundEvery: 6, trafficDepth: 15, routeM: 60000, terrainM: 40000, terrainStep: 250, tileWaitMs: 8000 });
 
 /**
  * The passage plan's guide (js/route.js `ROUTE_GUIDE`): an open-sea passage's cross-track limits, a mile
@@ -145,9 +147,12 @@ export const tileContours = (h, r, c, thresholds, tol = MED_GUIDE.simplify) => s
  * The areas at or above each threshold in a degree square's heights (`n` × `n` samples, `per` to a degree,
  * the last row and column the next square's first), as closed rings, and the lines of their edges that are
  * contours (not the square's edge). Outside the square counts as below every threshold, so every ring
- * closes, along the square's edge where it must, exactly on its outermost samples: a fill of the rings of
- * neighbouring squares meets at their shared samples. Rings and lines are [lon, lat, …]. `thresholds` are
- * heights (m); `tol` is in samples.
+ * closes along the square's edge where it must. The samples are cell centres, half a cell inside the
+ * square's degree lines at its south and west and half a cell past them at its north and east: a ring's
+ * points are drawn on the degree lines there (the outermost samples moved out to them, the last half cell
+ * in to them), so a fill of neighbouring squares' rings meets on the degree line whatever the grids' cells
+ * (a tile's 15″ and the overview's 1′). Rings and lines are [lon, lat, …]. `thresholds` are heights (m);
+ * `tol` is in samples.
  */
 export function squareContours(h, n, per, r, c, thresholds, tol = MED_GUIDE.simplify) {
   return gridContours(h, n, n, per, r, c, thresholds, tol);
@@ -158,7 +163,10 @@ export function gridContours(h, w, rows, per, r, c, thresholds, tol = MED_GUIDE.
   const P = w + 2, Q = rows + 2, g = new Int16Array(P * Q).fill(PAD);
   for (let j = 0; j < rows; j++) for (let i = 0; i < w; i++) g[(j + 1) * P + i + 1] = h[j * w + i];
   const startAt = new Int32Array(2 * P * Q);
-  const lonOf = (x) => LON0 + (c * per + x - 1 + 0.5) / per, latOf = (y) => LAT0 + (r * per + y - 1 + 0.5) / per;
+  // Grid units of the padded square (sample k at k + 1) to degrees, on the square's edges at its first and
+  // last samples (gridContours' doc).
+  const edge = (v, n) => (v <= 1 ? 0.5 : Math.min(v, n - 0.5));
+  const lonOf = (x) => LON0 + (c * per + edge(x, w) - 0.5) / per, latOf = (y) => LAT0 + (r * per + edge(y, rows) - 0.5) / per;
   const out = [];
   for (const t of thresholds) {
     const segA = [], segB = [], segPad = [];
@@ -254,7 +262,14 @@ const DATA = new WeakMap();
 
 /**
  * The basin's manifest, overview, coverage and lights, once per `base` and `fetchImpl`; and its tiles,
- * fetched on demand (`want`) and kept, up to the guide's `keep`, while wanted.
+ * fetched on demand (`want`) and kept while wanted, with up to the guide's `keep` more.
+ *
+ * Each user of the tiles (an area: a session's, or a bubble of a shared sea's) has a window of them, the
+ * squares round its frame's origin. A tile fetched is held back until its batch is in (or the guide's
+ * `tileWaitMs` has gone, for one that hangs), then the batch is published at once: `heightLL` reads it
+ * from then, and every user whose window has one of its squares is told (`listen`), to draw its chart
+ * again in the same turn. So the chart, the 3D ground and the keel always read the same heights. A tile
+ * that comes after its batch is published when it comes; one no window wants any more is dropped.
  */
 export function loadMedData({ base = 'data/med/', fetchImpl = globalThis.fetch } = {}) {
   let byBase = DATA.get(fetchImpl);
@@ -289,23 +304,54 @@ async function openData(base, fetchImpl) {
       if (cover[J * OW + I] && !squares[q] && overview[J * OW + I] < 0) squares[q] = 1;
     }
   }
-  const tiles = new Map(), pending = new Map(), coarse = new Map();
+  const tiles = new Map(), pending = new Map(), staged = new Map(), coarse = new Map(), outside = new Map();
+  /** Each user's window (owner → the keys of its squares with tiles), and who is told of new tiles. */
+  const windows = new Map(), listeners = new Set();
   let clock = 0;
+  const pinned = () => { const s = new Set(); for (const w of windows.values()) for (const k of w) s.add(k); return s; };
+  // A sample of the 15″ grid bounded by the overview: its 4 × 4 block's highest (heightLL).
+  const Q = C / OV;
+  const block = (j, i) => overview[Math.min(OH - 1, Math.floor(j / Q)) * OW + Math.min(OW - 1, Math.floor(i / Q))];
   const data = {
     manifest, overview, cover, lights, squares, tiles,
-    /** A degree square's coast from the overview's 1′ heights (`squareContours`, land only), kept once made. */
+    /**
+     * A degree square's coast and depth contours from the overview's 1′ heights (`squareContours`: the land,
+     * then each of `MED_LEVELS`), kept once made. Each 1′ cell is its 15″ samples' highest, so its depth
+     * areas are never deeper than the tile's.
+     */
     overviewContours(r, c) {
       const key = r * TC + c;
       let v = coarse.get(key);
       if (!v) {
         const n = OV + 1, h = new Int16Array(n * n);
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = overview[Math.min(OH - 1, r * OV + j) * OW + Math.min(OW - 1, c * OV + i)];
-        v = squareContours(h, n, OV, r, c, [0], 0.35)[0];
+        v = squareContours(h, n, OV, r, c, [0, ...MED_LEVELS.map((l) => -l)], 0.35);
         coarse.set(key, v);
       }
       return v;
     },
-    /** Height (m, negative under water) at a latitude and longitude: the tile's where it has come, else the overview's. */
+    /** A degree square's rings of what the chart does not cover (null when it covers it all), kept once made. */
+    outsideRings(r, c) {
+      const key = r * TC + c;
+      if (outside.has(key)) return outside.get(key);
+      const n = OV + 1, h = new Int16Array(n * n);
+      let any = false;
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const J = r * OV + j, I = c * OV + i, off = J >= OH || I >= OW || !cover[J * OW + I];
+          h[j * n + i] = off ? 1 : -1;
+          any ||= off;
+        }
+      }
+      const v = any ? squareContours(h, n, OV, r, c, [1], 0.35)[0].rings : null;
+      outside.set(key, v);
+      return v;
+    },
+    /**
+     * Height (m, negative under water) at a latitude and longitude: the tile's where it has come. Else each
+     * of the four 15″ samples round her reads its overview block's highest, with the same weights, so it is
+     * never deeper than the tile would be (the overview's own blend between block centres could be).
+     */
     heightLL(lat, lon) {
       const y = clamp((lat - LAT0) * C - 0.5, 0, H - 1.000001), x = clamp((lon - LON0) * C - 0.5, 0, W - 1.000001);
       const r = Math.floor(y / C), c = Math.floor(x / C);
@@ -314,9 +360,8 @@ async function openData(base, fetchImpl) {
         const ly = y - r * C, lx = x - c * C, j = Math.floor(ly), i = Math.floor(lx), fy = ly - j, fx = lx - i, k = j * N + i, a = t.h;
         return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + N] * (1 - fx) + a[k + N + 1] * fx) * fy;
       }
-      const Y = clamp((lat - LAT0) * OV - 0.5, 0, OH - 1.000001), X = clamp((lon - LON0) * OV - 0.5, 0, OW - 1.000001);
-      const j = Math.floor(Y), i = Math.floor(X), fy = Y - j, fx = X - i, k = j * OW + i, a = overview;
-      return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + OW] * (1 - fx) + a[k + OW + 1] * fx) * fy;
+      const j = Math.floor(y), i = Math.floor(x), fy = y - j, fx = x - i;
+      return (block(j, i) * (1 - fx) + block(j, i + 1) * fx) * (1 - fy) + (block(j + 1, i) * (1 - fx) + block(j + 1, i + 1) * fx) * fy;
     },
     /** Whether the chart covers a latitude and longitude: the basin's water and the land within some 5 km of it. */
     coversLL(lat, lon) {
@@ -324,10 +369,11 @@ async function openData(base, fetchImpl) {
       return J >= 0 && J < OH && I >= 0 && I < OW && cover[J * OW + I] === 1;
     },
     /**
-     * The tiles round a latitude and longitude (the guide's `near` either side), fetched if they have not
-     * been: null when all are here already, else a promise that resolves when the fetches are done.
+     * `owner`'s window: the tiles round a latitude and longitude (the guide's `near` either side), fetched
+     * if they have not been. Null when all are here already, else a promise that resolves once they are
+     * published, or the guide's `tileWaitMs` has gone (a late one is published when it comes).
      */
-    want(lat, lon, near = MED_GUIDE.near) {
+    want(lat, lon, near = MED_GUIDE.near, owner = data) {
       const r0 = Math.floor(lat - LAT0), c0 = Math.floor(lon - LON0), keys = [];
       clock++;
       for (let r = r0 - near; r <= r0 + near; r++) {
@@ -339,29 +385,58 @@ async function openData(base, fetchImpl) {
           if (t) t.used = clock;
         }
       }
+      windows.set(owner, new Set(keys));
       const missing = keys.filter((key) => !tiles.has(key));
-      evict(new Set(keys));
-      return missing.length ? Promise.all(missing.map(fetchTile)).then(() => evict(new Set(keys))) : null;
-    }
+      evict();
+      if (!missing.length) return null;
+      const batch = Promise.all(missing.map(fetchTile));
+      // The ones that hang are published when they come.
+      batch.then(publish);
+      let timer = null;
+      const waited = new Promise((done) => { timer = setTimeout(done, MED_GUIDE.tileWaitMs); });
+      return Promise.race([batch, waited]).then(() => { clearTimeout(timer); publish(); });
+    },
+    /** Whether `owner`'s window has the square of `key` (r × cols + c). */
+    wants: (owner, key) => !!windows.get(owner)?.has(key),
+    /** `f(keys)` with the keys of every batch of tiles published; returns the call that stops it. */
+    listen(f) { listeners.add(f); return () => listeners.delete(f); },
+    /** `owner` wants no tiles any more (its session or bubble is over). */
+    release(owner) { windows.delete(owner); evict(); }
   };
+  /** A tile fetched and decoded, held back until its batch is published; nothing when it does not come. */
   function fetchTile(key) {
     if (pending.has(key)) return pending.get(key);
     const r = Math.floor(key / TC), c = key % TC;
     const p = get(manifest.files.tile.replace('{r}', r).replace('{c}', c))
       .then(inflate)
-      .then((bytes) => {
-        tiles.set(key, { r, c, h: unpackGrid(bytes, N, N), used: clock, contours: null });
-      })
+      .then((bytes) => { staged.set(key, { r, c, h: unpackGrid(bytes, N, N), used: clock, contours: null }); })
       // A tile that does not come leaves the overview in its place; the next want tries again.
       .catch(() => {})
       .finally(() => pending.delete(key));
     pending.set(key, p);
     return p;
   }
-  function evict(wanted) {
-    if (tiles.size <= MED_GUIDE.keep) return;
-    const old = [...tiles.entries()].filter(([k]) => !wanted.has(k)).sort((a, b) => a[1].used - b[1].used);
-    for (const [k] of old.slice(0, tiles.size - MED_GUIDE.keep)) tiles.delete(k);
+  /** The tiles held back that a window still wants, into use at once; every user told. */
+  function publish() {
+    if (!staged.size) return false;
+    const want = pinned(), keys = [];
+    for (const [key, t] of staged) {
+      if (!want.has(key)) continue;
+      t.used = clock;
+      tiles.set(key, t);
+      keys.push(key);
+    }
+    staged.clear();
+    evict();
+    if (keys.length) for (const f of [...listeners]) f(keys);
+    return keys.length > 0;
+  }
+  /** Beyond the guide's `keep` more than the windows want, the least lately wanted tiles go. */
+  function evict() {
+    const want = pinned(), cap = MED_GUIDE.keep + want.size;
+    if (tiles.size <= cap) return;
+    const old = [...tiles.entries()].filter(([k]) => !want.has(k)).sort((a, b) => a[1].used - b[1].used);
+    for (const [k] of old.slice(0, tiles.size - cap)) tiles.delete(k);
   }
   return data;
 }
@@ -406,7 +481,7 @@ export async function loadMed({ base = 'data/med/', fetchImpl = globalThis.fetch
 }
 
 export function createMedArea(data) {
-  let frame = null, kLat = 0, kLon = 0, voyage = null, plan = null;
+  let frame = null, kLat = 0, kLon = 0, voyage = null, plan = null, startHeading = 0, unlisten = null;
   const setFrame = (p) => { frame = p; const m = metresPerDegree(p.lat0); kLat = 1 / m.lat; kLon = 1 / m.lon; };
   const heightAt = (e, n) => data.heightLL(frame.lat0 + n * kLat, frame.lon0 + e * kLon);
   const covers = (e, n) => data.coversLL(frame.lat0 + n * kLat, frame.lon0 + e * kLon);
@@ -432,7 +507,7 @@ export function createMedArea(data) {
     const E = (lon) => (lon - frame.lon0) * m.lon, Nn = (lat) => (lat - frame.lat0) * m.lat;
     const toEN = (ll) => { const o = new Array(ll.length); for (let k = 0; k < ll.length; k += 2) { o[k] = E(ll[k]); o[k + 1] = Nn(ll[k + 1]); } return o; };
     const r0 = Math.floor(frame.lat0 - LAT0), c0 = Math.floor(frame.lon0 - LON0), { near, far } = MED_GUIDE;
-    const land = [], coast = [], contours = {}, contourLines = {}, soundings = [];
+    const land = [], coast = [], contours = {}, contourLines = {}, soundings = [], noData = [];
     for (const l of MED_LEVELS) { contours[l] = []; contourLines[l] = []; }
     const thresholds = [0, ...MED_LEVELS.map((l) => -l)];
     for (let r = r0 - far; r <= r0 + far; r++) {
@@ -469,27 +544,41 @@ export function createMedArea(data) {
           }
           continue;
         }
-        // Farther off, or a tile not here yet: the overview's coast.
-        const f = data.overviewContours(r, c);
-        for (const ring of f.rings) land.push(toEN(ring));
-        for (const line of f.lines) coast.push(toEN(line));
+        // Farther off, or a tile not here (yet): the overview's coast and depth areas.
+        const [ground, ...levels] = data.overviewContours(r, c);
+        for (const ring of ground.rings) land.push(toEN(ring));
+        for (const line of ground.lines) coast.push(toEN(line));
+        levels.forEach((lv, k) => {
+          for (const ring of lv.rings) contours[MED_LEVELS[k]].push(toEN(ring));
+          for (const line of lv.lines) contourLines[MED_LEVELS[k]].push(toEN(line));
+        });
+      }
+    }
+    // What the chart does not cover (the ocean and the seas beyond the basin's limits): no data.
+    for (let r = Math.max(0, r0 - far); r <= Math.min(TR - 1, r0 + far); r++) {
+      for (let c = Math.max(0, c0 - far); c <= Math.min(TC - 1, c0 + far); c++) {
+        for (const ring of data.outsideRings(r, c) ?? []) noData.push(toEN(ring));
       }
     }
     const lights = [];
-    const [la0, la1, lo0, lo1] = [LAT0 + r0 - far, LAT0 + r0 + far + 1, LON0 + c0 - far, LON0 + c0 + far + 1];
+    // The window, within the basin's box: beyond it, no data.
+    const [la0, la1, lo0, lo1] = [LAT0 + Math.max(0, r0 - far), LAT0 + Math.min(TR, r0 + far + 1), LON0 + Math.max(0, c0 - far), LON0 + Math.min(TC, c0 + far + 1)];
     for (const l of data.lights) {
       if (l.lat < la0 || l.lat > la1 || l.lon < lo0 || l.lon > lo1) continue;
+      // Its id is its position: the same light in every frame (a NAVTEX warning's unlit light, a phase).
       const { lat, lon, ...rest } = l;
-      lights.push({ ...rest, e: Math.round(E(lon)), n: Math.round(Nn(lat)) });
+      lights.push({ ...rest, id: `${lat},${lon}`, e: Math.round(E(lon)), n: Math.round(Nn(lat)) });
     }
     Object.assign(chart, {
       origin: { lat: frame.lat0, lon: frame.lon0 },
       bounds: { e0: E(lo0), e1: E(lo1), n0: Nn(la0), n1: Nn(la1) },
-      land, coast, contours, contourLines, soundings, lights, rev: chart.rev + 1
+      land, coast, contours, contourLines, soundings, noData, lights, rev: chart.rev + 1
     });
   }
 
   const isLand = (e, n) => heightAt(e, n) > 0;
+  /** On the chart, with the guide's depth for the traffic. */
+  const atSea = (e, n) => covers(e, n) && -heightAt(e, n) >= MED_GUIDE.trafficDepth;
   /** Clear water (m) along a heading from (e, n), up to `max`: where it shoals to the guide's depth, or leaves the chart. */
   function clearRun(e, n, heading, max) {
     const se = Math.sin(heading * RAD), sn = Math.cos(heading * RAD);
@@ -540,6 +629,15 @@ export function createMedArea(data) {
     const dry = [];
     if (!OCEAN_SCENARIO.spawnEncounter({ ...ctx, rng: record }, own, (x) => { dry.push(x); return x; }, index)) return null;
     const lead = dry[0];
+    // Every ship where she is put, a tow's barge too, and the water between a tug and her tow (and half the
+    // tug's length more astern of the barge, where the tow's first step can put her).
+    if (!dry.every((x) => atSea(x.e, x.n))) return null;
+    for (const tug of dry) {
+      const barge = tug.tow ? dry.find((x) => x.mode === 'towed' && x !== tug && Math.hypot(x.e - tug.e, x.n - tug.n) < 2000) : null;
+      if (!barge) continue;
+      const de = barge.e - tug.e, dn = barge.n - tug.n, L = Math.hypot(de, dn) || 1, past = L + tug.spec.L / 2;
+      for (let d = 0; d <= past; d += 50) if (!atSea(tug.e + de / L * d, tug.n + dn / L * d)) return null;
+    }
     if (!lead?.route || dry.some((x) => x.towedBy || x.tow)) {
       // A tow (two ships on one line): only where the whole run is clear.
       if (!dry.every((x) => !x.route || clearRun(x.e, x.n, x.heading, MED_GUIDE.routeM) >= MED_GUIDE.routeM)) return null;
@@ -577,9 +675,9 @@ export function createMedArea(data) {
     /** The frame moves with her (js/rebase.js); the chart is drawn again in each. */
     rebases: true,
     start: () => {
-      const [lat, lon, heading] = voyage.start;
+      const [lat, lon] = voyage.start;
       const m = metresPerDegree(frame.lat0);
-      return { e: (lon - frame.lon0) * m.lon, n: (lat - frame.lat0) * m.lat, heading, telegraph: 3 };
+      return { e: (lon - frame.lon0) * m.lon, n: (lat - frame.lat0) * m.lat, heading: startHeading, telegraph: 3 };
     },
     isLand,
     heightAt,
@@ -603,13 +701,13 @@ export function createMedArea(data) {
     },
     spawnEncounter,
     maintain: OCEAN_SCENARIO.maintain,
-    /** The session's frame has moved: sample and draw in the new one, and fetch the tiles round it. */
+    /** The session's frame has moved: sample and draw in the new one, and fetch the tiles round it (drawn as they come). */
     rebase(T, to) {
       setFrame(to);
       area.projection = to;
       if (area.plannedTrack) area.plannedTrack = trackIn(to);
+      data.want(to.lat0, to.lon0, MED_GUIDE.near, area);
       refresh();
-      data.want(to.lat0, to.lon0)?.then(() => { if (frame === to) refresh(); });
     }
   };
 
@@ -623,19 +721,32 @@ export function createMedArea(data) {
     /** Latitude and longitude of a position in the frame. */
     latLon,
     refresh,
-    /** The voyage (`MED_VOYAGES`): her frame at its start, the tiles round it, and its plan. */
+    /**
+     * The voyage (`MED_VOYAGES`, or one of the same shape): her frame at its start, the tiles round it, and
+     * its plan. A passage starts on its first leg's course; free sailing on the voyage's own heading.
+     */
     async begin(id) {
-      voyage = findVoyage(id);
+      voyage = typeof id === 'object' && id ? id : findVoyage(id);
       plan = voyage.route ? routeLegs(voyage.route) : null;
       area.voyage = voyage;
       const [lat, lon] = voyage.start;
       const to = rebaseFrame(lat, lon);
       setFrame(to);
       area.projection = to;
-      await data.want(lat, lon);
-      refresh();
       area.plannedTrack = voyage.route ? trackIn(to) : null;
+      const t = area.plannedTrack;
+      startHeading = t ? (Math.atan2(t[2] - t[0], t[3] - t[1]) / RAD + 360) % 360 : voyage.start[2];
+      // Her chart is drawn again whenever tiles of her window come.
+      unlisten ??= data.listen((keys) => { if (keys.some((k) => data.wants(area, k))) refresh(); });
+      await data.want(lat, lon, MED_GUIDE.near, area);
+      refresh();
       return area;
+    },
+    /** Her session is over: no more tiles for her, nor drawing. */
+    close() {
+      unlisten?.();
+      unlisten = null;
+      data.release(area);
     }
   };
   /** The voyage's waypoints in a frame, [e0, n0, e1, n1, …] (js/route.js `laneRoute`). */

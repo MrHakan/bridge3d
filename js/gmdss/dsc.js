@@ -22,6 +22,8 @@
 
 import { mulberry32 } from '../colreg/sim-core.js';
 import { satcIdentity, satcDate } from './satc.js';
+import { MED_SERVICES, MED_CASUALTY, medWatch } from './med-services.js';
+import { medServiceKey } from './navtex.js';
 
 export const DSC_GUIDE = Object.freeze({
   holdS: 3,                   // the distress key held (ITU-R M.493: at least 3 s)
@@ -149,9 +151,14 @@ export function createDsc({
   const id = { ...satcIdentity(seed, identity), mmsi: dscMmsi(seed, identity) };
   const date = satcDate(seed);
   const atl = areaId === 'fictional' || areaId === 'imazu' || at.lon < -10;
-  const cs = COAST[areaId] ? { ...COAST[areaId] } : null;
-  const mrcc = cs?.mrcc ?? (atl ? 'MRCC DELGADA' : 'MRCC ANKARA');
-  const inRange = (p) => !!cs && (cs.lat === null || distNm(p, cs) <= DSC_GUIDE.rangeNm);
+  // The Mediterranean basin: who keeps the watch in her waters (js/gmdss/med-services.js), its coast
+  // station's nearest site as its position.
+  const watch = areaId === 'med' ? medWatch(at.lat, at.lon, medServiceKey(at.lat, at.lon), DSC_GUIDE.rangeNm) : null;
+  const service = watch?.service ?? null;
+  const cs = watch ? watch.cs : COAST[areaId] ? { ...COAST[areaId] } : null;
+  const mrcc = watch?.mrcc ?? cs?.mrcc ?? (atl ? 'MRCC DELGADA' : 'MRCC ANKARA');
+  // In VHF range of the station: of any of its sites where it has several.
+  const inRange = (p) => !!cs && (cs.lat === null || (cs.sites ?? [[cs.lat, cs.lon]]).some(([lat, lon]) => distNm(p, { lat, lon }) <= DSC_GUIDE.rangeNm));
   const note = (text) => record?.event(clock(), 'note', `VHF DSC: ${text}`);
   const warn = (text) => record?.event(clock(), 'warning', `VHF DSC: ${text}`);
 
@@ -192,7 +199,8 @@ export function createDsc({
   // The receive drill: a fishing vessel's alert, then her MAYDAY on 16; the coast station
   // acknowledges in one run in two where there is one.
   if (mode === 'receive' && casualtyAt) {
-    const k = CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 110 ? 'ecs' : at.lon > 90 ? 'sea' : 'med'];
+    const own = service ? MED_SERVICES[service]?.casualty : null;
+    const k = (own && (CASUALTY[own] ?? MED_CASUALTY[own])) ?? CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 110 ? 'ecs' : at.lon > 90 ? 'sea' : 'med'];
     const name = k.names[Math.floor(rng() * k.names.length)];
     const natures = ['flooding', 'fire', 'adrift', 'sinking'];
     dsc.casualty = {
