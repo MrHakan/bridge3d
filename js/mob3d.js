@@ -788,6 +788,8 @@ export function createMobVisual(THREE, parent) {
       const windKn = opts?.windKn ?? 10;
       const cine = opts?.cinematic ?? null;
       const cineOn = !!(cine && cine.active);
+      const offsetE = opts?.offsetE ?? 0;
+      const offsetN = opts?.offsetN ?? 0;
 
       const on = !!mob && (mob.state !== 'idle' || cineOn);
       group.visible = on;
@@ -813,8 +815,8 @@ export function createMobVisual(THREE, parent) {
       const showPerson = !!p && !p.inBoat && !p.aboard && !cineOn;
       person.visible = showPerson;
       if (showPerson) {
-        const px = -p.e;
-        const pz = p.n;
+        const px = -(p.e + offsetE);
+        const pz = p.n + offsetN;
         sampleSea(px, pz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         // Low in the water; short chop dips them deeper so rough-sea crests periodically hide them.
         const dip = Math.sin(elapsed * 2.15 + 0.4) * (0.06 + 0.10 * chop) - 0.06 - 0.06 * Math.min(1.5, chop);
@@ -840,8 +842,8 @@ export function createMobVisual(THREE, parent) {
       const showBuoy = !!lb && !cineOn;
       buoy.visible = showBuoy;
       if (showBuoy) {
-        const bx = -lb.e;
-        const bz = lb.n;
+        const bx = -(lb.e + offsetE);
+        const bz = lb.n + offsetN;
         sampleSea(bx, bz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const bBob = Math.sin(elapsed * 1.85 + 1.7) * 0.05 * (0.4 + chop * 0.5);
         buoy.position.set(bx, _sea.h + bBob, bz);
@@ -933,8 +935,8 @@ export function createMobVisual(THREE, parent) {
       const showRescued = cineOn || !!p?.inBoat || b?.state === 'hoisting' || b?.state === 'aboard';
       rescued.visible = showRescued;
 
-      let boatX = -(b?.e ?? own?.e ?? 0);
-      let boatZ = b?.n ?? own?.n ?? 0;
+      let boatX = -((b?.e ?? own?.e ?? 0) + offsetE);
+      let boatZ = (b?.n ?? own?.n ?? 0) + offsetN;
       let boatY = 0;
       let boatYaw = -(b?.heading ?? own?.heading ?? 0) * RAD;
       let boatPitch = 0;
@@ -949,7 +951,7 @@ export function createMobVisual(THREE, parent) {
         const sPitch = hRot ? hRot.x : 0;
         const sRoll = hRot ? hRot.z : 0;
         const sYaw = -at.heading * RAD;
-        _shipPos.set(-at.e, heave, at.n);
+        _shipPos.set(-(at.e + offsetE), heave, at.n + offsetN);
         _shipEuler.set(sPitch, sYaw, sRoll, 'YXZ');
         _shipQuat.setFromEuler(_shipEuler);
 

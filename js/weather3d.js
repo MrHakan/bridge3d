@@ -977,9 +977,18 @@ function createBowSprayLayer(THREE, lite) {
     hasPrevPitch = false;
   }
 
+  function shift(dx, dz) {
+    for (let i = 0; i < MAX; i++) {
+      if (!alive[i]) continue;
+      px[i] += dx;
+      pz[i] += dz;
+    }
+  }
+
   return {
     mesh,
     reset,
+    shift,
     update(info) {
       const ownVisual = info.ownVisual;
       if (!ownVisual) {
@@ -1464,6 +1473,9 @@ export function createWeather3d({ THREE, scene, camera, lite = false }) {
       bowSpray.reset();
       glass.reset();
       lastCloudTarget = NaN;
+    },
+    shift(dx, dz) {
+      bowSpray.shift(dx, dz);
     },
     update(info) {
       if (!info) return;
