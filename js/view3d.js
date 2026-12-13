@@ -13,7 +13,7 @@ import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
-import { buildOwnShip } from './ownship3d.js';
+import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
@@ -227,7 +227,8 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   /** Swaps a ship's procedural hull for its textured model; lights and shapes keep their mounts. */
   function fitModel(v) {
-    if (v.ship.hsc || v.model || !models?.size) return;
+    // Her bridge looks out over her own procedural model: a textured hull is closed around the eye.
+    if (v.ship.hsc || v.model || !models?.size || (v.isOwn && !v.decked)) return;
     const m = models.get(v.ship.spec.type);
     if (!m) return;
     for (const child of v.built.group.children) child.visible = false;
@@ -300,10 +301,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (isOwn) {
       // Keep the original exterior for the recovery camera. The cabin is a sibling
       // of the near hull, never a child of the light-occluding geometry.
-      v.near = buildOwnShip(THREE, ship.spec, built.mounts, scene.lite);
+      v.decked = NEAR_DECKS.has(ship.spec.type);
+      v.near = v.decked ? buildOwnShip(THREE, ship.spec, built.mounts, scene.lite)
+        : { group: new THREE.Group(), setDaylight() {}, dispose() { this.group.removeFromParent(); } };
       v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite);
       holder.add(v.near.group, v.cabin.group);
-      built.group.visible = false;
+      built.group.visible = !v.decked;
       if (models?.size) v.cabin.furnish(models);
     }
     fitModel(v);
@@ -408,7 +411,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     eyeLocal.copy(camera.position);
     holder.worldToLocal(eyeLocal);
     // A new visual (another ship or configuration) or another eye position starts a new cache.
-    const structure = ownVisual.near.group.visible ? ownVisual.near.group : ownVisual.built.group;
+    const structure = ownVisual.decked && ownVisual.near.group.visible ? ownVisual.near.group : ownVisual.built.group;
     const key = `${structure.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
     if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
     holder.getWorldQuaternion(shipTurn).invert();
@@ -637,7 +640,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     updateCamera();
     const outside = !!mobCinematic?.active;
-    ownVisual.built.group.visible = outside;
+    ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;
     ownVisual.cabin.group.visible = !outside && look.fov > 20;
     if (!outside) ownVisual.near.setDaylight(dayMix);

@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { makeArea, createAxis, createSampler, AREA_LIST } from '../js/areas/areas.js';
 import { createSession, STEP, airDraught } from '../js/sim.js';
 import { TOWER_RADIUS } from '../js/chart/geo.js';
-import { KN, underKeel, OWN_SHIPS } from '../js/colreg/sim-core.js';
+import { KN, underKeel } from '../js/colreg/sim-core.js';
+import { OWN_SHIPS } from '../js/fleet.js';
 import { LOADINGS } from '../js/keel.js';
 
 function load(id, patch = {}) {
