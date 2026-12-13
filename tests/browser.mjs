@@ -510,7 +510,7 @@ try {
   });
 
   // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
-  // Çanakkale Strait to the echo sounder drill.
+  // Çanakkale Strait to the debrief.
   group = 2;
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
@@ -1190,6 +1190,10 @@ try {
     await page.click('#brief-start');
   });
 
+  // Third group, from the drills from a link (man overboard to the VTS reports) and the 3D recovery
+  // cinematic on. A slow CI runner takes twice as long as a fast one: about 11 minutes each there,
+  // the first, before the multiplayer steps, as much. Each group starts with a step that opens its page.
+  group = 3;
   await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
     await ready(page);
@@ -1510,9 +1514,6 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
-  // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
-  group = 3;
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);
