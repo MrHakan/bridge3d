@@ -61,13 +61,17 @@ const COAST = {
   canakkale: { name: 'CANAKKALE RADIO', mmsi: '002714000', lat: 40.1333, lon: 26.4, mrcc: 'MRCC ANKARA' },
   // MRCC Tarifa keeps the VHF DSC watch for the strait (Tarifa Traffic, MMSI 002240994; ALRS, GMDSS.1/Circ.22).
   gibraltar: { name: 'TARIFA TRAFFIC', mmsi: '002240994', lat: 36.0167, lon: -5.5833, mrcc: 'MRCC TARIFA' },
+  // The MPA's Port Operations Control Centre keeps Singapore's VHF DSC watch (MMSI 005630002).
+  singapore: { name: 'SINGAPORE POCC', mmsi: '005630002', lat: 1.3442, lon: 103.9725, mrcc: 'MRCC SINGAPORE' },
   fictional: { name: 'STRAIT RADIO', mmsi: '009990000', lat: null, lon: null, mrcc: 'MRCC DELGADA' }
 };
 /** The vessel in distress: a fishing vessel, by area. */
 const CASUALTY = {
   med: { names: ['YILDIZ REIS', 'KAPTAN ALI', 'DENIZ YILDIZI', 'SAFAK REIS'], mid: '271', call: 'TC', pob: [3, 6] },
   atl: { names: ['MORNING TIDE', 'SANTA LUZIA', 'MAR AZUL', 'ESTRELA DO NORTE'], mid: '263', call: 'CU', pob: [4, 8] },
-  esp: { names: ['NUEVO SAN PEDRO', 'HERMANOS PEREZ', 'VIRGEN DEL MAR', 'PUNTA PALOMA'], mid: '224', call: 'EA', pob: [3, 7] }
+  esp: { names: ['NUEVO SAN PEDRO', 'HERMANOS PEREZ', 'VIRGEN DEL MAR', 'PUNTA PALOMA'], mid: '224', call: 'EA', pob: [3, 7] },
+  // An Indonesian fishing boat (KM: kapal motor) in the Singapore Strait.
+  sea: { names: ['KM SINAR BAHARI', 'KM RAHMAT JAYA', 'KM BINTANG LAUT', 'KM SURYA MAS'], mid: '525', call: 'YD', pob: [4, 9] }
 };
 
 const RAD = Math.PI / 180;
@@ -179,7 +183,7 @@ export function createDsc({
   // The receive drill: a fishing vessel's alert, then her MAYDAY on 16; the coast station
   // acknowledges in one run in two where there is one.
   if (mode === 'receive' && casualtyAt) {
-    const k = CASUALTY[atl ? 'atl' : at.lon < 0 ? 'esp' : 'med'];
+    const k = CASUALTY[atl ? 'atl' : at.lon < 0 ? 'esp' : at.lon > 90 ? 'sea' : 'med'];
     const name = k.names[Math.floor(rng() * k.names.length)];
     const natures = ['flooding', 'fire', 'adrift', 'sinking'];
     dsc.casualty = {

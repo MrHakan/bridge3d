@@ -208,3 +208,10 @@ test('EGC traffic in the Strait of Gibraltar: NAVAREA III and METAREA III, MRCC 
   assert.equal(m.mrcc, 'MRCC TARIFA');
   assert.match(m.list[0].text, /^METAREA III WARNING NR \d+\. ALBORAN: EASTERLY/);
 });
+
+test('EGC traffic in the Singapore Strait: NAVAREA XI and METAREA XI, MRCC Singapore, the South China Sea', () => {
+  const m = egcPlan(1.10, 103.70, { drill: true });
+  assert.equal(m.nav, 'NAVAREA XI');
+  assert.equal(m.mrcc, 'MRCC SINGAPORE');
+  assert.match(m.list[0].text, /^METAREA XI WARNING NR \d+\. SOUTHERN SOUTH CHINA SEA: NORTHEASTERLY/);
+});

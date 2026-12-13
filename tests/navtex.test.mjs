@@ -242,3 +242,22 @@ test('the Strait of Gibraltar: Tarifa (G) first, its warnings numbered NR-n/yyyy
   const m = nav.messages.find((x) => x.kind === 'unlit');
   assert.match(nav.frame(m), /^ZCZC GA\d\d\n13\d{4} UTC DEC 26\nTARIFA NAVTEX STATION\n/);
 });
+
+test('the Singapore Strait: Singapore (C) first, its own warnings, MRCC Singapore, no Turkish or Spanish texts', () => {
+  const at = { lat: 1.10, lon: 103.70 };
+  const st = stationsFrom(at.lat, at.lon);
+  assert.equal(st[0].id, 'C');
+  assert.ok(st[0].distNm < 25);
+  assert.ok(!st.some((s) => ['D', 'G', 'X'].includes(s.id)));
+  // Singapore's slots: 00:20 and every 4 h; at 09:30 the last was 08:20.
+  assert.equal(lastSlot(NAVTEX_STATIONS.find((s) => s.id === 'C'), 9.5 * 3600), 8 * 3600 + 20 * 60);
+  const nav = createNavtex({ seed: 5, mode: 'warning', at, areaId: 'singapore', waters: 'SINGAPORE STRAIT', hazard: { e: 0, n: 0 }, unlit: { name: 'Raffles', chart: 'Fl(2) 10s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 13)) });
+  const text = nav.plan.map((p) => p.text).join('\n');
+  assert.match(text, /SINGAPORE NAVTEX WARNING \d+\/26/);
+  assert.match(text, /SINGAPORE STRAIT/);
+  assert.match(text, /METEOROLOGICAL SERVICE SINGAPORE/);
+  assert.match(text, /MRCC SINGAPORE|VTIS/);
+  assert.doesNotMatch(text, /TURNHOS|BANDIRMA|BLACK SEA|ANKARA|TARIFA|ALBORAN/);
+  const m = nav.messages.find((x) => x.kind === 'unlit');
+  assert.match(nav.frame(m), /^ZCZC CA\d\d\n13\d{4} UTC DEC 26\nSINGAPORE RADIO\n/);
+});

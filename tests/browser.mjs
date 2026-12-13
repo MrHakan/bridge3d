@@ -1564,6 +1564,48 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('Singapore Strait: from its inset on the start chart; the charted scheme, HSC to Batam, anchorages, chart and 3D; STRAITREP to VTIS West on 73', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="singapore"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="singapore"])');
+    assert.match(await page.textContent('#area-caption'), /Phillip Channel/);
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-tasks'), /STRAITREP.*Sector 7 to VTIS WEST on channel 73/);
+    await startBriefed(page);
+    await ready(page);
+    const { hsc, anchored, ...s } = await page.evaluate(() => ({
+      area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source ?? 'charted',
+      lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
+      hsc: bridge3d.session.traffic.ships.filter((t) => t.hsc).length, anchored: bridge3d.session.traffic.ships.filter((t) => t.status === 'anchored').length
+    }));
+    assert.deepEqual(s, { area: 'singapore', name: 'Singapore Strait', tss: 'charted', lanes: 2 });
+    assert.ok(hsc >= 1 && anchored >= 5, `${hsc} high-speed craft, ${anchored} anchored`);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+    const radar = await canvasStats(page, '#radar-canvas', true);
+    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'singapore-bridge.png');
+    // In sector 7 from the start: the report to VTIS West on 73.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.click('#dsc [data-page="rt"]');
+    await page.click('#dsc [data-dsc="ch:73"]');
+    await page.click('#dsc [data-dsc="tpl:vts"]');
+    assert.match(await page.inputValue('#dsc .dsc-text'), /^VTIS WEST VTIS WEST, THIS IS .* STRAITREP REPORT, POSITION 01°0\d'N 103°3\d'E\. OVER\.$/);
+    await page.click('#dsc [data-dsc="tx"]');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
+    await page.waitForFunction(() => /VTIS WEST\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.keyboard.press('Escape');
+  });
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

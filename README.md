@@ -4,8 +4,9 @@ A desktop ship's-bridge simulator in the browser: an **ECDIS** laid out like a
 type-approved chart system, an **X-band radar PPI** and the **3D view from the
 bridge windows**, all driven by one ship and traffic simulation. Sail a
 fictional strait, the **Istanbul** and **Çanakkale Straits** and the **Strait
-of Gibraltar** built from OpenStreetMap and EMODnet data, or the open sea
-through the **Imazu encounter cases**.
+of Gibraltar** built from OpenStreetMap and EMODnet data, the **Singapore
+Strait** from OpenStreetMap and GEBCO data, or the open sea through the
+**Imazu encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
@@ -579,6 +580,12 @@ channel 69 on crossing 005°58′W; westbound, to Tarifa Traffic on channel 10 o
 crossing 005°15′W; keep the RT on that channel through the area. West of the
 area there is no one to report to, and a call is told to report on entering it.
 
+In the Singapore Strait it adds **STRAITREP** (IMO MSC.73(69)), sector by
+sector to the MPA's VTIS: sector 7 to VTIS West on channel 73 from the start;
+across 103°44.5′E, sector 8 to VTIS Central on 14; across 104°02.1′E, sector 9
+to VTIS East on 10. A call on the sector behind or ahead is told which station
+to call.
+
 ## Exercise: briefing, familiarisation, debrief
 
 A run follows the brief → familiarise → run → debrief shape that STCW Code
@@ -694,8 +701,9 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul, Çanakkale and Gibraltar data ©
-OpenStreetMap contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The
+modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar and Singapore
+data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
+and, in the Singapore Strait, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
 the mid-channel axis, not the charted one.
 
@@ -705,9 +713,17 @@ behind her, across the high-speed craft from Tarifa and Algeciras to Tangier
 and Ceuta and the ro-pax to Tanger Med. Tarifa Traffic keeps the VHF DSC watch,
 Tarifa NAVTEX (G) the broadcasts and MRCC Tarifa the search and rescue.
 
+The **Singapore Strait** is an eastbound transit from west of the Phillip
+Channel to past 104°02.1′E in the charted scheme, against a west-going tidal
+stream, past the anchorages and across the high-speed ferries from HarbourFront
+and Tanah Merah to Batam. Singapore POCC keeps the VHF DSC watch, Singapore
+NAVTEX (C) the broadcasts and MRCC Singapore the search and rescue. Its depths
+are GEBCO's 15″ grid, coarse among the islands, with the main lanes modelled
+deep.
+
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
-the Istanbul and Çanakkale charts framed where they lie, the Strait of
-Gibraltar in an inset in its lower-left corner, and a *Training
+the Istanbul and Çanakkale charts framed where they lie, the Straits of
+Gibraltar and Singapore in insets along its lower-left corner, and a *Training
 waters* column with the fictional strait and the open sea, which shows the
 chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
 chart comes from `data/areas/previews.json`, a 28 kB file built by
@@ -792,7 +808,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 
 Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
-captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL) and
-EMODnet (CC BY 4.0) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale and Gibraltar area files are
-derivative databases under the ODbL 1.0.
+captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL),
+EMODnet (CC BY 4.0) and GEBCO (public domain) data, the S-52 colour values — is listed in
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar and Singapore area
+files are derivative databases under the ODbL 1.0.

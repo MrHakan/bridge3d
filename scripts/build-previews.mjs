@@ -9,7 +9,7 @@
 //   its own coastline inside it (the overview's 1:10m land closes the narrows).
 // - The fictional strait's inset: its own land, traffic separation scheme and
 //   deep-water routes, from data/areas/fictional.json (local metres).
-// - The insets of areas far off the overview (the Strait of Gibraltar): the
+// - The insets of areas far off the overview (the Straits of Gibraltar and Singapore): the
 //   frame, its own coastline and its traffic lanes, as latitude and longitude.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -111,7 +111,8 @@ function farInset(chart) {
   return {
     frame: frameOf(chart),
     land: straitLand(chart, 250, 2e-5),
-    lanes: chart.tss.lanes.map((l) => ({ direction: l.direction, line: flatten(simplify(ll(l.line), 0.004), 1e3) }))
+    // The scheme's through lanes only, not a port's approach lanes.
+    lanes: chart.tss.lanes.filter((l) => l.direction !== 'local').map((l) => ({ direction: l.direction, line: flatten(simplify(ll(l.line), 0.004), 1e3) }))
   };
 }
 
@@ -151,7 +152,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
-    insets: { gibraltar: farInset(read('gibraltar')) },
+    insets: { gibraltar: farInset(read('gibraltar')), singapore: farInset(read('singapore')) },
     fictional: fictionalInset(read('fictional'))
   };
 }

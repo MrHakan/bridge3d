@@ -22,6 +22,11 @@
    005°58′W, westbound to TARIFA TRAFFIC on channel 10 at 005°15′W, and keep
    watch on that channel through the area. Outside it there is none to
    report to.
+
+   The Singapore Strait's part of STRAITREP (IMO MSC.73(69); the MPA's
+   VTIS): sector 7 to VTIS WEST on channel 73, east of 103°44.5′E sector 8
+   to VTIS CENTRAL on 14, east of 104°02.1′E sector 9 to VTIS EAST on 10;
+   a report on crossing into each, a listening watch on its channel.
    ========================================================================== */
 
 import { dscPos, parsePos } from './gmdss/dsc.js';
@@ -35,13 +40,15 @@ export const VTS_GUIDE = Object.freeze({
 
 export const VTS_DRILLS = Object.freeze({
   off: 'Off',
-  reports: "Reports: a call point report on each VTS sector's or reporting station's channel (Turkish Straits VTS, GIBREP)"
+  reports: "Reports: a call point report on each VTS sector's or reporting station's channel (Turkish Straits VTS, GIBREP, STRAITREP)"
 });
 
 const dm = (d, m) => d + m / 60;
 
 /**
- * Each centre's sectors in order (north to south in the Turkish Straits, west to east at Gibraltar).
+ * Each centre's sectors in order (north to south in the Turkish Straits, west to east at Gibraltar
+ * and Singapore). A ship reporting system (`system`: GIBREP, STRAITREP) has stations, not sectors,
+ * and its own task line (`task`).
  * `south` is the limit after the sector, a line or a polyline drawn so that the sector lies on its
  * right; the last sector has none. The side test takes the nearest segment's side: right for turns
  * under 90° (Kadıköy's limit turns by 56°, 28° and 54°); a limit with a sharper turn would need a
@@ -71,7 +78,8 @@ const CENTRES = Object.freeze({
     ]
   },
   gibraltar: {
-    name: 'GIBREP',
+    name: 'GIBREP', system: 'GIBREP',
+    task: (s) => `Report to GIBREP, the Strait of Gibraltar's reporting system: eastbound, on crossing 005°58′W, report to TANGIER TRAFFIC on channel 69 (westbound ships report to TARIFA TRAFFIC on channel 10 at 005°15′W) within ${VTS_GUIDE.reportS / 60} minutes: her name and position. At the GMDSS station (6), put the VHF RT on the station's channel and keep it there through the area, to 005°15′W.${s.ch ? ` She is in the area: report to ${callOf(s)} on channel ${s.ch}.` : ''}`,
     sectors: [
       { name: 'ATLANTIC', ch: null, south: [[36.5, -dm(5, 58)], [35.5, -dm(5, 58)]] },
       {
@@ -80,6 +88,15 @@ const CENTRES = Object.freeze({
         back: { name: 'TARIFA', call: 'TARIFA TRAFFIC', ch: 10, where: 'WESTBOUND, YOU REPORT TO TARIFA TRAFFIC', limit: '005°15′W' }
       },
       { name: 'MEDITERRANEAN', ch: null }
+    ]
+  },
+  singapore: {
+    name: 'STRAITREP', system: 'STRAITREP',
+    task: (s) => `Report to STRAITREP, the Straits of Malacca and Singapore's reporting system, on each sector's VTIS channel within ${VTS_GUIDE.reportS / 60} minutes of the start and of crossing into the sector: her name and position. Sector 7 to VTIS WEST on channel 73; across 103°44.5′E, sector 8 to VTIS CENTRAL on 14; across 104°02.1′E, sector 9 to VTIS EAST on 10. At the GMDSS station (6), keep the VHF RT on the sector's channel. She is in ${s.name}: report to ${callOf(s)} on channel ${s.ch}.`,
+    sectors: [
+      { name: 'SECTOR 7', call: 'VTIS WEST', ch: 73, where: 'YOU ARE IN SECTOR 7 OF STRAITREP', south: [[1.5, dm(103, 44.5)], [0.9, dm(103, 44.5)]] },
+      { name: 'SECTOR 8', call: 'VTIS CENTRAL', ch: 14, where: 'YOU ARE IN SECTOR 8 OF STRAITREP', limit: '103°44.5′E', south: [[1.5, dm(104, 2.1)], [0.9, dm(104, 2.1)]] },
+      { name: 'SECTOR 9', call: 'VTIS EAST', ch: 10, where: 'YOU ARE IN SECTOR 9 OF STRAITREP', limit: '104°02.1′E' }
     ]
   }
 });
@@ -163,7 +180,7 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
   const timers = [];
   const stations = centre.sectors.flatMap((s) => [s, s.back].filter((x) => x?.ch));
   const vts = {
-    drill: true, centre: centre.name, gibrep: centre.name === 'GIBREP',
+    drill: true, centre: centre.name, system: centre.system ?? null,
     sectors: stations.map((s) => ({ name: s.name, ch: s.ch, call: callOf(s) })),
     sector: null, visits: [], watch: { on: 0, total: 0 }, rev: 0, step
   };
@@ -185,13 +202,13 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
   const visit = () => (vts.sector.ch ? vts.visits.at(-1) : null);
 
   // The handset's ready text: a call point report to the sector she is in (none where there is no station).
-  dsc.vtsTemplate = () => (vts.sector.ch ? `${callOf(vts.sector)} ${callOf(vts.sector)}, THIS IS ${dsc.id.name}, CALL SIGN ${dsc.id.callSign}. ${vts.gibrep ? 'GIBREP REPORT' : 'CALL POINT REPORT'}, POSITION ${dscPos(dsc.nav.lat, dsc.nav.lon)}. OVER.` : '');
+  dsc.vtsTemplate = () => (vts.sector.ch ? `${callOf(vts.sector)} ${callOf(vts.sector)}, THIS IS ${dsc.id.name}, CALL SIGN ${dsc.id.callSign}. ${vts.system ? `${vts.system} REPORT` : 'CALL POINT REPORT'}, POSITION ${dscPos(dsc.nav.lat, dsc.nav.lon)}. OVER.` : '');
   dsc.vtsLabel = () => `Report to ${callOf(vts.sector)}`;
 
   dsc.listeners.push((m) => {
     const station = stations.find((s) => s.ch === m.ch);
     const t = plain(m.text);
-    if (!station || !(t.includes(callOf(station)) || /SECTOR|VTS|TRAFFIC|GIBREP/.test(t))) return;
+    if (!station || !(t.includes(callOf(station)) || /SECTOR|VTS|TRAFFIC|GIBREP|STRAITREP/.test(t))) return;
     const cur = vts.sector, v = visit(), name = plain(dsc.id.name);
     const reply = (from, text) => timers.push({ at: clock() + VTS_GUIDE.replyS[0] + rand() * (VTS_GUIDE.replyS[1] - VTS_GUIDE.replyS[0]), fn: () => dsc.hear(callOf(from), text, { ch: from.ch }) });
     const caller = t.includes(name) ? dsc.id.name : 'STATION CALLING';
@@ -201,7 +218,7 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
       reply(station, `${caller}, ${callOf(station)}. YOU ARE OUTSIDE THE ${centre.name} AREA. REPORT ON ENTERING IT. OUT.`);
     } else if (station !== cur) {
       v.elsewhere++;
-      note(`a call on channel ${station.ch} (${callOf(station)}) while in ${vts.gibrep ? `${callOf(cur)}'s watch` : callOf(cur)}.`);
+      note(`a call on channel ${station.ch} (${callOf(station)}) while in ${vts.system ? `${callOf(cur)}'s watch` : callOf(cur)}.`);
       reply(station, `${caller}, ${callOf(station)}. ${cur.where ?? `YOU ARE IN ${callOf(cur)}`}. CALL ${callOf(cur)} ON CHANNEL ${cur.ch}. OUT.`);
     } else {
       // A call point report (the guide's Annex 4): her name and her position, to this sector.
@@ -209,7 +226,7 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
       const missing = [!t.includes(name) && 'your name', !(pos && distNm(pos, dsc.nav) <= VTS_GUIDE.posNm) && 'your position'].filter(Boolean);
       const named = t.includes(callOf(cur)) || t.includes(centre.name);
       if (!missing.length && named) {
-        if (v.reportAt === null) { v.reportAt = clock(); note(`${vts.gibrep ? 'report' : 'call point report'} to ${callOf(cur)} on channel ${cur.ch}.`); }
+        if (v.reportAt === null) { v.reportAt = clock(); note(`${vts.system ? 'report' : 'call point report'} to ${callOf(cur)} on channel ${cur.ch}.`); }
         reply(cur, `${dsc.id.name}, ${callOf(cur)}. ROGER, REPORT RECEIVED. KEEP LISTENING WATCH ON CHANNEL ${cur.ch}. OUT.`);
       } else {
         if (v.reportAt === null) v.calls++;
@@ -236,7 +253,9 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
       return;
     }
     if (v) v.leftAt = clock();
-    note(s.ch ? `entered ${vts.gibrep ? `the GIBREP area across ${s.limit}: report to ${callOf(s)}` : callOf(s)} (channel ${s.ch}).` : `left the ${centre.name} area.`);
+    // Into a sector of a system that covers the whole area, or into a system's area from outside it.
+    const into = centre.sectors.every((x) => x.ch) ? s.name : `the ${centre.name} area`;
+    note(s.ch ? `entered ${vts.system ? `${into} across ${s.limit}: report to ${callOf(s)}` : callOf(s)} (channel ${s.ch}).` : `left the ${centre.name} area.`);
     enter(s, i);
   }
 
@@ -270,10 +289,8 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
 /** The briefing's task line. */
 export function vtsTask(vts) {
   if (!vts?.drill) return '';
-  const s = vts.sector;
-  if (vts.gibrep) {
-    return `Report to GIBREP, the Strait of Gibraltar's reporting system: eastbound, on crossing 005°58′W, report to TANGIER TRAFFIC on channel 69 (westbound ships report to TARIFA TRAFFIC on channel 10 at 005°15′W) within ${VTS_GUIDE.reportS / 60} minutes: her name and position. At the GMDSS station (6), put the VHF RT on the station's channel and keep it there through the area, to 005°15′W.${s.ch ? ` She is in the area: report to ${callOf(s)} on channel ${s.ch}.` : ''}`;
-  }
+  const s = vts.sector, task = Object.values(CENTRES).find((c) => c.name === vts.centre)?.task;
+  if (task) return task(s);
   return `Report to ${vts.centre}: she is in SECTOR ${s.name}, working channel ${s.ch}. At the GMDSS station (6), put the VHF RT on the sector's channel and give it a call point report (her name and position) within ${VTS_GUIDE.reportS / 60} minutes; report again on the new sector's channel within ${VTS_GUIDE.reportS / 60} minutes of every change of sector, and keep the RT on the sector's channel. The sectors: ${vts.sectors.map((x) => `${x.name} ${x.ch}`).join(', ')}.`;
 }
 
@@ -286,11 +303,11 @@ export function vtsRows(vts, { over = false, time = 0 } = {}) {
     const until = v.leftAt ?? time;
     const due = until - v.enteredAt > G.reportS;
     const early = v.reportAt === null && !due && (v.leftAt !== null || over);
-    const others = [v.calls && `${v.calls} call${v.calls > 1 ? 's' : ''} without her name and position`, v.elsewhere && `${v.elsewhere} on another ${vts.gibrep ? "station's" : "sector's"} channel`].filter(Boolean).join(', ');
+    const others = [v.calls && `${v.calls} call${v.calls > 1 ? 's' : ''} without her name and position`, v.elsewhere && `${v.elsewhere} on another ${vts.system ? "station's" : "sector's"} channel`].filter(Boolean).join(', ');
     return {
       id: `vts-report-${i + 1}`,
-      label: vts.gibrep
-        ? `GIBREP report to ${v.call} on channel ${v.ch} within ${G.reportS / 60} minutes of ${v.limit ? `crossing ${v.limit}` : 'the start'}: her name and position`
+      label: vts.system
+        ? `${vts.system} report to ${v.call} on channel ${v.ch} within ${G.reportS / 60} minutes of ${v.limit ? `crossing ${v.limit}` : 'the start'}: her name and position`
         : `Call point report to SECTOR ${v.name} on channel ${v.ch} within ${G.reportS / 60} minutes of ${i ? 'entering the sector' : 'the start'}: her name and position`,
       pass: v.reportAt !== null ? !late : due ? false : null,
       value: v.reportAt !== null
@@ -302,7 +319,7 @@ export function vtsRows(vts, { over = false, time = 0 } = {}) {
   const w = vts.watch, share = w.total ? w.on / w.total : 0;
   rows.push({
     id: 'vts-watch',
-    label: `Listening watch on the ${vts.gibrep ? "GIBREP station's" : "sector's"} channel: the RT on it ${Math.round(G.watchShare * 100)} % of the time or more (not counting the reporting time, nor channel 16 with distress traffic)`,
+    label: `Listening watch on the ${vts.system ? `${vts.system} station's` : "sector's"} channel: the RT on it ${Math.round(G.watchShare * 100)} % of the time or more (not counting the reporting time, nor channel 16 with distress traffic)`,
     pass: w.total < 60 || !over ? null : share >= G.watchShare,
     value: w.total ? `${Math.round(share * 100)} % of ${mmss(w.total)}` : 'Not yet started',
     at: vts.visits[0]?.enteredAt ?? 0
