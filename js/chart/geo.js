@@ -5,6 +5,8 @@
    equirectangular projection, scaled for the origin's latitude (WGS-84
    ellipsoid series). Across an area of a few tens of kilometres the scale
    error stays well under 0.5 %, far below the accuracy of the area data.
+   A passage longer than that moves the frame with the ship (js/rebase.js):
+   `frameShift` carries positions from one such frame to another.
    ========================================================================== */
 
 /** Half the width of a suspension bridge tower's foundation in the water (m): the exercise's figure for a caisson. */
@@ -28,6 +30,17 @@ export function createProjection(lat0, lon0) {
     toEN: (lat, lon) => [(lon - lon0) * m.lon, (lat - lat0) * m.lat],
     toLatLon: (e, n) => [lat0 + n / m.lat, lon0 + e / m.lon]
   });
+}
+
+/**
+ * The map from one local frame (`createProjection`) to another: per axis a scale and an offset.
+ * Both frames are linear in latitude and longitude, so it is exact. Velocities (m/s) take the scales.
+ */
+export function frameShift(from, to) {
+  const a = metresPerDegree(from.lat0), b = metresPerDegree(to.lat0);
+  const sx = b.lon / a.lon, sy = b.lat / a.lat;
+  const tx = (from.lon0 - to.lon0) * b.lon, ty = (from.lat0 - to.lat0) * b.lat;
+  return Object.freeze({ sx, sy, tx, ty, e: (e) => e * sx + tx, n: (n) => n * sy + ty });
 }
 
 const pad = (v, width) => String(v).padStart(width, '0');

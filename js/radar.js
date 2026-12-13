@@ -333,6 +333,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   let trailCells = null, trailPx = [], trailSize = 0, trailBits = 0;
   /** The radar's own clock (s), for the trails; and what the trails were drawn for. */
   let clock = 0, trailKey = '';
+  /** Where the ground's trail grid is against the session's frame (m): moved when the frame moves (js/rebase.js). */
+  let groundE = 0, groundN = 0;
   const sectorLists = Array.from({ length: SECTORS }, () => []);
   const ray = new Float32Array(CELLS);
   let sweep = 0;                // antenna angle relative to the display's up (deg)
@@ -696,6 +698,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   }
   /** Forget every trail: tags to none. */
   function clearTrails() {
+    groundE = groundN = 0;
     if (!trailCells) return;
     for (let i = 2; i < trailCells.length; i += 3) trailCells[i] = 0;
   }
@@ -724,8 +727,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const mpc = rangeM / (size / 2) / tf.k;
     tf.c = Math.cos(up * RAD) * tf.k; tf.s = Math.sin(up * RAD) * tf.k;
     // Offset so that the grid's coordinates stay positive (a cell is a metre at the least: 2^24 m).
-    tf.ox = (state.trailMode === 'T' ? own.e / mpc : 0) + TRAIL_OFFSET;
-    tf.oy = (state.trailMode === 'T' ? -own.n / mpc : 0) + TRAIL_OFFSET;
+    tf.ox = (state.trailMode === 'T' ? (own.e + groundE) / mpc : 0) + TRAIL_OFFSET;
+    tf.oy = (state.trailMode === 'T' ? -(own.n + groundN) / mpc : 0) + TRAIL_OFFSET;
     tf.half = size / 2;
     tf.life = state.trails * 600;
     tf.perLife = TRAIL_GUIDE.levels / tf.life;
@@ -1109,6 +1112,11 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     setRange(i) { state.range = Math.max(0, Math.min(RADAR_RANGES.length - 1, i)); clearImage(); },
     setPresentation(p, own) { state.presentation = p; if (p === 'C UP') lastPresent = { courseUp: own?.heading ?? 0 }; clearImage(); },
     clear: clearImage,
+    /**
+     * The session's frame has moved (js/rebase.js) by `de`, `dn` (m) where own ship is: the true trails
+     * stay on the ground under her (a few metres off at the edge of the picture, where the frames' scales differ).
+     */
+    shiftGround(de, dn) { groundE -= de; groundN -= dn; },
     get sweep() { return sweep; },
     get lite() { return isLite; },
     set lite(v) { isLite = !!v; }

@@ -967,6 +967,55 @@ try {
     await shot(page, 'canakkale-bridge.png');
   });
 
+  await step('open ocean: the frame moves with her and nothing on the Earth moves, on the ECDIS, the radar or the plan', async () => {
+    await open(page, `${srv.url}?area=ocean&seed=4&density=heavy`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.session.traffic.ships.length > 3 && bridge3d.radar.sweep > 50, null, { timeout: T(60000) });
+    await page.evaluate(() => { bridge3d.session.paused = true; });
+    // Everything by latitude and longitude, and what the two displays print.
+    const picture = () => page.evaluate(() => {
+      const s = bridge3d.session, ll = (e, n) => s.projection.toLatLon(e, n);
+      return {
+        rev: s.frameRev, own: ll(s.own.e, s.own.n), ships: s.traffic.ships.map((t) => [t.id, ...ll(t.e, t.n)]),
+        ecdis: document.querySelector('#ecdis-panel [data-out="pos"]')?.textContent,
+        plan: bridge3d.ecdis.state.plan.route?.waypoints.map((w) => ll(w.e, w.n)), leg: bridge3d.ecdis.state.plan.monitor?.index,
+        radar: [...document.querySelectorAll('#radar-panel [data-rout="lat"], #radar-panel [data-rout="lon"]')].map((x) => x.textContent).join(' ')
+      };
+    });
+    // A plan ahead of her, on its second leg.
+    await page.evaluate(async () => {
+      const { buildRoute } = await import('./js/route.js');
+      const { e, n } = bridge3d.session.own;
+      bridge3d.ecdis.setRoute(buildRoute([{ e: e - 2000, n, name: 'A' }, { e: e + 3000, n: n + 50, name: 'B' }, { e: e + 9000, n: n + 2000, name: 'C' }, { e: e + 20000, n: n - 1000, name: 'D' }], { name: 'Ocean test' }));
+      bridge3d.ecdis.state.plan.monitor.selectWaypoint(2);
+    });
+    await page.waitForTimeout(T(300));
+    const before = await picture();
+    // Three moves of the frame, each a long way from her (as a test can ask).
+    await page.evaluate(() => {
+      const s = bridge3d.session, [la, lo] = s.projection.toLatLon(s.own.e, s.own.n);
+      s.rebase(la + 0.25, lo - 0.3); s.rebase(la - 0.4, lo + 0.5); s.rebase(la, lo + 0.1);
+    });
+    await page.waitForTimeout(T(600));
+    const after = await picture();
+    assert.equal(after.rev, before.rev + 3);
+    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * 111320;
+    assert.ok(apart(before.own, after.own) < 1e-3, 'own ship stays where she is');
+    assert.equal(after.ships.length, before.ships.length);
+    for (const [i, t] of before.ships.entries()) assert.ok(t[0] === after.ships[i][0] && apart(t.slice(1), after.ships[i].slice(1)) < 1e-3);
+    assert.equal(after.ecdis, before.ecdis);
+    assert.equal(after.plan.length, 4);
+    for (const [i, w] of before.plan.entries()) assert.ok(apart(w, after.plan[i]) < 1e-3, `waypoint ${i} stays where it was`);
+    assert.ok(before.leg > 0 && after.leg === before.leg, `the monitor stays on its leg: ${before.leg} → ${after.leg}`);
+    assert.equal(after.radar, before.radar);
+    assert.match(after.ecdis, /^3[56]°\d\d\.\d{3}'N0(19|20)°\d\d\.\d{3}'W$/);
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 4, `chart colours ${chart.colours}`);
+    const v = await page.evaluate(() => ({ failed: bridge3d.view3d?.failed }));
+    assert.equal(v.failed, false);
+    await page.evaluate(() => { bridge3d.session.paused = false; });
+  });
+
   await step('offline: the service worker caches the shell and the app starts offline', async () => {
     // A first visit, in a context of its own: the page loads the terrain atlases before the service worker
     // takes it over, and they must still be cached for the offline start (CI's software renderer showed
