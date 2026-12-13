@@ -19,7 +19,36 @@ import { markColours, markPattern, markTopmark, topmarkColour } from './chart/ia
 import { LIGHT_COLOURS } from './colreg/lights.js';
 
 const NM = 1852;
+const KN = NM / 3600;
 const RAD = Math.PI / 180;
+
+/**
+ * Floating buoy lean and sink in a stream `(ce, cn)` (m/s, east and north).
+ * Scene frame: x = -east, y = up, z = north. Writes into `out` (reused per frame).
+ * Tilts down-stream by clamp(speedKn * 4.2, 0, 18) deg and pulls down by -0.06 * speedKn m.
+ */
+export function buoyStreamLean(ce, cn, out = { speedKn: 0, angleDeg: 0, angle: 0, sink: 0, dx: 0, dz: 0, axisX: 0, axisZ: 0 }) {
+  const speed = Math.hypot(ce, cn);
+  if (!(speed > 1e-6)) {
+    out.speedKn = 0; out.angleDeg = 0; out.angle = 0; out.sink = 0;
+    out.dx = 0; out.dz = 0; out.axisX = 0; out.axisZ = 0;
+    return out;
+  }
+  const speedKn = speed / KN;
+  const angleDeg = Math.min(18, Math.max(0, speedKn * 4.2));
+  // Down-stream unit vector in scene XZ (x = -east, z = north); tilt axis = up x dir = (dz, 0, -dx).
+  const dx = -ce / speed;
+  const dz = cn / speed;
+  out.speedKn = speedKn;
+  out.angleDeg = angleDeg;
+  out.angle = angleDeg * RAD;
+  out.sink = -0.06 * speedKn;
+  out.dx = dx;
+  out.dz = dz;
+  out.axisX = dz;
+  out.axisZ = -dx;
+  return out;
+}
 // Saturated IALA marine enamel paints (mildly weathered, not neon); charcoal black stays readable out of shadow.
 const PAINT = Object.freeze({
   red: 0xb8241e, green: 0x167c3b, yellow: 0xe2ad16, black: 0x2c3238, white: 0xe6e3da,
@@ -495,11 +524,14 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   const owners = [];
   const lit = chartLights(area.chart);
   const byAid = new Map(lit.filter((x) => x.aid).map((x) => [x.aid, x]));
+  const areaCurrent = typeof area.scenario?.current === 'function' ? area.scenario.current : null;
   const mk = (src, kind, light) => {
     const ground = Math.max(groundAt(src.e, src.n), -60);
+    const cur = kind === 'buoy' && areaCurrent ? areaCurrent(src.e, src.n) : null;
     // A stable per-mark phase so lights of the same character do not flash in step.
     const owner = {
       e: src.e, n: src.n, kind, src, ground, floating: kind === 'buoy', glassIndex: -1, washR: 0,
+      baseCe: cur?.[0] ?? 0, baseCn: cur?.[1] ?? 0, leanKn: 0, leanDx: 0, leanDz: 0,
       matrix: new THREE.Matrix4(), phase: (((src.e * 0.137 + src.n * 0.071) % 7) + 7) % 7
     };
     owner.matrix.makeTranslation(-src.e, 0, src.n);
@@ -607,6 +639,8 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   let cursor = 0, lastT = null;
   const cam = new THREE.Vector3();
   const losPt = [0, 0, 0];
+  const leanAxis = new THREE.Vector3(), leanQ = new THREE.Quaternion();
+  const lean = buoyStreamLean(0, 0);
   const dimCol = new THREE.Color(), litCol = new THREE.Color(), reflCol = new THREE.Color(), lensTint = new THREE.Color();
   const floatMeshes = meshes.filter((m) => m.list.some((p) => p.owner.floating));
   return {
@@ -614,7 +648,8 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     /**
      * @param {number} t simulation time (s)
      * @param {{camera, dayMix:number, visNm:number, restricted:boolean, chop:number, frameDt:number,
-     *   lineOfSight(to:number[]):boolean, glowScale(d:number):number}} view
+     *   lineOfSight(to:number[]):boolean, glowScale(d:number):number,
+     *   stream?:{e:number,n:number}|((e:number,n:number)=>number[]), streamScale?:number}} view
      */
     update(t, view) {
       // Each light shows what it did over the simulation time since the last frame, so a
@@ -623,14 +658,30 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       const span = lastT === null ? 0 : t - lastT;
       const t0 = span > 0 && span <= 60 ? lastT : t;
       lastT = t;
-      // Floating marks ride the swell.
+      const streamObj = view.stream && typeof view.stream === 'object' ? view.stream : null;
+      const streamFn = typeof view.stream === 'function' ? view.stream : null;
+      const streamScale = view.streamScale ?? 0;
+      // Floating marks ride the swell and lean down-stream in a current or tidal stream.
       for (let oi = 0; oi < owners.length; oi++) {
         const o = owners[oi];
         if (!o.floating) continue;
+        let ce = 0, cn = 0;
+        if (streamObj) { ce = streamObj.e ?? 0; cn = streamObj.n ?? 0; }
+        else if (streamFn) { const cur = streamFn(o.e, o.n); if (cur) { ce = cur[0]; cn = cur[1]; } }
+        else if (streamScale) { ce = o.baseCe * streamScale; cn = o.baseCn * streamScale; }
+        buoyStreamLean(ce, cn, lean);
+        o.leanKn = lean.speedKn;
+        o.leanDx = lean.dx;
+        o.leanDz = lean.dz;
         const ph = o.phase;
         e.set(Math.sin(t * 0.7 + ph * 1.3) * 0.05 * view.chop, 0, Math.sin(t * 0.9 + ph) * 0.06 * view.chop);
         q.setFromEuler(e);
-        o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3, o.n), q, s.set(1, 1, 1));
+        if (lean.angle > 0) {
+          leanAxis.set(lean.axisX, 0, lean.axisZ);
+          leanQ.setFromAxisAngle(leanAxis, lean.angle);
+          q.premultiply(leanQ);
+        }
+        o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3 + lean.sink, o.n), q, s.set(1, 1, 1));
       }
       for (let mi = 0; mi < floatMeshes.length; mi++) {
         const { mesh, list } = floatMeshes[mi];
@@ -646,9 +697,17 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
           const o = floatOwners[i], ph = o.phase;
           const r = o.washR * (1 + 0.07 * Math.sin(t * 1.6 + ph) * Math.min(1.4, view.chop));
           const heave = Math.sin(t * 1.1 + ph) * 0.35 * view.chop + 0.06;
-          e.set(0, ph + t * 0.08, 0);
-          q.setFromEuler(e);
-          world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
+          if (o.leanKn > 0.05) {
+            const stretch = 1 + Math.min(2.2, o.leanKn * 0.65);
+            const off = r * (stretch - 1) * 0.72;
+            e.set(0, Math.atan2(o.leanDx, o.leanDz), 0);
+            q.setFromEuler(e);
+            world.compose(v.set(-o.e + o.leanDx * off, heave, o.n + o.leanDz * off), q, s.set(r, 1, r * stretch));
+          } else {
+            e.set(0, ph + t * 0.08, 0);
+            q.setFromEuler(e);
+            world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
+          }
           washMesh.setMatrixAt(i, world);
         }
         washMesh.instanceMatrix.needsUpdate = true;
@@ -661,7 +720,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       for (let k = 0; k < Math.min(lights.length, 6); k++) {
         const l = lights[cursor++ % lights.length];
         const p = l.sprite.position;
-        if (l.owner.floating) p.set(-l.owner.e, l.owner.lightY + Math.sin(t * 1.1 + l.owner.phase) * 0.35 * view.chop - 0.3, l.owner.n);
+        if (l.owner.floating) p.set(0, l.owner.lightY, 0).applyMatrix4(l.owner.matrix);
         losPt[0] = p.x; losPt[1] = p.y; losPt[2] = p.z;
         l.sight = view.lineOfSight(losPt) ? 1 : 0;
       }
@@ -670,7 +729,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       for (let li = 0; li < lights.length; li++) {
         const l = lights[li];
         const p = l.sprite.position;
-        if (l.owner.floating) p.y = l.owner.lightY + Math.sin(t * 1.1 + l.owner.phase) * 0.35 * view.chop - 0.3;
+        if (l.owner.floating) p.set(0, l.owner.lightY, 0).applyMatrix4(l.owner.matrix);
         const dx = p.x - cam.x, dz = p.z - cam.z;
         const d = Math.hypot(dx, dz);
         // Bearing from the observer to the light (scene x is west).

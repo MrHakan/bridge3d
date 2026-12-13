@@ -1190,9 +1190,84 @@ try {
     await page.click('#brief-start');
   });
 
+  await step('Singapore Strait: from its inset on the start chart; the charted scheme, HSC to Batam, anchorages, chart and 3D; STRAITREP to VTIS West on 73', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="singapore"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="singapore"])');
+    assert.match(await page.textContent('#area-caption'), /Phillip Channel/);
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-tasks'), /STRAITREP.*Sector 7 to VTIS WEST on channel 73/);
+    await startBriefed(page);
+    await ready(page);
+    const { hsc, anchored, ...s } = await page.evaluate(() => ({
+      area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source ?? 'charted',
+      lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
+      hsc: bridge3d.session.traffic.ships.filter((t) => t.hsc).length, anchored: bridge3d.session.traffic.ships.filter((t) => t.status === 'anchored').length
+    }));
+    assert.deepEqual(s, { area: 'singapore', name: 'Singapore Strait', tss: 'charted', lanes: 2 });
+    assert.ok(hsc >= 1 && anchored >= 5, `${hsc} high-speed craft, ${anchored} anchored`);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+    const radar = await canvasStats(page, '#radar-canvas', true);
+    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'singapore-bridge.png');
+    // In sector 7 from the start: the report to VTIS West on 73.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.click('#dsc [data-page="rt"]');
+    await page.click('#dsc [data-dsc="ch:73"]');
+    await page.click('#dsc [data-dsc="tpl:vts"]');
+    assert.match(await page.inputValue('#dsc .dsc-text'), /^VTIS WEST VTIS WEST, THIS IS .* STRAITREP REPORT, POSITION 01°0\d'N 103°3\d'E\. OVER\.$/);
+    await page.click('#dsc [data-dsc="tx"]');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
+    await page.waitForFunction(() => /VTIS WEST\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.keyboard.press('Escape');
+  });
+
+  await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="dover"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="dover"])');
+    assert.match(await page.textContent('#area-caption'), /CALDOVREP.*tide/);
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-conditions'), /Tide(Springs|Neaps): HW Dover \d{4} UTC/);
+    assert.match(await page.textContent('#briefing-tasks'), /Work the tide.*Varne/);
+    assert.match(await page.textContent('#briefing-tasks'), /CALDOVREP.*DOVER COASTGUARD on channel 11/);
+    await startBriefed(page);
+    await ready(page);
+    const s = await page.evaluate(() => {
+      const ss = bridge3d.session, o = ss.own, hw = ss.tide.hwS, at = (t) => { ss.tideClock.t = t; return ss.own.env.current(o.e, o.n); };
+      const flood = at(hw + 7200), ebb = at(hw - 4 * 3600), t0 = ss.time;
+      ss.tideClock.t = t0;
+      return {
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
+        lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
+        ferries: ss.traffic.ships.filter((t) => t.spec.type === 'ferry').length,
+        turns: flood[1] > 0 && ebb[1] < 0
+      };
+    });
+    assert.deepEqual(s, { area: 'dover', name: 'Dover Strait', lanes: 2, ferries: 2, turns: true });
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'dover-bridge.png');
+  });
+
   // Third group, from the drills from a link (man overboard to the VTS reports) and the 3D recovery
-  // cinematic on. A slow CI runner takes twice as long as a fast one: about 11 minutes each there,
-  // the first, before the multiplayer steps, as much. Each group starts with a step that opens its page.
+  // cinematic on; the Singapore and Dover steps run at the end of the second, to keep the three
+  // groups near 11 minutes each on a slow CI runner. Each group starts with a step that opens its page.
   group = 3;
   await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
@@ -1562,81 +1637,6 @@ try {
     await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
     await page.waitForFunction(() => /TANGIER TRAFFIC\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
     await page.keyboard.press('Escape');
-  });
-
-  await step('Singapore Strait: from its inset on the start chart; the charted scheme, HSC to Batam, anchorages, chart and 3D; STRAITREP to VTIS West on 73', async () => {
-    await open(page, `${srv.url}`);
-    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
-    await page.waitForSelector('#area-chart.on-chart');
-    assert.equal(await page.getAttribute('.area-card:has(input[value="singapore"])', 'class'), 'area-card far');
-    await page.click('.area-card:has(input[value="singapore"])');
-    assert.match(await page.textContent('#area-caption'), /Phillip Channel/);
-    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
-    await page.fill('input[name="seed"]', '3');
-    await page.click('#setup button[type="submit"]');
-    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
-    assert.match(await page.textContent('#briefing-tasks'), /STRAITREP.*Sector 7 to VTIS WEST on channel 73/);
-    await startBriefed(page);
-    await ready(page);
-    const { hsc, anchored, ...s } = await page.evaluate(() => ({
-      area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source ?? 'charted',
-      lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
-      hsc: bridge3d.session.traffic.ships.filter((t) => t.hsc).length, anchored: bridge3d.session.traffic.ships.filter((t) => t.status === 'anchored').length
-    }));
-    assert.deepEqual(s, { area: 'singapore', name: 'Singapore Strait', tss: 'charted', lanes: 2 });
-    assert.ok(hsc >= 1 && anchored >= 5, `${hsc} high-speed craft, ${anchored} anchored`);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
-    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
-    const chart = await canvasStats(page, '#ecdis-panel canvas');
-    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
-    const radar = await canvasStats(page, '#radar-canvas', true);
-    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
-    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
-    await shot(page, 'singapore-bridge.png');
-    // In sector 7 from the start: the report to VTIS West on 73.
-    await page.evaluate(() => document.activeElement?.blur());
-    await page.keyboard.press('6');
-    await page.click('#dsc [data-page="rt"]');
-    await page.click('#dsc [data-dsc="ch:73"]');
-    await page.click('#dsc [data-dsc="tpl:vts"]');
-    assert.match(await page.inputValue('#dsc .dsc-text'), /^VTIS WEST VTIS WEST, THIS IS .* STRAITREP REPORT, POSITION 01°0\d'N 103°3\d'E\. OVER\.$/);
-    await page.click('#dsc [data-dsc="tx"]');
-    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
-    await page.waitForFunction(() => /VTIS WEST\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
-    await page.keyboard.press('Escape');
-  });
-
-  await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
-    await open(page, `${srv.url}`);
-    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
-    await page.waitForSelector('#area-chart.on-chart');
-    assert.equal(await page.getAttribute('.area-card:has(input[value="dover"])', 'class'), 'area-card far');
-    await page.click('.area-card:has(input[value="dover"])');
-    assert.match(await page.textContent('#area-caption'), /CALDOVREP.*tide/);
-    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
-    await page.fill('input[name="seed"]', '3');
-    await page.click('#setup button[type="submit"]');
-    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
-    assert.match(await page.textContent('#briefing-conditions'), /Tide(Springs|Neaps): HW Dover \d{4} UTC/);
-    assert.match(await page.textContent('#briefing-tasks'), /Work the tide.*Varne/);
-    assert.match(await page.textContent('#briefing-tasks'), /CALDOVREP.*DOVER COASTGUARD on channel 11/);
-    await startBriefed(page);
-    await ready(page);
-    const s = await page.evaluate(() => {
-      const ss = bridge3d.session, o = ss.own, hw = ss.tide.hwS, at = (t) => { ss.tideClock.t = t; return ss.own.env.current(o.e, o.n); };
-      const flood = at(hw + 7200), ebb = at(hw - 4 * 3600), t0 = ss.time;
-      ss.tideClock.t = t0;
-      return {
-        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
-        lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
-        ferries: ss.traffic.ships.filter((t) => t.spec.type === 'ferry').length,
-        turns: flood[1] > 0 && ebb[1] < 0
-      };
-    });
-    assert.deepEqual(s, { area: 'dover', name: 'Dover Strait', lanes: 2, ferries: 2, turns: true });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
-    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
-    await shot(page, 'dover-bridge.png');
   });
 
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
