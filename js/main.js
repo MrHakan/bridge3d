@@ -11,6 +11,7 @@
 
 import { AREA_LIST, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
+import { AGENT_GUIDE } from './fleet-agents.js';
 import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
@@ -51,7 +52,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.48';
+export const APP_VERSION = '0.15.50';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -221,7 +222,9 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
-    familiarise: !!opts.familiarise && !net, net
+    familiarise: !!opts.familiarise && !net, net,
+    // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
+    fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
   });
   app.session = session;
   // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
@@ -527,7 +530,8 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth,
+    fleetAhead: s.fleetRules?.ahead ?? null
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -2227,7 +2231,7 @@ function radarEnv(s) {
     own: s.own,
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
-    targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
+    targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
     bridges: fixed.bridges, buoys: withContainer(s, fixed.buoys),
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random

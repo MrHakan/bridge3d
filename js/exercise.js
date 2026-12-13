@@ -29,6 +29,7 @@ import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
 import { vtsRows, vtsTask } from './vts.js';
+import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
 import { passageRows, passageNotes } from './passage.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
@@ -75,6 +76,9 @@ export const CRITERIA = Object.freeze([
   { id: 'ack', brief: () => `Alarms acknowledged within ${EXERCISE_GUIDE.ackAlarmS} s.` },
   {
     id: 'fog', brief: (ctx) => (ctx.fog ? `In restricted visibility: the fog signal for making way or for stopped at intervals of not more than 2 minutes, and at anchor the bell (and the gong) every minute (Rule 35), and on hearing a fog signal forward of the beam, speed down to ${TELEGRAPH.find((t) => t.order === FOG_GUIDE.minSpeedOrder).label} or less within ${FOG_GUIDE.minSpeedS / 60} minutes unless there is no risk of collision (Rule 19(e); the time and the order are the exercise's guide).` : null)
+  },
+  {
+    id: 'fleet', brief: (ctx) => (ctx.fleet ? `Through the fishing fleet: never between the two vessels of a pair trawler, never over a trawl or a drift net, and no fishing vessel passed closer than ${FLEET_RULES_GUIDE.failNm} NM. China MSA's guide for these waters is shown in the debrief for information: ${FLEET_RULES_GUIDE.cpaNm} NM off a fishing vessel, ${FLEET_RULES_GUIDE.sternNm} NM off a trawler's stern, ${FLEET_RULES_GUIDE.netsNm} NM off drift nets, and ${FLEET_RULES_GUIDE.denseKn} kn or less where the fleet is dense (${FLEET_RULES_GUIDE.fogKn} kn in restricted visibility).` : null)
   },
   { id: 'done', brief: () => 'The passage completed.' }
 ]);
@@ -134,7 +138,7 @@ export function briefing(session, ctx = {}) {
   // The strait's passage notes: the bank, its deep-water routes, and what works across the lanes.
   // In every run in the strait (familiarisation and multiplayer too): the bank is there for all.
   tasks.splice(1, 0, ...passageNotes(session.scenario, { cbd: session.own.underwayStatus === 'cbd', draught: c.mean }));
-  const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
+  const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
     ['Loading', c.label],
@@ -401,6 +405,7 @@ export function assess(session, ctx = {}) {
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
   rows.push(...vtsRows(session.vts, { over: !!session.result, time: session.time }));
+  rows.push(...fleetRows(session.fleetRules, { over: !!session.result }));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
@@ -510,6 +515,10 @@ export function createCoach() {
     {
       id: 'xtd', when: (c) => c.alerts.some((a) => a.id === 'xtd'),
       text: 'You are off the planned track. Steer back towards the leg with a small, steady correction rather than a large swing.'
+    },
+    {
+      id: 'fleet-pair', when: (c) => !!c.fleetAhead,
+      text: (c0) => `Within a mile ahead: the pair trawlers ${c0.fleetAhead.names[0]} and ${c0.fleetAhead.names[1]}, one net between them. Never pass between them: alter in good time to go round both.`
     }
   ];
   return {

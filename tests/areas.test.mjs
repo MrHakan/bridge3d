@@ -315,9 +315,11 @@ test('Zhoushan: north on the coastal route through collision warning zone 19, am
   // Done north of zone 19, not before.
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(30.30, 123.0)).dist) }), false);
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(30.36, 123.0)).dist) }), true);
-  // The fleet: pairs 200 m abeam, single trawlers, drift-netters lying to their nets, all holding on.
+  // The fleet: pairs 200 m abeam, single trawlers, drift-netters lying to their nets, all holding on;
+  // the nearest in the traffic, the rest on their tracks (js/fleet-agents.js).
   const heavy = createSession(zhoushan, { seed: 5, density: 'heavy' });
-  const fleet = heavy.traffic.ships.filter((t) => t.fleet);
+  const fleet = [...heavy.traffic.ships.filter((t) => t.fleet), ...heavy.agents.visible];
+  assert.ok(heavy.traffic.ships.some((t) => t.fleet), 'some in the traffic');
   assert.ok(fleet.length >= 100, `${fleet.length} fleet vessels`);
   for (const t of fleet) {
     assert.match(t.spec.name, /^ZHE[A-Z]+YU \d{5}$/);
@@ -328,7 +330,7 @@ test('Zhoushan: north on the coastal route through collision warning zone 19, am
   const pairs = fleet.filter((t) => t.pair);
   assert.ok(pairs.length >= 20 && pairs.length % 2 === 0, `${pairs.length} in pairs`);
   for (const t of pairs) {
-    const m = heavy.traffic.ships.find((x) => x.id === t.pair);
+    const m = fleet.find((x) => x.id === t.pair);
     assert.equal(m.pair, t.id);
     assert.ok(Math.abs(Math.hypot(t.e - m.e, t.n - m.n) - 200) < 15, 'pair 200 m apart');
   }
