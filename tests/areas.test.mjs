@@ -334,6 +334,14 @@ test('Zhoushan: north on the coastal route through collision warning zone 19, am
   }
   const netters = fleet.filter((t) => t.gear.kind === 'nets');
   assert.ok(netters.length >= 5 && netters.every((t) => t.speed === 0 && t.gear.length >= 900));
+  // They lie to their nets: still there, stopped and in place, two minutes on.
+  const lying = createSession(zhoushan, { seed: 5, density: 'heavy' });
+  const at = lying.traffic.ships.filter((t) => t.fleet && t.gear.kind === 'nets').map((t) => [t, t.e, t.n]);
+  for (let i = 0; i < 480; i++) lying.step();
+  for (const [t, e, n] of at) {
+    assert.ok(lying.traffic.ships.includes(t) && t.alive !== false, `${t.spec.name} still lying to her nets`);
+    assert.ok(t.speed < 0.05 && Math.hypot(t.e - e, t.n - n) < 5, `${t.spec.name} stopped`);
+  }
   // Her own way clear at the start: no fleet vessel within 900 m.
   assert.ok(fleet.every((t) => Math.hypot(t.e - heavy.own.e, t.n - heavy.own.n) > 900));
   // On AIS under China's MID (412), but not all of them: some fishing vessels carry no transponder.

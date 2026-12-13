@@ -15,8 +15,9 @@ import { buildAids } from './aids3d.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
-import { createTerrainMaterial } from './terrain3d.js';
+import { createTerrainMaterial, areaAtmosphere } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
+import { createFishingFleetVisual } from './fishing3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -67,6 +68,67 @@ export async function createView3d({ host, entries, lite = false, models: models
   const dotTexture = makeSoftDotTexture(THREE);
   const materials = createShipMaterials(THREE);
   const terrainMat = createTerrainMaterial(THREE, { renderer, lite: !!scene.lite });
+
+  // Locate colreg3d's sky and water shader uniforms once so per-area sea/haze overrides
+  // (e.g. Zhoushan's Yangtze plume and warm-grey haze) flow in with zero draw calls or allocs.
+  let skyUniforms = null;
+  let waterUniforms = null;
+  for (const child of scene.scene.children) {
+    const u = child.material?.uniforms;
+    if (!u) continue;
+    if (u.uZenith && u.uHorizon && !skyUniforms) skyUniforms = u;
+    if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
+  }
+  const NIGHT_ATMO = {
+    deep: new THREE.Color(0x020509),
+    shallow: new THREE.Color(0x0b2a2e),
+    fog: new THREE.Color(0x060d18),
+    horizon: new THREE.Color(0x0a1c2e),
+    zenith: new THREE.Color(0x030711)
+  };
+  const dayAtmo = {
+    deep: new THREE.Color(),
+    shallow: new THREE.Color(),
+    fog: new THREE.Color(),
+    horizon: new THREE.Color(),
+    zenith: new THREE.Color()
+  };
+  let activeAtmo = null;
+  function setAreaAtmosphere(area) {
+    const prev = activeAtmo;
+    activeAtmo = areaAtmosphere(area?.id);
+    if (activeAtmo) {
+      dayAtmo.deep.setHex(activeAtmo.deep);
+      dayAtmo.shallow.setHex(activeAtmo.shallow);
+      dayAtmo.fog.setHex(activeAtmo.fog);
+      dayAtmo.horizon.setHex(activeAtmo.horizon);
+      dayAtmo.zenith.setHex(activeAtmo.zenith);
+    } else if (prev) {
+      scene.setHaze?.(scene.haze ?? 0);
+    }
+  }
+  function applyAreaAtmosphere(dayMix) {
+    if (!activeAtmo) return;
+    if (waterUniforms) {
+      waterUniforms.uDeep.value.copy(NIGHT_ATMO.deep).lerp(dayAtmo.deep, dayMix);
+      waterUniforms.uShallow.value.copy(NIGHT_ATMO.shallow).lerp(dayAtmo.shallow, dayMix);
+      waterUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
+      waterUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix);
+    }
+    if (skyUniforms) {
+      skyUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
+      skyUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix);
+      skyUniforms.uZenith.value.copy(NIGHT_ATMO.zenith).lerp(dayAtmo.zenith, dayMix);
+      if (activeAtmo.dayHaze) {
+        const baseHaze = (scene.haze ?? 0) * 0.92;
+        skyUniforms.uHaze.value = Math.max(baseHaze, activeAtmo.dayHaze * dayMix);
+      }
+    }
+    if (scene.scene.fog) {
+      scene.scene.fog.color.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
+      renderer.setClearColor(scene.scene.fog.color, 1);
+    }
+  }
   const shapeMat = new THREE.MeshStandardMaterial({ color: 0x0c0e11, roughness: 0.92 });
   const shapeGeo = { ball: new THREE.SphereGeometry(0.5, 14, 10), cone: new THREE.ConeGeometry(0.5, 1, 14), cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 14) };
   const root = new THREE.Group();
@@ -210,7 +272,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     let best = null, bestScore = Infinity;
     const limit = Math.cos(Math.min(look.fov, 20) * RAD * 0.6);
     for (const v of visuals.values()) {
-      if (!v.model) continue;
+      if (!v.model || v.fleetFar) continue;
       v.holder.getWorldPosition(tmpPos).sub(camera.position);
       const d = tmpPos.length();
       if (d > HD_RANGE || d < 1) continue;
@@ -518,8 +580,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     elapsed: 0, chop: 0.35, dayMix: 0, restricted: false, fogFar: 14000,
     camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite
   };
+  const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
+  const fishingOpts = {
+    camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
+    pixelRatio: 1, viewHeight: 768
+  };
   const aidsOpts = {
-    camera, dayMix: 0, visNm: 10, restricted: false, chop: 0.35,
+    camera, dayMix: 0, visNm: 10, fogFar: 14000, restricted: false, chop: 0.35,
     lineOfSight, glowScale, frameDt: 0, unlit: null, streamScale: 0
   };
   const unFrame = scene.onFrame((f) => {
@@ -587,7 +654,15 @@ export async function createView3d({ host, entries, lite = false, models: models
       scene.setFog(session.vis.fogNear, session.vis.fogFar);
       scene.setHaze?.(session.vis.haze ?? 0);
     }
+    applyAreaAtmosphere(dayMix);
     updateShipLights();
+    fishingOpts.lite = !!scene.lite;
+    fishingOpts.dayMix = dayMix;
+    fishingOpts.restricted = !!session.vis.restricted;
+    fishingOpts.fogFar = session.vis.fogFar;
+    fishingOpts.pixelRatio = renderer.getPixelRatio();
+    fishingOpts.viewHeight = host.clientHeight || 768;
+    fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;
     gearOpts.dayMix = dayMix;
@@ -604,6 +679,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (aids) {
       aidsOpts.dayMix = dayMix;
       aidsOpts.visNm = session.vis.nm ?? 10;
+      aidsOpts.fogFar = session.vis.fogFar;
       aidsOpts.restricted = session.vis.restricted;
       aidsOpts.chop = session.sea.chop;
       aidsOpts.frameDt = f.dt;
@@ -649,6 +725,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
     terrainMat.apply(world.group.getObjectByName('terrain'), area);
+    setAreaAtmosphere(area);
     worldArea = area;
     root.add(world.group);
     aids = buildAids(THREE, area, {
@@ -1113,6 +1190,7 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   function clearShips() {
     gear.clear();
+    fishing.clear();
     for (const v of visuals.values()) disposeVisual(v);
     visuals.clear();
     if (ownVisual) disposeVisual(ownVisual);
@@ -1158,6 +1236,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
     },
     get renders() { return renders; },
+    get renderInfo() { return renderer.info.render; },
+    get fleet() { return { near: fishing.nearCount, far: fishing.farCount, lightPoints: fishing.lightPoints }; },
     get mobCinematic() { return mobCinematic; },
     playRecovery(info) {
       // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.
@@ -1203,6 +1283,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (container) { root.remove(container); container.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
       mobCinematic?.dispose();
       gear.dispose();
+      fishing.dispose();
       aids?.dispose();
       cityLights?.dispose();
       shore?.dispose();

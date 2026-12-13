@@ -764,6 +764,11 @@ drift-netters lying stopped to a kilometre and more of nets. There are 36, 64 or
 (Rule 18), and many show only lights and shapes: fishing vessels under 15 m
 carry no AIS, or Class B. Shanghai MRCC keeps the coast's VHF DSC watch, but
 some 90 NM away, out of VHF range. Shanghai NAVTEX (Q) does the broadcasts.
+In the window the sea takes the Yangtze plume's yellow-grey and the day haze
+is warm grey. A pair's one net is drawn as two warps converging on a single
+cod-end. Beyond 1.5 NM (1 NM in Lite FX) the fleet is one instanced low-poly
+hull (`js/fishing3d.js`), so a hundred boats cost a few draw calls; at night
+their lights 2.5–12 NM off make a band along the horizon.
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of
