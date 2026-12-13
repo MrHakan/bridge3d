@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, pulseLengthM, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
+import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -196,4 +196,39 @@ test('rain costs a ship\'s solid echo few plots, and fewer near than far', () =>
   const near = count(1, 1) / count(0, 1), far = count(1, 6) / count(0, 6);
   assert.ok(near > 0.97, `1 nm in heavy rain: ${near.toFixed(3)} of the dry plots`);
   assert.ok(far > 0.94 && far < near + 0.01, `6 nm in heavy rain: ${far.toFixed(3)}`);
+});
+
+test('radar sectors: a fleet of 700 and 60 buoys paint the same picture, sector by sector, and the turn is cheaper', () => {
+  let seed = 7;
+  const rand = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const rangeM = 12 * NM;
+  const targets = Array.from({ length: 700 }, (_, k) => {
+    const r = 30 + rand() * 13 * NM, b = rand() * 2 * Math.PI;
+    const spec = k % 7 ? { L: 30 + rand() * 20, B: 7, D: 4, T: 2.5, type: 'trawler' } : { L: 300, B: 45, D: 25, T: 13, type: 'container' };
+    return { e: r * Math.sin(b), n: r * Math.cos(b), ...shipEcho(spec, rand() * 360) };
+  });
+  // Close aboard too: within a few metres of the 20 m edge, and one wider than a sector.
+  targets.push({ e: 0, n: 25, ...shipEcho({ L: 300, B: 45, D: 25, T: 13, type: 'container' }, 90) });
+  const buoys = Array.from({ length: 60 }, () => ({ e: (rand() - 0.5) * 20 * NM, n: (rand() - 0.5) * 20 * NM, rcs: 0.45, size: 4, height: 4 }));
+  const own = { e: 0, n: 0 };
+  const lists = Array.from({ length: SECTORS }, () => []);
+  const sectors = sectorise(lists, own, targets, buoys, rangeM);
+  const env = (extra) => {
+    let s = 99;
+    return { ...quiet, heightAt: () => -30, targets, buoys, own, sea: 0.6, rng: () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32), ...extra };
+  };
+  const plain = env({}), fast = env({ sectors });
+  const a = ray(), b = ray();
+  for (let k = 0; k < 2880; k++) {
+    const brg = (k * 0.125 + 0.0625) - 7;
+    echoRay(a, brg, rangeM, plain);
+    echoRay(b, brg, rangeM, fast);
+    for (let c = 0; c < CELLS; c++) if (a[c] !== b[c]) assert.fail(`ray at ${brg}°, cell ${c}: ${a[c]} vs ${b[c]}`);
+  }
+  // A whole turn through 700 targets costs well under what it does without the sectors.
+  const turn = (e) => { const t0 = performance.now(); for (let k = 0; k < 720; k++) echoRay(a, k / 2, rangeM, e); return performance.now() - t0; };
+  turn(plain); turn(fast);
+  let slow = Infinity, quick = Infinity;
+  for (let i = 0; i < 3; i++) { slow = Math.min(slow, turn(env({}))); quick = Math.min(quick, turn(env({ sectors: sectorise(lists, own, targets, buoys, rangeM) }))); }
+  assert.ok(quick < slow * 0.7, `${quick.toFixed(1)} ms with sectors, ${slow.toFixed(1)} ms without`);
 });

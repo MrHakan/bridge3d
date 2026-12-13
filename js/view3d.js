@@ -17,7 +17,7 @@ import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere } from './terrain3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
-import { createFishingFleetVisual } from './fishing3d.js';
+import { createFishingFleetVisual, selectFleetLod } from './fishing3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
@@ -25,7 +25,7 @@ import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navi
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
-import { createGearVisual } from './gear3d.js';
+import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 
@@ -331,28 +331,79 @@ export async function createView3d({ host, entries, lite = false, models: models
     return { e: p.e + (s.e - p.e) * alpha, n: p.n + (s.n - p.n) * alpha, heading: norm360(p.heading + angleDelta(p.heading, s.heading) * alpha) };
   }
 
-  /** Proxies for the fleet's craft on their tracks: what js/fishing3d.js reads of a visual. */
+  // Agent trawlers of the same length have the same dimensions and mounts. Keep
+  // just the light layout for an instanced hull, not a model or a set of sprites.
+  const trawlerMounts = new Map();
+  const trawlLights = new Map(), netLights = new Map();
+  function agentLights(s) {
+    const L = s.spec.L;
+    const net = s.gear?.kind === 'nets';
+    const layouts = net ? netLights : trawlLights;
+    let lights = layouts.get(L);
+    if (lights) return lights;
+    let mounts = trawlerMounts.get(L);
+    if (!mounts) {
+      const built = buildShip(THREE, s.spec, materials);
+      mounts = built.mounts;
+      trawlerMounts.set(L, mounts);
+      built.dispose();
+    }
+    lights = [];
+    const entry = entryById.get(s.entryId);
+    for (const def of mountLights(entry, mounts)) {
+      lights.push({ def, range: lightRangeNm(def.id, L) * NM, color: new THREE.Color(LIGHT_COLOURS[def.colour]) });
+    }
+    layouts.set(L, lights);
+    return lights;
+  }
+
   const agentProxies = new Map();
   const agentList = [];
-  let agentMark = 0;
-  const NO_LIGHTS = [];
-  function placeAgents(list) {
-    agentList.length = 0;
-    if (!list?.length) { if (agentProxies.size) agentProxies.clear(); return agentList; }
-    agentMark++;
-    for (const m of list) {
-      let p = agentProxies.get(m.id);
-      if (!p) {
-        p = { ship: m, holder: new THREE.Object3D(), built: { group: { visible: false } }, shapes: null, lights: NO_LIGHTS, proxy: true, fleetFar: true, mark: 0 };
-        agentProxies.set(m.id, p);
+  const gearVisuals = new Map();
+  function pruneAgent(v, id) {
+    if (v.mark === mark) return;
+    gearVisuals.delete(id);
+    agentProxies.delete(id);
+  }
+  function pruneVisual(v, id) {
+    if (v.mark === mark) return;
+    disposeVisual(v);
+    visuals.delete(id);
+    if (gearVisuals.get(id) === v) gearVisuals.delete(id);
+  }
+
+  function placeAgents(list, t, dt, alpha) {
+    let count = 0;
+    for (let i = 0, n = list?.length ?? 0; i < n; i++) {
+      const s = list[i];
+      const dx = -s.e - camera.position.x, dz = s.n - camera.position.z;
+      const d2 = dx * dx + dz * dz;
+      let v = agentProxies.get(s.id);
+      const far = selectFleetLod(Math.sqrt(d2), scene.lite, v?.fleetFar);
+      if (!v || far !== v.fleetFar) {
+        if (far) {
+          v = { holder: new THREE.Object3D(), lights: agentLights(s), fleetFar: true, proxy: true,
+            phase: (s.spec.seed % 1000) / 159, prevHeading: s.heading, rot: 0, roll: 0 };
+        } else {
+          // A near agent joins the ordinary ship, day-shape and light passes, not the traffic.
+          v = createVisual(s);
+          v.fleetFar = false;
+          visuals.set(s.id, v);
+        }
+        agentProxies.set(s.id, v);
       }
-      p.ship = m;
-      p.mark = agentMark;
-      p.holder.position.set(-m.e, 0, m.n);
-      p.holder.rotation.set(0, -m.heading * RAD, 0, 'YXZ');
-      agentList.push(p);
+      v.ship = s;
+      v.mark = mark;
+      place(v, s, t, dt, alpha);
+      if (far) agentList[count++] = v;
+      // Keep both partners and the entire possible reach of a drift net. gear3d
+      // tests the vessel, midpoint and net end, including the lantern fade tail.
+      const reach = DAN_FADE_END_M + (s.gear?.length ?? 0);
+      if (s.gear && d2 <= reach * reach) gearVisuals.set(s.id, v);
+      else gearVisuals.delete(s.id);
     }
-    for (const [id, p] of agentProxies) if (p.mark !== agentMark) agentProxies.delete(id);
+    agentList.length = count;
+    agentProxies.forEach(pruneAgent);
     return agentList;
   }
 
@@ -468,8 +519,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     const day = scene.dayMix ?? 0;
     const lit = session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, day);
     const fogFar = session.vis.fogFar;
-    owners.length = 0;
-    for (const v of visuals.values()) owners.push(v);
+    let count = 0;
+    for (const v of visuals.values()) owners[count++] = v;
+    owners.length = count;
     let total = 0;
     for (const v of owners) total += v.lights.length;
     for (let k = 0; k < Math.min(28, total); k++) {
@@ -609,7 +661,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const fishingOpts = {
     camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
-    pixelRatio: 1, viewHeight: 768, lineOfSight, elapsed: 0
+    pixelRatio: 1, viewHeight: 768, lineOfSight, glowScale, elapsed: 0
   };
   const aidsOpts = {
     camera, dayMix: 0, visNm: 10, fogFar: 14000, restricted: false, chop: 0.35,
@@ -627,12 +679,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     for (const s of session.traffic.ships) {
       if (s.alive === false) continue;
       let v = visuals.get(s.id);
-      if (!v) { v = createVisual(s); visuals.set(s.id, v); }
+      if (!v) { v = createVisual(s); visuals.set(s.id, v); gearVisuals.set(s.id, v); }
       if (v.entryId !== s.entryId) setConfiguration(v, s.entryId);
       v.mark = mark;
       place(v, s, f.elapsed, simDt, alpha);
     }
-    for (const [id, v] of visuals) if (v.mark !== mark) { disposeVisual(v); visuals.delete(id); }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
@@ -665,6 +716,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
     updateCamera();
+    fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
+    visuals.forEach(pruneVisual);
     const outside = !!mobCinematic?.active;
     ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;
@@ -689,8 +742,6 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.pixelRatio = renderer.getPixelRatio();
     fishingOpts.viewHeight = host.clientHeight || 768;
     fishingOpts.elapsed = f.elapsed;
-    // The fleet's craft still on their tracks (js/fleet-agents.js): a far hull and its lights each.
-    fishingOpts.agents = placeAgents(session.agents?.visible);
     fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;
@@ -699,7 +750,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     gearOpts.fogFar = session.vis.fogFar;
     gearOpts.windFrom = session.own.env?.windFrom ?? 0;
     gearOpts.lite = !!scene.lite;
-    gear.update(visuals, session.time + session.acc, gearOpts);
+    gear.update(gearVisuals, session.time + session.acc, gearOpts);
     world?.update(session.time, {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
@@ -1222,6 +1273,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishing.clear();
     for (const v of visuals.values()) disposeVisual(v);
     visuals.clear();
+    gearVisuals.clear();
+    agentProxies.clear();
+    agentList.length = 0;
+    owners.length = 0;
     if (ownVisual) disposeVisual(ownVisual);
     ownVisual = null;
   }

@@ -41,7 +41,12 @@ export const AIS_GUIDE = Object.freeze({
   /** Changing course, for the reporting rate: rate of turn above this (deg/min). */
   turningRotDegMin: 5,
   /** GNSS position noise of a reported position (m, one sigma). */
-  gnssSigmaM: 4
+  gnssSigmaM: 4,
+  /**
+   * Reported targets the display presents at once. Beyond it, the dangerous and activated first, then
+   * the nearest; an indication is given as the capacity is about to be exceeded (`capacityWarn`).
+   */
+  capacity: 256, capacityWarn: 0.95
 });
 
 /** AIS navigational status codes (ITU-R M.1371, message 1) for the traffic's statuses. */
@@ -135,8 +140,13 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const units = new Map();      // ship id → { static, next, ship } or null (no AIS)
+  const mmsiOwner = new Map();  // MMSI → the vessel transmitting it (a fleet craft's agent id while she is in the traffic)
   const targets = new Map();    // mmsi → received target
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+  let pruneAt = 60;
+  /** Received and presented at the last `list`, against the capacity. */
+  const load = { received: 0, shown: 0, capacity: guide.capacity ?? Infinity };
+  const rank = (t) => (t.dangerous ? 0 : t.activated && t.state !== 'lost' ? 1 : t.activated ? 2 : 3);
 
   function unitFor(ship) {
     if (units.has(ship.id)) return units.get(ship.id);
@@ -146,6 +156,16 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     const cls = given ? (fit === 'none' ? null : ship.ais?.cls ?? null) : transponderClass(ship.spec.type, ship.spec.L, rng, fit);
     // Transponders start at a random point in their cycle.
     const u = cls ? { static: given ? ship.ais : staticData(ship, cls, rng, localMid), next: null, ship, rot: 0, hdg: null, t: null } : null;
+    // Two transmitters on one MMSI would show as one target jumping between them: the later one in
+    // sight takes the next free number (the same vessel back in the traffic keeps hers).
+    if (u) {
+      const who = ship.agent ?? ship.id;
+      let mmsi = u.static.mmsi;
+      while (mmsiOwner.has(mmsi) && mmsiOwner.get(mmsi) !== who) mmsi = mmsi % 1e6 === 999999 ? mmsi - 999999 : mmsi + 1;
+      if (mmsi !== u.static.mmsi) u.static = { ...u.static, mmsi };
+      mmsiOwner.set(mmsi, who);
+      u.who = who;
+    }
     units.set(ship.id, u);
     return u;
   }
@@ -175,6 +195,8 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   return {
     guide,
     targets,
+    /** Received and presented targets at the last `list`, against the display's capacity. */
+    load,
     /** Whether a ship carries AIS, and its static data. */
     unit: (ship) => unitFor(ship)?.static ?? null,
     /**
@@ -189,6 +211,9 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         if (ship.alive === false) continue;
         const u = unitFor(ship);
         if (!u) continue;
+        // The fleet's craft on their tracks are made anew when she comes back to their water: the
+        // transponder follows the craft of that id now.
+        if (u.ship !== ship) u.ship = ship;
         // Rate of turn (deg/min) from the heading, smoothed over about 5 s as a ROT sensor reads.
         if (u.t !== null && time > u.t) {
           const d = ((ship.heading - u.hdg + 540) % 360) - 180, dt = time - u.t;
@@ -210,6 +235,16 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         tgt.report = rep;
         tgt.interval = intervalOf(u, rep);
         tgt.lostAt = null;
+      }
+      // Transponders not stepped for five minutes (ships gone, craft of the fleet left astern) are
+      // forgotten; one that comes back starts its cycle again with the same particulars.
+      if (time >= pruneAt) {
+        pruneAt = time + 60;
+        for (const [id, u] of units) {
+          if (!u || u.t === null || time - u.t <= 300) continue;
+          // Her number stays hers (mmsiOwner) for when she comes back.
+          units.delete(id);
+        }
       }
       // Silent targets: lost after the guide's number of missed reports; dropped after the hold.
       for (const [mmsi, tgt] of targets) {
@@ -259,6 +294,13 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
           state: lost ? 'lost' : tgt.activated ? 'activated' : 'sleeping', activated: tgt.activated, manual: tgt.manual, dangerous, ...a
         });
       }
+      load.received = out.length;
+      // Over capacity (a fishing fleet): the dangerous, then the activated, then the nearest sleeping.
+      if (out.length > load.capacity) {
+        out.sort((p, q) => rank(p) - rank(q) || p.range - q.range);
+        out.length = load.capacity;
+      }
+      load.shown = out.length;
       return out;
     }
   };

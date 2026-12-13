@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createFleetAgents, trackAt, trackRoute, AGENT_GUIDE } from '../js/fleet-agents.js';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP } from '../js/sim.js';
-import { KN, NM } from '../js/colreg/sim-core.js';
+import { KN, NM, closestApproach, shipsCollide } from '../js/colreg/sim-core.js';
+import { createAis, AIS_GUIDE } from '../js/ais.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -50,6 +51,12 @@ test('fleet agents: the racetrack is closed and smooth, a pair 200 m abeam the w
     trackAt(g, t, 100, stbd);
     assert.ok(Math.abs(Math.hypot(port.e - stbd.e, port.n - stbd.n) - 200) < 1e-6, 'a pair 200 m apart');
     assert.equal(port.heading, stbd.heading);
+    // Each at her own speed: the inner of the pair slower round the ends, the outer faster.
+    for (const [off, now] of [[-100, port], [100, stbd]]) {
+      const later = trackAt(g, t + 0.1, off, {});
+      const ran = Math.hypot(later.e - now.e, later.n - now.n) / 0.1;
+      assert.ok(Math.abs(ran - now.speed) < 0.01 * g.v, `off ${off}: ${ran.toFixed(3)} m/s run, ${now.speed.toFixed(3)} reported`);
+    }
   }
   // The traffic's route for it: every point on the track, and she heads for the next one.
   const t = 600, { route, wp } = trackRoute(g, t, 100);
@@ -139,7 +146,6 @@ test('fleet agents: the nearest join the traffic, a pair together, never more th
   for (let t = 0; t <= 3600; t += 1) {
     // She makes 14 kn north; the traffic's fleet keeps her pace on its own tracks (the stub does not move it).
     o.n += o.speed;
-    for (const s of tr.ships) { const g = [...w.promoted].find(([, v]) => v.includes(s))[0]; trackAt(g, t, g.members.find((m) => m.id === s.agent).off, s); }
     w.step(t, o, tr, 1);
     const fishing = tr.ships.filter((s) => s.fleet);
     most = Math.max(most, fishing.length);
@@ -150,7 +156,8 @@ test('fleet agents: the nearest join the traffic, a pair together, never more th
         joined++;
         const m = w.promoted.size && [...w.promoted.keys()].flatMap((g) => g.members).find((x) => x.id === s.agent);
         assert.ok(m, 'from an agent');
-        assert.equal(s.spec, m.spec, 'the same hull and name');
+        assert.deepEqual(s.spec, m.spec, 'the same hull and name');
+        assert.notEqual(s.spec, m.spec, 'a copy: the traffic renaming its own does not rename the agent');
         assert.equal(s.ais, m.ais, 'the same transponder');
         if (s.pair !== undefined) assert.equal(tr.byId(s.pair).pair, s.id, 'her pair in the traffic with her');
       }
@@ -220,19 +227,123 @@ test('fleet agents: in the Zhoushan grounds, on AIS and the radar, the nearest i
   for (const m of phone.agents.visible) assert.ok(desk.has(m.id) && Math.abs(desk.get(m.id).e - m.e) < 1e-6, 'the same craft');
 });
 
-test('fleet agents: one that joins the traffic carries on along her track', () => {
-  const s = createSession(zhoushan, { seed: 8, density: 'heavy' });
-  // A trawler of the fleet under way in the traffic, and where her track has her a minute on.
-  let ship = null, g = null;
-  for (let t = 0; t < 600 && !ship; t += STEP) {
-    s.step(STEP);
-    for (const [grp, ships] of s.agents.promoted) if (grp.kind === 'trawl' && ships[0].speed > 1) { ship = ships[0]; g = grp; }
+test('fleet agents: in the traffic on her own track: a pair 200 m abeam through the turns, her name kept, no jump on leaving', () => {
+  for (const seed of [5, 8]) {
+    const s = createSession(zhoushan, { seed, density: 'heavy' });
+    const a = s.agents;
+    const last = new Map();
+    let pairs = 0, turning = 0, left = 0;
+    for (let t = 0; t < 1500 && !s.result; t += STEP) {
+      s.step(STEP);
+      for (const [g, ships] of a.promoted) {
+        for (let j = 0; j < ships.length; j++) {
+          const ship = ships[j], m = g.members[j];
+          const want = trackAt(g, s.time, m.off, {});
+          assert.ok(Math.hypot(ship.e - want.e, ship.n - want.n) < 0.5, `${ship.spec.name} off her track`);
+          assert.equal(ship.spec.name, m.spec.name, 'the fleet\'s name, rejoining or not');
+          last.set(m.id, [ship.e, ship.n, s.time]);
+        }
+        if (ships.length === 2) {
+          pairs++;
+          assert.ok(Math.abs(Math.hypot(ships[0].e - ships[1].e, ships[0].n - ships[1].n) - 200) < 0.5, 'a pair 200 m abeam');
+          if (Math.abs(ships[0].speed - ships[1].speed) > 0.1) turning++;
+        }
+      }
+      // Back on her track: from where she was in the traffic, at her speed.
+      for (const m of a.visible) {
+        const was = last.get(m.id);
+        if (!was || was[2] !== s.time - STEP) continue;
+        left++;
+        assert.ok(Math.hypot(m.e - was[0], m.n - was[1]) < 6 * STEP + 0.5, `${m.spec.name} jumped leaving the traffic`);
+      }
+    }
+    assert.ok(pairs > 100 && turning > 10, `${pairs} pair steps, ${turning} in a turn`);
+    assert.ok(left > 0, 'some left the traffic');
   }
-  assert.ok(ship, 'a trawler joined');
-  const t0 = s.time;
-  for (let t = 0; t < 60; t += STEP) s.step(STEP);
-  if (!s.agents.promoted.has(g)) return;
-  const want = trackAt(g, t0 + 60, 0, {});
-  const d = Math.hypot(ship.e - want.e, ship.n - want.n);
-  assert.ok(d < 120, `${d.toFixed(0)} m from her track's place`);
+});
+
+test('fleet agents: MMSIs are one to a craft across the grounds, and two transmitters never share a target', () => {
+  const w = createFleetAgents({ seed: 24, water: sea, density: 'heavy' });
+  const seen = new Map();
+  let n = 0;
+  for (let cx = -12; cx <= 12; cx++) {
+    for (let cy = -12; cy <= 12; cy++) {
+      for (const g of w.cell(cx, cy).groups) {
+        for (const m of g.members) {
+          if (!m.ais) continue;
+          n++;
+          assert.ok(!seen.has(m.ais.mmsi), `${m.ais.mmsi}: ${m.spec.name} and ${seen.get(m.ais.mmsi)}`);
+          seen.set(m.ais.mmsi, m.spec.name);
+          assert.ok(m.ais.mmsi >= 412700000 && m.ais.mmsi < 413000000);
+        }
+      }
+    }
+  }
+  assert.ok(n > 3000, `${n} transponders`);
+  // A ship of the traffic drawn with a craft's number: the later one takes the next free number.
+  const ais = createAis({ seed: 1, guide: { ...AIS_GUIDE, lossRate: 0 } });
+  const st = { mmsi: 412700123, cls: 'A', callsign: '', name: 'A', type: 'Fishing', dims: { a: 12, b: 18, c: 3, d: 3 }, length: 30, beam: 6, draught: 2, hasHeading: true, hasRot: false };
+  const craft = { id: 1e9 + 5, e: 1000, n: 0, heading: 0, speed: 0, status: 'fishing', spec: { type: 'trawler', L: 30, B: 6, D: 4, T: 2 }, ais: st };
+  const other = { ...craft, id: 7, e: -3000, ais: { ...st, name: 'B' } };
+  // The craft back in the traffic under a traffic id keeps her number.
+  const back = { ...craft, id: 8, agent: 1e9 + 5, e: 1200 };
+  const o = { e: 0, n: 0, spec: { L: 200, B: 32, D: 20, T: 10 } };
+  for (let t = 0; t < 60; t++) ais.step(t, o, [craft, other]);
+  for (let t = 60; t < 120; t++) ais.step(t, o, [back, other]);
+  assert.equal(ais.targets.get(412700123).static.name, 'A');
+  assert.equal(ais.targets.get(412700124).static.name, 'B');
+  assert.ok(Math.abs(ais.targets.get(412700123).report.e - 1200) < 60, 'hers, from the traffic');
+});
+
+test('fleet agents: the nearest take the traffic\'s places from further ones; none starts on a ship; a craft struck is in the debrief', () => {
+  // Room in the traffic for 6, so it is full all the way.
+  const G = { ...AGENT_GUIDE, tierA: 6 };
+  const w = createFleetAgents({ seed: 11, water: sea, density: 'heavy', guide: G });
+  const tr = stubTraffic(), o = own(0, 0, 0, 12);
+  let full = 0;
+  for (let t = 0; t <= 1800; t += 1) {
+    o.n += o.speed;
+    w.step(t, o, tr, 1);
+    if (w.tierA + 2 > G.tierA) full++;
+    // A craft on her track inside 1 NM while the traffic holds one more than 1 NM + swapM further out
+    // that she is not closing: locked out.
+    const close = w.visible.filter((m) => Math.hypot(m.e - o.e, m.n - o.n) < NM);
+    if (!close.length || t % 1) continue;
+    const nearest = Math.min(...close.map((m) => Math.hypot(m.e - o.e, m.n - o.n)));
+    for (const [, ships] of w.promoted) {
+      const d = Math.min(...ships.map((x) => Math.hypot(x.e - o.e, x.n - o.n)));
+      const closing = ships.some((x) => { const c = closestApproach(o, x); return c.cpa < NM && c.tcpa > 0 && c.tcpa < 720; });
+      assert.ok(d < nearest + NM / 2 + 2 * 12 * KN + 50 || closing, `at ${t} s: a craft at ${nearest.toFixed(0)} m on her track, one at ${d.toFixed(0)} m in the traffic`);
+    }
+  }
+  assert.ok(full > 100, `the traffic full for ${full} s`);
+  // No craft lies on a ship of the traffic as the run starts.
+  for (const seed of [28, 5]) {
+    const s = createSession(zhoushan, { seed, density: 'heavy' });
+    for (const t of s.traffic.ships) {
+      for (const m of [...s.agents.visible, ...s.traffic.ships.filter((x) => x.fleet)]) {
+        if (m !== t && !t.fleet) assert.ok(!shipsCollide(t, m), `${t.spec.name} on ${m.spec.name} at the start`);
+      }
+    }
+  }
+  // Put her on a craft on its track: the run ends in a collision with it, in the debrief by name.
+  const s = createSession(zhoushan, { seed: 5, density: 'heavy', fleetCap: 400 });
+  s.step(STEP);
+  const m = s.agents.visible.find((x) => x.speed > 0);
+  s.own.e = m.e; s.own.n = m.n;
+  s.step(STEP);
+  assert.match(JSON.stringify(s.result), /collision/i);
+  assert.ok(s.encounters.list.some((c) => c.collided && c.name === m.spec.name), 'the craft struck, in the encounters');
+  assert.equal(s.stats.closestName, m.spec.name);
+});
+
+test('fleet agents: a craft made anew under the same id (her water left and come back to) reports from where she is now', () => {
+  const ais = createAis({ seed: 1 });
+  const st = { mmsi: 412000001, cls: 'A', callsign: '', name: 'ZHEPUYU 10001', type: 'Fishing', dims: { a: 12, b: 18, c: 3, d: 3 }, length: 30, beam: 6, draught: 2, hasHeading: true, hasRot: false };
+  const craft = (e) => ({ id: 1e9 + 5, e, n: 0, heading: 0, speed: 0, status: 'trawling', spec: { type: 'trawler', L: 30, B: 6, D: 4, T: 2 }, ais: st });
+  const o = { e: 0, n: 0, spec: { L: 200, B: 32, D: 20, T: 10 } };
+  for (let t = 0; t < 60; t++) ais.step(t, o, [craft(1000)]);
+  for (let t = 60; t < 120; t++) ais.step(t, o, [craft(3000)]);
+  const tgt = ais.targets.get(412000001);
+  assert.ok(Math.abs(tgt.report.e - 3000) < 50, `${tgt.report.e}`);
 });
