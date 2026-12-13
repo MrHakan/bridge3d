@@ -27,7 +27,7 @@ import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { buildHsc } from './hsc3d.js';
-import { TOWER_RADIUS } from './chart/geo.js';
+import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -144,10 +144,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   let fadingWorld = null;
   let fadeInUniform = null;
   let fadeOutUniform = null;
-  let fadeT = 1;
+  let fadeStart = NaN;
   const TERRAIN_FADE_S = 0.38;
-  let worldCentreX = 0;
-  let worldCentreZ = 0;
   let deferRev = -1;
   let deferSince = -1;
   const seabedView = { texture: null, x0: 1, z0: 0, x1: 0, z1: 0 };
@@ -508,10 +506,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     const a = camera.position;
     const dx = to[0] - a.x, dy = to[1] - a.y, dz = to[2] - a.z;
     if (world) {
+      const wx = world.group.position.x, wz = world.group.position.z;
       for (let k = 1; k < 16; k++) {
         const t = k / 16;
         const y = a.y + dy * t;
-        if (y < 300 && world.groundAt(-(a.x + dx * t) - renderOffset.e, a.z + dz * t - renderOffset.n) > y + 0.5) return false;
+        if (y < 300 && world.groundAt(wx - (a.x + dx * t), (a.z + dz * t) - wz) > y + 0.5) return false;
       }
     }
     const len2 = dx * dx + dz * dz;
@@ -766,17 +765,19 @@ export async function createView3d({ host, entries, lite = false, models: models
     // and the MOB's smoke read the camera of the frame before).
     const movingFrame = !!session.movingFrame;
     if (movingFrame) updateCamera();
-    // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
-    if (worldRev !== session.area.chart.rev) ensureWorld(session.area, f.elapsed);
     if (fadingWorld) {
-      fadeT = Math.min(1, fadeT + Math.max(f.dt, 1 / 60) / TERRAIN_FADE_S);
-      if (fadeT >= 1) {
+      if (!Number.isFinite(fadeStart)) fadeStart = f.elapsed;
+      const t = (f.elapsed - fadeStart) / TERRAIN_FADE_S;
+      if (t >= 1) {
         finishTerrainFade();
       } else {
-        if (fadeInUniform) fadeInUniform.value = fadeT;
-        if (fadeOutUniform) fadeOutUniform.value = -fadeT;
+        const v = clamp(t, 0.001, 0.998);
+        if (fadeInUniform) fadeInUniform.value = v;
+        if (fadeOutUniform) fadeOutUniform.value = -v;
       }
     }
+    // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
+    if (worldRev !== session.area.chart.rev) ensureWorld(session.area, f.elapsed);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -900,10 +901,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     fadingWorld = null;
     fadeInUniform = null;
     fadeOutUniform = null;
-    fadeT = 1;
+    fadeStart = NaN;
   }
 
-  /** Keep water and weather seabed textures bound to the current world at its render-offset position. */
+  /** Keep water and weather seabed textures bound to the installed world group's position. */
   function syncSeabed() {
     const s = world?.seabed;
     if (!s) {
@@ -911,11 +912,12 @@ export async function createView3d({ host, entries, lite = false, models: models
       weather.setSeabed(null);
       return;
     }
+    const wx = world.group.position.x, wz = world.group.position.z;
     seabedView.texture = s.texture;
-    seabedView.x0 = s.x0 - renderOffset.e;
-    seabedView.z0 = s.z0 + renderOffset.n;
-    seabedView.x1 = s.x1 - renderOffset.e;
-    seabedView.z1 = s.z1 + renderOffset.n;
+    seabedView.x0 = s.x0 + wx;
+    seabedView.z0 = s.z0 + wz;
+    seabedView.x1 = s.x1 + wx;
+    seabedView.z1 = s.z1 + wz;
     scene.setSeabed?.(seabedView);
     weather.setSeabed(seabedView);
   }
@@ -939,24 +941,34 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   /**
-   * Smooths the height transition where a loaded 15″ basin tile meets an unloaded or out-of-folio
+   * Smooths dry land height transitions where a loaded 15″ basin tile meets an unloaded or out-of-folio
    * overview square (which sits at a flat 50 m inland), preventing sheer vertical cliffs at tile borders.
+   * Water and shoreline vertices (<= 0) keep their exact physics height so wet/dry classification and
+   * shallow safety bands are never altered, and land only blends with dry tile-edge samples (> 0).
    */
   function basinHeightAt(area) {
     const data = area?.basin;
     const box = data?.manifest?.box;
     const base = area?.scenario?.heightAt;
-    if (!data?.tiles || !box || !base || !area.latLon) return base;
+    const origin = area?.projection ?? area?.chart?.origin;
+    const oLat = origin?.lat0 ?? origin?.lat;
+    const oLon = origin?.lon0 ?? origin?.lon;
+    if (!data?.tiles || !box || !base || !Number.isFinite(oLat) || !Number.isFinite(oLon)) return base;
     const { lat0, lon0, rows, cols, cells: C } = box;
     const H = rows * C, W = cols * C;
+    const m = metresPerDegree(oLat);
+    const kLat = 1 / m.lat, kLon = 1 / m.lon;
     const eps = 1e-4;
     const BLEND_DEG = 0.08;
     return (e, n) => {
-      const [lat, lon] = area.latLon(e, n);
+      const hOv = base(e, n);
+      if (hOv <= 0) return hOv;
+      const lat = oLat + n * kLat;
+      const lon = oLon + e * kLon;
       const y = clamp((lat - lat0) * C - 0.5, 0, H - 1.000001);
       const x = clamp((lon - lon0) * C - 0.5, 0, W - 1.000001);
       const r = Math.floor(y / C), c = Math.floor(x / C);
-      if (data.tiles.has(r * cols + c)) return base(e, n);
+      if (data.tiles.has(r * cols + c)) return hOv;
       let bestD = BLEND_DEG, bestNy = y, bestNx = x;
       for (let dr = -1; dr <= 1; dr++) {
         const nr = r + dr;
@@ -970,9 +982,9 @@ export async function createView3d({ host, entries, lite = false, models: models
           if (d < bestD) { bestD = d; bestNy = ny; bestNx = nx; }
         }
       }
-      const hOv = base(e, n);
       if (bestD >= BLEND_DEG) return hOv;
       const hEdge = data.heightLL(lat0 + (bestNy + 0.5) / C, lon0 + (bestNx + 0.5) / C);
+      if (hEdge <= 0) return hOv;
       return hEdge + (hOv - hEdge) * smooth(0, BLEND_DEG, bestD);
     };
   }
@@ -985,12 +997,14 @@ export async function createView3d({ host, entries, lite = false, models: models
   function ensureWorld(area, elapsed = NaN) {
     if (worldArea === area && worldRev === area.chart.rev) return;
     const sameArea = worldArea === area && !!world;
+    const oldCentreX = world ? world.group.position.x : 0;
+    const oldCentreZ = world ? world.group.position.z : 0;
     const nextCentreX = -renderOffset.e;
     const nextCentreZ = renderOffset.n;
     // On an ordinary rebase where the existing 15″ mesh still covers the view, hold it briefly while the
     // new frame's tiles arrive instead of flashing the coarser 1′ overview and popping back a moment later.
     if (sameArea && Number.isFinite(elapsed) && basinTilesPending(area)) {
-      const camToOld = Math.hypot(camera.position.x - worldCentreX, camera.position.z - worldCentreZ);
+      const camToOld = Math.hypot(camera.position.x - oldCentreX, camera.position.z - oldCentreZ);
       if (camToOld < 24000) {
         if (deferRev !== area.chart.rev) { deferRev = area.chart.rev; deferSince = elapsed; }
         if (elapsed - deferSince < 1.2) return;
@@ -1002,8 +1016,8 @@ export async function createView3d({ host, entries, lite = false, models: models
 
     const prevWorld = world;
     const canCrossFade = sameArea
-      && Math.hypot(worldCentreX - nextCentreX, worldCentreZ - nextCentreZ) < 35000
-      && Math.hypot(camera.position.x - worldCentreX, camera.position.z - worldCentreZ) < 38000;
+      && Math.hypot(oldCentreX - nextCentreX, oldCentreZ - nextCentreZ) < 35000
+      && Math.hypot(camera.position.x - oldCentreX, camera.position.z - oldCentreZ) < 38000;
     finishTerrainFade();
     if (!canCrossFade) prevWorld?.dispose();
 
@@ -1016,15 +1030,16 @@ export async function createView3d({ host, entries, lite = false, models: models
     const smoothHeightAt = basinHeightAt(area);
     const scenario = Object.create(area.scenario, {
       aids: { value: () => [] },
-      ...(smoothHeightAt !== area.scenario.heightAt ? { heightAt: { value: smoothHeightAt } } : {})
+      ...(smoothHeightAt !== area.scenario.heightAt ? {
+        heightAt: { value: smoothHeightAt },
+        ...(!area.scenario.seabedAt ? { seabedAt: { value: area.scenario.heightAt } } : {})
+      } : {})
     });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
     const newTerrain = world.group.getObjectByName('terrain');
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
     worldArea = area;
-    worldCentreX = nextCentreX;
-    worldCentreZ = nextCentreZ;
     world.group.position.set(nextCentreX, 0, nextCentreZ);
     root.add(world.group);
     syncSeabed();
@@ -1039,7 +1054,7 @@ export async function createView3d({ host, entries, lite = false, models: models
         fadingWorld = prevWorld;
         fadeInUniform = inU;
         fadeOutUniform = outU;
-        fadeT = 0;
+        fadeStart = NaN;
         fadeInUniform.value = 0.001;
         fadeOutUniform.value = -0.001;
       } else {
