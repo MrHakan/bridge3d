@@ -553,17 +553,23 @@ guide:
 To report:
 
 1. At the start, put the VHF RT on the sector's channel and give a call point
-   report: her name, call sign and position.
+   report to the sector, by name: her name and position (the guide's Annex 4).
+   The guide asks for reports on entry and at each change of sector; the report
+   at the start of the watch is this simulator's.
 2. Do it again on the new sector's channel at every change of sector.
 3. Keep the RT on the sector's channel.
 
-The sector answers on its channel. A call on another sector's channel is told
-whom to call instead. The handset has the report as a ready text.
+The sector answers on its channel: "go ahead" to a call without her name or
+position, then "report received". A call on another sector's channel is told
+whom to call instead. The handset has the report as a ready text. The sector
+changes where her track crosses its limit. Back across it before the report was
+due, she is in the old sector again.
 
 The debrief grades:
 
-- each report: within 3 minutes, with her name and call sign;
-- the listening watch: the RT on the sector's channel 90 % of the time.
+- each report: within 3 minutes, with her name and position (within 1 NM);
+- the listening watch: the RT on the sector's channel 90 % of the time. The
+  reporting time is not counted, nor time on 16 once there is distress traffic.
 
 These times are this simulator's.
 

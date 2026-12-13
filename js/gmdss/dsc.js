@@ -121,10 +121,11 @@ export function parseHhmm(text) {
  * @param {string} [o.areaId]
  * @param {{lat:number, lon:number}|null} [o.casualtyAt]  where the vessel in distress is (the receive drill)
  * @param {number} [o.utc0]  UTC at the run's start (s of the day)
+ * @param {number} [o.workCh]  the VTS sector's channel she is on in the drills (js/vts.js)
  * @param {object} [o.identity]  a multiplayer seat's name and call sign
  */
 export function createDsc({
-  seed = 1, mode = 'off', at, areaId = '', casualtyAt = null, utc0 = 9.5 * 3600,
+  seed = 1, mode = 'off', at, areaId = '', casualtyAt = null, utc0 = 9.5 * 3600, workCh = 12,
   record = null, clock = () => 0, over = () => false, identity = {}
 }) {
   const rng = mulberry32((seed ^ 0xd5c1) >>> 0);
@@ -141,7 +142,7 @@ export function createDsc({
   const dsc = {
     mode, drill: mode !== 'off', id, date, cs, mrcc,
     // In the drills the RT starts on the VTS sector's channel, the DSC watch on 70 as always.
-    channel: mode === 'receive' || mode === 'false' ? 12 : 16, rtLog: [], rx: [], tx: [],
+    channel: mode === 'receive' || mode === 'false' ? workCh : 16, rtLog: [], rx: [], tx: [],
     // The position the set holds: from the GNSS, or typed in (with its time).
     pos: { source: 'gnss', lat: at.lat, lon: at.lon, utc: utc0, manualAt: null, manual: null },
     nav: { lat: at.lat, lon: at.lon },
