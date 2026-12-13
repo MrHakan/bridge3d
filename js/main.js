@@ -41,12 +41,14 @@ import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from '.
 import { SETUP_CHOICES } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
+import { SATC_DRILLS } from './gmdss/satc.js';
+import { createSatcPanel } from './gmdss/satc-panel.js';
 import { drawStartChart } from './start-chart.js';
 
-export const APP_VERSION = '0.15.26';
+export const APP_VERSION = '0.15.27';
 const NM = 1852;
 const KN = NM / 3600;
-const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor']);
+const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = TARGET_GUIDE;
 
@@ -117,6 +119,7 @@ function buildSetup() {
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.satc.innerHTML = Object.entries(SATC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -191,7 +194,7 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, sounder: opts.sounder, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net
   });
   app.session = session;
@@ -203,6 +206,9 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
   sounderPanel(!!session.sounder?.drill);
+  // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
+  app.satcPanel.setSatC(session.satc);
+  paintGmdssPip();
   // Run again repeats this run: same options, same seed (and the plan it was briefed with).
   app.opts = { ...opts, seed: String(session.seed), familiarise: false };
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
@@ -520,6 +526,15 @@ function speakNew(s) {
 
 /* ── Layout ───────────────────────────────────────────────────────────── */
 
+/** The GMDSS button's pip: unread EGC messages, red while the distress relay's alarm is on. */
+function paintGmdssPip() {
+  const sat = app.session?.satc, pip = $('#gmdss-pip');
+  const unread = sat ? sat.egc.filter((m) => m.readAt === null).length : 0;
+  pip.hidden = !unread;
+  pip.textContent = String(unread);
+  pip.classList.toggle('alarm', !!sat?.alarm && !sat.alarmAck);
+}
+
 function setLayout(name) {
   if (!LAYOUTS.includes(name)) return;
   // The instructor's station is the host's, in a multiplayer exercise.
@@ -530,6 +545,8 @@ function setLayout(name) {
   }
   app.layout = name;
   $('#instructor-panel').hidden = name !== 'instructor';
+  $('#gmdss-panel').hidden = name !== 'gmdss';
+  if (name === 'gmdss') { app.satcPanel?.paint(true); app.satcPanel?.focus(); }
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
@@ -546,6 +563,10 @@ function buildTelegraph() {
 }
 
 function bindConning() {
+  app.satcPanel = createSatcPanel(document.getElementById('satc'), {
+    status: (text, level) => status(text, level),
+    onAck: () => acknowledge('egc-distress', { at: 'gmdss' })
+  });
   app.sounderPanel = createSounderPanel(document.getElementById('sounder'), {
     onSet: (key, value) => { if (app.session?.sounder?.set(key, value)) app.sounderPanel.paint(); },
     onAck: () => acknowledge('depth-alarm', { at: 'sounder' }),
@@ -862,6 +883,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'layoutRadar': setLayout('radar'); break;
       case 'layoutWindow': setLayout('window'); break;
       case 'layoutInstructor': setLayout('instructor'); break;
+      case 'layoutGmdss': setLayout('gmdss'); break;
       case 'help': showHelp(); break;
       default: return false;
     }
@@ -902,6 +924,9 @@ function bindKeys(win = window) {
     // A dialog open in the page (briefing, debrief, keys) holds the keys of the panels' windows too.
     if (document.querySelector('dialog[open]')) return;
     if (!app.session) return;
+    // At the GMDSS station F1–F6 are the Inmarsat-C terminal's menu wherever the focus is
+    // (F1 is not the keys there, and F5 does not reload the page).
+    if (app.layout === 'gmdss' && /^F[1-6]$/.test(ev.key) && app.satcPanel?.key(ev.key)) { ev.preventDefault(); return; }
     const k = keyOf(ev);
     // A repeat of a key pressed elsewhere (in a dialog, in a field) gives nothing.
     if (ev.repeat && !down.has(held(ev))) return;
@@ -1207,6 +1232,9 @@ function conditions(session, targets) {
   // The echo sounder's shallow-depth alarm, at the depth set in the reference shown (MSC.74(69) Annex 4).
   const snd = session.sounder;
   if (snd?.alarm) out.push({ id: 'depth-alarm', level: 'alarm', text: `Echo sounder: shallow depth, under ${snd.settings.alarmAt.toFixed(1)} m ${snd.settings.ref} (${snd.settings.xdcr === 'fwd' ? 'forward' : 'aft'} transducer)${snd.lost ? '; bottom lost, no sounding to clear it' : ''}` });
+  // The Inmarsat-C terminal's EGC distress relay: its alarm until the message is read.
+  const sat = session.satc;
+  if (sat?.alarm) out.push({ id: 'egc-distress', level: 'alarm', text: `Inmarsat-C: EGC distress relay from ${sat.plan.mrcc}, not read (GMDSS station, 6)` });
   if (sen.depth !== null && sen.depth < S.safetyContour && sen.depth > 0) out.push({ id: 'safety-depth', level: 'warning', text: `Inside the ${S.safetyContour} m safety contour` });
   // Heading control: off the set heading. A warning; not acknowledged within escalateS of being
   // (re)announced, an alarm, and an alarm it stays while she is off heading (acknowledged or not).
@@ -1290,6 +1318,7 @@ function acknowledge(id = null, { at = 'key' } = {}) {
   const done = app.bam.acknowledge(pick.id, app.bamClock);
   readoutClock = 0;
   const s = app.session;
+  if (done === 'egc-distress') s?.satc?.ack();
   // Once the run's record is closed (see frame) the debrief's grades do not change.
   if (s && done && !s.familiarise && !s.recordClosed) noteAck(s.record, pick, s.time, app.bamClock);
   const n = /^new-tt(\d+)$/.exec(done ?? '');
@@ -1453,7 +1482,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (showRadar) paintRadarTarget(); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') app.satcPanel.paint(); paintGmdssPip(); if (showRadar) paintRadarTarget(); }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
@@ -1483,7 +1512,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.get('voice') !== 'off' };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor', 'sounder']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor', 'sounder', 'satc']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -1552,7 +1581,7 @@ async function hostExercise(data, turn = app.netTurn) {
   });
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
-    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off', sounder: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off', sounder: 'off', satc: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -1617,7 +1646,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed),
-    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', sounder: 'off', voice: net.voice
+    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', voice: net.voice
   };
   const was = app.session;
   await startSession(opts, { net: n });

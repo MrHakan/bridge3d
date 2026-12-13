@@ -434,6 +434,39 @@ MSC.74(69) Annex 4 asks for 2 to 200 m under the transducer, a 20 m and a
 200 m scale, at least 15 minutes of soundings on the display and a depth
 alarm. The rest are this exercise's figures, not a type-approved set.
 
+## GMDSS station: Inmarsat-C
+
+Key `6` (or **GMDSS** in the bar) opens the GMDSS station. It holds one generic
+Inmarsat-C terminal with the usual F-key pages:
+
+- **F1 Log-in:** pick the ocean region and the LES. Each region's satellite is listed
+  with its elevation from her position.
+- **F2 Compose:** write a message to the address book.
+- **F3 Position report:** a report built from the GNSS fix.
+- **F4 EGC SafetyNET inbox:** a distress relay sounds an alarm until it is read.
+- **F5 Log:** each message moves through sending, at LES and delivered.
+- **F6 PV test:** the performance verification test.
+
+The distress button only works with its cover lifted and has to be held for 3 s.
+After a false alert the debrief checks that it was cancelled the IMO A.814(19)
+way: a distress-priority message to the RCC through the same LES. **Compose**
+has the wording ready.
+
+The regions are Inmarsat C's since the I-3 to I-4 migration, shown as a
+terminal does: AOR-W (AMER, Inmarsat-4 F3 at 98°W), AOR-E (Inmarsat-3 F5 at
+54°W), POR (APAC, Inmarsat-4 F1 at 143.5°E) and IOR (EMEA, Alphasat at 25°E).
+From the Turkish straits only EMEA is in view; near the fictional waters (by the
+Azores), AOR-E stands highest. The EGC traffic matches the area: NAVAREA III and
+METAREA III with MRCC Ankara in Marmara, NAVAREA II and METAREA II with MRCC
+Delgada in the Atlantic. Log-in, delivery and test times are this simulator's,
+not Inmarsat's.
+
+**Inmarsat-C watch** in New session (solo) starts the terminal still logged in
+to the last passage's region, which is out of view here. The drill is to log in
+to a region in view within 10 minutes, send the company a position report, pass
+the PV test and read every EGC message. The distress relay's alarm should be
+answered within a minute.
+
 ## Exercise: briefing, familiarisation, debrief
 
 A run follows the brief → familiarise → run → debrief shape that STCW Code

@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.26</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.27</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -48,6 +48,7 @@
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
       <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
+      <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
     <div class="screens" role="group" aria-label="Screens">
@@ -226,6 +227,25 @@
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
         <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
+      </div>
+    </section>
+    <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal. -->
+    <section id="gmdss-panel" class="panel gmdss" aria-label="GMDSS station" hidden>
+      <div class="gmdss-rack">
+        <article id="satc" class="satc" aria-label="Inmarsat-C terminal">
+          <header class="satc-head">
+            <h3>Inmarsat-C</h3>
+            <span class="satc-status mono" role="status"></span>
+            <span class="satc-clock mono"></span>
+          </header>
+          <nav class="satc-keys" aria-label="Terminal menu"></nav>
+          <div class="satc-screen mono"></div>
+          <footer class="satc-foot">
+            <button type="button" class="satc-cover" data-satc="cover" aria-pressed="false" title="Lift the cover over the distress button">Cover</button>
+            <label class="satc-nature">Nature <select name="satc-nature"></select></label>
+            <button type="button" class="satc-distress" disabled title="Hold for 3 seconds to send the distress alert">DISTRESS <span class="satc-hold" aria-hidden="true"></span></button>
+          </footer>
+        </article>
       </div>
     </section>
     <section id="instructor-panel" class="panel instructor" aria-label="Instructor station" hidden>
@@ -439,6 +459,7 @@
         <label data-solo>Man overboard <select name="mob"></select></label>
         <label data-solo>Anchoring <select name="anchor"></select></label>
         <label data-solo>Echo sounder <select name="sounder"></select></label>
+        <label data-solo>Inmarsat-C <select name="satc"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label data-exercise>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>
