@@ -38,6 +38,11 @@ export const AIS_GUIDE = Object.freeze({
   lostHoldS: 60,
   /** Sleeping targets inside this range are activated automatically (NM). */
   activateNm: 3,
+  /**
+   * Small craft activate nearer (NM): a Class B fishing vessel, or one making under `smallKn`, so a
+   * fishing fleet does not activate whole. A net buoy is activated only when it is dangerous.
+   */
+  activateSmallNm: 1.5, smallKn: 5,
   /** Changing course, for the reporting rate: rate of turn above this (deg/min). */
   turningRotDegMin: 5,
   /** GNSS position noise of a reported position (m, one sigma). */
@@ -115,6 +120,18 @@ export function staticData(ship, cls, rng, localMid) {
   };
 }
 
+/**
+ * Whether a target looks like a fishing net's marker buoy, from what it sends: a Class B set a few
+ * metres long, no call sign, named as such buoys name themselves (NET MARK 3, BUOY7, 48188-2, a
+ * battery's charge in %). The display's guess, as some ECDIS and plotters make it.
+ */
+export function looksLikeNetBuoy(st) {
+  if (!st || st.cls !== 'B' || st.callsign || !(st.length <= 6)) return false;
+  // A vessel's type (a pleasure craft, a fishing boat) says she is not one.
+  if (st.type && st.type !== 'Other') return false;
+  return /^(NET MARK ?\d+|BUOY ?\d+|\d+(-\d+)?)( \d{1,3}%)?$/.test((st.name ?? '').trim());
+}
+
 /** The antenna's position: `dims.a` back from the bow, on the centre line give or take `c`/`d`. */
 function antennaPosition(ship, dims) {
   const h = ship.heading * Math.PI / 180;
@@ -147,6 +164,12 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   /** Received and presented at the last `list`, against the capacity. */
   const load = { received: 0, shown: 0, capacity: guide.capacity ?? Infinity };
   const rank = (t) => (t.dangerous ? 0 : t.activated && t.state !== 'lost' ? 1 : t.activated ? 2 : 3);
+  /** Where a sleeping target is activated by its range (m). */
+  const activateRange = (tgt) => {
+    if (tgt.netBuoy) return -Infinity;
+    const small = tgt.static.cls === 'B' && (tgt.static.type === 'Fishing' || tgt.report.sog < guide.smallKn);
+    return (small ? guide.activateSmallNm ?? guide.activateNm : guide.activateNm) * NM;
+  };
 
   function unitFor(ship) {
     if (units.has(ship.id)) return units.get(ship.id);
@@ -229,7 +252,9 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         if (range > vhf || rng() < guide.lossRate) continue;
         let tgt = targets.get(u.static.mmsi);
         if (!tgt) {
-          tgt = { mmsi: u.static.mmsi, static: u.static, report: null, interval: 10, activated: false, manual: false, lostAt: null, firstAt: time };
+          tgt = { mmsi: u.static.mmsi, static: u.static, report: null, interval: 10, activated: false, manual: false, lostAt: null, firstAt: time, netBuoy: looksLikeNetBuoy(u.static),
+            // A ship with a trainee on her bridge (a seat's: js/net/codec.js seatId).
+            player: ship.seat != null || ship.id <= -10 };
           targets.set(tgt.mmsi, tgt);
         }
         tgt.report = rep;
@@ -286,10 +311,11 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         const a = approach(ownV, { e, n, ve, vn });
         if (lost) { a.cpa = null; a.tcpa = null; a.bcr = null; a.bct = null; }
         const dangerous = !lost && isDangerous(a, tguide);
-        // Sleeping targets that come close or become dangerous are activated (and stay so).
-        if (!lost && !tgt.activated && (dangerous || a.range < guide.activateNm * NM)) tgt.activated = true;
+        // Sleeping targets that come close or become dangerous are activated (and stay so): small
+        // craft nearer, a net buoy only when dangerous.
+        if (!lost && !tgt.activated && (dangerous || a.range < activateRange(tgt))) tgt.activated = true;
         out.push({
-          kind: 'ais', id: `ais${tgt.mmsi}`, mmsi: tgt.mmsi, static: tgt.static, report: rep, age: time - rep.t,
+          kind: 'ais', id: `ais${tgt.mmsi}`, mmsi: tgt.mmsi, static: tgt.static, report: rep, age: time - rep.t, netBuoy: tgt.netBuoy, player: tgt.player,
           e, n, cog: rep.cog, sog: rep.sog, hdg: rep.hdg, rot: rep.rot, ve, vn,
           state: lost ? 'lost' : tgt.activated ? 'activated' : 'sleeping', activated: tgt.activated, manual: tgt.manual, dangerous, ...a
         });

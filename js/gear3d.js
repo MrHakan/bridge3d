@@ -31,6 +31,8 @@ const TAU = Math.PI * 2;
 const WAVE_FADE = 1050;
 export const DAN_RANGE_M = 2 * NM;
 export const DAN_FADE_END_M = DAN_RANGE_M * 1.15;
+export const STOW_RANGE_M = 1.8 * NM;
+const MAX_MARKERS = 96;
 const INITIAL_CANDIDATES = 256;
 
 const cmpCandidateDist = (a, b) => a.dist - b.dist;
@@ -42,8 +44,8 @@ export function danLanternEligible(danDistM, lit) {
 
 /** Instanced pool budgets for Full and Lite FX (nearest vessels win if over budget). */
 export const GEAR_POOLS = Object.freeze({
-  full: Object.freeze({ rangeM: 2 * NM, wires: 640, floats: 2400, trawls: 36, washes: 96, dans: 40 }),
-  lite: Object.freeze({ rangeM: 1.5 * NM, wires: 384, floats: 1200, trawls: 24, washes: 56, dans: 32 })
+  full: Object.freeze({ rangeM: 2 * NM, wires: 640, floats: 2400, trawls: 36, washes: 96, dans: 40, stowStakes: 256, stowFlags: 128 }),
+  lite: Object.freeze({ rangeM: 1.5 * NM, wires: 384, floats: 1200, trawls: 24, washes: 56, dans: 32, stowStakes: 160, stowFlags: 96 })
 });
 
 // Exact wave components from js/colreg/scene.js so floats and dan buoys ride the rendered sea.
@@ -135,6 +137,8 @@ function mergeColoredGeos(THREE, parts) {
   const prepared = [];
   for (const p of parts) {
     const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
+    if (p.sx || p.sy || p.sz) g.scale(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1);
+    if (p.rz) g.rotateZ(p.rz);
     if (p.tx || p.ty || p.tz) g.translate(p.tx || 0, p.ty || 0, p.tz || 0);
     totalVerts += g.attributes.position.count;
     prepared.push({ g, col: new THREE.Color(p.color) });
@@ -209,6 +213,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   const MAX_WASHES = pool.washes;
   const MAX_TRAWLS = pool.trawls;
   const MAX_DANS = pool.dans;
+  const MAX_STOW_STAKES = pool.stowStakes;
+  const MAX_STOW_FLAGS = pool.stowFlags;
   const GEAR_RANGE_M = pool.rangeM;
 
   const group = new THREE.Group();
@@ -337,6 +343,95 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   if (danGlowMesh.instanceColor) danGlowMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   group.add(danGlowMesh);
 
+  /* ── Shared instanced stow-net stake pairs + float clusters (1 DC) ──── */
+
+  const stakeSegs = lite ? 4 : 5;
+  const floatSegW = lite ? 4 : 5;
+  const stowStakeGeo = track(mergeColoredGeos(THREE, [
+    // Port & starboard slightly splayed bamboo/steel stakes driven through the float cluster
+    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: 0.11, tx: -0.92, ty: 0.92, color: 0xcab47e },
+    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: -0.11, tx: 0.92, ty: 0.92, color: 0x7e8a94 },
+    // Dark steel collar bands near tops of stakes
+    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: 0.11, tx: -1.08, ty: 2.35, color: 0x22282e },
+    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: -0.11, tx: 1.08, ty: 2.35, color: 0x22282e },
+    // Horizontal cross-tie spar linking the pair above the waterline
+    { geo: new THREE.CylinderGeometry(0.055, 0.055, 1.95, 4), rz: Math.PI / 2, ty: 0.88, color: 0x5c4d38 },
+    // Clustered net head floats riding the waterline between the stakes
+    { geo: new THREE.SphereGeometry(0.56, floatSegW, 3), sx: 1, sy: 0.78, sz: 1, tx: -0.50, ty: 0.14, tz: 0.18, color: 0xf45c14 },
+    { geo: new THREE.SphereGeometry(0.52, floatSegW, 3), sx: 1, sy: 0.78, sz: 1, tx: 0.50, ty: 0.14, tz: 0.14, color: 0xff460e },
+    { geo: new THREE.SphereGeometry(0.44, floatSegW, 3), sx: 1, sy: 0.80, sz: 1, tx: 0.0, ty: 0.12, tz: -0.44, color: 0xf0ead8 }
+  ]));
+  const stowStakeMat = track(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.62, metalness: 0.08
+  }));
+  const stowStakeMesh = new THREE.InstancedMesh(stowStakeGeo, stowStakeMat, MAX_STOW_STAKES);
+  stowStakeMesh.name = 'gear-stow-stakes';
+  stowStakeMesh.frustumCulled = false;
+  stowStakeMesh.count = 0;
+  stowStakeMesh.visible = false;
+  stowStakeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  group.add(stowStakeMesh);
+
+  /* ── Shared instanced marker buoy flags (1 DC, orange/black or red) ─── */
+
+  const stowFlagGeo = track((() => {
+    // Two horizontal bands: uv.x = 1 on upper half, uv.x = 0 on lower half.
+    const pos = [
+      // Upper band (+Y)
+      0, 0, 0,    1.42, 0, 0,    1.42, 0.44, 0,
+      0, 0, 0,    1.42, 0.44, 0, 0, 0.44, 0,
+      // Lower band (-Y)
+      0, -0.44, 0, 1.42, -0.44, 0, 1.42, 0, 0,
+      0, -0.44, 0, 1.42, 0, 0,     0, 0, 0
+    ];
+    const nrm = [
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0, 1, 0, 0, 1, 0, 0, 1
+    ];
+    const uv = [
+      1, 0, 1, 0, 1, 0,
+      1, 0, 1, 0, 1, 0,
+      0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0
+    ];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeBoundingSphere();
+    return g;
+  })());
+  const stowFlagMat = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.58, metalness: 0.04, side: THREE.DoubleSide
+  }));
+  stowFlagMat.onBeforeCompile = (shader) => {
+    // Orange/black flags pass instanceColor with g > 0.05 (linear: orange 0.102, top orange, bottom black); red flags
+    // pass g <= 0.05 (linear 0.016, solid red).
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <color_vertex>',
+      `#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )
+\tvColor = vec4( 1.0 );
+#endif
+#ifdef USE_INSTANCING_COLOR
+\tfloat isTwoTone = step( 0.05, instanceColor.g );
+\tvec3 bandCol = mix( vec3( 0.08, 0.09, 0.11 ), instanceColor.rgb, uv.x );
+\tvColor.rgb *= mix( instanceColor.rgb, bandCol, isTwoTone );
+#endif`
+    );
+  };
+  stowFlagMat.customProgramCacheKey = () => 'bridge3d-stow-flag-v1';
+  const stowFlagMesh = new THREE.InstancedMesh(stowFlagGeo, stowFlagMat, MAX_STOW_FLAGS);
+  stowFlagMesh.name = 'gear-stow-flags';
+  stowFlagMesh.frustumCulled = false;
+  stowFlagMesh.count = 0;
+  stowFlagMesh.visible = false;
+  stowFlagMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for (let i = 0; i < MAX_STOW_FLAGS; i++) stowFlagMesh.setColorAt(i, _whiteCol);
+  if (stowFlagMesh.instanceColor) stowFlagMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  group.add(stowFlagMesh);
+
   /* ── Scratch objects & pre-allocated pools (zero per-frame allocs) ─── */
 
   const _sea = { h: 0, dhdx: 0, dhdz: 0 };
@@ -383,6 +478,29 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   const COL_BULB_OFF = new THREE.Color(0x453e28);
   const COL_BULB_ON = new THREE.Color(0xffe478);
   const COL_DAN_LIGHT = new THREE.Color(LIGHT_COLOURS.yellow);
+  const COL_CORKLINE = new THREE.Color(0x323940);
+  const COL_MARKER_POLE = new THREE.Color(0xcab88a);
+  const COL_AIS_BOX = new THREE.Color(0x1c2228);
+  const COL_AIS_WHIP = new THREE.Color(0x161a20);
+  const COL_FLAG_ORANGE_BLACK = new THREE.Color(0xff5a12);
+  const COL_FLAG_RED = new THREE.Color(0xdc221c);
+  const COL_FLOAT_RED = new THREE.Color(0xd92e24);
+
+  // Cached marker buoy instances rebuilt ONLY when session.agents.markerStamp changes (zero per-frame allocs).
+  const markerCache = Array.from({ length: MAX_MARKERS }, () => ({
+    hasAis: false,
+    floatMat: new THREE.Matrix4(),
+    floatCol: new THREE.Color(),
+    poleMat: new THREE.Matrix4(),
+    aisBoxMat: new THREE.Matrix4(),
+    whipMat: new THREE.Matrix4()
+  }));
+  let markerCount = 0;
+  let markerBuildCount = 0;
+  let lastMarkerStamp = -1;
+  let lastMarkersRef = null;
+  let stowStakeCount = 0;
+  let stowFlagCount = 0;
 
   // Per-dan line-of-sight cache (keyed by ship id -> recycled record) and reflection proxies.
   const danSightCache = new Map();
@@ -447,6 +565,155 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     washMesh.setMatrixAt(washCount, _m4);
     washMesh.setColorAt(washCount, color);
     washCount++;
+  }
+
+  function addStowStake(x, y, z, yaw, pitch, roll) {
+    if (stowStakeCount >= MAX_STOW_STAKES) return;
+    _e.set(pitch, yaw, roll, 'YXZ');
+    _q.setFromEuler(_e);
+    _m4.compose(_pos.set(x, y, z), _q, _scl.set(1, 1, 1));
+    stowStakeMesh.setMatrixAt(stowStakeCount, _m4);
+    stowStakeCount++;
+  }
+
+  /** Minimum 2D distance from point (px, pz) to segment [(ax, az), (bx, bz)]. */
+  function distToSegment(px, pz, ax, az, bx, bz) {
+    const abx = bx - ax, abz = bz - az;
+    const len2 = abx * abx + abz * abz;
+    if (len2 < 1e-6) return Math.hypot(px - ax, pz - az);
+    const t = clamp(((px - ax) * abx + (pz - az) * abz) / len2, 0, 1);
+    return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+  }
+
+  /** Draws one Zhoushan stow-net string: stake pairs + float clusters at each net and sagging corklines between them. */
+  function updateStowNet(v, camDist, elapsed, chop, isLite, camX, camZ, hasCam) {
+    const s = v.ship;
+    const g = s.gear;
+    const len = g?.length ?? 0;
+    if (len < 12) return;
+    const at = v.at ?? s;
+    const br = (g.bearing ?? 0) * RAD;
+    const ue = Math.sin(br), un = Math.cos(br);
+    // Scene frame: x = -e, z = n
+    const dirX = -ue, dirZ = un;
+    const perpX = un, perpZ = ue;
+    const yaw = Math.atan2(dirX, dirZ);
+
+    const netCount = Math.max(2, (g.nets ?? 8) | 0);
+    const L = s.spec?.L ?? 34;
+    const startOff = Math.min(len * 0.25, Math.max(18, L * 0.55));
+    const motion = reducedMotion ? 0 : 1;
+    const spanSegs = camDist < 900 ? (isLite ? 3 : 4) : (camDist < 2000 ? 2 : 1);
+
+    // Stern anchor/lead point on the stow-net boat for the first net's tether.
+    v.holder.updateMatrixWorld(false);
+    const fb = (s.spec?.D ?? 4.8) - (s.spec?.T ?? 2.9);
+    _vA.set(0, Math.max(1.2, fb + 0.35), -L * 0.45);
+    v.holder.localToWorld(_vA);
+
+    let prevX = 0, prevY = 0, prevZ = 0;
+    for (let k = 0; k < netCount; k++) {
+      const frac = netCount > 1 ? k / (netCount - 1) : 1;
+      const dist = startOff + (len - startOff) * frac;
+      const nx = -at.e + dirX * dist;
+      const nz = at.n + dirZ * dist;
+      sampleSea(nx, nz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
+      const ny = _sea.h;
+
+      const phase = ((nx * 0.11 + nz * 0.09) % TAU + TAU) % TAU;
+      const swayX = Math.sin(elapsed * 1.2 + phase) * 0.04 * (0.4 + chop) * motion + clamp(_sea.dhdz * 0.45, -0.25, 0.25);
+      const swayZ = Math.cos(elapsed * 1.05 + phase) * 0.04 * (0.4 + chop) * motion - clamp(_sea.dhdx * 0.45, -0.25, 0.25);
+      addStowStake(nx, ny, nz, yaw, swayX, swayZ);
+
+      if (k === 0) {
+        _vB.set(nx, ny + 0.14, nz);
+        addWire(_vA, _vB, 0.06, COL_CORKLINE, 1.01);
+      } else {
+        // Sagging corkline with small bobbing corkline floats between consecutive nets.
+        const bowMax = Math.min(2.6, (len / netCount) * 0.032);
+        _vP0.set(prevX, prevY + 0.14, prevZ);
+        for (let si = 1; si <= spanSegs; si++) {
+          const u = si / spanSegs;
+          const bow = Math.sin(u * Math.PI) * bowMax;
+          const sx = prevX + (nx - prevX) * u + perpX * bow;
+          const sz = prevZ + (nz - prevZ) * u + perpZ * bow;
+          sampleSea(sx, sz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
+          const sag = 0.10 * 4 * u * (1 - u);
+          const sy = _sea.h + 0.15 - sag;
+          _vP1.set(sx, sy, sz);
+          addWire(_vP0, _vP1, 0.082, COL_CORKLINE, 1.02);
+          if (si < spanSegs) {
+            const fCol = (k + si) % 3 === 0 ? COL_FLOAT_WHITE : (k + si) % 3 === 1 ? COL_FLOAT_ORANGE : COL_FLOAT_YELLOW;
+            addFloat(sx, _sea.h + 0.13, sz, 0.36, 0.28, 0.36,
+              clamp(_sea.dhdz * 0.55, -0.3, 0.3), clamp(-_sea.dhdx * 0.55, -0.3, 0.3), fCol);
+          }
+          _vP0.copy(_vP1);
+        }
+      }
+      prevX = nx; prevY = ny; prevZ = nz;
+    }
+  }
+
+  /** Rebuilds marker buoy matrices & flag instances ONLY when session.agents.markerStamp changes. */
+  function syncMarkers(markers, stamp, windFrom, camX, camZ, hasCam) {
+    if (markers === lastMarkersRef && stamp === lastMarkerStamp) return;
+    lastMarkersRef = markers;
+    lastMarkerStamp = stamp;
+    markerCount = 0;
+
+    if (markers && markers.length > 0) {
+      markerBuildCount++;
+      const downX = Math.sin(windFrom * RAD);
+      const downZ = -Math.cos(windFrom * RAD);
+      const baseFlagYaw = Math.atan2(-downZ, downX);
+      const maxM = Math.min(MAX_MARKERS, MAX_STOW_FLAGS);
+
+      for (let i = 0, n = markers.length; i < n && markerCount < maxM; i++) {
+        const m = markers[i];
+        const mx = -m.e;
+        const mz = m.n;
+        const d = hasCam ? Math.hypot(mx - camX, mz - camZ) : (m.range ?? 0);
+        if (d > STOW_RANGE_M) continue;
+
+        const h = Math.imul((m.id | 0), 2654435761) >>> 0;
+        const isOrangeBlack = (h & 1) === 0;
+        const rec = markerCache[markerCount];
+        rec.hasAis = !!m.ais;
+
+        // Small float sitting at the waterline
+        _q.identity();
+        rec.floatMat.compose(_pos.set(mx, 0.08, mz), _q, _scl.set(0.50, 0.40, 0.50));
+        rec.floatCol.copy(isOrangeBlack ? COL_FLOAT_ORANGE : COL_FLOAT_RED);
+
+        // Vertical flag pole extending below troughs to 3.60 m above water
+        rec.poleMat.compose(_pos.set(mx, 1.40, mz), _q, _scl.set(0.065, 4.40, 0.065));
+
+        // Orange/black or solid red flag at top of pole, streaming downwind
+        const yawJitter = (((h >>> 4) & 7) - 3.5) * 0.04;
+        _e.set(0, baseFlagYaw + yawJitter, 0, 'YXZ');
+        _qFlag.setFromEuler(_e);
+        _m4.compose(_pos.set(mx, 3.12, mz), _qFlag, _scl.set(1, 1, 1));
+        stowFlagMesh.setMatrixAt(markerCount, _m4);
+        stowFlagMesh.setColorAt(markerCount, isOrangeBlack ? COL_FLAG_ORANGE_BLACK : COL_FLAG_RED);
+
+        // Class B AIS markers carry a small beacon box and tiny whip antenna
+        if (rec.hasAis) {
+          _q.identity();
+          rec.aisBoxMat.compose(_pos.set(mx + 0.30, 0.30, mz), _q, _scl.set(0.18, 0.22, 0.18));
+          rec.whipMat.compose(_pos.set(mx + 0.30, 1.10, mz), _q, _scl.set(0.026, 1.48, 0.026));
+        }
+
+        markerCount++;
+      }
+    }
+
+    stowFlagCount = markerCount;
+    stowFlagMesh.count = stowFlagCount;
+    stowFlagMesh.visible = stowFlagCount > 0;
+    if (stowFlagCount > 0) {
+      stowFlagMesh.instanceMatrix.needsUpdate = true;
+      if (stowFlagMesh.instanceColor) stowFlagMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   function updateTow(tugVisual, bargeVisual, isLite) {
@@ -798,6 +1065,11 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     trawlCount = 0;
     danCount = 0;
     danGlowCount = 0;
+    stowStakeCount = 0;
+    stowFlagCount = 0;
+    markerCount = 0;
+    lastMarkerStamp = -1;
+    lastMarkersRef = null;
     sprites.length = 0;
     candidates.length = 0;
     for (let i = 0; i < candidatePool.length; i++) {
@@ -817,6 +1089,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     danFlagMesh.count = 0; danFlagMesh.visible = false;
     danBulbMesh.count = 0; danBulbMesh.visible = false;
     danGlowMesh.count = 0; danGlowMesh.visible = false;
+    stowStakeMesh.count = 0; stowStakeMesh.visible = false;
+    stowFlagMesh.count = 0; stowFlagMesh.visible = false;
   }
 
   return {
@@ -826,6 +1100,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     get floatCount() { return floatCount; },
     get danCount() { return danCount; },
     get danGlowCount() { return danGlowCount; },
+    get stowStakeCount() { return stowStakeCount; },
+    get stowFlagCount() { return stowFlagCount; },
+    get markerCount() { return markerCount; },
+    get markerBuildCount() { return markerBuildCount; },
     get candidatePoolLength() { return candidatePool.length; },
     get activeCandidateCount() { return candidates.length; },
     get danSightCount() { return danSightCache.size; },
@@ -849,6 +1127,7 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
       trawlCount = 0;
       danCount = 0;
       danGlowCount = 0;
+      stowStakeCount = 0;
       sprites.length = 0;
 
       const elapsed = opts?.elapsed ?? t;
@@ -917,6 +1196,13 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           gearEligible = dGear <= GEAR_RANGE_M;
           danOnly = !gearEligible && danLanternEligible(dEnd, lit);
           d = gearEligible ? dGear : dEnd;
+        } else if (s.gear.kind === 'stow' && hasCam) {
+          const br = (s.gear.bearing ?? 0) * RAD;
+          const nl = s.gear.length ?? 0;
+          const te = at.e + Math.sin(br) * nl;
+          const tn = at.n + Math.cos(br) * nl;
+          d = distToSegment(camX, camZ, -at.e, at.n, -te, tn);
+          gearEligible = d <= STOW_RANGE_M;
         }
         if (!gearEligible && !danOnly) continue;
 
@@ -953,8 +1239,41 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           if (fillNetEndpoints(s, v.at ?? s, _net)) {
             updateNets(v, _net, c.dist, elapsed, chop, isLite, cam, hasCam, opts, lit, c.gear);
           }
+        } else if (c.kind === 'stow') {
+          updateStowNet(v, c.dist, elapsed, chop, isLite, camX, camZ, hasCam);
         }
       }
+
+      // Stow-net marker buoys: rebuild cached instances & flags ONLY when markerStamp changes.
+      syncMarkers(opts?.markers ?? null, opts?.markerStamp ?? 0, opts?.windFrom ?? 30, camX, camZ, hasCam);
+      // A marker is drawn whole (float, pole and flag) or not at all: the pools may be full of nets.
+      let markersShown = 0;
+      for (let i = 0; i < markerCount; i++) {
+        const rec = markerCache[i];
+        if (floatCount >= MAX_FLOATS || wireCount >= MAX_WIRES) break;
+        markersShown++;
+        floatMesh.setMatrixAt(floatCount, rec.floatMat);
+        floatMesh.setColorAt(floatCount, rec.floatCol);
+        floatCount++;
+        wireMesh.setMatrixAt(wireCount, rec.poleMat);
+        wireMesh.setColorAt(wireCount, COL_MARKER_POLE);
+        wireCount++;
+        if (rec.hasAis) {
+          if (floatCount < MAX_FLOATS) {
+            floatMesh.setMatrixAt(floatCount, rec.aisBoxMat);
+            floatMesh.setColorAt(floatCount, COL_AIS_BOX);
+            floatCount++;
+          }
+          if (wireCount < MAX_WIRES) {
+            wireMesh.setMatrixAt(wireCount, rec.whipMat);
+            wireMesh.setColorAt(wireCount, COL_AIS_WHIP);
+            wireCount++;
+          }
+        }
+      }
+      // Flags only on the poles drawn (the flags' instances follow the markers' order).
+      stowFlagMesh.count = markersShown;
+      stowFlagMesh.visible = markersShown > 0;
 
       // Release all transient candidate references so unused pool slots never retain old session visuals.
       for (let i = 0; i < candCount; i++) {
@@ -1005,6 +1324,12 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
         danGlowMesh.instanceMatrix.needsUpdate = true;
         if (danGlowMesh.instanceColor) danGlowMesh.instanceColor.needsUpdate = true;
       }
+
+      stowStakeMesh.count = stowStakeCount;
+      stowStakeMesh.visible = stowStakeCount > 0;
+      if (stowStakeCount > 0) {
+        stowStakeMesh.instanceMatrix.needsUpdate = true;
+      }
     },
     clear,
     dispose() {
@@ -1017,6 +1342,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
       danFlagMesh.dispose();
       danBulbMesh.dispose();
       danGlowMesh.dispose();
+      stowStakeMesh.dispose();
+      stowFlagMesh.dispose();
       for (const d of disposables) d.dispose();
     }
   };

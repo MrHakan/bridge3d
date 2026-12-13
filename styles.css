@@ -473,6 +473,8 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   border-right: 1px solid var(--ec-border);
   overflow: auto;
 }
+#stations[data-layout="bridge"] .ec-instant { gap: 2px; }
+#stations[data-layout="bridge"] .ec-instant button { height: 23px; min-height: 19px; padding-block: 1px; }
 .ec-instant button {
   padding: 4px 0;
   min-height: 23px;
@@ -550,6 +552,92 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   padding: 2px 5px;
 }
 .ec-settings input[type="number"] { width: 64px; }
+
+/* The same filtered-picture indication on the chart and the PPI. */
+.filter-chip {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  padding: 2px 6px;
+  font: 700 10.5px/1.25 var(--mono);
+  letter-spacing: 0.03em;
+}
+.ec-chart .filter-chip {
+  top: 6px;
+  left: 24px;
+  background: var(--ec-bar);
+  color: var(--ec-on-border);
+}
+.ec-scale:not([hidden]) + .filter-chip { left: 124px; }
+/* Wide chart panels can otherwise cover the indication on a split display. */
+.filter-chip:not([hidden]) ~ .ec-chart1 { top: 32px; max-height: calc(100% - 40px); }
+.filter-chip:not([hidden]) ~ .ec-plan { top: 32px; max-height: calc(100% - 80px); }
+.radar .filter-chip { top: 61px; left: 8px; background: #060e1c; color: #92dfb2; }
+html[data-daylight="night"] .radar .filter-chip { background: #040910; color: #76b995; }
+.ec-tgt dd.tgt-type, .radar-tgt dd.tgt-type { white-space: normal; }
+
+.ec-filter {
+  top: 32px;
+  left: 24px;
+  right: auto;
+  width: min(294px, 100% - 32px);
+  max-height: calc(100% - 40px);
+  overflow: auto;
+  padding: 9px;
+  background: var(--ec-side);
+  border-color: var(--ec-btn-hi);
+  box-shadow: none;
+  color: var(--ec-btn-text);
+}
+.ec-filter header, .ec-filter-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ec-filter h3 { margin: 0 auto 0 0; color: var(--ec-on-border); }
+.ec-filter header { border-bottom: 1px solid var(--ec-border); padding-bottom: 6px; }
+.ec-filter label { position: relative; cursor: pointer; font: 700 11px var(--mono); }
+.ec-filter input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ec-filter .switch-track, .ec-filter .switch-track::after { box-shadow: none; transition: none; }
+.ec-filter .switch-track { background: var(--ec-btn); border-color: var(--ec-btn-hi); }
+.ec-filter .switch-track::after { background: var(--ec-btn-text); }
+.ec-filter input:checked + .switch-track { background: var(--ec-on-border); }
+.ec-filter input:checked + .switch-track::after { transform: translateX(12px); background: var(--ec-bar); }
+.ec-filter input:focus-visible + .switch-track { outline: 2px solid var(--ec-on-border); outline-offset: 2px; }
+.ec-filter-label { justify-content: space-between; font-size: 10px; font-weight: 600; margin-top: 2px; }
+.ec-filter [role="group"] { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.ec-filter button {
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  background: var(--ec-btn);
+  border-color: var(--ec-btn-hi);
+  color: var(--ec-btn-text);
+  font-size: 10px;
+  font-weight: 600;
+  transition: none;
+}
+.ec-filter header button { width: 23px; padding: 0; font-size: 16px; }
+.ec-filter button[aria-pressed="true"] {
+  background: var(--ec-on-bg);
+  border-color: var(--ec-on-border);
+  color: var(--ec-on-text);
+}
+.ec-filter button:hover { border-color: var(--ec-on-border); }
+.ec-filter svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ec-filter [data-filter="compact"] { margin-left: 6px; }
+/* Leave room for the chip even with the app bar on two lines. */
+#stations[data-layout="bridge"] .ec-filter { padding-block: 6px; gap: 3px; }
+#stations[data-layout="bridge"] .ec-filter [data-filter] { padding-block: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .ec-filter button:active, .ec-instant [data-act="filter"]:active { transform: none; }
+}
+
 .ec-note { color: var(--muted); font-size: 10.5px; margin: 0; line-height: 1.3; }
 /* Route planning panel (console planning card, day/dusk/night palette aware) */
 .ec-plan {
@@ -1908,6 +1996,11 @@ html[data-daylight="night"] .radar-tgt.is-danger dd:last-of-type { color: #df544
   background: #26161a;
   color: #ffd9d6;
 }
+.radar-ctl button[data-radar="trails"] {
+  min-width: 5.8em;
+  justify-content: center;
+}
+.radar-ctl button[data-radar="trailmode"],
 .radar-ctl button[data-radar="vector"] {
   min-width: 5.2em;
   justify-content: center;

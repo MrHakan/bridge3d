@@ -19,7 +19,8 @@ import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
-import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
+import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho } from './radar.js';
+import { createTargetFilter, FILTER_GUIDE, storedSettings } from './target-filter.js';
 import { TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { OWN_SHIPS, OWN_SHIP_GROUPS } from './fleet.js';
 import { norm360 } from './colreg/navigation.js';
@@ -53,7 +54,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.53';
+export const APP_VERSION = '0.15.54';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -73,8 +74,11 @@ const app = {
   frames: 0, lastFrame: 0, ready: false,
   // Bridge alert management: its clock runs while the simulation runs (paused alerts do not escalate).
   bam: createAlertManager(), bamClock: 0, sound: createAlertSound(), fogSound: createFogSound(), routeStats: newRouteStats(),
-  // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data.
-  sensorTargets: [], selected: null,
+  // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data; the
+  // ones the target filter shows (drawn and picked), and how many it hides.
+  sensorTargets: [], selected: null, shownTargets: [], hiddenTargets: 0,
+  // The radar's: those shown and any the trial manoeuvre makes dangerous (drawn and picked), and how many it hides.
+  radarTargets: [], radarHidden: 0,
   // The exercise: the options of the run (for Run again), its mode and phase, and the coach.
   opts: null, mode: 'training', voice: true, phase: 'run', coach: null, spoken: 0
 };
@@ -86,6 +90,20 @@ function loadInput() {
   catch { return createInput(); }
 }
 app.input = loadInput();
+
+/** The target filter (js/target-filter.js): off as it starts unless the user left it on. */
+function loadTargetFilter() {
+  try { return createTargetFilter(JSON.parse(localStorage.getItem(FILTER_GUIDE.storageKey) ?? 'null') ?? undefined); }
+  catch { return createTargetFilter(); }
+}
+app.targetFilter = loadTargetFilter();
+/** Sets the target filter and keeps the choice. */
+app.setTargetFilter = (next) => {
+  const f = app.targetFilter.set(next);
+  app.ecdis?.syncFilter(f);
+  try { localStorage.setItem(FILTER_GUIDE.storageKey, JSON.stringify(storedSettings(f))); } catch { /* storage off */ }
+  return f;
+};
 
 /* ── Setup dialog ─────────────────────────────────────────────────────── */
 
@@ -1086,6 +1104,9 @@ function bindRadar() {
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
+      // Trails off, or true for relative: the picture starts afresh (paused too), as for a new range.
+      case 'trails': s.trails = TRAIL_GUIDE.minutes[(TRAIL_GUIDE.minutes.indexOf(s.trails) + 1) % TRAIL_GUIDE.minutes.length]; if (!s.trails) r.clear(); break;
+      case 'trailmode': s.trailMode = s.trailMode === 'T' ? 'R' : 'T'; r.clear(); break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
         s.trial.on = !s.trial.on;
@@ -1159,7 +1180,7 @@ function bindRadar() {
       return;
     }
     // A click on a target selects it; anywhere else sets EBL and VRM on the point.
-    const tgt = pickTarget(app.sensorTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
+    const tgt = pickTarget(app.radarTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
     if (tgt) { app.selected = app.selected === tgt.id ? null : tgt.id; return; }
     Object.assign(r.state.ebl, { on: true, bearing: m.bearing });
     Object.assign(r.state.vrm, { on: true, range: m.range });
@@ -1179,6 +1200,9 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="acq"]').setAttribute('aria-pressed', String(s.acq));
   panel.querySelector('[data-radar="auto"]').setAttribute('aria-pressed', String(!!app.session?.tt.auto));
   panel.querySelector('[data-radar="vector"]').textContent = `VECT ${s.vector}`;
+  panel.querySelector('[data-radar="trails"]').textContent = s.trails ? `TRL ${s.trails}` : 'TRL OFF';
+  panel.querySelector('[data-radar="trails"]').setAttribute('aria-pressed', String(s.trails > 0));
+  panel.querySelector('[data-radar="trailmode"]').textContent = `TRL ${s.trailMode}`;
   panel.querySelector('[data-radar="trial"]').setAttribute('aria-pressed', String(s.trial.on));
   panel.querySelector('#trial-set').hidden = !s.trial.on;
 }
@@ -1205,6 +1229,24 @@ let radarTgtHtml = '';
  * change are taken as instant, and the delay is counted from now. The targets are copies marked dangerous by the trial,
  * so the live alarms are not touched.
  */
+const radarList = [];
+/**
+ * The radar's targets: those the filter shows, and with a trial any it makes dangerous (its copies, in
+ * the same order as the sensor targets, as `shown` is). Sets app.radarTargets and app.radarHidden.
+ */
+function radarTargets(trial, shown) {
+  app.radarHidden = app.hiddenTargets;
+  if (!trial) { app.radarTargets = shown; return shown; }
+  radarList.length = 0;
+  for (let i = 0, j = 0; i < trial.targets.length; i++) {
+    const t = trial.targets[i];
+    if (j < shown.length && shown[j].id === t.id) { j++; radarList.push(t); }
+    else if (t.dangerous) { radarList.push(t); app.radarHidden--; }
+  }
+  app.radarTargets = radarList;
+  return radarList;
+}
+
 function trialPicture(s, targets) {
   const T = app.radar.state.trial;
   if (!T.on) return null;
@@ -1240,7 +1282,7 @@ function paintRadarTarget() {
     const at = rows.findIndex(([k]) => k === 'TCPA');
     rows.splice(at < 0 ? rows.length : at + 1, 0, ['TRIAL CPA', `${(a.cpa / NM).toFixed(2)} NM`], ['TRIAL TCPA', `${(a.tcpa / 60).toFixed(1)} min`]);
   }
-  const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === 'TYPE' ? ' class="tgt-type"' : ''}>${esc(v)}</dd>`).join('');
   if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
   $('#radar-tgt').classList.toggle('is-danger', !!t?.dangerous);
 }
@@ -1471,6 +1513,20 @@ function pollPad(s) {
 
 /* ── Frame loop ───────────────────────────────────────────────────────── */
 
+let filterChips;
+function paintFilterChips() {
+  // Zero hidden is still a filtered picture. Only rewrite a label when its count changes. The radar's
+  // own count: a trial brings back the targets it makes dangerous.
+  const on = app.targetFilter.settings.on;
+  for (const chip of filterChips) {
+    const count = !on ? -1 : chip.radar ? app.radarHidden : app.hiddenTargets;
+    if (chip.count === count) continue;
+    chip.count = count;
+    chip.el.hidden = count < 0;
+    chip.el.textContent = count < 0 ? '' : `FLT · ${count} HID`;
+  }
+}
+
 let readoutClock = 0;
 function loop() {
   requestAnimationFrame(loop);
@@ -1511,6 +1567,13 @@ function frame() {
   app.sensorTargets = targets;
   // A selected track that has been associated with an AIS target is selected on the fused target.
   if (app.selected && !targets.some((t) => t.id === app.selected)) app.selected = targets.find((t) => t.ttId === app.selected)?.id ?? null;
+  // What the displays show: the alerts still see every target.
+  const view = app.targetFilter.apply(targets, app.selected);
+  const shown = view.shown;
+  app.shownTargets = shown;
+  app.hiddenTargets = view.hidden;
+  app.radarTargets = shown;
+  app.radarHidden = view.hidden;
   // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
   const blink = (app.blink ??= new Set());
   blink.clear();
@@ -1526,8 +1589,9 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: trial ? trial.targets : targets, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
+    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
   }
+  paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
   if (!s.paused && !s.result) app.bamClock += dt;
   readoutClock -= dt;
@@ -1545,7 +1609,7 @@ function frame() {
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
   if (showEcdis) {
-    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets, selected: app.selected, blink });
+    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (showRadar) paintRadarTarget(); }
@@ -2795,10 +2859,13 @@ async function boot() {
   } catch (err) { console.warn('[rules] not loaded', err); }
   app.ecdis = createEcdis($('#ecdis-panel'), {
   onAck: () => acknowledge(null, { at: 'ecdis' }),
+  onFilter: app.setTargetFilter,
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
   onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); }
 });
+  app.ecdis.syncFilter(app.targetFilter.settings);
+  filterChips = [...$$('.filter-chip')].map((el) => ({ el, radar: !!el.closest('#radar-panel'), count: -2 }));
 // Browsers only start audio from a user gesture.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });

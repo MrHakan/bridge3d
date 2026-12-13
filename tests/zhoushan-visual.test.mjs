@@ -5,14 +5,16 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
 import { terrainStyle, areaAtmosphere } from '../js/terrain3d.js';
 import {
-  pairTrawlGeometry, GEAR_POOLS, DAN_RANGE_M, DAN_FADE_END_M, danLanternEligible, createGearVisual
+  pairTrawlGeometry, GEAR_POOLS, DAN_RANGE_M, DAN_FADE_END_M, STOW_RANGE_M, danLanternEligible, createGearVisual
 } from '../js/gear3d.js';
 import {
-  FLEET_LOD, FLEET_HULL_PALETTE, WALL_ENVELOPE,
-  selectFleetLod, fleetHullColorHex, buildFleetHullGeometry,
+  FLEET_LOD, FLEET_HULL_PALETTE, STOW_HULL_PALETTE, WALL_ENVELOPE,
+  selectFleetLod, fleetHullColorHex, stowHullColorHex, buildFleetHullGeometry,
+  buildStowNetHullGeometry, stowNetMounts, buildStowNet, markerHasNightLight,
   wallCrossfadeWeights, wallFarFade, wallNightIntensity,
   isFarHullVisible, pointSizePxFromDepth, createFishingFleetVisual
 } from '../js/fishing3d.js';
+import { createShipMaterials } from '../js/colreg/ship-models.js';
 
 const NM = 1852;
 
@@ -492,6 +494,150 @@ test('gear pools clear session references, prune retired sight records, and do n
     assert.equal(gear.danSightCount, 0, 'clear() empties danSightCache');
     assert.equal(gear.activeCandidateCount, 0, 'clear() resets active candidates');
     assert.equal(gear.hasRetainedVisuals(), false, 'clear() retains no session visual references');
+  } finally {
+    gear.dispose();
+    fleet.dispose();
+    tex.dispose();
+  }
+});
+
+test('buildStowNetHullGeometry and buildStowNet stay around 210 tris with wooden hull, twin derricks and Rule 30 mounts', () => {
+  const geo = buildStowNetHullGeometry(THREE);
+  const materials = createShipMaterials(THREE);
+  try {
+    const pos = geo.getAttribute('position');
+    const uv = geo.getAttribute('uv');
+    const tris = pos.count / 3;
+    assert.ok(tris >= 180 && tris <= 240, `expected ~210 tris (180..240), got ${tris}`);
+
+    geo.computeBoundingBox();
+    const size = new THREE.Vector3();
+    geo.boundingBox.getSize(size);
+    assert.ok(Math.abs(size.z - 30) < 0.5, `reference length ≈ 30 m, got ${size.z}`);
+    assert.ok(Math.abs(size.x - 7.8) < 0.5, `reference beam ≈ 7.8 m, got ${size.x}`);
+    assert.ok(geo.boundingBox.max.y > 9.5, `twin stowing derricks rise high forward (max y=${geo.boundingBox.max.y})`);
+
+    let hasTint = false, hasUntinted = false;
+    for (let i = 0; i < uv.count; i++) {
+      if (uv.getX(i) > 0.5) hasTint = true;
+      else hasUntinted = true;
+    }
+    assert.ok(hasTint && hasUntinted, 'separates tinted wooden hull sides (uv.x=1) from superstructure/derricks (uv.x=0)');
+
+    assert.equal(STOW_HULL_PALETTE.length, 5);
+    assert.ok(STOW_HULL_PALETTE.includes(stowHullColorHex({ id: 7, spec: { seed: 7 } })));
+
+    const spec = { type: 'trawler', L: 38, B: 9.8, D: 5.7, T: 3.4, seed: 11 };
+    const built = buildStowNet(THREE, spec, materials);
+    assert.equal(built.group.name, 'stow_net');
+    let meshCount = 0;
+    built.group.traverse((o) => { if (o.isMesh) meshCount++; });
+    assert.equal(meshCount, 1, 'near stow_net uses 1 draw call');
+    assert.ok(built.mounts.anchorFwd[2] > 0, 'anchor light mounted in the fore part');
+    assert.ok(built.mounts.shapes.z > 0, 'anchor ball mounted in the fore part');
+    assert.deepEqual(built.mounts, stowNetMounts(spec));
+    built.dispose();
+  } finally {
+    geo.dispose();
+    materials.dispose();
+  }
+});
+
+test('stow-net strings, marker buoys (rebuilt only on markerStamp change), far stow hulls and night strobe lights', () => {
+  const parent = new THREE.Group();
+  const tex = makeFakeGlowTexture();
+  const gear = createGearVisual(THREE, parent, { glowTexture: tex, lite: false });
+  const fleet = createFishingFleetVisual(THREE, parent, { glowTexture: tex, lite: false });
+  const cam = makeFakeCamera({ x: 0, y: 18, z: 0 });
+  const hullMesh = fleet.group.getObjectByName('fishing-fleet-far');
+  const stowHullMesh = fleet.group.getObjectByName('fishing-fleet-stow-far');
+  const stakeMesh = gear.group.getObjectByName('gear-stow-stakes');
+  const flagMesh = gear.group.getObjectByName('gear-stow-flags');
+  try {
+    // Near stow-net boat at 800 m with 9 nets over 600 m; far stow-net boat at 3200 m (beyond 1.5 NM hull LOD).
+    const vNear = makeFakeVisual(501, {
+      e: 0, n: 800, heading: 225, L: 36, status: 'anchored',
+      gear: { kind: 'stow', length: 600, bearing: 45, nets: 9 },
+      lights: [{ id: 'anchor-fwd', colour: 'white', color: 0xfff4e2, pos: [0, 12, 13], opacity: 0.9, scale: 18, sight: 1 }]
+    });
+    const vFar = makeFakeVisual(502, {
+      e: 0, n: 3600, heading: 225, L: 38, status: 'anchored',
+      gear: { kind: 'stow', length: 640, bearing: 45, nets: 8 },
+      lights: [{ id: 'anchor-fwd', colour: 'white', color: 0xfff4e2, pos: [0, 12.6, 14], opacity: 0.6, scale: 28, sight: 1 }]
+    });
+    const vTrawlerFar = makeFakeVisual(503, {
+      e: 200, n: 3600, heading: 0, L: 30, status: 'trawling',
+      gear: { kind: 'trawl', length: 300 },
+      lights: []
+    });
+    const visuals = new Map([[501, vNear], [502, vFar], [503, vTrawlerFar]]);
+
+    // 9 markers along the near string (4 on AIS, 5 without) + 1 out of 1.8 NM range.
+    const markers = [];
+    for (let j = 0; j < 9; j++) {
+      markers.push({
+        id: 3e9 + j, e: j * 45, n: 840 + j * 45, range: 850 + j * 50,
+        spec: { type: 'buoy', name: `NET MARK ${j + 1}` },
+        ais: j % 2 === 0 ? { cls: 'B', mmsi: 41200001 + j } : null
+      });
+    }
+    markers.push({
+      id: 3e9 + 99, e: 0, n: STOW_RANGE_M + 400, range: STOW_RANGE_M + 400,
+      spec: { type: 'buoy', name: 'FAR MARK' }, ais: null
+    });
+
+    const gearOpts = { camera: cam, chop: 0.25, dayMix: 1, fogFar: 14000, windFrom: 45, markers, markerStamp: 1 };
+    gear.update(visuals, 0, gearOpts);
+
+    assert.equal(gear.stowStakeCount, 9, '9 net stake+float clusters for the in-range string (far string culled past 1.8 NM)');
+    assert.equal(stakeMesh.count, 9);
+    assert.equal(gear.markerCount, 9, '9 in-range marker buoys (10th culled past 1.8 NM)');
+    assert.equal(gear.stowFlagCount, 9);
+    assert.equal(flagMesh.count, 9);
+    assert.equal(gear.markerBuildCount, 1, 'markers built once on first stamp');
+    const wiresWithAis = gear.wireCount;
+    assert.ok(wiresWithAis > 9 * 2, 'corkline segments + marker poles + AIS whip antennas emitted');
+
+    // 40 frames with unchanged markerStamp must NOT rebuild marker instances.
+    for (let f = 1; f <= 40; f++) {
+      gearOpts.elapsed = f * 0.05;
+      gear.update(visuals, f * 0.05, gearOpts);
+    }
+    assert.equal(gear.markerBuildCount, 1, 'markers are NOT rebuilt while markerStamp is unchanged');
+
+    // Removing AIS from markers reduces wire count (whip antennas removed) on next markerStamp: the same
+    // array, regathered in place, so only the stamp tells.
+    markers.length = 9;
+    for (const m of markers) m.ais = null;
+    gearOpts.markerStamp = 2;
+    gear.update(visuals, 2.1, gearOpts);
+    assert.equal(gear.markerBuildCount, 2, 'markers rebuild when markerStamp increments');
+    assert.equal(gear.wireCount, wiresWithAis - 5, 'removing 5 AIS markers removes 5 whip antennas');
+
+    // Far stow boat goes into stowHullMesh (not trawler hullMesh); trawler goes into hullMesh.
+    const fleetOpts = {
+      camera: cam, lite: false, dayMix: 1, restricted: false, fogFar: 14000,
+      viewHeight: 768, elapsed: 0, markers, markerStamp: 1
+    };
+    fleet.update(visuals, fleetOpts);
+    assert.equal(fleet.stowFarCount, 1, 'far stow-net boat counted in stowFarCount');
+    assert.equal(stowHullMesh.count, 1, 'far stow-net boat rendered in fishing-fleet-stow-far');
+    assert.equal(hullMesh.count, 1, 'far trawler rendered in fishing-fleet-far');
+    assert.equal(fleet.markerLightPoints, 0, 'no marker buoy lights in daytime');
+
+    // At night, a subset of markers flash weak white point sprites in wallPoints (not every marker).
+    let litIds = 0;
+    for (let j = 0; j < 9; j++) if (markerHasNightLight(markers[j].id)) litIds++;
+    assert.ok(litIds > 0 && litIds < 9, `only a subset of markers carry night lights (${litIds}/9)`);
+
+    let maxMarkerLights = 0;
+    fleetOpts.dayMix = 0;
+    for (let step = 0; step < 40; step++) {
+      fleetOpts.elapsed = step * 0.1;
+      fleet.update(visuals, fleetOpts);
+      if (fleet.markerLightPoints > maxMarkerLights) maxMarkerLights = fleet.markerLightPoints;
+    }
+    assert.ok(maxMarkerLights > 0 && maxMarkerLights <= litIds, `night marker strobes fire (${maxMarkerLights} / ${litIds})`);
   } finally {
     gear.dispose();
     fleet.dispose();
