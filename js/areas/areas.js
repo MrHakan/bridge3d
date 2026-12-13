@@ -23,6 +23,7 @@ import { DOVER_TIDE } from '../tide.js';
 import { createFleet, FLEET_GUIDE } from '../fishing.js';
 import { laneJoin } from '../route.js';
 import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
+import { loadMed } from './med.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -36,6 +37,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'dover', label: 'Dover Strait', brief: 'South-west through the Dover Strait from the North Foreland line: in the south-west-going lane of the world\'s busiest scheme, across the Dover–Calais and Dover–Dunkirk ferries and past the Varne, reporting to CALDOVREP, with the tide: the stream turns and the height of tide is under her keel. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Downs anchorage is the exercise\'s. Approximate — not for navigation.' },
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
+  { id: 'med', label: 'Mediterranean Sea', basin: true, brief: 'The whole Mediterranean, from the Strait of Gibraltar to Port Said and the Çanakkale Strait: a passage so long it is almost free sailing, or no passage at all. The chart is drawn round her as she goes, from GEBCO depths and OpenStreetMap lights; traffic from every quarter. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -102,7 +104,12 @@ export function createSampler(meta, data) {
   };
 }
 
-export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThis.fetch } = {}) {
+/**
+ * An area for a session. The Mediterranean (js/areas/med.js) is each session's own, at the start of its
+ * `voyage`, its tiles under `medBase`; the others can be shared between sessions.
+ */
+export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThis.fetch, medBase = 'data/med/', voyage } = {}) {
+  if (id === 'med') return loadMed({ base: medBase, fetchImpl, voyage });
   if (id === 'imazu') {
     const chart = openSeaChart();
     return makeArea(chart, new Int16Array(chart.grid.cols * chart.grid.rows).fill(-OPEN_SEA_DEPTH / chart.grid.scale));

@@ -1475,6 +1475,55 @@ try {
     }
   });
 
+  await step('Mediterranean: from its inset on the start chart; a voyage, the chart drawn round her from the tiles, the frame moved, and the 3D', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="med"])', 'class'), 'area-card far');
+    // A single ship's for now: not offered to a multiplayer exercise.
+    await page.selectOption('select[name="play"]', 'host');
+    assert.equal(await page.isDisabled('input[name="area"][value="med"]'), true);
+    await page.selectOption('select[name="play"]', 'solo');
+    assert.equal(await page.isVisible('select[name="voyage"]'), false);
+    await page.click('.area-card:has(input[value="med"])');
+    assert.match(await page.textContent('#area-caption'), /whole Mediterranean.*not for navigation/);
+    assert.equal(await page.isVisible('select[name="voyage"]'), true);
+    await page.selectOption('select[name="voyage"]', 'gibraltar-portsaid');
+    await page.fill('input[name="seed"]', '5');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-objective'), /Make the passage: Gibraltar to Port Said, some [\d,]+ nm/);
+    await startBriefed(page);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.radar.sweep > 100 || bridge3d.frames > 300, null, { timeout: T(60000) });
+    const s = await page.evaluate(() => {
+      const a = bridge3d.area, r = bridge3d.ecdis.state.plan.route;
+      return {
+        area: a.id, name: document.querySelector('#area-name').textContent, tiles: a.basin.tiles.size > 0,
+        land: a.chart.land.length > 0, lights: a.chart.lights.some((l) => l.name), plan: r?.waypoints.length >= a.voyage.route.length - 1,
+        failed: bridge3d.view3d?.failed
+      };
+    });
+    assert.deepEqual(s, { area: 'med', name: 'Mediterranean Sea', tiles: true, land: true, lights: true, plan: true, failed: false });
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*GEBCO.*OpenStreetMap/);
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 8, `chart colours ${chart.colours}`);
+    await shot(page, 'med-bridge.png');
+    // Off Cap Bon: the frame moves there, the tiles come and the chart is drawn again; the 3D follows.
+    const rev = await page.evaluate(() => bridge3d.area.chart.rev);
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; s.rebase(37.2, 11.2); });
+    await page.waitForFunction((rev) => {
+      // The tile of 37°N 011°E (js/areas/med.js MED_BOX: from 30°N 006°30′W, 43 one-degree columns).
+      const a = bridge3d.area, [r, c] = [Math.floor(37.2 - 30), Math.floor(11.2 + 6.5)];
+      return a.chart.rev > rev + 1 && a.basin.tiles.has(r * 43 + c);
+    }, rev, { timeout: T(20000) });
+    await page.waitForTimeout(T(500));
+    const moved = await page.evaluate(() => ({ origin: bridge3d.area.chart.origin, lights: bridge3d.area.chart.lights.length, failed: bridge3d.view3d?.failed }));
+    // The frame's origin is put on the rebase grid (js/rebase.js), within a tenth of a degree of where asked.
+    assert.ok(Math.abs(moved.origin.lat - 37.2) < 0.1 && Math.abs(moved.origin.lon - 11.2) < 0.1 && moved.lights > 5 && moved.failed === false, JSON.stringify(moved));
+    assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 8);
+  });
+
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });

@@ -40,6 +40,11 @@ test('the start chart frames every area, the straits where they lie and the trai
     assert.ok(f.w >= 80 && f.h >= 80, `${id} ${f.w}×${f.h}`);
   }
   assert.ok(apart(g, dv) && apart(dv, sg) && apart(g, sg) && apart(zs, sg) && apart(zs, dv) && apart(zs, g));
+  // The Mediterranean's, as wide as two, beside Zhoushan: shrunk to the top row's width, not below 80 px high.
+  const md = L.frames.med, [mw, ms, me, mn] = previews.insets.med.frame;
+  assert.ok(md.far && inside(md, L.overview) && md.x > zs.x + zs.w && md.y === zs.y, 'the Mediterranean beside Zhoushan');
+  assert.ok(md.h >= 80 && Math.abs(md.w / md.h - ((me - mw) * Math.cos(((ms + mn) / 2) * Math.PI / 180)) / (mn - ms)) < 1e-9);
+  for (const id of ['istanbul', 'canakkale', 'singapore', 'zhoushan', 'gibraltar', 'dover']) assert.ok(apart(md, L.frames[id]), id);
   assert.ok(dv.x + dv.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
   assert.equal(L.width, START_CHART.width);
 });
@@ -57,13 +62,17 @@ test('the overview keeps the true shape: one scale both ways at the overview\'s 
 
 test('previews.json stays small and carries each strait\'s own coastline and the fictional routes', () => {
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
-  assert.ok(size < 42_000, `${size} bytes`);
+  assert.ok(size < 43_500, `${size} bytes`);
   assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0);
   for (const id of ['gibraltar', 'dover', 'singapore', 'zhoushan']) {
     assert.ok(previews.insets[id].land.length > 0, id);
     assert.deepEqual(previews.insets[id].lanes.map((l) => l.direction).sort(), ['north', 'south'], id);
   }
   assert.equal(previews.fictional.tss.deepWater.length, 2);
+  // The Mediterranean: the basin's coast, its frame from Gibraltar to the Levant, and the two passages.
+  const med = previews.insets.med;
+  assert.ok(med.land.length >= 5 && med.frame[0] <= -5.5 && med.frame[2] >= 36 && med.frame[1] <= 30.5 && med.frame[3] >= 45.5, String(med.frame));
+  assert.equal(med.passages.length, 2);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /'\.\/data\/areas\/previews\.json'/);
   assert.match(sw, /'\.\/js\/start-chart\.js'/);

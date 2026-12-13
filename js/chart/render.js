@@ -70,10 +70,14 @@ function linePath(lines) {
 function preparePaths(chart) {
   const levels = Object.keys(chart.contours).map(Number).sort((a, b) => a - b);
   const contour = Object.fromEntries(levels.map((l) => [l, ringsPath(chart.contours[l])]));
+  // A chart in tiles (js/areas/med.js) has its areas' rings closed along the tiles' edges: it gives the
+  // lines to stroke (the contours and the coast) apart, and `rev` counts its rebuilds.
+  const contourLine = chart.contourLines ? Object.fromEntries(levels.map((l) => [l, linePath(chart.contourLines[l] ?? [])])) : contour;
   const tss = chart.tss ?? {};
   return {
-    levels, contour,
+    levels, contour, contourLine, rev: chart.rev,
     land: ringsPath(chart.land),
+    coast: chart.coast ? linePath(chart.coast) : null,
     tssZones: ringsPath(tss.zones ?? []),
     tssBoundaries: linePath(tss.boundaries ?? []),
     tssLines: linePath(tss.lines ?? []),
@@ -373,6 +377,10 @@ export function createChartRenderer(canvas) {
   function draw(st) {
     resize();
     if (!chart) return;
+    if (chart.rev !== paths.rev) {
+      paths = preparePaths(chart);
+      litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
+    }
     const S = st.settings, view = st.view;
     const P = PALETTES[S.palette] ?? PALETTES.day;
     const show = (layer) => layerVisible(layer, S);
@@ -416,17 +424,17 @@ export function createChartRenderer(canvas) {
     // Contours (Other / ALL), then the safety contour (Base).
     if (show('contours')) {
       ctx.strokeStyle = P.DEPCN; ctx.lineWidth = px(0.8);
-      for (const l of levels) if (l !== safety) ctx.stroke(paths.contour[l]);
+      for (const l of levels) if (l !== safety) ctx.stroke(paths.contourLine[l]);
     }
     if (show('safetyContour')) {
       ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
-      ctx.stroke(paths.contour[safety]);
+      ctx.stroke(paths.contourLine[safety]);
     }
     // Land and coastline.
     ctx.fillStyle = P.LANDA;
     ctx.fill(paths.land, 'evenodd');
     ctx.strokeStyle = P.CSTLN; ctx.lineWidth = px(1.2);
-    ctx.stroke(paths.land);
+    ctx.stroke(paths.coast ?? paths.land);
     // Traffic separation (Base).
     if (show('tss')) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;

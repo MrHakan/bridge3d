@@ -11,9 +11,13 @@
 //   deep-water routes, from data/areas/fictional.json (local metres).
 // - The insets of areas far off the overview (the Straits of Gibraltar and Singapore): the
 //   frame, its own coastline and its traffic lanes, as latitude and longitude.
+// - The Mediterranean's inset: the basin's coast from its 1′ overview (data/med/), coarsened to
+//   6′, with the passages' tracks.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { createProjection } from '../js/chart/geo.js';
+import { MED_BOX, MED_VOYAGES, unpackGrid, gridContours } from '../js/areas/med.js';
 
 /** The overview: west, south, east, north (degrees). */
 export const OVERVIEW = Object.freeze([25.4, 39.2, 30.0, 42.1]);
@@ -144,6 +148,32 @@ function fictionalInset(chart) {
   };
 }
 
+/** The Mediterranean's inset: its frame (the basin's water), coast (at 6′, to a tenth of a degree) and the passages' tracks. */
+export function medInset({ dir = resolve('data/med'), every = 6, tol = 2, minArea = 0.25 } = {}) {
+  const manifest = JSON.parse(readFileSync(`${dir}/manifest.json`));
+  const { lat0, lon0, rows, cols, overview: per } = MED_BOX;
+  const ow = cols * per, oh = rows * per;
+  const h = unpackGrid(inflateRawSync(readFileSync(`${dir}/${manifest.files.overview}`)), ow, oh);
+  // The 1′ cells are each the highest of their 15″ ones: the highest of `every` × `every` again.
+  const w = ow / every, rws = oh / every, g = new Int16Array(w * rws);
+  for (let j = 0; j < rws; j++) {
+    for (let i = 0; i < w; i++) {
+      let m = -32767;
+      for (let dj = 0; dj < every; dj++) for (let di = 0; di < every; di++) m = Math.max(m, h[(j * every + dj) * ow + i * every + di]);
+      g[j * w + i] = m;
+    }
+  }
+  const [lv] = gridContours(g, w, rws, per / every, 0, 0, [0], tol);
+  const r = (v) => Math.round(v * 100) / 100;
+  const land = lv.rings.map(pairs).filter((ring) => Math.abs(area(ring)) > minArea).map((ring) => flatten(ring, 10));
+  return {
+    frame: manifest.frame.map(r),
+    land,
+    lanes: [],
+    passages: MED_VOYAGES.filter((v) => v.route).map((v) => v.route.flatMap(([la, lo]) => [r(lo), r(la)]))
+  };
+}
+
 export function buildPreviews({ land }) {
   const read = (id) => JSON.parse(readFileSync(`${AREA_DIR}/${id}.json`));
   return {
@@ -152,7 +182,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
-    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }) },
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), med: medInset() },
     fictional: fictionalInset(read('fictional'))
   };
 }

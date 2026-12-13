@@ -234,7 +234,7 @@ export function bandGap(el, p, half) {
 /** The bridge tower foundations standing in the water, with their bridge's name. */
 const foundationsOf = (area) => (area.chart?.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) => ({ name: b.name ?? 'a bridge', e, n })));
 
-export function checkRoute(route, area, settings, { guide = ROUTE_GUIDE } = {}) {
+export function checkRoute(route, area, settings, { guide = area.scenario?.routeGuide ?? ROUTE_GUIDE } = {}) {
   const out = [];
   const foundations = foundationsOf(area);
   const zones = (area.chart.tss?.zones ?? []).map((z) => z.ring ?? z);
@@ -422,7 +422,7 @@ export function laneJoin(pts, e, n) {
  * land, the separation zones or line, and with a safety contour the contour
  * too, as a planner would.
  */
-export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = ROUTE_GUIDE, safetyContour = null } = {}) {
+export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = area.scenario?.routeGuide ?? ROUTE_GUIDE, safetyContour = null } = {}) {
   const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
   const line = lane ?? area.plannedTrack;
   if (!line) return null;

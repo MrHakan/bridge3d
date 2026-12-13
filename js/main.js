@@ -9,6 +9,7 @@
    Layouts: the full bridge (all four) or one station filling the screen.
    ========================================================================== */
 
+import { MED_VOYAGES } from './areas/med.js';
 import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
@@ -55,7 +56,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.56';
+export const APP_VERSION = '0.16.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -161,6 +162,7 @@ function buildSetup() {
   f.elements.dsc.innerHTML = Object.entries(DSC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
+  f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
@@ -187,6 +189,13 @@ function buildSetup() {
     f.elements.room.disabled = play !== 'join';
     f.elements.seed.disabled = play === 'join';
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
+    // The Mediterranean is a single ship's for now (its frame moves with her, js/rebase.js), with its voyages.
+    const med = f.querySelector('input[name="area"][value="med"]');
+    if (med) {
+      med.disabled = play !== 'solo';
+      if (med.disabled && med.checked) f.elements.area.value = AREA_LIST[0].id;
+    }
+    $('[data-med-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
     $('#area-caption').textContent = AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
@@ -226,17 +235,19 @@ function newRouteStats() {
 
 async function startSession(opts, { brief = false, net = null } = {}) {
   status('Loading chart…');
-  let area = app.areas.get(opts.area);
+  // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js).
+  const own = opts.area === 'med';
+  let area = own ? null : app.areas.get(opts.area);
   if (!area) {
     try {
-      area = await loadArea(opts.area);
+      area = await loadArea(opts.area, { voyage: opts.voyage });
     } catch (err) {
       console.error(err);
       status(`Chart failed to load: ${err.message}`, 'error');
       $('#setup').showModal();
       return;
     }
-    app.areas.set(opts.area, area);
+    if (!own) app.areas.set(opts.area, area);
   }
   app.area = area;
   const session = createSession(area, {
@@ -1710,10 +1721,11 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'mob', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
+    if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
@@ -1757,6 +1769,12 @@ function watchLink(net) {
 
 /** Opens a multiplayer exercise as its host (the instructor's station) and shows the muster. */
 async function hostExercise(data, turn = app.netTurn) {
+  // The Mediterranean moves its frame with her: a single ship's passage until the exercise can follow it.
+  if (data.area === 'med') {
+    status('The Mediterranean is a single ship\'s passage for now: choose Single ship to sail it.', 'warning');
+    $('#setup').showModal();
+    return;
+  }
   status('Opening the exercise…');
   let area = app.areas.get(data.area);
   try {

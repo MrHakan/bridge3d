@@ -6,7 +6,8 @@ bridge windows**, all driven by one ship and traffic simulation. Sail a
 fictional strait, the **Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
 Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
-data, or the open sea through the **Imazu encounter cases**.
+data, the whole **Mediterranean** from Gibraltar to Port Said, or the open sea through the **Imazu
+encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
@@ -792,10 +793,21 @@ cod-end. Beyond 1.5 NM (1 NM in Lite FX) the fleet is one instanced low-poly
 hull (`js/fishing3d.js`), so a hundred boats cost a few draw calls; at night
 their lights 2.5–12 NM off make a band along the horizon.
 
+The **Mediterranean** is the whole basin, from the Strait of Gibraltar to Port
+Said and the Çanakkale Strait: a voyage is a long passage (Gibraltar to Port
+Said, some 1,900 nm, or Gibraltar to Çanakkale through the Kafireas Strait) or
+free sailing from Gibraltar or off Marseille, Malta, Heraklion, Çanakkale or
+Port Said with no waypoint to reach. The chart is drawn round her as she goes: GEBCO's 15″
+depths in one-degree tiles fetched for the waters near her (`data/med/`, some
+9 MB in all, cached as they come), a 1′ overview of the basin for the longer
+ranges, and the coast's major lights from OpenStreetMap. Her frame moves with
+her, as in the open sea, so a passage of days keeps its precision. It is a
+single ship's area for now.
+
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of
-Gibraltar and Dover in insets along its lower-left corner and Singapore's and
-Zhoushan's along its upper-left, and a *Training
+Gibraltar and Dover in insets along its lower-left corner and Singapore's,
+Zhoushan's and the Mediterranean's along its upper-left, and a *Training
 waters* column with the fictional strait and the open sea, which shows the
 chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
 chart comes from `data/areas/previews.json`, a 39 kB file built by

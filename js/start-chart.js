@@ -37,8 +37,11 @@ export const START_NIGHT_COLOURS = Object.freeze({
 const COS = Math.cos(40.65 * Math.PI / 180);
 const MARGIN_DEG = 0.32;
 const MIN_FRAME = Object.freeze({ w: 50, h: 64 });
-/** The far insets' height on the overview (px), their margin from its edge and the width kept clear for the scale bar. */
-const FAR_INSET = Object.freeze({ h: 96, margin: 6, scaleBar: 120 });
+/**
+ * The far insets' height on the overview (px), the least an inset is shrunk to where its row is short
+ * (the Mediterranean's, as wide as two), their margin from its edge and the width kept clear for the scale bar.
+ */
+const FAR_INSET = Object.freeze({ h: 96, minH: 80, margin: 6, scaleBar: 120 });
 
 /**
  * Where everything sits on a chart of w by h CSS pixels: the overview's projection, each
@@ -74,8 +77,12 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
   for (const [id, inset] of Object.entries(previews.insets ?? {})) {
     const [fw, fs, fe, fn] = inset.frame;
     const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180);
-    const fh = FAR_INSET.h, fwPx = fh * ((fe - fw) * cos) / (fn - fs);
+    const aspect = ((fe - fw) * cos) / (fn - fs);
+    let fh = FAR_INSET.h, fwPx = fh * aspect;
     if (row === 0 && fx > ov.x + FAR_INSET.margin && fx + fwPx > ov.x + ov.w - FAR_INSET.scaleBar) { row = 1; fx = ov.x + FAR_INSET.margin; }
+    // The top row has no scale bar: an inset too wide for what is left of it is shrunk to fit.
+    const room = ov.x + ov.w - FAR_INSET.margin - fx;
+    if (row === 1 && fwPx > room) { fh = Math.max(FAR_INSET.minH, room / aspect); fwPx = fh * aspect; }
     frames[id] = { x: fx, y: rows[row], w: fwPx, h: fh, far: true };
     fx += fwPx + FAR_INSET.margin;
   }
@@ -257,6 +264,12 @@ function drawFarInset(ctx, inset, r, C) {
   }
   ctx.fill('evenodd');
   ctx.stroke();
+  // The passages' tracks (the Mediterranean's), dashed.
+  if (inset.passages?.length) {
+    ctx.strokeStyle = C.tss; ctx.lineWidth = 1; ctx.setLineDash([3, 2]);
+    for (const p of inset.passages) path(ctx, p, toXY, false), ctx.stroke();
+    ctx.setLineDash([]);
+  }
   // The traffic lanes, an arrow each way at mid-length.
   for (const lane of inset.lanes) {
     const p = lane.line, mid = Math.max(0, Math.floor(p.length / 4) - 1) * 2;

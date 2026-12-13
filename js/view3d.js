@@ -501,7 +501,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       for (let k = 1; k < 16; k++) {
         const t = k / 16;
         const y = a.y + dy * t;
-        if (y < 300 && world.groundAt(-(a.x + dx * t), a.z + dz * t) > y + 0.5) return false;
+        if (y < 300 && world.groundAt(-(a.x + dx * t) - renderOffset.e, a.z + dz * t - renderOffset.n) > y + 0.5) return false;
       }
     }
     const len2 = dx * dx + dz * dz;
@@ -756,6 +756,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     // and the MOB's smoke read the camera of the frame before).
     const movingFrame = !!session.movingFrame;
     if (movingFrame) updateCamera();
+    // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
+    if (worldRev !== session.area.chart.rev) ensureWorld(session.area);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -873,8 +875,14 @@ export async function createView3d({ host, entries, lite = false, models: models
     weather.update(weatherFrame);
   });
 
+  /**
+   * The world for an area: its ground, aids and bridges. An area whose chart is drawn again as the frame
+   * moves (js/areas/med.js, its `chart.rev`) has them built again in each frame, placed by the render offset.
+   */
+  let worldRev;
   function ensureWorld(area) {
-    if (worldArea === area) return;
+    if (worldArea === area && worldRev === area.chart.rev) return;
+    worldRev = area.chart.rev;
     world?.dispose();
     chartBridges?.dispose();
     aids?.dispose();
@@ -885,13 +893,15 @@ export async function createView3d({ host, entries, lite = false, models: models
     const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
     terrainMat.apply(world.group.getObjectByName('terrain'), area);
-    setAreaAtmosphere(area);
+    if (worldArea !== area) setAreaAtmosphere(area);
     worldArea = area;
+    world.group.position.set(-renderOffset.e, 0, renderOffset.n);
     root.add(world.group);
     aids = buildAids(THREE, area, {
       glowTexture, lite: scene.lite,
       groundAt: (e, n) => Math.max(world.groundAt(e, n), area.scenario.heightAt?.(e, n) ?? -Infinity)
     });
+    aids.group.position.set(-renderOffset.e, 0, renderOffset.n);
     root.add(aids.group);
     // colreg3d's world builds its own east–west bridge; charted bridges at any angle are built here.
     chartBridges = area.scenario.bridge ? null : buildChartBridges(area);
