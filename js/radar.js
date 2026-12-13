@@ -348,7 +348,11 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Trial manoeuvre: course (°), speed (kn) and delay (min) to try against every target.
     trial: { on: false, course: 0, speed: 10, delayMin: 0 },
     // Echo trails: minutes (0 off) and true or relative.
-    trails: 0, trailMode: 'T', palette: 'night', standby: false
+    trails: 0, trailMode: 'T', palette: 'night', standby: false,
+    // HL OFF held: the heading and stern lines are hidden (the bezel's heading mark stays).
+    hlOff: false,
+    // The panel's data column is showing (set by the page): the PPI draws no readouts of its own.
+    dataColumn: false
   });
   const state = initial();
 
@@ -785,10 +789,12 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Fine heading line and dashed stern line.
     const hd = (own.heading - up) * RAD;
     const hdSin = Math.sin(hd), hdCos = Math.cos(hd);
-    ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + hdSin * R, cy - hdCos * R); ctx.stroke();
-    ctx.strokeStyle = P.stern; ctx.setLineDash(dashes.stern); ctx.lineWidth = 0.8 * dpr;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - hdSin * R, cy + hdCos * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
+    if (!state.hlOff) {
+      ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + hdSin * R, cy - hdCos * R); ctx.stroke();
+      ctx.strokeStyle = P.stern; ctx.setLineDash(dashes.stern); ctx.lineWidth = 0.8 * dpr;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - hdSin * R, cy + hdCos * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
+    }
     // EBL / VRM.
     ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.1 * dpr;
     if (state.vrm.on) { ctx.setLineDash(dashes.vrm); ctx.beginPath(); ctx.arc(cx, cy, state.vrm.range * k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash(EMPTY_DASH); }
@@ -853,7 +859,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Bearing scale ring with 5° minor ticks, 10° major ticks and 30° labels.
     ctx.strokeStyle = P.ringOuter; ctx.lineWidth = 1.25 * dpr;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-    const maxVertLabelR = (useCorners ? cy : cy - (STRIP_H + STRIP_PAD) * dpr) - 6.5 * dpr;
+    const maxVertLabelR = (useCorners || state.dataColumn ? cy : cy - (STRIP_H + STRIP_PAD) * dpr) - 6.5 * dpr;
     const maxHorizLabelR = cx - 10 * dpr;
     const labelR = R + Math.max(10 * dpr, Math.min(13.5 * dpr, Math.min(maxVertLabelR, maxHorizLabelR) - R));
     ctx.fillStyle = P.text;
@@ -880,7 +886,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ctx.stroke();
 
     syncTextCache(info.sensors);
-    if (useCorners) {
+    if (state.dataColumn) {
+      // The data column beside the PPI carries the readouts.
+    } else if (useCorners) {
       // Wide layout: framed corner data blocks strictly outside the bearing scale.
       const pad = 8 * dpr, bxPad = 6 * dpr, lh = 13.5 * dpr;
       ctx.textBaseline = 'alphabetic';

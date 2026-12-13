@@ -331,6 +331,12 @@ try {
     const r0 = await page.evaluate(() => bridge3d.ecdis.state.rangeIndex);
     await page.click('#ecdis-panel [data-act="zoomIn"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.rangeIndex), r0 - 1);
+    // The status bar repeats the range, scale and orientation the boxes show.
+    await page.waitForFunction(() => {
+      const q = (k) => document.querySelector(`#ecdis-panel [data-out="${k}"]`).textContent;
+      return q('sbRange') === q('range') && q('sbScale') === q('ratio');
+    }, null, { timeout: T(5000) });
+    assert.equal(await page.textContent('#ecdis-panel [data-out="sbMotion"]'), 'N UP TM');
     const box = await page.locator('#ecdis-panel canvas').boundingBox();
     await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 40);
     assert.ok(await page.isVisible('#ecdis-panel [data-out="pick"]'));
@@ -443,6 +449,9 @@ try {
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="xtd"]'), /^\d+ m S$/);
+    // The status bar's indicator carries the top alert, unacknowledged.
+    assert.equal(await page.getAttribute('#ecdis-panel [data-out="sbAlert"]', 'data-unack'), 'true');
+    assert.notEqual(await page.getAttribute('#ecdis-panel [data-out="sbAlert"]', 'data-level'), 'none');
     await page.click('#c-alerts [data-alert="xtd"]');
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.own.e -= 400; });
@@ -484,6 +493,25 @@ try {
     for (let i = 0; i < 3; i++) await page.click('#radar-panel [data-radar="trails"]');
     await page.click('#radar-panel [data-radar="trailmode"]');
     assert.deepEqual(await page.evaluate(() => [bridge3d.radar.state.trails, bridge3d.radar.state.trailMode]), [0, 'T']);
+    // The data column: the radar's settings, own ship's sensors and position, the cursor.
+    const rout = (k) => page.textContent(`#radar-panel [data-rout="${k}"]`);
+    await page.waitForFunction(() => document.querySelector('#radar-panel [data-rout="range"]').textContent === '6 NM', null, { timeout: T(5000) });
+    assert.deepEqual([await rout('pulse'), await rout('mode'), await rout('trails'), await rout('tx')], ['MP', 'N UP RM', 'OFF', 'TX']);
+    assert.match(await rout('hdg'), /^\d{3}\.\d°$/);
+    assert.match(await rout('lat'), /^\d{2}°\d{2}\.\d{3}'[NS]$/);
+    assert.match(await rout('ebl'), /^0[3-5]\d\.\d°T$/);
+    await page.mouse.move(box.x + box.width / 2 - 60, box.y + box.height / 2 - 60);
+    await page.waitForFunction(() => /^3[0-2]\d\.\d°T$/.test(document.querySelector('#radar-panel [data-rout="cbrg"]').textContent), null, { timeout: T(5000) });
+    assert.match(await rout('clat'), /^\d{2}°\d{2}\.\d{3}'[NS]$/);
+    // The alert box lists what the ECDIS's does.
+    await page.waitForTimeout(T(300));
+    assert.equal(await page.locator('#radar-panel [data-rout="alerts"] li').count(), await page.locator('#ecdis-panel [data-out="alerts"] li').count());
+    // HL OFF: the heading line is off only while the button is held.
+    const hl = page.locator('#radar-panel [data-radar="hl"]');
+    await hl.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true });
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.hlOff), true, 'held');
+    await hl.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.hlOff), false, 'let go');
     await page.click('#ecdis-panel [data-act="overlay"]');
     await page.waitForTimeout(1500);
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.overlay), true);

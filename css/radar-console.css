@@ -1,0 +1,10 @@
+/* Radar console: the type-approved console look of the radar station (loaded after styles.css). */
+/* Radar data column (mechanics; the visual pass lays it out). */
+.radar-side { position: absolute; top: 8px; right: 8px; width: 190px; display: grid; gap: 6px; font-size: 11px; pointer-events: auto; }
+.radar-box { background: rgb(4 9 16 / 80%); border: 1px solid #2b3a33; padding: 4px 6px; }
+.radar-box h4 { margin: 0 0 2px; font-size: 10px; display: flex; justify-content: space-between; color: #7bb594; }
+.radar-box dl { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; margin: 0; }
+.radar-box dd { margin: 0; text-align: right; color: #c2f2d4; }
+.radar-box dt { color: #7bb594; }
+.radar-pos { margin: 2px 0 0; text-align: right; color: #c2f2d4; }
+.radar-alerts ul { list-style: none; margin: 0; padding: 0; max-height: 64px; overflow-y: auto; }

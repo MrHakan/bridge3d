@@ -11,6 +11,8 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./css/ecdis-console.css">
+  <link rel="stylesheet" href="./css/radar-console.css">
   <!-- Three.js r185 (three@0.185.1), vendored: no CDN request, ever. -->
   <script type="importmap">
   {
@@ -130,6 +132,7 @@
         <label class="rctl-slider" title="Rain clutter (FTC)">RAIN <input type="range" name="rain" min="0" max="100" step="1"></label>
         <span class="rctl-sep" aria-hidden="true"></span>
         <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
+        <button type="button" data-radar="hl" title="Heading line off while held">HL OFF</button>
         <span class="rctl-sep" aria-hidden="true"></span>
         <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
         <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM (the exercise's guide)">AUTO ACQ</button>
@@ -150,6 +153,51 @@
         <span class="pop-slot" data-pop-slot></span>
       </div>
       <dl id="radar-tgt" class="radar-tgt mono" aria-label="Target data" aria-live="off"></dl>
+      <aside class="radar-side mono" aria-label="Radar data">
+        <section class="radar-box" aria-label="Own ship data">
+          <h4>OWN SHIP</h4>
+          <dl>
+            <dt>HDG</dt><dd data-rout="hdg">***</dd>
+            <dt>STW</dt><dd data-rout="stw">***</dd>
+            <dt>COG</dt><dd data-rout="cog">***</dd>
+            <dt>SOG</dt><dd data-rout="sog">***</dd>
+            <dt>SET</dt><dd data-rout="set">***</dd>
+          </dl>
+          <p class="radar-pos"><span data-rout="lat">***</span> <span data-rout="lon">***</span></p>
+        </section>
+        <section class="radar-box" aria-label="Radar settings">
+          <h4>RADAR <span data-rout="tx">TX</span></h4>
+          <dl>
+            <dt>RANGE</dt><dd data-rout="range">***</dd>
+            <dt>RINGS</dt><dd data-rout="rings">***</dd>
+            <dt>PULSE</dt><dd data-rout="pulse">***</dd>
+            <dt>MODE</dt><dd data-rout="mode">***</dd>
+            <dt>VECT</dt><dd data-rout="vector">***</dd>
+            <dt>TRAILS</dt><dd data-rout="trails">***</dd>
+            <dt>GAIN</dt><dd data-rout="gain">***</dd>
+            <dt>SEA</dt><dd data-rout="sea">***</dd>
+            <dt>RAIN</dt><dd data-rout="rain">***</dd>
+          </dl>
+        </section>
+        <section class="radar-box" aria-label="EBL and VRM">
+          <dl>
+            <dt>EBL</dt><dd data-rout="ebl">***</dd>
+            <dt>VRM</dt><dd data-rout="vrm">***</dd>
+          </dl>
+        </section>
+        <section class="radar-box" aria-label="Cursor">
+          <h4>CURSOR</h4>
+          <dl>
+            <dt>BRG</dt><dd data-rout="cbrg">***</dd>
+            <dt>RNG</dt><dd data-rout="crng">***</dd>
+          </dl>
+          <p class="radar-pos"><span data-rout="clat">***</span> <span data-rout="clon">***</span></p>
+        </section>
+        <section class="radar-box radar-alerts" aria-label="Alert box">
+          <h4>ALERT <button type="button" data-radar="ack" title="Acknowledge the top unacknowledged alert">ACK</button></h4>
+          <ul data-rout="alerts"><li class="radar-quiet">No alerts</li></ul>
+        </section>
+      </aside>
     </section>
 
     <section id="conning" class="panel conning" aria-label="Conning">

@@ -20,6 +20,7 @@ import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho } from './radar.js';
+import { radarReadouts, cursorReadout } from './radar-readouts.js';
 import { createTargetFilter, FILTER_GUIDE, storedSettings } from './target-filter.js';
 import { TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
 import { OWN_SHIPS, OWN_SHIP_GROUPS } from './fleet.js';
@@ -1098,6 +1099,7 @@ function bindRadar() {
       case 'out': r.setRange(s.range + 1); break;
       case 'pres': r.setPresentation(PRESENTATIONS[(PRESENTATIONS.indexOf(s.presentation) + 1) % PRESENTATIONS.length], app.session?.own); break;
       case 'ebl': s.ebl.on = !s.ebl.on; break;
+      case 'ack': acknowledge(null, { at: 'radar' }); break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
       case 'stby': s.standby = !s.standby; if (s.standby) s.acq = false; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
       case 'acq': s.acq = !s.acq; break;
@@ -1155,12 +1157,28 @@ function bindRadar() {
     const m = app.session && r.measure(x, y, app.session.own);
     r.state.cursor = m ? [x, y] : null;
     $('#radar-cursor').textContent = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
+    paintRadarCursor(m);
   });
   // Off the picture (onto the target box, say) the cursor has no position.
   canvas.addEventListener('pointerleave', () => {
     r.state.cursor = null;
     $('#radar-cursor').textContent = 'CURSOR ***';
+    paintRadarCursor(null);
   });
+  // The PPI drops its own readouts while the data column beside it shows (wide layouts).
+  const side = panel.querySelector('.radar-side');
+  new ResizeObserver(() => { r.state.dataColumn = side.offsetWidth > 0; }).observe(side);
+  // HL OFF: the heading line is hidden only while the button is held.
+  const hl = panel.querySelector('[data-radar="hl"]');
+  const hlOff = (on) => { r.state.hlOff = on; hl.setAttribute('aria-pressed', String(on)); };
+  hl.addEventListener('pointerdown', (ev) => {
+    hlOff(true);
+    try { hl.setPointerCapture(ev.pointerId); } catch { /* a pointer the page does not track */ }
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) hl.addEventListener(t, () => hlOff(false));
+  hl.addEventListener('keydown', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) hlOff(true); });
+  hl.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') hlOff(false); });
+  hl.addEventListener('blur', () => hlOff(false));
   canvas.addEventListener('click', (ev) => {
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
@@ -1269,6 +1287,34 @@ function trialPicture(s, targets) {
     label: `TRIAL ${pad3(T.course)}° ${T.speed.toFixed(1)} kn${T.delayMin ? ` in ${T.delayMin} min` : ''} · ${danger ? `${danger} dangerous` : 'none dangerous'}`,
     danger
   };
+}
+
+/** The radar's data column: each readout rewritten only when its text changes. */
+const radarOut = {};
+function radarOuts() {
+  if (!radarOut.hdg) for (const el of $$('#radar-panel [data-rout]')) radarOut[el.dataset.rout] = el;
+  return radarOut;
+}
+function setOuts(values) {
+  const out = radarOuts();
+  for (const k in values) if (out[k] && out[k].textContent !== values[k]) out[k].textContent = values[k];
+}
+function paintRadarCursor(m) {
+  const s = app.session, P = app.area?.projection;
+  const ll = m && s && P ? P.toLatLon(s.own.e + Math.sin(m.bearing * Math.PI / 180) * m.range, s.own.n + Math.cos(m.bearing * Math.PI / 180) * m.range) : null;
+  setOuts(cursorReadout(m, ll));
+}
+let radarAlertHtml = '';
+function paintRadarData(s, alerts) {
+  const P = app.area?.projection;
+  setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(s.own.e, s.own.n) : null, app.ecdis.state.vectorMin));
+  const html = alerts.length
+    ? alerts.map((a) => `<li class="radar-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}</li>`).join('')
+    : '<li class="radar-quiet">No alerts</li>';
+  if (html !== radarAlertHtml) { radarOuts().alerts.innerHTML = html; radarAlertHtml = html; }
+  const ack = $('#radar-panel [data-radar="ack"]');
+  const can = alerts.some((a) => a.state === 'unack' || a.state === 'rectified');
+  if (ack.disabled === can) ack.disabled = !can;
 }
 
 function paintRadarTarget() {
@@ -1612,7 +1658,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (showRadar) paintRadarTarget(); }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {

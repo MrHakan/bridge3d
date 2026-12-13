@@ -18,7 +18,8 @@ import { FILTER_GUIDE } from './target-filter.js';
 
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
-const pad3 = (v) => norm360(v).toFixed(1).padStart(5, '0');
+// Rounded to 0.1° before wrapping, so 359.96 reads 000.0, not 360.0.
+const pad3 = (v) => norm360(Math.round(v * 10) / 10).toFixed(1).padStart(5, '0');
 
 const html = String.raw;
 
@@ -54,7 +55,10 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
       <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO ALL</button>
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
+      <span class="ec-sb" title="Range and scale"><span data-out="sbRange">***</span> <span data-out="sbScale">***</span></span>
+      <span class="ec-sb" data-out="sbMotion" title="Orientation and motion">N UP TM</span>
       <span class="ec-spacer"></span>
+      <span class="ec-sb-alert" data-out="sbAlert" data-level="none" title="The top alert">NO ALERT</span>
       <span class="ec-clock" data-out="clock">00:00:00</span>
       <span class="pop-slot" data-pop-slot></span>
     </div>
@@ -352,6 +356,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     buttons.palette.textContent = S.palette.toUpperCase();
     buttons.orient.textContent = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
     out.orient.textContent = ORIENTATIONS[st.orientation];
+    // The chart is always true motion; the orientation is what changes.
+    out.sbMotion.textContent = `${buttons.orient.textContent} TM`;
     out.vector.textContent = `${st.vectorMin} min T`;
     const press = (b, on) => b.setAttribute('aria-pressed', String(!!on));
     press(buttons.centre, st.follow);
@@ -675,6 +681,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     out.pos.innerHTML = `${formatLat(lat)}<br>${formatLon(lon)}`;
     out.range.textContent = `${range} NM`;
     out.ratio.textContent = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;
+    if (out.sbRange.textContent !== out.range.textContent) out.sbRange.textContent = out.range.textContent;
+    if (out.sbScale.textContent !== out.ratio.textContent) out.sbScale.textContent = out.ratio.textContent;
     out.safety.textContent = `${st.settings.safetyContour} m`;
     out.scale.textContent = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2 ? 'OVERSCALE' : '';
     out.scale.hidden = !out.scale.textContent;
@@ -695,6 +703,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       : '<li class="ec-quiet">No alerts</li>';
     // Rewritten only on change, so the flashing of unacknowledged alerts keeps its rhythm.
     if (alertHtml !== lastAlertHtml) { out.alerts.innerHTML = alertHtml; lastAlertHtml = alertHtml; }
+    // The status bar's alert indicator: the top alert (the list comes highest priority first).
+    const top = alerts[0];
+    const level = top ? top.level ?? 'warning' : 'none';
+    const unack = top ? String(!!top.flashing) : 'false';
+    if (out.sbAlert.dataset.level !== level) out.sbAlert.dataset.level = level;
+    if (out.sbAlert.dataset.unack !== unack) out.sbAlert.dataset.unack = unack;
+    const sbText = top ? top.text : 'NO ALERT';
+    if (out.sbAlert.textContent !== sbText) out.sbAlert.textContent = sbText;
     // ACK is offered whenever an alert can be acknowledged, cleared-but-unacknowledged ones included.
     buttons.ack.disabled = !alerts.some((a) => a.state === 'unack' || a.state === 'rectified');
   }

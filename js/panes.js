@@ -315,13 +315,18 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
     d.body.replaceChildren();
     const meta = d.createElement('meta');
     meta.setAttribute('charset', 'utf-8');
-    const css = d.createElement('link');
-    css.rel = 'stylesheet';
-    css.href = new URL('styles.css', doc.baseURI).href;
+    // Every stylesheet the bridge has (styles.css and the consoles' own), in its order.
+    const sheets = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href'));
+    const css = (sheets.length ? sheets : ['styles.css']).map((href) => {
+      const link = d.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = new URL(href, doc.baseURI).href;
+      return link;
+    });
     // The title after the head is rebuilt (setting it first, the rebuild took its <title> away).
     const title = d.createElement('title');
     title.textContent = `Bridge 3D — ${names.map((n) => TITLE[n]).join(' and ')}`;
-    d.head.append(meta, title, css);
+    d.head.append(meta, title, ...css);
     syncRoot(d);
     d.body.className = 'popout';
     const stations = d.createElement('main');
