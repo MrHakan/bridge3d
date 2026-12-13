@@ -9,7 +9,8 @@ import { loadArea } from '../js/areas/areas.js';
 import { metresPerDegree } from '../js/chart/geo.js';
 import { createSession } from '../js/sim.js';
 import { laneRoute, createMonitor, checkRoute } from '../js/route.js';
-import { medDistNm, MED_COAST } from '../js/gmdss/med-services.js';
+import { medDistNm, medWatch } from '../js/gmdss/med-services.js';
+import { createNavtex } from '../js/gmdss/navtex.js';
 
 const root = new URL('../', import.meta.url);
 const NM = 1852;
@@ -300,11 +301,25 @@ test('the coastal services are her waters\': every voyage\'s NAVTEX drill comes 
     const kinds = n.messages.map((m) => m.kind);
     for (const k of ['container', 'sar', 'forecast']) assert.ok(kinds.includes(k), `${v.id}: ${kinds}`);
     assert.ok(n.messages.every((m) => m.station === n.home.id), v.id);
-    // One MRCC for all three; the DSC coast station is one of the basin's, or the strait's.
+    // Each printed with the line its station signs with.
+    assert.ok(n.messages.every((m) => n.frame(m).split('\n')[2] === `${n.home.name.toUpperCase()} RADIO` || n.frame(m).split('\n')[2] === n.home.sign), v.id);
+    // One MRCC for all three.
     assert.equal(s.dsc.mrcc, n.mrcc, v.id);
     assert.equal(s.satc.plan.mrcc, n.mrcc, v.id);
-    assert.ok(MED_COAST.some((c) => c.name === s.dsc.cs.name), `${v.id}: ${s.dsc.cs.name}`);
   }
+  // The watch by the GMDSS Master Plan's sites and ranges (GMDSS.1/Circ.22, annex 2), worked by hand:
+  // off Heraklion Knossos (35°17'N 24°53'E, 87 NM) is 21 NM away; off Gibraltar Tarifa (47 NM) 26 NM;
+  // off Port Said her nearest, Ras El Barr (27 NM), is 32 NM away, Port Said's own (21 NM) 33 NM: none.
+  const watch = {
+    'free-heraklion': ['OLYMPIA RADIO', '002371000', 'JRCC PIRAEUS'], 'free-malta': ['MALTA RADIO', '002150100', 'RCC MALTA'],
+    'free-gibraltar': ['TARIFA RADIO', '002241026', 'MRCC TARIFA'], 'free-marseille': ['CROSS LA GARDE', '002275400', 'MRCC LA GARDE'],
+    'free-portsaid': [null, null, 'RCC CAIRO']
+  };
+  for (const [id, want] of Object.entries(watch)) {
+    const s = createSession(await loadMed({ fetchImpl, voyage: id }), { seed: 7, dsc: 'receive', density: 'light' });
+    assert.deepEqual([s.dsc.cs?.name ?? null, s.dsc.cs?.mmsi ?? null, s.dsc.mrcc], want, id);
+  }
+  assert.equal(medWatch(39.4, 2.6, 'valencia').mrcc, 'MRCC PALMA', 'the Balearics are MRCC Palma\'s');
   // Off Marseille La Maddalena's NAVTEX serves, but the watch is CROSS La Garde's; off Malta, Malta's.
   const m = createSession(await loadMed({ fetchImpl, voyage: 'free-marseille' }), { seed: 7, navtex: 'warning', dsc: 'receive', density: 'light' });
   assert.deepEqual([m.navtex.home.name, m.navtex.mrcc, m.dsc.cs.name], ['La Maddalena', 'MRCC LA GARDE', 'CROSS LA GARDE']);
@@ -319,4 +334,47 @@ test('loadArea opens the Mediterranean as each session\'s own area', async () =>
   assert.equal(a.basin, b.basin);
   assert.ok(a.chart.kind === 'real' && /not for navigation/i.test(a.chart.notice));
   assert.ok(a.scenario.rebases && a.scenario.terrain && a.chart.land.length > 0 && a.chart.lights.length > 0);
+});
+
+test('no coast station hears what its VHF does not reach: off Port Said the casualty\'s alert goes unacknowledged, and naming a station on 16 reports nothing', async () => {
+  const area = await loadMed({ fetchImpl, voyage: 'free-portsaid' });
+  const s = createSession(area, { seed: 3, dsc: 'receive', density: 'light' });
+  assert.equal(s.dsc.cs, null);
+  for (let i = 0; i < 4 * 400 && !s.result; i++) s.step();
+  const c = s.dsc.casualty;
+  assert.ok(c.alerts > 0);
+  assert.equal(c.csAckAt, null);
+  assert.ok(!s.dsc.rx.some((m) => m.kind === 'ack'), 'no acknowledgement');
+  s.dsc.setChannel(16);
+  s.dsc.transmit('CYPRUS RADIO CYPRUS RADIO, THIS IS MY SHIP. FISHING VESSEL IN DISTRESS. OVER.');
+  assert.equal(c.informedAt, null);
+});
+
+test('the services follow her: moved to Malta the DSC watch and the NAVTEX receiver are Malta\'s, and what came before keeps its sender', async () => {
+  const area = await loadMed({ fetchImpl, voyage: 'free-gibraltar' });
+  const s = createSession(area, { seed: 7, navtex: 'warning', dsc: 'receive', density: 'light' });
+  for (let i = 0; i < 4 * 40; i++) s.step();
+  const before = s.navtex.messages.length, sign = s.navtex.frame(s.navtex.messages[0]).split('\n')[2];
+  assert.equal(s.navtex.home.name, 'Tarifa');
+  assert.equal(s.dsc.cs.name, 'TARIFA RADIO');
+  // Carried to the Malta Channel (the frame follows her there).
+  const p = s.projection, m = metresPerDegree(p.lat0);
+  s.own.e = (14.65 - p.lon0) * m.lon; s.own.n = (36.0 - p.lat0) * m.lat;
+  for (let i = 0; i < 4 * 35; i++) s.step();
+  assert.deepEqual([s.navtex.home.name, s.navtex.mrcc, s.navtex.waters], ['Malta', 'RCC MALTA', 'MALTA CHANNEL']);
+  assert.ok(s.navtex.stations.every((x) => x.id !== 'G'), 'Tarifa out of range');
+  assert.deepEqual([s.dsc.cs.name, s.dsc.mrcc], ['MALTA RADIO', 'RCC MALTA']);
+  // Her drill's messages are still Tarifa's, signed as Tarifa signs.
+  assert.ok(s.navtex.messages.length >= before);
+  for (const x of s.navtex.messages) assert.equal(s.navtex.frame(x).split('\n')[2], sign);
+  assert.equal(sign, 'TARIFA NAVTEX STATION');
+});
+
+test('a NAVTEX message is signed by the station that sent it, not by its letter: Cabo de la Nao is X, as the strait\'s is', () => {
+  const n = createNavtex({ seed: 2, mode: 'warning', at: { lat: 39.0, lon: 0.6 }, areaId: 'med', hazard: { e: 0, n: 3000 } });
+  assert.equal(n.home.name, 'Cabo de la Nao');
+  assert.ok(n.messages.length > 0);
+  for (const m of n.messages) assert.equal(n.frame(m).split('\n')[2], 'CABO DE LA NAO RADIO');
+  const a = createNavtex({ seed: 2, mode: 'warning', at: { lat: 37.2, lon: 3.0 }, areaId: 'med', hazard: { e: 0, n: 3000 } });
+  assert.deepEqual([a.home.id, a.home.name, a.mrcc], ['B', 'Ain Taya', 'CNOSS ALGER']);
 });
