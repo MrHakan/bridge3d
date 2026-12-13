@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.15.28';
+const APP_VERSION = '0.15.29';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -49,6 +49,8 @@ const APP_SHELL = [
   './js/gmdss/satc-panel.js',
   './js/gmdss/navtex.js',
   './js/gmdss/navtex-panel.js',
+  './js/gmdss/dsc.js',
+  './js/gmdss/dsc-panel.js',
   './js/passage.js',
   './js/fleet.js',
   './js/areas/deepwater.js',

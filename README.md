@@ -434,10 +434,10 @@ MSC.74(69) Annex 4 asks for 2 to 200 m under the transducer, a 20 m and a
 200 m scale, at least 15 minutes of soundings on the display and a depth
 alarm. The rest are this exercise's figures, not a type-approved set.
 
-## GMDSS station: Inmarsat-C and NAVTEX
+## GMDSS station: Inmarsat-C, NAVTEX and VHF DSC
 
 Key `6` (or **GMDSS** in the bar) opens the GMDSS station. It holds a generic
-Inmarsat-C terminal and a NAVTEX receiver. The terminal has the usual F-key
+Inmarsat-C terminal, a NAVTEX receiver and a VHF DSC set. The terminal has the usual F-key
 pages (at the station F1 to F6 are its menu wherever the focus is):
 
 - **F1 Log-in:** pick the ocean region and the LES. Each region's satellite is listed
@@ -492,6 +492,46 @@ few minutes later. The debrief checks that the warning was read before she came
 within a mile of the container, that she passed it 150 m or more off (hull to
 container), and that the SAR alarm was answered and the message read within 2
 minutes.
+
+### VHF DSC
+
+The third unit is a generic Class A VHF DSC set with its radiotelephone. It keeps
+the DSC watch on channel 70. Its pages:
+
+- **RT:** pick the channel. The loudspeaker log shows what she hears on it, and
+  the handset sends what you type. Ready texts: her MAYDAY, "received MAYDAY" for
+  a vessel in distress, the cancellation of a false alert, a call to the coast
+  station.
+- **Received:** the calls in. For a distress alert the actions are: silence the
+  alarm, put the RT on 16, DSC acknowledge, relay to all ships.
+- **Call:** an individual call (the coast station or a ship's MMSI) or an
+  all-ships call, with category and working channel.
+- **Distress:** pick the nature, lift the cover and hold DISTRESS for 3 s. The
+  alert repeats every 3.5 to 4.5 minutes until acknowledged (ITU-R M.493).
+  **Self-cancel** sends the set's cancellation and puts the RT on 16.
+- **Position:** her position and its time, from the GNSS or entered by hand. A
+  position over 4 h old is flagged.
+
+Coast stations are Istanbul Radio (002711000) and Çanakkale Radio (002714000),
+plus a made-up Strait Radio in the fictional waters. Their answer times are this
+simulator's. Three drills are under **VHF DSC** in New session (solo):
+
+- **A distress alert received.** A fishing vessel some 4 NM ahead alerts, then
+  calls MAYDAY on 16. Answer the alarm and put the RT on 16 within a minute. Then
+  follow IMO MSC.1/Circ.1657/Rev.1: send no DSC acknowledgement and no all-ships
+  relay. In half the runs the coast station acknowledges; then she keeps the watch
+  on 16 for its MAYDAY RELAY and reports to it. If nobody has acknowledged after
+  5 minutes, she acknowledges by radiotelephony and informs the RCC (by RT or DSC
+  to the coast station, or by Inmarsat-C).
+- **Cancel a false alert.** The set sends an alert by mistake as the watch is
+  handed over. Self-cancel it within 5 minutes, then cancel it to all stations on
+  16 with her name, call sign or MMSI and the alert's UTC time (ITU RR Resolution
+  349).
+- **No GNSS.** The set has lost its GNSS input. Enter her position and its time
+  by hand within 10 minutes, to within 1 NM.
+
+Your own alert in a real emergency (a person in the water, a collision, a
+grounding) is graded on the MAYDAY that follows it on 16, not as a false alert.
 
 ## Exercise: briefing, familiarisation, debrief
 
