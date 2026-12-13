@@ -15,6 +15,7 @@ export const START_CHART = Object.freeze({ width: 680, height: 440, overview: 0.
 /** Colours: an S-52 dusk-like palette on the dialog's dark sheet. */
 export const START_COLOURS = Object.freeze({
   sea: '#0d1722', seaInset: '#0f1b28', land: '#1d2420', shore: '#3a4840',
+  landBasin: '#27332c', shoreBasin: '#607a6b', passage: '#e080e0',
   graticule: '#1a2836', graticuleLand: 'rgba(200, 220, 235, 0.045)', neatline: '#2d3d4e',
   water: '#66849e', label: '#8ea2b4', labelBg: 'rgba(11, 18, 26, 0.78)',
   column: '#3d4c5c', columnBg: '#0b121a', columnRule: '#23303d',
@@ -26,6 +27,7 @@ export const START_COLOURS = Object.freeze({
 /** Dimmed S-52 night-like palette when the bridge is on night lighting. */
 export const START_NIGHT_COLOURS = Object.freeze({
   sea: '#070c12', seaInset: '#080e16', land: '#121714', shore: '#26322b',
+  landBasin: '#19231d', shoreBasin: '#3e5347', passage: '#aa5eaa',
   graticule: '#111b26', graticuleLand: 'rgba(160, 185, 205, 0.035)', neatline: '#1f2b38',
   water: '#40586d', label: '#637687', labelBg: 'rgba(7, 11, 16, 0.84)',
   column: '#283440', columnBg: '#060a0f', columnRule: '#19232d',
@@ -247,13 +249,17 @@ function drawFarInset(ctx, inset, r, C) {
   const [fw, fs, fe, fn] = inset.frame;
   const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180), k = r.h / (fn - fs);
   const toXY = (lon, lat) => [r.x + (lon - fw) * cos * k, r.y + (fn - lat) * k];
+  const basin = !!inset.passages?.length;
   ctx.save();
   // A gap of the overview's sea round it, so it reads as laid on the sheet.
   ctx.fillStyle = C.sea;
   ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
   insetBox(ctx, r, C);
   ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
-  ctx.fillStyle = C.land; ctx.strokeStyle = C.shore; ctx.lineWidth = 0.8;
+  ctx.fillStyle = basin ? (C.landBasin ?? C.land) : C.land;
+  ctx.strokeStyle = basin ? (C.shoreBasin ?? C.shore) : C.shore;
+  ctx.lineWidth = basin ? 1.0 : 0.8;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   for (const ring of inset.land) {
     for (let i = 0; i < ring.length; i += 2) {
@@ -265,10 +271,46 @@ function drawFarInset(ctx, inset, r, C) {
   ctx.fill('evenodd');
   ctx.stroke();
   // The passages' tracks (the Mediterranean's), dashed.
-  if (inset.passages?.length) {
-    ctx.strokeStyle = C.tss; ctx.lineWidth = 1; ctx.setLineDash([3, 2]);
-    for (const p of inset.passages) path(ctx, p, toXY, false), ctx.stroke();
+  if (basin) {
+    // Draw shared prefix segments once so overlapping western legs keep crisp, uniform dashes.
+    const segs = [];
+    const lead = inset.passages[0];
+    for (let idx = 0; idx < inset.passages.length; idx++) {
+      const p = inset.passages[idx];
+      let start = 0;
+      if (idx > 0) {
+        let shared = 0;
+        while (shared + 1 < p.length && shared + 1 < lead.length && p[shared] === lead[shared] && p[shared + 1] === lead[shared + 1]) shared += 2;
+        if (shared >= 4) start = shared - 2;
+      }
+      segs.push(start > 0 ? p.slice(start) : p);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Subtle sea-coloured casing keeps the dashed tracks legible past islands at 80–96 px height.
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = C.seaInset;
+    ctx.lineWidth = 2.6;
+    for (const s of segs) path(ctx, s, toXY, false), ctx.stroke();
+    ctx.restore();
+    const trackCol = C.passage ?? C.tss;
+    ctx.strokeStyle = trackCol;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4.5, 3]);
+    for (const s of segs) path(ctx, s, toXY, false), ctx.stroke();
     ctx.setLineDash([]);
+    // Small terminal markers anchor the passages' ends (Gibraltar, Port Said, Çanakkale).
+    ctx.fillStyle = trackCol;
+    for (let idx = 0; idx < inset.passages.length; idx++) {
+      const p = inset.passages[idx];
+      if (p.length < 4) continue;
+      const ends = idx === 0 ? [0, p.length - 2] : [p.length - 2];
+      for (const o of ends) {
+        const [x, y] = toXY(p[o], p[o + 1]);
+        ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 2 * Math.PI); ctx.fill();
+      }
+    }
   }
   // The traffic lanes, an arrow each way at mid-length.
   for (const lane of inset.lanes) {
