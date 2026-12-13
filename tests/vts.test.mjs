@@ -23,7 +23,7 @@ test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
   assert.equal(at('canakkale', 40.12, 26.38), 'NARA');
   assert.equal(at('canakkale', 40.03, 26.24), 'KUMKALE');
   assert.equal(vtsSector('fictional', 40, 26), null);
-  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar']);
+  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar', 'singapore']);
 });
 
 function rig({ lat = 41.08, lon = 29.06, mode = 'reports', area = 'istanbul', dscMode = 'off' } = {}) {
@@ -266,4 +266,46 @@ test('GIBREP: no report west of 005°58′W; eastbound across it to Tangier on 6
   assert.equal(w.dsc.rtLog.at(-1).from, 'TARIFA TRAFFIC');
   assert.match(rows(w)[0].label, /TARIFA TRAFFIC on channel 10 within 3 minutes of crossing 005°15′W/);
   assert.equal(rows(w)[0].pass, true);
+});
+
+test('STRAITREP: sector 7 to VTIS West on 73, across 103°44.5′E to VTIS Central on 14, across 104°02.1′E to VTIS East on 10', () => {
+  const at = (lat, lon) => vtsSector('singapore', lat, lon)?.name;
+  assert.equal(at(1.06, 103.62), 'SECTOR 7');
+  assert.equal(at(1.18, 103.85), 'SECTOR 8');
+  assert.equal(at(1.25, 104.05), 'SECTOR 9');
+  assert.equal(vtsChannel('singapore', 1.06, 103.62), 73);
+  assert.equal(rig({ dscMode: 'receive', area: 'singapore', lat: 1.06, lon: 103.62 }).dsc.channel, 73, 'the DSC drills start on VTIS West\'s channel');
+  const r = rig({ area: 'singapore', lat: 1.0633, lon: 103.616 });
+  assert.deepEqual(r.vts.sectors.map((s) => [s.call, s.ch]), [['VTIS WEST', 73], ['VTIS CENTRAL', 14], ['VTIS EAST', 10]]);
+  assert.match(vtsTask(r.vts), /^Report to STRAITREP.*Sector 7 to VTIS WEST on channel 73; across 103°44\.5′E, sector 8 to VTIS CENTRAL on 14; across 104°02\.1′E, sector 9 to VTIS EAST on 10\..*She is in SECTOR 7: report to VTIS WEST on channel 73\.$/);
+  // The report at the start, on 73.
+  r.dsc.setChannel(73);
+  assert.match(r.dsc.templates().vts, new RegExp(`^VTIS WEST VTIS WEST, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}\\. STRAITREP REPORT, POSITION 01°04'N 103°37'E\\. OVER\\.$`));
+  r.report();
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /VTIS WEST\. ROGER, REPORT RECEIVED\. KEEP LISTENING WATCH ON CHANNEL 73/);
+  assert.match(rows(r)[0].label, /^STRAITREP report to VTIS WEST on channel 73 within 3 minutes of the start/);
+  // Across 103°44.5′E: VTIS Central on 14; a call on 73 is sent there.
+  r.go([1.10, 103.70], [1.14, 103.76]);
+  assert.equal(r.vts.sector.name, 'SECTOR 8');
+  r.dsc.transmit(`VTIS WEST, THIS IS ${r.dsc.id.name}. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /YOU ARE IN SECTOR 8 OF STRAITREP\. CALL VTIS CENTRAL ON CHANNEL 14/);
+  r.dsc.setChannel(14);
+  r.report();
+  r.run(20);
+  assert.equal(r.dsc.rtLog.at(-1).from, 'VTIS CENTRAL');
+  assert.match(rows(r)[1].label, /^STRAITREP report to VTIS CENTRAL on channel 14 within 3 minutes of crossing 103°44\.5′E/);
+  assert.equal(rows(r)[1].pass, true);
+  assert.equal(r.vts.visits[1].elsewhere, 1);
+  // Across 104°02.1′E: VTIS East on 10, not reported before the run ends.
+  r.run(300);
+  r.go([1.24, 104.0], [1.247, 104.045]);
+  assert.equal(r.vts.sector.name, 'SECTOR 9');
+  assert.equal(r.vts.visits.at(-1).call, 'VTIS EAST');
+  r.run(200);
+  r.end();
+  const end = rows(r, true);
+  assert.equal(end[2].pass, false);
+  assert.match(end.at(-1).label, /^Listening watch on the STRAITREP station's channel/);
 });

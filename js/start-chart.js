@@ -1,8 +1,8 @@
 /* ── Start screen chart ────────────────────────────────────────────────
    The New session dialog's area chooser, drawn as a chart-folio index: the
    Sea of Marmara with the Istanbul and Çanakkale charts framed where they
-   lie, an inset in its lower-left corner for the Strait of Gibraltar (as a
-   chart sets a distant area in an inset), and beside it a "Training waters"
+   lie, insets along its lower-left corner for the Straits of Gibraltar and
+   Singapore (as a chart sets a distant area in an inset), and beside it a "Training waters"
    column with the fictional strait and the open sea of the Imazu cases. The frames themselves are radio
    inputs laid over the canvas (js/main.js); this module only lays out and
    draws. Data: data/areas/previews.json (scripts/build-previews.mjs). */

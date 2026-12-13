@@ -142,26 +142,28 @@ export function satcDate(seed) {
  * Marmara and the Turkish straits are in NAVAREA III (Spain) and METAREA III (Greece); the
  * fictional waters lie in the Atlantic by the Azores, NAVAREA II and METAREA II (France). The
  * Strait of Gibraltar (west of 0°) is NAVAREA III's and METAREA III's western end, MRCC Tarifa's.
+ * The Singapore Strait (east of 90°) is in NAVAREA XI (Japan) and METAREA XI (China), MRCC Singapore's.
  */
 export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
   const r = mulberry32((seed ^ 0xe9c) >>> 0);
-  const med = lon > 10, spain = !med && lon > -10;
-  const nav = med || spain ? 'NAVAREA III' : 'NAVAREA II', met = med || spain ? 'METAREA III' : 'METAREA II';
+  const asia = lon > 90, med = lon > 10 && !asia, spain = !med && !asia && lon > -10;
+  const nav = asia ? 'NAVAREA XI' : med || spain ? 'NAVAREA III' : 'NAVAREA II', met = asia ? 'METAREA XI' : med || spain ? 'METAREA III' : 'METAREA II';
   const n = (a, b) => a + Math.floor(r() * (b - a));
   // Positions in open water: central Marmara; the Black Sea off Şile or the Aegean east of
   // Limnos; the Alboran Sea east of the strait; in the Atlantic, offsets from the area's origin
   // clear of the Azores.
-  const derelict = med ? [40.75, 28.0] : spain ? [36.05, -4.6] : [lat - 0.3, lon - 0.6];
+  // East of Horsburgh in the South China Sea.
+  const derelict = asia ? [1.55, 104.75] : med ? [40.75, 28.0] : spain ? [36.05, -4.6] : [lat - 0.3, lon - 0.6];
   // Off Şile in the Black Sea; west of Bozcaada (MRCC Ankara's waters, clear of Limnos); in the
   // Gulf of Cádiz (MRCC Tarifa's).
-  const relay = spain ? [36.2, -6.6] : !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
-  const mrcc = med ? 'MRCC ANKARA' : spain ? 'MRCC TARIFA' : 'MRCC DELGADA';
+  const relay = asia ? [2.1, 105.1] : spain ? [36.2, -6.6] : !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
+  const mrcc = asia ? 'MRCC SINGAPORE' : med ? 'MRCC ANKARA' : spain ? 'MRCC TARIFA' : 'MRCC DELGADA';
   const metNr = n(100, 900), navNr = n(100, 999);
-  const waters = med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : spain ? 'ALBORAN' : 'AZORES';
+  const waters = asia ? 'SOUTHERN SOUTH CHINA SEA' : med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : spain ? 'ALBORAN' : 'AZORES';
   const list = [
     {
       at: 60, priority: 'safety', kind: 'met', id: `${met} ${metNr}`, from: met,
-      text: `${met} WARNING NR ${metNr}. ${waters}: ${med ? 'NORTHEASTERLY' : spain ? 'EASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
+      text: `${met} WARNING NR ${metNr}. ${waters}: ${med || asia ? 'NORTHEASTERLY' : spain ? 'EASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
     },
     {
       at: 150, priority: 'safety', kind: 'nav', id: `${nav} ${navNr}/26`, from: nav,

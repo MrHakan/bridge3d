@@ -15,6 +15,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readTiff } from './tiff.mjs';
+import { readGebcoAscii } from './gebco.mjs';
 import { createProjection, TOWER_RADIUS } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
 import { SCENARIOS, STRAIT, valueNoise } from '../js/colreg/sim-core.js';
@@ -33,7 +34,7 @@ const reversePairs = (pts) => { const out = []; for (let k = pts.length - 2; k >
 /* ── Shared chart stage ─────────────────────────────────────────────────
    Input: a 25 m node grid with `seabed` (m; negative under water) and `land`
    (signed distance in metres, negative on land). Output: the chart JSON. */
-function chartFrom({ grid, seabed, land, step }, soundCell = 300) {
+function chartFrom({ grid, seabed, land, step }, soundCell = 300, contourTol = 5) {
   const { cols, rows, e0, n0 } = grid;
   const G = (data) => ({ e0, n0, step, cols, rows, data });
   // Land: inside where the signed distance is negative.
@@ -47,7 +48,7 @@ function chartFrom({ grid, seabed, land, step }, soundCell = 300) {
   const contours = {};
   for (const level of CONTOURS) {
     contours[level] = isoRings(G(depth), level, { outside: 1e6 })
-      .map((r) => simplifyRing(r, 5))
+      .map((r) => simplifyRing(r, contourTol))
       .filter((r) => Math.abs(ringArea(r)) > 1500)
       .map(flat);
   }
@@ -320,6 +321,42 @@ const GIBRALTAR = {
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
 };
 
+/* ── Singapore Strait (GEBCO depths, the charted scheme) ─────────────────── */
+
+/**
+ * The Singapore Strait from west of the Phillip Channel to past the STRAITREP sector 8/9 limit
+ * (104°02.1′E): an archipelago, so the axis is drawn along the scheme's separation zone (axisLine), not
+ * found between two shores. GEBCO_2026's 15″ grid gives the depths; it does not resolve the channel's
+ * controlling shoals, so the lanes carry the exercise's floor (laneFloor), labelled as modelled.
+ */
+const SINGAPORE = {
+  id: 'singapore', label: 'Singapore Strait',
+  origin: { lat: 1.17, lon: 103.80 },
+  bounds: { e0: -33000, e1: 31000, n0: -16500, n1: 16500 },
+  axisDepth: () => 30,
+  outside: () => true,
+  wide: true,
+  // Bukit Timah is 164 m; Batam's hills reach about 160 m.
+  landMax: 200,
+  // Along the separation zone, west to east, north of Pulau Pelampong and Pulau Nipa (the Phillip Channel between 103°43′E and 103°49′E).
+  axisLine: [[1.150, 103.515], [1.126, 103.620], [1.1402, 103.6877], [1.1411, 103.7039], [1.1365, 103.7146], [1.1302, 103.7281], [1.1257, 103.7461], [1.1455, 103.770], [1.166, 103.800],
+    [1.1885, 103.850], [1.235, 103.950], [1.256, 104.050], [1.262, 104.075]],
+  axisSmoothW: 6,
+  // The scheme's main lanes, OpenStreetMap ways in the order of their flow; its other lanes (the port's
+  // approaches) are kept as charted, as 'local' lanes.
+  laneWays: { north: [182076276, 182075775, 182075812], south: [182075975, 182075772, 182076258] },
+  laneNames: { north: 'eastbound', south: 'westbound' },
+  // The lanes' modelled floor: at least 23 m within 900 m of a main lane's centre line (the deep-water
+  // route's controlling depths are 22.5 to 23.5 m, which GEBCO's cells cannot show).
+  laneFloor: { depth: 23, within: 900 },
+  bridges: {},
+  bathy: 'gebco',
+  // GEBCO's 460 m cells: wider soundings and looser contours than the EMODnet straits carry.
+  tss: 'charted', gridFactor: 3, soundCell: 800, contourTol: 15,
+  depthNote: 'Depths from GEBCO_2026 with a taper towards the shore; within 900 m of the main lanes at least 23 m, the exercise\'s model of the dredged and surveyed channel.',
+  notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from GEBCO, approximate, and modelled in the lanes. Not for navigation.'
+};
+
 /**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
  * south to north): the axis is the separation line (a line, as in the real scheme inside the
@@ -389,6 +426,16 @@ function bridgeTowers(line, spec, waterAt) {
     .map((d) => [Math.round(p0[0] + ue * d), Math.round(p0[1] + un * d)]);
   const out = { mainSpan: spec.mainSpan, towerTop: spec.towerTop, towers };
   if (spec.sideSpan) out.sideSpan = spec.sideSpan;
+  return out;
+}
+
+/** A polyline [[e, n], …] with a point at least every `step` m. */
+function densify(pts, step) {
+  const out = [pts[0]];
+  for (let k = 1; k < pts.length; k++) {
+    const [ae, an] = pts[k - 1], [be, bn] = pts[k], n = Math.max(1, Math.ceil(Math.hypot(be - ae, bn - an) / step));
+    for (let q = 1; q <= n; q++) out.push([ae + (be - ae) * q / n, an + (bn - an) * q / n]);
+  }
   return out;
 }
 
@@ -555,10 +602,11 @@ function buildStrait(src, cfg) {
   slide(water, tmp, rows, cols, 1, cols);
   slide(tmp, half, cols, rows, cols, 1);
 
-  // EMODnet DTM (mean depth, metres, negative below sea level; land heights included).
+  // EMODnet DTM or GEBCO (metres, negative below sea level; land heights included).
   const meta = JSON.parse(readFileSync(`${src}/meta.json`, 'utf8'));
-  const [S, W, Nn, E] = meta.bbox;
-  const tif = readTiff(readFileSync(`${src}/emodnet.tif`));
+  const gebco = cfg.bathy === 'gebco' ? readGebcoAscii(readFileSync(`${src}/gebco.ascii`, 'utf8')) : null;
+  const [S, W, Nn, E] = gebco?.bbox ?? meta.bbox;
+  const tif = gebco ?? readTiff(readFileSync(`${src}/emodnet.tif`));
   const dx = (E - W) / tif.width, dy = (Nn - S) / tif.height;
   const emod = (lat, lon) => {
     const x = Math.min(tif.width - 1.001, Math.max(0, (lon - W) / dx - 0.5));
@@ -592,51 +640,76 @@ function buildStrait(src, cfg) {
       }
     }
   }
+  if (cfg.laneFloor) {
+    // The modelled floor along the scheme's main lanes: no shallower than `depth` within `within` m of
+    // a lane's centre line.
+    const { depth, within } = cfg.laneFloor;
+    const ways = new Map(JSON.parse(readFileSync(`${src}/seamarks.json`, 'utf8')).elements.filter((el) => el.type === 'way').map((el) => [el.id, el]));
+    for (const wid of [...cfg.laneWays.north, ...cfg.laneWays.south]) {
+      const pts = ways.get(wid).geometry.map((p) => P.toEN(p.lat, p.lon));
+      for (let s = 1; s < pts.length; s++) {
+        const [ae, an] = pts[s - 1], [be, bn] = pts[s], ex = be - ae, en = bn - an, L2 = ex * ex + en * en;
+        const i0 = Math.max(0, Math.floor((Math.min(ae, be) - within - bounds.e0) / step)), i1 = Math.min(cols - 1, Math.ceil((Math.max(ae, be) + within - bounds.e0) / step));
+        const j0 = Math.max(0, Math.floor((Math.min(an, bn) - within - bounds.n0) / step)), j1 = Math.min(rows - 1, Math.ceil((Math.max(an, bn) + within - bounds.n0) / step));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const k = j * cols + i;
+          if (land[k] <= 0) continue;
+          const e = bounds.e0 + i * step, n = bounds.n0 + j * step;
+          const t = Math.max(0, Math.min(1, ((e - ae) * ex + (n - an) * en) / L2));
+          if (Math.hypot(e - ae - ex * t, n - an - en * t) <= within) seabed[k] = Math.min(seabed[k], -depth);
+        }
+      }
+    }
+  }
   console.log(`${id}: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const chart = chartFrom({ grid, seabed, land, step }, cfg.soundCell);
+  const chart = chartFrom({ grid, seabed, land, step }, cfg.soundCell, cfg.contourTol);
 
   // Strait axis: the cheapest water path from the southern end of the strait to
   // the northern when every step costs more the closer it runs to the shore, so it
   // follows the middle of the channel. Smoothed, resampled every 250 m, with
   // the local half-width (distance to the shore) at each point.
   const axis = (() => {
-    const F = 2, ac = Math.floor((cols - 1) / F) + 1, ar = Math.floor((rows - 1) / F) + 1, AS = step * F;
-    const dAt = (i, j) => land[(j * F) * cols + i * F];
-    const snap = (lat, lon) => {
-      const [e, n] = P.toEN(lat, lon);
-      let best = null;
-      for (let j = 0; j < ar; j++) for (let i = 0; i < ac; i++) {
-        if (dAt(i, j) < 150) continue;
-        const d = Math.hypot(bounds.e0 + i * AS - e, bounds.n0 + j * AS - n);
-        if (!best || d < best.d) best = { i, j, d };
+    // Along the waypoints given (an archipelago's scheme), or found between the strait's two ends.
+    const raw = cfg.axisLine ? densify(cfg.axisLine.map(([lat, lon]) => P.toEN(lat, lon)), 50) : axisPath();
+    function axisPath() {
+      const F = 2, ac = Math.floor((cols - 1) / F) + 1, ar = Math.floor((rows - 1) / F) + 1, AS = step * F;
+      const dAt = (i, j) => land[(j * F) * cols + i * F];
+      const snap = (lat, lon) => {
+        const [e, n] = P.toEN(lat, lon);
+        let best = null;
+        for (let j = 0; j < ar; j++) for (let i = 0; i < ac; i++) {
+          if (dAt(i, j) < 150) continue;
+          const d = Math.hypot(bounds.e0 + i * AS - e, bounds.n0 + j * AS - n);
+          if (!best || d < best.d) best = { i, j, d };
+        }
+        return best.j * ac + best.i;
+      };
+      const from = snap(...cfg.axisEnds[0]), to = snap(...cfg.axisEnds[1]);
+      const cost = new Float64Array(ac * ar).fill(Infinity), prev = new Int32Array(ac * ar).fill(-1);
+      const heap = [];
+      const push = (k, c) => { heap.push([c, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+      const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+      cost[from] = 0; push(from, 0);
+      const moves = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+      while (heap.length) {
+        const [c, k] = pop();
+        if (c > cost[k]) continue;
+        if (k === to) break;
+        const i = k % ac, j = (k - i) / ac;
+        for (const [di, dj, len] of moves) {
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= ac || jj >= ar) continue;
+          const d = dAt(ii, jj);
+          if (d < 30) continue;
+          const kk = jj * ac + ii, nc = c + len * AS * (1 + ((cfg.axisCentreM ?? 400) / d) ** 2);
+          if (nc < cost[kk]) { cost[kk] = nc; prev[kk] = k; push(kk, nc); }
+        }
       }
-      return best.j * ac + best.i;
-    };
-    const from = snap(...cfg.axisEnds[0]), to = snap(...cfg.axisEnds[1]);
-    const cost = new Float64Array(ac * ar).fill(Infinity), prev = new Int32Array(ac * ar).fill(-1);
-    const heap = [];
-    const push = (k, c) => { heap.push([c, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
-    cost[from] = 0; push(from, 0);
-    const moves = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
-    while (heap.length) {
-      const [c, k] = pop();
-      if (c > cost[k]) continue;
-      if (k === to) break;
-      const i = k % ac, j = (k - i) / ac;
-      for (const [di, dj, len] of moves) {
-        const ii = i + di, jj = j + dj;
-        if (ii < 0 || jj < 0 || ii >= ac || jj >= ar) continue;
-        const d = dAt(ii, jj);
-        if (d < 30) continue;
-        const kk = jj * ac + ii, nc = c + len * AS * (1 + ((cfg.axisCentreM ?? 400) / d) ** 2);
-        if (nc < cost[kk]) { cost[kk] = nc; prev[kk] = k; push(kk, nc); }
-      }
+      if (prev[to] < 0) throw new Error('No water path through the strait');
+      const path = [];
+      for (let k = to; k >= 0; k = prev[k]) { const i = k % ac, j = (k - i) / ac; path.push([bounds.e0 + i * AS, bounds.n0 + j * AS]); }
+      return path.reverse();
     }
-    if (prev[to] < 0) throw new Error('No water path through the strait');
-    const raw = [];
-    for (let k = to; k >= 0; k = prev[k]) { const i = k % ac, j = (k - i) / ac; raw.push([bounds.e0 + i * AS, bounds.n0 + j * AS]); }
-    raw.reverse();
     const W = cfg.axisSmoothW ?? 8;
     const smoothPts = raw.map((_, k) => {
       let se = 0, sn = 0, c = 0;
@@ -690,7 +763,11 @@ function buildStrait(src, cfg) {
       if (type === 'separation_zone') tss.zones.push(pts.slice(0, -2));
       else if (type === 'separation_boundary') tss.boundaries.push(pts);
       else if (type === 'separation_line') tss.lines.push(pts);
-      else if (type === 'separation_lane' && !t.note) {
+      else if (type === 'separation_lane' && cfg.laneWays) {
+        // The main lanes named by their ways; the scheme's other lanes keep their own flow as 'local'.
+        const direction = cfg.laneWays.north.includes(el.id) ? 'north' : cfg.laneWays.south.includes(el.id) ? 'south' : 'local';
+        tss.lanes.push({ direction, line: pts, way: el.id });
+      } else if (type === 'separation_lane' && !t.note) {
         // 'north' is along the axis (northward in the Turkish Straits, eastward where cfg.flow says so).
         const [fe, fn] = cfg.flow ?? [0, 1];
         const ahead = (pts[pts.length - 2] - pts[0]) * fe + (pts[pts.length - 1] - pts[1]) * fn > 0;
@@ -789,7 +866,13 @@ function buildStrait(src, cfg) {
       return parts.length ? { direction, line: parts.flatMap((l) => l.line) } : null;
     }).filter(Boolean);
   }
-  if (cfg.laneNames) for (const l of tss.lanes) l.bound = cfg.laneNames[l.direction];
+  if (cfg.laneWays) {
+    const main = ['north', 'south'].map((direction) => ({
+      direction, line: cfg.laneWays[direction].flatMap((wid) => tss.lanes.find((l) => l.way === wid).line)
+    }));
+    tss.lanes = [...main, ...tss.lanes.filter((l) => l.direction === 'local').map(({ direction, line }) => ({ direction, line }))];
+  }
+  if (cfg.laneNames) for (const l of tss.lanes) if (cfg.laneNames[l.direction]) l.bound = cfg.laneNames[l.direction];
   for (const a of cfg.anchorages ?? []) anchorages.push({ name: a.name, ring: a.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round), info: a.info, exercise: true });
 
   const json = {
@@ -797,7 +880,9 @@ function buildStrait(src, cfg) {
     notice: cfg.notice,
     attribution: [
       'Coastline, seamarks, bridges: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).',
-      'Offshore depths and land heights: EMODnet Bathymetry Consortium, EMODnet Digital Bathymetry (DTM), CC BY 4.0.',
+      cfg.bathy === 'gebco'
+        ? 'Depths and land heights: GEBCO Compilation Group (2026) GEBCO 2026 Grid (doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa).'
+        : 'Offshore depths and land heights: EMODnet Bathymetry Consortium, EMODnet Digital Bathymetry (DTM), CC BY 4.0.',
       cfg.depthNote ?? 'Depths inside the strait are modelled from the distance to the coastline and an approximate axis depth profile.'
     ],
     fetched: meta.fetched,
@@ -812,14 +897,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  if (srcAt >= 0 && which.filter((id) => id === 'istanbul' || id === 'canakkale' || id === 'gibraltar').length !== 1) {
-    throw new Error('--src names the sources of one strait: give exactly one of istanbul, canakkale or gibraltar with it');
+  const straits = ['istanbul', 'canakkale', 'gibraltar', 'singapore'];
+  if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
+    throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
-  for (const id of which.length ? which : ['fictional', 'istanbul', 'canakkale', 'gibraltar']) {
+  for (const id of which.length ? which : ['fictional', ...straits]) {
     if (id === 'fictional') buildFictional();
     else if (id === 'istanbul') buildStrait(src, ISTANBUL);
     else if (id === 'canakkale') buildStrait(srcAt >= 0 ? src : `${src}-canakkale`, CANAKKALE);
     else if (id === 'gibraltar') buildStrait(srcAt >= 0 ? src : `${src}-gibraltar`, GIBRALTAR);
+    else if (id === 'singapore') buildStrait(srcAt >= 0 ? src : `${src}-singapore`, SINGAPORE);
     else throw new Error(`Unknown area ${id}`);
   }
 }
