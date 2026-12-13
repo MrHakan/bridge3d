@@ -19,7 +19,7 @@
    ========================================================================== */
 
 import { NM } from './colreg/sim-core.js';
-import { LIGHT_COLOURS } from './colreg/lights.js';
+import { bearingOfLocal, visibilityAt } from './colreg/navigation.js';
 
 const RAD = Math.PI / 180;
 const REF_L = 30;
@@ -338,13 +338,12 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   const _scl = new THREE.Vector3();
   /** The traffic's fleet visuals and the agents' proxies, one list (kept, not made anew). */
   const _all = [];
+  let allCount = 0;
+  function collect(v) { if (v.ship.fleet) _all[allCount++] = v; }
   const _fwd = new THREE.Vector3();
   const _tmp = new THREE.Vector3();
   const _col = new THREE.Color();
   const _losPt = [0, 0, 0];
-  const _cGreen = new THREE.Color(LIGHT_COLOURS.green);
-  const _cRed = new THREE.Color(LIGHT_COLOURS.red);
-  const _cWhite = new THREE.Color(LIGHT_COLOURS.white);
   const _cDeck = new THREE.Color(0xfff0cc);
   const _palette = FLEET_HULL_PALETTE.map((hex) => new THREE.Color(hex));
 
@@ -388,7 +387,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     proxy._z = z;
     proxy.material.opacity = opacity;
     proxy.material.color.copy(color);
-    sprites.push(proxy);
+    sprites[reflectCount - 1] = proxy;
   }
 
   function clear() {
@@ -397,6 +396,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     pointCount = 0;
     reflectCount = 0;
     sprites.length = 0;
+    _all.length = 0;
     hullMesh.count = 0;
     hullMesh.visible = false;
     ptGeo.setDrawRange(0, 0);
@@ -429,7 +429,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       const camY = cam.position.y;
       const camZ = cam.position.z;
       cam.getWorldDirection(_fwd);
-      const fLen = Math.hypot(_fwd.x, _fwd.z);
+      const fLen = Math.sqrt(_fwd.x * _fwd.x + _fwd.z * _fwd.z);
       const fx = fLen > 1e-4 ? _fwd.x / fLen : 0;
       const fz = fLen > 1e-4 ? _fwd.z / fLen : 1;
       // Right vector in XZ: (-fz, fx). Generous horizontal frustum margin to avoid edge pop.
@@ -442,7 +442,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
       const navLit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
       const wallLit = wallNightIntensity(dayMix);
-      const showNavBatch = isLite && navLit > 0.01;
+      const showNav = navLit > 0.01;
       const showWall = wallLit > 0.01;
       const showShapes = dayMix > 0.35;
 
@@ -452,15 +452,15 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       nearCount = 0;
       pointCount = 0;
       reflectCount = 0;
-      sprites.length = 0;
-
-      // The traffic's visuals, then the fleet's craft still on their tracks (proxies, always far).
-      _all.length = 0;
-      for (const v of visuals.values()) _all.push(v);
-      if (opts.agents) for (const p of opts.agents) _all.push(p);
-      for (const v of _all) {
+      allCount = 0;
+      visuals.forEach(collect);
+      const agents = opts.agents;
+      for (let i = 0, n = agents?.length ?? 0; i < n; i++) _all[allCount++] = agents[i];
+      _all.length = allCount;
+      for (let i = 0; i < allCount; i++) {
+        const v = _all[i];
         const s = v.ship;
-        if (!s.fleet || s.alive === false) continue;
+        if (s.alive === false) continue;
 
         const px = v.holder.position.x;
         const py = v.holder.position.y;
@@ -468,14 +468,13 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
         const dx = px - camX;
         const dy = py - camY;
         const dz = pz - camZ;
-        const d = Math.hypot(dx, dz);
-        const d3 = Math.hypot(dx, dy, dz);
-
-        const isFar = v.proxy || selectFleetLod(d, isLite, !!v.fleetFar);
+        const d2 = dx * dx + dz * dz;
+        const d = Math.sqrt(d2);
+        const isFar = selectFleetLod(d, isLite, !!v.fleetFar);
         v.fleetFar = isFar;
 
         // Toggle individual hull & day shapes vs instanced far hull.
-        v.built.group.visible = !isFar;
+        if (v.built) v.built.group.visible = !isFar;
         if (v.shapes) v.shapes.visible = !isFar && showShapes;
 
         // Horizontal frustum cull and camera-space depth (matches Three.js r185 linear fog).
@@ -498,14 +497,31 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
           nearCount++;
         }
 
-        if (!showNavBatch && !showWall) continue;
-
+        if (!showNav && !showWall) continue;
+        const d3 = Math.sqrt(d2 + dy * dy);
         const farFade = showWall ? wallFarFade(d) : 0;
         const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, d3) : 1;
         const distGain = 1 - 0.55 * smooth(WALL_NEAR_M, WALL_ENVELOPE.farM, d);
         const basePx = clamp((3.4 + 2.4 * distGain) * Math.sqrt(clamp(fovBoost, 0.7, 5.5)), 2.4, 15.0);
         const wallGain = wallLit * farFade * fogFade * (0.48 + 0.42 * distGain);
 
+        // No Sprite objects on distant proxies. Use the same relative bearing,
+        // Rule 22 ranges and Rule 26 mounts as updateShipLights, then hand off
+        // to the very same point and reflection buffers as promoted vessels.
+        let bearing = 0;
+        if (v.proxy) {
+          if (!inView || fogFade <= 0 || d3 >= 1.6 * 5 * NM) continue;
+          _tmp.copy(cam.position);
+          v.holder.worldToLocal(_tmp);
+          bearing = bearingOfLocal(_tmp.x, _tmp.z);
+          if (lineOfSight && (v.mastSight === undefined || elapsed >= v.mastSightNext)) {
+            _tmp.fromArray(v.lights[0].def.pos).applyMatrix4(v.holder.matrixWorld);
+            _losPt[0] = _tmp.x; _losPt[1] = _tmp.y; _losPt[2] = _tmp.z;
+            v.mastSight = lineOfSight(_losPt, s) ? 1 : 0;
+            v.mastSightNext = elapsed + 0.35 + (s.id & 7) * 0.03;
+          }
+          if (v.mastSight === 0) continue;
+        }
         let topLight = null;
         let midLight = null;
         let holderUpdated = false;
@@ -521,16 +537,20 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
           const isPair = isTop || isMid;
           const lRange = l.range || (2 * NM);
-          const wallW = (isPair && showWall) ? smooth(lRange * 1.05, lRange * 1.6, d3) : 0;
+          const rangeFade = smooth(lRange * 1.05, lRange * 1.6, d3);
+          const wallW = isPair && showWall ? rangeFade : 0;
           const realW = 1 - wallW;
-          const batchReal = showNavBatch && isFar && l.sprite.visible;
-
-          if (!batchReal && wallW <= 0) continue;
-
           const sight = l.sight ?? 1;
-          const realA = l.sprite.visible ? l.sprite.material.opacity * sight : 0;
-          // Hand off to the 1-DC Points layer so a Rule 26 light is never drawn twice.
-          l.sprite.visible = false;
+          let realA;
+          if (v.proxy) {
+            realA = visibilityAt(l.def, bearing) * (1 - rangeFade) * fogFade * navLit;
+            if (realA <= 0.01) realA = 0;
+          } else {
+            const batchReal = isFar && (isLite || s.agent != null) && l.sprite.visible;
+            if (!batchReal && wallW <= 0) continue;
+            realA = l.sprite.visible ? l.sprite.material.opacity * sight : 0;
+            l.sprite.visible = false;
+          }
 
           const wallA = (isPair && wallW > 0 && farFade > 0)
             ? wallGain * wallW * sight * (isMid ? 0.92 : 1.0)
@@ -538,12 +558,17 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
           const totalA = Math.min(1, realA + wallA);
           if (totalA <= 0.015) continue;
 
-          if (!holderUpdated) {
-            v.holder.updateMatrixWorld(false);
-            holderUpdated = true;
+          if (v.proxy) {
+            _tmp.fromArray(l.def.pos).applyMatrix4(v.holder.matrixWorld);
+            _col.copy(l.color);
+          } else {
+            if (!holderUpdated) {
+              v.holder.updateMatrixWorld(false);
+              holderUpdated = true;
+            }
+            l.sprite.getWorldPosition(_tmp);
+            _col.copy(l.sprite.material.color);
           }
-          l.sprite.getWorldPosition(_tmp);
-          _col.copy(l.sprite.material.color);
 
           if (inView) {
             const vz = (_tmp.x - camX) * _fwd.x + (_tmp.y - camY) * _fwd.y + (_tmp.z - camZ) * _fwd.z;
@@ -553,7 +578,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
               if (realA <= 0.01) {
                 sizePx = pairBasePx;
               } else {
-                const realPx = pointSizePxFromDepth(l.sprite.scale.x, vz, pxPerUnit);
+                const scale = v.proxy ? opts.glowScale(d3) : l.sprite.scale.x;
+                const realPx = pointSizePxFromDepth(scale, vz, pxPerUnit);
                 sizePx = wallA <= 0.001 ? realPx : realPx * realW + pairBasePx * wallW;
               }
               emitPoint(_tmp.x, _tmp.y, _tmp.z, _col.r, _col.g, _col.b, totalA, sizePx);
@@ -562,30 +588,6 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
           if (realA >= 0.05) {
             emitReflectProxy(_tmp.x, _tmp.y, _tmp.z, realA, _col);
-          }
-        }
-
-        // Fallback if a fleet visual has no mounted Rule 26 sprites (e.g. minimal mock visuals).
-        if (showWall && inView && farFade > 0 && !topLight && !midLight) {
-          const wallW = smooth(2 * NM * 1.05, 2 * NM * 1.6, d3);
-          const br = wallGain * wallW;
-          if (br > 0.015) {
-            const scaleY = s.spec.L / REF_L;
-            const topY = py + 11.78 * scaleY;
-            const midY = py + 9.78 * scaleY;
-            let sight = 1;
-            if (lineOfSight) {
-              _losPt[0] = px; _losPt[1] = topY; _losPt[2] = pz;
-              sight = lineOfSight(_losPt, s) ? 1 : 0;
-            }
-            if (sight > 0) {
-              const vz = dx * _fwd.x + (topY - camY) * _fwd.y + dz * _fwd.z;
-              if (vz > 0.5) {
-                const topC = s.status === 'trawling' ? _cGreen : _cRed;
-                emitPoint(px, topY, pz, topC.r, topC.g, topC.b, br, basePx);
-                emitPoint(px, midY, pz, _cWhite.r, _cWhite.g, _cWhite.b, br * 0.92, basePx * 0.92);
-              }
-            }
           }
         }
 
@@ -624,6 +626,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
         }
       }
 
+      sprites.length = reflectCount;
       hullMesh.count = instIdx;
       hullMesh.visible = instIdx > 0;
       if (instIdx > 0) {
