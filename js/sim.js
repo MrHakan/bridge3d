@@ -73,7 +73,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -798,12 +798,17 @@ export function createSession(area, opts = {}) {
   /**
    * Moves the frame to an origin near (lat, lon) on the guide's grid (a set-up's `rebaseGridDeg`),
    * carrying every position the session holds into it (js/rebase.js); then the scenario and `onRebase`
-   * are told. Returns the map, or null where that is the frame already.
+   * are told. Returns the map, or null where that is the frame already or the frame cannot move.
+   *
+   * Between latitudes a degree of longitude is not the same number of metres, so the move scales east
+   * distances by the ratio (`T.sx`, about 0.2% for 10′ of latitude at 36°N): the new frame's are the truer
+   * near her, and a pair of ships exactly at a threshold of the rules (a mile's CPA) can fall either side.
    */
   s.rebase = (lat, lon) => {
-    const to = rebaseFrame(lat, lon, o.rebaseGridDeg);
+    // Only where the frame can move (below), and to a frame there is.
+    const to = rebases ? rebaseFrame(lat, lon, o.rebaseGridDeg) : null;
     // Still the frame she is in (the grid's cell): nothing to move.
-    if (to.lat0 === s.projection.lat0 && to.lon0 === s.projection.lon0) return null;
+    if (!to || (to.lat0 === s.projection.lat0 && to.lon0 === s.projection.lon0)) return null;
     const T = frameShift(s.projection, to);
     const seen = new WeakSet();
     for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, s.passage]) shiftDeep(root, T, seen);
@@ -817,7 +822,8 @@ export function createSession(area, opts = {}) {
   // A rebasing area (its scenario's `rebases`: nothing of it fixed to the frame) moves the frame once she
   // is the guide's distance from its origin, or a set-up's `rebaseM`. Not in a multiplayer exercise,
   // whose stations share the host's frame, nor with a fishing fleet, whose agents keep their own.
-  const rebaseM = net || agents || !scenario.rebases ? 0 : (o.rebaseM ?? REBASE_GUIDE.radiusM);
+  const rebases = !net && !agents && !!scenario.rebases;
+  const rebaseM = rebases ? o.rebaseM ?? REBASE_GUIDE.radiusM : 0;
 
   /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
   s.end = (text) => s.result ?? finish('ended', text);

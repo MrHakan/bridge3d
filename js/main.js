@@ -370,7 +370,10 @@ function bindExercise() {
     if (app.net) return;
     $('#briefing').close();
     const r = app.ecdis.state.plan.route;
-    app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map((w) => ({ ...w })) } : null };
+    // The waypoints in the frame the session starts in: the area's, where the passage has moved it.
+    const P = app.session?.projection, A = app.area?.projection;
+    const at = (w) => { if (!P || !A || P === A) return { ...w }; const [e, n] = A.toEN(...P.toLatLon(w.e, w.n)); return { ...w, e, n }; };
+    app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map(at) } : null };
     await startSession({ ...app.opts, familiarise: true });
   });
   $('#brief-start').addEventListener('click', () => beginExercise());

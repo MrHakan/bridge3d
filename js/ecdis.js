@@ -282,8 +282,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   /**
    * The session's frame has moved (js/rebase.js): the view's centre, a pan under way and the route go
-   * with it. The route is built again in the new frame; the monitor stays on the leg it was on, and a
-   * check's result stands.
+   * with it. The route is built again in the new frame; the monitor stays on the leg it was on (by the
+   * leg, not the element's index: a turn's arc can come or go with the scale), and a check's result stands.
    */
   function shiftFrame(T, P) {
     st.view.ce = T.e(st.view.ce); st.view.cn = T.n(st.view.cn);
@@ -293,7 +293,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (!r) return;
     const was = p.monitor, selected = p.selected, checks = p.checks, info = p.info, html = out.check.innerHTML;
     setRoute(buildRoute(r.waypoints.map((w) => ({ ...w, e: T.e(w.e), n: T.n(w.n) })), { name: r.name }));
-    if (was && p.monitor && p.route.elements.length === r.elements.length) { p.monitor.index = was.index; p.monitor.finished = was.finished; }
+    const el = was && r.elements[was.index], els = p.route.elements;
+    if (el && p.monitor) {
+      // The same element (a leg, or the turn after it); a turn that is gone, the leg it led onto.
+      let k = els.findIndex((x) => x.leg === el.leg && x.type === el.type);
+      if (k < 0) k = els.findIndex((x) => x.type === 'leg' && x.leg === el.leg + 1);
+      if (k >= 0) p.monitor.index = k;
+      p.monitor.finished = was.finished;
+    }
     p.selected = selected;
     shiftDeep(checks, T);
     p.checks = checks;

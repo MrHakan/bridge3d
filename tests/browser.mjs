@@ -989,17 +989,27 @@ try {
       bridge3d.ecdis.setRoute(buildRoute([{ e: e - 2000, n, name: 'A' }, { e: e + 3000, n: n + 50, name: 'B' }, { e: e + 9000, n: n + 2000, name: 'C' }, { e: e + 20000, n: n - 1000, name: 'D' }], { name: 'Ocean test' }));
       bridge3d.ecdis.state.plan.monitor.selectWaypoint(2);
     });
+    // The graticule on the chart, and true trails on the radar.
+    await page.evaluate(() => { bridge3d.ecdis.state.settings.graticule = true; Object.assign(bridge3d.radar.state, { trails: 3, trailMode: 'T' }); });
     await page.waitForTimeout(T(300));
     const before = await picture();
-    // Three moves of the frame, each a long way from her (as a test can ask).
-    await page.evaluate(() => {
-      const s = bridge3d.session, [la, lo] = s.projection.toLatLon(s.own.e, s.own.n);
-      s.rebase(la + 0.25, lo - 0.3); s.rebase(la - 0.4, lo + 0.5); s.rebase(la, lo + 0.1);
-    });
-    await page.waitForTimeout(T(600));
+    assert.match(before.ecdis, /^3[56]°\d\d\.\d{3}'N02[45]°\d\d\.\d{3}'W$/);
+    assert.match(before.radar, /^3[56]°.*N 02[45]°.*W$/, `the radar's position: ${before.radar}`);
+    // Three moves of the frame, each a long way from her (as a test can ask), each drawn before the next.
+    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * 111320;
+    for (const [dlat, dlon] of [[0.25, -0.3], [-0.4, 0.5], [0, 0.1]]) {
+      await page.evaluate(([dlat, dlon]) => {
+        const s = bridge3d.session, [la, lo] = s.projection.toLatLon(s.own.e, s.own.n);
+        s.rebase(la + dlat, lo + dlon);
+      }, [dlat, dlon]);
+      await page.waitForTimeout(T(300));
+      const now = await picture();
+      assert.ok(now.ecdis === before.ecdis && now.radar === before.radar && apart(now.own, before.own) < 1e-3, `after the move by ${dlat}°, ${dlon}°`);
+      const chart = await canvasStats(page, '#ecdis-panel canvas');
+      assert.ok(chart.colours > 4, `chart colours ${chart.colours} after the move by ${dlat}°, ${dlon}°`);
+    }
     const after = await picture();
     assert.equal(after.rev, before.rev + 3);
-    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * 111320;
     assert.ok(apart(before.own, after.own) < 1e-3, 'own ship stays where she is');
     assert.equal(after.ships.length, before.ships.length);
     for (const [i, t] of before.ships.entries()) assert.ok(t[0] === after.ships[i][0] && apart(t.slice(1), after.ships[i].slice(1)) < 1e-3);
@@ -1007,13 +1017,15 @@ try {
     assert.equal(after.plan.length, 4);
     for (const [i, w] of before.plan.entries()) assert.ok(apart(w, after.plan[i]) < 1e-3, `waypoint ${i} stays where it was`);
     assert.ok(before.leg > 0 && after.leg === before.leg, `the monitor stays on its leg: ${before.leg} → ${after.leg}`);
-    assert.equal(after.radar, before.radar);
-    assert.match(after.ecdis, /^3[56]°\d\d\.\d{3}'N0(19|20)°\d\d\.\d{3}'W$/);
-    const chart = await canvasStats(page, '#ecdis-panel canvas');
-    assert.ok(chart.colours > 4, `chart colours ${chart.colours}`);
     const v = await page.evaluate(() => ({ failed: bridge3d.view3d?.failed }));
     assert.equal(v.failed, false);
-    await page.evaluate(() => { bridge3d.session.paused = false; });
+    // Familiarising with the plan: a session from the area's own frame, the waypoints where they were.
+    await page.evaluate(() => document.getElementById('briefing').showModal());
+    await page.click('#brief-familiarise');
+    await page.waitForFunction((rev) => bridge3d.session.familiarise && bridge3d.session.frameRev === 0 && bridge3d.ecdis.state.plan.route, after.rev, { timeout: T(30000) });
+    const fam = await picture();
+    assert.equal(fam.plan.length, 4);
+    for (const [i, w] of before.plan.entries()) assert.ok(apart(w, fam.plan[i]) < 1e-3, `waypoint ${i} where it was when familiarising`);
   });
 
   await step('offline: the service worker caches the shell and the app starts offline', async () => {

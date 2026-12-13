@@ -366,14 +366,18 @@ cases (one to three ships that hold their course and speed), as tabulated by
 Sawada, Sato & Majima (2021). Pick the case in the setup dialog.
 
 `?area=ocean` opens an **open ocean passage** with no end: deep water at a
-notional position (36°N 020°W), heading 090° with traffic from every quarter
+notional position (36°N 025°W), heading 090° with traffic from every quarter
 spawned round her as she goes. It is a test bed for long passages and is not in
 the setup dialog yet. A local chart frame is only true for a few tens of
 kilometres, so here the frame moves with her (`js/rebase.js`): once she is 10 nm
 from its origin a new origin is taken near her and every position the session
 holds (ships and their routes, ARPA tracks, AIS targets, her track, the replay)
 is carried into it exactly. Nothing moves on the Earth, and the ECDIS, the radar
-trails and the plan follow.
+trails and the plan follow. A move to another latitude scales east distances by
+the new frame's truer one (about 0.2% for 10′ of latitude), so a debrief's
+clearances can differ by a metre or two from a run without moves; the ships,
+outcomes and grades do not. Multiplayer and fishing-fleet sessions keep a fixed
+frame for now.
 
 ![Radar in open water on Imazu case 16: three ships converging with relative vectors](docs/readme/targets-imazu.webp)
 *Imazu case 16 on the radar, relative vectors on.*

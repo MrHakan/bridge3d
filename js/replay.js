@@ -85,9 +85,10 @@ const sideWords = (v) => { const r = Math.round(v); return r > 0 ? `${r}° S` : 
  * (in world metres; the draw maps them): one pass over the traffic entries.
  */
 function gatherTrails(record, idx) {
-  // Keyed on the sample itself: once the recorder drops its oldest samples an index is another one.
-  if (cache.trailRecord === record && cache.trailSample === record.samples[idx]) return;
-  cache.trailRecord = record; cache.trailSample = record.samples[idx];
+  // Keyed on the sample itself: once the recorder drops its oldest samples an index is another one;
+  // and on the recorder's frame, which a move of the session's frame (js/rebase.js) changes in place.
+  if (cache.trailRecord === record && cache.trailSample === record.samples[idx] && cache.trailRev === record.frameRev) return;
+  cache.trailRecord = record; cache.trailSample = record.samples[idx]; cache.trailRev = record.frameRev;
   const S = record.samples, tr = S[idx].traffic, n = tr.length / 4, from = Math.max(0, idx - TRAIL);
   if (cache.trailLen.length < n) cache.trailLen = new Int32Array(n);
   if (cache.trailXY.length < n * (TRAIL + 1) * 2) cache.trailXY = new Float64Array(n * (TRAIL + 1) * 2);

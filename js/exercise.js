@@ -212,6 +212,8 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
     },
     /** Carries the samples and events into a moved frame (js/rebase.js): `T` its map, `seen` the rebase's. */
     shift(T, seen) {
+      // A replay's drawing that keeps its samples' positions draws them again (js/replay.js).
+      rec.frameRev = (rec.frameRev ?? 0) + 1;
       for (const x of rec.samples) {
         x.e = T.e(x.e); x.n = T.n(x.n);
         const a = x.traffic;
