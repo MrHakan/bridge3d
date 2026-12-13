@@ -13,7 +13,8 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 // 6: the fleet's agents (js/fleet-agents.js): a vessel the host's traffic takes from them carries her
 //    agent's id, so every station leaves that craft out of the fleet it draws; stow nets as a gear.
 // 7: a stow-net string carries how many nets it has, so every station draws the host's.
-export const NET_VERSION = 7;
+// 8: the fictional strait is gone; an older host's exercise there would ask for a chart this station lacks.
+export const NET_VERSION = 8;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */

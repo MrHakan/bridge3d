@@ -159,7 +159,7 @@ export function createDsc({
   let cs = watch ? watch.cs : COAST[areaId] ? { ...COAST[areaId] } : null;
   const mrcc = watch?.mrcc ?? cs?.mrcc ?? (atl ? 'MRCC DELGADA' : 'MRCC ANKARA');
   // In VHF range of a coast station: in the basin, of any of its sites within that site's listed range.
-  const reaches = (st, p) => !!st && (st.lat === null || (st.sites ? medReaches(st, p.lat, p.lon) : distNm(p, st) <= DSC_GUIDE.rangeNm));
+  const reaches = (st, p) => !!st && (st.sites ? medReaches(st, p.lat, p.lon) : distNm(p, st) <= DSC_GUIDE.rangeNm);
   const inRange = (p) => reaches(cs, p);
   let watchedAt = { lat: at.lat, lon: at.lon };
   const note = (text) => record?.event(clock(), 'note', `VHF DSC: ${text}`);

@@ -585,7 +585,7 @@ export function createAnchors(o) {
       }
     } else if (!held) stillFor = 0;
     // At anchor until no anchor is on the bottom: weighing one with the other still down, she is at anchor.
-    if (own.status === 'anchored' && !down) own.status = own.underwayStatus ?? 'underway';
+    if (own.status === 'anchored' && !down) own.status = 'underway';
   }
 
   function horizontalReach(a) {

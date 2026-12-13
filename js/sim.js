@@ -15,7 +15,7 @@ import { markWarnings } from './chart/iala.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { insideRings } from './chart/grid.js';
 import { laneRoute } from './route.js';
-import { loadingCondition, keelClearance, RHO_SW, KEEL_GUIDE } from './keel.js';
+import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
@@ -222,9 +222,7 @@ export function createSession(area, opts = {}) {
   spec.T = Math.round(keel.mean * 100) / 100;
   const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
   own.id = -1;
-  // Under way she is that again whenever she weighs anchor.
-  own.underwayStatus = 'underway';
-  own.status = own.underwayStatus;
+  own.status = 'underway';
   own.entryId = colregEntryId(spec, own.status);
   // The tide where the area has one (the Dover Strait): springs or neaps and the time of HW from the
   // seed, on the host's clock in a multiplayer run. Its stream scales and turns the scenario's current,
@@ -517,7 +515,7 @@ export function createSession(area, opts = {}) {
   // The NAVTEX receiver; with the warning set up, the run's container on her passage and the unlit light.
   const navWarn = o.navtex === 'warning' && !s.familiarise;
   // In open water the container lies ahead on her heading.
-  const navAhead = navWarn ? hazardAhead({ scenario, areaId: area.id, own, seed })
+  const navAhead = navWarn ? hazardAhead({ scenario, own, seed })
     ?? { e: own.e + Math.sin(own.heading * RAD) * NAVTEX_GUIDE.aheadM, n: own.n + Math.cos(own.heading * RAD) * NAVTEX_GUIDE.aheadM } : null;
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
@@ -534,7 +532,7 @@ export function createSession(area, opts = {}) {
   const dscMode = ['receive', 'false', 'position'].includes(o.dsc) && !s.familiarise ? o.dsc : 'off';
   const casualtyAt = (() => {
     if (dscMode !== 'receive') return null;
-    const h = hazardAhead({ scenario, areaId: area.id, own, seed: seed ^ 0xd5c, ahead: 7400 });
+    const h = hazardAhead({ scenario, own, seed: seed ^ 0xd5c, ahead: 7400 });
     const e = h?.e ?? own.e + Math.sin(own.heading * RAD) * 7400, n = h?.n ?? own.n + Math.cos(own.heading * RAD) * 7400;
     const [lat, lon] = area.projection.toLatLon(e, n);
     return { lat, lon };
