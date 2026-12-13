@@ -3,9 +3,9 @@
 A desktop ship's-bridge simulator in the browser: an **ECDIS** laid out like a
 type-approved chart system, an **X-band radar PPI** and the **3D view from the
 bridge windows**, all driven by one ship and traffic simulation. Sail a
-fictional strait, the **Istanbul** and **Çanakkale Straits** built from
-OpenStreetMap and EMODnet data, or the open sea through the **Imazu encounter
-cases**.
+fictional strait, the **Istanbul** and **Çanakkale Straits** and the **Strait
+of Gibraltar** built from OpenStreetMap and EMODnet data, or the open sea
+through the **Imazu encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
@@ -573,6 +573,12 @@ The debrief grades:
 
 These times are this simulator's.
 
+In the Strait of Gibraltar the same choice adds **GIBREP**, the strait's
+reporting system (IMO MSC.300(87)): eastbound, report to Tangier Traffic on
+channel 69 on crossing 005°58′W; westbound, to Tarifa Traffic on channel 10 on
+crossing 005°15′W; keep the RT on that channel through the area. West of the
+area there is no one to report to, and a call is told to report on entering it.
+
 ## Exercise: briefing, familiarisation, debrief
 
 A run follows the brief → familiarise → run → debrief shape that STCW Code
@@ -688,16 +694,23 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul and Çanakkale data © OpenStreetMap
-contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The Çanakkale
-Strait's traffic separation scheme is the exercise's own, laid along the
-mid-channel axis, not the charted one.
+modelled and how to rebuild them. Istanbul, Çanakkale and Gibraltar data ©
+OpenStreetMap contributors (ODbL 1.0) and EMODnet Bathymetry (CC BY 4.0). The
+Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
+the mid-channel axis, not the charted one.
+
+The **Strait of Gibraltar** is an eastbound transit from the Atlantic past
+Tarifa to Europa Point in the charted scheme, with the east-going current
+behind her, across the high-speed craft from Tarifa and Algeciras to Tangier
+and Ceuta and the ro-pax to Tanger Med. Tarifa Traffic keeps the VHF DSC watch,
+Tarifa NAVTEX (G) the broadcasts and MRCC Tarifa the search and rescue.
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
-the Istanbul and Çanakkale charts framed where they lie, and a *Training
+the Istanbul and Çanakkale charts framed where they lie, the Strait of
+Gibraltar in an inset in its lower-left corner, and a *Training
 waters* column with the fictional strait and the open sea, which shows the
 chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
-chart comes from `data/areas/previews.json`, a 24 kB file built by
+chart comes from `data/areas/previews.json`, a 28 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
@@ -781,5 +794,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL) and
 EMODnet (CC BY 4.0) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul and Çanakkale area files are derivative
-databases under the ODbL 1.0.
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale and Gibraltar area files are
+derivative databases under the ODbL 1.0.

@@ -6770,6 +6770,8 @@ html[data-daylight="night"] #vhf-send:hover {
 }
 /* Keep Istanbul's tag inside the Marmara overview, clear of the Training Waters border. */
 .area-chart.on-chart .area-card[data-area="istanbul"] .area-name { left: auto; right: -1px; }
+/* A far area's inset (the Strait of Gibraltar): its tag inside its top-left corner, as an inset's title. */
+.area-chart.on-chart .area-card.far .area-name { bottom: auto; top: 2px; left: 2px; font-size: 9.5px; }
 .area-chart.on-chart .area-card:hover .area-name { border-color: #7ccbf8; color: #eef6fc; }
 .area-chart.on-chart .area-card:has(input:checked) .area-name { background: #174c6e; color: #ffffff; border-color: #52b8f5; }
 .area-caption {
@@ -8090,7 +8092,7 @@ html[data-daylight="night"] .dsc-screen select option { background: #120c0e; col
 .dsc-chans {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(13, minmax(0, 1fr));
   gap: 3px;
   margin-bottom: 7px;
 }

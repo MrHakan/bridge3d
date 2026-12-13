@@ -103,6 +103,46 @@ scripts/fetch-canakkale.sh                        # into ~/Projects/_work/bridge
 node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 ```
 
+## Strait of Gibraltar
+
+Built by the same pipeline (`GIBRALTAR` settings), from Cape Trafalgar's
+longitude to past Europa Point (35.70–36.25°N, 6.05–5.10°W, 84 × 60 km):
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights, wrecks | OpenStreetMap (ODbL) | As for Istanbul. The south cardinal's composite character reads `Q(6)+LFl`. |
+| Traffic separation scheme | OpenStreetMap (ODbL) | The charted scheme (COLREG.2/Circ.58): its lanes, zones and precautionary areas. Its lanes run east and west; the chart's `north` lane is the eastbound one and each lane is named by the way it runs. |
+| Anchorages | OpenStreetMap; **the exercise's** in the bay | OpenStreetMap has one, off Morocco. The Bay of Gibraltar's three (east of the Rock, west of the harbour, off Algeciras) are drawn by the exercise after the ports' and are marked so. |
+| Depths | EMODnet Bathymetry DTM (CC BY 4.0) | EMODnet's throughout, with no modelled strait: the channel is 300–900 m deep and EMODnet resolves it. A taper towards the shore where its cells read too shallow. The runtime grid is 150 m and the soundings sit 600 m apart. |
+
+The exercise's passage starts west of the GIBREP meridian (005°58′W) on the
+line of the eastbound lane and ends past the scheme's eastern end, clear of
+Europa Point (about 60 km). The surface current is the Atlantic inflow, east
+into the Mediterranean: about 2 kn in the Tarifa narrows (1.2–2.6 kn, faster
+where the strait narrows), fading out over 12 km beyond the axis' ends. The
+real current swings with the tide (about ±1 kn, half-daily) and the wind, and
+turns west at times; this is a mean.
+
+The traffic: lane ships (6, 10, 14 by density), high-speed craft on Tarifa–
+Tangier and Algeciras–Ceuta at 30–36 kn, a ro-pax Algeciras–Tanger Med out of
+the bay clear of Punta Carnero, fishing vessels between the lanes and the
+shelf, and anchored ships in the anchorages. The crossings start off each
+harbour's mouth, where the grid has water for a hull.
+
+GIBREP (IMO MSC.300(87)): eastbound ships report to Tangier Traffic on
+channel 69 on crossing 005°58′W, westbound ships to Tarifa Traffic on
+channel 10 on crossing 005°15′W, and keep watch on that channel through the
+area. Tarifa Traffic (MRCC Tarifa, MMSI 002240994) keeps the VHF DSC watch;
+Tarifa NAVTEX (G, 518 kHz, from 0100 UTC every 4 h) numbers its warnings
+NR-n/yyyy.
+
+To rebuild:
+
+```sh
+scripts/fetch-gibraltar.sh                        # into ~/Projects/_work/bridge3d/src-gibraltar
+node --max-old-space-size=8000 scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
+```
+
 ## Presentation
 
 `js/chart/s52.js` holds the S-52 day, dusk and night colour tables and the

@@ -50,8 +50,8 @@ export const DSC_DRILLS = Object.freeze({
   position: 'VHF DSC: no GNSS position, enter it by hand'
 });
 
-/** The RT channels on the set's quick list (70 is DSC only). */
-export const DSC_CHANNELS = Object.freeze([16, 6, 8, 10, 11, 12, 13, 14, 67, 72, 73, 77]);
+/** The RT channels on the set's quick list (70 is DSC only): 10 and 69 are GIBREP's (Tarifa, Tangier). */
+export const DSC_CHANNELS = Object.freeze([16, 6, 8, 10, 11, 12, 13, 14, 67, 69, 72, 73, 77]);
 /** Call categories for individual and all-ships calls. */
 export const DSC_CATEGORIES = Object.freeze({ routine: 'Routine', safety: 'Safety', urgency: 'Urgency' });
 
@@ -59,12 +59,15 @@ export const DSC_CATEGORIES = Object.freeze({ routine: 'Routine', safety: 'Safet
 const COAST = {
   istanbul: { name: 'ISTANBUL RADIO', mmsi: '002711000', lat: 41.1175, lon: 28.9411, mrcc: 'MRCC ANKARA' },
   canakkale: { name: 'CANAKKALE RADIO', mmsi: '002714000', lat: 40.1333, lon: 26.4, mrcc: 'MRCC ANKARA' },
+  // MRCC Tarifa keeps the VHF DSC watch for the strait (Tarifa Traffic, MMSI 002240994; ALRS, GMDSS.1/Circ.22).
+  gibraltar: { name: 'TARIFA TRAFFIC', mmsi: '002240994', lat: 36.0167, lon: -5.5833, mrcc: 'MRCC TARIFA' },
   fictional: { name: 'STRAIT RADIO', mmsi: '009990000', lat: null, lon: null, mrcc: 'MRCC DELGADA' }
 };
 /** The vessel in distress: a fishing vessel, by area. */
 const CASUALTY = {
   med: { names: ['YILDIZ REIS', 'KAPTAN ALI', 'DENIZ YILDIZI', 'SAFAK REIS'], mid: '271', call: 'TC', pob: [3, 6] },
-  atl: { names: ['MORNING TIDE', 'SANTA LUZIA', 'MAR AZUL', 'ESTRELA DO NORTE'], mid: '263', call: 'CU', pob: [4, 8] }
+  atl: { names: ['MORNING TIDE', 'SANTA LUZIA', 'MAR AZUL', 'ESTRELA DO NORTE'], mid: '263', call: 'CU', pob: [4, 8] },
+  esp: { names: ['NUEVO SAN PEDRO', 'HERMANOS PEREZ', 'VIRGEN DEL MAR', 'PUNTA PALOMA'], mid: '224', call: 'EA', pob: [3, 7] }
 };
 
 const RAD = Math.PI / 180;
@@ -176,7 +179,7 @@ export function createDsc({
   // The receive drill: a fishing vessel's alert, then her MAYDAY on 16; the coast station
   // acknowledges in one run in two where there is one.
   if (mode === 'receive' && casualtyAt) {
-    const k = CASUALTY[atl ? 'atl' : 'med'];
+    const k = CASUALTY[atl ? 'atl' : at.lon < 0 ? 'esp' : 'med'];
     const name = k.names[Math.floor(rng() * k.names.length)];
     const natures = ['flooding', 'fire', 'adrift', 'sinking'];
     dsc.casualty = {

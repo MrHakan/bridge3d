@@ -4,12 +4,14 @@
 //   node scripts/build-areas.mjs fictional
 //   node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
 //   node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
+//   node scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
 //
-// The Istanbul and Çanakkale sources come from scripts/fetch-istanbul.sh and
-// scripts/fetch-canakkale.sh (OSM coastline and seamarks, EMODnet DTM). Depths
-// inside each strait are MODELLED from the distance to the OSM coastline and an
-// along-strait axis depth profile, then blended into the EMODnet DTM offshore:
-// they are approximate and must never be used for navigation.
+// The sources come from scripts/fetch-istanbul.sh, fetch-canakkale.sh and
+// fetch-gibraltar.sh (OSM coastline and seamarks, EMODnet DTM). Depths inside
+// the Turkish Straits are MODELLED from the distance to the OSM coastline and an
+// along-strait axis depth profile, then blended into the EMODnet DTM offshore;
+// the Strait of Gibraltar's are EMODnet's. All are approximate and must never
+// be used for navigation.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readTiff } from './tiff.mjs';
@@ -31,7 +33,7 @@ const reversePairs = (pts) => { const out = []; for (let k = pts.length - 2; k >
 /* ── Shared chart stage ─────────────────────────────────────────────────
    Input: a 25 m node grid with `seabed` (m; negative under water) and `land`
    (signed distance in metres, negative on land). Output: the chart JSON. */
-function chartFrom({ grid, seabed, land, step }) {
+function chartFrom({ grid, seabed, land, step }, soundCell = 300) {
   const { cols, rows, e0, n0 } = grid;
   const G = (data) => ({ e0, n0, step, cols, rows, data });
   // Land: inside where the signed distance is negative.
@@ -49,9 +51,9 @@ function chartFrom({ grid, seabed, land, step }) {
       .filter((r) => Math.abs(ringArea(r)) > 1500)
       .map(flat);
   }
-  // Soundings: the shoalest node per 300 m cell, at least 40 m off the shore;
-  // `level` is the coarsest spacing (m) at which it is still the cell's shoalest.
-  const cell = Math.round(300 / step);
+  // Soundings: the shoalest node per `soundCell` m cell (300 m; wider in a large, deep area),
+  // at least 40 m off the shore; `level` is the coarsest spacing (m) at which it is still the cell's shoalest.
+  const cell = Math.round(soundCell / step);
   const best = new Map();
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -63,8 +65,8 @@ function chartFrom({ grid, seabed, land, step }) {
     }
   }
   const pts = [...best.values()];
-  const levelOf = new Map(pts.map((p) => [p, 300]));
-  for (const spacing of [600, 1200, 2400]) {
+  const levelOf = new Map(pts.map((p) => [p, soundCell]));
+  for (const spacing of [600, 1200, 2400].filter((x) => x > soundCell)) {
     const c = Math.round(spacing / step);
     const top = new Map();
     for (const p of pts) {
@@ -119,7 +121,11 @@ export function lightCharacter(tags, prefix = 'seamark:light:', fix = {}) {
   let group = tags[`${prefix}group`] ?? null;
   if (group && kind !== 'Mo' && !/^\d+(\+\d+)*$/.test(group)) group = null;
   const period = tags[`${prefix}period`];
-  const extra = fix.extra ?? '';
+  let extra = fix.extra ?? '';
+  // A south cardinal's composite character tagged whole ('Q+LFl' or 'VQ+LFl', group 6): the group
+  // belongs to the quick flashes, as in the chart's Q(6)+LFl.
+  const composite = /^(V?Q)\+LFl$/.exec(kind);
+  if (composite) { kind = composite[1]; if (!extra) extra = '+LFl'; }
   const chart = `${kind}${group ? `(${group})` : ''}${extra} ${letters}${period ? ` ${period}s` : ''}`;
   const sequence = tags[`${prefix}sequence`] ?? null;
   try { parseLight(chart, sequence); } catch (err) { console.warn(`  light skipped: ${chart} (${err.message})`); return null; }
@@ -277,6 +283,41 @@ const CANAKKALE = {
   // strait axis (axisScheme) rather than mixing them with a fragment of the charted one.
   tss: 'axis', gridFactor: 3,
   notice: 'Coastline and aids from OpenStreetMap; depths modelled and approximate; the traffic separation scheme is the exercise\'s, laid along the mid-channel axis, not the charted one. Not for navigation.'
+};
+
+/* ── Strait of Gibraltar (the same pipeline, EMODnet depths throughout) ───── */
+
+/**
+ * The Strait of Gibraltar: from Cape Spartel and Cape Trafalgar to Europa Point and Ceuta, with
+ * the Bay of Gibraltar. 14 km wide at its narrowest and 300 to 900 m deep, so EMODnet's DTM
+ * gives the depths throughout (no modelled axis profile). The axis runs west to east: the
+ * scheme's lanes are told apart along it, eastbound (the southern lane) and westbound.
+ */
+const GIBRALTAR = {
+  id: 'gibraltar', label: 'Strait of Gibraltar',
+  origin: { lat: 35.95, lon: -5.60 },
+  bounds: { e0: -40000, e1: 44000, n0: -27000, n1: 32500 },
+  axisDepth: () => 300,
+  outside: () => true,
+  // Distance from the shore measured out to mid-strait (7 km and more), not stopped at 2.6 km.
+  wide: true,
+  // The Rif and the Rock: land up to 900 m (Jebel Musa is 851 m).
+  landMax: 900,
+  axisCentreM: 3000, axisSmoothW: 40,
+  axisEnds: [[35.90, -5.98], [35.99, -5.20]],
+  // Lanes along the axis (west to east) are 'north' in the chart's terms; `bound` names them.
+  flow: [1, 0], laneNames: { north: 'eastbound', south: 'westbound' }, joinLanes: true,
+  bridges: {},
+  // The Bay of Gibraltar's anchorages, after the ports' (OpenStreetMap has only one, off Morocco): east
+  // of the Rock, the western one in the bay off the harbour and Algeciras's, clear of the bay's canyon.
+  anchorages: [
+    { name: 'Gibraltar Eastern Anchorage', ring: [[36.160, -5.330], [36.160, -5.312], [36.115, -5.312], [36.115, -5.330]], info: 'Exercise anchorage, approximate' },
+    { name: 'Gibraltar Western Anchorage', ring: [[36.155, -5.380], [36.155, -5.368], [36.125, -5.368], [36.125, -5.380]], info: 'Exercise anchorage, approximate' },
+    { name: 'Algeciras Anchorage', ring: [[36.130, -5.425], [36.130, -5.405], [36.100, -5.405], [36.100, -5.425]], info: 'Exercise anchorage, approximate' }
+  ],
+  tss: 'charted', gridFactor: 4, soundCell: 600,
+  depthNote: 'Depths are EMODnet\'s throughout, with a taper towards the shore where its cells read too shallow.',
+  notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
 };
 
 /**
@@ -449,6 +490,14 @@ function buildStrait(src, cfg) {
       if (!sign[kk]) { sign[kk] = sign[k]; queue.push(kk); }
     }
   }
+  // A wide strait: water past CAP takes its chamfer distance from the land (within 8 %), so the
+  // half-width and the axis see the middle of the strait.
+  if (cfg.wide) {
+    const seed = new Uint8Array(N);
+    for (let k = 0; k < N; k++) seed[k] = sign[k] < 0 ? 1 : 0;
+    const far = distanceTransform(seed, cols, rows, step);
+    for (let k = 0; k < N; k++) if (sign[k] > 0 && dist[k] >= CAP) dist[k] = Math.max(CAP, far[k]);
+  }
   const land = new Float32Array(N);
   for (let k = 0; k < N; k++) land[k] = sign[k] * dist[k];
   // Water pockets cut off from the open sea come from stray coastline ways
@@ -539,12 +588,12 @@ function buildStrait(src, cfg) {
         seabed[k] = -Math.max(0.6, depth * (1 - w) + open * w);
       } else {
         const dl = -land[k];
-        seabed[k] = Math.min(450, Math.max(1.2 + 0.05 * dl, Math.max(0, em) * smooth(0, 160, dl)));
+        seabed[k] = Math.min(cfg.landMax ?? 450, Math.max(1.2 + 0.05 * dl, Math.max(0, em) * smooth(0, 160, dl)));
       }
     }
   }
   console.log(`${id}: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  const chart = chartFrom({ grid, seabed, land, step });
+  const chart = chartFrom({ grid, seabed, land, step }, cfg.soundCell);
 
   // Strait axis: the cheapest water path from the southern end of the strait to
   // the northern when every step costs more the closer it runs to the shore, so it
@@ -641,12 +690,17 @@ function buildStrait(src, cfg) {
       if (type === 'separation_zone') tss.zones.push(pts.slice(0, -2));
       else if (type === 'separation_boundary') tss.boundaries.push(pts);
       else if (type === 'separation_line') tss.lines.push(pts);
-      else if (type === 'separation_lane' && !t.note) tss.lanes.push({ direction: pts[pts.length - 1] > pts[1] ? 'north' : 'south', line: pts });
+      else if (type === 'separation_lane' && !t.note) {
+        // 'north' is along the axis (northward in the Turkish Straits, eastward where cfg.flow says so).
+        const [fe, fn] = cfg.flow ?? [0, 1];
+        const ahead = (pts[pts.length - 2] - pts[0]) * fe + (pts[pts.length - 1] - pts[1]) * fn > 0;
+        tss.lanes.push({ direction: ahead ? 'north' : 'south', line: pts });
+      }
       continue;
     }
     if (!inside(at)) continue;
     const [e, n] = at.map(Math.round);
-    if (type === 'anchorage' && el.geometry) { anchorages.push({ name: nameOf(t), ring: line(el).slice(0, -2), info: t['seamark:information'] ?? null }); continue; }
+    if (type === 'anchorage' && el.geometry && el.geometry.length >= 4) { anchorages.push({ name: nameOf(t), ring: line(el).slice(0, -2), info: t['seamark:information'] ?? null }); continue; }
     if (type === 'wreck') { wrecks.push({ e, n, category: t['seamark:wreck:category'] ?? 'dangerous' }); continue; }
     const cls = type.split('_')[0], key = `seamark:${type}`;
     let cat = type.slice(cls.length + 1);
@@ -725,6 +779,18 @@ function buildStrait(src, cfg) {
   const wetTowers = bridges.flatMap((b) => b.foundations ?? []);
   for (const b of bridges) if (b.towers) console.log(`${id}: ${b.name}, towers ${b.towers.map(([e, n]) => (waterAt(e, n) ? 'in the water' : 'ashore')).join(' and ')}`);
   if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis, wetTowers));
+  // A scheme charted in pieces (across a precautionary area): each direction's pieces joined in
+  // the order of its flow, so a lane is one line.
+  if (cfg.joinLanes) {
+    const [fe, fn] = cfg.flow ?? [0, 1];
+    const along = (l) => l.line[0] * fe + l.line[1] * fn;
+    tss.lanes = ['north', 'south'].map((direction) => {
+      const parts = tss.lanes.filter((l) => l.direction === direction).sort((a, b) => (along(a) - along(b)) * (direction === 'north' ? 1 : -1));
+      return parts.length ? { direction, line: parts.flatMap((l) => l.line) } : null;
+    }).filter(Boolean);
+  }
+  if (cfg.laneNames) for (const l of tss.lanes) l.bound = cfg.laneNames[l.direction];
+  for (const a of cfg.anchorages ?? []) anchorages.push({ name: a.name, ring: a.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round), info: a.info, exercise: true });
 
   const json = {
     id, label: cfg.label, kind: 'real', origin,
@@ -732,7 +798,7 @@ function buildStrait(src, cfg) {
     attribution: [
       'Coastline, seamarks, bridges: © OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright).',
       'Offshore depths and land heights: EMODnet Bathymetry Consortium, EMODnet Digital Bathymetry (DTM), CC BY 4.0.',
-      'Depths inside the strait are modelled from the distance to the coastline and an approximate axis depth profile.'
+      cfg.depthNote ?? 'Depths inside the strait are modelled from the distance to the coastline and an approximate axis depth profile.'
     ],
     fetched: meta.fetched,
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
@@ -746,13 +812,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  if (srcAt >= 0 && which.filter((id) => id === 'istanbul' || id === 'canakkale').length !== 1) {
-    throw new Error('--src names the sources of one strait: give exactly one of istanbul or canakkale with it');
+  if (srcAt >= 0 && which.filter((id) => id === 'istanbul' || id === 'canakkale' || id === 'gibraltar').length !== 1) {
+    throw new Error('--src names the sources of one strait: give exactly one of istanbul, canakkale or gibraltar with it');
   }
-  for (const id of which.length ? which : ['fictional', 'istanbul', 'canakkale']) {
+  for (const id of which.length ? which : ['fictional', 'istanbul', 'canakkale', 'gibraltar']) {
     if (id === 'fictional') buildFictional();
     else if (id === 'istanbul') buildStrait(src, ISTANBUL);
     else if (id === 'canakkale') buildStrait(srcAt >= 0 ? src : `${src}-canakkale`, CANAKKALE);
+    else if (id === 'gibraltar') buildStrait(srcAt >= 0 ? src : `${src}-gibraltar`, GIBRALTAR);
     else throw new Error(`Unknown area ${id}`);
   }
 }

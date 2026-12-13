@@ -1514,6 +1514,56 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('Strait of Gibraltar: from its inset on the start chart; the charted scheme, high-speed craft, chart, radar and 3D; GIBREP on 69 past 005°58′W', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="gibraltar"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="gibraltar"])');
+    assert.match(await page.textContent('#area-caption'), /Tarifa to Europa Point/);
+    assert.equal(await page.isVisible('[data-choice="vts"]'), true);
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-tasks'), /GIBREP.*005°58′W, report to TANGIER TRAFFIC on channel 69/);
+    await startBriefed(page);
+    await ready(page);
+    const { hsc, ...s } = await page.evaluate(() => ({
+      area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source ?? 'charted',
+      lanes: bridge3d.area.chart.tss.lanes.length, hsc: bridge3d.session.traffic.ships.filter((t) => t.hsc).length
+    }));
+    assert.deepEqual(s, { area: 'gibraltar', name: 'Strait of Gibraltar', tss: 'charted', lanes: 2 });
+    assert.ok(hsc >= 1, `${hsc} high-speed craft`);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
+    const chart = await canvasStats(page, '#ecdis-panel canvas');
+    assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+    const radar = await canvasStats(page, '#radar-canvas', true);
+    assert.ok(radar.lit > 40, `radar echo pixels ${radar.lit}`);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'gibraltar-bridge.png');
+    // Across 005°58′W: Tangier Traffic's report on 69.
+    const v = await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.traffic.ships.length = 0;
+      const end = s.time + 900;
+      while (s.time < end && !s.result && s.vts.visits.length === 0) s.step();
+      return { visits: s.vts.visits.map((x) => [x.call, x.ch, x.limit]) };
+    });
+    assert.deepEqual(v.visits, [['TANGIER TRAFFIC', 69, '005°58′W']]);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.click('#dsc [data-page="rt"]');
+    await page.click('#dsc [data-dsc="ch:69"]');
+    await page.click('#dsc [data-dsc="tpl:vts"]');
+    assert.match(await page.inputValue('#dsc .dsc-text'), /^TANGIER TRAFFIC TANGIER TRAFFIC, THIS IS .* GIBREP REPORT, POSITION 35°\d\d'N 005°5\d'W\. OVER\.$/);
+    await page.click('#dsc [data-dsc="tx"]');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
+    await page.waitForFunction(() => /TANGIER TRAFFIC\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.keyboard.press('Escape');
+  });
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

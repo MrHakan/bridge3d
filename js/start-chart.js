@@ -1,8 +1,9 @@
 /* ── Start screen chart ────────────────────────────────────────────────
    The New session dialog's area chooser, drawn as a chart-folio index: the
    Sea of Marmara with the Istanbul and Çanakkale charts framed where they
-   lie, and beside it a "Training waters" column with the fictional strait
-   and the open sea of the Imazu cases. The frames themselves are radio
+   lie, an inset in its lower-left corner for the Strait of Gibraltar (as a
+   chart sets a distant area in an inset), and beside it a "Training waters"
+   column with the fictional strait and the open sea of the Imazu cases. The frames themselves are radio
    inputs laid over the canvas (js/main.js); this module only lays out and
    draws. Data: data/areas/previews.json (scripts/build-previews.mjs). */
 
@@ -36,6 +37,8 @@ export const START_NIGHT_COLOURS = Object.freeze({
 const COS = Math.cos(40.65 * Math.PI / 180);
 const MARGIN_DEG = 0.32;
 const MIN_FRAME = Object.freeze({ w: 50, h: 64 });
+/** The far insets' height on the overview (px) and their margin from its edge. */
+const FAR_INSET = Object.freeze({ h: 96, margin: 6 });
 
 /**
  * Where everything sits on a chart of w by h CSS pixels: the overview's projection, each
@@ -63,6 +66,15 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
     const fx = Math.max(ov.x + 2, Math.min(ov.x + ov.w - fwPx - 2, (x0 + x1 - fwPx) / 2));
     const fy = Math.max(ov.y + 2, Math.min(ov.y + ov.h - fhPx - 2, (y0 + y1 - fhPx) / 2));
     frames[id] = { x: fx, y: fy, w: fwPx, h: fhPx };
+  }
+  // Areas far off the overview: insets along its lower-left corner, each at its own true shape.
+  let fx = ov.x + FAR_INSET.margin;
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) {
+    const [fw, fs, fe, fn] = inset.frame;
+    const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180);
+    const fh = FAR_INSET.h, fwPx = fh * ((fe - fw) * cos) / (fn - fs);
+    frames[id] = { x: fx, y: ov.y + ov.h - fh - FAR_INSET.margin, w: fwPx, h: fh, far: true };
+    fx += fwPx + FAR_INSET.margin;
   }
   // The training waters: a column of two insets under its header, each under its tag line.
   const col = { x: ovW + gap, y: 0, w: w - ovW - gap, h };
@@ -218,6 +230,40 @@ function drawOverview(ctx, previews, L, C) {
 function insetBox(ctx, r, C) {
   ctx.fillStyle = C.seaInset;
   ctx.fillRect(r.x, r.y, r.w, r.h);
+}
+
+/** A far area's inset on the overview: its coastline and traffic lanes, at its own scale, in a neatline. */
+function drawFarInset(ctx, inset, r, C) {
+  const [fw, fs, fe, fn] = inset.frame;
+  const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180), k = r.h / (fn - fs);
+  const toXY = (lon, lat) => [r.x + (lon - fw) * cos * k, r.y + (fn - lat) * k];
+  ctx.save();
+  // A gap of the overview's sea round it, so it reads as laid on the sheet.
+  ctx.fillStyle = C.sea;
+  ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  insetBox(ctx, r, C);
+  ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+  ctx.fillStyle = C.land; ctx.strokeStyle = C.shore; ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  for (const ring of inset.land) {
+    for (let i = 0; i < ring.length; i += 2) {
+      const [x, y] = toXY(ring[i], ring[i + 1]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+  ctx.fill('evenodd');
+  ctx.stroke();
+  // The traffic lanes, an arrow each way at mid-length.
+  for (const lane of inset.lanes) {
+    const p = lane.line, mid = Math.max(0, Math.floor(p.length / 4) - 1) * 2;
+    if (p.length < 4) continue;
+    const [x0, y0] = toXY(p[mid], p[mid + 1]), [x1, y1] = toXY(p[mid + 2], p[mid + 3]);
+    arrow(ctx, (x0 + x1) / 2, (y0 + y1) / 2, Math.atan2(y1 - y0, x1 - x0), 15, C.tss);
+  }
+  ctx.restore();
+  ctx.strokeStyle = C.neatline; ctx.lineWidth = 1;
+  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
 }
 
 function drawFictional(ctx, previews, r, C) {
@@ -404,6 +450,7 @@ export function drawStartChart(canvas, previews, { imazuCase = 1, night = false 
   const C = night ? START_NIGHT_COLOURS : START_COLOURS;
   const L = startChartLayout(previews, w, h);
   drawOverview(ctx, previews, L, C);
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id]) drawFarInset(ctx, inset, L.frames[id], C);
   const col = L.column;
   ctx.save();
   ctx.fillStyle = C.columnBg;

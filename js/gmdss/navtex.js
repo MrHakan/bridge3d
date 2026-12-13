@@ -14,9 +14,11 @@
    station, B2 the subject, B3B4 the serial (00: always printed); A, B, D
    and L cannot be rejected; a D message sounds the alarm. The Turkish
    stations' letters, positions and slots are those of the ITU list of
-   NAVTEX stations (2021); FWC Bandırma writes the Turkish forecasts. The
-   fictional strait's station is this simulator's. The 490 kHz national
-   service is not modelled.
+   NAVTEX stations (2021); FWC Bandırma writes the Turkish forecasts.
+   Tarifa (G, slots from 0100 UTC) numbers its coastal warnings NR-n/yyyy
+   and signs as TARIFA NAVTEX STATION, as its broadcasts do. The fictional
+   strait's station is this simulator's. The 490 kHz national service is
+   not modelled.
    ========================================================================== */
 
 import { mulberry32, STRAIT } from '../colreg/sim-core.js';
@@ -52,7 +54,7 @@ export const NAVTEX_LETTERS = Object.freeze('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('
 
 /**
  * Stations on 518 kHz: B1, name, position, range (NM) and the first slot (min past 00 UTC; every
- * 4 h after). The Turkish and Greek stations from the ITU list; 'X' is the fictional strait's.
+ * 4 h after). The Turkish, Greek and Spanish stations from the ITU list; 'X' is the fictional strait's.
  */
 export const NAVTEX_STATIONS = Object.freeze([
   { id: 'D', name: 'Istanbul', lat: 41.067, lon: 28.95, rangeNm: 400, slot: 30 },
@@ -61,6 +63,8 @@ export const NAVTEX_STATIONS = Object.freeze([
   { id: 'I', name: 'Izmir', lat: 38.267, lon: 26.267, rangeNm: 400, slot: 80 },
   { id: 'J', name: 'Varna', lat: 43.067, lon: 27.783, rangeNm: 350, slot: 90 },
   { id: 'L', name: 'Limnos', lat: 39.907, lon: 25.181, rangeNm: 400, slot: 110 },
+  // Tarifa's English service (its 490 kHz Spanish one is 'T'): the Strait of Gibraltar.
+  { id: 'G', name: 'Tarifa', lat: 36.042, lon: -5.556, rangeNm: 300, slot: 60, sign: 'TARIFA NAVTEX STATION' },
   { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true }
 ].map(Object.freeze));
 
@@ -76,6 +80,28 @@ const distNm = (a, b) => {
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /** The coast stations that sign as Turkish Radio. */
 const TURK_RADIO = new Set(['D', 'E', 'F', 'I']);
+
+/**
+ * Each region's service: its home station, the MRCC, the coastal warnings' numbers (Turkish
+ * TURNHOS; Spain's NR-n/yyyy), the forecast's issuer, whom sightings go to and the far warning
+ * that is always in force (its waters and the corners of its area).
+ */
+const REGIONS = Object.freeze({
+  turkey: {
+    home: 'D', mrcc: 'MRCC ANKARA', issuer: (n, yy) => `TURNHOS N/W : ${n}/${yy}`, forecast: 'WEATHER FORECAST BY FWC BANDIRMA',
+    report: 'VTS', far: ['BLACK SEA', [41 + 35 / 60, 29 + 40 / 60], [41.75, 30]]
+  },
+  spain: {
+    home: 'G', mrcc: 'MRCC TARIFA', issuer: (n, yy) => `NR-${n}/20${yy}`, forecast: 'STATE MET AGENCY OF SPAIN. WEATHER FORECAST',
+    report: 'TARIFA TRAFFIC', far: ['ALBORAN', [36 + 10 / 60, -(3 + 20 / 60)], [36 + 20 / 60, -3]]
+  },
+  atlantic: {
+    home: 'X', mrcc: 'MRCC DELGADA', issuer: (n, yy) => `COASTAL WARNING STRAIT ${n}/${yy}`, forecast: 'WEATHER FORECAST',
+    report: 'THE COAST STATION', far: ['ATLANTIC, WEST OF THE STRAIT', [38 + 10 / 60, -(31 + 20 / 60)], [38 + 20 / 60, -31]]
+  }
+});
+/** The region of an area: the fictional waters' Atlantic, Spain west of 0° (the Strait of Gibraltar), else Turkey. */
+export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lon < 0 ? 'spain' : 'turkey');
 /** Upper case in the NAVTEX alphabet: no Turkish letters or accents. */
 export const ntxText = (s) => String(s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** A position as Turkish NAVTEX warnings write it: 41 02.50 N - 029 01.70 E. */
@@ -171,12 +197,12 @@ export function createNavtex({
   toLatLon = () => [at.lat, at.lon], weather = {}, utc0 = 9.5 * 3600, record = null, clock = () => 0
 }) {
   const rng = mulberry32((seed ^ 0x7e8) >>> 0);
-  const fictional = areaId === 'fictional' || areaId === 'imazu' || at.lon < -10;
-  const stations = stationsFrom(at.lat, at.lon, { fictional });
-  // The station whose coverage this is: Istanbul's covers the Marmara and both straits (FWC Bandırma).
-  const home = stations.find((s) => s.id === (fictional ? 'X' : 'D')) ?? null;
-  const med = !fictional;
-  const mrcc = med ? 'MRCC ANKARA' : 'MRCC DELGADA';
+  const region = REGIONS[navtexRegion(areaId, at)];
+  const stations = stationsFrom(at.lat, at.lon, { fictional: region === REGIONS.atlantic });
+  // The station whose coverage this is: Istanbul's covers the Marmara and both straits (FWC Bandırma),
+  // Tarifa's the Strait of Gibraltar.
+  const home = stations.find((s) => s.id === region.home) ?? null;
+  const mrcc = region.mrcc;
   const day0 = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   const yy = String(date.getUTCFullYear()).slice(-2);
   /** The date-time group of a message sent at `utc` (s from the run's day, 00 UTC). */
@@ -186,7 +212,7 @@ export function createNavtex({
   };
   // One series of warning numbers, counting up in the order they were issued.
   const nwNo = (() => { let k = 1000 + Math.floor(rng() * 7000); return () => ++k; })();
-  const issuer = () => med ? `TURNHOS N/W : ${nwNo()}/${yy}` : `COASTAL WARNING STRAIT ${nwNo()}/${yy}`;
+  const issuer = () => region.issuer(nwNo(), yy);
   const serial = (() => { let k = 10 + Math.floor(rng() * 60); return () => (k = k >= 99 ? 1 : k + 1); })();
   const plan = [];
   const posOf = (e, n) => ntxPos(...toLatLon(e, n));
@@ -210,7 +236,7 @@ export function createNavtex({
     const f = force(w.windKn ?? 10), dir = COMPASS[Math.round(((w.windFrom ?? 0) % 360) / 45) % 8];
     plan.push({
       at: slot - utc0 + 120, station: home.id, subject: 'E', kind: 'forecast',
-      text: `${med ? 'WEATHER FORECAST BY FWC BANDIRMA' : 'WEATHER FORECAST'} FOR ${waters}, VALID 24 HOURS.\n${dir} ${f} TO ${Math.min(12, f + 1)}. SEA ${sea}. VISIBILITY ${vis}.`
+      text: `${region.forecast} FOR ${waters}, VALID 24 HOURS.\n${dir} ${f} TO ${Math.min(12, f + 1)}. SEA ${sea}. VISIBILITY ${vis}.`
     });
     if ((w.windKn ?? 0) >= 22) {
       plan.push({ at: slot - utc0 + 60, station: home.id, subject: 'B', kind: 'gale', text: `${f >= 8 ? 'GALE' : 'STRONG WIND'} WARNING FOR ${waters}.\n${dir} ${f}, LOCALLY ${Math.min(12, f + 1)} LATER.` });
@@ -219,7 +245,8 @@ export function createNavtex({
       const l = nav.unlit;
       plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'unlit', text: `${issuer()}\n${waters}.\n${ntxText(l.name)} LIGHT IN POSITION ${posOf(l.e, l.n)} (${ntxText(l.chart)}) TEMPORARILY UNLIT.\nCAUTION ADVISED.` });
     } else {
-      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer()}\n${med ? 'BLACK SEA' : 'ATLANTIC, WEST OF THE STRAIT'}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA BOUNDED BY ${med ? `${ntxPos(41 + 35 / 60, 29 + 40 / 60)} AND ${ntxPos(41.75, 30)}` : `${ntxPos(38 + 10 / 60, -(31 + 20 / 60))} AND ${ntxPos(38 + 20 / 60, -31)}`}.\nWIDE BERTH REQUESTED.` });
+      const [farWaters, a, b] = region.far;
+      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer()}\n${farWaters}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA BOUNDED BY ${ntxPos(...a)} AND ${ntxPos(...b)}.\nWIDE BERTH REQUESTED.` });
     }
     if (mode === 'warning' && hazard) {
       // Reported a quarter of an hour before the run: where it was then, the current having carried
@@ -234,7 +261,7 @@ export function createNavtex({
       nav.hazard = { e: hazard.e, n: hazard.n, rep, minClear: Infinity, contactAt: null, nearAt: null, passedAt: null, ahead: false, closestAt: null };
       plan.push({
         at: 60 + Math.floor(rng() * 60), station: home.id, subject: 'A', kind: 'container', vital: true,
-        text: `${issuer()}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN POSITION ${posOf(rep.e, rep.n)}.\nNOT LIT. CAUTION ADVISED. MARINERS ARE REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS TO ${med ? 'VTS' : 'THE COAST STATION'}.`
+        text: `${issuer()}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN POSITION ${posOf(rep.e, rep.n)}.\nNOT LIT. CAUTION ADVISED. MARINERS ARE REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS TO ${region.report}.`
       });
     }
     if (mode === 'warning') {
@@ -316,7 +343,7 @@ export function createNavtex({
   function frame(m) {
     const st = NAVTEX_STATIONS.find((s) => s.id === m.station);
     const name = ntxText(st.name.replace(' (fictional)', ''));
-    return `ZCZC ${m.id}\n${m.dtg}\n${TURK_RADIO.has(st.id) ? `${name} TURK RADIO` : st.fictional ? name : `${name} RADIO`}\n${m.text}\nNNNN`;
+    return `ZCZC ${m.id}\n${m.dtg}\n${st.sign ?? (TURK_RADIO.has(st.id) ? `${name} TURK RADIO` : st.fictional ? name : `${name} RADIO`)}\n${m.text}\nNNNN`;
   }
 
   /**

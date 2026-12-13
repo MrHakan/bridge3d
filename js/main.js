@@ -51,7 +51,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.35';
+export const APP_VERSION = '0.15.36';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -99,6 +99,8 @@ async function buildStartChart(f) {
     for (const el of $('#area-cards').querySelectorAll('.area-card')) {
       const r = L.frames[el.dataset.area];
       if (r) Object.assign(el.style, { left: pct(r.x, L.width), top: pct(r.y, L.height), width: pct(r.w, L.width), height: pct(r.h, L.height) });
+      // A far area's inset carries its tag inside, as an inset's title.
+      el.classList.toggle('far', !!r?.far);
     }
   };
   draw();

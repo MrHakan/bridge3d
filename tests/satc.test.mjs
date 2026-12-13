@@ -201,3 +201,10 @@ test('EGC traffic follows the waters: NAVAREA III and MRCC Ankara in Marmara, NA
   assert.equal(a.mrcc, 'MRCC DELGADA');
   assert.equal(egcPlan(AZORES.lat, AZORES.lon).list.length, 2, 'no distress relay outside the drill');
 });
+
+test('EGC traffic in the Strait of Gibraltar: NAVAREA III and METAREA III, MRCC Tarifa, the Alboran Sea', () => {
+  const m = egcPlan(35.93, -5.70, { drill: true });
+  assert.equal(m.nav, 'NAVAREA III');
+  assert.equal(m.mrcc, 'MRCC TARIFA');
+  assert.match(m.list[0].text, /^METAREA III WARNING NR \d+\. ALBORAN: EASTERLY/);
+});

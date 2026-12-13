@@ -28,6 +28,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'fictional', label: 'Fictional strait', brief: 'A winding strait with a traffic separation scheme, crossing ferries, a suspension bridge and four lighthouses. Geography and aids exist only in this simulator.' },
   { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
   { id: 'canakkale', label: 'Çanakkale Strait', brief: 'The Dardanelles from the Aegean to Gelibolu: through the Narrows and round Nara Burnu against a south-westerly surface current. OpenStreetMap coastline and aids, modelled depths, the exercise\'s own traffic lanes. Approximate — not for navigation.' },
+  { id: 'gibraltar', label: 'Strait of Gibraltar', brief: 'From the Atlantic past Tarifa to Europa Point: eastbound in the traffic separation scheme, across the ferries from Tarifa and Algeciras to Tangier and Ceuta, with the east-going surface current behind her. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Bay of Gibraltar anchorages are the exercise\'s. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -185,6 +186,15 @@ const FERRIES = [
   [[41.1681, 29.0566], [41.1738, 29.0883]]
 ];
 
+// Strait of Gibraltar crossings (lat, lon), from off each harbour's mouth where the grid has water for a
+// hull (OpenStreetMap's routes end at the piers): high-speed craft Tarifa–Tangier and Algeciras–Ceuta,
+// ro-pax Algeciras–Tanger Med out of the bay clear of Punta Carnero (`via`).
+const GIBRALTAR_FERRIES = [
+  { piers: [[36.0084, -5.5986], [35.7946, -5.806]], hsc: true },
+  { piers: [[36.119, -5.4277], [35.8988, -5.3163]], hsc: true },
+  { piers: [[36.119, -5.4277], [35.8858, -5.5115]], via: [[36.06, -5.40]], L: [120, 180], speedKn: [18, 21] }
+];
+
 // Çanakkale ferry crossings, pier to pier (lat, lon; approximate, snapped to water): Kilitbahir and
 // Eceabat across the Narrows from Çanakkale, and Gelibolu–Lapseki at the northern end.
 const CANAKKALE_FERRIES = [
@@ -219,6 +229,26 @@ const STRAITS = {
     // About 1.5 kn in the open reaches, to 3.5 kn in the Narrows and off Nara Burnu.
     current: { kn: 1.5, ref: 1800, min: 1.0, max: 3.5 },
     ferries: CANAKKALE_FERRIES, terrainStep: 220
+  },
+  gibraltar: {
+    label: 'Strait of Gibraltar',
+    // Atlantic surface water in the east-going inflow (exercise assumption for the whole strait).
+    waterDensity: 1.026,
+    objective: 'Transit eastbound in the southern lane of the traffic separation scheme and clear Europa Point.',
+    // West of the GIBREP meridian (5°58′W) on the line of the eastbound lane, to past the scheme's eastern end.
+    startAt: [35.8858, -5.99], endAt: [36.00, -5.36],
+    // The Atlantic inflow sets east: about 1 m/s (2 kn) in the Tarifa narrows, slacker where the strait
+    // widens and by the shores (a mean, without its tidal and wind-driven swings: the exercise's model).
+    current: { kn: 2.0, ref: 7300, min: 1.2, max: 2.6, sign: 1, fadeM: 12000 },
+    // A strait 14 km wide with a traffic separation scheme: Rule 10, not Rule 9's narrow channel.
+    narrow: false,
+    ferries: GIBRALTAR_FERRIES, ferryCount: [2, 3, 3], terrainStep: 300,
+    // Densities: lane ships (both lanes), anchored ships, fishing vessels (light, moderate, heavy).
+    laneCount: [6, 10, 14], anchorCount: [6, 10, 16], fishCount: [2, 4, 6],
+    // Traffic joins the lanes 20 km out, where own ship starts.
+    laneExt: 20000,
+    // Fishing vessels work the strait between the lanes and the shelf, not along the shore.
+    fishOff: (rng, half) => between(rng, 0.35, 0.75) * half
   }
 };
 
@@ -229,7 +259,8 @@ function straitScenario(chart, sample) {
   const axis = createAxis(chart.axis);
   const isLand = (e, n) => sample(e, n) > 0;
   const { e0, e1, n0, n1 } = chart.bounds;
-  const START = cfg.start(axis.length), END = cfg.end(axis.length);
+  const at = (ll) => axis.locate(...P.toEN(...ll)).dist;
+  const START = cfg.startAt ? at(cfg.startAt) : cfg.start(axis.length), END = cfg.endAt ? at(cfg.endAt) : cfg.end(axis.length);
 
   /** Whether a circle of `clear` m round (e, n) is all at least `depth` m deep. */
   function deepAround(e, n, depth, clear) {
@@ -278,10 +309,16 @@ function straitScenario(chart, sample) {
     return null;
   }
 
-  const ferryRoutes = cfg.ferries.map(([a, b]) => {
+  // Each crossing: its piers, its waypoints (`via`, where one off a headland would not do) and, for
+  // some, the craft (high-speed craft, a ro-pax's length and speed).
+  const crossings = cfg.ferries.map((f) => (Array.isArray(f) ? { piers: f } : f)).map((f) => {
+    const [a, b] = f.piers;
     const pa = snapWater(...P.toEN(...a)), pb = snapWater(...P.toEN(...b));
-    return pa && pb ? ferryPath(pa, pb) : null;
+    const via = (f.via ?? []).map((ll) => P.toEN(...ll)), legs = pa && pb ? [pa, ...via, pb] : null;
+    const path = !legs ? null : via.length ? (legs.every((p, i) => !i || clearLeg(legs[i - 1], p)) ? legs : null) : ferryPath(pa, pb);
+    return path ? { ...f, path } : null;
   }).filter(Boolean);
+  const ferryRoutes = crossings.map((c) => c.path);
 
   const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
   const inRing = (ring, e, n) => {
@@ -349,13 +386,23 @@ function straitScenario(chart, sample) {
     waterDensity: cfg.waterDensity,
     brief: AREA_LIST.find((a) => a.id === chart.id).brief,
     objective: cfg.objective,
-    narrow: true,
+    narrow: cfg.narrow ?? true,
     axis,
     narrowAt(e, n) {
+      if (cfg.narrow === false) return false;
       const p = axis.locate(e, n);
       return p.dist > 600 && p.dist < axis.length - 600 && Math.abs(p.lateral) < p.half + 300;
     },
     start: (spec) => {
+      if (cfg.startAt) {
+        // On the line of the lane she is to join, heading along it.
+        const [e, n] = P.toEN(...cfg.startAt), lane = chartLane('north', 0, { ext: cfg.laneExt });
+        let heading = axis.at(START).heading;
+        for (let k = 0; k + 1 < lane.length; k++) {
+          if (Math.hypot(lane[k][0] - e, lane[k][1] - n) < 400) { heading = norm360(Math.atan2(lane[k + 1][0] - lane[k][0], lane[k + 1][1] - lane[k][1]) / RAD); break; }
+        }
+        return { e, n, heading, telegraph: spec.L > 60 ? 3 : 2 };
+      }
       const p = axis.at(START);
       const off = 0.45 * Math.max(60, p.half - 140);
       return { e: p.e + p.un * off, n: p.n - p.ue * off, heading: p.heading, telegraph: spec.L > 60 ? 3 : 2 };
@@ -364,20 +411,21 @@ function straitScenario(chart, sample) {
     heightAt: (e, n) => sample(e, n),
     seabedAt: (e, n) => sample(e, n),
     /**
-     * Surface current setting against the axis, out of the strait's northern end (south towards
+     * Surface current along the axis: against it, out of the strait's northern end (south towards
      * the Sea of Marmara in the Istanbul Strait, south-west towards the Aegean in the Çanakkale
-     * Strait): faster where the strait narrows, slacker by the banks, fading out in the open sea
+     * Strait), or with it where `sign` is 1 (east, into the Mediterranean, in the Strait of
+     * Gibraltar): faster where the strait narrows, slacker by the banks, fading out in the open sea
      * beyond either entrance. An exercise model (STRAITS[id].current), not a tidal-stream prediction.
      */
     current(e, n) {
       const p = axis.locate(e, n);
       const off = Math.abs(p.lateral) / Math.max(p.half, 1);
       if (off >= 1.05) return [0, 0];
-      const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / 2500, 0, 1);
       const c = cfg.current;
+      const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / (c.fadeM ?? 2500), 0, 1);
       const kn = clamp(c.kn * (c.ref / Math.max(p.half, 200)), c.min, c.max) * (0.35 + 0.65 * (1 - Math.min(1, off) ** 2)) * fade;
-      const h = p.heading * RAD;
-      return [-Math.sin(h) * kn * KN, -Math.cos(h) * kn * KN];
+      const h = p.heading * RAD, sign = c.sign ?? -1;
+      return [sign * Math.sin(h) * kn * KN, sign * Math.cos(h) * kn * KN];
     },
     terrain: { e0, e1, n0, n1, step: cfg.terrainStep },
     progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
@@ -421,23 +469,27 @@ function straitScenario(chart, sample) {
     },
     populate(ctx, own, add) {
       const { rng, density } = ctx;
-      for (let i = 0; i < densityCount(density, [5, 9, 13]); i++) this.spawnLane(ctx, own, add, rng() < 0.5, true);
-      ferryRoutes.slice(0, densityCount(density, [2, 3, 5])).forEach((route) => {
-        const r = rng() < 0.5 ? route : [...route].reverse();
-        const s = add(entity('ferry', rng, { L: between(rng, 55, 80), status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn: between(rng, 11, 14), yields: true }));
+      for (let i = 0; i < densityCount(density, cfg.laneCount ?? [5, 9, 13]); i++) this.spawnLane(ctx, own, add, rng() < 0.5, true);
+      crossings.slice(0, densityCount(density, cfg.ferryCount ?? [2, 3, 5])).forEach((c) => {
+        const route = c.path, r = rng() < 0.5 ? route : [...route].reverse();
+        // High-speed craft: a catamaran of 80 to 100 m at 30 to 36 kn (the exercise's guide).
+        const L = c.hsc ? between(rng, 80, 100) : c.L ? between(rng, ...c.L) : between(rng, 55, 80);
+        const speedKn = c.hsc ? between(rng, 30, 36) : c.speedKn ? between(rng, ...c.speedKn) : between(rng, 11, 14);
+        const s = add(entity('ferry', rng, { L, status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn, yields: true }));
         s.ferry = true;
+        if (c.hsc) s.hsc = true;
         setAt(s, 0);
         s.speed = 0;
         s.waitUntil = rng() * 90;
       });
-      for (let i = 0; i < densityCount(density, [1, 3, 4]); i++) {
+      for (let i = 0; i < densityCount(density, cfg.fishCount ?? [1, 3, 4]); i++) {
         const type = rng() < 0.6 ? 'trawler' : 'sailboat';
         const d0 = between(rng, 2500, axis.length - 4000), span = between(rng, 900, 1600);
         const side = rng() < 0.5 ? -1 : 1;
         const route = [];
         for (let k = 0; k <= 5; k++) {
           const p = axis.at(d0 + (span * k) / 5);
-          const off = side * Math.max(40, p.half - between(rng, 90, 140));
+          const off = side * (cfg.fishOff ? cfg.fishOff(rng, p.half) : Math.max(40, p.half - between(rng, 90, 140)));
           route.push([p.e + p.un * off, p.n - p.ue * off]);
         }
         if (route.some(([e, n]) => isLand(e, n))) continue;
@@ -446,7 +498,7 @@ function straitScenario(chart, sample) {
           speedKn: type === 'trawler' ? between(rng, 2, 3.5) : between(rng, 4, 6) }));
         placeAlong(s, rng());
       }
-      for (let i = 0; i < densityCount(density, [2, 4, 6]) && anchorRings.length; i++) {
+      for (let i = 0; i < densityCount(density, cfg.anchorCount ?? [2, 4, 6]) && anchorRings.length; i++) {
         const ring = anchorRings[i % anchorRings.length];
         const xs = ring.filter((_, k) => k % 2 === 0), ys = ring.filter((_, k) => k % 2 === 1);
         anchorClear(ctx, add, () => {
@@ -462,7 +514,7 @@ function straitScenario(chart, sample) {
     spawnLane(ctx, own, add, northbound, initial) {
       const { rng } = ctx;
       // Along the scheme's lane, up to 90 m either side of its centre line.
-      const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90));
+      const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90), { ext: cfg.laneExt });
       if (route.length < 2) return null;
       const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : joinPoint(ctx, route, own, 6000, 10500);
       if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;
@@ -480,7 +532,7 @@ function straitScenario(chart, sample) {
     },
     maintain(ctx, own, add, ships) {
       const lane = ships.filter((s) => s.routeKey?.startsWith('lane') && !s.towedBy).length;
-      if (lane < densityCount(ctx.density, [5, 9, 13])) this.spawnLane(ctx, own, add, ctx.rng() < 0.5, false);
+      if (lane < densityCount(ctx.density, cfg.laneCount ?? [5, 9, 13])) this.spawnLane(ctx, own, add, ctx.rng() < 0.5, false);
     },
     noise: valueNoise
   };

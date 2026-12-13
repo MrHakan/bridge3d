@@ -222,3 +222,23 @@ test('familiarisation: no NAVTEX drill even with the option on', () => {
   assert.equal(s.navtex.drill, false);
   assert.equal(s.navtex.hazard, null);
 });
+
+test('the Strait of Gibraltar: Tarifa (G) first, its warnings numbered NR-n/yyyy and signed as its station, MRCC Tarifa, no Turkish texts', () => {
+  const at = { lat: 35.93, lon: -5.70 };
+  const st = stationsFrom(at.lat, at.lon);
+  assert.equal(st[0].id, 'G');
+  assert.ok(st[0].distNm < 15);
+  assert.ok(!st.some((s) => ['D', 'X'].includes(s.id)));
+  // Tarifa's slots: 01:00 and every 4 h; at 09:30 the last was 09:00.
+  assert.equal(lastSlot(NAVTEX_STATIONS.find((s) => s.id === 'G'), 9.5 * 3600), 9 * 3600);
+  const nav = createNavtex({ seed: 5, mode: 'warning', at, areaId: 'gibraltar', waters: 'GIBRALTAR STRAIT', hazard: { e: 0, n: 0 }, unlit: { name: 'Punta Cires', chart: 'Fl 5s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 13)) });
+  const text = nav.plan.map((p) => p.text).join('\n');
+  const nums = nav.plan.filter((p) => /^NR-\d+\/2026$/m.test(p.text)).map((p) => +/NR-(\d+)\/2026/.exec(p.text)[1]);
+  assert.ok(nums.length >= 2 && nums[1] === nums[0] + 1, nums.join(' '));
+  assert.match(text, /GIBRALTAR STRAIT/);
+  assert.match(text, /STATE MET AGENCY OF SPAIN/);
+  assert.match(text, /MRCC TARIFA|TARIFA TRAFFIC/);
+  assert.doesNotMatch(text, /TURNHOS|BANDIRMA|BLACK SEA|ANKARA/);
+  const m = nav.messages.find((x) => x.kind === 'unlit');
+  assert.match(nav.frame(m), /^ZCZC GA\d\d\n13\d{4} UTC DEC 26\nTARIFA NAVTEX STATION\n/);
+});
