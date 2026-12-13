@@ -15,6 +15,7 @@ import { createClock, LEAD_S, MAX_STEPS } from '../js/net/clock.js';
 import { createSeats } from '../js/net/seats.js';
 import { createWorld, seatSpecSeed, START_SPACING_M, REFEREE_GUIDE } from '../js/net/world.js';
 import { aisText } from '../js/ais.js';
+import { AGENT_GUIDE } from '../js/fleet-agents.js';
 import { createHash } from 'node:crypto';
 
 function load(id) {
@@ -95,39 +96,81 @@ test('net codec: a ship is rebuilt on a station as the host built her', () => {
   assert.equal(moving.ais, null);
 });
 
-test('net: Zhoushan\'s fishing fleet reaches a station whole, with its gear, its pairs and a netter\'s lights', () => {
+test('net: Zhoushan\'s fleet on the wire: the host\'s Tier A whole, with gear, pairs, lights and agents\' ids; a station draws the same Tier B without them', () => {
   const zhoushan = load('zhoushan'), seed = 5, density = 'heavy';
   const seats = createSeats({ seed, mid: zhoushan.chart.mid });
   const world = createWorld({ area: zhoushan, seed, density, seats });
   const hostSeat = seats.claim('host', { ship: 'container', name: 'Instructor' });
-  const host = createSession(zhoushan, { seed, density, net: { traffic: world.traffic, specSeed: seatSpecSeed(seed, hostSeat.seat), name: hostSeat.name, start: world.startFor(world.seatSpec(hostSeat)), seat: hostSeat } });
+  const host = createSession(zhoushan, { seed, density, net: { traffic: world.traffic, specSeed: seatSpecSeed(seed, hostSeat.seat), name: hostSeat.name, start: world.startFor(world.seatSpec(hostSeat)), seat: hostSeat, t0: 0 } });
   world.setHostShip(hostSeat, host.own);
   const guest = seats.claim('guest', { ship: 'ferry', name: 'Trainee One' });
-  world.addSeat(guest, world.startFor(world.seatSpec(guest)));
+  const start = world.startFor(world.seatSpec(guest));
+  world.addSeat(guest, start);
   for (let k = 0; k < 20; k++) host.step(STEP);
+  // The host's traffic places no fleet of its own: the agents' nearest join it, round both seats' ships.
   const fleet = world.traffic.ships.filter((s) => s.fleet && s.alive !== false);
-  assert.ok(fleet.length >= 80, `a heavy fleet (${fleet.length})`);
+  assert.ok(fleet.length >= 6 && fleet.length <= 2 * AGENT_GUIDE.tierA, `Tier A (${fleet.length})`);
+  assert.ok(fleet.every((s) => s.agent >= 1e9 && world.agents.groups.some((g) => g.members.some((m) => m.id === s.agent))), 'each one an agent');
+  assert.ok(host.agents.remote && !world.agents.remote, 'the instructor\'s own view draws the fleet; the world takes it in');
+  world.shipsDelta();
   const list = world.shipsFull(), snap = world.snapshot(Math.round(world.time / STEP), 1, false);
   assert.equal(list.cut, undefined, 'the whole list goes');
   assert.equal(snap.cut, undefined, 'every moving ship is in the snapshot');
   const mirror = createRemoteTraffic({ selfId: guest.id });
   assert.ok(mirror.applyShips(decodeShips(wire(list))));
-  mirror.applySnap(decodeSnap(wire(snap)), world.time);
+  mirror.applySnap(decodeSnap(wire(snap)), 0);
   const got = mirror.ships.filter((s) => s.fleet);
   assert.equal(got.length, fleet.length, 'every fleet vessel');
   for (const h of fleet) {
     const s = mirror.byId(h.id);
+    assert.equal(s.agent, h.agent, 'her agent\'s id');
     assert.equal(s.gear.kind, h.gear.kind);
     near(s.gear.length, h.gear.length, 0.5, 'gear length');
     if (h.gear.bearing !== undefined) near(s.gear.bearing, h.gear.bearing, 0.05, 'net bearing');
     assert.equal(s.pair, h.pair, 'her mate');
     assert.equal(s.entryId, h.entryId, `${h.spec.name}'s lights`);
   }
-  assert.ok(got.some((s) => s.entryId === 'fishing-other-gear-150m') && got.some((s) => s.pair !== undefined));
-  // A list that says nonsense about her gear is dropped whole.
+  assert.ok(got.some((s) => s.pair !== undefined), 'a pair among them');
+  // A list that says nonsense about her gear, or gives a craft that is not the fleet's an agent, is dropped whole.
   const bad = wire(list);
   bad.add.find((m) => m.fl).fl = [7, 400, -1, 0];
   assert.equal(decodeShips(bad), null);
+  const odd = wire(list);
+  odd.add.find((m) => !m.fl).ag = 1e9 + 2;
+  assert.equal(decodeShips(odd), null);
+
+  // Her station: the same fleet on the host's clock, the host's Tier A from the wire and not drawn again.
+  const t0 = world.time;
+  const station = createSession(zhoushan, { seed, density, net: { traffic: mirror, specSeed: seatSpecSeed(seed, guest.seat), name: guest.name, start, seat: guest, t0 } });
+  const byId = (w) => new Map(w.groups.flatMap((g) => g.members.map((m) => [m.id, m])));
+  let checked = 0, held = 0;
+  for (let k = 1; k <= 360; k++) {
+    host.step(STEP);
+    station.step(STEP);
+    if (k % 4) continue;
+    const d = world.shipsDelta();
+    if (d) assert.ok(mirror.applyShips(decodeShips(wire(d))));
+    mirror.applySnap(decodeSnap(wire(world.snapshot(Math.round(world.time / STEP), 1, false))), mirror.time);
+    if (k % 40) continue;
+    const onHost = byId(world.agents), here = byId(station.agents);
+    const carried = new Set(mirror.ships.filter((s) => s.agent).map((s) => s.agent));
+    held += carried.size;
+    for (const m of station.agents.visible) {
+      assert.ok(!carried.has(m.id), `${m.spec.name} drawn twice`);
+      const h = onHost.get(m.id);
+      if (!h) continue;
+      assert.ok(Math.hypot(h.e - m.e, h.n - m.n) < 1, `${m.spec.name} where the host has her`);
+      assert.equal(h.spec.name, m.spec.name);
+      checked++;
+    }
+    // The host's Tier A on the wire is where the station's own draw has that agent.
+    for (const s of mirror.ships) {
+      if (!s.agent || !here.has(s.agent)) continue;
+      const m = here.get(s.agent);
+      assert.ok(Math.hypot(s.e - m.e, s.n - m.n) < 30, `${s.spec.name} on the wire ${Math.hypot(s.e - m.e, s.n - m.n).toFixed(0)} m off her track`);
+    }
+  }
+  assert.ok(checked > 500 && held > 20, `${checked} craft compared, ${held} held by the host`);
 });
 
 test('net mirror: ships follow the snapshots smoothly and go when the host drops them', () => {

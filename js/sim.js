@@ -32,7 +32,7 @@ import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
-import { createFleetAgents, AGENT_GUIDE } from './fleet-agents.js';
+import { createFleetAgents, referenceStart, AGENT_GUIDE } from './fleet-agents.js';
 import { createDsc } from './gmdss/dsc.js';
 import { createTide, TIDE_PERIOD_S } from './tide.js';
 
@@ -249,16 +249,21 @@ export function createSession(area, opts = {}) {
     isLand: (e, n) => scenario.isLand(e, n)
   };
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
-  // she closes them, instead of the traffic placing the fleet round her itself. Not yet in a multiplayer
-  // exercise, where the host's traffic carries the fleet.
-  const agentsOn = !!(scenario.fleet && scenario.fleetWater && !net && !o.familiarise);
+  // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
+  // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
+  // the host's clock and leaves out those.
+  const agentsOn = !!(scenario.fleet && scenario.fleetWater && !o.familiarise);
   const traffic = net?.traffic ?? createTraffic(agentsOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
   const agents = agentsOn ? createFleetAgents({
-    seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, keep: [[own.e, own.n]], localMid: area.chart?.mid ?? 412,
+    seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, localMid: area.chart?.mid ?? 412,
+    // The host's fleet, on every station alike (js/net/world.js).
+    keep: net ? [referenceStart(scenario, seed)] : [[own.e, own.n]], remote: !!net,
     // No craft of the fleet starts on a ship of the traffic.
-    avoid: traffic.ships.map((t) => ({ e: t.e, n: t.n, L: t.spec.L }))
+    avoid: net ? [] : traffic.ships.map((t) => ({ e: t.e, n: t.n, L: t.spec.L }))
   }) : null;
-  agents?.step(0, own, traffic, 1);
+  /** The fleet's clock: the host's time on a multiplayer station. */
+  const fleetT0 = net?.t0 ?? 0;
+  agents?.step(fleetT0, own, traffic, 1);
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
   if (o.familiarise && !net) { traffic.ships.length = 0; traffic.step = () => {}; }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
@@ -606,7 +611,7 @@ export function createSession(area, opts = {}) {
     const entry = colregEntryId(spec, own.status);
     if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
-    agents?.step(s.time + dt, own, traffic, dt);
+    agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.
     for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();

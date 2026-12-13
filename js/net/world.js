@@ -14,6 +14,7 @@ import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
 import { encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
+import { createFleetAgents, referenceStart } from '../fleet-agents.js';
 
 /** The seed of a seat's ship (her build and look): the same on the host and on her station. */
 export const seatSpecSeed = (seed, seat) => (seed ^ 0x51f15e ^ Math.imul(seat + 1, 0x9e3779b1)) >>> 0;
@@ -104,7 +105,14 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   // The traffic is placed for a ship at the area's start, as a single-ship exercise places it.
   const refSpec = makeShipSpec('container', mulberry32(seed ^ 0x51f15e), { L: OWN_SHIPS.container.L, name: 'Own ship' });
   const ref = createOwnShip(refSpec, scenario.start(refSpec));
-  const inner = createTraffic(scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
+  // Where the area has a fishing fleet out to the horizon (js/fleet-agents.js), its nearest craft join
+  // the traffic round every seat's ship, instead of the traffic placing the fleet itself.
+  const fleetOn = !!(scenario.fleet && scenario.fleetWater);
+  const inner = createTraffic(fleetOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
+  // Every station draws the same fleet: clear of where the traffic is placed from, and of no ship in
+  // particular (the stations do not know the traffic's ships as it begins).
+  const agents = fleetOn ? createFleetAgents({ seed, water: scenario.fleetWater, density, keep: [referenceStart(scenario, seed)], localMid: area.chart?.mid ?? 412 }) : null;
+  const seatShips = [];
   const aisRng = mulberry32((seed ^ 0xa15a15) >>> 0);
   // Its own stream: the traffic's draws (and so its geometry for a seed) are the same with targets or none.
   const targetRng = mulberry32((seed ^ 0x7a6e75) >>> 0);
@@ -233,6 +241,13 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       for (const ship of helmed.values()) reckon(ship, dt);
       for (const s of targets.values()) { s.held.e = s.e; s.held.n = s.n; }
       inner.step(dt, own, overtaking);
+      if (agents) {
+        // Tier A round every seat's ship, the instructor's too.
+        seatShips.length = 0;
+        for (const ship of helmed.values()) seatShips.push(ship);
+        if (host) seatShips.push(host.own);
+        agents.step(inner.time, seatShips, inner, dt);
+      }
       // A target steered at the shore stops short of it, with no way on, until she is turned off it.
       for (const s of targets.values()) {
         if (s.alive === false || (s.e === s.held.e && s.n === s.held.n) || afloatAt(s.spec, s)) continue;
@@ -262,6 +277,8 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   const world = {
     traffic,
     seats,
+    /** The fishing fleet's agents, whose nearest the host puts in the traffic (null where there is none). */
+    agents,
     get time() { return inner.time; },
     get rev() { return rev; },
     /** The instructor's own ship (her session's `own`), in seat `seat`. */
