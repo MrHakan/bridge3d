@@ -15,6 +15,8 @@ import { withCrossings, createPassageLog } from './passage.js';
 import { DEEP_WATER } from './areas/deepwater.js';
 import { markWarnings } from './chart/iala.js';
 import { TOWER_RADIUS } from './chart/geo.js';
+import { insideRings } from './chart/grid.js';
+import { laneRoute } from './route.js';
 import { loadingCondition, keelClearance, RHO_SW, KEEL_GUIDE } from './keel.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
@@ -27,7 +29,7 @@ import { createMob } from './mob.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
-import { createNavtex, hazardAhead, lightAhead } from './gmdss/navtex.js';
+import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { createDsc } from './gmdss/dsc.js';
 
 export const STEP = 0.25;
@@ -75,6 +77,63 @@ export const ANCHOR_DRILLS = Object.freeze({ off: 'Off', drill: 'On: anchor in a
 export const AIS_FITS = Object.freeze({ required: 'Carried as required', none: 'None (radar only)' });
 
 const RAD = Math.PI / 180;
+
+/** Distance (m) from (e, n) to a flat polyline. */
+function nearLine(line, e, n) {
+  let d = Infinity;
+  for (let k = 2; k < line.length; k += 2) {
+    const ax = line[k - 2], ay = line[k - 1], ex = line[k] - ax, ey = line[k + 1] - ay, L2 = ex * ex + ey * ey || 1;
+    const t = Math.min(1, Math.max(0, ((e - ax) * ex + (n - ay) * ey) / L2));
+    d = Math.min(d, Math.hypot(e - ax - ex * t, n - ay - ey * t));
+  }
+  return d;
+}
+
+/**
+ * The reported container beside the passage plan the exercise loads (`laneRoute`): to port of the
+ * leg where that is clear of the separation line and zones and in deep water, else to starboard.
+ * Far enough off that a berth of the guide's 150 m (hull to box) stays inside the leg's XTD limit,
+ * near enough that holding the plan passes it inside that berth.
+ */
+function besideRoute(area, scenario, own, p, seed) {
+  const chart = area.chart, route = laneRoute(area, own, { direction: scenario.routeDirection ?? 'north' });
+  let foot = null, ue = 0, un = 1, xtd = 110, best = Infinity;
+  for (const leg of route?.legs ?? []) {
+    const a = route.waypoints[leg.from];
+    const t = Math.min(leg.length, Math.max(0, (p.e - a.e) * leg.ue + (p.n - a.n) * leg.un));
+    const fe = a.e + leg.ue * t, fn = a.n + leg.un * t, d = Math.hypot(p.e - fe, p.n - fn);
+    if (d < best) { best = d; foot = { e: fe, n: fn }; ue = leg.ue; un = leg.un; xtd = leg.xtdM; }
+  }
+  if (!foot) {
+    ue = Math.sin(own.heading * RAD); un = Math.cos(own.heading * RAD);
+    const a = (p.e - own.e) * ue + (p.n - own.n) * un;
+    foot = { e: own.e + ue * a, n: own.n + un * a };
+  }
+  const B = own.spec.B ?? own.spec.L * 0.16, need = NAVTEX_GUIDE.clearM + B / 2 + 4;
+  const off = Math.min(need - 30, Math.max(95 + mulberry32((seed ^ 0xb0c5) >>> 0)() * 20, need - xtd + 8));
+  const seps = chart.tss?.lines ?? [], zones = chart.tss?.zones ?? [];
+  for (const side of [1, -1]) {
+    // Port of the line is its left: (-un, ue).
+    const q = { e: foot.e - un * off * side, n: foot.n + ue * off * side };
+    if (scenario.isLand(q.e, q.n) || !(area.depthAt(q.e, q.n) > own.spec.T + 4)) continue;
+    if (seps.some((l) => nearLine(l, q.e, q.n) < 60) || zones.some((z) => insideRings([z], q.e, q.n) || nearLine([...z, z[0], z[1]], q.e, q.n) < 60)) continue;
+    return q;
+  }
+  return p;
+}
+
+/** A position at sea on the chart, 5 to 18 km from her: where the SAR message puts the casualty. */
+function seaPositionNear(area, scenario, own, seed) {
+  const r = mulberry32((seed ^ 0x5a7) >>> 0);
+  for (let i = 0; i < 600; i++) {
+    const b = r() * 2 * Math.PI, d = 5000 + r() * 13000;
+    const e = own.e + Math.sin(b) * d, n = own.n + Math.cos(b) * d;
+    if (!area.covers(e, n) || scenario.isLand(e, n) || !(area.depthAt(e, n) > 20)) continue;
+    const [lat, lon] = area.projection.toLatLon(e, n);
+    return { lat, lon };
+  }
+  return null;
+}
 const distance = (a, b) => Math.hypot(a.e - b.e, a.n - b.n);
 
 /** A visibility as rain leaves it: no farther than the rain allows (a fog thicker than the rain keeps its own). */
@@ -413,23 +472,28 @@ export function createSession(area, opts = {}) {
   // The GMDSS station's Inmarsat-C terminal, where she is; the drill starts it as the last passage left it.
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
   s.satc = createSatC({
-    seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill', utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
+    seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
   });
   // The NAVTEX receiver; with the warning set up, the run's container on her passage and the unlit light.
-  const navWarn = o.navtex === 'warning';
+  const navWarn = o.navtex === 'warning' && !s.familiarise;
+  // In open water the container lies ahead on her heading.
+  const navAhead = navWarn ? hazardAhead({ scenario, areaId: area.id, own, seed })
+    ?? { e: own.e + Math.sin(own.heading * RAD) * NAVTEX_GUIDE.aheadM, n: own.n + Math.cos(own.heading * RAD) * NAVTEX_GUIDE.aheadM } : null;
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
-    hazard: navWarn ? hazardAhead({ scenario, areaId: area.id, own, seed }) : null,
+    hazard: navWarn ? besideRoute(area, scenario, own, navAhead, seed) : null,
     unlit: navWarn ? lightAhead({ scenario, chart: area.chart, own, seed }) : null,
+    sarAt: navWarn ? seaPositionNear(area, scenario, own, seed) : null,
+    current: own.env.current, water: (e, n) => !scenario.isLand(e, n),
     toLatLon: (e, n) => area.projection.toLatLon(e, n),
     weather: { windFrom: own.env.windFrom, windKn: s.sea.windKn, sea: o.sea, visibility: o.visibility },
     utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time
   });
   // The VHF DSC set; in the receive drill a fishing vessel in distress some 4 NM ahead.
-  const dscMode = ['receive', 'false', 'position'].includes(o.dsc) ? o.dsc : 'off';
+  const dscMode = ['receive', 'false', 'position'].includes(o.dsc) && !s.familiarise ? o.dsc : 'off';
   const casualtyAt = (() => {
     if (dscMode !== 'receive') return null;
     const h = hazardAhead({ scenario, areaId: area.id, own, seed: seed ^ 0xd5c, ahead: 7400 });

@@ -49,7 +49,7 @@ import { DSC_DRILLS } from './gmdss/dsc.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 
-export const APP_VERSION = '0.15.29';
+export const APP_VERSION = '0.15.30';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -537,7 +537,7 @@ function speakNew(s) {
 /** The GMDSS button's pip: unread EGC and NAVTEX messages and DSC calls, red while an alarm of any is on. */
 function paintGmdssPip() {
   const sat = app.session?.satc, ntx = app.session?.navtex, dsc = app.session?.dsc, pip = $('#gmdss-pip');
-  const unread = (sat ? sat.egc.filter((m) => m.readAt === null).length : 0) + (ntx ? ntx.messages.filter((m) => m.readAt === null && !m.stored).length : 0)
+  const unread = (sat ? sat.egc.filter((m) => m.readAt === null).length : 0) + (ntx ? ntx.messages.filter((m) => m.readAt === null && (!m.stored || ntx.drill)).length : 0)
     + (dsc ? dsc.rx.filter((m) => m.readAt === null).length : 0);
   pip.hidden = !unread;
   pip.textContent = String(unread);
@@ -2163,6 +2163,17 @@ const spanCache = new Map();
 const signalSpan = (p) => spanCache.get(p) ?? (spanCache.set(p, signalLength(p)), spanCache.get(p));
 
 const echoCache = new WeakMap();
+/**
+ * The drifting container NAVTEX reported: a box awash, a weak, low echo that comes and goes from scan
+ * to scan and is lost beyond about 2 NM in a calm sea, nearer as the sea rises (the exercise's guide).
+ */
+function withContainer(s, buoys) {
+  const hz = s.navtex?.hazard;
+  if (!hz) return buoys;
+  const sea = Math.min(1, s.sea.chop / 2.4), d = Math.hypot(hz.e - s.own.e, hz.n - s.own.n), reach = 1852 * (2.2 - 1.2 * sea);
+  if (d > reach || Math.random() > 0.95 - 0.55 * (d / reach)) return buoys;
+  return [...buoys, { e: hz.e, n: hz.n, rcs: 0.2 * (0.5 + Math.random()), size: 12, height: 1 }];
+}
 function radarEnv(s) {
   const area = s.area;
   let fixed = echoCache.get(area);
@@ -2185,8 +2196,7 @@ function radarEnv(s) {
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: s.traffic.ships.filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
-    // The drifting container NAVTEX reported: a weak, low echo.
-    bridges: fixed.bridges, buoys: s.navtex?.hazard ? [...fixed.buoys, { e: s.navtex.hazard.e, n: s.navtex.hazard.n, rcs: 0.2, size: 12, height: 1 }] : fixed.buoys,
+    bridges: fixed.bridges, buoys: withContainer(s, fixed.buoys),
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };
