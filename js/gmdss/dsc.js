@@ -65,6 +65,9 @@ const COAST = {
   // HM Coastguard's MRCC Dover keeps the strait's VHF DSC watch (MMSI 002320010).
   dover: { name: 'DOVER COASTGUARD', mmsi: '002320010', lat: 51.1333, lon: 1.35, mrcc: 'MRCC DOVER' },
   singapore: { name: 'SINGAPORE POCC', mmsi: '005630002', lat: 1.3442, lon: 103.9725, mrcc: 'MRCC SINGAPORE' },
+  // Shanghai MRCC keeps the VHF DSC watch for the coast (MMSI 004122100, ALRS); the Zhoushan grounds
+  // lie some 90 NM from its antenna, beyond VHF range, so she is on her own there.
+  zhoushan: { name: 'SHANGHAI MRCC', mmsi: '004122100', lat: 31.1, lon: 121.5333, mrcc: 'MRCC SHANGHAI' },
   fictional: { name: 'STRAIT RADIO', mmsi: '009990000', lat: null, lon: null, mrcc: 'MRCC DELGADA' }
 };
 /** The vessel in distress: a fishing vessel, by area. */
@@ -75,7 +78,9 @@ const CASUALTY = {
   // An Indonesian fishing boat (KM: kapal motor) in the Singapore Strait.
   // A Boulogne trawler in the Dover Strait.
   chan: { names: ['ETOILE DU NORD', 'NOTRE DAME DES FLOTS', 'MARIE-JEANNE', 'LA BOULONNAISE'], mid: '227', call: 'FG', pob: [3, 6] },
-  sea: { names: ['KM SINAR BAHARI', 'KM RAHMAT JAYA', 'KM BINTANG LAUT', 'KM SURYA MAS'], mid: '525', call: 'YD', pob: [4, 9] }
+  sea: { names: ['KM SINAR BAHARI', 'KM RAHMAT JAYA', 'KM BINTANG LAUT', 'KM SURYA MAS'], mid: '525', call: 'YD', pob: [4, 9] },
+  // A Zhoushan trawler in the East China Sea (her port's registration mark in pinyin).
+  ecs: { names: ['ZHEPUYU 61823', 'ZHEDAIYU 03157', 'ZHEDINGYU 10248', 'ZHESHENGYU 78012'], mid: '412', call: 'BZ', pob: [8, 16] }
 };
 
 const RAD = Math.PI / 180;
@@ -187,7 +192,7 @@ export function createDsc({
   // The receive drill: a fishing vessel's alert, then her MAYDAY on 16; the coast station
   // acknowledges in one run in two where there is one.
   if (mode === 'receive' && casualtyAt) {
-    const k = CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 90 ? 'sea' : 'med'];
+    const k = CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 110 ? 'ecs' : at.lon > 90 ? 'sea' : 'med'];
     const name = k.names[Math.floor(rng() * k.names.length)];
     const natures = ['flooding', 'fire', 'adrift', 'sinking'];
     dsc.casualty = {

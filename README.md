@@ -5,8 +5,8 @@ type-approved chart system, an **X-band radar PPI** and the **3D view from the
 bridge windows**, all driven by one ship and traffic simulation. Sail a
 fictional strait, the **Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
-Strait** from OpenStreetMap and GEBCO data, or the open sea through the
-**Imazu encounter cases**.
+Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
+data, or the open sea through the **Imazu encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
@@ -707,9 +707,9 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover and Singapore
+modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan
 data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
-and, in the Singapore Strait, GEBCO (public domain). The
+and, in the Singapore Strait and off Zhoushan, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
 the mid-channel axis, not the charted one.
 
@@ -738,13 +738,25 @@ NAVTEX (C) the broadcasts and MRCC Singapore the search and rescue. Its depths
 are GEBCO's 15″ grid, coarse among the islands, with the main lanes modelled
 deep.
 
+The **Zhoushan fishing grounds** are a passage north on the coastal route along
+123°00′E off the Zhoushan archipelago, through China MSA's collision warning
+zone 19 (east of Waishuijiao), with zones 17 and 18 charted as caution areas.
+It is the one area where the traffic is mostly a **fishing fleet**
+(`js/fishing.js`): pair trawlers 200 m apart with one net between them at
+3–4 kn, single trawlers turning without warning at the end of short tows, and
+drift-netters lying stopped to a kilometre and more of nets. There are 36, 64 or
+110 of them by density, more where she has yet to go. They hold their courses
+(Rule 18), and many show only lights and shapes: fishing vessels under 15 m
+carry no AIS, or Class B. Shanghai MRCC keeps the coast's VHF DSC watch, but
+some 90 NM away, out of VHF range. Shanghai NAVTEX (Q) does the broadcasts.
+
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of
-Gibraltar and Dover in insets along its lower-left corner and Singapore's in
-its upper-left, and a *Training
+Gibraltar and Dover in insets along its lower-left corner and Singapore's and
+Zhoushan's along its upper-left, and a *Training
 waters* column with the fictional strait and the open sea, which shows the
 chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
-chart comes from `data/areas/previews.json`, a 28 kB file built by
+chart comes from `data/areas/previews.json`, a 39 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
@@ -828,5 +840,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL),
 EMODnet (CC BY 4.0) and GEBCO (public domain) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover and Singapore area
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan area
 files are derivative databases under the ODbL 1.0.

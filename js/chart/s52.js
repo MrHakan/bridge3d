@@ -37,7 +37,7 @@ export const CATEGORY_LABEL = Object.freeze({ base: 'IMO BASE', standard: 'IMO S
 /** What each layer needs, after S-52's assignment of objects to display categories. */
 export const LAYER_CATEGORY = Object.freeze({
   depthAreas: 'base', land: 'base', coastline: 'base', safetyContour: 'base', dangers: 'base',
-  aids: 'standard', bridges: 'standard', anchorages: 'standard', lights: 'standard', tss: 'standard',
+  aids: 'standard', bridges: 'standard', anchorages: 'standard', cautions: 'standard', lights: 'standard', tss: 'standard',
   contours: 'all', soundings: 'all', lightDescriptions: 'all', names: 'all', graticule: 'all'
 });
 

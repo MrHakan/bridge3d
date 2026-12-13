@@ -73,6 +73,8 @@ export const NAVTEX_STATIONS = Object.freeze([
   { id: 'C', name: 'Singapore', lat: 1.3442, lon: 103.9725, rangeNm: 400, slot: 20 },
   // NAVAREA I: Niton's English service for the Channel's French coast, the Dover Strait's ('E' is its UK one).
   { id: 'K', name: 'Niton', lat: 50.5863, lon: -1.2548, rangeNm: 300, slot: 100 },
+  // NAVAREA XI: China MSA's Shanghai station, for the East China Sea off Zhoushan.
+  { id: 'Q', name: 'Shanghai', lat: 31.6245, lon: 121.7307, rangeNm: 250, slot: 160 },
   { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true }
 ].map(Object.freeze));
 
@@ -107,6 +109,10 @@ const REGIONS = Object.freeze({
     home: 'C', mrcc: 'MRCC SINGAPORE', issuer: (n, yy) => `SINGAPORE NAVTEX WARNING ${n}/${yy}`, forecast: 'METEOROLOGICAL SERVICE SINGAPORE. WEATHER FORECAST',
     report: 'VTIS', far: ['SOUTH CHINA SEA', [2 + 10 / 60, 105 + 20 / 60], [2 + 20 / 60, 105.5]]
   },
+  china: {
+    home: 'Q', mrcc: 'MRCC SHANGHAI', issuer: (n, yy) => `SHANGHAI NAV WARNING ${n}/${yy}`, forecast: 'SHANGHAI MSA. WEATHER FORECAST',
+    report: 'SHANGHAI MRCC', far: ['EAST CHINA SEA', [31 + 10 / 60, 124 + 20 / 60], [31 + 20 / 60, 124.5]]
+  },
   channel: {
     home: 'K', mrcc: 'MRCC DOVER', issuer: (n) => `WZ ${n}`, forecast: 'MET OFFICE. INSHORE WATERS FORECAST',
     report: 'DOVER COASTGUARD', far: ['THAMES ESTUARY', [51 + 30 / 60, 1 + 20 / 60], [51 + 35 / 60, 1.5]]
@@ -117,7 +123,7 @@ const REGIONS = Object.freeze({
   }
 });
 /** The region of an area: the fictional waters' Atlantic, the Channel north of 48° (the Dover Strait), Spain west of 0° (the Strait of Gibraltar), Singapore east of 90°, else Turkey. */
-export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lat > 48 ? 'channel' : at.lon < 0 ? 'spain' : at.lon > 90 ? 'singapore' : 'turkey');
+export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lat > 48 ? 'channel' : at.lon < 0 ? 'spain' : at.lon > 110 && at.lat > 20 ? 'china' : at.lon > 90 ? 'singapore' : 'turkey');
 /** Upper case in the NAVTEX alphabet: no Turkish letters or accents. */
 export const ntxText = (s) => String(s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** A position as Turkish NAVTEX warnings write it: 41 02.50 N - 029 01.70 E. */
