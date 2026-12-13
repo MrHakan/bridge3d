@@ -141,6 +141,16 @@ export async function createView3d({ host, entries, lite = false, models: models
   const tmpDir = new THREE.Vector3();
   const tmpPos = new THREE.Vector3();
   let world = null;
+  let fadingWorld = null;
+  let fadeInUniform = null;
+  let fadeOutUniform = null;
+  let fadeT = 1;
+  const TERRAIN_FADE_S = 0.38;
+  let worldCentreX = 0;
+  let worldCentreZ = 0;
+  let deferRev = -1;
+  let deferSince = -1;
+  const seabedView = { texture: null, x0: 1, z0: 0, x1: 0, z1: 0 };
   let aids = null;
   let worldArea = null;
   let chartBridges = null;
@@ -757,7 +767,16 @@ export async function createView3d({ host, entries, lite = false, models: models
     const movingFrame = !!session.movingFrame;
     if (movingFrame) updateCamera();
     // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
-    if (worldRev !== session.area.chart.rev) ensureWorld(session.area);
+    if (worldRev !== session.area.chart.rev) ensureWorld(session.area, f.elapsed);
+    if (fadingWorld) {
+      fadeT = Math.min(1, fadeT + Math.max(f.dt, 1 / 60) / TERRAIN_FADE_S);
+      if (fadeT >= 1) {
+        finishTerrainFade();
+      } else {
+        if (fadeInUniform) fadeInUniform.value = fadeT;
+        if (fadeOutUniform) fadeOutUniform.value = -fadeT;
+      }
+    }
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -875,33 +894,164 @@ export async function createView3d({ host, entries, lite = false, models: models
     weather.update(weatherFrame);
   });
 
+  function finishTerrainFade() {
+    if (fadeInUniform) fadeInUniform.value = 1.0;
+    fadingWorld?.dispose();
+    fadingWorld = null;
+    fadeInUniform = null;
+    fadeOutUniform = null;
+    fadeT = 1;
+  }
+
+  /** Keep water and weather seabed textures bound to the current world at its render-offset position. */
+  function syncSeabed() {
+    const s = world?.seabed;
+    if (!s) {
+      scene.setSeabed?.(null);
+      weather.setSeabed(null);
+      return;
+    }
+    seabedView.texture = s.texture;
+    seabedView.x0 = s.x0 - renderOffset.e;
+    seabedView.z0 = s.z0 + renderOffset.n;
+    seabedView.x1 = s.x1 - renderOffset.e;
+    seabedView.z1 = s.z1 + renderOffset.n;
+    scene.setSeabed?.(seabedView);
+    weather.setSeabed(seabedView);
+  }
+
+  /** True when any 15″ tile in the 3×3 window round the frame origin has not arrived yet. */
+  function basinTilesPending(area) {
+    const data = area?.basin;
+    const box = data?.manifest?.box;
+    const origin = area?.chart?.origin;
+    if (!data?.squares || !data.tiles || !box || !origin) return false;
+    const r0 = Math.floor(origin.lat - box.lat0);
+    const c0 = Math.floor(origin.lon - box.lon0);
+    for (let r = r0 - 1; r <= r0 + 1; r++) {
+      for (let c = c0 - 1; c <= c0 + 1; c++) {
+        if (r < 0 || r >= box.rows || c < 0 || c >= box.cols) continue;
+        const key = r * box.cols + c;
+        if (data.squares[key] === 2 && !data.tiles.has(key)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Smooths the height transition where a loaded 15″ basin tile meets an unloaded or out-of-folio
+   * overview square (which sits at a flat 50 m inland), preventing sheer vertical cliffs at tile borders.
+   */
+  function basinHeightAt(area) {
+    const data = area?.basin;
+    const box = data?.manifest?.box;
+    const base = area?.scenario?.heightAt;
+    if (!data?.tiles || !box || !base || !area.latLon) return base;
+    const { lat0, lon0, rows, cols, cells: C } = box;
+    const H = rows * C, W = cols * C;
+    const eps = 1e-4;
+    const BLEND_DEG = 0.08;
+    return (e, n) => {
+      const [lat, lon] = area.latLon(e, n);
+      const y = clamp((lat - lat0) * C - 0.5, 0, H - 1.000001);
+      const x = clamp((lon - lon0) * C - 0.5, 0, W - 1.000001);
+      const r = Math.floor(y / C), c = Math.floor(x / C);
+      if (data.tiles.has(r * cols + c)) return base(e, n);
+      let bestD = BLEND_DEG, bestNy = y, bestNx = x;
+      for (let dr = -1; dr <= 1; dr++) {
+        const nr = r + dr;
+        if (nr < 0 || nr >= rows) continue;
+        for (let dc = -1; dc <= 1; dc++) {
+          const nc = c + dc;
+          if (nc < 0 || nc >= cols || !data.tiles.has(nr * cols + nc)) continue;
+          const ny = clamp(y, nr * C + eps, (nr + 1) * C - eps);
+          const nx = clamp(x, nc * C + eps, (nc + 1) * C - eps);
+          const d = Math.hypot((y - ny) / C, (x - nx) / C);
+          if (d < bestD) { bestD = d; bestNy = ny; bestNx = nx; }
+        }
+      }
+      const hOv = base(e, n);
+      if (bestD >= BLEND_DEG) return hOv;
+      const hEdge = data.heightLL(lat0 + (bestNy + 0.5) / C, lon0 + (bestNx + 0.5) / C);
+      return hEdge + (hOv - hEdge) * smooth(0, BLEND_DEG, bestD);
+    };
+  }
+
   /**
    * The world for an area: its ground, aids and bridges. An area whose chart is drawn again as the frame
    * moves (js/areas/med.js, its `chart.rev`) has them built again in each frame, placed by the render offset.
    */
   let worldRev;
-  function ensureWorld(area) {
+  function ensureWorld(area, elapsed = NaN) {
     if (worldArea === area && worldRev === area.chart.rev) return;
+    const sameArea = worldArea === area && !!world;
+    const nextCentreX = -renderOffset.e;
+    const nextCentreZ = renderOffset.n;
+    // On an ordinary rebase where the existing 15″ mesh still covers the view, hold it briefly while the
+    // new frame's tiles arrive instead of flashing the coarser 1′ overview and popping back a moment later.
+    if (sameArea && Number.isFinite(elapsed) && basinTilesPending(area)) {
+      const camToOld = Math.hypot(camera.position.x - worldCentreX, camera.position.z - worldCentreZ);
+      if (camToOld < 24000) {
+        if (deferRev !== area.chart.rev) { deferRev = area.chart.rev; deferSince = elapsed; }
+        if (elapsed - deferSince < 1.2) return;
+      }
+    }
+    deferRev = -1;
+    deferSince = -1;
     worldRev = area.chart.rev;
-    world?.dispose();
+
+    const prevWorld = world;
+    const canCrossFade = sameArea
+      && Math.hypot(worldCentreX - nextCentreX, worldCentreZ - nextCentreZ) < 35000
+      && Math.hypot(camera.position.x - worldCentreX, camera.position.z - worldCentreZ) < 38000;
+    finishTerrainFade();
+    if (!canCrossFade) prevWorld?.dispose();
+
     chartBridges?.dispose();
     aids?.dispose();
     cityLights?.dispose();
     shore?.dispose();
     shore = null;
     // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
-    const scenario = Object.create(area.scenario, { aids: { value: () => [] } });
+    const smoothHeightAt = basinHeightAt(area);
+    const scenario = Object.create(area.scenario, {
+      aids: { value: () => [] },
+      ...(smoothHeightAt !== area.scenario.heightAt ? { heightAt: { value: smoothHeightAt } } : {})
+    });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
-    terrainMat.apply(world.group.getObjectByName('terrain'), area);
+    const newTerrain = world.group.getObjectByName('terrain');
+    terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
     worldArea = area;
-    world.group.position.set(-renderOffset.e, 0, renderOffset.n);
+    worldCentreX = nextCentreX;
+    worldCentreZ = nextCentreZ;
+    world.group.position.set(nextCentreX, 0, nextCentreZ);
     root.add(world.group);
+    syncSeabed();
+
+    if (canCrossFade && prevWorld) {
+      const prevTerrain = prevWorld.group.getObjectByName('terrain');
+      const inU = newTerrain?.userData?.terrainMaterial?.fade ?? null;
+      const outU = prevTerrain?.userData?.terrainMaterial?.fade ?? null;
+      if (inU && outU) {
+        // Hide non-terrain children on the outgoing world so trees do not double up during the cross-fade.
+        for (const ch of prevWorld.group.children) if (ch !== prevTerrain) ch.visible = false;
+        fadingWorld = prevWorld;
+        fadeInUniform = inU;
+        fadeOutUniform = outU;
+        fadeT = 0;
+        fadeInUniform.value = 0.001;
+        fadeOutUniform.value = -0.001;
+      } else {
+        prevWorld.dispose();
+      }
+    }
+
     aids = buildAids(THREE, area, {
       glowTexture, lite: scene.lite,
       groundAt: (e, n) => Math.max(world.groundAt(e, n), area.scenario.heightAt?.(e, n) ?? -Infinity)
     });
-    aids.group.position.set(-renderOffset.e, 0, renderOffset.n);
+    aids.group.position.set(nextCentreX, 0, nextCentreZ);
     root.add(aids.group);
     // colreg3d's world builds its own east–west bridge; charted bridges at any angle are built here.
     chartBridges = area.scenario.bridge ? null : buildChartBridges(area);
@@ -1380,8 +1530,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     scene.setSeaState(session.sea.chop);
     scene.setHaze?.(session.vis.haze ?? 0);
     scene.setClouds?.(rainClouds(session.sea.clouds, rain));
-    scene.setSeabed?.(world?.seabed ?? null);
-    weather.setSeabed(world?.seabed ?? null);
+    syncSeabed();
   }
 
   // colreg3d's scene owns the animation loop; while the window is hidden the
@@ -1435,6 +1584,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     setSession(s) {
       mobCinematic?.cancel();
+      finishTerrainFade();
+      deferRev = -1;
+      deferSince = -1;
       detachRebase();
       clearShips();
       renderOffset.e = 0;
@@ -1468,6 +1620,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       unFrame();
       weather.dispose();
       clearShips();
+      finishTerrainFade();
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { terrainStyle } from '../js/terrain3d.js';
+import { terrainStyle, areaAtmosphere } from '../js/terrain3d.js';
 import { buoyStreamLean } from '../js/aids3d.js';
 
 const KN = 1852 / 3600;
@@ -35,6 +35,39 @@ test('Dover chalk rock colour is brighter than all other area palettes', () => {
     const other = terrainStyle(id);
     assert.ok(doverLuma > luma(other.rock), `expected Dover rock (${doverLuma.toFixed(3)}) brighter than ${id} (${luma(other.rock).toFixed(3)})`);
     assert.ok(other.rock[0] <= 0.78, `expected ${id} not to trigger chalk branch (rock.r=${other.rock[0]})`);
+  }
+});
+
+test('med terrainStyle and areaAtmosphere give a Mediterranean palette distinct from Gibraltar', () => {
+  const med = terrainStyle('med');
+  const gib = terrainStyle('gibraltar');
+  const dover = terrainStyle('dover');
+  assert.equal(med.id, 'med');
+  for (const k of ['low', 'high', 'dry', 'rock']) {
+    assert.equal(med[k].length, 3);
+    assert.ok(med[k].every((c) => c >= 0 && c <= 1), `${k} channels in sRGB 0..1`);
+  }
+  assert.equal(med.mix.length, 4);
+  assert.ok(med.rock[0] <= 0.78, `expected med not to trigger Dover chalk branch (rock.r=${med.rock[0]})`);
+  assert.ok(luma(dover.rock) > luma(med.rock), 'Dover chalk stays brighter than med limestone');
+  // Distinct from Gibraltar's darker evergreen maquis palette.
+  assert.notDeepEqual(med.low, gib.low);
+  assert.notDeepEqual(med.high, gib.high);
+  assert.notDeepEqual(med.dry, gib.dry);
+  assert.notDeepEqual(med.rock, gib.rock);
+  assert.ok(luma(med.low) > luma(gib.low) && luma(med.high) > luma(gib.high), 'med garrigue/maquis is drier and sun-bleached');
+  assert.ok(med.dry[0] > med.dry[1] && med.dry[1] > med.dry[2], 'med dry soil is warm ochre');
+
+  const atmo = areaAtmosphere('med');
+  assert.ok(atmo, 'med defines a sea/haze atmosphere override');
+  const rgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+  const [dr, dg, db] = rgb(atmo.deep);
+  const [sr, sg, sb] = rgb(atmo.shallow);
+  assert.ok(db > dg && dg > dr, 'med open water is clear deep blue');
+  assert.ok(sg > dg && sb > db && sg > sr && sb > sr, 'med shallows are lighter turquoise');
+  assert.ok(atmo.dayHaze > 0 && atmo.dayHaze < 0.2, 'med haze is a light warm summer haze');
+  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore', 'imazu']) {
+    assert.equal(areaAtmosphere(id), null, `${id} keeps default marine palette`);
   }
 });
 
