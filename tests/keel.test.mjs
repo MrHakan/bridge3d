@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hydrostatics, loadingCondition, squat, heel, heelSinkage, keelClearance, waveAllowance, squatCurve, depthFroude, RHO_SW, KEEL_GUIDE } from '../js/keel.js';
-import { makeShipSpec, OWN_SHIPS, mulberry32, KN } from '../js/colreg/sim-core.js';
+import { makeShipSpec, mulberry32, KN } from '../js/colreg/sim-core.js';
+import { OWN_SHIPS } from '../js/fleet.js';
 import { createSession } from '../js/sim.js';
 import { makeArea } from '../js/areas/areas.js';
 import { readFileSync } from 'node:fs';

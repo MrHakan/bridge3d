@@ -8,7 +8,8 @@ import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
-export const NET_VERSION = 3;
+// 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
+export const NET_VERSION = 4;
 /** The most ships one snapshot or ships message carries (traffic and trainees). */
 export const MAX_SHIPS = 80;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */

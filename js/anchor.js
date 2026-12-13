@@ -83,7 +83,13 @@ const ABOVE = Object.freeze({
   ferry: { h: 14, len: 0.75, cargo: 0 },
   coaster: { h: 8.4, len: 0.15, cargo: 0 },
   tug: { h: 5.6, len: 0.45, cargo: 0 },
-  tanker: { h: 15, len: 0.1, cargo: 0 }
+  tanker: { h: 15, len: 0.1, cargo: 0 },
+  bulk: { h: 15, len: 0.1, cargo: 0 },
+  lng: { h: 22, len: 0.1, cargo: 14 },
+  cruise: { h: 38, len: 0.85, cargo: 0 },
+  trawler: { h: 5, len: 0.35, cargo: 0 },
+  pilot: { h: 2.8, len: 0.4, cargo: 0 },
+  motorboat: { h: 2.8, len: 0.5, cargo: 0 }
 });
 const aboveOf = (type) => ABOVE[type] ?? ABOVE.coaster;
 

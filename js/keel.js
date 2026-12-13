@@ -14,6 +14,7 @@
 // assumption, not a value from IMO, PIANC or a classification society.
 
 import { KN, footprint } from './colreg/sim-core.js';
+import { WORKING_DRAUGHT } from './fleet.js';
 
 export const G = 9.81;
 export const RHO_SW = 1.025;   // t/m³, salt water
@@ -37,13 +38,20 @@ export const HULLS = Object.freeze({
   ferry: { cb: 0.58, cw: 0.74, kg: { ballast: 0.70, part: 0.76, loaded: 0.80 }, fsc: 0.12, above: 16 },
   coaster: { cb: 0.75, cw: 0.85, kg: { ballast: 0.48, part: 0.57, loaded: 0.62 }, fsc: 0.08, above: 4 },
   tug: { cb: 0.55, cw: 0.78, kg: { ballast: 0.60, part: 0.61, loaded: 0.62 }, fsc: 0.05, above: 4 },
-  tanker: { cb: 0.83, cw: 0.9, kg: { ballast: 0.4, part: 0.47, loaded: 0.52 }, fsc: 0.3, above: 4 }
+  tanker: { cb: 0.83, cw: 0.9, kg: { ballast: 0.4, part: 0.47, loaded: 0.52 }, fsc: 0.3, above: 4 },
+  bulk: { cb: 0.85, cw: 0.91, kg: { ballast: 0.42, part: 0.5, loaded: 0.55 }, fsc: 0.12, above: 4 },
+  // A Moss carrier's spheres stand high above her deck and carry their weight high.
+  lng: { cb: 0.74, cw: 0.84, kg: { ballast: 0.52, part: 0.56, loaded: 0.6 }, fsc: 0.2, above: 14 },
+  cruise: { cb: 0.68, cw: 0.8, kg: { ballast: 0.78, part: 0.79, loaded: 0.8 }, fsc: 0.1, above: 38 },
+  trawler: { cb: 0.56, cw: 0.79, kg: { ballast: 0.62, part: 0.63, loaded: 0.64 }, fsc: 0.08, above: 4 },
+  pilot: { cb: 0.45, cw: 0.74, kg: { ballast: 0.62, part: 0.62, loaded: 0.62 }, fsc: 0.02, above: 2.5 },
+  motorboat: { cb: 0.42, cw: 0.72, kg: { ballast: 0.62, part: 0.62, loaded: 0.62 }, fsc: 0.02, above: 2.5 }
 });
 
 /**
  * Loading conditions: mean draught as a fraction of the design draught and the
- * trim by the stern as a fraction of the length (exercise assumptions; a tug is
- * always near her working draught).
+ * trim by the stern as a fraction of the length (exercise assumptions; a tug, a
+ * cruise ship and the small craft are always near their working draught).
  */
 export const LOADINGS = Object.freeze({
   loaded: { label: 'Loaded (design draught)', draft: 1, trim: 0.001 },
@@ -83,7 +91,7 @@ export function hydrostatics({ L, B, T, cb, cw, rho = RHO_SW }) {
 export function loadingCondition(spec, loading = 'loaded', rho = RHO_SW) {
   const hull = HULLS[spec.type] ?? HULLS.container;
   const cond = LOADINGS[loading] ?? LOADINGS.loaded;
-  const draftFrac = spec.type === 'tug' ? Math.max(0.9, cond.draft) : cond.draft;
+  const draftFrac = WORKING_DRAUGHT.has(spec.type) ? Math.max(0.9, cond.draft) : cond.draft;
   const tSalt = spec.T * draftFrac;
   const hs = hydrostatics({ L: spec.L, B: spec.B, T: tSalt, cb: hull.cb, cw: hull.cw });
   // Lighter water, deeper draught: DWA = FWA (1.025 − ρ) / 0.025 for the same displacement.

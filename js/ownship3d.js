@@ -498,6 +498,12 @@ function afterDeck(b, spec, eyeZ, floor, depth, lite) {
   }
 }
 
+/**
+ * The ships with a near deck of their own. The rest of the fleet (js/fleet.js) is seen from her bridge
+ * as her traffic model, which keeps the conning position's sightline clear (SOLAS V/22).
+ */
+export const NEAR_DECKS = new Set(['container', 'tanker', 'ferry', 'coaster', 'tug']);
+
 /** Build the lookout's hull and opaque light occluders, merged by material. */
 export function buildOwnShip(THREE, spec, mounts, lite) {
   const group = new THREE.Group();

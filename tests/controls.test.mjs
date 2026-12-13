@@ -5,7 +5,8 @@ import { createSession } from '../js/sim.js';
 import { STEERING_GUIDE } from '../js/steering.js';
 import { approach, trialApproach } from '../js/targets.js';
 import { ALERT_SOUND } from '../js/bam.js';
-import { OWN_SHIPS, RUDDER_MAX } from '../js/colreg/sim-core.js';
+import { RUDDER_MAX } from '../js/colreg/sim-core.js';
+import { OWN_SHIPS } from '../js/fleet.js';
 
 const area = await loadArea('imazu');
 const NM = 1852, KN = NM / 3600;
