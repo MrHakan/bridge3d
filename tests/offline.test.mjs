@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, normalize } from 'node:path';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -23,10 +24,18 @@ function reachable(entry) {
   return [...seen];
 }
 
-test('the service worker precaches every reachable module and data file', () => {
+test('the service worker precaches every reachable module, and the areas are cached on first use', () => {
   for (const file of reachable('js/main.js')) assert.ok(shell.includes(file), `${file} missing from sw.js APP_SHELL`);
-  for (const f of readdirSync(join(root, 'data/areas'))) assert.ok(shell.includes(`data/areas/${f}`), `data/areas/${f} not precached`);
   for (const f of shell.filter(Boolean)) assert.ok(existsSync(join(root, f)), `precached ${f} does not exist`);
+  // The start chart is in the shell; each area's chart and grid are not (they grow with every area).
+  assert.ok(shell.includes('data/areas/previews.json'), 'the start chart is precached');
+  const files = readdirSync(join(root, 'data/areas')).filter((f) => f !== 'previews.json').sort();
+  for (const f of files) assert.ok(!shell.includes(`data/areas/${f}`), `data/areas/${f} is precached; areas are cached on first use`);
+  // The areas cache is kept across app versions until the data changes: its version is the data's hash.
+  const h = createHash('sha256');
+  for (const f of files) h.update(`${f}\0`).update(readFileSync(join(root, 'data/areas', f)));
+  const version = h.digest('hex').slice(0, 12);
+  assert.equal(sw.match(/const AREAS_VERSION = '([0-9a-f]+)';/)?.[1], version, `the area data changed: set AREAS_VERSION in sw.js to '${version}'`);
 });
 
 test('the textured models: every manifest file is a GLB within its budget, shipped and cached on use', () => {

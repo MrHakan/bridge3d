@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.15.32';
+const APP_VERSION = '0.15.33';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -9,6 +9,11 @@ const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
 // first use and kept across app versions until MODELS_VERSION changes with the sets.
 const MODELS_VERSION = '5';
 const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
+// The areas' charts and grids (data/areas/, all but the start chart's previews.json, which is in the
+// shell) are cached on first use, not at install, and kept across app versions until the data changes:
+// AREAS_VERSION is a hash of those files (tests/offline.test.mjs checks it and gives the new value).
+const AREAS_VERSION = '25c299aa5aec';
+const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
   './',
@@ -90,12 +95,6 @@ const APP_SHELL = [
   './js/colreg/domain.js',
   './data/colreg-rules.json',
   './data/areas/previews.json',
-  './data/areas/fictional.json',
-  './data/areas/fictional-grid.bin',
-  './data/areas/istanbul.json',
-  './data/areas/istanbul-grid.bin',
-  './data/areas/canakkale.json',
-  './data/areas/canakkale-grid.bin',
   './THIRD_PARTY_NOTICES',
   './LICENSE'
 ];
@@ -119,6 +118,7 @@ const absolute = (path) => new URL(path, self.registration.scope).href;
 const shellURLs = new Set([...APP_SHELL, ...LAZY_ASSETS].map(absolute));
 const vendorURLs = new Set(VENDOR_ASSETS.map(absolute));
 const MODELS_ROOT = absolute('./models/');
+const AREAS_ROOT = absolute('./data/areas/');
 const NAV_TIMEOUT_MS = 3500;
 // Only the app's own pages fall back to the cached index; other documents load as themselves.
 const ENTRY_URLS = new Set([absolute('./'), absolute('./index.html')]);
@@ -137,7 +137,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, MODELS_CACHE]);
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, MODELS_CACHE, AREAS_CACHE]);
     await Promise.all((await caches.keys()).filter((name) =>
       name.startsWith(CACHE_PREFIX) && !keep.has(name)).map((name) => caches.delete(name)));
     await self.clients.claim();
@@ -153,6 +153,7 @@ self.addEventListener('fetch', (event) => {
   else if (vendorURLs.has(url.href)) event.respondWith(cacheFirst(request, VENDOR_CACHE));
   else if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
   else if (url.href.startsWith(MODELS_ROOT) && !url.search) event.respondWith(cacheFirst(request, MODELS_CACHE));
+  else if (url.href.startsWith(AREAS_ROOT) && !url.search) event.respondWith(cacheFirst(request, AREAS_CACHE));
 });
 
 async function cacheFirst(request, name) {

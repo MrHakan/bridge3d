@@ -50,7 +50,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.32';
+export const APP_VERSION = '0.15.33';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2707,13 +2707,14 @@ async function registerWorker() {
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
-    // install) before the service worker takes the page over, so they would never be cached. Once it
-    // does, ask again for the atlases this page used (Lite FX uses none), and have the worker itself
+    // install) before the service worker takes the page over, so they would never be cached; so does the
+    // area's chart and grid (cached on first use too). Once it does, ask again for the atlases (Lite FX
+    // uses none) and the area files this page used, and have the worker itself
     // fetch the model set this FX level uses (HD in full FX), so the 3D window has it offline.
     if (!navigator.serviceWorker.controller) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         const used = performance.getEntriesByType('resource').map((e) => e.name);
-        for (const name of used) if (name.includes('/assets/environment/')) fetch(name).catch(() => {});
+        for (const name of used) if (name.includes('/assets/environment/') || new URL(name).pathname.includes('/data/areas/')) fetch(name).catch(() => {});
         if (used.some((name) => new URL(name).pathname.includes('/models/'))) navigator.serviceWorker.controller?.postMessage({ type: 'CACHE_MODELS', set: app.view3d?.models?.hdSet ? 'hd' : 'std' });
       }, { once: true });
     }
