@@ -51,7 +51,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.48';
+export const APP_VERSION = '0.15.49';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -527,7 +527,8 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth,
+    fleetAhead: s.fleetRules?.ahead ?? null
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;

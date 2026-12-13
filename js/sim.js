@@ -31,6 +31,7 @@ import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { createVts, vtsChannel } from './vts.js';
+import { createFleetRules } from './fleet-rules.js';
 import { createDsc } from './gmdss/dsc.js';
 import { createTide, TIDE_PERIOD_S } from './tide.js';
 
@@ -458,6 +459,8 @@ export function createSession(area, opts = {}) {
   s.forecastle = [];
   // The strait's passage for the debrief: the deep-water route and the crossings (js/passage.js).
   s.passage = s.familiarise || !scenario.crossings ? null : createPassageLog({ cbd, scenario });
+  // Her way through the fishing fleet, where the area has one (js/fleet-rules.js).
+  s.fleetRules = s.familiarise || !scenario.fleet ? null : createFleetRules({ record: s.record });
   s.anchors = createAnchors({
     own, spec, disp: keel.disp, cb: keel.cb, depthAt: seabed, sea: o.sea, seabed: area.seabed ?? scenario.seabed ?? 'mud',
     record: s.familiarise ? null : s.record, clock: () => s.time,
@@ -626,6 +629,7 @@ export function createSession(area, opts = {}) {
     }
     s.record.sample(s, overGround(own)[1] / KN);
     s.passage?.step(dt, own, s.time);
+    s.fleetRules?.step(dt, own, traffic.ships, s.time, { restricted: s.vis.restricted });
     for (const t of traffic.ships) {
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }

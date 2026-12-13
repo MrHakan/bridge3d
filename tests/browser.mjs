@@ -1262,6 +1262,7 @@ try {
     await page.click('#setup button[type="submit"]');
     await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
     assert.match(await page.textContent('#briefing-tasks'), /through the fishing fleet.*Rule 18.*never pass between them/);
+    assert.match(await page.textContent('#briefing-criteria'), /Through the fishing fleet: never between the two vessels of a pair trawler.*China MSA's guide/);
     await startBriefed(page);
     await ready(page);
     const s = await page.evaluate(() => {
@@ -1276,6 +1277,8 @@ try {
     assert.deepEqual(s, { area: 'zhoushan', name: 'Zhoushan Fishing Grounds', cautions: 3, fleet: true, pairs: true, nets: true, chinese: true });
     assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
     assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    // Her way through the fleet is watched (js/fleet-rules.js): the craft in the 10 NM square round her counted.
+    await page.waitForFunction(() => bridge3d.session.fleetRules?.density > 0, null, { timeout: T(5000) });
     await shot(page, 'zhoushan-bridge.png');
   });
 
