@@ -268,13 +268,15 @@
             <span class="dsc-status mono" role="status"></span>
             <span class="dsc-clock mono"></span>
           </header>
-          <nav class="dsc-keys" aria-label="Set menu"></nav>
           <div class="dsc-screen mono"></div>
+          <nav class="dsc-keys" aria-label="Set menu"></nav>
           <footer class="dsc-foot">
             <button type="button" class="dsc-ack" data-dsc="ack" disabled title="Silence the alarm">ALARM ACK</button>
-            <button type="button" class="dsc-cover" data-dsc="cover" aria-pressed="false" title="Lift the cover over the distress key">Cover</button>
-            <label class="dsc-nature">Nature <select name="dsc-nature"></select></label>
-            <button type="button" class="dsc-distress" disabled title="Hold for 3 seconds to send the distress alert">DISTRESS <span class="dsc-hold" aria-hidden="true"></span></button>
+            <label class="dsc-nature"><span>Nature</span><select name="dsc-nature"></select></label>
+            <div class="dsc-distress-bay">
+              <button type="button" class="dsc-cover" data-dsc="cover" aria-pressed="false" title="Lift the cover over the distress key"><span class="dsc-cover-tab">LIFT COVER</span></button>
+              <button type="button" class="dsc-distress" disabled title="Hold for 3 seconds to send the distress alert"><span class="dsc-distress-label">DISTRESS</span><span class="dsc-distress-sub">HOLD 3s</span><span class="dsc-hold" aria-hidden="true"></span></button>
+            </div>
           </footer>
         </article>
       </div>
