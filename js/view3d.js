@@ -500,6 +500,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (world?.beacons) for (const b of world.beacons) take(b.sprite);
     if (aids) for (const sp of aids.sprites) take(sp);
     for (const sp of gear.sprites) take(sp);
+    for (const sp of fishing.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -583,7 +584,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const fishingOpts = {
     camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
-    pixelRatio: 1, viewHeight: 768
+    pixelRatio: 1, viewHeight: 768, lineOfSight, elapsed: 0
   };
   const aidsOpts = {
     camera, dayMix: 0, visNm: 10, fogFar: 14000, restricted: false, chop: 0.35,
@@ -662,6 +663,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.fogFar = session.vis.fogFar;
     fishingOpts.pixelRatio = renderer.getPixelRatio();
     fishingOpts.viewHeight = host.clientHeight || 768;
+    fishingOpts.elapsed = f.elapsed;
     fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;
