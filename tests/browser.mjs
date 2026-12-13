@@ -1383,6 +1383,62 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('GMDSS station: VHF DSC, a false alert self-cancelled and cancelled on 16, the distress key behind its cover, a distress alert received and its alarm', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&dsc=false`);
+    await ready(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; });
+    const run = (sec) => page.evaluate((n) => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + n; while (s.time < end && !s.result) s.step(); }, sec);
+    await run(25);
+    assert.equal(await page.evaluate(() => bridge3d.session.dsc.distress?.byMistake), true);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.waitForSelector('#dsc .dsc-state[data-state="sent"]', { timeout: T(5000) });
+    await page.click('#dsc [data-dsc="cancel"]');
+    await page.waitForSelector('#dsc .dsc-state[data-state="cancelled"]', { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.dsc.channel), 16);
+    await page.click('#dsc [data-page="rt"]');
+    await page.click('#dsc [data-dsc="tpl:cancel"]');
+    assert.match(await page.inputValue('#dsc .dsc-text'), /^ALL STATIONS ALL STATIONS ALL STATIONS, THIS IS .* PLEASE CANCEL MY DISTRESS ALERT OF .* \d{4} UTC/);
+    await page.click('#dsc [data-dsc="tx"]');
+    await run(30);
+    await page.waitForFunction(() => /IS CANCELLED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
+    // The distress key: disabled under its cover; lifted, a short press sends nothing.
+    await page.click('#dsc [data-page="distress"]');
+    assert.equal(await page.isDisabled('#dsc .dsc-distress'), true);
+    await page.click('#dsc .dsc-cover');
+    assert.equal(await page.isDisabled('#dsc .dsc-distress'), false);
+    const box = await page.locator('#dsc .dsc-distress').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => bridge3d.session.dsc.distress.cancelledAt !== null && bridge3d.session.dsc.tx.filter((m) => m.kind === 'distress').length), 1, 'a short press sends nothing');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['dsc-self-cancel', 'dsc-voice-cancel']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+
+    // A distress alert received: the alarm, the GMDSS pip, the alert listed; silenced on the set.
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&dsc=receive`);
+    await ready(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; });
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + 300; while (s.time < end && !s.dsc.alarm && !s.result) s.step(); });
+    await page.waitForFunction(() => bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'dsc-distress'), null, { timeout: T(5000) });
+    await page.waitForSelector('#gmdss-pip.alarm:not([hidden])', { timeout: T(5000) });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.waitForSelector('#dsc.alarm .dsc-ack:not([disabled])', { timeout: T(5000) });
+    await page.click('#dsc .dsc-ack');
+    await page.waitForSelector('#dsc:not(.alarm)', { timeout: T(5000) });
+    await page.click('#dsc [data-page="rx"]');
+    const uid = await page.evaluate(() => bridge3d.session.dsc.rx[0].uid);
+    await page.click(`#dsc [data-dsc="msg:${uid}"]`);
+    assert.match(await page.textContent('#dsc .dsc-pre'), /DISTRESS \d{9} .*TELEPHONY/s);
+    await page.click('#dsc [data-dsc="go16"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.dsc.channel), 16);
+    await shot(page, 'dsc.png');
+  });
+
   // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
   // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
   group = 3;

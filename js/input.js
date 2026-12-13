@@ -43,7 +43,7 @@ export const ACTIONS = Object.freeze([
   { id: 'layoutRadar', group: 'Simulation', label: 'Radar layout', keys: ['3'] },
   { id: 'layoutWindow', group: 'Simulation', label: 'Window layout', keys: ['4'] },
   { id: 'layoutInstructor', group: 'Simulation', label: 'Instructor station (the host of a multiplayer exercise)', keys: ['5'] },
-  { id: 'layoutGmdss', group: 'Simulation', label: 'GMDSS station: Inmarsat-C and NAVTEX', keys: ['6'] },
+  { id: 'layoutGmdss', group: 'Simulation', label: 'GMDSS station: Inmarsat-C, NAVTEX and VHF DSC', keys: ['6'] },
   { id: 'help', group: 'Simulation', label: 'Keys and controls', keys: ['F1', '?'] },
 ]);
 

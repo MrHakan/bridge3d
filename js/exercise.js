@@ -27,6 +27,7 @@ import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { dscRows, dscTask } from './gmdss/dsc.js';
 import { passageRows, passageNotes } from './passage.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
@@ -113,6 +114,8 @@ export function briefing(session, ctx = {}) {
   if (sat?.drill) {
     tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6; the master has the conn while you are there): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
   }
+  const dt = dscTask(session.dsc);
+  if (dt) tasks.splice(1, 0, dt);
   const ntx = session.navtex;
   if (ntx?.drill) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
@@ -384,6 +387,7 @@ export function assess(session, ctx = {}) {
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
+  rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
