@@ -337,6 +337,21 @@ test('stopping from speed: either signal is right while the STW still reads betw
   assert.match(fogRows(b.log)[0].label, /Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over 0\.5 kn, stopped under 0\.05 kn, either between and 2 min after a change/);
 });
 
+test('just brought up: the signal under way is still right, Rule 35(c)\'s is not (no own ship is restricted)', () => {
+  const b = bareLog(0);
+  b.to(1);
+  b.own.status = 'anchored';
+  b.to(5);
+  b.log.whistle('P', b.time); b.log.whistle('P', b.time);
+  b.to(40);
+  assert.equal(b.log.wrong.length, 0, 'two prolonged blasts a moment after she brought up');
+  assert.equal(b.log.ok, 1);
+  b.log.whistle('P', b.time); b.log.whistle('S', b.time); b.log.whistle('S', b.time);
+  b.to(80);
+  assert.ok(b.time - b.log.anchorFlipAt < FOG_GUIDE.switchGraceS, 'still in the grace');
+  assert.equal(b.log.wrong.length, 1, 'one prolonged and two short: not hers');
+});
+
 test('a speed the STW readout shows as 0.5 kn is not making way: either signal is right there', () => {
   // 0.54 kn reads 0.5, the guide's making-way figure is over 0.5 kn.
   const b = bareLog(0.54);
