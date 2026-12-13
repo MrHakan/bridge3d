@@ -14,7 +14,13 @@
      · pair trawlers, two vessels 200 m apart towing one net between them,
        round a long racetrack at 3–4 kn;
      · single trawlers round a short one at 4–6 kn, turning at its ends;
-     · drift-netters lying stopped to their nets.
+     · drift-netters lying stopped to their nets;
+     · on the stow-net grounds, which come in patches, stow-net boats at
+       anchor at the end of a string of 8 to 10 nets set across the streams,
+       each string 1,000 m or more from the next (China MSA), with 4 to 10
+       marker buoys along it, about half of them on AIS: Class B, named
+       NET MARK, BUOY or a number. A marker has no hull and plays no part in
+       the rules, but it shows on the ECDIS and the radar like a small craft.
    Agents feed AIS, the radar's echoes and plots, and the fleet rules' count.
    They take no part in the rules: nothing steers for them, and they steer for
    nothing.
@@ -32,7 +38,7 @@
 
 import { KN, NM, mulberry32, entity, weighted, between, makeShipSpec, colregEntryId, closestApproach } from './colreg/sim-core.js';
 import { fleetName, FLEET_GUIDE } from './fishing.js';
-import { transponderClass, staticData } from './ais.js';
+import { transponderClass, staticData, aisText } from './ais.js';
 
 const RAD = Math.PI / 180;
 
@@ -61,11 +67,31 @@ export const AGENT_GUIDE = Object.freeze({
   /** Room kept between groups, and from a cell's edges (m). */
   clearM: 225,
   /** Range kept from the cells' groups to her before they are looked at again (s, m). */
-  refreshS: 5, refreshM: 900
+  refreshS: 5, refreshM: 900,
+  /** Stow-net grounds: cells where a second smooth field is over this (about one cell in five). */
+  stowField: 0.62,
+  /** There, the weight of stow-net boats against the others (pairs 3, trawlers 5, drift-netters 3). */
+  stowWeight: 12,
+  /** Nets in a string (8–10 a voyage, IJF) and the room between them (m). */
+  stowNets: Object.freeze([8, 10]), stowSpacingM: Object.freeze([60, 90]),
+  /** A string's bearing (°, either way), across the flood and ebb that run NW–SE off Zhoushan, ± 15°. */
+  stowBearing: 45,
+  /** China MSA: about 1,000 m between net areas: no string comes nearer another (m). */
+  stowGapM: 1000,
+  /** Marker buoys along a string, the share on AIS, and how far they are looked at (NM), at most `markersMax`. */
+  markers: Object.freeze([4, 10]), markerAis: 0.5, markerNm: 8, markersMax: 96
 });
 
 /** What a cell's groups are made of: pairs, single trawlers and drift-netters (as js/fishing.js). */
 const KINDS = [['pair', 3], ['trawl', 5], ['nets', 3]];
+
+/** A marker buoy's AIS name: what such transmitters are seen to send (Global Fishing Watch). */
+function markerName(rng, boat, k) {
+  const r = rng(), no = /\d+$/.exec(boat)?.[0] ?? String(10 + Math.floor(rng() * 90));
+  const base = r < 0.35 ? `NET MARK ${k + 1}` : r < 0.6 ? `BUOY${k + 1}` : `${no}-${k + 1}`;
+  // Some send their battery's charge after the name.
+  return rng() < 0.3 ? `${base} ${60 + Math.floor(rng() * 40)}%` : base;
+}
 
 /** A 32-bit hash of the seed and a cell's indices. */
 function cellHash(seed, cx, cy, salt = 0) {
@@ -176,14 +202,28 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
   const cells = new Map();
   const W = 4;   // the density field's grain, in cells
 
-  /** The density field at a cell: smooth over `W` cells, between 0.25 and 1.75 of the mean. */
-  function field(cx, cy) {
+  /** A smooth field over `W` cells, between 0 and 1, from the seed and `salt`. */
+  function smooth(cx, cy, salt) {
     const fx = Math.floor(cx / W), fy = Math.floor(cy / W), tx = cx / W - fx, ty = cy / W - fy;
-    const v = (i, j) => cellHash(seed, fx + i, fy + j, 0x0f1e1d) / 4294967296;
+    const v = (i, j) => cellHash(seed, fx + i, fy + j, salt) / 4294967296;
     const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
     const a = v(0, 0) + (v(1, 0) - v(0, 0)) * sx, b = v(0, 1) + (v(1, 1) - v(0, 1)) * sx;
-    return 0.25 + 1.5 * (a + (b - a) * sy);
+    return a + (b - a) * sy;
   }
+  /** The density field at a cell: between 0.25 and 1.75 of the mean. */
+  const field = (cx, cy) => 0.25 + 1.5 * smooth(cx, cy, 0x0f1e1d);
+  /** Whether a cell is on the stow-net grounds, and what its groups are drawn from. */
+  const stowCell = (cx, cy) => smooth(cx, cy, 0x570e) > guide.stowField;
+  const STOW_KINDS = [...KINDS, ['stow', guide.stowWeight]];
+  // Marker buoys' MMSIs: eight digits from the coast's MID, as such transmitters often send; one to a
+  // marker in any 16 × 16 cells (48 NM square), by a seeded shuffle of the 100,000 numbers.
+  let markMul = (cellHash(seed, 3, 5, 0x6d1) % 100000) | 1;
+  while (markMul % 5 === 0) markMul += 2;
+  const markAdd = cellHash(seed, 5, 3, 0x1d6) % 100000;
+  const markMmsiOf = (cx, cy, k, j) => {
+    const i = (((((cx % 16) + 16) % 16) * 16 + (((cy % 16) + 16) % 16)) * 32 + k) * 10 + j;
+    return localMid * 1e5 + (i * markMul + markAdd) % 100000;
+  };
 
   /** Whether the track (and gear) of a group is all in water and clear of the start positions. */
   function trackOK(g, offs, reach) {
@@ -208,10 +248,10 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
   }
 
   /** One group drawn in a cell, or null where it will not fit. */
-  function drawGroup(rng, cx, cy, k) {
+  function drawGroup(rng, cx, cy, k, kinds) {
     // Each box carries half the room kept between groups, and the cell's edge is half of it in too.
     const m = guide.clearM / 2, e0 = cx * C, n0 = cy * C;
-    const kind = weighted(rng, KINDS);
+    const kind = weighted(rng, kinds);
     const ce = e0 + between(rng, m, C - m), cn = n0 + between(rng, m, C - m);
     const h = rng() * 360, ux = Math.sin(h * RAD), uy = Math.cos(h * RAD);
     const dir = rng() < 0.5 ? 1 : -1, nx = uy * dir, ny = -ux * dir;
@@ -229,6 +269,18 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
       gear = { kind: 'trawl', length: between(rng, 250, 350) };
       reach = gear.length;
       g.box = { ce, cn, ux, uy, hl: g.Ls / 2 + g.R + m, hw: g.R + m };
+    } else if (kind === 'stow') {
+      // At anchor at the end of her string, the nets set across the streams; her box keeps half the
+      // gap between net areas all round it, so no other string, or group, comes within it.
+      offs = [0]; L = between(rng, 30, 45);
+      const nets = guide.stowNets[0] + Math.floor(rng() * (guide.stowNets[1] - guide.stowNets[0] + 1));
+      const length = (nets - 1) * between(rng, guide.stowSpacingM[0], guide.stowSpacingM[1]);
+      const bearing = (guide.stowBearing + between(rng, -15, 15) + (rng() < 0.5 ? 180 : 0) + 360) % 360;
+      gear = { kind: 'stow', length, bearing, nets };
+      reach = 0;
+      const be = Math.sin(bearing * RAD), bn = Math.cos(bearing * RAD), gap = guide.stowGapM / 2;
+      g.box = { ce: ce + be * length / 2, cn: cn + bn * length / 2, ux: be, uy: bn, hl: length / 2 + gap + m, hw: gap + m };
+      g.h = (bearing + 180) % 360;
     } else {
       offs = [0]; L = between(rng, 20, 32);
       const length = between(rng, 900, 1600), bearing = (h + 90) % 360;
@@ -237,27 +289,56 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
       const be = Math.sin(bearing * RAD), bn = Math.cos(bearing * RAD);
       g.box = { ce: ce + be * length / 2, cn: cn + bn * length / 2, ux: be, uy: bn, hl: length / 2 + 60 + m, hw: 60 + m };
     }
-    g.P = kind === 'nets' ? 0 : 2 * g.Ls + 2 * Math.PI * g.R;
+    g.P = kind === 'nets' || kind === 'stow' ? 0 : 2 * g.Ls + 2 * Math.PI * g.R;
     g.phase = rng() * g.P;
     // The vessels: hull, name and AIS from the group's own draw, so every station has the same.
     const pairL = L;
     for (let j = 0; j < offs.length; j++) {
       const spec = makeShipSpec('trawler', rng, { L: kind === 'pair' ? pairL + between(rng, -1.5, 1.5) : L });
       spec.name = fleetName(rng);
-      const status = kind === 'nets' ? 'fishing' : 'trawling';
+      const still = kind === 'nets' || kind === 'stow';
+      const status = still ? 'fishing' : 'trawling';
       const view = {
-        id: 1e9 + g.key * 2 + j, spec, status, entryId: kind === 'nets' ? 'fishing-other-gear-150m' : colregEntryId(spec, status),
-        e: 0, n: 0, heading: h, speed: g.v, alive: true, fleet: true, holdsCourse: true, tierB: true,
+        id: 1e9 + g.key * 2 + j, spec, status, entryId: still ? 'fishing-other-gear-150m' : colregEntryId(spec, status),
+        e: 0, n: 0, heading: g.h, speed: g.v, alive: true, fleet: true, holdsCourse: true, tierB: true,
         gear: { ...gear }, off: offs[j], group: g
       };
       const cls = transponderClass('trawler', spec.L, rng);
       view.ais = cls ? staticData(view, cls, rng, localMid) : null;
       if (view.ais) view.ais.mmsi = mmsiOf(cx, cy, k, j);
+      // At anchor, half of them switch their AIS off to save fuel (the exercise's guide, after Huatai).
+      if (kind === 'stow' && rng() < 0.5) view.ais = null;
       g.members.push(view);
     }
     if (g.members.length === 2) { g.members[0].pair = g.members[1].id; g.members[1].pair = g.members[0].id; }
     g.offs = offs; g.reach = reach; g.gear = gear;
+    if (kind === 'stow') g.markers = drawMarkers(rng, g, cx, cy, k);
     return g;
+  }
+
+  /** A stow-net string's marker buoys, from its end to its far end: no hull, an AIS set on some. */
+  function drawMarkers(rng, g, cx, cy, k) {
+    const { length, bearing } = g.gear, be = Math.sin(bearing * RAD), bn = Math.cos(bearing * RAD);
+    const count = guide.markers[0] + Math.floor(rng() * (guide.markers[1] - guide.markers[0] + 1));
+    const out = [];
+    for (let j = 0; j < count; j++) {
+      const d = 40 + (length - 40) * (j / (count - 1));
+      const name = markerName(rng, g.members[0].spec.name, j);
+      const mark = {
+        id: 3e9 + g.key * 16 + j, e: g.ce + be * d, n: g.cn + bn * d, heading: 0, speed: 0, alive: true, marker: true,
+        spec: { type: 'buoy', name, L: 2, B: 1, D: 1.5, T: 0.5 },
+        // On the radar, a float and a flag pole: a weak, low echo.
+        rcs: 0.12, size: 2, height: 1.5, range: Infinity, ais: null
+      };
+      if (rng() < guide.markerAis) {
+        mark.ais = {
+          mmsi: markMmsiOf(cx, cy, k, j), cls: 'B', callsign: '', name: aisText(name), type: 'Other',
+          dims: { a: 1, b: 1, c: 1, d: 0 }, length: 2, beam: 1, draught: null, hasHeading: false, hasRot: false
+        };
+      }
+      out.push(mark);
+    }
+    return out;
   }
 
   /** Whether a member of the group lies on a ship of the traffic as the run starts (`avoid`). */
@@ -278,9 +359,10 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     const rng = mulberry32(cellHash(seed, cx, cy));
     const want = Math.floor(guide.perNm2 * scale * (C / NM) ** 2 * field(cx, cy) + rng());
     const groups = [];
+    const kinds = stowCell(cx, cy) ? STOW_KINDS : KINDS;
     let craft = 0;
     for (let tries = 0; craft < want && tries < 120 && groups.length < 32; tries++) {
-      const g = drawGroup(rng, cx, cy, groups.length);
+      const g = drawGroup(rng, cx, cy, groups.length, kinds);
       const m = guide.clearM / 2;
       if (!boxInside(g.box, cx * C + m, cx * C + C - m, cy * C + m, cy * C + C - m)) continue;
       if (groups.some((o) => boxesOverlap(o.box, g.box))) continue;
@@ -303,6 +385,25 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
   const visible = [];
   const shown = [];
   const all = [];
+  /** Marker buoys of the strings round her, nearest first, and the ships with those on AIS. */
+  const markers = [];
+  const heard = [];
+  const byRange = (a, b) => a.range - b.range;
+
+  function gatherMarkers(own) {
+    markers.length = 0;
+    const r = guide.markerNm * NM;
+    for (const g of shown) {
+      if (!g.markers) continue;
+      for (const k of g.markers) {
+        k.range = Math.hypot(k.e - own.e, k.n - own.n);
+        if (k.range <= r) markers.push(k);
+      }
+    }
+    markers.sort(byRange);
+    if (markers.length > guide.markersMax) markers.length = guide.markersMax;
+    w.markerStamp++;
+  }
   let checkClock = Infinity;
 
   function look(own, t) {
@@ -473,9 +574,21 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
         checkClock = 0;
         pick();
         w.tierA = check(own, traffic, t);
+        gatherMarkers(own);
       }
       visible.length = 0;
       for (const g of shown) if (!promoted.has(g)) for (const m of g.members) visible.push(m);
+    },
+    /** Marker buoys of the stow-net strings within `markerNm` of her, nearest first (at most `markersMax`). */
+    markers,
+    /** Counts the times `markers` was gathered (once a second): what is made from it can be kept till then. */
+    markerStamp: 0,
+    /** The ships given (traffic and Tier B) and the markers that carry AIS, in one list (kept). */
+    withMarkers(ships) {
+      heard.length = 0;
+      for (const s of ships) heard.push(s);
+      for (const k of markers) if (k.ais) heard.push(k);
+      return heard;
     },
     /** The traffic and the Tier B craft in one list (kept, not made anew). */
     withTraffic(ships) {

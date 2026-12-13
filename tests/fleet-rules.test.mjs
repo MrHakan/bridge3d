@@ -183,7 +183,34 @@ test('fleet rules: in the Zhoushan grounds only; briefed, judged, and between a 
 });
 
 test('fleet rules: the guide\'s figures', () => {
-  assert.deepEqual({ ...FLEET_RULES_GUIDE }, { failNm: 0.1, cpaNm: 0.5, sternNm: 1, netsNm: 0.5, denseKn: 12, densePer100: 40, fogKn: 8, rangeM: 4000, slowS: 300, metNm: 1 });
+  assert.deepEqual({ ...FLEET_RULES_GUIDE }, { failNm: 0.1, cpaNm: 0.5, sternNm: 1, netsNm: 0.5, stowM: 300, denseKn: 12, densePer100: 40, fogKn: 8, rangeM: 4000, slowS: 300, metNm: 1 });
+});
+
+test('fleet rules: over a string of stow nets fails; through the gap, 300 m off it, kept; nearer, inside the guide', () => {
+  // A stow-net boat at anchor with her string of nets running 700 m north-east of her.
+  const boat = () => vessel({ e: 0, n: 0, heading: 225, status: 'fishing', gear: { kind: 'stow', length: 700, bearing: 45, nets: 9 } });
+  const r = rec();
+  let w = createFleetRules({ record: r });
+  // East across the string's middle: over it, once.
+  sail(w, own(-1500, 250, 90), [boat()], 3000);
+  assert.equal(w.over.length, 1);
+  assert.equal(w.over[0].kind, 'stow');
+  assert.equal(row(w, 'fleet-gear').pass, false);
+  assert.match(row(w, 'fleet-gear').value, /^Over the stow nets of ZHEPUYU /);
+  assert.ok(r.events.some((e) => /^Over the stow nets of .*: a fouled propeller/.test(e.text)));
+  // Through the 1,000 m gap beyond its far end, her hull 450 m off it: kept, no finding.
+  w = createFleetRules();
+  const far = 700 / Math.SQRT2;
+  sail(w, own(far + 500, -1500, 0), [boat()], 4000);
+  assert.equal(w.over.length, 0);
+  assert.equal(row(w, 'fleet-gear').pass, true);
+  assert.ok(w.stow.d > 300 && w.stow.d < 500, `${w.stow.d.toFixed(0)} m`);
+  assert.doesNotMatch(row(w, 'fleet-guide').value, /stow nets/);
+  // 150 m off its end: inside the guide, for information.
+  w = createFleetRules();
+  sail(w, own(far + 16 + 150, -1500, 0), [boat()], 4000);
+  assert.equal(w.over.length, 0);
+  assert.match(row(w, 'fleet-guide').value, /stow nets at 1[45]\d m \(guide 300 m\)/);
 });
 
 test('fleet rules: a trawler turning swings her trawl, not a finding against her; ahead of a trawler is not off her stern', () => {

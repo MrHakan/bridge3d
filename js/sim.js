@@ -622,12 +622,13 @@ export function createSession(area, opts = {}) {
     });
     // The fleet's craft beyond the traffic (Tier B) carry AIS and show on the radar like any other.
     const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
-    ais.step(s.time, own, seen);
+    // The stow nets' marker buoys on AIS show as craft: Class B, no hull.
+    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
       // On standby the radar transmits nothing: no plots, so tracks go lost and nothing can be acquired.
-      s.plots = s.radarTx ? radarPlots(own, [...seen, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
+      s.plots = s.radarTx ? radarPlots(own, [...seen, ...marks, ...(agents?.markers ?? [])], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
       tt.scan(s.time, s.plots, own);
     }
     s.stats.distance += Math.hypot(own.e - e0, own.n - n0);
