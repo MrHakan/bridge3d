@@ -1,16 +1,17 @@
 // Wire formats for the multiplayer bridge (M15). The host (the instructor's station) and the ships'
 // stations exchange `b3d:*` messages over the site's netplay. Everything that arrives passes through
 // here: a message that does not decode is dropped (null), and every number is checked and clamped.
-import { SHIP_TYPES, STATUSES, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
+import { SHIP_TYPES, STATUSES, makeShipSpec, mulberry32, colregEntryId } from '../colreg/sim-core.js';
 import { OWN_SHIPS } from '../fleet.js';
 import { IMAZU_CASE_NUMBERS } from '../colreg/imazu.js';
 import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
-export const NET_VERSION = 3;
-/** The most ships one snapshot or ships message carries (traffic and trainees). */
-export const MAX_SHIPS = 80;
+// 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
+export const NET_VERSION = 5;
+/** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
+export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
 export const MAX_SEATS = 6;
 export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
@@ -144,8 +145,20 @@ export function encodeShip(ship) {
   };
   // Ships that do not move are placed here once; the snapshot carries only the ones that do.
   if (out.mode === 'anchored' || out.mode === 'moored') out.pose = encodePose(ship);
+  // A fishing fleet vessel (js/fishing.js): her gear (kind, length, bearing of a net) and her mate.
+  const g = ship.fleet ? ship.gear : null, kind = g ? GEAR_KINDS.indexOf(g.kind) : -1;
+  if (kind >= 0 && Number.isFinite(g.length)) {
+    out.fl = [kind, Math.round(g.length), Number.isFinite(g.bearing) ? Math.round(g.bearing * 10) % 3600 : -1, ship.pair ?? 0];
+  }
+  // Lights other than her status's (a drift-netter lying to her nets): the entry, while that status holds.
+  const st = STATUS_CODES.indexOf(ship.status);
+  if (ship.entryId && st >= 0 && ENTRY_RE.test(ship.entryId) && ship.entryId !== colregEntryId(sp, ship.status)) out.ent = [ship.entryId, st];
   return out;
 }
+
+/** The fishing gear kinds a fleet vessel can carry, by their wire code. */
+const GEAR_KINDS = Object.freeze(['trawl', 'nets']);
+const ENTRY_RE = /^[a-z0-9-]{1,40}$/;
 
 export function encodeAisStatic(st) {
   return {
@@ -186,6 +199,18 @@ export function decodeShip(m) {
     ship.placed = true;
   }
   if (!Object.hasOwn(STATUSES, ship.status)) ship.status = 'underway';
+  if (m.fl !== undefined) {
+    const f = m.fl;
+    if (!Array.isArray(f) || f.length !== 4 || !isInt(f[0], 0, GEAR_KINDS.length - 1) || !isInt(f[1], 0, 5000) || !isInt(f[2], -1, 3599) || !(f[3] === 0 || isId(f[3]))) return null;
+    ship.fleet = true;
+    ship.gear = { kind: GEAR_KINDS[f[0]], length: f[1] };
+    if (f[2] >= 0) ship.gear.bearing = f[2] / 10;
+    if (f[3] !== 0) ship.pair = f[3];
+  }
+  if (m.ent !== undefined) {
+    if (!Array.isArray(m.ent) || m.ent.length !== 2 || typeof m.ent[0] !== 'string' || !ENTRY_RE.test(m.ent[0]) || !isInt(m.ent[1], 0, STATUS_CODES.length - 1)) return null;
+    ship.fixedEntry = { entryId: m.ent[0], status: STATUS_CODES[m.ent[1]] };
+  }
   return ship;
 }
 
