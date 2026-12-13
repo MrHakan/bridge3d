@@ -254,7 +254,9 @@ export function createSession(area, opts = {}) {
   const agentsOn = !!(scenario.fleet && scenario.fleetWater && !net && !o.familiarise);
   const traffic = net?.traffic ?? createTraffic(agentsOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
   const agents = agentsOn ? createFleetAgents({
-    seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, keep: [[own.e, own.n]], localMid: area.chart?.mid ?? 412
+    seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, keep: [[own.e, own.n]], localMid: area.chart?.mid ?? 412,
+    // No craft of the fleet starts on a ship of the traffic.
+    avoid: traffic.ships.map((t) => ({ e: t.e, n: t.n, L: t.spec.L }))
   }) : null;
   agents?.step(0, own, traffic, 1);
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
@@ -660,8 +662,15 @@ export function createSession(area, opts = {}) {
     // solid as any other.
     if (agents) {
       for (const t of agents.visible) {
+        const c = s.stats.closest;
+        if (Math.abs(t.e - own.e) > Math.max(400, c) || Math.abs(t.n - own.n) > Math.max(400, c)) continue;
+        const d = distance(own, t);
+        if (d < c) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
         if (Math.abs(t.e - own.e) > 400 || Math.abs(t.n - own.n) > 400) continue;
-        if (distance(own, t) < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) return finish('collision', `Collision with ${t.spec.name}.`);
+        if (d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
+          recordCollision(s.encounters, own, t, s.time, assessContext());
+          return finish('collision', `Collision with ${t.spec.name}.`);
+        }
       }
     }
     const struck = bridgeStruck(own);
