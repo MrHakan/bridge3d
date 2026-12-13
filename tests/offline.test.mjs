@@ -84,8 +84,14 @@ test('one version everywhere', () => {
   assert.match(read('index.html'), new RegExp(`v${pkg.replace(/\./g, '\\.')}<`));
 });
 
+// Outbound links a reader may follow in a new tab (nothing the app loads itself).
+const OUTBOUND = Object.freeze(['https://buymeacoffee.com/mrhakan']);
+
 test('no absolute third-party URLs in the shipped app', () => {
+  const outbound = new RegExp(`<a href="(?:${OUTBOUND.map((u) => u.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})" target="_blank" rel="noopener">`, 'g');
   for (const f of ['index.html', 'sw.js', 'manifest.json', ...shell.filter((p) => p.endsWith('.js') && p.startsWith('js/') && !p.startsWith('js/colreg/'))]) {
-    assert.doesNotMatch(read(f), /\b(?:src|href)=["']https?:|fetch\(\s*['"]https?:|import\s[^;]*['"]https?:/, f);
+    assert.doesNotMatch(read(f).replace(outbound, ''), /\b(?:src|href)=["']https?:|fetch\(\s*['"]https?:|import\s[^;]*['"]https?:/, f);
   }
+  // Each outbound link opens in a new tab, without the opener.
+  assert.equal((read('index.html').match(outbound) ?? []).length, OUTBOUND.length);
 });
