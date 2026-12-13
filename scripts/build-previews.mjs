@@ -152,7 +152,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
-    insets: { gibraltar: farInset(read('gibraltar')), singapore: farInset(read('singapore')) },
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')) },
     fictional: fictionalInset(read('fictional'))
   };
 }

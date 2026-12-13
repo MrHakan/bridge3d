@@ -19,6 +19,7 @@ import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { createProjection } from '../chart/geo.js';
 import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
 import { withDeepWater } from './deepwater.js';
+import { DOVER_TIDE } from '../tide.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -29,6 +30,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
   { id: 'canakkale', label: 'Çanakkale Strait', brief: 'The Dardanelles from the Aegean to Gelibolu: through the Narrows and round Nara Burnu against a south-westerly surface current. OpenStreetMap coastline and aids, modelled depths, the exercise\'s own traffic lanes. Approximate — not for navigation.' },
   { id: 'gibraltar', label: 'Strait of Gibraltar', brief: 'From the Atlantic past Tarifa to Europa Point: eastbound in the traffic separation scheme, across the ferries from Tarifa and Algeciras to Tangier and Ceuta, with the east-going surface current behind her. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Bay of Gibraltar anchorages are the exercise\'s. Approximate — not for navigation.' },
+  { id: 'dover', label: 'Dover Strait', brief: 'South-west through the Dover Strait from the North Foreland line: in the south-west-going lane of the world\'s busiest scheme, across the Dover–Calais and Dover–Dunkirk ferries and past the Varne, reporting to CALDOVREP, with the tide: the stream turns and the height of tide is under her keel. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Downs anchorage is the exercise\'s. Approximate — not for navigation.' },
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
@@ -206,6 +208,13 @@ const SINGAPORE_FERRIES = [
   { piers: [[1.3067, 103.9939], [1.1470, 104.0628]], via: [[1.2452, 104.0584], [1.1734, 104.0620]], hsc: true, L: [35, 45], speedKn: [24, 30] }
 ];
 
+// Dover Strait crossings (lat, lon): ro-pax ferries of 180 to 215 m at 18 to 22 kn from Dover to Calais
+// and to Dunkirk, across both lanes, along OpenStreetMap's routes.
+const DOVER_FERRIES = [
+  { piers: [[51.1211, 1.3405], [50.9721, 1.8380]], via: [[51.0957, 1.4282], [51.0517, 1.5472], [51.0043, 1.6487], [50.9638, 1.7479]], L: [180, 215], speedKn: [18, 22] },
+  { piers: [[51.1211, 1.3405], [51.0396, 2.1674]], via: [[51.1100, 1.3897], [51.1225, 1.5727], [51.0492, 1.7425], [51.0424, 2.0208], [51.0440, 2.1500]], L: [180, 215], speedKn: [18, 22] }
+];
+
 // Çanakkale ferry crossings, pier to pier (lat, lon; approximate, snapped to water): Kilitbahir and
 // Eceabat across the Narrows from Çanakkale, and Gelibolu–Lapseki at the northern end.
 const CANAKKALE_FERRIES = [
@@ -278,6 +287,27 @@ const STRAITS = {
     // One of the world's busiest straits: lane ships, anchored ships and a few fishing boats.
     laneCount: [8, 13, 18], anchorCount: [8, 14, 20], fishCount: [1, 2, 3],
     laneExt: 8000, laneTries: 3
+  },
+  dover: {
+    label: 'Dover Strait',
+    waterDensity: 1.025,
+    objective: 'Transit south-west in the south-west-going lane of the traffic separation scheme, across the ferries and past the Varne.',
+    // In the south-west-going lane 3.5 km before the CALDOVREP line, to south-west of the Varne.
+    startAt: [51.3125, 1.835], endAt: [50.93, 1.26],
+    // The tidal stream's shape: 1 kn south-west-going where the strait is narrowest (half-width 15.2 km),
+    // slacker where it widens and by the shores. js/tide.js sets its rate and direction from the time.
+    current: { kn: 1, ref: 15200, min: 0.6, max: 1, sign: 1, fadeM: 12000 },
+    tide: DOVER_TIDE,
+    // A strait 33 km wide with a traffic separation scheme: Rule 10.
+    narrow: false,
+    ferries: DOVER_FERRIES, ferryCount: [2, 2, 2], terrainStep: 300,
+    // The busiest scheme in the world: lane ships, a few at anchor in the Downs, Boulogne's trawlers.
+    laneCount: [10, 16, 22], anchorCount: [3, 5, 7], fishCount: [2, 3, 5],
+    laneExt: 8000, laneTries: 3,
+    // The Varne lies under the south-west-going lane's centre line: its ships pass north-west of it
+    // (two in three) or south-east, between it and the separation zone (m right of the centre line).
+    laneOff: { north: [[900, 1500], [900, 1500], [-1800, -1500]] },
+    fishOff: (rng, half) => between(rng, 0.45, 0.85) * half
   }
 };
 
@@ -416,6 +446,8 @@ function straitScenario(chart, sample) {
     brief: AREA_LIST.find((a) => a.id === chart.id).brief,
     objective: cfg.objective,
     narrow: cfg.narrow ?? true,
+    /** The area's tide (js/tide.js), where it has one: the session sets the stream and the height of tide from it. */
+    tide: cfg.tide ?? null,
     axis,
     narrowAt(e, n) {
       if (cfg.narrow === false) return false;
@@ -445,6 +477,8 @@ function straitScenario(chart, sample) {
      * Strait), or with it where `sign` is 1 (east, into the Mediterranean, in the Strait of
      * Gibraltar): faster where the strait narrows, slacker by the banks, fading out in the open sea
      * beyond either entrance. An exercise model (STRAITS[id].current), not a tidal-stream prediction.
+     * Where the area has a tide (the Dover Strait) this is the stream's shape at 1 kn south-west-going,
+     * and the session scales and turns it with the tide.
      */
     current(e, n) {
       const p = axis.locate(e, n);
@@ -544,8 +578,11 @@ function straitScenario(chart, sample) {
     /** One lane ship; `initial` scatters it along the lane, else it enters out of sight. */
     spawnLane(ctx, own, add, northbound, initial) {
       const { rng } = ctx;
-      // Along the scheme's lane, up to 90 m either side of its centre line.
-      const route = chartLane(northbound ? 'north' : 'south', between(rng, -90, 90), { ext: cfg.laneExt });
+      // Along the scheme's lane, up to 90 m either side of its centre line, or where the area gives
+      // the lane bands of its own (the Dover Strait's either side of the Varne), in one of them.
+      const bands = cfg.laneOff?.[northbound ? 'north' : 'south'];
+      const off = bands ? between(rng, ...bands[Math.floor(rng() * bands.length)]) : between(rng, -90, 90);
+      const route = chartLane(northbound ? 'north' : 'south', off, { ext: cfg.laneExt });
       if (route.length < 2) return null;
       const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : joinPoint(ctx, route, own, 6000, 10500);
       if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;

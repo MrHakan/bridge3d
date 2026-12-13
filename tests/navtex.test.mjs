@@ -243,6 +243,24 @@ test('the Strait of Gibraltar: Tarifa (G) first, its warnings numbered NR-n/yyyy
   assert.match(nav.frame(m), /^ZCZC GA\d\d\n13\d{4} UTC DEC 26\nTARIFA NAVTEX STATION\n/);
 });
 
+test('the Dover Strait: Niton (K) first, the UK\'s WZ warnings, MRCC Dover, no Turkish, Spanish or Singapore texts', () => {
+  const at = { lat: 51.2, lon: 1.7 };
+  const st = stationsFrom(at.lat, at.lon);
+  assert.equal(st[0].id, 'K');
+  assert.ok(!st.some((s) => ['D', 'G', 'C'].includes(s.id)));
+  // Niton's slots: 01:40 and every 4 h; at 09:30 the last was 05:40.
+  assert.equal(lastSlot(NAVTEX_STATIONS.find((s) => s.id === 'K'), 9.5 * 3600), 5 * 3600 + 40 * 60);
+  const nav = createNavtex({ seed: 5, mode: 'warning', at, areaId: 'dover', waters: 'DOVER STRAIT', hazard: { e: 0, n: 0 }, unlit: { name: 'Varne', chart: 'Fl R 5s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 13)) });
+  const text = nav.plan.map((p) => p.text).join('\n');
+  assert.match(text, /WZ \d+/);
+  assert.match(text, /DOVER STRAIT/);
+  assert.match(text, /MET OFFICE/);
+  assert.match(text, /MRCC DOVER|DOVER COASTGUARD/);
+  assert.doesNotMatch(text, /TURNHOS|BANDIRMA|BLACK SEA|ANKARA|TARIFA|ALBORAN|SINGAPORE/);
+  const m = nav.messages.find((x) => x.kind === 'unlit');
+  assert.match(nav.frame(m), /^ZCZC KA\d\d\n13\d{4} UTC DEC 26\nNITON RADIO\n/);
+});
+
 test('the Singapore Strait: Singapore (C) first, its own warnings, MRCC Singapore, no Turkish or Spanish texts', () => {
   const at = { lat: 1.10, lon: 103.70 };
   const st = stationsFrom(at.lat, at.lon);

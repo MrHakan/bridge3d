@@ -23,7 +23,7 @@ test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
   assert.equal(at('canakkale', 40.12, 26.38), 'NARA');
   assert.equal(at('canakkale', 40.03, 26.24), 'KUMKALE');
   assert.equal(vtsSector('fictional', 40, 26), null);
-  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar', 'singapore']);
+  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore']);
 });
 
 function rig({ lat = 41.08, lon = 29.06, mode = 'reports', area = 'istanbul', dscMode = 'off' } = {}) {
@@ -266,6 +266,37 @@ test('GIBREP: no report west of 005°58′W; eastbound across it to Tangier on 6
   assert.equal(w.dsc.rtLog.at(-1).from, 'TARIFA TRAFFIC');
   assert.match(rows(w)[0].label, /TARIFA TRAFFIC on channel 10 within 3 minutes of crossing 005°15′W/);
   assert.equal(rows(w)[0].pass, true);
+});
+
+test('CALDOVREP: south-west-bound across the North Foreland line to Dover Coastguard on 11, Gris Nez on 13 the other way', () => {
+  const at = (lat, lon) => vtsSector('dover', lat, lon)?.name;
+  assert.equal(at(51.33, 1.86), 'NORTH SEA');
+  assert.equal(at(51.10, 1.60), 'DOVER');
+  assert.equal(at(50.40, 0.40), 'ENGLISH CHANNEL');
+  assert.equal(vtsChannel('dover', 51.33, 1.86), 11, 'outside the area: the station she reports to next');
+  const r = rig({ area: 'dover', lat: 51.3125, lon: 1.835 });
+  assert.deepEqual(r.vts.sectors.map((s) => [s.call, s.ch]), [['DOVER COASTGUARD', 11], ['GRIS NEZ TRAFFIC', 13]]);
+  assert.match(vtsTask(r.vts), /^Report to CALDOVREP.*DOVER COASTGUARD on channel 11.*GRIS NEZ TRAFFIC on channel 13/);
+  // Across the line: Dover Coastguard on 11; on Gris Nez's 13 she is sent to Dover.
+  r.go([51.28, 1.80], [51.24, 1.75]);
+  assert.equal(r.vts.sector.name, 'DOVER');
+  r.dsc.setChannel(13);
+  r.dsc.transmit(`GRIS NEZ TRAFFIC, THIS IS ${r.dsc.id.name}. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /SOUTH-WEST-BOUND, YOU REPORT TO DOVER COASTGUARD\. CALL DOVER COASTGUARD ON CHANNEL 11/);
+  r.dsc.setChannel(11);
+  assert.match(r.dsc.templates().vts, new RegExp(`^DOVER COASTGUARD DOVER COASTGUARD, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}\\. CALDOVREP REPORT, POSITION 51°14'N 001°45'E\\. OVER\\.$`));
+  r.report();
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /DOVER COASTGUARD\. ROGER, REPORT RECEIVED\. KEEP LISTENING WATCH ON CHANNEL 11/);
+  const rs = rows(r);
+  assert.equal(rs[0].pass, true);
+  assert.match(rs[0].label, /^CALDOVREP report to DOVER COASTGUARD on channel 11 within 3 minutes of crossing the North Foreland line/);
+  // North-east-bound, from the Channel across the Royal Sovereign line: Gris Nez Traffic on 13.
+  const n = rig({ area: 'dover', lat: 50.45, lon: 0.70 });
+  n.go([50.62, 0.90], [50.70, 1.10]);
+  assert.equal(n.vts.sector.name, 'GRIS NEZ');
+  assert.equal(n.vts.visits[0].call, 'GRIS NEZ TRAFFIC');
 });
 
 test('STRAITREP: sector 7 to VTIS West on 73, across 103°44.5′E to VTIS Central on 14, across 104°02.1′E to VTIS East on 10', () => {

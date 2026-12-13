@@ -32,6 +32,7 @@ import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createDsc } from './gmdss/dsc.js';
+import { createTide, TIDE_PERIOD_S } from './tide.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -68,7 +69,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -227,9 +228,18 @@ export function createSession(area, opts = {}) {
   own.underwayStatus = cbd ? 'cbd' : 'underway';
   own.status = own.underwayStatus;
   own.entryId = colregEntryId(spec, own.status);
-  const seabed = (e, n) => (scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
+  // The tide where the area has one (the Dover Strait): springs or neaps and the time of HW from the
+  // seed, on the host's clock in a multiplayer run. Its stream scales and turns the scenario's current,
+  // and the height of tide is added to the charted depths (to chart datum) under her keel.
+  const tideClock = { t: net?.t0 ?? 0 };
+  const tide = scenario.tide ? (() => {
+    const r = mulberry32(seed ^ 0x71de);
+    return createTide(scenario.tide, { range: r() < 0.5 ? 'springs' : 'neaps', hwS: Math.round((2 * r() - 1) * TIDE_PERIOD_S / 2), utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600 });
+  })() : null;
+  const charted = (e, n) => (scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
+  const seabed = tide ? (e, n) => { const h = charted(e, n); return h < 0 ? h - tide.height(tideClock.t) : h; } : charted;
   own.env = {
-    current: scenario.current ?? null,
+    current: tide ? (e, n) => { const [ce, cn] = scenario.current(e, n), k = -tide.stream(tideClock.t); return [ce * k, cn * k]; } : scenario.current ?? null,
     windFrom: Math.round(mulberry32(seed ^ 0x3d1)() * 36) * 10 % 360,
     windKn: SEA_STATES[o.sea]?.windKn ?? 0,
     leeway: scenario.leeway !== false,
@@ -264,6 +274,8 @@ export function createSession(area, opts = {}) {
 
   const s = {
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
+    // The tide (js/tide.js) and its clock, where the area has one.
+    tide, tideClock,
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
     // The replay's samples and events, and the encounter log for the debrief (colreg3d's rubric).
     record: createRecorder(), encounters: createEncounterLog(), encounterClock: 0,
@@ -580,6 +592,7 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();
     s.time += dt;
+    tideClock.t = s.time + (net?.t0 ?? 0);
     if (s.vis.step(s.time) && s.vis.restricted !== wasRestricted) {
       wasRestricted = s.vis.restricted;
       if (!s.familiarise) s.record.event(s.time, 'note', s.vis.restricted ? `Visibility closing in: under ${FOG_GUIDE.restrictedNm} nm.` : 'Visibility clear again.');
