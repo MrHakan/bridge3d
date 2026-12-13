@@ -14,7 +14,7 @@ function rotateUp(ax, az, theta) {
 }
 
 test('terrainStyle returns dedicated palettes for dover, gibraltar, singapore and zhoushan', () => {
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore', 'zhoushan']) {
+  for (const id of ['istanbul', 'canakkale', 'coastal', 'dover', 'gibraltar', 'singapore', 'zhoushan']) {
     const style = terrainStyle(id);
     assert.equal(style.id, id);
     assert.equal(style.low.length, 3);
@@ -24,14 +24,14 @@ test('terrainStyle returns dedicated palettes for dover, gibraltar, singapore an
     assert.equal(style.mix.length, 4);
   }
   const fallback = terrainStyle('unknown-strait');
-  assert.ok(['istanbul', 'canakkale', 'fictional'].includes(fallback.id));
+  assert.ok(['istanbul', 'canakkale', 'coastal'].includes(fallback.id));
 });
 
 test('Dover chalk rock colour is brighter than all other area palettes', () => {
   const dover = terrainStyle('dover');
   const doverLuma = luma(dover.rock);
   assert.ok(dover.rock[0] > 0.78, `expected Dover chalk rock.r > 0.78, got ${dover.rock[0]}`);
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'gibraltar', 'singapore', 'zhoushan']) {
+  for (const id of ['istanbul', 'canakkale', 'coastal', 'gibraltar', 'singapore', 'zhoushan']) {
     const other = terrainStyle(id);
     assert.ok(doverLuma > luma(other.rock), `expected Dover rock (${doverLuma.toFixed(3)}) brighter than ${id} (${luma(other.rock).toFixed(3)})`);
     assert.ok(other.rock[0] <= 0.78, `expected ${id} not to trigger chalk branch (rock.r=${other.rock[0]})`);
@@ -66,7 +66,7 @@ test('med terrainStyle and areaAtmosphere give a Mediterranean palette distinct 
   assert.ok(db > dg && dg > dr, 'med open water is clear deep blue');
   assert.ok(sg > dg && sb > db && sg > sr && sb > sr, 'med shallows are lighter turquoise');
   assert.ok(atmo.dayHaze > 0 && atmo.dayHaze < 0.2, 'med haze is a light warm summer haze');
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore', 'imazu']) {
+  for (const id of ['istanbul', 'canakkale', 'dover', 'gibraltar', 'singapore', 'imazu']) {
     assert.equal(areaAtmosphere(id), null, `${id} keeps default marine palette`);
   }
 });

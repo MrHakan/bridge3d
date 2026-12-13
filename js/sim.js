@@ -7,12 +7,10 @@
 
 import {
   KN, NM, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
-  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach, STRAIT
+  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { OWN_SHIPS } from './fleet.js';
-import { withCrossings, createPassageLog } from './passage.js';
-import { DEEP_WATER } from './areas/deepwater.js';
 import { markWarnings } from './chart/iala.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { insideRings } from './chart/grid.js';
@@ -74,7 +72,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -196,9 +194,7 @@ export function createSession(area, opts = {}) {
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
-  // The fictional strait's crossings come with the passage (js/passage.js); a multiplayer exercise's
-  // traffic is the host's.
-  const scenario = o.net || o.familiarise ? area.scenario : withCrossings(area.scenario, seed);
+  const scenario = area.scenario;
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
   // The visibility of a set-up id in this rain, with a fog bank's approach counted from `from` (s).
@@ -226,11 +222,8 @@ export function createSession(area, opts = {}) {
   spec.T = Math.round(keel.mean * 100) / 100;
   const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
   own.id = -1;
-  // Over the strait's bank a ship that cannot keep the guide's clearance outside its deep-water
-  // routes is constrained by her draught (Rule 3(h)): she shows it (Rule 28), and under way she is
-  // that again whenever she weighs anchor.
-  const cbd = !net && !!scenario.deepWater && keel.mean + KEEL_GUIDE.ukcM > DEEP_WATER.bankM;
-  own.underwayStatus = cbd ? 'cbd' : 'underway';
+  // Under way she is that again whenever she weighs anchor.
+  own.underwayStatus = 'underway';
   own.status = own.underwayStatus;
   own.entryId = colregEntryId(spec, own.status);
   // The tide where the area has one (the Dover Strait): springs or neaps and the time of HW from the
@@ -483,8 +476,6 @@ export function createSession(area, opts = {}) {
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
   s.forecastle = [];
-  // The strait's passage for the debrief: the deep-water route and the crossings (js/passage.js).
-  s.passage = s.familiarise || !scenario.crossings ? null : createPassageLog({ cbd, scenario });
   // Her way through the fishing fleet, where the area has one (js/fleet-rules.js).
   s.fleetRules = s.familiarise || !scenario.fleet ? null : createFleetRules({ record: s.record });
   s.anchors = createAnchors({
@@ -664,7 +655,6 @@ export function createSession(area, opts = {}) {
       else trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext());
     }
     s.record.sample(s, overGround(own)[1] / KN);
-    s.passage?.step(dt, own, s.time);
     s.fleetRules?.step(dt, own, seen, s.time, { restricted: s.vis.restricted });
     for (const t of traffic.ships) {
       const d = distance(own, t);
@@ -820,7 +810,7 @@ export function createSession(area, opts = {}) {
     // before the first position is touched.
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, s.passage]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     scenario.rebase?.(T, to);
     s.projection = to;
@@ -861,17 +851,12 @@ function closeAtAnchor(log, record, time) {
 }
 
 /** Where the traffic lanes run, for the anchor berth: a test (e, n) → true inside the scheme or the
- *  narrow channel. Chart areas give their lanes; the fictional strait its own; the open sea none. */
+ *  narrow channel. Chart areas give their lanes; the open sea none. */
 function lanesAt(scenario) {
   const tss = scenario.tss;
   if (tss?.lanes?.length || tss?.lines?.length) {
     const lines = [...(tss.lanes ?? []).map((l) => l.line), ...(tss.lines ?? [])];
     return (e, n) => (scenario.narrowAt?.(e, n) ?? false) || lines.some((l) => polylineDistance(l, e, n) < AREA_GUIDE.laneM);
-  }
-  if (scenario.id === 'strait') {
-    // The winding strait is a narrow channel until its shores open out, and its lanes run on beyond
-    // (its `narrowAt` is the encounter judge's, true everywhere).
-    return (e, n) => Math.abs(n) < 5600 || Math.abs(e - STRAIT.centre(n)) < STRAIT.laneHalf(n) + AREA_GUIDE.laneM;
   }
   return scenario.narrowAt ? (e, n) => !!scenario.narrowAt(e, n) : () => false;
 }

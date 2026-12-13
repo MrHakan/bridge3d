@@ -1,9 +1,7 @@
 /* ==========================================================================
    Bridge 3D — The ships a trainee can take command of
    --------------------------------------------------------------------------
-   colreg3d's four, a loaded Suezmax tanker (deep enough, at 16.4 m, to be
-   constrained by her draught on the fictional strait's bank, where only its
-   deep-water routes of 24 m carry her), and the rest of the traffic's
+   colreg3d's four, a loaded Suezmax tanker (16.4 m draught), and the rest of the traffic's
    self-propelled types: a bulk carrier, a Moss LNG carrier, a cruise ship, a
    stern trawler, a pilot boat and a motor yacht. Their sizes are the
    exercise's; their form and handling follow from the type

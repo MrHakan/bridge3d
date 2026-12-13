@@ -33,7 +33,7 @@ test('zhoushan terrainStyle and areaAtmosphere match East China Sea palette with
   assert.equal(atmo.shallow, 0x6b6a4e);
   assert.equal(atmo.fog, 0xc7c8bf);
 
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore', 'imazu']) {
+  for (const id of ['istanbul', 'canakkale', 'dover', 'gibraltar', 'singapore', 'imazu']) {
     assert.equal(areaAtmosphere(id), null, `${id} keeps default marine palette`);
   }
 });

@@ -13,13 +13,14 @@ function load(id) {
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
 }
-const fictional = load('fictional');
+const strait = load('gibraltar');
+const bosphorus = load('istanbul');
 
 test('the briefing names the objective, the criteria as guides, the ship and the conditions', () => {
-  const s = createSession(fictional, { seed: 3, visibility: 'fog', ais: 'none' });
+  const s = createSession(strait, { seed: 3, visibility: 'fog', ais: 'none' });
   const b = briefing(s, { mode: 'assessment', daylight: 'night', route: false });
   assert.equal(b.mode, 'assessment');
-  assert.equal(b.objective, fictional.scenario.objective);
+  assert.equal(b.objective, strait.scenario.objective);
   assert.ok(b.tasks.some((t) => /Rule 6/.test(t)), 'restricted visibility adds the safe-speed task');
   assert.ok(b.tasks.some((t) => /No AIS/.test(t)), 'radar only replaces the lookout task');
   assert.ok(b.criteria.some((c) => /cross-track error is not judged/.test(c)), 'no route, no XTD criterion');
@@ -31,7 +32,7 @@ test('the briefing names the objective, the criteria as guides, the ship and the
 });
 
 test('a session records its run: samples every few seconds, the result as an event, encounters scored', () => {
-  const s = createSession(fictional, { seed: 7 });
+  const s = createSession(strait, { seed: 7 });
   s.setTelegraph(3);
   while (s.time < 900 && !s.result) s.step();
   const rec = s.record;
@@ -45,7 +46,7 @@ test('a session records its run: samples every few seconds, the result as an eve
   assert.equal(rec.at(-5), rec.samples[0]);
   assert.equal(rec.at(1e9), rec.samples[rec.samples.length - 1]);
   const rows = summariseEncounters(s.encounters);
-  assert.ok(rows.length >= 1, 'the strait has encounters within 15 minutes');
+  assert.ok(rows.length >= 1, 'the Strait of Gibraltar has encounters within 15 minutes');
   assert.ok(rows.every((r) => !r.score || (r.score.total >= 0 && r.score.total <= 100)));
   // Stats carry the time of the closest ship and of the least net UKC, for the replay.
   assert.ok(Number.isFinite(s.stats.closestAt) && s.stats.closestName);
@@ -53,7 +54,7 @@ test('a session records its run: samples every few seconds, the result as an eve
 });
 
 test('a collision ends the run with a result event and a card for that ship', () => {
-  const s = createSession(fictional, { seed: 11 });
+  const s = createSession(bosphorus, { seed: 11 });
   const own = s.own;
   const other = s.traffic.ships[0];
   other.e = own.e; other.n = own.n + own.spec.L * 0.4;
@@ -71,14 +72,14 @@ test('a collision ends the run with a result event and a card for that ship', ()
 });
 
 test('familiarisation: the same ship and waters, nobody else about', () => {
-  const s = createSession(fictional, { seed: 7, familiarise: true });
+  const s = createSession(strait, { seed: 7, familiarise: true });
   assert.equal(s.familiarise, true);
   assert.equal(s.traffic.ships.length, 0);
   s.setTelegraph(3);
   for (let i = 0; i < 400; i++) s.step();
   assert.equal(s.traffic.ships.length, 0, 'no ship spawns later');
-  const real = createSession(fictional, { seed: 7 });
-  assert.deepEqual([real.own.e, real.own.n, real.keel.mean], [createSession(fictional, { seed: 7, familiarise: true }).own.e, createSession(fictional, { seed: 7, familiarise: true }).own.n, s.keel.mean]);
+  const real = createSession(strait, { seed: 7 });
+  assert.deepEqual([real.own.e, real.own.n, real.keel.mean], [createSession(strait, { seed: 7, familiarise: true }).own.e, createSession(strait, { seed: 7, familiarise: true }).own.n, s.keel.mean]);
 });
 
 test('alert events: raised once, acknowledged with the response time, rectified alerts acknowledged too', () => {
@@ -112,7 +113,7 @@ test('alert events: raised once, acknowledged with the response time, rectified 
 });
 
 test('the assessment judges late acknowledgements and the XTD limit, and leaves unjudged ones open', () => {
-  const s = createSession(fictional, { seed: 5 });
+  const s = createSession(strait, { seed: 5 });
   s.setTelegraph(2);
   for (let i = 0; i < 40; i++) s.step();
   s.record.event(5, 'alert', 'Dangerous target Y', { level: 'alarm', id: 'cpa-9' });
@@ -153,13 +154,13 @@ test('spoken alerts say the priority and the head of the text', () => {
 });
 
 test('off the chart: counted, back on resets it, and the run ends after the guide time', () => {
-  const s = createSession(fictional, { seed: 3, density: 'none' });
+  const s = createSession(strait, { seed: 3, density: 'none' });
   // South of the chart, away from the finish line in the north.
   const e0 = s.own.e, off = () => { s.own.e = e0; s.own.n = -1e6; };
   off();
   for (let i = 0; i < 40; i++) { off(); s.step(); }
   assert.ok(s.offChartS > 0 && !s.result, 'counting, not over yet');
-  const s2 = createSession(fictional, { seed: 3, density: 'none' });
+  const s2 = createSession(strait, { seed: 3, density: 'none' });
   s2.step();
   assert.equal(s2.offChartS, 0, 'on the chart: nothing counted');
   while (!s.result && s.time < AREA_GUIDE.offChartS + 60) { off(); s.step(); }
@@ -168,7 +169,7 @@ test('off the chart: counted, back on resets it, and the run ends after the guid
 });
 
 test('after the result the ship and the clock take no orders', () => {
-  const s = createSession(fictional, { seed: 3, density: 'none' });
+  const s = createSession(strait, { seed: 3, density: 'none' });
   s.step();
   s.result = { kind: 'collision', text: 'test', time: s.time };
   const before = [s.own.telegraph, s.own.helm, s.warpIndex, s.fog.programme];
@@ -178,7 +179,7 @@ test('after the result the ship and the clock take no orders', () => {
 });
 
 test('the debrief at the start of a run does not call charted water off the chart', () => {
-  const s = createSession(fictional, { seed: 3 });
+  const s = createSession(strait, { seed: 3 });
   const row = assess(s).find((r) => r.id === 'ukc');
   assert.equal(row.value, 'Not sampled yet');
 });

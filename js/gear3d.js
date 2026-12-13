@@ -1,7 +1,7 @@
 /* ==========================================================================
    Bridge 3D — fishing gear and tow hawsers in the 3D window
    --------------------------------------------------------------------------
-   Draws the gear of any traffic vessel that streams one (js/passage.js
+   Draws the gear of any traffic vessel that streams one (js/fleet-rules.js
    gearLine) and of any tug towing a barge:
      · Tow: a steel hawser from the tug's towing point aft sagging in a
        catenary that dips under the surface mid-length and rises into a

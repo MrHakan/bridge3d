@@ -56,7 +56,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.16.0';
+export const APP_VERSION = '0.17.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -193,7 +193,7 @@ function buildSetup() {
     const med = f.querySelector('input[name="area"][value="med"]');
     if (med) {
       med.disabled = play !== 'solo';
-      if (med.disabled && med.checked) f.elements.area.value = AREA_LIST[0].id;
+      if (med.disabled && med.checked) f.elements.area.value = AREA_LIST.find((a) => !a.basin).id;
     }
     $('[data-med-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
     $('#area-caption').textContent = AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
@@ -316,7 +316,6 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
   $('#area-name').textContent = area.label;
   $('#ship-name').textContent = session.shipLabel;
-  $('#ship-status').hidden = session.own.underwayStatus !== 'cbd';
   if (app.view3d) {
     app.view3d.setSession(session);
     app.view3d.setDaylight(opts.daylight);

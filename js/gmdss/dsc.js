@@ -69,8 +69,7 @@ const COAST = {
   singapore: { name: 'SINGAPORE POCC', mmsi: '005630002', lat: 1.3442, lon: 103.9725, mrcc: 'MRCC SINGAPORE' },
   // Shanghai MRCC keeps the VHF DSC watch for the coast (MMSI 004122100, ALRS); the Zhoushan grounds
   // lie some 90 NM from its antenna, beyond VHF range, so she is on her own there.
-  zhoushan: { name: 'SHANGHAI MRCC', mmsi: '004122100', lat: 31.1, lon: 121.5333, mrcc: 'MRCC SHANGHAI' },
-  fictional: { name: 'STRAIT RADIO', mmsi: '009990000', lat: null, lon: null, mrcc: 'MRCC DELGADA' }
+  zhoushan: { name: 'SHANGHAI MRCC', mmsi: '004122100', lat: 31.1, lon: 121.5333, mrcc: 'MRCC SHANGHAI' }
 };
 /** The vessel in distress: a fishing vessel, by area. */
 const CASUALTY = {
@@ -150,7 +149,7 @@ export function createDsc({
   const between = ([a, b]) => a + rng() * (b - a);
   const id = { ...satcIdentity(seed, identity), mmsi: dscMmsi(seed, identity) };
   const date = satcDate(seed);
-  const atl = areaId === 'fictional' || areaId === 'imazu' || at.lon < -10;
+  const atl = areaId === 'imazu' || at.lon < -10;
   // The Mediterranean basin: who keeps the watch in her waters (js/gmdss/med-services.js), its coast
   // station's nearest site as its position; none out of every station's reach. It follows her as she
   // goes (`relocate`); what was received keeps its sender.

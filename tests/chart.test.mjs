@@ -95,7 +95,7 @@ test('view transform round-trips in every orientation', () => {
 });
 
 test('area files are consistent with their grids', () => {
-  for (const id of ['fictional', 'istanbul', 'canakkale']) {
+  for (const id of ['istanbul', 'canakkale', 'gibraltar']) {
     const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
     const bin = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
     assert.equal(bin.length, chart.grid.cols * chart.grid.rows * 2, id);

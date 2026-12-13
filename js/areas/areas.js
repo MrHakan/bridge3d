@@ -5,9 +5,7 @@
    (<id>-grid.bin) and a scenario object with the interface colreg3d's
    traffic (sim-core) and 3D world (sim-world) expect.
 
-   The fictional strait IS colreg3d's strait scenario; its chart is drawn
-   from the same geography at build time. The Istanbul and Çanakkale Straits
-   are built here on the strait axis that scripts/build-areas.mjs traces
+   The Istanbul and Çanakkale Straits are built here on the strait axis that scripts/build-areas.mjs traces
    mid-channel.
    ========================================================================== */
 
@@ -18,7 +16,6 @@ import {
 import { angleDelta, norm360 } from '../colreg/navigation.js';
 import { createProjection } from '../chart/geo.js';
 import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
-import { withDeepWater } from './deepwater.js';
 import { DOVER_TIDE } from '../tide.js';
 import { createFleet, FLEET_GUIDE } from '../fishing.js';
 import { laneJoin } from '../route.js';
@@ -30,14 +27,13 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const between = (rng, a, b) => a + (b - a) * rng();
 
 export const AREA_LIST = Object.freeze([
-  { id: 'fictional', label: 'Fictional strait', brief: 'A winding strait with a traffic separation scheme, crossing ferries, a suspension bridge and four lighthouses. Geography and aids exist only in this simulator.' },
+  { id: 'med', label: 'Mediterranean Sea', basin: true, brief: 'The whole Mediterranean, from the Strait of Gibraltar to Port Said and the Çanakkale Strait: a passage so long it is almost free sailing, or no passage at all. The chart is drawn round her as she goes, from GEBCO depths and OpenStreetMap lights; traffic from every quarter. Approximate — not for navigation.' },
   { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
   { id: 'canakkale', label: 'Çanakkale Strait', brief: 'The Dardanelles from the Aegean to Gelibolu: through the Narrows and round Nara Burnu against a south-westerly surface current. OpenStreetMap coastline and aids, modelled depths, the exercise\'s own traffic lanes. Approximate — not for navigation.' },
   { id: 'gibraltar', label: 'Strait of Gibraltar', brief: 'From the Atlantic past Tarifa to Europa Point: eastbound in the traffic separation scheme, across the ferries from Tarifa and Algeciras to Tangier and Ceuta, with the east-going surface current behind her. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Bay of Gibraltar anchorages are the exercise\'s. Approximate — not for navigation.' },
   { id: 'dover', label: 'Dover Strait', brief: 'South-west through the Dover Strait from the North Foreland line: in the south-west-going lane of the world\'s busiest scheme, across the Dover–Calais and Dover–Dunkirk ferries and past the Varne, reporting to CALDOVREP, with the tide: the stream turns and the height of tide is under her keel. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Downs anchorage is the exercise\'s. Approximate — not for navigation.' },
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
-  { id: 'med', label: 'Mediterranean Sea', basin: true, brief: 'The whole Mediterranean, from the Strait of Gibraltar to Port Said and the Çanakkale Strait: a passage so long it is almost free sailing, or no passage at all. The chart is drawn round her as she goes, from GEBCO depths and OpenStreetMap lights; traffic from every quarter. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -126,8 +122,6 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
   return makeArea(chart, new Int16Array(await bin.arrayBuffer()));
 }
 
-const FICTIONAL = withDeepWater(SCENARIOS.strait);
-
 /**
  * Own ship's start on the exercise's passage plan (route.js `laneRoute`, along the lane whose
  * direction is 'north'). She is moved onto the line of that lane if she starts abreast of it, or if
@@ -148,10 +142,7 @@ function onPlan(tss, { e, n, heading }, snap) {
 export function makeArea(chart, gridData) {
   const sample = createSampler(chart.grid, gridData);
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
-  // The fictional strait is colreg3d's, with this simulator's bank and deep-water routes under it.
-  // colreg3d's start there heads due north; here she heads for the passage plan's first waypoint.
-  const fictional = () => Object.freeze({ ...FICTIONAL, start: (spec) => { const p = FICTIONAL.start(spec); return { ...p, ...onPlan(chart.tss, p, false) }; } });
-  const scenario = chart.id === 'fictional' ? fictional() : chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample);
+  const scenario = chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.

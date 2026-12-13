@@ -103,9 +103,9 @@ try {
     const box = async (id) => page.locator(`.area-card:has(input[value="${id}"])`).boundingBox();
     const [ist, can] = [await box('istanbul'), await box('canakkale')];
     assert.ok(ist.x > can.x + can.width && ist.y < can.y, 'Istanbul north-east of Çanakkale');
-    assert.match(await page.textContent('#area-caption'), /winding strait/);
+    assert.match(await page.textContent('#area-caption'), /whole Mediterranean/);
     // A radio group: the arrow keys move the choice and the caption follows.
-    await page.focus('input[name="area"][value="fictional"]');
+    await page.focus('input[name="area"][value="med"]');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
     assert.match(await page.textContent('#area-caption'), /Bosphorus/);
@@ -169,7 +169,7 @@ try {
   await step('3D window: wheelhouse, own deck, light sightlines and Lite FX', async () => {
     const counts = [];
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       const result = await page.evaluate(() => {
@@ -213,7 +213,7 @@ try {
     try {
       // The runner's software WebGL would get a step less (none in Lite, the standard set in full FX):
       // ?models= gives these pages what a GPU gets.
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&fx=lite&models=std`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&fx=lite&models=std`);
       await ready(page);
       await page.waitForFunction((n) => bridge3d.view3d?.models?.loaded === n, manifest.length, { timeout: T(60000) });
       assert.equal(await page.evaluate(() => bridge3d.view3d.models.hdSet), false);
@@ -234,7 +234,7 @@ try {
       await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
 
       asked.length = 0;
-      await open(page, `${srv.url}?area=fictional&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
       const got = await page.evaluate(() => {
@@ -262,11 +262,11 @@ try {
     }
   });
 
-  await step('quick start: fictional strait from the URL', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=4&daylight=night`);
+  await step('quick start: an area from the URL', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=4&daylight=night`);
     await ready(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, seed: bridge3d.session.seed, palette: bridge3d.ecdis.state.settings.palette }));
-    assert.deepEqual(s, { area: 'fictional', seed: 4, palette: 'night' });
+    assert.deepEqual(s, { area: 'istanbul', seed: 4, palette: 'night' });
   });
 
   await step('aids to navigation: every charted mark stands in the 3D window and lights flash at night', async () => {
@@ -278,32 +278,41 @@ try {
     });
     assert.equal(a.owners, a.marks, 'one 3D mark per charted buoy, beacon and light');
     assert.equal(a.lights, a.lit, 'one light per lit aid');
-    // A known light, timed from its chart text rather than from the code's own steps: a TSS buoy's
-    // "Fl Y 4s" is one yellow flash (0.5 s, the exercise's guide) every 4 s. Held at set simulation
-    // times (the session paused, so a slow renderer sees the same instants), into the next cycle.
+    // A known light, timed from its chart text rather than from the code's own steps: the nearest
+    // single-flashing light in sight ("Fl G 3s" and the like) shows one flash of its colour every
+    // period, as long as its light-list sequence says ("1+(2)": 1 s) or else 0.5 s, the exercise's
+    // guide. Held at set simulation times (the session paused, so a slow renderer sees the same
+    // instants), into the next cycle.
     const seen = await page.evaluate(async () => {
       const s = bridge3d.session, aids = bridge3d.view3d.aids;
       const cam = bridge3d.view3d.scene.camera.position;
       const dist = (l) => Math.hypot(l.sprite.position.x - cam.x, l.sprite.position.z - cam.z);
-      const l = aids.lights.filter((x) => x.sight && x.light.chart === 'Fl Y 4s' && x.luminousNm * 1852 * 0.8 > dist(x)).sort((a, b) => dist(a) - dist(b))[0];
+      const sequence = (x) => (x.owner.lit.src ?? x.owner.lit.aid?.light)?.sequence ?? null;
+      const single = (x) => /^Fl [RGWY] \d+s$/.test(x.light.chart) && Number(x.light.chart.match(/(\d+)s$/)[1]) >= 3
+        && (!sequence(x) || /^[\d.]+\+\([\d.]+\)$/.test(sequence(x)));
+      const l = aids.lights.filter((x) => x.sight && single(x) && x.luminousNm * 1852 * 0.8 > dist(x)).sort((a, b) => dist(a) - dist(b))[0];
       if (!l) return { found: false };
+      const period = Number(l.light.chart.match(/(\d+)s$/)[1]), colour = l.light.chart.split(' ')[1];
+      const hue = { R: (c) => c.r > 0.6 && c.g < 0.5 && c.b < 0.5, G: (c) => c.g > 0.5 && c.r < 0.5, Y: (c) => c.r > 0.7 && c.g > 0.5 && c.b < 0.5, W: (c) => c.r > 0.6 && c.g > 0.6 && c.b > 0.5 }[colour];
       const frames = (n) => new Promise((done) => { const f = () => (--n > 0 ? requestAnimationFrame(f) : done()); requestAnimationFrame(f); });
-      const probe = [[0.1, true], [0.4, true], [0.6, false], [2, false], [3.9, false], [4.1, true], [4.4, true], [4.6, false]];
+      const flash = sequence(l) ? Number(sequence(l).split('+')[0]) : 0.5;
+      const probe = [[0.2 * flash, true], [0.8 * flash, true], [flash + 0.1, false], [(flash + period) / 2, false], [period - 0.1, false],
+        [period + 0.2 * flash, true], [period + 0.8 * flash, true], [period + flash + 0.1, false]];
       const out = [];
       s.paused = true;
-      const base = Math.ceil((s.time + s.acc) / 4 + 2) * 4;
+      const base = Math.ceil((s.time + s.acc) / period + 2) * period;
       for (const [at, lit] of probe) {
         s.time = base + at - l.owner.phase - s.acc;
         await frames(3);
         const c = l.sprite.material.color;
-        out.push({ at, lit, shown: l.sprite.visible, yellow: c.r > 0.7 && c.g > 0.5 && c.b < 0.5 });
+        out.push({ at, lit, shown: l.sprite.visible, coloured: hue(c) });
       }
       s.paused = false;
-      return { found: true, out };
+      return { found: true, chart: `${l.light.chart}${sequence(l) ? ` (${sequence(l)})` : ''}`, out };
     });
-    assert.ok(seen.found, 'a TSS buoy light is in sight and in range');
-    const wrong = seen.out.filter((p) => p.lit !== p.shown || (p.lit && !p.yellow));
-    assert.equal(wrong.length, 0, `Fl Y 4s: ${wrong.map((p) => `${p.lit ? (p.shown ? 'not yellow' : 'dark while lit') : 'shown while eclipsed'} at ${p.at} s`).join(', ')}`);
+    assert.ok(seen.found, 'a single-flashing light is in sight and in range');
+    const wrong = seen.out.filter((p) => p.lit !== p.shown || (p.lit && !p.coloured));
+    assert.equal(wrong.length, 0, `${seen.chart}: ${wrong.map((p) => `${p.lit ? (p.shown ? 'wrong colour' : 'dark while lit') : 'shown while eclipsed'} at ${p.at} s`).join(', ')}`);
   });
 
   await step('helm and telegraph answer the keyboard', async () => {
@@ -568,10 +577,10 @@ try {
     await page.waitForFunction((n) => bridge3d.view3d.renders > n + 5, r0, { timeout: T(10000) });
     const pose = await page.evaluate(() => bridge3d.session.traffic.ships.every((s) => Number.isFinite(s.pose0?.e) && Number.isFinite(s.pose0?.n)));
     assert.ok(pose, 'traffic render poses are finite');
-    await shot(page, 'fictional-window.png');
+    await shot(page, 'strait-window.png');
     await page.keyboard.press('1');
     for (const id of ['#window-panel', '#ecdis-panel', '#radar-panel', '#conning']) assert.ok(await page.isVisible(id), id);
-    await shot(page, 'fictional-bridge.png');
+    await shot(page, 'strait-bridge.png');
   });
 
   await step('pause and time warp', async () => {
@@ -926,7 +935,7 @@ try {
       assert.equal(await tab.evaluate(waiting), false, 'nothing left waiting');
     };
     try {
-      await open(tab, `${srv.url}?area=fictional&seed=4&no3d=1`);
+      await open(tab, `${srv.url}?area=istanbul&seed=4&no3d=1`);
       await ready(tab);
       await until(async () => !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller,
         60000, 'the service worker controls the page');
@@ -1135,7 +1144,7 @@ try {
   });
 
   await step('a result is shown once; closing it does not bring it back', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=6`);
+    await open(page, `${srv.url}?area=istanbul&seed=6`);
     await ready(page);
     await page.evaluate(() => { bridge3d.session.result = { kind: 'grounding', text: 'Test result.', time: 12 }; });
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
@@ -1222,7 +1231,7 @@ try {
   await step('setup offers the Imazu case only for the open sea', async () => {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
-    await page.click('.area-card:has(input[value="fictional"])');
+    await page.click('.area-card:has(input[value="istanbul"])');
     assert.equal(await page.isVisible('[data-imazu-only]'), false);
     await page.click('.area-card:has(input[value="imazu"])');
     assert.equal(await page.isVisible('[data-imazu-only]'), true);
@@ -1239,7 +1248,7 @@ try {
   await step('rain: from the setup dialog and a link, the rain control on the radar', async () => {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
-    await page.click('.area-card:has(input[value="fictional"])');
+    await page.click('.area-card:has(input[value="istanbul"])');
     assert.deepEqual(await page.$$eval('#setup select[name="precip"] option', (o) => o.map((x) => x.value)), ['none', 'rain', 'heavy']);
     await page.click('[data-choice="precip"] .choice[data-value="heavy"]');
     await page.click('#setup button[type="submit"]');
@@ -1248,7 +1257,7 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), true, 'heavy rain restricts visibility');
     await page.$eval('#radar-panel input[name="rain"], [name="rain"][type="range"]', (el) => { el.value = '70'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     assert.equal(await page.evaluate(() => bridge3d.radar.state.rain), 0.7);
-    await open(page, `${srv.url}?area=fictional&precip=rain&seed=4&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&precip=rain&seed=4&no3d=1`);
     await ready(page);
     assert.equal(await page.evaluate(() => bridge3d.session.weather.rain), 0.5, 'precip=rain in a link');
   });
@@ -1284,13 +1293,13 @@ try {
   await step('exercise flow: briefing, familiarisation, then the scored run with the same seed', async () => {
     await page.click('#btn-new');
     await page.waitForSelector('#setup[open]');
-    await page.click('.area-card:has(input[value="fictional"])');
+    await page.click('.area-card:has(input[value="istanbul"])');
     await page.click('[data-choice="mode"] .choice[data-value="assessment"]');
     await page.fill('input[name="seed"]', '21');
     await page.click('#setup button[type="submit"]');
     await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
     assert.equal(await page.evaluate(() => bridge3d.session.paused), true, 'paused while briefed');
-    assert.match(await page.textContent('#briefing-title'), /Fictional strait — assessment run/);
+    assert.match(await page.textContent('#briefing-title'), /Istanbul Strait — assessment run/);
     assert.match(await page.textContent('#briefing-objective'), /northbound/i);
     assert.equal(await page.locator('#briefing-criteria li').count(), 6);
     assert.match(await page.textContent('#briefing-ship'), /Draught fwd \/ aft/);
@@ -1479,10 +1488,15 @@ try {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
     await page.waitForSelector('#area-chart.on-chart');
-    assert.equal(await page.getAttribute('.area-card:has(input[value="med"])', 'class'), 'area-card far');
-    // A single ship's for now: not offered to a multiplayer exercise.
+    // The first of the open waters, chosen by default, in their column beside the overview.
+    assert.equal(await page.getAttribute('.area-card:has(input[value="med"])', 'class'), 'area-card');
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
+    const [medBox, istBox] = [await page.locator('.area-card:has(input[value="med"])').boundingBox(), await page.locator('.area-card:has(input[value="istanbul"])').boundingBox()];
+    assert.ok(medBox.x > istBox.x + istBox.width, 'the Mediterranean right of the overview');
+    // A single ship's for now: not offered to a multiplayer exercise (the choice falls back to a strait).
     await page.selectOption('select[name="play"]', 'host');
     assert.equal(await page.isDisabled('input[name="area"][value="med"]'), true);
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
     await page.selectOption('select[name="play"]', 'solo');
     assert.equal(await page.isVisible('select[name="voyage"]'), false);
     await page.click('.area-card:has(input[value="med"])');
@@ -1851,7 +1865,7 @@ try {
     await page.waitForSelector('#area-chart.on-chart');
     await page.click('.area-card:has(input[value="istanbul"])');
     assert.equal(await page.isVisible('[data-choice="vts"]'), true);
-    await page.click('.area-card:has(input[value="fictional"])');
+    await page.click('.area-card:has(input[value="imazu"])');
     assert.equal(await page.isVisible('[data-choice="vts"]'), false);
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.click('[data-choice="vts"] .choice[data-value="reports"]');
@@ -2112,7 +2126,7 @@ try {
   });
 
   await step('binoculars: the button and B open the binocular field with its bearing, and close it again', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=4&daylight=day`);
+    await open(page, `${srv.url}?area=istanbul&seed=4&daylight=day`);
     await ready(page);
     await page.click('#c-hdg');
     await page.keyboard.press('4');
@@ -2148,7 +2162,7 @@ try {
   });
 
   await step('panes: dividers size the bridge layout, a panel opens in its own window and comes back', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     const width = (sel) => page.evaluate((s) => document.querySelector(s).getBoundingClientRect().width, sel);
     // Drag the divider between the chart and the radar (from its default: a double-click).
@@ -2237,7 +2251,7 @@ try {
     await Promise.all([cpop.waitForEvent('close'), cpop.evaluate(() => { setTimeout(() => document.querySelector('.pop-btn').click(), 0); })]);
     await page.waitForSelector('#stations > #conning', { state: 'attached', timeout: T(5000) });
     // The split stays over a reload; a double-click resets it.
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     assert.ok(await width('#ecdis-panel') < e0 - 100, 'the split is kept');
     await page.dblclick('.pane-split-col');
@@ -2246,10 +2260,10 @@ try {
   });
 
   await step('screens: two screens hold the radar and the ECDIS in one window, three give each its own, and the windows dock back', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     await page.evaluate(() => { localStorage.removeItem('bridge3d.screens'); localStorage.removeItem('bridge3d.panes'); });
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     const box = (p, sel) => p.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, height: r.height }; }, sel);
     const pressed = () => page.evaluate(() => document.querySelector('[data-screens][aria-pressed="true"]')?.dataset.screens);
@@ -2329,7 +2343,7 @@ try {
     assert.equal((await page.textContent('#radar-panel .pop-btn')).trim(), 'POP OUT');
     // The choice is kept: the next start offers it, and opens nothing until it is clicked.
     const pages0 = context.pages().length;
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     await page.waitForSelector('#screens-note:not([hidden])', { timeout: T(5000) });
     assert.match(await page.textContent('#screens-note'), /Last time the bridge was laid out over 3 screens/);
@@ -2358,7 +2372,7 @@ try {
 
   await step('controls: an order on a key of the trainee\'s choice, and a controller\'s wheel and lever', async () => {
     await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
     // The controller's status is drawn on animation frames.
     assert.equal(await page.evaluate(() => document.visibilityState), 'visible', 'the page is shown');
@@ -2464,7 +2478,7 @@ try {
     // The default keys, even if the step before failed with its own keys kept (run alone, the page is
     // still blank and has none).
     await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
-    await open(page, `${srv.url}?area=fictional&seed=21&no3d=1&visibility=fog&mode=assessment`);
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1&visibility=fog&mode=assessment`);
     await ready(page);
     assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), true);
     assert.equal(await page.textContent('#sound-rx-text'), 'Nothing heard');
@@ -2499,10 +2513,10 @@ try {
     assert.deepEqual(await page.evaluate(() => bridge3d.session.fog.blasts.map((b) => b.kind).join('')), 'PSS');
     // A ship 0.8 nm ahead sounds within two minutes: heard ahead on the sound reception system.
     await page.evaluate(() => {
-      // A lane ship (the strait's crossings wait on their own errands; js/passage.js).
+      // A lane ship, not a ferry on her crossing.
       const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway' && !x.crossing);
       t.e = s.own.e; t.n = s.own.n + 1500; t.heading = 180;
-      // The only one in earshot: the rest (the crossings waiting in the strait among them) well away.
+      // The only one in earshot: the rest well away.
       for (const x of s.traffic.ships) if (x !== t && x.status !== 'towed' && Math.hypot(x.e - s.own.e, x.n - s.own.n) < 4000) x.n = s.own.n + 9000 + 300 * (x.id % 10);
       const end = s.time + 130;
       while (s.time < end && !s.result && !s.fog.heard.some((h) => h.id === t.id)) s.step();
@@ -2561,7 +2575,7 @@ try {
   });
 
   await step('keys after a mouse click, the palette for both displays, a link with unknown options', async () => {
-    await open(page, `${srv.url}?area=fictional&seed=abc&visibility=foggy&precip=snow&no3d=1`);
+    await open(page, `${srv.url}?area=istanbul&seed=abc&visibility=foggy&precip=snow&no3d=1`);
     await ready(page);
     assert.match(await page.textContent('#status'), /Ignored in the link: visibility=foggy, precip=snow, seed=abc/);
     assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), false, 'the default visibility');

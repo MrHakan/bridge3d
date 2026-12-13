@@ -16,7 +16,7 @@ function load(id) {
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
 }
-const fictional = load('fictional');
+const strait = load('istanbul');
 
 test('a delayed trial is dangerous for a close pass inside the window, though a closer one comes later', () => {
   const window = TARGET_GUIDE.tcpaMin * 60;
@@ -49,7 +49,7 @@ test('on equal distances the earlier time stands: a delay alone does not move th
 });
 
 test('orders are noted as given: before the first step, across a mode change, in their order', () => {
-  const s = createSession(fictional, { seed: 4 });
+  const s = createSession(strait, { seed: 4 });
   const t0 = s.own.telegraph;
   s.steering.setMode('auto');
   s.steering.turnBy(20);
@@ -68,7 +68,7 @@ test('orders are noted as given: before the first step, across a mode change, in
 });
 
 test('an NFU hold is credited as the rudder it moved, and a tap that moves nothing is no order', () => {
-  const s = createSession(fictional, { seed: 2 });
+  const s = createSession(strait, { seed: 2 });
   s.step();
   s.steering.setMode('nfu');
   s.steering.tiller = 1;
@@ -86,7 +86,7 @@ test('an NFU hold is credited as the rudder it moved, and a tap that moves nothi
 });
 
 test('an NFU tiller put the other way while held is a new order', () => {
-  const s = createSession(fictional, { seed: 2 });
+  const s = createSession(strait, { seed: 2 });
   s.step();
   s.steering.setMode('nfu');
   s.steering.tiller = 1;
@@ -115,7 +115,7 @@ test('a leg opening now does not hide a dangerous pass on the trial leg', () => 
 });
 
 test('a wheel turned to one side is one order, to where it stopped', () => {
-  const s = createSession(fictional, { seed: 4 });
+  const s = createSession(strait, { seed: 4 });
   s.step();
   for (let h = 1; h <= 20; h++) { s.setHelm(h); s.step(); }      // a sweep, a degree a step
   s.setHelm(-10); s.step();                                        // over to the other side
@@ -129,7 +129,7 @@ test('a wheel turned to one side is one order, to where it stopped', () => {
 
 test('a wheel turned at a time warp is still one order: the settle time is the trainee\'s', () => {
   const sweep = (warpIndex) => {
-    const s = createSession(fictional, { seed: 4 });
+    const s = createSession(strait, { seed: 4 });
     s.setWarp(warpIndex);
     s.step();
     // A degree every 2 s of simulated time: an eighth of a second each at ×16.
@@ -141,7 +141,7 @@ test('a wheel turned at a time warp is still one order: the settle time is the t
 });
 
 test('orders given in the step a steering mode changes are kept', () => {
-  const s = createSession(fictional, { seed: 4 });
+  const s = createSession(strait, { seed: 4 });
   s.step();
   s.steering.setMode('auto');
   s.steering.turnBy(20);
@@ -164,7 +164,7 @@ test('orders given in the step a steering mode changes are kept', () => {
 });
 
 test("NFU and autopilot orders are recorded as the trainee's; the autopilot's rudder is not", () => {
-  const s = createSession(fictional, { seed: 4 });
+  const s = createSession(strait, { seed: 4 });
   s.setTelegraph(3);
   for (let i = 0; i < 5; i++) s.step();
   const orders = () => s.encounters.orders.filter((o) => o.kind === 'helm');
@@ -226,7 +226,7 @@ test('off heading: holding a heading any time beyond the limit counts; a command
 });
 
 test('the recorder counts every event and keeps alarm outcomes past the list cap', () => {
-  const s = createSession(fictional, { seed: 2 });
+  const s = createSession(strait, { seed: 2 });
   const rec = s.record;
   rec.event(1, 'alert', 'Dangerous target A', { level: 'alarm', id: 'cpa-1' });
   for (let i = 0; i < EXERCISE_GUIDE.maxEvents + 100; i++) rec.event(2 + i, 'note', `n${i}`);
@@ -240,7 +240,7 @@ test('the recorder counts every event and keeps alarm outcomes past the list cap
 });
 
 test('alarms: pending inside the guide, late after it, failure timed at the late alarm', () => {
-  const s = createSession(fictional, { seed: 2 });
+  const s = createSession(strait, { seed: 2 });
   const bam = createAlertManager();
   const a = (id) => [{ id, level: 'alarm', text: `Dangerous target ${id}` }];
   noteAlerts(s.record, bam.update(a('cpa-1'), 0), 10, 0);
@@ -327,7 +327,7 @@ test('an alarm that eases to a caution unacknowledged keeps its outcome; an ackn
 });
 
 test('the briefing lists the criteria the debrief judges, with the encounter pass mark', () => {
-  const s = createSession(fictional, { seed: 3 });
+  const s = createSession(strait, { seed: 3 });
   const b = briefing(s, { mode: 'assessment', route: true });
   // In clear visibility every criterion but the fog signals' (js/fog.js); and the fishing fleet's only
   // where the area has one (js/fleet-rules.js).
@@ -338,7 +338,7 @@ test('the briefing lists the criteria the debrief judges, with the encounter pas
   for (const c of briefed) assert.ok(rows.some((r) => r.id === c.id), `${c.id} is judged`);
   assert.ok(!rows.some((r) => r.id === 'fog'), 'no fog, no fog signals judged');
   // In fog they are briefed, and judged once she has been in it.
-  const f = createSession(fictional, { seed: 3, visibility: 'fog' });
+  const f = createSession(strait, { seed: 3, visibility: 'fog' });
   assert.equal(briefing(f, { route: true }).criteria.length, CRITERIA.length - 1, 'every criterion but the fleet\'s');
   f.step();
   assert.ok(assess(f, { encounters: [] }).some((r) => r.id === 'fog'));

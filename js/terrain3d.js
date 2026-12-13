@@ -39,9 +39,9 @@ const TERRAIN_TEXTURES = Object.freeze({
     offset: [1847.0, 733.0],
     scale: 1.05
   }),
-  // Fictional coastal strait: lush coastal meadow, upland scrub, grey coastal granite.
-  fictional: Object.freeze({
-    id: 'fictional',
+  // A temperate coast (areas without a style of their own): lush coastal meadow, upland scrub, grey coastal granite.
+  coastal: Object.freeze({
+    id: 'coastal',
     low: [0.22, 0.33, 0.15],
     high: [0.35, 0.40, 0.20],
     dry: [0.50, 0.42, 0.28],
@@ -134,7 +134,7 @@ const AREA_ATMOSPHERE = Object.freeze({
 const FALLBACK_STYLES = Object.freeze([
   TERRAIN_TEXTURES.istanbul,
   TERRAIN_TEXTURES.canakkale,
-  TERRAIN_TEXTURES.fictional
+  TERRAIN_TEXTURES.coastal
 ]);
 
 const ALBEDO_URL = new URL('../assets/environment/surface-albedo-roughness.webp', import.meta.url).href;

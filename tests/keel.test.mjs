@@ -149,7 +149,7 @@ test('keel clearance: bow, stern and bilge against a sloping seabed', () => {
 });
 
 test('a session carries the loading condition; at speed over a shoal she touches bottom on her squat', () => {
-  const area = load('fictional');
+  const area = load('istanbul');
   const ballast = createSession(area, { ship: 'container', loading: 'ballast', seed: 4, density: 'light' });
   const loaded = createSession(area, { ship: 'container', loading: 'loaded', seed: 4, density: 'light' });
   assert.ok(ballast.own.spec.T < loaded.own.spec.T - 3);

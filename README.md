@@ -2,11 +2,11 @@
 
 A desktop ship's-bridge simulator in the browser: an **ECDIS** laid out like a
 type-approved chart system, an **X-band radar PPI** and the **3D view from the
-bridge windows**, all driven by one ship and traffic simulation. Sail a
-fictional strait, the **Istanbul** and **Çanakkale Straits**, the **Strait
+bridge windows**, all driven by one ship and traffic simulation. Sail the
+**Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
 Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
-data, the whole **Mediterranean** from Gibraltar to Port Said, or the open sea through the **Imazu
+data, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
 encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
@@ -134,7 +134,7 @@ orders.
 ![Keys and controller dialog: key slots for each order, the controller's helm and engine axes, invert and dead zone](docs/readme/controls-dialog.webp)
 *Keys and controller: rebind the keys and set up the helm and engine lever axes.*
 
-URL options: `?area=istanbul`, `?area=canakkale`, `?area=fictional` or `?area=imazu` starts
+URL options: `?area=istanbul`, `?area=canakkale`, `?area=gibraltar` or `?area=imazu` starts
 straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
 `bank` for a fog bank that closes in during the run, `&precip=rain` or `heavy`
@@ -410,36 +410,6 @@ Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
 a loading computer or stability booklet.
 
-## Deep water and crossing traffic
-
-The fictional strait has a bank across its widest reach, south of the bridge:
-17 m outside two **deep-water routes** dredged to 24 m along the traffic
-lanes. The chart shows the routes' limits (magenta dashes) with **DW** and
-their depth; the 3D world, the echo sounder and the keel all see the same
-seabed.
-
-- **Constrained by her draught.** Take the **Suezmax tanker** (274 m) loaded:
-  at 16.4 m she cannot keep the 2 m UKC guide on the bank, so she is
-  constrained by her draught. She shows three all-round red lights, or a
-  cylinder by day (Rule 28), and a **CBD** badge sits beside her name. The
-  debrief times any spell outside the northbound route over the bank.
-- **Crossing traffic.** Northbound, she meets a trawler crossing the lane with
-  her trawl astern, a tug and barge crossing at right angles, a drift-netter
-  lying with her nets streamed towards the route, a yacht and a ferry. They
-  set out as she comes within a set distance of where they would meet, so the
-  same seed gives the same passage at any speed. The trawler, the tow, the
-  netter and the yacht hold their course and speed: they should not impede a
-  ship in the lane (Rules 10(i), 10(j) and 18(d)), but they do. Own ship keeps
-  clear under Rules 2, 8 and 17. The ferry gives way, like the rest of the
-  traffic.
-- **Debrief.** Each crossing gets a row: how close she came to the vessel and
-  to its gear (the trawl, the nets, or the tow's hawser, guide 0.1 NM), her
-  largest alteration from the lane and her lowest speed. Only clearing the
-  gear is judged; the rest is there for the discussion.
-
-The briefing's passage notes describe the bank, the routes and what works across
-them. They do not say where or when anything will cross.
-
 ## Echo sounder
 
 **Sounder** in the app bar (key U), or a click on the conning panel's
@@ -498,8 +468,8 @@ after a collision or a grounding, the alert is not graded as a false one.
 The regions are Inmarsat C's since the I-3 to I-4 migration, shown as a
 terminal does: AOR-W (AMER, Inmarsat-4 F3 at 98°W), AOR-E (Inmarsat-3 F5 at
 54°W), POR (APAC, Inmarsat-4 F1 at 143.5°E) and IOR (EMEA, Alphasat at 25°E).
-From the Turkish straits only EMEA is in view; near the fictional waters (by the
-Azores), AOR-E stands highest. The EGC traffic matches the area: NAVAREA III and
+From the Turkish straits only EMEA is in view; near the Imazu cases' fictional waters
+(by the Azores), AOR-E stands highest. The EGC traffic matches the area: NAVAREA III and
 METAREA III with MRCC Ankara in Marmara, NAVAREA II and METAREA II with MRCC
 Delgada in the Atlantic. Log-in, delivery and test times are this simulator's,
 not Inmarsat's.
@@ -522,8 +492,8 @@ it is read. In the Bosphorus the receiver is in range of Istanbul (D), Varna
 (J), Limnos (L), Izmir (I), Samsun (E) and Antalya (F); in the Dardanelles of all
 but Samsun. Their letters and slots come from the ITU list of NAVTEX stations.
 Istanbul's broadcast (ISTANBUL TURK RADIO) carries the forecast and the warnings
-in force, worded and numbered as Turkish NAVTEX warnings are. The fictional
-strait has a station of its own, X. The 490 kHz national service is not
+in force, worded and numbered as Turkish NAVTEX warnings are. The Imazu cases'
+fictional waters have a station of their own, X. The 490 kHz national service is not
 modelled.
 
 **NAVTEX: maritime safety information** in New session (solo) makes the run's
@@ -559,8 +529,8 @@ the DSC watch on channel 70. Its pages:
 - **Position:** her position and its time, from the GNSS or entered by hand. A
   position over 4 h old is flagged.
 
-Coast stations are Istanbul Radio (002711000) and Çanakkale Radio (002714000),
-plus a made-up Strait Radio in the fictional waters. Their answer times are this
+Coast stations are Istanbul Radio (002711000), Çanakkale Radio (002714000) and
+the other areas' own. Their answer times are this
 simulator's. Three drills are under **VHF DSC** in New session (solo):
 
 - **A distress alert received.** A fishing vessel some 4 NM ahead alerts, then
@@ -807,10 +777,10 @@ single ship's area for now.
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of
 Gibraltar and Dover in insets along its lower-left corner and Singapore's,
-Zhoushan's and the Mediterranean's along its upper-left, and a *Training
-waters* column with the fictional strait and the open sea, which shows the
+Zhoushan's along its upper-left, and an *Open
+waters* column with the whole Mediterranean over the open sea, which shows the
 chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
-chart comes from `data/areas/previews.json`, a 39 kB file built by
+chart comes from `data/areas/previews.json`, a 41 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 

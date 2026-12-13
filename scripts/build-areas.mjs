@@ -1,7 +1,6 @@
 // Builds the chart data of every area into data/areas/<id>.json plus a runtime
 // seabed grid <id>-grid.bin (Int16 LE, decimetres; negative under water).
 //
-//   node scripts/build-areas.mjs fictional
 //   node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
 //   node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 //   node scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
@@ -22,8 +21,7 @@ import { readTiff } from './tiff.mjs';
 import { readGebcoAscii } from './gebco.mjs';
 import { createProjection, TOWER_RADIUS } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
-import { SCENARIOS, STRAIT, valueNoise } from '../js/colreg/sim-core.js';
-import { withDeepWater } from '../js/areas/deepwater.js';
+import { valueNoise } from '../js/colreg/sim-core.js';
 import { parseLight, COLOUR_LETTER } from '../js/chart/lights.js';
 
 const OUT = resolve('data/areas');
@@ -33,7 +31,6 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const round = (v, k = 1) => Math.round(v / k) * k;
 const flat = (ring) => ring.map((v) => Math.round(v));
 /** [e0, n0, e1, n1, …] in reverse point order. */
-const reversePairs = (pts) => { const out = []; for (let k = pts.length - 2; k >= 0; k -= 2) out.push(pts[k], pts[k + 1]); return out; };
 
 /* ── Shared chart stage ─────────────────────────────────────────────────
    Input: a 25 m node grid with `seabed` (m; negative under water) and `land`
@@ -138,80 +135,6 @@ export function lightCharacter(tags, prefix = 'seamark:light:', fix = {}) {
     height: Number(tags[`${prefix}height`]) || null, ...(sequence ? { sequence } : {}) };
 }
 
-/* ── Fictional strait (colreg3d) ───────────────────────────────────────── */
-
-function buildFictional() {
-  // With Bridge 3D's bank and deep-water routes (js/areas/deepwater.js) under colreg3d's strait.
-  const sc = withDeepWater(SCENARIOS.strait);
-  const step = 25;
-  const T = sc.terrain;
-  const bounds = { e0: T.e0, e1: T.e1, n0: T.n0, n1: T.n1 };
-  const cols = Math.round((bounds.e1 - bounds.e0) / step) + 1, rows = Math.round((bounds.n1 - bounds.n0) / step) + 1;
-  const grid = { e0: bounds.e0, n0: bounds.n0, cols, rows };
-  const seabed = new Float32Array(cols * rows);
-  const mask = new Uint8Array(cols * rows), water = new Uint8Array(cols * rows);
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      const k = j * cols + i, e = bounds.e0 + i * step, n = bounds.n0 + j * step;
-      seabed[k] = sc.heightAt(e, n);
-      mask[k] = seabed[k] > 0 ? 1 : 0;
-      water[k] = 1 - mask[k];
-    }
-  }
-  // Signed distance (chamfer): positive in water, negative on land; the land
-  // contour itself comes from heightAt, which is smooth across the shore.
-  const toLand = distanceTransform(mask, cols, rows, step), toWater = distanceTransform(water, cols, rows, step);
-  const land = new Float32Array(cols * rows);
-  for (let k = 0; k < land.length; k++) land[k] = mask[k] ? -Math.max(toWater[k], 0.01) : toLand[k];
-  const shoreline = new Float32Array(cols * rows);
-  for (let k = 0; k < land.length; k++) shoreline[k] = -seabed[k];   // inside (< 0) = land
-  const chart = chartFrom({ grid, seabed, land, step });
-  chart.landRings = isoRings({ ...grid, step, data: shoreline }, 0, { outside: 1e6 })
-    .map((r) => simplifyRing(r, 2.5)).filter((r) => Math.abs(ringArea(r)) > 300).map(flat);
-
-  // colreg3d's strait aids: four lighthouses and yellow special marks along the separation zone.
-  const lights = [], buoys = [];
-  for (const aid of sc.aids()) {
-    const colour = parseLight(aid.character).colours[0];
-    if (aid.kind === 'lighthouse') {
-      lights.push({ name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n), chart: aid.character, colour, range: 15,
-        height: (aid.height ?? 24) + 8, major: true, structure: 'lighthouse' });
-    } else {
-      buoys.push({ kind: 'special_purpose', category: 'tss', name: aid.name, e: Math.round(aid.e), n: Math.round(aid.n),
-        colours: 'yellow', pattern: null, shape: 'pillar', topmark: 'x-shape',
-        light: { chart: aid.character, colour, range: 3, height: 3 }, ais: false });
-    }
-  }
-  // Traffic separation scheme, as the scenario's lane rule reads it (|offset| < 40 m is the zone).
-  const along = (fn) => { const pts = []; for (let n = -5600; n <= 5600; n += 200) pts.push(...fn(n), n); return pts.map(Math.round); };
-  const zone = [];
-  for (let n = -5600; n <= 5600; n += 200) zone.push(Math.round(STRAIT.centre(n) + 40), n);
-  for (let n = 5600; n >= -5600; n -= 200) zone.push(Math.round(STRAIT.centre(n) - 40), n);
-  const tss = {
-    zones: [zone],
-    boundaries: [along((n) => [STRAIT.centre(n) - STRAIT.laneHalf(n)]), along((n) => [STRAIT.centre(n) + STRAIT.laneHalf(n)])],
-    lanes: [
-      { direction: 'north', line: along((n) => [STRAIT.centre(n) + 0.45 * STRAIT.laneHalf(n)]) },
-      { direction: 'south', line: reversePairs(along((n) => [STRAIT.centre(n) - 0.45 * STRAIT.laneHalf(n)])) }
-    ],
-    deepWater: sc.deepWater
-  };
-  const b = sc.bridge();
-  const json = {
-    id: 'fictional', label: 'Fictional strait', kind: 'fictional',
-    origin: { lat: 38.5, lon: -30 },
-    notice: 'Fictional area at a notional position. The geography, depths and aids exist only in this simulator.',
-    attribution: ['Geography and aids: colreg3d strait scenario (GPL-3.0-only).'],
-    bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
-    lights, buoys, beacons: [], wrecks: [], anchorages: [], tss,
-    bridges: [{ name: 'Strait Bridge', line: [b.e0, b.n, b.e1, b.n].map(Math.round), clearance: b.deck - 8 }]
-  };
-  write('fictional', json, runtimeGrid({ grid, seabed, step }, 2));
-}
-
-/* ── Istanbul Strait (OSM + EMODnet + modelled strait depths) ──────────── */
-
-/** Along-strait axis depth (m) by latitude: approximate, from published descriptions of the Bosphorus channel. */
 const AXIS = [[40.95, 70], [40.99, 45], [41.005, 40], [41.02, 45], [41.035, 55], [41.05, 65], [41.065, 92], [41.075, 105],
   [41.085, 80], [41.10, 65], [41.12, 60], [41.14, 55], [41.16, 50], [41.18, 60], [41.20, 65], [41.22, 70], [41.24, 75], [41.30, 80]];
 function axisDepth(lat, lon) {
@@ -991,9 +914,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
     throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
-  for (const id of which.length ? which : ['fictional', ...straits]) {
-    if (id === 'fictional') buildFictional();
-    else if (id === 'istanbul') buildStrait(src, ISTANBUL);
+  for (const id of which.length ? which : straits) {
+    if (id === 'istanbul') buildStrait(src, ISTANBUL);
     else if (id === 'canakkale') buildStrait(srcAt >= 0 ? src : `${src}-canakkale`, CANAKKALE);
     else if (id === 'gibraltar') buildStrait(srcAt >= 0 ? src : `${src}-gibraltar`, GIBRALTAR);
     else if (id === 'dover') buildStrait(srcAt >= 0 ? src : `${src}-dover`, DOVER);

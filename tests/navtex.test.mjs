@@ -18,7 +18,7 @@ function load(id) {
 }
 const MARMARA = { lat: 41.1, lon: 29.06 };
 
-test('NAVTEX stations: from the Bosphorus Istanbul (D) first, Varna and Limnos in range; the fictional strait hears only its own', () => {
+test('NAVTEX stations: from the Bosphorus Istanbul (D) first, Varna and Limnos in range; the Imazu cases\' fictional waters hear only their own', () => {
   const m = stationsFrom(MARMARA.lat, MARMARA.lon);
   assert.equal(m[0].id, 'D');
   assert.ok(m[0].distNm < 10);
@@ -74,7 +74,7 @@ test('the receiver: messages framed ZCZC … NNNN, A/B/D/L cannot be rejected, a
 });
 
 test('the run\'s warning: the container lies on her passage ahead, drifts with the current, and the debrief grades the read, the berth and a strike', () => {
-  for (const id of ['istanbul', 'canakkale', 'fictional']) {
+  for (const id of ['istanbul', 'canakkale']) {
     const area = load(id);
     const s = createSession(area, { seed: 7, navtex: 'warning', density: 'light' });
     const n = s.navtex, h = n.hazard;
@@ -146,7 +146,7 @@ function offRoute(route, e, n) {
 }
 
 test('the container beside her plan in every area: held on the plan she passes it too close; the berth fits inside the XTD limit', () => {
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'imazu']) {
+  for (const id of ['istanbul', 'canakkale', 'gibraltar', 'imazu']) {
     const area = load(id);
     for (const seed of [1, 7, 23, 101, 4242, 90001]) {
       for (const ship of ['container', 'tanker', 'bulk']) {
@@ -213,7 +213,7 @@ test('the warnings as Turkish NAVTEX writes them: numbered in order, positions, 
   assert.equal(ntxText('İzmir Körfezi'), 'IZMIR KORFEZI');
   const m = nav.messages.find((x) => x.kind === 'unlit');
   assert.match(nav.frame(m), /^ZCZC DA\d\d\n13\d{4} UTC DEC 26\nISTANBUL TURK RADIO\n/);
-  // The fictional strait's station X: its own slot, 03:50.
+  // The fictional waters' station X: its own slot, 03:50.
   assert.equal(NAVTEX_STATIONS.find((s) => s.id === 'X').slot, 230);
 });
 
