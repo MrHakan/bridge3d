@@ -16,7 +16,8 @@ for navigation.**
 
 The ship model, COLREG traffic, lights and 3D scene come from
 [colreg3d](https://github.com/MrHakan/colreg3d). Three.js is vendored; a solo
-run makes no third-party requests and runs offline once loaded. A multiplayer
+run makes no third-party requests and runs offline once loaded (an area once
+it has been sailed: its chart is cached on first use). A multiplayer
 exercise goes through the site's netplay (see *Multiplayer*).
 
 ## Stations
@@ -699,7 +700,10 @@ after a netplay change on the site, `npm run sync:netplay -- ../mrhakan.github.i
 
 When a shipped file changes, bump `APP_VERSION` in `sw.js`, `js/main.js`,
 `index.html` and `package.json` (a test checks they agree), and add new files
-to the service worker's `APP_SHELL` (a test walks the imports).
+to the service worker's `APP_SHELL` (a test walks the imports). Area data
+(`data/areas/`, all but `previews.json`) is not in the shell: it is cached on
+first use and kept across versions until `AREAS_VERSION` in `sw.js` changes;
+after rebuilding an area, set it to the hash `npm test` reports.
 
 | Path | Contents |
 |---|---|
