@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.15.54';
+const APP_VERSION = '0.15.55';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -19,6 +19,8 @@ const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './css/ecdis-console.css',
+  './css/radar-console.css',
   './manifest.json',
   './assets/icon.svg',
   './js/main.js',
@@ -82,6 +84,7 @@ const APP_SHELL = [
   './js/arpa.js',
   './js/target-symbols.js',
   './js/target-filter.js',
+  './js/radar-readouts.js',
   './js/net/codec.js',
   './js/net/mirror.js',
   './js/net/clock.js',
