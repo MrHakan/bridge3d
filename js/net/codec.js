@@ -10,7 +10,9 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
-export const NET_VERSION = 5;
+// 6: the fleet's agents (js/fleet-agents.js): a vessel the host's traffic takes from them carries her
+//    agent's id, so every station leaves that craft out of the fleet it draws; stow nets as a gear.
+export const NET_VERSION = 6;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -151,14 +153,18 @@ export function encodeShip(ship) {
   if (kind >= 0 && Number.isFinite(g.length)) {
     out.fl = [kind, Math.round(g.length), Number.isFinite(g.bearing) ? Math.round(g.bearing * 10) % 3600 : -1, ship.pair ?? 0];
   }
+  // One of the fleet's agents in the host's traffic (Tier A): her agent's id.
+  if (ship.fleet && isAgent(ship.agent)) out.ag = ship.agent;
   // Lights other than her status's (a drift-netter lying to her nets): the entry, while that status holds.
   const st = STATUS_CODES.indexOf(ship.status);
   if (ship.entryId && st >= 0 && ENTRY_RE.test(ship.entryId) && ship.entryId !== colregEntryId(sp, ship.status)) out.ent = [ship.entryId, st];
   return out;
 }
 
-/** The fishing gear kinds a fleet vessel can carry, by their wire code. */
-const GEAR_KINDS = Object.freeze(['trawl', 'nets']);
+/** The fishing gear kinds a fleet vessel can carry, by their wire code (append only). */
+const GEAR_KINDS = Object.freeze(['trawl', 'nets', 'stow']);
+/** The fleet's agents' ids (js/fleet-agents.js: 1e9 + twice a group's key + her place in it). */
+const isAgent = (v) => isInt(v, 1e9, 2 ** 31 - 1);
 const ENTRY_RE = /^[a-z0-9-]{1,40}$/;
 
 export function encodeAisStatic(st) {
@@ -207,6 +213,10 @@ export function decodeShip(m) {
     ship.gear = { kind: GEAR_KINDS[f[0]], length: f[1] };
     if (f[2] >= 0) ship.gear.bearing = f[2] / 10;
     if (f[3] !== 0) ship.pair = f[3];
+  }
+  if (m.ag !== undefined) {
+    if (!ship.fleet || !isAgent(m.ag)) return null;
+    ship.agent = m.ag;
   }
   if (m.ent !== undefined) {
     if (!Array.isArray(m.ent) || m.ent.length !== 2 || typeof m.ent[0] !== 'string' || !ENTRY_RE.test(m.ent[0]) || !isInt(m.ent[1], 0, STATUS_CODES.length - 1)) return null;

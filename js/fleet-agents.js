@@ -33,10 +33,17 @@
    it goes back to its track. At most 24 fishing vessels are in the traffic at
    once, the nearest first.
 
+   In a multiplayer exercise the host puts Tier A in its traffic round every
+   seat's ship (24 for each, up to three ships' worth), and they go on the wire
+   as the traffic does, each with her agent's id. Every station draws the same
+   Tier B from the seed on the host's clock, and leaves out the craft the
+   host's traffic carries, so each is drawn once, where the host has her.
+
    The figures are this simulator's.
    ========================================================================== */
 
 import { KN, NM, mulberry32, entity, weighted, between, makeShipSpec, colregEntryId, closestApproach } from './colreg/sim-core.js';
+import { OWN_SHIPS } from './fleet.js';
 import { fleetName, FLEET_GUIDE } from './fishing.js';
 import { transponderClass, staticData, aisText } from './ais.js';
 
@@ -180,6 +187,16 @@ function boxInside(b, e0, e1, n0, n1) {
 }
 
 /**
+ * Where a multiplayer exercise's traffic is placed from (js/net/world.js): the same on the host and
+ * every station, so the fleet they draw keeps clear of it alike.
+ */
+export function referenceStart(scenario, seed) {
+  const spec = makeShipSpec('container', mulberry32(seed ^ 0x51f15e), { L: OWN_SHIPS.container.L, name: 'Own ship' });
+  const p = scenario.start(spec);
+  return [p.e, p.n];
+}
+
+/**
  * The fleet's two tiers for a session.
  * @param {object} o
  * @param {number} o.seed
@@ -188,9 +205,11 @@ function boxInside(b, e0, e1, n0, n1) {
  * @param {number} [o.cap] the most agents shown (`AGENT_GUIDE.caps`)
  * @param {number[][]} [o.keep] start positions ([e, n]) no group's track or gear comes near
  * @param {number} [o.localMid] the coastal state's MID, for the agents' MMSIs
+ * @param {boolean} [o.remote] a multiplayer station's (or the instructor's own) view: Tier A is the
+ *   host's, so this one puts nothing in the traffic and leaves out the craft the traffic carries
  * @param {object} [o.guide]
  */
-export function createFleetAgents({ seed = 1, water, density = 'moderate', cap = AGENT_GUIDE.caps.desktop, keep = [], avoid = [], localMid = 412, guide = AGENT_GUIDE }) {
+export function createFleetAgents({ seed = 1, water, density = 'moderate', cap = AGENT_GUIDE.caps.desktop, keep = [], avoid = [], localMid = 412, remote = false, guide = AGENT_GUIDE }) {
   const C = guide.cellM, scale = guide.scale[{ light: 0, moderate: 1, heavy: 2 }[density] ?? 1];
   // MMSIs: each member of each group in any 64 × 64 cells (192 NM square) has its own, from a block
   // of the coast's numbers, by a seeded shuffle of its cell and place in it.
@@ -379,7 +398,19 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
   const R = guide.radiusNm * NM;
   /** Groups in the cells round her, from the last look. */
   let near = [];
-  let lastLook = { e: Infinity, n: Infinity, t: -Infinity };
+  /** When the cells were last looked at, and where each of her ships was then. */
+  let lastLook = { t: -Infinity, at: [] };
+  // Her ships: one in a single-ship run, every seat's on a multiplayer host (kept, not made anew).
+  const one = [null];
+  const shipsOf = (own) => (Array.isArray(own) ? own : ((one[0] = own), one));
+  /** The range (m) from (e, n) to the nearest of her ships. */
+  const rangeTo = (owns, e, n) => {
+    let d = Infinity;
+    for (let i = 0; i < owns.length; i++) d = Math.min(d, Math.hypot(e - owns[i].e, n - owns[i].n));
+    return d;
+  };
+  /** On a station: the agents' ids the host's traffic carries. */
+  const inTraffic = new Set();
   /** Groups in the traffic: group → its ships. */
   const promoted = new Map();
   const visible = [];
@@ -406,30 +437,45 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
   }
   let checkClock = Infinity;
 
-  function look(own, t) {
+  function look(owns, t) {
     const r = Math.ceil((R + C) / C);
-    const ocx = Math.floor(own.e / C), ocy = Math.floor(own.n / C);
+    const seen = new Set();
     near = [];
-    for (let i = -r; i <= r; i++) {
-      for (let j = -r; j <= r; j++) {
-        const cx = ocx + i, cy = ocy + j;
-        const de = Math.max(0, Math.abs((cx + 0.5) * C - own.e) - C / 2), dn = Math.max(0, Math.abs((cy + 0.5) * C - own.n) - C / 2);
-        if (Math.hypot(de, dn) > R + C) continue;
-        near.push(...cell(cx, cy).groups);
+    for (const own of owns) {
+      const ocx = Math.floor(own.e / C), ocy = Math.floor(own.n / C);
+      for (let i = -r; i <= r; i++) {
+        for (let j = -r; j <= r; j++) {
+          const cx = ocx + i, cy = ocy + j;
+          const de = Math.max(0, Math.abs((cx + 0.5) * C - own.e) - C / 2), dn = Math.max(0, Math.abs((cy + 0.5) * C - own.n) - C / 2);
+          if (Math.hypot(de, dn) > R + C || seen.has(`${cx},${cy}`)) continue;
+          seen.add(`${cx},${cy}`);
+          near.push(...cell(cx, cy).groups);
+        }
       }
     }
-    // Cells left far behind are drawn again if she comes back.
-    for (const [id, c] of cells) if (Math.abs(c.cx - ocx) > r + 2 || Math.abs(c.cy - ocy) > r + 2) cells.delete(id);
-    lastLook = { e: own.e, n: own.n, t };
+    // Cells left far behind every ship are drawn again if one comes back.
+    for (const [id, c] of cells) {
+      if (owns.every((o) => Math.abs(c.cx - Math.floor(o.e / C)) > r + 2 || Math.abs(c.cy - Math.floor(o.n / C)) > r + 2)) cells.delete(id);
+    }
+    lastLook = { t, at: owns.map((o) => [o.e, o.n]) };
   }
 
-  /** Puts every member of the groups round her on its track at t, and picks the nearest `cap` craft. */
-  function place(own, t) {
+  /** Whether her ships have moved on (or are others) since the last look. */
+  function stale(owns, t) {
+    if (t - lastLook.t > guide.refreshS || owns.length !== lastLook.at.length) return true;
+    for (let i = 0; i < owns.length; i++) {
+      if (Math.hypot(owns[i].e - lastLook.at[i][0], owns[i].n - lastLook.at[i][1]) > guide.refreshM) return true;
+    }
+    return false;
+  }
+
+  /** Puts every member of the groups round her on its track at t, each group at its range from her nearest ship. */
+  function place(owns, t) {
     for (const g of near) {
       let d = Infinity;
       for (const m of g.members) {
         trackAt(g, t, m.off, m);
-        d = Math.min(d, Math.hypot(m.e - own.e, m.n - own.n));
+        d = Math.min(d, rangeTo(owns, m.e, m.n));
       }
       g.range = d;
     }
@@ -472,9 +518,13 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     promoted.set(g, ships);
   }
 
-  const risky = (own, view) => {
-    const { cpa, tcpa } = closestApproach(own, view);
-    return cpa < guide.cpaNm * NM && tcpa > 0 && tcpa < guide.tcpaMin * 60;
+  /** Whether a craft will pass close to any of her ships soon. */
+  const risky = (owns, view) => {
+    for (const own of owns) {
+      const { cpa, tcpa } = closestApproach(own, view);
+      if (cpa < guide.cpaNm * NM && tcpa > 0 && tcpa < guide.tcpaMin * 60) return true;
+    }
+    return false;
   };
 
   /**
@@ -493,14 +543,22 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     }
   }
 
-  const rangeOf = (own, ships) => {
+  const rangeOf = (owns, ships) => {
     let d = Infinity;
-    for (const s of ships) d = Math.min(d, Math.hypot(s.e - own.e, s.n - own.n));
+    for (const s of ships) d = Math.min(d, rangeTo(owns, s.e, s.n));
     return d;
   };
 
-  /** Tier A: in and out of the traffic, nearest first, within the cap. */
-  function check(own, traffic, t) {
+  /** On a station: which agents the host's traffic carries now. */
+  function heldByHost(traffic) {
+    inTraffic.clear();
+    for (const s of traffic.ships) if (s.agent !== undefined && s.alive !== false) inTraffic.add(s.agent);
+    return inTraffic.size;
+  }
+
+  /** Tier A: in and out of the traffic, nearest first, within the cap (24 for each ship, up to three ships' worth). */
+  function check(owns, traffic, t) {
+    const limit = guide.tierA * Math.min(3, owns.length);
     let count = 0;
     for (const [g, ships] of promoted) {
       if (ships.some((s) => s.alive === false || (traffic.byId && !traffic.byId(s.id)))) {
@@ -508,8 +566,8 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
         promoted.delete(g);
         continue;
       }
-      const d = rangeOf(own, ships);
-      if (d > guide.demoteNm * NM && !ships.some((s) => risky(own, s))) {
+      const d = rangeOf(owns, ships);
+      if (d > guide.demoteNm * NM && !ships.some((s) => risky(owns, s))) {
         for (const s of ships) traffic.remove(s.id);
         promoted.delete(g);
         continue;
@@ -518,14 +576,14 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     }
     for (const g of shown) {
       if (promoted.has(g)) continue;
-      if (!(g.range < guide.promoteNm * NM || g.members.some((m) => risky(own, m)))) continue;
+      if (!(g.range < guide.promoteNm * NM || g.members.some((m) => risky(owns, m)))) continue;
       // Full: a nearer group takes the places of the furthest in the traffic that she is not closing,
       // a whole group at a time, when they are further by a margin (no swapping back and forth).
-      if (count + g.members.length > guide.tierA) {
+      if (count + g.members.length > limit) {
         const out = [];
-        let room = guide.tierA - count;
-        const far = [...promoted].map(([p, ships]) => [p, ships, rangeOf(own, ships)])
-          .filter(([, ships, d]) => d > g.range + guide.swapM && !ships.some((s) => risky(own, s)))
+        let room = limit - count;
+        const far = [...promoted].map(([p, ships]) => [p, ships, rangeOf(owns, ships)])
+          .filter(([, ships, d]) => d > g.range + guide.swapM && !ships.some((s) => risky(owns, s)))
           .sort((a, b) => b[2] - a[2]);
         for (const f of far) {
           if (room >= g.members.length) break;
@@ -554,6 +612,8 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     tierA: 0,
     /** The groups now in the traffic. */
     promoted,
+    /** Whether Tier A is the host's (a multiplayer station's view). */
+    remote,
     /** Every group drawn in the cells round her (for tests). */
     get groups() { return near; },
     /** A cell's groups, drawn from the seed (for tests). */
@@ -561,23 +621,30 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     /**
      * After the traffic's step: every agent to its place at `t`, and Tier A in and out.
      * @param {number} t time on the fleet's clock (s): the same on every station
-     * @param {object} own
+     * @param {object|object[]} own her ship; on a multiplayer host, every seat's
      * @param {{add: Function, remove: Function, byId?: Function}} traffic
      * @param {number} dt
      */
     step(t, own, traffic, dt) {
-      if (t - lastLook.t > guide.refreshS || Math.hypot(own.e - lastLook.e, own.n - lastLook.n) > guide.refreshM) look(own, t);
-      place(own, t);
+      const owns = shipsOf(own);
+      if (!owns.length) return;
+      if (stale(owns, t)) look(owns, t);
+      place(owns, t);
       sync(t);
       checkClock += dt;
       if (checkClock >= 1) {
         checkClock = 0;
         pick();
-        w.tierA = check(own, traffic, t);
-        gatherMarkers(own);
+        if (!remote) w.tierA = check(owns, traffic, t);
+        gatherMarkers(owns[0]);
       }
+      // A station leaves out what the host's traffic carries, as it is this frame: never drawn twice.
+      if (remote) w.tierA = heldByHost(traffic);
       visible.length = 0;
-      for (const g of shown) if (!promoted.has(g)) for (const m of g.members) visible.push(m);
+      for (const g of shown) {
+        if (promoted.has(g)) continue;
+        for (const m of g.members) if (!remote || !inTraffic.has(m.id)) visible.push(m);
+      }
     },
     /** Marker buoys of the stow-net strings within `markerNm` of her, nearest first (at most `markersMax`). */
     markers,
