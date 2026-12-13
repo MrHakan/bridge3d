@@ -333,6 +333,8 @@ test('Zhoushan: north on the coastal route through collision warning zone 19, am
   }
   const netters = fleet.filter((t) => t.gear.kind === 'nets');
   assert.ok(netters.length >= 5 && netters.every((t) => t.speed === 0 && t.gear.length >= 900));
+  // Stopped with her gear out over 150 m: Rule 26(c)(ii), no making-way lights.
+  assert.ok(netters.every((t) => t.entryId === 'fishing-other-gear-150m'));
   // They lie to their nets: still there, stopped and in place, two minutes on.
   const lying = createSession(zhoushan, { seed: 5, density: 'heavy' });
   const at = lying.traffic.ships.filter((t) => t.fleet && t.gear.kind === 'nets').map((t) => [t, t.e, t.n]);

@@ -131,6 +131,9 @@ export function createFleet({ water, guide = FLEET_GUIDE }) {
       { kind: 'nets', length, bearing });
     s.speed = s.targetSpeed = s.cruiseSpeed = 0;
     s.heading = h;
+    // Not making way, with gear out more than 150 m: red over white, no sidelights or sternlight,
+    // and the white light (by day a cone, apex up) for her outlying gear (Rule 26(c)(ii)).
+    s.entryId = 'fishing-other-gear-150m';
     return 1;
   }
 
