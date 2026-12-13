@@ -240,17 +240,207 @@ function consoleDesk(b, screens, w, drop, lite) {
   }
 }
 
+// Compact wheelhouse for working small craft (trawler and pilot boat).
+// Every interior wall and console stays > 1.15 m from the eye so voyage's camera.near = 1 m never clips it.
+function compactCabin(b, screens, spec, w, aft, lite) {
+  const pilot = spec.type === 'pilot';
+  const width = w * 2;
+  const frontZ = pilot ? 1.62 : 1.84;
+  const rake = pilot ? 0.16 : 0.20, angle = Math.atan(rake);
+  const sillY = pilot ? -0.76 : -0.82;
+  const topY = pilot ? 0.74 : 0.80;
+  const floorY = pilot ? -1.50 : -1.70;
+  const ceilY = pilot ? 0.92 : 1.00;
+  const front = (y) => frontZ + y * rake;
+  const frame = (x, y, dx, dy, dz, colour, inset = 0) => {
+    b.box(dx, dy, dz, [x, y, front(y) - inset], colour, { rot: [angle, 0, 0] });
+  };
+  const winH = topY - sillY + 0.12;
+  const winMid = (topY + sillY) / 2;
+
+  // Front raked windscreen mullions, sills, headers and corner posts.
+  const mullionStep = pilot ? 1.02 : 1.25;
+  for (const s of SIDES) {
+    for (let x = mullionStep * 0.56; x < w - 0.22; x += mullionStep) {
+      frame(s * x, winMid, 0.055, winH, 0.04, GASKET);
+      frame(s * x, winMid, 0.036, winH, 0.06, LINER, 0.035);
+    }
+    frame(s * w, winMid, 0.095, winH + 0.08, 0.10, LINER);
+    if (!lite) {
+      const wx = s * (mullionStep * 0.50);
+      frame(wx, winMid + 0.06, 0.014, winH * 0.65, 0.018, GASKET, -0.04);
+      frame(wx, topY - 0.02, 0.055, 0.055, 0.12, GASKET, -0.025);
+    }
+  }
+  for (const y of [sillY, topY]) {
+    frame(0, y, width, 0.065, 0.065, GASKET);
+    frame(0, y + Math.sign(y) * 0.04, width, 0.09, 0.12, EDGE, 0.04);
+  }
+  const lowerH = sillY - floorY;
+  b.box(width, lowerH, 0.12, [0, floorY + lowerH / 2, front(sillY) - 0.10], LINER);
+  b.box(width, 0.048, 0.22, [0, sillY + 0.01, front(sillY) - 0.14], TRIM);
+  b.box(width, ceilY - topY, 0.28, [0, (ceilY + topY) / 2, front(topY) - 0.02], CASE);
+
+  // Side walls with wide panoramic glazing and dark rubber rebates (no merchant bridge wings on pilot).
+  for (const s of SIDES) {
+    const x = s * w;
+    const fLow = front(sillY), fTop = front(topY);
+    b.box(0.11, lowerH, aft + fLow, [x, floorY + lowerH / 2, (fLow - aft) / 2], LINER);
+    b.box(0.13, ceilY - topY, aft + fTop, [x, (ceilY + topY) / 2, (fTop - aft) / 2], LINER);
+    for (const [y, end] of [[sillY, fLow], [topY, fTop]]) {
+      b.box(0.14, 0.045, aft + end, [x, y, (end - aft) / 2], GASKET);
+    }
+    const posts = pilot ? [0.45, -0.85, -aft] : [0.65, -0.65, -1.65, -aft];
+    for (const z of posts) b.box(0.095, winH, 0.06, [x, winMid, z], TRIM);
+    if (!lite) {
+      b.box(0.036, 0.038, aft + fLow - 0.5, [x - s * 0.11, sillY - 0.14, (fLow - aft) / 2], STEEL);
+    }
+    if (!pilot) {
+      const span = Math.max(0.6, spec.B * 0.45 - w);
+      b.box(span, 0.14, aft + 1.2, [s * (w + span / 2), floorY - 0.08, (1.2 - aft) / 2], 0x5c625e);
+      b.box(0.045, 0.045, aft + 1.2, [s * (w + span), floorY + 0.96, (1.2 - aft) / 2], STEEL);
+      if (!lite) {
+        for (let z = -aft; z <= 1.2; z += 1.25) b.box(0.045, 0.96, 0.045, [s * (w + span), floorY + 0.48, z], STEEL);
+      }
+    }
+  }
+
+  // Aft bulkhead with wide viewing windows (critical on the trawler for the working deck & gantry).
+  b.box(width, lowerH, 0.12, [0, floorY + lowerH / 2, -aft], LINER);
+  b.box(width, ceilY - topY + 0.06, 0.16, [0, (ceilY + topY) / 2, -aft], TRIM);
+  for (const y of [sillY, topY]) b.box(width, 0.045, 0.12, [0, y, -aft], GASKET);
+  for (const s of SIDES) {
+    const mx = s * (w * 0.42);
+    b.box(0.062, winH, 0.08, [mx, winMid, -aft], GASKET);
+    b.box(0.044, winH, 0.05, [mx, winMid, 0.05 - aft], LINER);
+  }
+  b.box(width + 0.14, 0.10, aft + front(topY) + 0.25, [0, ceilY + 0.05, (front(topY) - aft) / 2], LINER);
+  b.box(width, 0.09, aft + front(sillY) + 0.10, [0, floorY - 0.04, (front(sillY) - aft) / 2], PANEL);
+
+  // Compact helm console kept strictly outside camera.near = 1 m (cz >= 1.24).
+  const tilt = -0.76;
+  const sc = pilot ? 0.68 : 0.86;
+  const cz = front(sillY) - 0.18, cy = sillY + 0.12;
+  const deskW = width - 0.06;
+  screens.scale.setScalar(sc);
+  screens.position.set(0, cy, cz);
+  screens.rotation.set(tilt, Math.PI, 0, 'YXZ');
+  b.box(deskW, lowerH - 0.04, 0.44, [0, floorY + (lowerH - 0.04) / 2, cz + 0.05], CASE);
+  b.box(deskW + 0.02, 0.045, 0.50, [0, sillY - 0.02, cz + 0.04], GASKET);
+  for (const s of SIDES) {
+    const px = s * 0.98 * sc;
+    b.box(1.164 * sc, 0.341 * sc, 0.16 * sc, [px, cy + 0.10 * sc * Math.sin(tilt), cz + 0.10 * sc * Math.cos(tilt)], CASE, { rot: [tilt, Math.PI, 0] });
+    b.box(1.11 * sc, 0.303 * sc, 0.012, [px, cy + 0.008 * Math.sin(tilt), cz + 0.008 * Math.cos(tilt)], GASKET, { rot: [tilt, Math.PI, 0] });
+  }
+  // Compact helm wheel and twin throttle levers on the pilot launch dash (z >= 1.12 > near).
+  if (pilot) {
+    const wheel = new b.THREE.TorusGeometry(0.17, 0.018, 6, 18);
+    b.add(wheel, { at: [-0.40, cy - 0.12, cz - 0.12], rot: [0.42, 0, 0], color: GASKET });
+    wheel.dispose();
+    b.cyl(0.06, 0.14, 0.06, [-0.40, cy - 0.10, cz - 0.06], STEEL, { rot: [Math.PI / 2 + 0.42, 0, 0] });
+    for (const dx of [-0.03, 0.03]) {
+      b.cyl(0.016, 0.16, 0.016, [-0.10 + dx, cy + 0.06, cz - 0.02], STEEL, { rot: [-0.25, 0, 0] });
+      b.cyl(0.036, 0.036, 0.036, [-0.10 + dx, cy + 0.14, cz - 0.05], GASKET);
+    }
+  }
+}
+
+// 12 m motor yacht helm station: swept-back raked windscreen frame, compact helm dash with spoked
+// stainless steering wheel & throttle levers, slim hardtop brow and open aft cockpit view.
+// Kept strictly outside camera.near = 1 m (frontZ = 1.56, w = 1.38) so nothing clips at wide FOV.
+function yachtHelm(b, screens, w, aft, lite) {
+  const width = w * 2;
+  const GRP = 0xe8e9e4, DARK_TRIM = 0x1a2229, CHROME = 0xd4dce0;
+  const frontZ = 1.60, rake = -0.22, angle = Math.atan(rake);
+  const sillY = -0.74, topY = 0.62, floorY = -1.45, ceilY = 0.78;
+  const front = (y) => frontZ + y * rake;
+  const frame = (x, y, dx, dy, dz, colour, inset = 0) => {
+    b.box(dx, dy, dz, [x, y, front(y) - inset], colour, { rot: [angle, 0, 0] });
+  };
+  const winH = (topY - sillY) / Math.cos(angle) + 0.06;
+  const winMid = (topY + sillY) / 2;
+
+  // Raked-back yacht windscreen frame (slim corner pillars + fine mullions, wide clear centre view).
+  for (const s of SIDES) {
+    frame(s * w, winMid, 0.075, winH, 0.075, DARK_TRIM);
+    frame(s * w, winMid, 0.035, winH, 0.082, CHROME, -0.008);
+    frame(s * w * 0.56, winMid, 0.036, winH, 0.042, DARK_TRIM);
+  }
+  frame(0, sillY, width + 0.06, 0.055, 0.07, DARK_TRIM);
+  frame(0, topY, width + 0.08, 0.065, 0.08, DARK_TRIM);
+  frame(0, topY + 0.01, width + 0.08, 0.025, 0.085, CHROME);
+
+  // Sleek side coamings, swept side windscreen mullions and open aft hardtop stanchions.
+  const lowerH = sillY - floorY;
+  for (const s of SIDES) {
+    const x = s * w;
+    b.box(0.11, lowerH, aft + front(sillY), [x, floorY + lowerH / 2, (front(sillY) - aft) / 2], GRP);
+    b.box(0.14, 0.06, aft + front(sillY), [x, sillY, (front(sillY) - aft) / 2], DARK_TRIM);
+    b.box(0.065, 0.065, aft + front(topY), [x, topY, (front(topY) - aft) / 2], DARK_TRIM);
+    b.box(0.085, ceilY - topY + 0.02, aft + front(topY), [x, (ceilY + topY) / 2, (front(topY) - aft) / 2], GRP);
+    b.box(0.065, topY - sillY, 0.085, [x, winMid, -aft], GRP);
+    if (!lite) {
+      b.box(0.032, 0.032, aft + front(sillY) - 0.3, [x - s * 0.09, sillY - 0.14, (front(sillY) - aft) / 2], CHROME);
+    }
+  }
+  // Open-aft hardtop canopy overhead and teak-toned helm sole beneath (no solid aft wall!).
+  b.box(width + 0.14, 0.08, aft + front(topY) + 0.16, [0, ceilY + 0.04, (front(topY) - aft) / 2], GRP);
+  b.box(width, 0.08, aft + front(sillY) + 0.08, [0, floorY - 0.04, (front(sillY) - aft) / 2], 0x7b6446);
+  b.box(width, lowerH, 0.12, [0, floorY + lowerH / 2, front(sillY) - 0.04], GRP);
+
+  // Compact yacht helm console, repeater binnacle, spoked stainless wheel and twin throttles (all > 1.15 m from eye).
+  const tilt = -0.74;
+  const sc = 0.56;
+  const cz = 1.48, cy = -0.62;
+  screens.scale.setScalar(sc);
+  screens.position.set(0, cy, cz);
+  screens.rotation.set(tilt, Math.PI, 0, 'YXZ');
+  b.box(width - 0.08, lowerH - 0.02, 0.44, [0, floorY + (lowerH - 0.02) / 2, cz + 0.08], CASE);
+  b.box(width - 0.06, 0.05, 0.50, [0, sillY - 0.01, cz + 0.06], DARK_TRIM);
+  for (const s of SIDES) {
+    const px = s * 0.98 * sc;
+    b.box(1.16 * sc, 0.34 * sc, 0.14 * sc, [px, cy + 0.08 * sc * Math.sin(tilt), cz + 0.08 * sc * Math.cos(tilt)], DARK_TRIM, { rot: [tilt, Math.PI, 0] });
+  }
+  const wx = -0.34, wy = -0.76, wz = 1.24;
+  const rim = new b.THREE.TorusGeometry(0.18, 0.017, 6, 20);
+  b.add(rim, { at: [wx, wy, wz], rot: [0.46, 0, 0], color: CHROME });
+  rim.dispose();
+  b.cyl(0.065, 0.16, 0.065, [wx, wy + 0.02, wz + 0.07], DARK_TRIM, { rot: [Math.PI / 2 + 0.46, 0, 0] });
+  if (!lite) {
+    for (let k = 0; k < 5; k++) {
+      const a = (k * Math.PI * 2) / 5;
+      b.box(0.016, 0.175, 0.012, [wx + Math.sin(a) * 0.088, wy + Math.cos(a) * 0.088 * Math.cos(0.46), wz - Math.cos(a) * 0.088 * Math.sin(0.46)],
+        CHROME, { rot: [0.46, 0, -a] });
+    }
+  }
+  b.box(0.14, 0.06, 0.18, [-0.66, -0.70, 1.32], DARK_TRIM);
+  for (const dx of [-0.032, 0.032]) {
+    b.cyl(0.014, 0.16, 0.014, [-0.66 + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });
+    b.cyl(0.032, 0.034, 0.032, [-0.66 + dx, -0.54, 1.27], DARK_TRIM);
+  }
+}
+
 /** Ship-fixed interior. Only the repeater texture changes with the instruments. */
 export function buildWheelhouse(THREE, spec, eye, lite) {
   const group = new THREE.Group();
   group.name = 'wheelhouse';
   group.position.fromArray(eye);
   const b = createPartBuilder(THREE);
-  const w = Math.min(4.3, spec.B * 0.29), aft = spec.type === 'tug' ? 2.72 : 3.68;
+  const { type } = spec;
+  const yacht = type === 'motorboat', pilot = type === 'pilot', trawler = type === 'trawler';
+  const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
+  const aft = yacht ? 1.95 : pilot ? 2.25 : trawler ? 2.55 : type === 'tug' ? 2.72 : 3.68;
   const instruments = repeaters(THREE, lite);
-  glazing(b, w, aft, lite);
-  for (const side of SIDES) wing(b, side, w, aft, spec.B, lite);
-  consoleDesk(b, instruments.mesh, w, spec.type === 'ferry' ? 0.008 : -0.026, lite);
+  if (yacht) {
+    yachtHelm(b, instruments.mesh, w, aft, lite);
+  } else if (pilot || trawler) {
+    compactCabin(b, instruments.mesh, spec, w, aft, lite);
+  } else {
+    const wingBeam = type === 'cruise' ? spec.B + 4.4 : spec.B;
+    glazing(b, w, aft, lite);
+    for (const side of SIDES) wing(b, side, w, aft, wingBeam, lite);
+    consoleDesk(b, instruments.mesh, w, type === 'ferry' ? 0.008 : -0.026, lite);
+  }
   const { paint } = b.finish();
   // Bake diffuse skylight, including the falloff under the sill and deckhead.
   // Outside sun directions must not light up a shaded console at night.
@@ -274,9 +464,19 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
      * telegraph to starboard, the chart table aft to port and the overhead repeaters.
      */
     furnish(models) {
-      if (props.length) return;
-      const floor = -1.65, side = Math.min(w - 0.9, 2.3);
-      const place = [
+      if (props.length || yacht) return;
+      const floor = pilot ? -1.48 : -1.65;
+      const side = Math.min(w - 0.9, 2.3);
+      const place = pilot ? [
+        ['helm_stand', 0, floor, -1.15, Math.PI]
+      ] : trawler ? [
+        ['helm_stand', 0, floor, -0.85, Math.PI],
+        ['bridge_chair', 1.15, floor, 0.25, 0],
+        ['bridge_chair', -1.15, floor, 0.25, 0],
+        ['engine_telegraph', -1.65, floor, 0.55, Math.PI],
+        ['chart_table', w - 1.05, floor, 0.55 - aft, 0],
+        ['overhead_panel', 0, 0.68, 1.62, Math.PI]
+      ] : [
         ['helm_stand', 0, floor, -0.8, Math.PI],
         ['bridge_chair', 1.3, floor, 0.45, 0],
         ['bridge_chair', -1.3, floor, 0.45, 0],

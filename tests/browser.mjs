@@ -521,7 +521,7 @@ try {
       const s = bridge3d.session, { scene } = bridge3d.view3d.scene;
       return { type: s.own.spec.type, L: s.own.spec.L, near: scene.getObjectByName('ownship-near')?.visible ?? false, cabin: scene.getObjectByName('wheelhouse')?.visible };
     });
-    assert.deepEqual(seen, { type: 'lng', L: 290, near: false, cabin: true });
+    assert.deepEqual(seen, { type: 'lng', L: 290, near: true, cabin: true });
     await own.close();
   });
 

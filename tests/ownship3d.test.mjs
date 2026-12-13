@@ -1,0 +1,177 @@
+// Near-deck builds for every own ship: triangle budgets, draw calls, eye clearance and SOLAS V/22 sightlines.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from '../vendor/three/three.module.min.js';
+import { OWN_SHIPS } from '../js/fleet.js';
+import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
+import { buildShip, createShipMaterials } from '../js/colreg/ship-models.js';
+import { buildOwnShip, NEAR_DECKS } from '../js/ownship3d.js';
+import { buildWheelhouse } from '../js/wheelhouse3d.js';
+
+const NEW_SHIPS = ['bulk', 'lng', 'cruise', 'trawler', 'pilot', 'motorboat'];
+
+// Minimal 2D canvas shim so containerMaterial and wheelhouse repeaters build in Node without a DOM.
+function withMockCanvas(fn) {
+  const prev = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext() {
+          return { scale() {}, fillRect() {}, fillText() {}, fillStyle: '', font: '', textAlign: '' };
+        }
+      };
+    }
+  };
+  try { return fn(); } finally { globalThis.document = prev; }
+}
+
+function stats(group) {
+  let tris = 0, meshes = 0;
+  group.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    const g = o.geometry;
+    tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+  });
+  return { tris, meshes };
+}
+
+test('NEAR_DECKS covers every own ship in the fleet', () => {
+  for (const id of Object.keys(OWN_SHIPS)) {
+    assert.ok(NEAR_DECKS.has(id), `${id} is in NEAR_DECKS`);
+  }
+  assert.equal(NEAR_DECKS.size, Object.keys(OWN_SHIPS).length);
+});
+
+test('every own ship near deck stays within Full and Lite triangle budgets and material count', () => withMockCanvas(() => {
+  const materials = createShipMaterials(THREE);
+  try {
+    // Measure the container and tanker baselines directly.
+    const measure = (id, lite) => {
+      const spec = makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id].L });
+      const built = buildShip(THREE, spec, materials);
+      const near = buildOwnShip(THREE, spec, built.mounts, lite);
+      const res = stats(near.group);
+      near.dispose();
+      built.dispose();
+      return res;
+    };
+    const maxFull = Math.max(measure('container', false).tris, measure('tanker', false).tris);
+    const maxLite = Math.max(measure('container', true).tris, measure('tanker', true).tris);
+
+    for (const id of NEW_SHIPS) {
+      const full = measure(id, false);
+      const lite = measure(id, true);
+      assert.ok(full.meshes >= 1 && full.meshes <= 2, `${id} full meshes ${full.meshes}`);
+      assert.ok(lite.meshes >= 1 && lite.meshes <= 2, `${id} lite meshes ${lite.meshes}`);
+      assert.ok(full.tris >= 3000 && full.tris <= maxFull, `${id} full triangles ${full.tris} (baseline max ${maxFull})`);
+      assert.ok(lite.tris >= 1500 && lite.tris <= maxLite, `${id} lite triangles ${lite.tris} (baseline max ${maxLite})`);
+      assert.ok(lite.tris < full.tris, `${id} lite (${lite.tris}) < full (${full.tris})`);
+    }
+  } finally {
+    materials.dispose();
+  }
+}));
+
+test('no near-deck vertex lies inside a 1 m sphere round the conning eye', () => withMockCanvas(() => {
+  const materials = createShipMaterials(THREE);
+  const v = new THREE.Vector3();
+  try {
+    for (const id of Object.keys(OWN_SHIPS)) {
+      const spec = makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id].L });
+      const built = buildShip(THREE, spec, materials);
+      const eye = new THREE.Vector3(...built.mounts.eye);
+      for (const lite of [false, true]) {
+        const near = buildOwnShip(THREE, spec, built.mounts, lite);
+        let minD = Infinity;
+        near.group.traverse((o) => {
+          if (!o.isMesh) return;
+          const pos = o.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i);
+            const d = v.distanceTo(eye);
+            if (d < minD) minD = d;
+          }
+        });
+        assert.ok(minD >= 1.0, `${id} (lite=${lite}): closest vertex to eye is ${minD.toFixed(3)} m (< 1 m)`);
+        near.dispose();
+      }
+      built.dispose();
+    }
+  } finally {
+    materials.dispose();
+  }
+}));
+
+test('SOLAS V/22 sightline from the eye to min(2L, 500 m) ahead of the bow and at ±10° clears the near deck', () => withMockCanvas(() => {
+  const materials = createShipMaterials(THREE);
+  const ray = new THREE.Raycaster();
+  try {
+    for (const id of NEW_SHIPS) {
+      const spec = makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id].L });
+      const built = buildShip(THREE, spec, materials);
+      const eye = new THREE.Vector3(...built.mounts.eye);
+      const blind = Math.min(2 * spec.L, 500);
+      const targetZ = spec.L / 2 + blind;
+      const distZ = targetZ - eye.z;
+      const fwdMast = built.mounts.mastheadFwd;
+      const hasForwardMast = !!(fwdMast && fwdMast[2] > eye.z + 5);
+
+      for (const lite of [false, true]) {
+        const near = buildOwnShip(THREE, spec, built.mounts, lite);
+        near.group.updateMatrixWorld(true);
+        for (const deg of [-10, -2, 0, 2, 10]) {
+          const target = new THREE.Vector3(Math.tan((deg * Math.PI) / 180) * distZ, 0, targetZ);
+          const dir = target.clone().sub(eye);
+          const len = dir.length();
+          dir.divideScalar(len);
+          ray.set(eye, dir);
+          ray.near = 0.01;
+          ray.far = len;
+          const hits = ray.intersectObject(near.group, true);
+          if (deg === 0 && hasForwardMast && hits.length) {
+            // SOLAS V/22 permits a narrow (< 2°) centreline foremast pole; verify no cargo/dome/hull is hit.
+            for (const h of hits) {
+              assert.ok(
+                Math.abs(h.point.z - fwdMast[2]) < 1.2 && Math.abs(h.point.x) < 0.6,
+                `${id} (lite=${lite}) 0° hit non-mast geometry at (${h.point.x.toFixed(2)}, ${h.point.y.toFixed(2)}, ${h.point.z.toFixed(2)})`
+              );
+            }
+          } else {
+            assert.equal(
+              hits.length, 0,
+              `${id} (lite=${lite}) ${deg}° ray hit near deck at ${hits[0] ? hits[0].point.toArray().map((n) => n.toFixed(2)).join(', ') : ''}`
+            );
+          }
+        }
+        near.dispose();
+      }
+      built.dispose();
+    }
+  } finally {
+    materials.dispose();
+  }
+}));
+
+test('small-craft wheelhouses fit within their boats and Lite reduces geometry', () => withMockCanvas(() => {
+  const materials = createShipMaterials(THREE);
+  try {
+    for (const id of ['trawler', 'pilot', 'motorboat']) {
+      const spec = makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id].L });
+      const built = buildShip(THREE, spec, materials);
+      const full = buildWheelhouse(THREE, spec, built.mounts.eye, false);
+      const lite = buildWheelhouse(THREE, spec, built.mounts.eye, true);
+      const box = new THREE.Box3().setFromObject(full.group);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      assert.ok(size.x <= spec.B + 0.2, `${id} wheelhouse width ${size.x.toFixed(2)} m fits beam ${spec.B} m`);
+      assert.ok(stats(lite.group).tris < stats(full.group).tris, `${id} wheelhouse lite < full`);
+      full.dispose();
+      lite.dispose();
+      built.dispose();
+    }
+  } finally {
+    materials.dispose();
+  }
+}));
