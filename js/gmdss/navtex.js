@@ -20,7 +20,6 @@
    ========================================================================== */
 
 import { mulberry32, STRAIT } from '../colreg/sim-core.js';
-import { fmtPos } from './satc.js';
 
 /** Exercise guide (not IMO figures). */
 export const NAVTEX_GUIDE = Object.freeze({
@@ -62,7 +61,7 @@ export const NAVTEX_STATIONS = Object.freeze([
   { id: 'I', name: 'Izmir', lat: 38.267, lon: 26.267, rangeNm: 400, slot: 80 },
   { id: 'J', name: 'Varna', lat: 43.067, lon: 27.783, rangeNm: 350, slot: 90 },
   { id: 'L', name: 'Limnos', lat: 39.907, lon: 25.181, rangeNm: 400, slot: 110 },
-  { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 20, fictional: true }
+  { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true }
 ].map(Object.freeze));
 
 const RAD = Math.PI / 180;
@@ -74,6 +73,21 @@ const distNm = (a, b) => {
   const dLat = (b.lat - a.lat) * 60, dLon = (b.lon - a.lon) * 60 * Math.cos(((a.lat + b.lat) / 2) * RAD);
   return Math.hypot(dLat, dLon);
 };
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** The coast stations that sign as Turkish Radio. */
+const TURK_RADIO = new Set(['D', 'E', 'F', 'I']);
+/** Upper case in the NAVTEX alphabet: no Turkish letters or accents. */
+export const ntxText = (s) => String(s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** A position as Turkish NAVTEX warnings write it: 41 02.50 N - 029 01.70 E. */
+export function ntxPos(lat, lon) {
+  const f = (v, w, h) => {
+    const a = Math.abs(v);
+    let d = Math.floor(a), m = (a - d) * 60;
+    if (m >= 59.995) { d += 1; m = 0; }
+    return `${String(d).padStart(w, '0')} ${m.toFixed(2).padStart(5, '0')} ${h}`;
+  };
+  return `${f(lat, 2, lat < 0 ? 'S' : 'N')} - ${f(lon, 3, lon < 0 ? 'W' : 'E')}`;
+}
 const COMPASS = ['NORTHERLY', 'NORTHEASTERLY', 'EASTERLY', 'SOUTHEASTERLY', 'SOUTHERLY', 'SOUTHWESTERLY', 'WESTERLY', 'NORTHWESTERLY'];
 const BEAUFORT = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64];
 const force = (kn) => BEAUFORT.findIndex((k) => kn < k) === -1 ? 12 : BEAUFORT.findIndex((k) => kn < k);
@@ -141,6 +155,10 @@ export function lightAhead({ scenario, chart, own, seed = 1 }) {
  * @param {string} [o.waters]  the sea area's name in the messages
  * @param {{e:number, n:number}|null} [o.hazard]  the container's reported position (mode 'warning')
  * @param {object|null} [o.unlit]  the chart light reported unlit (mode 'warning')
+ * @param {{lat:number, lon:number}|null} [o.sarAt]  the SAR message's position (mode 'warning'), at sea
+ * @param {((e:number, n:number) => number[])|null} [o.current]  the current, m/s east and north
+ * @param {((e:number, n:number) => boolean)|null} [o.water]  true at sea
+ * @param {Date} [o.date]  the run's date, for the date-time groups and the warnings' year
  * @param {(e:number, n:number) => number[]} [o.toLatLon]
  * @param {{windFrom:number, windKn:number, sea:string, visibility:string}} [o.weather]
  * @param {number} [o.utc0]  the run's start, s of the day UTC
@@ -148,7 +166,8 @@ export function lightAhead({ scenario, chart, own, seed = 1 }) {
  * @param {() => number} [o.clock]
  */
 export function createNavtex({
-  seed = 1, mode = 'off', at, areaId = '', waters = 'THE STRAIT', hazard = null, unlit = null,
+  seed = 1, mode = 'off', at, areaId = '', waters = 'THE STRAIT', hazard = null, unlit = null, sarAt = null,
+  current = null, water = null, date = new Date(),
   toLatLon = () => [at.lat, at.lon], weather = {}, utc0 = 9.5 * 3600, record = null, clock = () => 0
 }) {
   const rng = mulberry32((seed ^ 0x7e8) >>> 0);
@@ -158,17 +177,26 @@ export function createNavtex({
   const home = stations.find((s) => s.id === (fictional ? 'X' : 'D')) ?? null;
   const med = !fictional;
   const mrcc = med ? 'MRCC ANKARA' : 'MRCC DELGADA';
-  const issuer = (n) => med ? `TURNHOS N/W : ${n}/26` : `COASTAL WARNING STRAIT ${n}/26`;
+  const day0 = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const yy = String(date.getUTCFullYear()).slice(-2);
+  /** The date-time group of a message sent at `utc` (s from the run's day, 00 UTC). */
+  const dtg = (utc) => {
+    const d = new Date(day0 + Math.floor(utc / 60) * 60000);
+    return `${String(d.getUTCDate()).padStart(2, '0')}${hhmm(utc)} UTC ${MONTHS[d.getUTCMonth()]} ${yy}`;
+  };
+  // One series of warning numbers, counting up in the order they were issued.
+  const nwNo = (() => { let k = 1000 + Math.floor(rng() * 7000); return () => ++k; })();
+  const issuer = () => med ? `TURNHOS N/W : ${nwNo()}/${yy}` : `COASTAL WARNING STRAIT ${nwNo()}/${yy}`;
   const serial = (() => { let k = 10 + Math.floor(rng() * 60); return () => (k = k >= 99 ? 1 : k + 1); })();
   const plan = [];
-  const posOf = (e, n) => fmtPos(...toLatLon(e, n));
+  const posOf = (e, n) => ntxPos(...toLatLon(e, n));
   const nav = {
     mode, drill: mode === 'warning', stations, home, mrcc, waters,
     accept: { stations: new Set(NAVTEX_LETTERS), subjects: new Set(NAVTEX_LETTERS) },
     messages: [], rejected: [], alarm: false, alarmAck: false,
     hazard: null, unlit: mode === 'warning' ? unlit : null,
     rev: 0,
-    utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
+    utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()), dtg: () => dtg(utc0 + clock()),
     toggleStation, toggleSubject, read, ack, step, frame
   };
   const bump = () => { nav.rev++; };
@@ -189,25 +217,31 @@ export function createNavtex({
     }
     if (nav.unlit) {
       const l = nav.unlit;
-      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'unlit', text: `${issuer(1000 + Math.floor(rng() * 8000))}\n${waters}.\n${l.name.toUpperCase()} LIGHT ${posOf(l.e, l.n)} (${l.chart.toUpperCase()}) UNLIT.` });
+      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'unlit', text: `${issuer()}\n${waters}.\n${ntxText(l.name)} LIGHT IN POSITION ${posOf(l.e, l.n)} (${ntxText(l.chart)}) TEMPORARILY UNLIT.\nCAUTION ADVISED.` });
     } else {
-      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer(1000 + Math.floor(rng() * 8000))}\n${med ? 'BLACK SEA' : 'ATLANTIC, WEST OF THE STRAIT'}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA ${med ? '41-35N 029-40E TO 41-45N 030-00E' : '38-10N 031-20W TO 38-20N 031-00W'}.\nWIDE BERTH REQUESTED.` });
+      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer()}\n${med ? 'BLACK SEA' : 'ATLANTIC, WEST OF THE STRAIT'}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA BOUNDED BY ${med ? `${ntxPos(41 + 35 / 60, 29 + 40 / 60)} AND ${ntxPos(41.75, 30)}` : `${ntxPos(38 + 10 / 60, -(31 + 20 / 60))} AND ${ntxPos(38 + 20 / 60, -31)}`}.\nWIDE BERTH REQUESTED.` });
     }
     if (mode === 'warning' && hazard) {
-      // Reported a quarter of an hour before the run; the current has carried it on since.
+      // Reported a quarter of an hour before the run: where it was then, the current having carried
+      // it to where it is now (back along the current, stopping short of the shore).
       const rep = { e: hazard.e, n: hazard.n };
+      for (let t = 0; current && t < 900; t += 30) {
+        const [ce, cn] = current(rep.e, rep.n) ?? [0, 0];
+        const e = rep.e - ce * 30, n = rep.n - cn * 30;
+        if (water && !water(e, n)) break;
+        rep.e = e; rep.n = n;
+      }
       nav.hazard = { e: hazard.e, n: hazard.n, rep, minClear: Infinity, contactAt: null, nearAt: null, passedAt: null, ahead: false, closestAt: null };
-      nav.hazardDrift = 900;
       plan.push({
         at: 60 + Math.floor(rng() * 60), station: home.id, subject: 'A', kind: 'container', vital: true,
-        text: `${issuer(1000 + Math.floor(rng() * 8000))}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN ${posOf(rep.e, rep.n)}.\nNOT LIT. MARINERS ARE ADVISED TO KEEP A SHARP LOOKOUT, NAVIGATE WITH CAUTION AND REPORT SIGHTINGS TO ${med ? 'VTS' : 'THE COAST STATION'}.`
+        text: `${issuer()}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN POSITION ${posOf(rep.e, rep.n)}.\nNOT LIT. CAUTION ADVISED. MARINERS ARE REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS TO ${med ? 'VTS' : 'THE COAST STATION'}.`
       });
     }
     if (mode === 'warning') {
-      const [lat, lon] = [at.lat + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.08), at.lon + (rng() - 0.5) * 0.3];
+      const [lat, lon] = sarAt ? [sarAt.lat, sarAt.lon] : [at.lat + (rng() < 0.5 ? -1 : 1) * (0.12 + rng() * 0.08), at.lon + (rng() - 0.5) * 0.3];
       plan.push({
         at: 420 + Math.floor(rng() * 180), station: home.id, subject: 'D', kind: 'sar', serial: 0,
-        text: `SAR. ${mrcc}.\nPERSON OVERBOARD FROM A FISHING VESSEL IN ${fmtPos(lat, lon)} AT ${hhmm(utc0 + 300)} UTC.\nVESSELS IN THE VICINITY ARE REQUESTED TO KEEP A SHARP LOOKOUT, ASSIST IF POSSIBLE AND REPORT TO ${mrcc}.`
+        text: `SAR. ${mrcc}.\nPERSON OVERBOARD FROM A FISHING VESSEL IN POSITION ${ntxPos(lat, lon)} AT ${hhmm(utc0 + 300)} UTC.\nVESSELS IN THE VICINITY ARE REQUESTED TO KEEP A SHARP LOOKOUT, ASSIST IF POSSIBLE AND REPORT TO ${mrcc}.`
       });
     }
     plan.sort((a, b) => a.at - b.at);
@@ -224,9 +258,10 @@ export function createNavtex({
       const p = plan[next++];
       const id = `${p.station}${p.subject}${String(p.serial).padStart(2, '0')}`;
       const atUtc = utc0 + p.at;
-      const ok = nav.accept.stations.has(p.station) && (NAVTEX_LOCKED.includes(p.subject) || nav.accept.subjects.has(p.subject));
+      // B3B4 00 is printed whatever the station and subject settings (MSC.1/Circ.1403/Rev.2, 5.4.3).
+      const ok = p.serial === 0 || (nav.accept.stations.has(p.station) && (NAVTEX_LOCKED.includes(p.subject) || nav.accept.subjects.has(p.subject)));
       if (!ok) { nav.rejected.push({ id, at: p.at, kind: p.kind }); bump(); continue; }
-      const m = { ...p, uid: `ntx${next}`, id, utc: hhmm(atUtc), readAt: null, ackAt: null, stored: p.at <= 0 };
+      const m = { ...p, uid: `ntx${next}`, id, utc: hhmm(atUtc), dtg: dtg(atUtc), readAt: null, ackAt: null, stored: p.at <= 0 };
       nav.messages.push(m);
       if (p.subject === 'D') {
         alarmNow();
@@ -277,10 +312,11 @@ export function createNavtex({
     nav.alarmAck = nav.alarm && open.every((x) => x.ackAt !== null);
   }
 
-  /** The message as printed: the frame, the station's line, the text. */
+  /** The message as printed: the frame, the date-time group, the station's line, the text. */
   function frame(m) {
     const st = NAVTEX_STATIONS.find((s) => s.id === m.station);
-    return `ZCZC ${m.id}\n${m.utc} UTC\nNAVTEX ${st.name.replace(' (fictional)', '').toUpperCase()}\n${m.text}\nNNNN`;
+    const name = ntxText(st.name.replace(' (fictional)', ''));
+    return `ZCZC ${m.id}\n${m.dtg}\n${TURK_RADIO.has(st.id) ? `${name} TURK RADIO` : st.fictional ? name : `${name} RADIO`}\n${m.text}\nNNNN`;
   }
 
   /**
@@ -292,11 +328,6 @@ export function createNavtex({
     deliver(clock());
     const h = nav.hazard;
     if (!h) return;
-    // Before the first step: the drift since it was reported.
-    if (nav.hazardDrift > 0) {
-      for (let t = 0; t < nav.hazardDrift; t += 30) drift(30);
-      nav.hazardDrift = 0;
-    }
     drift(dt);
     const own = env.own;
     if (!own) return;
@@ -348,11 +379,13 @@ export function navtexRows(nav, { over = false, time = 0 } = {}) {
   }
   const sar = nav.messages.find((m) => m.subject === 'D');
   if (sar) {
+    // Read within the guide's time; silencing the alarm alone does not answer it.
     const s = Math.min(sar.ackAt ?? Infinity, sar.readAt ?? Infinity) - sar.at;
+    const readS = sar.readAt === null ? null : sar.readAt - sar.at;
     rows.push({
       id: 'navtex-sar', label: `NAVTEX SAR message: the alarm answered and the message read (guide: within ${G.sarReadS} s)`,
-      pass: sar.readAt !== null && s <= G.sarReadS ? true : sar.readAt === null && !over && time - sar.at <= G.sarReadS ? null : false,
-      value: sar.readAt === null ? (sar.ackAt !== null ? `Alarm silenced after ${Math.round(s)} s, not read` : 'Not answered') : `Answered after ${Math.round(s)} s, read at ${mmss(sar.readAt)}`,
+      pass: readS !== null ? readS <= G.sarReadS : !over && time - sar.at <= G.sarReadS ? null : false,
+      value: readS === null ? (sar.ackAt !== null ? `Alarm silenced after ${Math.round(s)} s, not read` : 'Not answered') : `Answered after ${Math.round(s)} s, read after ${Math.round(readS)} s`,
       at: sar.at
     });
   }

@@ -555,6 +555,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
+    if (container) container.visible = !!hz;
     if (hz) {
       container ??= buildContainer();
       const t = session.time + session.acc, chop = session.sea.chop;
