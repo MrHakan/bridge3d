@@ -72,11 +72,11 @@ const ANTENNA_FROM_BOW = Object.freeze({
 /** Flag MIDs drawn for international traffic, and the coastal state's for local craft. */
 const MIDS = Object.freeze([636, 538, 351, 352, 353, 354, 355, 356, 357, 215, 248, 249, 256, 229, 477, 563, 566, 371, 372, 311, 271, 271, 271]);
 
-/** AIS text is 6-bit ASCII: upper case, no diacritics. */
+/** AIS text is 6-bit ASCII: upper case, no diacritics (a few signs kept, as a net buoy's charge in %). */
 export function aisText(s, max = 20) {
   const map = { Ç: 'C', Ğ: 'G', İ: 'I', I: 'I', Ö: 'O', Ş: 'S', Ü: 'U', Â: 'A', Î: 'I', Û: 'U' };
   return String(s ?? '').toLocaleUpperCase('tr').replace(/[ÇĞİÖŞÜÂÎÛ]/g, (c) => map[c])
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 .,'\-/()&]/g, '').slice(0, max).trim();
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 .,'\-/()&%]/g, '').slice(0, max).trim();
 }
 
 /**

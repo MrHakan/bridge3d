@@ -6,11 +6,12 @@
    PNI2026-03), with the exercise's own figures where the MSA gives none:
      · never between the two vessels of a pair trawler: their one net hangs
        between them (the MSA prohibits it);
-     · never over a trawl astern of a trawler or a drift-netter's nets: a
-       fouled propeller, and the crew's gear lost;
+     · never over a trawl astern of a trawler, a drift-netter's nets or a
+       string of stow nets: a fouled propeller, and the crew's gear lost;
      · no fishing vessel passed closer than 0.1 NM, hull to hull;
    and, for information, the MSA's guide: 0.5 NM off a fishing vessel, 1 NM
-   off a trawler's stern, 0.5 NM off a drift net, and 12 kn or less where
+   off a trawler's stern, 0.5 NM off a drift net, 300 m off stow nets and
+   their markers (through the gaps between them), and 12 kn or less where
    more than 40 craft work a 10 NM square (8 kn in restricted visibility).
    ========================================================================== */
 
@@ -28,6 +29,8 @@ export const FLEET_RULES_GUIDE = Object.freeze({
   sternNm: 1,
   /** A drift net passed at this or more (NM). */
   netsNm: 0.5,
+  /** Stow nets and their marker buoys passed at this or more (m), through the 1,000 m gaps between strings. */
+  stowM: 300,
   /** MSA: speed through the water at most this where the fleet is dense (kn), */
   denseKn: 12,
   /** dense being more than this many craft in a 10 NM square, */
@@ -74,12 +77,13 @@ function inTriangle(a, b, c, px, py) {
 
 /**
  * The line a vessel's gear lies along, written into `out` ([ae, an, be, bn]); false if she has none.
- * A trawl runs from her stern astern of her; a drift-netter's nets from her along their bearing.
+ * A trawl runs from her stern astern of her; a drift-netter's nets, or a stow-net boat's string,
+ * from her along their bearing.
  */
 export function gearLine(s, out) {
   const g = s.gear;
   if (!g || !(g.length > 0)) return false;
-  if (g.kind === 'nets') {
+  if (g.kind === 'nets' || g.kind === 'stow') {
     const b = (g.bearing ?? 0) * RAD;
     out[0] = s.e; out[1] = s.n; out[2] = s.e + Math.sin(b) * g.length; out[3] = s.n + Math.cos(b) * g.length;
     return true;
@@ -140,10 +144,11 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
     /** Pairs and gear met (within `metNm`), by id. */
     pairsMet: new Set(),
     gearMet: new Set(),
-    /** The closest fishing vessel (hull to hull), trawl (from abaft the trawler's beam) and drift net (m), with names and times. */
+    /** The closest fishing vessel (hull to hull), trawl (from abaft the trawler's beam), drift net and stow net string (m), with names and times. */
     closest: { d: Infinity, name: null, at: null },
     trawl: { d: Infinity, name: null, at: null },
     nets: { d: Infinity, name: null, at: null },
+    stow: { d: Infinity, name: null, at: null },
     /** Speed through the water over the guide: seconds, the most (kn) and when it began. */
     fast: { s: 0, kn: 0, at: null, count: 0 },
     fastFog: { s: 0, kn: 0, at: null },
@@ -221,8 +226,12 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
         // A pair's net is judged above; one whose mate has gone tows her own trawl.
         if (paired || !gearLine(s, line)) continue;
         const g = toSegment(line[0], line[1], line[2], line[3], own.e, own.n);
-        const nets = s.gear.kind === 'nets';
-        if (nets) {
+        const stow = s.gear.kind === 'stow', nets = s.gear.kind === 'nets' || stow;
+        if (stow) {
+          // From her hull to the string and the markers along it.
+          const h = Math.max(0, Math.min(g, toSegment(line[0], line[1], line[2], line[3], hull[0], hull[1]), toSegment(line[0], line[1], line[2], line[3], hull[4], hull[5])) - halfB);
+          if (h < w.stow.d) { w.stow.d = h; w.stow.name = s.spec.name; w.stow.at = time; }
+        } else if (nets) {
           if (g < w.nets.d) { w.nets.d = g; w.nets.name = s.spec.name; w.nets.at = time; }
         } else if (de * fx + dn * fy > 0) {
           // The guide's mile off a trawler's stern, from abaft her beam.
@@ -237,7 +246,9 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
         if ((moved && hullCrossed(prev, hull, line[0], line[1], line[2], line[3])) || lying) {
           overIds.add(s.id);
           w.over.push({ name: s.spec.name, kind: s.gear.kind, at: time });
-          record?.event(time, 'note', nets
+          record?.event(time, 'note', stow
+            ? `Over the stow nets of ${s.spec.name}: a fouled propeller, and her nets lost.`
+            : nets
             ? `Over the drift nets of ${s.spec.name}: a fouled propeller, and her nets lost.`
             : `Over the trawl astern of ${s.spec.name}: a fouled propeller, and her trawl lost.`, { level: 'alarm', id: `fleet-gear-${s.id}` });
         }
@@ -290,9 +301,9 @@ export function fleetRows(w, { over = false } = {}) {
   const o = w.over[0];
   const metGear = w.gearMet.size;
   rows.push({
-    id: 'fleet-gear', label: 'Trawls and drift nets: never over the gear (a fouled propeller)',
+    id: 'fleet-gear', label: 'Trawls, drift nets and stow nets: never over the gear (a fouled propeller)',
     pass: o ? false : metGear ? true : null,
-    value: o ? `Over ${o.kind === 'nets' ? 'the drift nets' : 'the trawl'} of ${o.name}${w.over.length > 1 ? `, and ${w.over.length - 1} more` : ''}`
+    value: o ? `Over ${o.kind === 'nets' ? 'the drift nets' : o.kind === 'stow' ? 'the stow nets' : 'the trawl'} of ${o.name}${w.over.length > 1 ? `, and ${w.over.length - 1} more` : ''}`
       : metGear ? `Clear of ${metGear} vessel${metGear > 1 ? 's\'' : '\'s'} gear within ${G.metNm} NM` : `No gear within ${G.metNm} NM${over ? '' : ' yet'}`,
     at: o ? o.at : null
   });
@@ -308,13 +319,14 @@ export function fleetRows(w, { over = false } = {}) {
   if (c.d < G.cpaNm * NM) under.push(`a fishing vessel at ${nm(c.d)} (guide ${G.cpaNm})`);
   if (w.trawl.d < G.sternNm * NM) under.push(`a trawl at ${nm(w.trawl.d)} (guide ${G.sternNm})`);
   if (w.nets.d < G.netsNm * NM) under.push(`drift nets at ${nm(w.nets.d)} (guide ${G.netsNm})`);
+  if (w.stow.d < G.stowM) under.push(`stow nets at ${Math.round(w.stow.d)} m (guide ${G.stowM} m)`);
   if (w.fast.s >= 10) under.push(`${w.fast.kn.toFixed(1)} kn among ${w.fast.count} craft in 10 NM square, ${Math.round(w.fast.s)} s over ${G.denseKn} kn`);
   if (w.fastFog.s >= 10) under.push(`${w.fastFog.kn.toFixed(1)} kn in restricted visibility, ${Math.round(w.fastFog.s)} s over ${G.fogKn} kn`);
-  const first = [c.d < G.cpaNm * NM ? c.at : null, w.trawl.d < G.sternNm * NM ? w.trawl.at : null, w.nets.d < G.netsNm * NM ? w.nets.at : null, w.fast.s >= 10 ? w.fast.at : null, w.fastFog.s >= 10 ? w.fastFog.at : null]
+  const first = [c.d < G.cpaNm * NM ? c.at : null, w.trawl.d < G.sternNm * NM ? w.trawl.at : null, w.nets.d < G.netsNm * NM ? w.nets.at : null, w.stow.d < G.stowM ? w.stow.at : null, w.fast.s >= 10 ? w.fast.at : null, w.fastFog.s >= 10 ? w.fastFog.at : null]
     .filter((t) => t !== null).sort((x, y) => x - y)[0] ?? null;
   rows.push({
     id: 'fleet-guide',
-    label: `China MSA's guide among the fleet (for information): ${G.cpaNm} NM off a fishing vessel, ${G.sternNm} NM off a trawler's stern, ${G.netsNm} NM off drift nets, ${G.denseKn} kn or less among more than ${G.densePer100} craft in a 10 NM square, ${G.fogKn} kn in restricted visibility`,
+    label: `China MSA's guide among the fleet (for information): ${G.cpaNm} NM off a fishing vessel, ${G.sternNm} NM off a trawler's stern, ${G.netsNm} NM off drift nets, ${G.stowM} m off stow nets, ${G.denseKn} kn or less among more than ${G.densePer100} craft in a 10 NM square, ${G.fogKn} kn in restricted visibility`,
     pass: null,
     value: under.length ? `Inside the guide: ${under.join('; ')}` : 'Every figure kept',
     at: first

@@ -53,7 +53,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.51';
+export const APP_VERSION = '0.15.52';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2218,6 +2218,16 @@ function withContainer(s, buoys) {
   if (d > reach || Math.random() > 0.95 - 0.55 * (d / reach)) return buoys;
   return [...buoys, { e: hz.e, n: hz.n, rcs: 0.2 * (0.5 + Math.random()), size: 12, height: 1 }];
 }
+/** The chart's buoys and the stow nets' marker buoys (weak, low echoes), made anew once a second. */
+function withMarkers(s, fixed) {
+  const a = s.agents;
+  if (!a?.markers.length) return fixed.buoys;
+  if (fixed.markerStamp !== a.markerStamp || fixed.markerOf !== a) {
+    fixed.withMarkers = fixed.buoys.concat(a.markers);
+    fixed.markerStamp = a.markerStamp; fixed.markerOf = a;
+  }
+  return fixed.withMarkers;
+}
 function radarEnv(s) {
   const area = s.area;
   let fixed = echoCache.get(area);
@@ -2240,7 +2250,7 @@ function radarEnv(s) {
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
-    bridges: fixed.bridges, buoys: withContainer(s, fixed.buoys),
+    bridges: fixed.bridges, buoys: withContainer(s, withMarkers(s, fixed)),
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };

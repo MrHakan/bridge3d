@@ -347,3 +347,84 @@ test('fleet agents: a craft made anew under the same id (her water left and come
   const tgt = ais.targets.get(412000001);
   assert.ok(Math.abs(tgt.report.e - 3000) < 50, `${tgt.report.e}`);
 });
+
+/** Distance between the segments a→b and c→d. */
+function segGap(a, b, c, d) {
+  const toSeg = (p, q, r) => {
+    const dx = r[0] - q[0], dy = r[1] - q[1], L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.max(0, Math.min(1, ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / L2)) : 0;
+    return Math.hypot(p[0] - q[0] - dx * t, p[1] - q[1] - dy * t);
+  };
+  return Math.min(toSeg(a, c, d), toSeg(b, c, d), toSeg(c, a, b), toSeg(d, a, b));
+}
+const stringOf = (g) => {
+  const b = g.gear.bearing * Math.PI / 180;
+  return [[g.ce, g.cn], [g.ce + Math.sin(b) * g.gear.length, g.cn + Math.cos(b) * g.gear.length]];
+};
+
+test('stow nets: in patches, strings of 8 to 10 nets 1,000 m apart, a boat at anchor at the end, 4 to 10 markers along each', () => {
+  const w = createFleetAgents({ seed: 3, water: sea, density: 'heavy' });
+  const strings = [];
+  let cells = 0, stowCells = 0, markers = 0, onAis = 0;
+  const mmsis = new Set();
+  for (let cx = -8; cx <= 7; cx++) {
+    for (let cy = -8; cy <= 7; cy++) {
+      cells++;
+      const gs = w.cell(cx, cy).groups.filter((g) => g.kind === 'stow');
+      if (gs.length) stowCells++;
+      for (const g of gs) {
+        assert.ok(g.gear.nets >= 8 && g.gear.nets <= 10);
+        assert.ok(g.gear.length >= 7 * 60 - 1e-6 && g.gear.length <= 9 * 90 + 1e-6, `${g.gear.length} m`);
+        const [m] = g.members;
+        assert.equal(g.members.length, 1);
+        assert.equal(m.status, 'fishing');
+        assert.equal(m.speed, 0);
+        assert.equal(m.entryId, 'fishing-other-gear-150m');
+        assert.ok(m.spec.L >= 30 && m.spec.L <= 45);
+        assert.ok(g.markers.length >= 4 && g.markers.length <= 10);
+        const [a, b] = stringOf(g);
+        for (const k of g.markers) {
+          markers++;
+          assert.ok(segGap([k.e, k.n], [k.e, k.n], a, b) < 1e-6, 'on the string');
+          assert.equal(k.marker, true);
+          assert.equal(k.speed, 0);
+          if (!k.ais) continue;
+          onAis++;
+          assert.match(k.ais.name, /^(NET MARK \d+|BUOY\d+|\d+-\d+)( \d\d%)?$/);
+          assert.equal(k.ais.cls, 'B');
+          assert.ok(k.ais.mmsi >= 41200000 && k.ais.mmsi < 41300000, String(k.ais.mmsi));
+          mmsis.add(k.ais.mmsi);
+        }
+        strings.push([a, b, cx, cy]);
+      }
+    }
+  }
+  assert.ok(stowCells > cells * 0.05 && stowCells < cells * 0.5, `${stowCells} of ${cells} cells on the stow-net grounds`);
+  assert.ok(strings.length > 30, `${strings.length} strings`);
+  assert.ok(onAis > markers * 0.35 && onAis < markers * 0.65, `${onAis} of ${markers} markers on AIS`);
+  assert.equal(mmsis.size, onAis, 'one number to a marker');
+  // MSA: about 1,000 m between net areas, cell to cell too.
+  let least = Infinity;
+  for (let i = 0; i < strings.length; i++) {
+    for (let j = i + 1; j < strings.length; j++) {
+      if (Math.abs(strings[i][2] - strings[j][2]) > 1 || Math.abs(strings[i][3] - strings[j][3]) > 1) continue;
+      least = Math.min(least, segGap(strings[i][0], strings[i][1], strings[j][0], strings[j][1]));
+    }
+  }
+  assert.ok(least >= AGENT_GUIDE.stowGapM, `${least.toFixed(0)} m between two strings`);
+});
+
+test('stow nets: the markers round her are on AIS as Class B craft and on the radar, never in the traffic or the rules', () => {
+  const s = createSession(zhoushan, { seed: 8, density: 'heavy' });
+  for (let t = 0; t < 120; t += STEP) s.step(STEP);
+  const mk = s.agents.markers;
+  assert.ok(mk.length > 20, `${mk.length} markers`);
+  for (let i = 1; i < mk.length; i++) assert.ok(mk[i].range >= mk[i - 1].range, 'nearest first');
+  assert.ok(mk.length <= AGENT_GUIDE.markersMax && mk.at(-1).range <= AGENT_GUIDE.markerNm * NM);
+  const heard = [...s.ais.targets.values()].filter((t) => mk.some((k) => k.ais?.mmsi === t.mmsi));
+  assert.ok(heard.length > 5, `${heard.length} markers heard`);
+  for (const t of heard) { assert.equal(t.static.cls, 'B'); assert.equal(t.report.hdg, null); assert.ok(t.report.sog < 0.5); }
+  assert.ok(s.plots.some((p) => p.source >= 3e9), 'a marker on the radar');
+  assert.ok(!s.traffic.ships.some((t) => t.marker), 'no marker in the traffic');
+  assert.ok(!s.agents.withTraffic(s.traffic.ships).some((t) => t.marker), 'nor among the craft');
+});
