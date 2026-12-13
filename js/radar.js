@@ -29,6 +29,12 @@ export const BINS = 2048;
 export const CELLS = 512;
 const RPM = 24;
 const BEAM_DEG = 1.2;
+/**
+ * Bearing sectors a turn is cut into for the echoes: each ray looks only at the targets and buoys
+ * that can reach its own sector, so a fishing fleet of hundreds costs a sweep little more than a
+ * strait's traffic.
+ */
+export const SECTORS = 64;
 const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
 /**
  * Rain clutter, the exercise's training model (not a propagation model): in heavy rain a cell next to the
@@ -224,7 +230,12 @@ export function echoRay(out, brg, rangeM, env) {
   const beam = (BEAM_DEG / 2) * RAD;
   const horizonOwn = Math.sqrt(2 * EARTH_K) * Math.sqrt(antenna);
   const pulseM = env.pulseM ?? pulseLengthM(rangeM);
-  for (let k = 0, nt = targets.length, nb = buoys.length; k < nt + nb; k++) {
+  // With the sweep's sectors (sectorise), only those that can reach this bearing: the same echoes,
+  // in the same order, so the same draws of the noise.
+  const nt = targets.length, nb = buoys.length;
+  const list = env.sectors ? env.sectors[sectorOf(brg * RAD)] : null;
+  for (let i = 0, end = list ? list.length : nt + nb; i < end; i++) {
+    const k = list ? list[i] : i;
     const t = k < nt ? targets[k] : buoys[k - nt];
     const de = t.e - own.e, dn = t.n - own.n;
     const r = Math.hypot(de, dn);
@@ -260,6 +271,35 @@ export function echoRay(out, brg, rangeM, env) {
   return out;
 }
 
+/** The sector a true bearing (rad) falls in. */
+function sectorOf(b) {
+  const f = (b / (2 * Math.PI)) % 1;
+  return Math.floor((f < 0 ? f + 1 : f) * SECTORS) % SECTORS;
+}
+
+/**
+ * The targets and buoys (indices, targets first) whose echo can reach a ray in each sector: those
+ * within the range scale whose angular half-width, with half the beam, touches it. Fills `out`
+ * (SECTORS arrays, reused) in index order, so a ray meets its echoes in the order it would anyway.
+ */
+export function sectorise(out, own, targets, buoys, rangeM) {
+  for (let s = 0; s < SECTORS; s++) out[s].length = 0;
+  const beam = (BEAM_DEG / 2) * RAD, step = (2 * Math.PI) / SECTORS;
+  for (let k = 0, nt = targets.length, nb = buoys.length; k < nt + nb; k++) {
+    const t = k < nt ? targets[k] : buoys[k - nt];
+    const de = t.e - own.e, dn = t.n - own.n;
+    const r = Math.hypot(de, dn);
+    if (r < 20 || r > rangeM) continue;
+    const hull = Number.isFinite(t.heading);
+    const half = Math.atan2((hull ? t.size + (t.beam ?? 0) : t.size) / 2, r) + beam + 1e-6;
+    if (half * 2 >= 2 * Math.PI - step) { for (let s = 0; s < SECTORS; s++) out[s].push(k); continue; }
+    const b = Math.atan2(de, dn);
+    const s0 = Math.floor((b - half) / step), s1 = Math.floor((b + half) / step);
+    for (let s = s0; s <= s1; s++) out[((s % SECTORS) + SECTORS) % SECTORS].push(k);
+  }
+  return out;
+}
+
 /**
  * Radar cross-section proxy 0…1, length and beam (m) and echo height for a ship spec; with her `heading`
  * (deg) the radar paints her hull at the aspect she shows it.
@@ -282,6 +322,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const octx = overlayCanvas.getContext('2d');
   let ovImg = null, ov32 = null;
   let pixBin = null, pixCell = null, pixFrac = null, buckets = null;
+  const sectorLists = Array.from({ length: SECTORS }, () => []);
   const ray = new Float32Array(CELLS);
   let sweep = 0;                // antenna angle relative to the display's up (deg)
   let lastPresent = null;
@@ -563,6 +604,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const from = sweep, to = sweep + turn;
     const sea = env.seaState ?? 0.5;
     const e = { ...env, sea, gain: state.gain, stc: state.sea, rain: env.rain ?? 0, ftc: state.rain };
+    e.sectors = sectorise(sectorLists, env.own, env.targets ?? [], env.buoys ?? [], rangeM);
     for (let a = from; a < to; a += 360 / BINS) {
       const b = Math.floor(((a % 360) / 360) * BINS) % BINS;
       echoRay(ray, up + (b + 0.5) * (360 / BINS), rangeM, e);

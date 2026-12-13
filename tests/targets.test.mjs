@@ -280,3 +280,32 @@ test('the open sea runs every Imazu case, and own ship\'s sensors find the dange
   while (r.time < 25 * 60 && !dangerous) { r.step(); dangerous = r.sensorTargets().some((t) => t.dangerous && t.kind === 'tt'); }
   assert.ok(dangerous, 'the track is dangerous by the time the meeting is 12 minutes off');
 });
+
+test('AIS capacity: over 256 received, the dangerous and activated are shown, then the nearest; the load is reported', () => {
+  const own = runner('own', 0, 0, 0, 12, 200);
+  // 300 craft at anchor-slow speed spread to 12 NM, all inside VHF range, none closing.
+  const ships = Array.from({ length: 300 }, (_, k) => runner(k + 1, Math.sin(k * 2.4) * (3.2 + k * 0.03) * NM, Math.cos(k * 2.4) * (3.2 + k * 0.03) * NM, (k * 2.4 * 180 / Math.PI) % 360, 0.1, 30));
+  // One far one, 11.6 NM out, heading straight at her at 20 kn: dangerous with a 30-minute TCPA guide.
+  const fast = runner(999, 0, 11.6 * NM, 180, 20);
+  const tguide = { ...TARGET_GUIDE, tcpaMin: 30 };
+  const ais = createAis({ seed: 4, guide: { ...AIS_GUIDE, lossRate: 0, gnssSigmaM: 0 } });
+  for (let t = 0; t < 400; t += 1) ais.step(t, own, [...ships, fast]);
+  const ownNow = { e: own.e, n: own.n, cog: 0, sog: 12 * KN };
+  const list = ais.list(400, ownNow, tguide);
+  assert.equal(ais.load.received, 301);
+  assert.equal(ais.load.shown, 256);
+  assert.equal(list.length, 256);
+  assert.ok(list.some((t) => t.static.name === 'TEST 999' && t.dangerous), 'the dangerous one, far out, is shown');
+  // The rest are the nearest: none shown is further than any left out.
+  const shown = new Set(list.map((t) => t.mmsi));
+  const all = [...ais.targets.values()];
+  const range = (t) => Math.hypot(t.report.e, t.report.n);
+  const maxIn = Math.max(...all.filter((t) => shown.has(t.mmsi) && t.static.name !== 'TEST 999').map(range));
+  const minOut = Math.min(...all.filter((t) => !shown.has(t.mmsi)).map(range));
+  assert.ok(maxIn <= minOut + 400, `${maxIn} vs ${minOut}`);
+  // Under the capacity, all are shown.
+  const few = createAis({ seed: 4, guide: { ...AIS_GUIDE, lossRate: 0, gnssSigmaM: 0 } });
+  for (let t = 0; t < 400; t += 1) few.step(t, own, ships.slice(0, 100));
+  assert.equal(few.list(400, ownNow).length, 100);
+  assert.deepEqual({ ...few.load }, { received: 100, shown: 100, capacity: 256 });
+});

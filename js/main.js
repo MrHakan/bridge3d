@@ -12,6 +12,7 @@
 import { AREA_LIST, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
+import { AIS_GUIDE } from './ais.js';
 import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
@@ -52,7 +53,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.50';
+export const APP_VERSION = '0.15.51';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1315,6 +1316,13 @@ function conditions(session, targets) {
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
       out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
+  }
+  // AIS target capacity (MSC.192(79)): an indication as it is about to be exceeded, and which are shown.
+  const L = session.aisLoad;
+  if (L && L.received >= L.capacity * AIS_GUIDE.capacityWarn) {
+    out.push({ id: 'ais-capacity', level: 'caution', text: L.received > L.capacity
+      ? `AIS target capacity exceeded: ${L.received} received, the ${L.capacity} that matter most shown (dangerous, activated, then nearest)`
+      : `AIS target capacity nearly reached: ${L.received} of ${L.capacity}` });
   }
   // Route monitoring.
   const r = app.ecdis.monitorRoute(own, { sog, cog: sen.cog });

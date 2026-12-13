@@ -381,6 +381,8 @@ export function createSession(area, opts = {}) {
     },
     /** What own ship's sensors report: AIS targets and radar tracks, dead-reckoned to now. */
     aisTargets: () => ais.list(s.time, s.ownNow()),
+    /** Received and presented AIS targets at the last list, against the display's capacity. */
+    aisLoad: ais.load,
     tracks: () => tt.list(s.time, s.ownNow()),
     /** AIS and radar tracks as one picture (associated pairs once). */
     sensorTargets: () => fuseTargets(tt.list(s.time, s.ownNow()), ais.list(s.time, s.ownNow())),

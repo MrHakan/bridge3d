@@ -41,7 +41,12 @@ export const AIS_GUIDE = Object.freeze({
   /** Changing course, for the reporting rate: rate of turn above this (deg/min). */
   turningRotDegMin: 5,
   /** GNSS position noise of a reported position (m, one sigma). */
-  gnssSigmaM: 4
+  gnssSigmaM: 4,
+  /**
+   * Reported targets the display presents at once. Beyond it, the dangerous and activated first, then
+   * the nearest; an indication is given as the capacity is about to be exceeded (`capacityWarn`).
+   */
+  capacity: 256, capacityWarn: 0.95
 });
 
 /** AIS navigational status codes (ITU-R M.1371, message 1) for the traffic's statuses. */
@@ -138,6 +143,9 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   const targets = new Map();    // mmsi → received target
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
   let pruneAt = 60;
+  /** Received and presented at the last `list`, against the capacity. */
+  const load = { received: 0, shown: 0, capacity: guide.capacity ?? Infinity };
+  const rank = (t) => (t.dangerous ? 0 : t.activated && t.state !== 'lost' ? 1 : t.activated ? 2 : 3);
 
   function unitFor(ship) {
     if (units.has(ship.id)) return units.get(ship.id);
@@ -176,6 +184,8 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   return {
     guide,
     targets,
+    /** Received and presented targets at the last `list`, against the display's capacity. */
+    load,
     /** Whether a ship carries AIS, and its static data. */
     unit: (ship) => unitFor(ship)?.static ?? null,
     /**
@@ -269,6 +279,13 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
           state: lost ? 'lost' : tgt.activated ? 'activated' : 'sleeping', activated: tgt.activated, manual: tgt.manual, dangerous, ...a
         });
       }
+      load.received = out.length;
+      // Over capacity (a fishing fleet): the dangerous, then the activated, then the nearest sleeping.
+      if (out.length > load.capacity) {
+        out.sort((p, q) => rank(p) - rank(q) || p.range - q.range);
+        out.length = load.capacity;
+      }
+      load.shown = out.length;
       return out;
     }
   };
