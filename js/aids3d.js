@@ -661,58 +661,76 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       const streamObj = view.stream && typeof view.stream === 'object' ? view.stream : null;
       const streamFn = typeof view.stream === 'function' ? view.stream : null;
       const streamScale = view.streamScale ?? 0;
-      // Floating marks ride the swell and lean down-stream in a current or tidal stream.
+      cam.copy(view.camera.position);
+      // Skip physical aid bodies (buoys/towers) when every aid is beyond visual/fog range
+      // (e.g. offshore passages like Zhoushan where charted coastal aids are 26+ km away).
+      // Lights and glow sprites below still evaluate at full geographic/luminous range.
+      const fogLimit = Number.isFinite(view.fogFar) ? view.fogFar * 1.25 : 20000;
+      const bodyLimit = Math.min(view.camera.far ?? 32000, Math.min(22000, Math.max(12000, fogLimit)));
+      const bodyLimit2 = bodyLimit * bodyLimit;
+      let anyBodyInRange = false;
       for (let oi = 0; oi < owners.length; oi++) {
         const o = owners[oi];
-        if (!o.floating) continue;
-        let ce = 0, cn = 0;
-        if (streamObj) { ce = streamObj.e ?? 0; cn = streamObj.n ?? 0; }
-        else if (streamFn) { const cur = streamFn(o.e, o.n); if (cur) { ce = cur[0]; cn = cur[1]; } }
-        else if (streamScale) { ce = o.baseCe * streamScale; cn = o.baseCn * streamScale; }
-        buoyStreamLean(ce, cn, lean);
-        o.leanKn = lean.speedKn;
-        o.leanDx = lean.dx;
-        o.leanDz = lean.dz;
-        const ph = o.phase;
-        e.set(Math.sin(t * 0.7 + ph * 1.3) * 0.05 * view.chop, 0, Math.sin(t * 0.9 + ph) * 0.06 * view.chop);
-        q.setFromEuler(e);
-        if (lean.angle > 0) {
-          leanAxis.set(lean.axisX, 0, lean.axisZ);
-          leanQ.setFromAxisAngle(leanAxis, lean.angle);
-          q.premultiply(leanQ);
-        }
-        o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3 + lean.sink, o.n), q, s.set(1, 1, 1));
+        const dx = -o.e - cam.x, dz = o.n - cam.z;
+        if (dx * dx + dz * dz <= bodyLimit2) { anyBodyInRange = true; break; }
       }
-      for (let mi = 0; mi < floatMeshes.length; mi++) {
-        const { mesh, list } = floatMeshes[mi];
-        for (let i = 0; i < list.length; i++) {
-          const p = list[i];
-          if (p.owner.floating) mesh.setMatrixAt(i, world.multiplyMatrices(p.owner.matrix, p.local));
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-      }
-      if (washMesh) {
-        washMat.opacity = (0.14 + 0.42 * view.dayMix) * (0.72 + 0.28 * Math.min(1.4, view.chop));
-        for (let i = 0; i < floatOwners.length; i++) {
-          const o = floatOwners[i], ph = o.phase;
-          const r = o.washR * (1 + 0.07 * Math.sin(t * 1.6 + ph) * Math.min(1.4, view.chop));
-          const heave = Math.sin(t * 1.1 + ph) * 0.35 * view.chop + 0.06;
-          if (o.leanKn > 0.05) {
-            const stretch = 1 + Math.min(2.2, o.leanKn * 0.65);
-            const off = r * (stretch - 1) * 0.72;
-            e.set(0, Math.atan2(o.leanDx, o.leanDz), 0);
-            q.setFromEuler(e);
-            world.compose(v.set(-o.e + o.leanDx * off, heave, o.n + o.leanDz * off), q, s.set(r, 1, r * stretch));
-          } else {
-            e.set(0, ph + t * 0.08, 0);
-            q.setFromEuler(e);
-            world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
+      for (let mi = 0; mi < meshes.length; mi++) meshes[mi].mesh.visible = anyBodyInRange;
+      if (washMesh) washMesh.visible = anyBodyInRange;
+      if (streakMesh) streakMesh.visible = anyBodyInRange;
+
+      if (anyBodyInRange) {
+        // Floating marks ride the swell and lean down-stream in a current or tidal stream.
+        for (let oi = 0; oi < owners.length; oi++) {
+          const o = owners[oi];
+          if (!o.floating) continue;
+          let ce = 0, cn = 0;
+          if (streamObj) { ce = streamObj.e ?? 0; cn = streamObj.n ?? 0; }
+          else if (streamFn) { const cur = streamFn(o.e, o.n); if (cur) { ce = cur[0]; cn = cur[1]; } }
+          else if (streamScale) { ce = o.baseCe * streamScale; cn = o.baseCn * streamScale; }
+          buoyStreamLean(ce, cn, lean);
+          o.leanKn = lean.speedKn;
+          o.leanDx = lean.dx;
+          o.leanDz = lean.dz;
+          const ph = o.phase;
+          e.set(Math.sin(t * 0.7 + ph * 1.3) * 0.05 * view.chop, 0, Math.sin(t * 0.9 + ph) * 0.06 * view.chop);
+          q.setFromEuler(e);
+          if (lean.angle > 0) {
+            leanAxis.set(lean.axisX, 0, lean.axisZ);
+            leanQ.setFromAxisAngle(leanAxis, lean.angle);
+            q.premultiply(leanQ);
           }
-          washMesh.setMatrixAt(i, world);
+          o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3 + lean.sink, o.n), q, s.set(1, 1, 1));
         }
-        washMesh.instanceMatrix.needsUpdate = true;
+        for (let mi = 0; mi < floatMeshes.length; mi++) {
+          const { mesh, list } = floatMeshes[mi];
+          for (let i = 0; i < list.length; i++) {
+            const p = list[i];
+            if (p.owner.floating) mesh.setMatrixAt(i, world.multiplyMatrices(p.owner.matrix, p.local));
+          }
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+        if (washMesh) {
+          washMat.opacity = (0.14 + 0.42 * view.dayMix) * (0.72 + 0.28 * Math.min(1.4, view.chop));
+          for (let i = 0; i < floatOwners.length; i++) {
+            const o = floatOwners[i], ph = o.phase;
+            const r = o.washR * (1 + 0.07 * Math.sin(t * 1.6 + ph) * Math.min(1.4, view.chop));
+            const heave = Math.sin(t * 1.1 + ph) * 0.35 * view.chop + 0.06;
+            if (o.leanKn > 0.05) {
+              const stretch = 1 + Math.min(2.2, o.leanKn * 0.65);
+              const off = r * (stretch - 1) * 0.72;
+              e.set(0, Math.atan2(o.leanDx, o.leanDz), 0);
+              q.setFromEuler(e);
+              world.compose(v.set(-o.e + o.leanDx * off, heave, o.n + o.leanDz * off), q, s.set(r, 1, r * stretch));
+            } else {
+              e.set(0, ph + t * 0.08, 0);
+              q.setFromEuler(e);
+              world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
+            }
+            washMesh.setMatrixAt(i, world);
+          }
+          washMesh.instanceMatrix.needsUpdate = true;
+        }
       }
-      cam.copy(view.camera.position);
       const eye = Math.max(1, cam.y);
       const night = 1 - smooth(0.25, 0.85, view.dayMix);
       const shine = Math.max(night, view.restricted ? 1 - 0.85 * view.dayMix : 0);

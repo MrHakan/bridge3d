@@ -274,7 +274,7 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
      * telegraph to starboard, the chart table aft to port and the overhead repeaters.
      */
     furnish(models) {
-      if (props.length) return;
+      if (lite || props.length) return;
       const floor = -1.65, side = Math.min(w - 0.9, 2.3);
       const place = [
         ['helm_stand', 0, floor, -0.8, Math.PI],
