@@ -76,23 +76,25 @@ Bridge 3D's "Open sea: Imazu cases" area (js/areas/areas.js) places these
 cases around own ship; the generated chart of that area holds no other data.
 
 
-5. OpenStreetMap data (Istanbul, Çanakkale and Gibraltar Strait areas)
-----------------------------------------------------------------------
+5. OpenStreetMap data (Istanbul, Çanakkale, Gibraltar and Singapore Strait areas)
+---------------------------------------------------------------------------------
 
 data/areas/istanbul.json, data/areas/istanbul-grid.bin,
 data/areas/canakkale.json, data/areas/canakkale-grid.bin,
-data/areas/gibraltar.json and data/areas/gibraltar-grid.bin are built by
+data/areas/gibraltar.json, data/areas/gibraltar-grid.bin,
+data/areas/singapore.json and data/areas/singapore-grid.bin are built by
 scripts/build-areas.mjs from OpenStreetMap data (coastline, seamarks,
-lighthouses, bridges, and in the Istanbul and Gibraltar areas the traffic
-separation scheme):
+lighthouses, bridges, and in the Istanbul, Gibraltar and Singapore areas the
+traffic separation scheme):
 
   © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
 OpenStreetMap data is available under the Open Database License 1.0
-(https://opendatacommons.org/licenses/odbl/1-0/). These six files are a
+(https://opendatacommons.org/licenses/odbl/1-0/). These eight files are a
 derivative database and are themselves made available under the ODbL 1.0;
 scripts/fetch-istanbul.sh, scripts/fetch-canakkale.sh,
-scripts/fetch-gibraltar.sh and scripts/build-areas.mjs reproduce them. The
+scripts/fetch-gibraltar.sh, scripts/fetch-singapore.sh and
+scripts/build-areas.mjs reproduce them. The
 application shows the attribution on the chart and in the session setup.
 
 
@@ -114,6 +116,17 @@ the source: the grid blends EMODnet depths offshore with the modelled strait
 depths, and its land heights are EMODnet's land values eased in from the
 OpenStreetMap coastline. In the Gibraltar area the depths are EMODnet's
 throughout, tapered towards the shore where its cells read too shallow.
+
+The Singapore Strait lies outside EMODnet's coverage. The depths in
+data/areas/singapore.json and data/areas/singapore-grid.bin are built from:
+
+  GEBCO Compilation Group (2026): GEBCO 2026 Grid (15 arc-second).
+  https://www.gebco.net/
+
+which is in the public domain; GEBCO asks users to acknowledge the source, as
+this notice and the chart's own notice do. The grid is changed from the
+source: the depths along the scheme's main lanes are modelled to at least
+23 m, where GEBCO's 460 m cells read the narrow channels too shallow.
 
 
 7. IHO S-52 colour tables

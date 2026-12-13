@@ -143,6 +143,44 @@ scripts/fetch-gibraltar.sh                        # into ~/Projects/_work/bridge
 node --max-old-space-size=8000 scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
 ```
 
+## Singapore Strait
+
+Built by the same pipeline (`SINGAPORE` settings), from west of the Phillip
+Channel to past STRAITREP's sector 8/9 limit (1.02–1.32°N, 103.50–104.08°E,
+64 × 33 km):
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights, wrecks, anchorages | OpenStreetMap (ODbL) | As for Istanbul. One light's character (`Fl YR 3;2s`) is not read and is left off. |
+| Traffic separation scheme | OpenStreetMap (ODbL) | The charted scheme: its lanes, zones and boundaries. The through lanes run east and west (the chart's `north` lane is the eastbound one); the port's approach lanes are kept as `local` and drawn, but no traffic is laid along them. |
+| Depths | GEBCO 2026, 15″ (public domain) | Outside EMODnet's coverage. Read from GEBCO's OPeNDAP text service (`scripts/gebco.mjs`). Its cells are about 460 m, too coarse for the channels among the islands, so the floor along the main lanes is modelled to at least 23 m within 900 m of their centre lines. The runtime grid is 75 m and the soundings sit 800 m apart; the contours are simplified to 15 m. |
+
+The axis is not the shortest water path, which threads the islands: it is
+laid by hand through the Phillip Channel north of Pulau Pelampong and Pulau
+Nipa and along the scheme to the east (`axisLine`), its narrowest half-width
+about 700 m. The passage starts on the eastbound lane south-west of the
+Phillip Channel, in STRAITREP's sector 7, and ends past 104°02.1′E (about
+66 km). The stream is a tidal one, here west-going against her: 0.8–2.5 kn,
+strongest where the strait narrows; the real one turns with the tide.
+
+The traffic: lane ships (8, 13, 18 by density), anchored ships in the
+anchorages (8, 14, 20), a few fishing boats, and high-speed ferries of 35–45 m
+at 24–30 kn from HarbourFront to Sekupang and Harbour Bay and from Tanah Merah
+to Batam Centre. The HarbourFront boats start off the Southern Islands, where
+GEBCO's grid first has water for a hull.
+
+STRAITREP (IMO MSC.73(69)): sector 7 to VTIS West on channel 73, across
+103°44.5′E sector 8 to VTIS Central on 14, across 104°02.1′E sector 9 to VTIS
+East on 10. Singapore POCC (MRCC Singapore, MMSI 005630002) keeps the VHF DSC
+watch; Singapore NAVTEX (C, 518 kHz, from 0020 UTC every 4 h) the broadcasts.
+
+To rebuild:
+
+```sh
+scripts/fetch-singapore.sh                        # into ~/Projects/_work/bridge3d/src-singapore
+node --max-old-space-size=8000 scripts/build-areas.mjs singapore --src ~/Projects/_work/bridge3d/src-singapore
+```
+
 ## Presentation
 
 `js/chart/s52.js` holds the S-52 day, dusk and night colour tables and the

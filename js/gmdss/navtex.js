@@ -16,7 +16,9 @@
    stations' letters, positions and slots are those of the ITU list of
    NAVTEX stations (2021); FWC Bandırma writes the Turkish forecasts.
    Tarifa (G, slots from 0100 UTC) numbers its coastal warnings NR-n/yyyy
-   and signs as TARIFA NAVTEX STATION, as its broadcasts do. The fictional
+   and signs as TARIFA NAVTEX STATION, as its broadcasts do. Singapore POCC
+   (C, slots from 0020 UTC) serves the Singapore Strait; its warnings'
+   numbering and the forecast's wording here are this simulator's. The fictional
    strait's station is this simulator's. The 490 kHz national service is
    not modelled.
    ========================================================================== */
@@ -54,7 +56,7 @@ export const NAVTEX_LETTERS = Object.freeze('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('
 
 /**
  * Stations on 518 kHz: B1, name, position, range (NM) and the first slot (min past 00 UTC; every
- * 4 h after). The Turkish, Greek and Spanish stations from the ITU list; 'X' is the fictional strait's.
+ * 4 h after). The Turkish, Greek, Spanish and Singapore stations from the ITU list; 'X' is the fictional strait's.
  */
 export const NAVTEX_STATIONS = Object.freeze([
   { id: 'D', name: 'Istanbul', lat: 41.067, lon: 28.95, rangeNm: 400, slot: 30 },
@@ -65,6 +67,8 @@ export const NAVTEX_STATIONS = Object.freeze([
   { id: 'L', name: 'Limnos', lat: 39.907, lon: 25.181, rangeNm: 400, slot: 110 },
   // Tarifa's English service (its 490 kHz Spanish one is 'T'): the Strait of Gibraltar.
   { id: 'G', name: 'Tarifa', lat: 36.042, lon: -5.556, rangeNm: 300, slot: 60, sign: 'TARIFA NAVTEX STATION' },
+  // NAVAREA XI: the MPA's Port Operations Control Centre (POCC).
+  { id: 'C', name: 'Singapore', lat: 1.3442, lon: 103.9725, rangeNm: 400, slot: 20 },
   { id: 'X', name: 'Strait Radio (fictional)', lat: 38.5, lon: -30, rangeNm: 400, slot: 230, fictional: true }
 ].map(Object.freeze));
 
@@ -95,13 +99,17 @@ const REGIONS = Object.freeze({
     home: 'G', mrcc: 'MRCC TARIFA', issuer: (n, yy) => `NR-${n}/20${yy}`, forecast: 'STATE MET AGENCY OF SPAIN. WEATHER FORECAST',
     report: 'TARIFA TRAFFIC', far: ['ALBORAN', [36 + 10 / 60, -(3 + 20 / 60)], [36 + 20 / 60, -3]]
   },
+  singapore: {
+    home: 'C', mrcc: 'MRCC SINGAPORE', issuer: (n, yy) => `SINGAPORE NAVTEX WARNING ${n}/${yy}`, forecast: 'METEOROLOGICAL SERVICE SINGAPORE. WEATHER FORECAST',
+    report: 'VTIS', far: ['SOUTH CHINA SEA', [2 + 10 / 60, 105 + 20 / 60], [2 + 20 / 60, 105.5]]
+  },
   atlantic: {
     home: 'X', mrcc: 'MRCC DELGADA', issuer: (n, yy) => `COASTAL WARNING STRAIT ${n}/${yy}`, forecast: 'WEATHER FORECAST',
     report: 'THE COAST STATION', far: ['ATLANTIC, WEST OF THE STRAIT', [38 + 10 / 60, -(31 + 20 / 60)], [38 + 20 / 60, -31]]
   }
 });
-/** The region of an area: the fictional waters' Atlantic, Spain west of 0° (the Strait of Gibraltar), else Turkey. */
-export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lon < 0 ? 'spain' : 'turkey');
+/** The region of an area: the fictional waters' Atlantic, Spain west of 0° (the Strait of Gibraltar), Singapore east of 90°, else Turkey. */
+export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lon < 0 ? 'spain' : at.lon > 90 ? 'singapore' : 'turkey');
 /** Upper case in the NAVTEX alphabet: no Turkish letters or accents. */
 export const ntxText = (s) => String(s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** A position as Turkish NAVTEX warnings write it: 41 02.50 N - 029 01.70 E. */

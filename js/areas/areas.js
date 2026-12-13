@@ -29,6 +29,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'istanbul', label: 'Istanbul Strait', brief: 'The Bosphorus from the Sea of Marmara to the Black Sea: OpenStreetMap coastline and aids, modelled depths, a southerly surface current. Approximate — not for navigation.' },
   { id: 'canakkale', label: 'Çanakkale Strait', brief: 'The Dardanelles from the Aegean to Gelibolu: through the Narrows and round Nara Burnu against a south-westerly surface current. OpenStreetMap coastline and aids, modelled depths, the exercise\'s own traffic lanes. Approximate — not for navigation.' },
   { id: 'gibraltar', label: 'Strait of Gibraltar', brief: 'From the Atlantic past Tarifa to Europa Point: eastbound in the traffic separation scheme, across the ferries from Tarifa and Algeciras to Tangier and Ceuta, with the east-going surface current behind her. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Bay of Gibraltar anchorages are the exercise\'s. Approximate — not for navigation.' },
+  { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -195,6 +196,16 @@ const GIBRALTAR_FERRIES = [
   { piers: [[36.119, -5.4277], [35.8858, -5.5115]], via: [[36.06, -5.40]], L: [120, 180], speedKn: [18, 21] }
 ];
 
+// Singapore Strait crossings (lat, lon): high-speed craft of 35 to 45 m at 24 to 30 kn across the scheme,
+// HarbourFront to Sekupang and to Harbour Bay (Batam) and Tanah Merah to Batam Centre. The HarbourFront
+// boats start off the Southern Islands, where GEBCO's grid first has water for a hull; the rest follows
+// OpenStreetMap's routes.
+const SINGAPORE_FERRIES = [
+  { piers: [[1.2203, 103.7930], [1.1330, 103.9168]], via: [[1.1956, 103.8858], [1.1659, 103.9080]], hsc: true, L: [35, 45], speedKn: [24, 30] },
+  { piers: [[1.2203, 103.7950], [1.1532, 103.9897]], via: [[1.1800, 103.9400]], hsc: true, L: [35, 45], speedKn: [24, 30] },
+  { piers: [[1.3067, 103.9939], [1.1470, 104.0628]], via: [[1.2452, 104.0584], [1.1734, 104.0620]], hsc: true, L: [35, 45], speedKn: [24, 30] }
+];
+
 // Çanakkale ferry crossings, pier to pier (lat, lon; approximate, snapped to water): Kilitbahir and
 // Eceabat across the Narrows from Çanakkale, and Gelibolu–Lapseki at the northern end.
 const CANAKKALE_FERRIES = [
@@ -249,6 +260,24 @@ const STRAITS = {
     laneExt: 20000,
     // Fishing vessels work the strait between the lanes and the shelf, not along the shore.
     fishOff: (rng, half) => between(rng, 0.35, 0.75) * half
+  },
+  singapore: {
+    label: 'Singapore Strait',
+    // Warm tropical sea water (exercise assumption).
+    waterDensity: 1.022,
+    objective: 'Transit eastbound in the eastbound lane through the Phillip Channel and past 104°02.1′E.',
+    // On the eastbound lane south-west of the Phillip Channel, to past STRAITREP's sector 8/9 limit.
+    startAt: [1.0633, 103.616], endAt: [1.247, 104.045],
+    // A tidal stream, here west-going against her: about 1.5 kn, to 2.5 kn in the Phillip Channel (the
+    // exercise's model: one direction for the whole run, without its turn).
+    // Its band is at least 8 km either side of the axis: the lanes stand off it among the islands.
+    current: { kn: 1.5, ref: 4200, min: 0.8, max: 2.5, sign: -1, fadeM: 8000, band: 8000 },
+    // A traffic separation scheme in a strait some 10 km wide: Rule 10.
+    narrow: false,
+    ferries: SINGAPORE_FERRIES, ferryCount: [2, 3, 3], terrainStep: 300,
+    // One of the world's busiest straits: lane ships, anchored ships and a few fishing boats.
+    laneCount: [8, 13, 18], anchorCount: [8, 14, 20], fishCount: [1, 2, 3],
+    laneExt: 8000, laneTries: 3
   }
 };
 
@@ -419,7 +448,7 @@ function straitScenario(chart, sample) {
      */
     current(e, n) {
       const p = axis.locate(e, n);
-      const off = Math.abs(p.lateral) / Math.max(p.half, 1);
+      const off = Math.abs(p.lateral) / Math.max(p.half, cfg.current.band ?? 1);
       if (off >= 1.05) return [0, 0];
       const c = cfg.current;
       const fade = clamp(1 - Math.max(-p.dist, p.dist - axis.length, 0) / (c.fadeM ?? 2500), 0, 1);
@@ -469,12 +498,14 @@ function straitScenario(chart, sample) {
     },
     populate(ctx, own, add) {
       const { rng, density } = ctx;
-      for (let i = 0; i < densityCount(density, cfg.laneCount ?? [5, 9, 13]); i++) this.spawnLane(ctx, own, add, rng() < 0.5, true);
+      // Where the lanes part far from her start, a ship that finds no room in one gets `laneTries` goes.
+      const laneN = densityCount(density, cfg.laneCount ?? [5, 9, 13]);
+      for (let i = 0, made = 0; made < laneN && i < laneN * (cfg.laneTries ?? 1); i++) if (this.spawnLane(ctx, own, add, rng() < 0.5, true)) made++;
       crossings.slice(0, densityCount(density, cfg.ferryCount ?? [2, 3, 5])).forEach((c) => {
         const route = c.path, r = rng() < 0.5 ? route : [...route].reverse();
-        // High-speed craft: a catamaran of 80 to 100 m at 30 to 36 kn (the exercise's guide).
-        const L = c.hsc ? between(rng, 80, 100) : c.L ? between(rng, ...c.L) : between(rng, 55, 80);
-        const speedKn = c.hsc ? between(rng, 30, 36) : c.speedKn ? between(rng, ...c.speedKn) : between(rng, 11, 14);
+        // High-speed craft: a catamaran of 80 to 100 m at 30 to 36 kn unless the crossing gives its own (the exercise's guide).
+        const L = c.L ? between(rng, ...c.L) : c.hsc ? between(rng, 80, 100) : between(rng, 55, 80);
+        const speedKn = c.speedKn ? between(rng, ...c.speedKn) : c.hsc ? between(rng, 30, 36) : between(rng, 11, 14);
         const s = add(entity('ferry', rng, { L, status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn, yields: true }));
         s.ferry = true;
         if (c.hsc) s.hsc = true;

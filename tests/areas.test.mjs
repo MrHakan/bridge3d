@@ -17,9 +17,10 @@ const fictional = load('fictional');
 const istanbul = load('istanbul');
 const canakkale = load('canakkale');
 const gibraltar = load('gibraltar');
+const singapore = load('singapore');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'singapore', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
   assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
@@ -213,8 +214,9 @@ test('Istanbul current sets south, strongest in the narrows, slack beyond the en
   assert.ok(ax.locate(p0.e - p0.ue * 1000, p0.n - p0.un * 1000).dist < -990, 'distance runs negative before the start');
 });
 
+// Mid-way along the lane line's k-th segment (not at a vertex, where a sharp turn would leave two headings).
 const onLine = (line, k) => {
-  const e = line[2 * k], n = line[2 * k + 1], heading = (Math.atan2(line[2 * k + 2] - e, line[2 * k + 3] - n) * 180 / Math.PI + 360) % 360;
+  const e = (line[2 * k] + line[2 * k + 2]) / 2, n = (line[2 * k + 1] + line[2 * k + 3]) / 2, heading = (Math.atan2(line[2 * k + 2] - e, line[2 * k + 3] - n) * 180 / Math.PI + 360) % 360;
   return { e, n, heading };
 };
 
@@ -250,7 +252,43 @@ test('Gibraltar: eastbound from the Atlantic in the scheme with the east-going c
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(36.0, -5.34)).dist) }), true);
 });
 
-for (const area of [istanbul, canakkale, gibraltar]) {
+test('Singapore: eastbound through the Phillip Channel against the west-going stream, across the Batam ferries', () => {
+  const sc = singapore.scenario, ax = sc.axis, o = singapore.chart.origin;
+  const P = (lat, lon) => [(lon - o.lon) * 60 * 1852 * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * 60 * 1852];
+  // The charted scheme: its through lanes named by the way they run, the port's approach lanes kept as local.
+  assert.notEqual(singapore.chart.tss.source, 'exercise');
+  assert.deepEqual(sc.tss.lanes.filter((l) => l.direction !== 'local').map((l) => [l.direction, l.bound]).sort(), [['north', 'eastbound'], ['south', 'westbound']]);
+  assert.ok(sc.tss.lanes.some((l) => l.direction === 'local'));
+  const east = sc.tss.lanes.find((l) => l.bound === 'eastbound').line;
+  assert.ok(east.at(-2) > east[0], 'the eastbound lane runs east');
+  // The modelled floor: the main lanes are at least 23 m deep at their centre lines.
+  for (const l of sc.tss.lanes.filter((x) => x.direction !== 'local')) {
+    for (let k = 0; k < l.line.length; k += 2) assert.ok(singapore.depthAt(l.line[k], l.line[k + 1]) >= 22.5, `lane ${l.direction} point ${k / 2}`);
+  }
+  // She starts in the eastbound lane in STRAITREP's sector 7, west of the Phillip Channel, with the stream against her.
+  const s = createSession(singapore, { seed: 3 }), own = s.own;
+  assert.ok(own.e < P(1.15, 103 + 44.5 / 60)[0], `starts at e ${own.e.toFixed(0)}`);
+  assert.ok(own.heading > 100 && own.heading < 140, `heading ${own.heading.toFixed(1)}`);
+  assert.ok(singapore.depthAt(own.e, own.n) > 22, 'in deep water');
+  for (let d = 5000; d < ax.length - 5000; d += 5000) {
+    const p = ax.at(d), [ce, cn] = sc.current(p.e, p.n);
+    assert.ok(ce < -0.3 * KN && Math.hypot(ce, cn) <= 2.5 * KN + 1e-9, `${d} m: ${(ce / KN).toFixed(2)} kn east`);
+  }
+  assert.ok(Math.hypot(...sc.current(own.e, own.n)) > 0.5 * KN, 'the stream reaches her lane');
+  assert.equal(sc.narrow, false);
+  // Three high-speed craft of 35 to 45 m across the scheme, a busy scheme and full anchorages.
+  const heavy = createSession(singapore, { seed: 5, density: 'heavy' }).traffic.ships;
+  const hsc = heavy.filter((t) => t.hsc);
+  assert.equal(hsc.length, 3);
+  assert.ok(hsc.every((t) => t.cruiseSpeed / KN >= 24 && t.spec.L >= 35 && t.spec.L <= 45), 'HSC of 35 to 45 m at 24 kn and more');
+  assert.ok(heavy.filter((t) => t.routeKey?.startsWith('lane')).length >= 10, 'lane ships');
+  assert.ok(heavy.filter((t) => t.status === 'anchored').length >= 14, 'anchored ships');
+  // Done past 104°02.1′E, not before.
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(1.24, 104.0)).dist) }), false);
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(1.25, 104.06)).dist) }), true);
+});
+
+for (const area of [istanbul, canakkale, gibraltar, singapore]) {
   test(`${area.id}: lane warnings follow the scheme`, () => {
     const sc = area.scenario;
     for (const dir of ['north', 'south']) {
@@ -376,7 +414,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [fictional, istanbul, canakkale, gibraltar]) {
+  for (const area of [fictional, istanbul, canakkale, gibraltar, singapore]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -405,7 +443,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [fictional, istanbul, canakkale, gibraltar]) {
+for (const area of [fictional, istanbul, canakkale, gibraltar, singapore]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });
