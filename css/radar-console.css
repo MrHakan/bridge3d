@@ -57,7 +57,9 @@ html[data-daylight="night"] #radar-panel:not(:has(#radar-canvas[data-palette="da
   --r-btn-text: #8496a8;
   --r-btn-hover: #17202c;
   --r-on: #2d6a93;
-  --r-on-text: #dce7f1;
+  /* Pressed at night: a darker fill and dim ink, nothing near white (S-52 night). */
+  --r-on-bg: #1f4a66;
+  --r-on-text: #a9bfd3;
   --r-alarm: #c43c3c;
   --r-warning: #b97a2c;
   --r-caution: #a8922f;
@@ -233,7 +235,7 @@ html[data-daylight="night"] #radar-panel:not(:has(#radar-canvas[data-palette="da
 #radar-panel .radar-ctl button[data-radar="auto"][aria-pressed="true"],
 #radar-panel .radar-ctl button[data-radar="trial"][aria-pressed="true"],
 body.popout #radar-panel .radar-ctl .pop-btn {
-  background: var(--r-on);
+  background: var(--r-on-bg, var(--r-on));
   border-color: var(--r-on);
   color: var(--r-on-text);
   box-shadow: none;
@@ -243,7 +245,7 @@ body.popout #radar-panel .radar-ctl .pop-btn {
 #radar-panel .radar-ctl button[data-radar="acq"][aria-pressed="true"]:hover,
 #radar-panel .radar-ctl button[data-radar="auto"][aria-pressed="true"]:hover,
 #radar-panel .radar-ctl button[data-radar="trial"][aria-pressed="true"]:hover {
-  background: var(--r-on);
+  background: var(--r-on-bg, var(--r-on));
   border-color: var(--r-value);
   color: var(--r-on-text);
 }
@@ -461,7 +463,7 @@ body.popout #radar-panel .radar-ctl .pop-btn {
   width: 8px;
   height: 12px;
   margin-top: -5px;
-  background: var(--r-on);
+  background: var(--r-on-bg, var(--r-on));
   border: 1px solid var(--r-value);
   border-radius: 1px;
 }
@@ -476,7 +478,7 @@ body.popout #radar-panel .radar-ctl .pop-btn {
 #radar-panel .rctl-slider input[type="range"]::-moz-range-thumb {
   width: 8px;
   height: 12px;
-  background: var(--r-on);
+  background: var(--r-on-bg, var(--r-on));
   border: 1px solid var(--r-value);
   border-radius: 1px;
 }
@@ -817,8 +819,37 @@ body.popout #radar-panel .radar-ctl .pop-btn {
 
 /* ── Compact mode (< 760 px wide: Bridge layout & two-screen popout) ──────── */
 @container radar (max-width: 759px) {
+  /* Only the target data stays, over the PPI's lower right (the readouts are on the PPI). */
   #radar-panel .radar-side {
+    grid-area: stage;
+    align-self: end;
+    justify-self: end;
+    z-index: 2;
+    width: min(214px, 42%);
+    /* Above the PPI's bottom readout box (HDG/SOG); a long list scrolls. */
+    max-height: calc(100% - 60px);
+    margin: 0 8px 48px 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  #radar-panel .radar-side > .radar-box:not(.radar-tgt-box) {
     display: none;
+  }
+
+  #radar-panel .radar-side > .radar-tgt-box {
+    flex: 0 1 auto;
+    min-height: 0;
+    pointer-events: auto;
+    overflow-y: auto;
+  }
+
+  /* Below the PPI's top-left readout box. */
+  #radar-panel .filter-chip {
+    top: 61px;
   }
 
   #radar-panel .radar-shell {
@@ -925,6 +956,12 @@ body.popout #radar-panel .radar-ctl .pop-btn {
     overflow: visible;
     clip-path: none;
     margin-left: auto;
+    /* A fixed width, so a longer reading never rewraps the toolbar and resizes the PPI. */
+    flex: 0 0 auto;
+    box-sizing: content-box;
+    width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 1px 5px;
     background: var(--r-well);
     border: 1px solid var(--r-line);

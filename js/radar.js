@@ -972,7 +972,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ctx.closePath();
     ctx.fill();
 
-    syncTextCache(info.sensors);
+    if (!state.dataColumn) syncTextCache(info.sensors);
     if (state.dataColumn) {
       // The data column beside the PPI carries the readouts.
     } else if (useCorners) {
@@ -1103,7 +1103,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   return {
     state, update, draw, measure, screenOf, layout, overlay,
     /** Back to the settings a run starts with (the palette is the run's own). */
-    reset() { const p = state.palette; Object.assign(state, initial(), { palette: p }); clearImage(); },
+    // The palette and the layout's data column are the page's, not the exercise's: they survive a reset.
+    reset() { const p = state.palette, dc = state.dataColumn; Object.assign(state, initial(), { palette: p, dataColumn: dc }); clearImage(); },
     setPalette(p) { state.palette = p; if (canvas.dataset) canvas.dataset.palette = p; setPalette(); clearImage(); },
     setRange(i) { state.range = Math.max(0, Math.min(RADAR_RANGES.length - 1, i)); clearImage(); },
     setPresentation(p, own) { state.presentation = p; if (p === 'C UP') lastPresent = { courseUp: own?.heading ?? 0 }; clearImage(); },

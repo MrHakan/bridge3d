@@ -29,6 +29,12 @@ test('the radar data column reads the radar, own ship\'s sensors and her positio
     ['24 NM', 'LP', 'N UP RM', 'R 3 MIN', 'STBY', 'R 12 MIN', '***', '***', 'OFF', 'OFF']);
 });
 
+test('on a trial manoeuvre the vector readout is relative, whatever is chosen', () => {
+  assert.equal(radarReadouts(radar({ vector: 'T' }), sensors, null, 6, true).vector, 'R 6 MIN TRIAL');
+  assert.equal(radarReadouts(radar({ vector: 'R' }), sensors, null, 6, true).vector, 'R 6 MIN TRIAL');
+  assert.equal(radarReadouts(radar({ vector: 'T' }), sensors, null, 6, false).vector, 'T 6 MIN');
+});
+
 test('the cursor box: bearing and range from own ship and the position, stars off the picture', () => {
   assert.deepEqual(cursorReadout(null, null), { cbrg: '***', crng: '***', clat: '***', clon: '***' });
   const c = cursorReadout({ bearing: 123.44, range: 2.5 * NM }, [-33.5, -70.25]);

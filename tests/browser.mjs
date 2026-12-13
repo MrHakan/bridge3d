@@ -336,7 +336,13 @@ try {
       const q = (k) => document.querySelector(`#ecdis-panel [data-out="${k}"]`).textContent;
       return q('sbRange') === q('range') && q('sbScale') === q('ratio');
     }, null, { timeout: T(5000) });
-    assert.equal(await page.textContent('#ecdis-panel [data-out="sbMotion"]'), 'N UP TM');
+    // Centred on own ship the chart moves under her (RM); panned off, she moves over it (TM).
+    const motion = (t) => page.waitForFunction((x) => document.querySelector('#ecdis-panel [data-out="sbMotion"]').textContent === x, t, { timeout: T(5000) });
+    await motion('N UP RM');
+    await page.evaluate(() => { bridge3d.ecdis.state.follow = false; });
+    await motion('N UP TM');
+    await page.click('#ecdis-panel [data-act="centre"]');
+    await motion('N UP RM');
     const box = await page.locator('#ecdis-panel canvas').boundingBox();
     await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 40);
     assert.ok(await page.isVisible('#ecdis-panel [data-out="pick"]'));
@@ -456,6 +462,20 @@ try {
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.own.e -= 400; });
     await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) });
+    // Back on track before the ACK: the alert stays, cleared, until acknowledged, and the status bar
+    // shows its top alert as cleared, not as a live condition.
+    await page.evaluate(() => { bridge3d.session.own.e += 400; });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
+    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
+    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-rectified', { timeout: T(5000) });
+    await page.waitForFunction(() => {
+      const li = document.querySelector('#ecdis-panel [data-out="alerts"] li');
+      const sb = document.querySelector('#ecdis-panel [data-out="sbAlert"]');
+      const cleared = li.classList.contains('is-rectified');
+      return (sb.dataset.cleared === 'true') === cleared && sb.textContent.endsWith('(cleared)') === cleared;
+    }, null, { timeout: T(5000) });
+    await page.click('#c-alerts [data-alert="xtd"]');
+    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) });
     // K acknowledges from inside an ECDIS panel too; the arrows there do not steer.
     await page.click('#ecdis-panel .ec-mode[data-act="plan"]');
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
@@ -503,6 +523,13 @@ try {
     await page.mouse.move(box.x + box.width / 2 - 60, box.y + box.height / 2 - 60);
     await page.waitForFunction(() => /^3[0-2]\d\.\d°T$/.test(document.querySelector('#radar-panel [data-rout="cbrg"]').textContent), null, { timeout: T(5000) });
     assert.match(await rout('clat'), /^\d{2}°\d{2}\.\d{3}'[NS]$/);
+    // The crosshair stays put while the range changes under it: its range doubles from 6 to 12 NM.
+    const nm = async () => parseFloat(await rout('crng'));
+    const near = await nm();
+    await page.evaluate(() => bridge3d.radar.setRange(bridge3d.radar.state.range + 1));
+    await page.waitForFunction((d) => Math.abs(parseFloat(document.querySelector('#radar-panel [data-rout="crng"]').textContent) - 2 * d) < 0.01, near, { timeout: T(5000) });
+    assert.ok(Math.abs(parseFloat((await page.textContent('#radar-cursor')).split('T')[1]) - 2 * near) < 0.02, 'the cursor line too');
+    await page.evaluate(() => bridge3d.radar.setRange(bridge3d.radar.state.range - 1));
     // The alert box lists what the ECDIS's does.
     await page.waitForTimeout(T(300));
     assert.equal(await page.locator('#radar-panel [data-rout="alerts"] li').count(), await page.locator('#ecdis-panel [data-out="alerts"] li').count());
@@ -512,6 +539,9 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.radar.state.hlOff), true, 'held');
     await hl.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
     assert.equal(await page.evaluate(() => bridge3d.radar.state.hlOff), false, 'let go');
+    // Not the other buttons: a right press does not hold it.
+    await hl.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, button: 2 });
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.hlOff), false, 'right button');
     await page.click('#ecdis-panel [data-act="overlay"]');
     await page.waitForTimeout(1500);
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.overlay), true);

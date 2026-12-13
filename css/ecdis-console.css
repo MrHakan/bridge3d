@@ -109,7 +109,9 @@
   --ec-btn-line: #1e2935;
   --ec-btn-text: #8496a8;
   --ec-on: #2d6a93;
-  --ec-on-text: #dce7f1;
+  /* Pressed at night: a darker fill and dim ink, nothing near white (S-52 night). */
+  --ec-on-bg: #1f4a66;
+  --ec-on-text: #a9bfd3;
   --ec-alarm: #c43c3c;
   --ec-warning: #b97a2c;
   --ec-caution: #a8922f;
@@ -177,7 +179,10 @@
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  overflow: hidden;
+  /* Narrow splits: the cells scroll rather than fall out of reach. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 
 #ecdis-panel .ec-status > * {
@@ -210,7 +215,7 @@
 
 #ecdis-panel .ec-status .ec-mode.is-on,
 #ecdis-panel .ec-status .ec-mode[aria-pressed="true"] {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   color: var(--ec-on-text);
   border-top-color: var(--ec-on);
 }
@@ -243,7 +248,7 @@
 }
 
 #ecdis-panel .ec-status .ec-toggle[aria-pressed="true"] {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   color: var(--ec-on-text);
 }
 
@@ -255,7 +260,7 @@
 }
 
 #ecdis-panel .ec-status button[aria-pressed="true"]:hover {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   color: var(--ec-on-text);
 }
 
@@ -345,6 +350,15 @@
   }
 }
 
+/* A rectified alert waiting for its ACK: its colour as a marker, not a live fill. */
+#ecdis-panel .ec-status .ec-sb-alert[data-cleared="true"]:not([data-level="none"]) {
+  animation: none;
+  background: var(--ec-well);
+  color: var(--sb-al-tone);
+  border-left: 4px solid var(--sb-al-tone);
+  padding-left: 5px;
+}
+
 /* Clock and pop-out cell */
 #ecdis-panel .ec-status .ec-clock {
   background: var(--ec-well);
@@ -386,7 +400,7 @@
 body.popout #ecdis-panel .ec-status .pop-btn,
 body.popout #ecdis-panel[data-palette="dusk"] .ec-status .pop-btn,
 body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   color: var(--ec-on-text);
   border: 0;
   box-shadow: none;
@@ -395,7 +409,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn {
 body.popout #ecdis-panel .ec-status .pop-btn:hover,
 body.popout #ecdis-panel[data-palette="dusk"] .ec-status .pop-btn:hover,
 body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   color: var(--ec-on-text);
 }
 
@@ -455,7 +469,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 }
 
 #ecdis-panel .ec-instant button[aria-pressed="true"] {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   border-color: var(--ec-on);
   color: var(--ec-on-text);
 }
@@ -1219,7 +1233,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 }
 
 #ecdis-panel .ec-filter input:checked + .switch-track {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   border-color: var(--ec-on);
 }
 
@@ -1283,7 +1297,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 }
 
 #ecdis-panel .ec-filter [role="group"] button[aria-pressed="true"] {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   border-color: var(--ec-on);
   color: var(--ec-on-text);
 }
@@ -1385,7 +1399,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 }
 
 #ecdis-panel .ec-plan-tools button[aria-pressed="true"] {
-  background: var(--ec-on);
+  background: var(--ec-on-bg, var(--ec-on));
   border-color: var(--ec-on);
   color: var(--ec-on-text);
   box-shadow: none;
@@ -1569,6 +1583,10 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
     padding: 0 4px;
   }
 
+  #ecdis-panel .ec-status {
+    scrollbar-width: thin;
+  }
+
   #ecdis-panel .ec-status .ec-sb-alert {
     width: 72px;
     flex-basis: 72px;
@@ -1596,8 +1614,12 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 
 #stations[data-layout="bridge"] #ecdis-panel .ec-instant button {
   width: 35px;
-  height: 25px;
-  min-height: 25px;
+  /* Shrinks with a shorter pane (1280×720) so all ten stay in view, never under 19 px. */
+  flex: 1 1 25px;
+  height: auto;
+  min-height: 19px;
+  max-height: 25px;
+  overflow: hidden;
   padding: 1px;
   gap: 1px;
   font-size: 7.5px;

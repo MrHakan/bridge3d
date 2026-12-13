@@ -224,6 +224,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   const orientCap = buttons.orient.querySelector('.ec-cap') ?? buttons.orient;
   const form = out.settings;
   const unit = (s) => `<span class="ec-u">${s}</span>`;
+  // A readout's markup, rewritten only when it changes (the text pass runs four times a second).
+  const shownHtml = new WeakMap();
+  const put = (el, h) => { if (shownHtml.get(el) !== h) { el.innerHTML = h; shownHtml.set(el, h); } };
+  // Orientation and motion: centred on own ship (OS) the chart moves under a fixed symbol, relative
+  // motion; panned off, own ship moves over a still chart, true motion.
+  const paintMotion = () => {
+    const t = `${{ north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation]} ${st.follow ? 'RM' : 'TM'}`;
+    if (out.sbMotion.textContent !== t) out.sbMotion.textContent = t;
+  };
 
   const st = {
     settings: { ...DEFAULT_SETTINGS, graticule: false },
@@ -368,8 +377,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const orientText = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
     orientCap.textContent = orientText;
     out.orient.textContent = ORIENTATIONS[st.orientation];
-    // The chart is always true motion; the orientation is what changes.
-    out.sbMotion.textContent = `${orientText} TM`;
+    paintMotion();
     out.vector.innerHTML = `${st.vectorMin}${unit(' min T')}`;
     const press = (b, on) => b.setAttribute('aria-pressed', String(!!on));
     press(buttons.centre, st.follow);
@@ -679,25 +687,26 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     textClock = 0.25;
     const P = st.area.projection;
     const [lat, lon] = P.toLatLon(own.e, own.n);
-    out.hdg.innerHTML = `${pad3(sen.hdg)}${unit('°')}`;
-    out.cog.innerHTML = `${pad3(sen.cog)}${unit('°')}`;
-    out.sog.innerHTML = `${sen.sog.toFixed(1)}${unit(' kn')}`;
-    out.stw.innerHTML = `${sen.stw.toFixed(1)}${unit(' kn')}`;
-    out.rot.innerHTML = `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}${unit('°/min')}`;
-    out.depth.innerHTML = sen.depth === null ? '***' : `${sen.depth.toFixed(1)}${unit(' m')}`;
-    out.set.innerHTML = sen.drift > 0.05 ? `${pad3(sen.set)}${unit('°')} ${sen.drift.toFixed(1)}${unit(' kn')}` : '—';
+    put(out.hdg, `${pad3(sen.hdg)}${unit('°')}`);
+    put(out.cog, `${pad3(sen.cog)}${unit('°')}`);
+    put(out.sog, `${sen.sog.toFixed(1)}${unit(' kn')}`);
+    put(out.stw, `${sen.stw.toFixed(1)}${unit(' kn')}`);
+    put(out.rot, `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}${unit('°/min')}`);
+    put(out.depth, sen.depth === null ? '***' : `${sen.depth.toFixed(1)}${unit(' m')}`);
+    put(out.set, sen.drift > 0.05 ? `${pad3(sen.set)}${unit('°')} ${sen.drift.toFixed(1)}${unit(' kn')}` : '—');
     // The MOB mark's bearing and range from own ship, while there is one.
     const mob = session.mob?.mark;
     out.mob.hidden = out.mobKey.hidden = !mob;
-    if (mob) out.mob.innerHTML = `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}${unit('°')} ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)}${unit(' NM')}`;
-    out.pos.innerHTML = `${formatLat(lat)}<br>${formatLon(lon)}`;
+    if (mob) put(out.mob, `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}${unit('°')} ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)}${unit(' NM')}`);
+    put(out.pos, `${formatLat(lat)}<br>${formatLon(lon)}`);
     const rangeTxt = `${range} NM`;
     const ratioTxt = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;
-    out.range.innerHTML = `${range}${unit(' NM')}`;
+    put(out.range, `${range}${unit(' NM')}`);
     out.ratio.textContent = ratioTxt;
     if (out.sbRange.textContent !== rangeTxt) out.sbRange.textContent = rangeTxt;
     if (out.sbScale.textContent !== ratioTxt) out.sbScale.textContent = ratioTxt;
-    out.safety.innerHTML = `${st.settings.safetyContour}${unit(' m')}`;
+    paintMotion();
+    put(out.safety, `${st.settings.safetyContour}${unit(' m')}`);
     out.scale.textContent = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2 ? 'OVERSCALE' : '';
     out.scale.hidden = !out.scale.textContent;
     const hrs = Math.floor(session.time / 3600), min = Math.floor(session.time / 60) % 60, sec = Math.floor(session.time) % 60;
@@ -705,9 +714,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (st.cursor) {
       const [e, n] = renderer.toWorld(st.view, ...st.cursor);
       const [cl, co] = P.toLatLon(e, n);
-      out.cpos.innerHTML = `${formatLat(cl)}<br>${formatLon(co)}`;
-      out.cbrg.innerHTML = `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}${unit('°T')}`;
-      out.crng.innerHTML = `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)}${unit(' NM')}`;
+      put(out.cpos, `${formatLat(cl)}<br>${formatLon(co)}`);
+      put(out.cbrg, `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}${unit('°T')}`);
+      put(out.crng, `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)}${unit(' NM')}`);
     }
     paintRouteBox(st.plan.info);
     paintTarget(st.targets.find((t) => t.id === extra.selected) ?? null);
@@ -721,9 +730,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const top = alerts[0];
     const level = top ? top.level ?? 'warning' : 'none';
     const unack = top ? String(!!top.flashing) : 'false';
+    // A rectified alert still waiting for its ACK is shown as cleared, not as a live condition.
+    const cleared = String(!!top && top.active === false);
     if (out.sbAlert.dataset.level !== level) out.sbAlert.dataset.level = level;
     if (out.sbAlert.dataset.unack !== unack) out.sbAlert.dataset.unack = unack;
-    const sbText = top ? top.text : 'NO ALERT';
+    if (out.sbAlert.dataset.cleared !== cleared) out.sbAlert.dataset.cleared = cleared;
+    const sbText = !top ? 'NO ALERT' : top.active === false ? `${top.text} (cleared)` : top.text;
     if (out.sbAlert.textContent !== sbText) out.sbAlert.textContent = sbText;
     // ACK is offered whenever an alert can be acknowledged, cleared-but-unacknowledged ones included.
     buttons.ack.disabled = !alerts.some((a) => a.state === 'unack' || a.state === 'rectified');

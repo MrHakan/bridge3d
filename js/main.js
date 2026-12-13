@@ -1156,29 +1156,37 @@ function bindRadar() {
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
     const m = app.session && r.measure(x, y, app.session.own);
     r.state.cursor = m ? [x, y] : null;
-    $('#radar-cursor').textContent = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
     paintRadarCursor(m);
   });
   // Off the picture (onto the target box, say) the cursor has no position.
   canvas.addEventListener('pointerleave', () => {
     r.state.cursor = null;
-    $('#radar-cursor').textContent = 'CURSOR ***';
     paintRadarCursor(null);
   });
   // The PPI drops its own readouts while the data column beside it shows (wide layouts).
-  const side = panel.querySelector('.radar-side');
-  new ResizeObserver(() => { r.state.dataColumn = side.offsetWidth > 0; }).observe(side);
+  // (The own-ship box, not the column: in compact layouts the column only carries the target data.)
+  const ownBox = panel.querySelector('.radar-own');
+  new ResizeObserver(() => { r.state.dataColumn = ownBox.offsetWidth > 0; }).observe(ownBox);
   // HL OFF: the heading line is hidden only while the button is held.
   const hl = panel.querySelector('[data-radar="hl"]');
   const hlOff = (on) => { r.state.hlOff = on; hl.setAttribute('aria-pressed', String(on)); };
+  // The primary button of one pointer holds it; that pointer's release (anywhere) lets it go.
+  let hlPointer = null;
   hl.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || hlPointer !== null) return;
+    hlPointer = ev.pointerId;
     hlOff(true);
     try { hl.setPointerCapture(ev.pointerId); } catch { /* a pointer the page does not track */ }
   });
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) hl.addEventListener(t, () => hlOff(false));
-  hl.addEventListener('keydown', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) hlOff(true); });
-  hl.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') hlOff(false); });
-  hl.addEventListener('blur', () => hlOff(false));
+  const hlLetGo = (ev) => { if (ev.pointerId !== hlPointer) return; hlPointer = null; hlOff(false); };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) hl.addEventListener(t, hlLetGo);
+  // Space or Enter hold it only when the keyboard reached the button: on one the mouse focused
+  // they keep their bridge meaning (Space pauses), as on every other button.
+  hl.addEventListener('keydown', (ev) => {
+    if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat && !byPointer) hlOff(true);
+  });
+  hl.addEventListener('keyup', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && hlPointer === null) hlOff(false); });
+  hl.addEventListener('blur', () => { hlPointer = null; hlOff(false); });
   canvas.addEventListener('click', (ev) => {
     const rect = canvas.getBoundingClientRect();
     const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
@@ -1300,6 +1308,9 @@ function setOuts(values) {
   for (const k in values) if (out[k] && out[k].textContent !== values[k]) out[k].textContent = values[k];
 }
 function paintRadarCursor(m) {
+  const line = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
+  const label = $('#radar-cursor');
+  if (label.textContent !== line) label.textContent = line;
   const s = app.session, P = app.area?.projection;
   const ll = m && s && P ? P.toLatLon(s.own.e + Math.sin(m.bearing * Math.PI / 180) * m.range, s.own.n + Math.cos(m.bearing * Math.PI / 180) * m.range) : null;
   setOuts(cursorReadout(m, ll));
@@ -1307,7 +1318,10 @@ function paintRadarCursor(m) {
 let radarAlertHtml = '';
 function paintRadarData(s, alerts) {
   const P = app.area?.projection;
-  setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(s.own.e, s.own.n) : null, app.ecdis.state.vectorMin));
+  setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(s.own.e, s.own.n) : null, app.ecdis.state.vectorMin, !!app.trial));
+  // The crosshair stays where it is while the range, the heading or own ship moves under it.
+  const c = app.radar.state.cursor;
+  paintRadarCursor(c ? app.radar.measure(c[0], c[1], s.own) : null);
   const html = alerts.length
     ? alerts.map((a) => `<li class="radar-${a.level ?? 'warning'}${a.flashing ? ' is-unack' : ''}${a.active === false ? ' is-rectified' : ''}" data-alert="${esc(a.id ?? '')}">${esc(a.text)}</li>`).join('')
     : '<li class="radar-quiet">No alerts</li>';

@@ -19,9 +19,10 @@ const deg1 = (v) => `${(((Math.round(v * 10) % 3600) + 3600) % 3600 / 10).toFixe
 
 /**
  * The data column's strings. `r` is the radar's state, `sensors` the session's sensors (hdg, stw, cog,
- * sog, set, drift), `latLon` own ship's [lat, lon], `vectorMin` the target vector time.
+ * sog, set, drift), `latLon` own ship's [lat, lon], `vectorMin` the target vector time, `trial` whether a
+ * trial manoeuvre is shown.
  */
-export function radarReadouts(r, sensors, latLon, vectorMin) {
+export function radarReadouts(r, sensors, latLon, vectorMin, trial = false) {
   const rg = RADAR_RANGES[r.range];
   return {
     range: `${rg.nm} NM`,
@@ -29,7 +30,8 @@ export function radarReadouts(r, sensors, latLon, vectorMin) {
     pulse: pulseName(rg.nm),
     // Relative motion only: own ship stays at the centre.
     mode: `${r.presentation} RM`,
-    vector: `${r.vector} ${vectorMin} MIN`,
+    // On a trial manoeuvre the vectors are drawn relative to the trial motion, whatever is chosen.
+    vector: trial ? `R ${vectorMin} MIN TRIAL` : `${r.vector} ${vectorMin} MIN`,
     trails: r.trails ? `${r.trailMode} ${r.trails} MIN` : 'OFF',
     tx: r.standby ? 'STBY' : 'TX',
     gain: String(Math.round(r.gain * 100)),

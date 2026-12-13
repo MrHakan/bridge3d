@@ -368,3 +368,12 @@ test('radar trails: off then on starts afresh; hours on, a cell is not revived; 
   const x1 = ring([0.1]), x16 = ring([1.6, 1.6, 1.0, 1.6]);
   assert.ok(x16 > x1 * 0.6, `trails at x16 as at x1, all round (${x16} px against ${x1} px)`);
 });
+
+test('radar reset: the exercise settings go back, the page palette and data column stay', () => {
+  const { radar } = radarInNode();
+  Object.assign(radar.state, { range: 6, trails: 3, hlOff: true, dataColumn: true });
+  radar.setPalette('day');
+  radar.reset();
+  assert.deepEqual([radar.state.range, radar.state.trails, radar.state.hlOff], [4, 0, false]);
+  assert.deepEqual([radar.state.palette, radar.state.dataColumn], ['day', true]);
+});
