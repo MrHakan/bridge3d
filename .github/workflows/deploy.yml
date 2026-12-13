@@ -29,6 +29,9 @@ jobs:
         run: npm run check
 
   browser:
+    # Pull requests (and a manual run) only: a push to main is the merge of a pull request whose browser
+    # flows passed on that same merge, and a flaky step on the software renderer there skipped the deploy.
+    if: github.event_name != 'push'
     # Three groups side by side: the suite runs about 1400 s of steps on the runner's software renderer, and
     # the first of two halves had reached 15 of the 15 minutes on main (a timeout skips the deploy). With
     # three groups of 10–13 minutes, a slow runner took one to 14m43s: 20 minutes leaves it room.
@@ -60,7 +63,9 @@ jobs:
   build:
     name: Build the site
     needs: [checks, browser]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.checks.result == 'success' && (needs.browser.result == 'success' || needs.browser.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
