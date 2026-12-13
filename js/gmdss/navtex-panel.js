@@ -67,30 +67,45 @@ export function createNavtexPanel(root, { status, onAck = () => {} }) {
       const near = new Map(nav.stations.map((s) => [s.id, s]));
       const st = NAVTEX_LETTERS.map((l) => {
         const s = near.get(l);
-        return `<button type="button" class="navtex-cell${s ? ' near' : ''}" data-navtex="station:${l}" aria-pressed="${nav.accept.stations.has(l)}" title="${s ? `${esc(s.name)}, ${Math.round(s.distNm)} NM` : `Station ${l}`}">${l}${s ? `<small>${esc(s.name.replace(' (fictional)', ''))}</small>` : ''}</button>`;
+        return `<button type="button" class="navtex-cell${s ? ' near' : ''}" data-navtex="station:${l}" aria-pressed="${nav.accept.stations.has(l)}" title="${s ? `${esc(s.name)}, ${Math.round(s.distNm)} NM` : `Station ${l}`}"><span>${l}</span>${s ? `<small>${esc(s.name.replace(' (fictional)', ''))}</small>` : ''}</button>`;
       }).join('');
       const sub = NAVTEX_LETTERS.filter((l) => NAVTEX_SUBJECTS[l]).map((l) => {
         const locked = NAVTEX_LOCKED.includes(l);
-        return `<button type="button" class="navtex-cell${locked ? ' locked' : ''}" data-navtex="subject:${l}" aria-pressed="${locked || nav.accept.subjects.has(l)}" aria-disabled="${locked}" title="${esc(NAVTEX_SUBJECTS[l])}${locked ? ': cannot be rejected' : ''}">${l}<small>${esc(NAVTEX_SUBJECTS[l])}</small></button>`;
+        const on = locked || nav.accept.subjects.has(l);
+        return `<button type="button" class="navtex-cell${locked ? ' locked' : ''}" data-navtex="subject:${l}" data-subject="${l}" aria-pressed="${on}" aria-disabled="${locked}" title="${esc(NAVTEX_SUBJECTS[l])}${locked ? ': cannot be rejected' : ''}"><span class="navtex-code">${l}</span><small>${esc(NAVTEX_SUBJECTS[l])}</small><span class="navtex-tag" aria-hidden="true">${locked ? 'LOCK' : on ? 'ON' : 'OFF'}</span></button>`;
       }).join('');
-      return `<p class="navtex-line">518 kHz · STATIONS (B1) · in range: ${nav.stations.map((s) => `${s.id} ${esc(s.name)}`).join(', ') || 'none'}</p>
+      const inRange = nav.stations.map((s) => `${s.id} ${esc(s.name.replace(' (fictional)', ''))}`).join(', ') || 'none';
+      return `<div class="navtex-title"><span>F2 · RECEIVER SETUP</span><span class="navtex-title-meta">518 kHz · B1 / B2</span></div>
+        <p class="navtex-line">STATIONS (B1) <span class="navtex-dim">· in range: ${inRange}</span></p>
         <div class="navtex-grid navtex-stations">${st}</div>
-        <p class="navtex-line">MESSAGE TYPES (B2) · A, B, D and L cannot be rejected</p>
+        <p class="navtex-line">MESSAGE TYPES (B2) <span class="navtex-dim">· A, B, D, L locked</span></p>
         <div class="navtex-grid navtex-subjects">${sub}</div>
         ${nav.rejected.length ? `<p class="navtex-line navtex-dim">${nav.rejected.length} message${nav.rejected.length > 1 ? 's' : ''} rejected by this setting.</p>` : ''}`;
     }
+    const unread = nav.messages.filter((x) => x.readAt === null).length;
     const list = nav.messages.slice().reverse().map((m) => `<button type="button" class="navtex-msg${m.readAt === null ? ' unread' : ''}" data-navtex="msg:${m.uid}" data-subject="${m.subject}" aria-pressed="${m.uid === shown}">
-        <span class="mono">${m.id}</span><span class="mono">${m.utc}</span><span>${SHORT[m.subject] ?? esc(NAVTEX_SUBJECTS[m.subject]).toUpperCase()}</span></button>`).join('');
+        <span class="navtex-dot" aria-hidden="true"></span><span class="mono navtex-id">${m.id}</span><span class="mono navtex-utc">${m.utc}</span><span class="navtex-subj">${SHORT[m.subject] ?? esc(NAVTEX_SUBJECTS[m.subject]).toUpperCase()}</span></button>`).join('');
     const m = nav.messages.find((x) => x.uid === shown);
-    return `<div class="navtex-split"><div class="navtex-list">${list || '<p class="navtex-line navtex-dim">NO MESSAGES</p>'}</div>
-      <pre class="navtex-pre" data-subject="${m?.subject ?? ''}">${m ? esc(nav.frame(m)) : 'Select a message.'}</pre></div>`;
+    return `<div class="navtex-title"><span>F1 · RECEIVED MESSAGES</span><span class="navtex-title-meta">${nav.messages.length} STORED${unread ? ` · ${unread} UNREAD` : ''}</span></div>
+      <div class="navtex-split">
+        <div class="navtex-list-pane">
+          <div class="navtex-list-head" aria-hidden="true"><span></span><span>ID</span><span>UTC</span><span>TYPE</span></div>
+          <div class="navtex-list">${list || '<p class="navtex-line navtex-dim">NO MESSAGES</p>'}</div>
+        </div>
+        <div class="navtex-paper" data-empty="${!m}" data-subject="${m?.subject ?? ''}">
+          <div class="navtex-paper-head" aria-hidden="true"><span>518 kHz · NAVTEX PRINT</span><span>${m ? `${m.id} · ${m.utc}Z` : 'STANDBY'}</span></div>
+          <pre class="navtex-pre" data-subject="${m?.subject ?? ''}">${m ? esc(nav.frame(m)) : 'Select a message.'}</pre>
+        </div>
+      </div>`;
   }
 
   function paint(force = false) {
     if (!nav) return;
     const ringing = nav.alarm && !nav.alarmAck;
     // The status line is a live region: written only when it changes.
-    const html = `<span>518 kHz</span><span>${nav.home ? `${nav.home.id} ${esc(nav.home.name.replace(' (fictional)', ''))}` : 'NO STATION'}</span>${ringing ? '<span data-alarm="true">ALARM</span>' : ''}`;
+    const html = `<span class="gmdss-lamp" data-lamp="freq" data-on="true">518 kHz</span>`
+      + `<span class="gmdss-lamp" data-lamp="station" data-on="${!!nav.home}">${nav.home ? `${nav.home.id} ${esc(nav.home.name.replace(' (fictional)', ''))}` : 'NO STATION'}</span>`
+      + `<span class="gmdss-lamp" data-lamp="alarm" data-alarm="${ringing}"${nav.alarm && nav.alarmAck ? ' data-ack="true"' : ''}>ALARM</span>`;
     if (html !== statusHtml) { q('.navtex-status').innerHTML = html; statusHtml = html; }
     const clock = `${nav.hhmm()} UTC`;
     if (q('.navtex-clock').textContent !== clock) q('.navtex-clock').textContent = clock;
