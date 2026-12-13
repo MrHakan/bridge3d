@@ -52,6 +52,8 @@ export const AGENT_GUIDE = Object.freeze({
   promoteNm: 2.5, cpaNm: 1, tcpaMin: 12,
   /** Back to Tier B beyond this range (NM), once no longer closing to `cpaNm`. */
   demoteNm: 4,
+  /** With the traffic full, a nearer group takes the place of one further than it by this (m). */
+  swapM: 926,
   /** The most fishing vessels in the traffic at once. */
   tierA: 24,
   /** No group's track or gear comes within this of her start (m). */
@@ -80,18 +82,21 @@ function cellHash(seed, cx, cy, salt = 0) {
  * turning towards `nx, ny`; `off` puts the member that far to the right of it.
  */
 export function trackAt(g, t, off, out) {
-  if (g.P === 0) { out.e = g.ce; out.n = g.cn; out.heading = g.h; return out; }
+  if (g.P === 0) { out.e = g.ce; out.n = g.cn; out.heading = g.h; out.speed = 0; return out; }
   const { ce, cn, ux, uy, nx, ny, Ls, R, P } = g;
+  // Round the ends, each member at the speed of her own circle: the inner of a pair slower, the outer faster.
+  const turnSide = nx * uy - ny * ux;
   let s = (g.phase + g.v * t) % P;
   if (s < 0) s += P;
   const half = Ls / 2, arc = Math.PI * R;
-  let x, y, te, tn;
+  let x, y, te, tn, k = 1;
   if (s < Ls) {
     x = ce - ux * half - nx * R + ux * s; y = cn - uy * half - ny * R + uy * s; te = ux; tn = uy;
   } else if (s < Ls + arc) {
     const a = (s - Ls) / R, c = Math.cos(a), si = Math.sin(a);
     x = ce + ux * half + (-nx * c + ux * si) * R; y = cn + uy * half + (-ny * c + uy * si) * R;
     te = nx * si + ux * c; tn = ny * si + uy * c;
+    k = (R - turnSide * off) / R;
   } else if (s < 2 * Ls + arc) {
     const d = s - Ls - arc;
     x = ce + ux * half + nx * R - ux * d; y = cn + uy * half + ny * R - uy * d; te = -ux; tn = -uy;
@@ -99,8 +104,10 @@ export function trackAt(g, t, off, out) {
     const a = (s - 2 * Ls - arc) / R, c = Math.cos(a), si = Math.sin(a);
     x = ce - ux * half + (nx * c - ux * si) * R; y = cn - uy * half + (ny * c - uy * si) * R;
     te = -nx * si - ux * c; tn = -ny * si - uy * c;
+    k = (R - turnSide * off) / R;
   }
   out.e = x + tn * off; out.n = y - te * off;
+  out.speed = g.v * k;
   const h = Math.atan2(te, tn) / RAD;
   out.heading = h < 0 ? h + 360 : h;
   return out;
@@ -157,8 +164,15 @@ function boxInside(b, e0, e1, n0, n1) {
  * @param {number} [o.localMid] the coastal state's MID, for the agents' MMSIs
  * @param {object} [o.guide]
  */
-export function createFleetAgents({ seed = 1, water, density = 'moderate', cap = AGENT_GUIDE.caps.desktop, keep = [], localMid = 412, guide = AGENT_GUIDE }) {
+export function createFleetAgents({ seed = 1, water, density = 'moderate', cap = AGENT_GUIDE.caps.desktop, keep = [], avoid = [], localMid = 412, guide = AGENT_GUIDE }) {
   const C = guide.cellM, scale = guide.scale[{ light: 0, moderate: 1, heavy: 2 }[density] ?? 1];
+  // MMSIs: each member of each group in any 64 × 64 cells (192 NM square) has its own, from a block
+  // of the coast's numbers, by a seeded shuffle of its cell and place in it.
+  const mmsiMul = ((cellHash(seed, 7, 7, 0x3a5) | 1) & 0x3ffff) | 1, mmsiAdd = cellHash(seed, 9, 9, 0x5c1) & 0x3ffff;
+  const mmsiOf = (cx, cy, k, j) => {
+    const i = (((((cx % 64) + 64) % 64) * 64 + (((cy % 64) + 64) % 64)) * 64 + k * 2 + j) & 0x3ffff;
+    return localMid * 1e6 + 700000 + ((Math.imul(i, mmsiMul) + mmsiAdd) & 0x3ffff);
+  };
   const cells = new Map();
   const W = 4;   // the density field's grain, in cells
 
@@ -238,11 +252,22 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
       };
       const cls = transponderClass('trawler', spec.L, rng);
       view.ais = cls ? staticData(view, cls, rng, localMid) : null;
+      if (view.ais) view.ais.mmsi = mmsiOf(cx, cy, k, j);
       g.members.push(view);
     }
     if (g.members.length === 2) { g.members[0].pair = g.members[1].id; g.members[1].pair = g.members[0].id; }
     g.offs = offs; g.reach = reach; g.gear = gear;
     return g;
+  }
+
+  /** Whether a member of the group lies on a ship of the traffic as the run starts (`avoid`). */
+  function clashesAtStart(g) {
+    const at = { e: 0, n: 0, heading: 0, speed: 0 };
+    for (const m of g.members) {
+      trackAt(g, 0, m.off, at);
+      for (const a of avoid) if (Math.hypot(at.e - a.e, at.n - a.n) < (a.L + m.spec.L) / 2 + 150) return true;
+    }
+    return false;
   }
 
   /** A cell's groups: drawn once from its own seed. */
@@ -260,6 +285,7 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
       if (!boxInside(g.box, cx * C + m, cx * C + C - m, cy * C + m, cy * C + C - m)) continue;
       if (groups.some((o) => boxesOverlap(o.box, g.box))) continue;
       if (!trackOK(g, g.offs, g.reach)) continue;
+      if (avoid.length && clashesAtStart(g)) continue;
       groups.push(g);
       craft += g.members.length;
     }
@@ -325,16 +351,18 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
       let s;
       if (g.P === 0) {
         s = entity('trawler', mulberry32(m.id), {
-          spec: m.spec, status: 'fishing', route: [[m.e, m.n], [m.e + Math.sin(m.heading * RAD) * 20, m.n + Math.cos(m.heading * RAD) * 20]],
+          spec: { ...m.spec }, status: 'fishing', route: [[m.e, m.n], [m.e + Math.sin(m.heading * RAD) * 20, m.n + Math.cos(m.heading * RAD) * 20]],
           loop: 'pingpong', dwell: 1e9, speedKn: 0, heading: m.heading
         });
       } else {
         const { route, wp } = trackRoute(g, t, m.off);
-        s = entity('trawler', mulberry32(m.id), { spec: m.spec, status: 'trawling', route, loop: 'loop', speedKn: g.v / KN, heading: m.heading });
+        s = entity('trawler', mulberry32(m.id), { spec: { ...m.spec }, status: 'trawling', route, loop: 'loop', speedKn: g.v / KN, heading: m.heading });
         s.wp = wp;
       }
+      // The traffic keeps its names apart: hers is the fleet's, whatever it was given on joining.
       traffic.add(s);
-      s.e = m.e; s.n = m.n; s.heading = m.heading;
+      s.spec.name = m.spec.name;
+      s.e = m.e; s.n = m.n; s.heading = m.heading; s.speed = m.speed;
       if (g.P === 0) { s.speed = s.targetSpeed = s.cruiseSpeed = 0; s.entryId = 'fishing-other-gear-150m'; }
       s.fleet = true; s.holdsCourse = true; s.gear = { ...m.gear }; s.ais = m.ais; s.agent = m.id;
       ships.push(s);
@@ -348,6 +376,28 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     return cpa < guide.cpaNm * NM && tcpa > 0 && tcpa < guide.tcpaMin * 60;
   };
 
+  /**
+   * Tier A on the same track as Tier B: each ship in the traffic is put where its member's track has it
+   * at t, at her own speed round the ends, so a pair stays 200 m abeam and none jumps on leaving.
+   */
+  function sync(t) {
+    for (const [g, ships] of promoted) {
+      for (let j = 0; j < ships.length; j++) {
+        const m = g.members[j], s = ships[j];
+        trackAt(g, t, m.off, m);
+        if (s.alive === false) continue;
+        s.e = m.e; s.n = m.n; s.heading = m.heading; s.speed = m.speed;
+        if (g.P !== 0) s.targetSpeed = m.speed;
+      }
+    }
+  }
+
+  const rangeOf = (own, ships) => {
+    let d = Infinity;
+    for (const s of ships) d = Math.min(d, Math.hypot(s.e - own.e, s.n - own.n));
+    return d;
+  };
+
   /** Tier A: in and out of the traffic, nearest first, within the cap. */
   function check(own, traffic, t) {
     let count = 0;
@@ -357,7 +407,7 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
         promoted.delete(g);
         continue;
       }
-      const d = Math.min(...ships.map((s) => Math.hypot(s.e - own.e, s.n - own.n)));
+      const d = rangeOf(own, ships);
       if (d > guide.demoteNm * NM && !ships.some((s) => risky(own, s))) {
         for (const s of ships) traffic.remove(s.id);
         promoted.delete(g);
@@ -367,11 +417,29 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     }
     for (const g of shown) {
       if (promoted.has(g)) continue;
-      if (count + g.members.length > guide.tierA) continue;
-      if (g.range < guide.promoteNm * NM || g.members.some((m) => risky(own, m))) {
-        promote(g, traffic, t);
-        count += g.members.length;
+      if (!(g.range < guide.promoteNm * NM || g.members.some((m) => risky(own, m)))) continue;
+      // Full: a nearer group takes the places of the furthest in the traffic that she is not closing,
+      // a whole group at a time, when they are further by a margin (no swapping back and forth).
+      if (count + g.members.length > guide.tierA) {
+        const out = [];
+        let room = guide.tierA - count;
+        const far = [...promoted].map(([p, ships]) => [p, ships, rangeOf(own, ships)])
+          .filter(([, ships, d]) => d > g.range + guide.swapM && !ships.some((s) => risky(own, s)))
+          .sort((a, b) => b[2] - a[2]);
+        for (const f of far) {
+          if (room >= g.members.length) break;
+          out.push(f);
+          room += f[1].length;
+        }
+        if (room < g.members.length) continue;
+        for (const [p, ships] of out) {
+          for (const s of ships) traffic.remove(s.id);
+          promoted.delete(p);
+          count -= ships.length;
+        }
       }
+      promote(g, traffic, t);
+      count += g.members.length;
     }
     return count;
   }
@@ -399,6 +467,7 @@ export function createFleetAgents({ seed = 1, water, density = 'moderate', cap =
     step(t, own, traffic, dt) {
       if (t - lastLook.t > guide.refreshS || Math.hypot(own.e - lastLook.e, own.n - lastLook.n) > guide.refreshM) look(own, t);
       place(own, t);
+      sync(t);
       checkClock += dt;
       if (checkClock >= 1) {
         checkClock = 0;

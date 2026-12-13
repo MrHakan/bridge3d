@@ -135,6 +135,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const units = new Map();      // ship id → { static, next, ship } or null (no AIS)
+  const mmsiOwner = new Map();  // MMSI → the vessel transmitting it (a fleet craft's agent id while she is in the traffic)
   const targets = new Map();    // mmsi → received target
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
   let pruneAt = 60;
@@ -147,6 +148,16 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     const cls = given ? (fit === 'none' ? null : ship.ais?.cls ?? null) : transponderClass(ship.spec.type, ship.spec.L, rng, fit);
     // Transponders start at a random point in their cycle.
     const u = cls ? { static: given ? ship.ais : staticData(ship, cls, rng, localMid), next: null, ship, rot: 0, hdg: null, t: null } : null;
+    // Two transmitters on one MMSI would show as one target jumping between them: the later one in
+    // sight takes the next free number (the same vessel back in the traffic keeps hers).
+    if (u) {
+      const who = ship.agent ?? ship.id;
+      let mmsi = u.static.mmsi;
+      while (mmsiOwner.has(mmsi) && mmsiOwner.get(mmsi) !== who) mmsi = mmsi % 1e6 === 999999 ? mmsi - 999999 : mmsi + 1;
+      if (mmsi !== u.static.mmsi) u.static = { ...u.static, mmsi };
+      mmsiOwner.set(mmsi, who);
+      u.who = who;
+    }
     units.set(ship.id, u);
     return u;
   }
@@ -219,7 +230,11 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
       // forgotten; one that comes back starts its cycle again with the same particulars.
       if (time >= pruneAt) {
         pruneAt = time + 60;
-        for (const [id, u] of units) if (u && u.t !== null && time - u.t > 300) units.delete(id);
+        for (const [id, u] of units) {
+          if (!u || u.t === null || time - u.t <= 300) continue;
+          // Her number stays hers (mmsiOwner) for when she comes back.
+          units.delete(id);
+        }
       }
       // Silent targets: lost after the guide's number of missed reports; dropped after the hold.
       for (const [mmsi, tgt] of targets) {
