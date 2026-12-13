@@ -25,7 +25,7 @@ exercise goes through the site's netplay (see *Multiplayer*).
 
 | Station | What it does |
 |---|---|
-| Window | The view ahead from inside an enclosed wheelhouse (framed raked windows, a console with live speed, heading and rudder repeaters, wing doors) over a detailed foredeck for each own ship, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B or the Binoculars button: a 7×50 field with a mil scale and the compass bearing of its centre; wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait; the land is textured from CC0 Poly Haven materials (procedural fallback in Lite FX). |
+| Window | The view ahead from inside an enclosed wheelhouse (framed raked windows, a console with live speed, heading and rudder repeaters, wing doors) over her own foredeck, with look-round (drag, Port/Ahead/Stbd/Astern) and binoculars (B or the Binoculars button: a 7×50 field with a mil scale and the compass bearing of its centre; wheel to zoom). Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait; the land is textured from CC0 Poly Haven materials (procedural fallback in Lite FX). |
 | ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain, sea and rain clutter (RAIN: the rain control, FTC), EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures. |
@@ -76,6 +76,29 @@ FX, none in Lite; `?models=hd|std|none` overrides it. Cargo decks are drawn as p
 on a cleaned deck, as Meshy turns such gear into lumps: the tanker's pipes, catwalk, manifold and hose
 cranes; the container ship's stacks of 40 ft boxes, hatch covers, lashing bridges and accommodation; the
 bulk carrier's hatch coamings and covers between its cranes; rails on all three.
+
+### Own ships
+
+Setup's **Own ship** list (or `?ship=`) holds eleven ships in three groups:
+
+- **Cargo ships:** container ship (220 m), Suezmax tanker (274 m), Kamsarmax bulk carrier (229 m), Moss
+  LNG carrier (290 m) and general cargo ship (95 m).
+- **Passenger ships:** cruise ship (294 m) and Ro-Pax ferry (140 m).
+- **Tugs and small craft:** harbour tug (32 m), stern trawler (38 m), pilot boat (17 m) and motor yacht (12 m).
+
+Each one handles, squats and loads as its type: her form coefficients, KG and free-surface correction,
+anchor gear and air draught are her own. The tug, cruise ship and small craft keep at least 90 % of their
+design draught in any loading. Each has a near deck of her own for the window:
+- the bulk carrier's hatch coamings and covers;
+- the Moss carrier's tank domes and pipe rack;
+- the cruise ship's mooring deck, far below a bridge set well forward;
+- the trawler's whaleback, and her working deck and gantry astern;
+- the pilot boat's fender collar and boarding platform;
+- the yacht's sun pad and bow rail.
+
+The trawler and the pilot boat have a compact wheelhouse, and the yacht a helm station. Tests check that
+the conning position's sightline stays clear (SOLAS V/22): the sea is in view from min(2 L, 500 m) ahead of
+the bow, 10° either side.
 
 ## Controls
 

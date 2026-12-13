@@ -509,6 +509,21 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  await step('own ships: the set-up\'s list in three groups; a Moss LNG carrier seen from her own bridge over her spheres', async () => {
+    // On the main page: a second tab's first 3D frames starve on a CI runner while this one renders.
+    const own = page;
+    await open(own, `${srv.url}?area=istanbul&layout=window&ship=lng&seed=3&density=light`);
+    await ready(own);
+    const groups = await own.$$eval('select[name="ship"] optgroup', (gs) => gs.map((g) => [g.label, g.children.length]));
+    assert.deepEqual(groups, [['Cargo ships', 5], ['Passenger ships', 2], ['Tugs and small craft', 4]]);
+    await own.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+    const seen = await own.evaluate(() => {
+      const s = bridge3d.session, { scene } = bridge3d.view3d.scene;
+      return { type: s.own.spec.type, L: s.own.spec.L, near: scene.getObjectByName('ownship-near')?.visible ?? false, cabin: scene.getObjectByName('wheelhouse')?.visible };
+    });
+    assert.deepEqual(seen, { type: 'lng', L: 290, near: true, cabin: true });
+  });
+
   // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
   // Çanakkale Strait to the debrief.
   group = 2;

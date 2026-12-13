@@ -19,7 +19,7 @@ import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, shipEcho } from './radar.js';
 import { TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
-import { OWN_SHIPS } from './fleet.js';
+import { OWN_SHIPS, OWN_SHIP_GROUPS } from './fleet.js';
 import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
@@ -51,7 +51,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.45';
+export const APP_VERSION = '0.15.47';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -124,7 +124,8 @@ function buildSetup() {
       <input type="radio" name="area" value="${a.id}" ${i === 0 ? 'checked' : ''} aria-describedby="area-caption">
       <span class="area-name">${esc(a.label)}</span>
     </label>`).join('');
-  f.elements.ship.innerHTML = Object.entries(OWN_SHIPS).map(([id, s]) => `<option value="${id}">${esc(s.label)}</option>`).join('');
+  f.elements.ship.innerHTML = OWN_SHIP_GROUPS.map(([group, label]) => `<optgroup label="${esc(label)}">${Object.entries(OWN_SHIPS)
+    .filter(([, s]) => s.group === group).map(([id, s]) => `<option value="${id}">${esc(s.label)}</option>`).join('')}</optgroup>`).join('');
   f.elements.density.innerHTML = DENSITIES.map((d) => `<option value="${d}">${d[0].toUpperCase() + d.slice(1)}</option>`).join('');
   f.elements.visibility.innerHTML = Object.entries(VISIBILITY).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
