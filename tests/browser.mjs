@@ -982,6 +982,19 @@ try {
         radar: [...document.querySelectorAll('#radar-panel [data-rout="lat"], #radar-panel [data-rout="lon"]')].map((x) => x.textContent).join(' ')
       };
     });
+    // No lane here, so no plan to start with: EDIT ON CHART starts one from own ship at the first click.
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.plan.route), null);
+    await page.click('#ecdis-panel [data-act="plan"]');
+    await page.click('#ecdis-panel [data-act="planEdit"]');
+    const box = await page.locator('#ecdis-panel .ec-chart > canvas').boundingBox();
+    const at = [box.x + 30, box.y + box.height - 30];
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.ec-chart > canvas'), at), true, 'the click is on open chart');
+    await page.mouse.click(...at);
+    const first = await page.evaluate(() => { const r = bridge3d.ecdis.state.plan.route, o = bridge3d.session.own; return r && { n: r.waypoints.length, names: r.waypoints.map((w) => w.name).join(), start: Math.hypot(r.waypoints[0].e - o.e, r.waypoints[0].n - o.n) }; });
+    assert.deepEqual(first && [first.n, first.names], [2, 'START,WP1']);
+    assert.ok(first.start < 1);
+    await page.click('#ecdis-panel [data-act="planEdit"]');
+    await page.click('#ecdis-panel [data-act="plan"]');
     // A plan ahead of her, on its second leg.
     await page.evaluate(async () => {
       const { buildRoute } = await import('./js/route.js');

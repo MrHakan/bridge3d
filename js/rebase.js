@@ -33,13 +33,16 @@ const SKIP = new Set(['spec', 'static', 'env', 'handling', 'record', 'area', 'sc
 
 /**
  * The frame a rebase moves to from own ship's latitude and longitude: its origin on the guide's grid.
- * Null for a position or grid that is not a number, or a latitude past the guide's `maxLat`.
+ * Null for a position or grid that is not a number, a latitude (hers or the frame's) past the guide's
+ * `maxLat`, or a longitude more than 540° either way.
  */
 export function rebaseFrame(lat, lon, gridDeg = REBASE_GUIDE.gridDeg) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !(gridDeg > 0) || !Number.isFinite(gridDeg)) return null;
+  // Her latitude and the frame's both, and a longitude within a turn of the date line either side.
+  if (Math.abs(lat) > REBASE_GUIDE.maxLat || Math.abs(lon) > 540) return null;
   const snap = (v) => Math.round(v / gridDeg) * gridDeg;
-  const lat0 = snap(lat);
-  return Math.abs(lat0) > REBASE_GUIDE.maxLat ? null : createProjection(lat0, snap(lon));
+  const lat0 = snap(lat), lon0 = snap(lon);
+  return Math.abs(lat0) > REBASE_GUIDE.maxLat || !Number.isFinite(lon0) ? null : createProjection(lat0, lon0);
 }
 
 /**

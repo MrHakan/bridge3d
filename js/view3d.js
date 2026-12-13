@@ -486,7 +486,6 @@ export async function createView3d({ host, entries, lite = false, models: models
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
     v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
-    v.holder.updateWorldMatrix(false, false);
     v.roll = roll;
   }
 
@@ -678,7 +677,6 @@ export async function createView3d({ host, entries, lite = false, models: models
       return;
     }
     const v = ownVisual;
-    v.holder.updateWorldMatrix(true, false);
     tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
@@ -753,7 +751,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
-    updateCamera();
+    // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
+    // render offset moves both a long way); on a fixed chart, after the agents, as it always was (their LOD
+    // and the MOB's smoke read the camera of the frame before).
+    const movingFrame = !!session.movingFrame;
+    if (movingFrame) updateCamera();
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -787,6 +789,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
+    if (!movingFrame) updateCamera();
     const outside = !!mobCinematic?.active;
     ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;

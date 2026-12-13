@@ -47,7 +47,7 @@ test('rebaseFrame: the origin on the guide\'s grid', () => {
   assert.ok(Math.abs(P.lat0 / g - Math.round(P.lat0 / g)) < 1e-9 && Math.abs(P.lon0 / g - Math.round(P.lon0 / g)) < 1e-9);
   assert.ok(Math.abs(P.lat0 - 36.05) <= g / 2 && Math.abs(P.lon0 + 19.96) <= g / 2);
   // No frame from a position or grid that is not a number, nor at a pole.
-  for (const args of [[NaN, 0], [36, Infinity], [36, -20, 0], [36, -20, -1], [89.99, 0], [-85, 10]]) assert.equal(rebaseFrame(...args), null);
+  for (const args of [[NaN, 0], [36, Infinity], [36, -20, 0], [36, -20, -1], [89.99, 0], [-85, 10], [80.01, 0], [36, 1e305], [36, -541]]) assert.equal(rebaseFrame(...args), null);
 });
 
 test('ocean: an encounter is placed from her alone, wherever the frame puts her (colreg3d\'s islet is not in the ocean)', () => {
@@ -145,7 +145,10 @@ for (const set of [{}, { visibility: 'fog', mob: 'inject' }, { visibility: 'bank
   assert.ok(b.s.frameRev >= 2, `moved ${b.s.frameRev} times`);
   assert.equal(b.at.length, a.at.length);
   for (let k = 0; k < a.at.length; k++) assert.ok(gap(a.at[k], b.at[k], 1) < 1e-3);
-  assert.deepEqual(rows(b.s), rows(a.s));
+  // The same rows to the score, and each clearance to a millimetre.
+  const ra = rows(a.s), rb = rows(b.s);
+  assert.deepEqual(rb.map((r) => r.slice(0, 4)), ra.map((r) => r.slice(0, 4)));
+  ra.forEach((r, i) => assert.ok(r[4] === rb[i][4] || Math.abs(r[4] - rb[i][4]) < 1e-3, `${r[0]}: ${r[4]} m against ${rb[i][4]} m`));
   assert.equal(b.s.result?.text, a.s.result?.text);
   if (set.mob) {
     assert.notEqual(b.s.mob.state, 'idle');
@@ -166,8 +169,22 @@ test('ocean: the NAVTEX warning drill has its station and its container, and the
   assert.ok(apart(was[0], ll(h)) < 1e-6 && apart(was[1], ll(h.rep)) < 1e-6);
 });
 
+test('ocean: a move it cannot make (a pole, a longitude far past the date line) touches nothing', async () => {
+  const area = await loadArea('ocean');
+  const s = createSession(area, { seed: 4, density: 'heavy' });
+  assert.equal(s.movingFrame, true);
+  for (let i = 0; i < 4 * 60 * 2; i++) s.step();
+  const P = s.projection, at = () => JSON.stringify([s.own.e, s.own.n, s.traffic.ships.map((t) => [t.e, t.n, t.route]), s.track.slice(-3)]);
+  const was = at();
+  let told = 0;
+  s.onRebase.push(() => told++);
+  for (const [lat, lon] of [[80.01, -25], [36, 1e305], [36, -1e300], [-89, 0]]) assert.equal(s.rebase(lat, lon), null, `${lat}, ${lon}`);
+  assert.equal(at(), was);
+  assert.ok(s.projection === P && s.frameRev === 0 && told === 0);
+});
+
 /** The debrief's rows: which ship, how it ended, the timing of her order, the score and the clearance (m). */
-const rows = (s) => summariseEncounters(s.encounters).map((r) => [r.id, r.outcome, r.timing, r.score?.total, Math.round(r.clearance)]);
+const rows = (s) => summariseEncounters(s.encounters).map((r) => [r.id, r.outcome, r.timing, r.score?.total ?? null, r.clearance]);
 
 test('ocean: a northbound passage with the guide\'s moves ends as one without them; distances by the new frame\'s scale', async () => {
   const area = await loadArea('ocean');
@@ -184,9 +201,19 @@ test('ocean: a northbound passage with the guide\'s moves ends as one without th
   const a = run(false), b = run(true);
   assert.ok(b.frameRev >= 1 && b.projection.lat0 !== a.projection.lat0, 'a move to another latitude');
   const ra = rows(a), rb = rows(b);
-  // The same ships, outcomes, timings and grades; a clearance within the scale's change and a metre or two.
+  // The same ships, outcomes and timings; for each encounter that ended, the same score and a clearance within
+  // the scale's change and a metre or two. One still open is scored on where the ships are now, by the
+  // new frame's scale: within two points.
   assert.deepEqual(rb.map((r) => r.slice(0, 3)), ra.map((r) => r.slice(0, 3)));
-  for (const [i, r] of ra.entries()) if (r[1] !== 'open') assert.ok(Math.abs(rb[i][4] - r[4]) <= 3 + r[4] * 0.005, `${r[0]}: ${r[4]} m against ${rb[i][4]} m`);
+  const closed = ra.filter((r) => r[1] !== 'open');
+  assert.ok(closed.length > 0 && closed.some((r) => Number.isFinite(r[3])), 'a scored encounter that ended');
+  for (const [i, r] of ra.entries()) {
+    const [, , , score, c] = rb[i];
+    if (r[1] === 'open') { assert.ok(Math.abs(score - r[3]) <= 2, `${r[0]} (open): ${r[3]} against ${score}`); continue; }
+    assert.equal(score, r[3], `${r[0]}: the score`);
+    assert.ok(Number.isFinite(r[4]) && Number.isFinite(c), `${r[0]}: a clearance in both`);
+    assert.ok(Math.abs(c - r[4]) <= 3 + r[4] * 0.005, `${r[0]}: ${r[4]} m against ${c} m`);
+  }
   assert.equal(b.result?.text, a.result?.text);
 });
 
@@ -228,6 +255,7 @@ test('an area with a fixed chart never moves its frame, whatever the set-up asks
   // Nor when it is asked: nothing moves and no one is told.
   const at = s.traffic.ships.map((t) => [t.e, t.n]);
   s.onRebase.push(() => assert.fail('told of a move'));
+  assert.equal(s.movingFrame, false);
   assert.equal(s.rebase(36.5, -23), null);
   assert.deepEqual(s.traffic.ships.map((t) => [t.e, t.n]), at);
   assert.equal(s.frameRev, 0);

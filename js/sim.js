@@ -810,6 +810,9 @@ export function createSession(area, opts = {}) {
     // Still the frame she is in (the grid's cell): nothing to move.
     if (!to || (to.lat0 === s.projection.lat0 && to.lon0 === s.projection.lon0)) return null;
     const T = frameShift(s.projection, to);
+    // A map that is not all numbers (a longitude far past the date line) would move nothing well: refuse it
+    // before the first position is touched.
+    if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, s.passage]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
@@ -824,6 +827,8 @@ export function createSession(area, opts = {}) {
   // whose stations share the host's frame, nor with a fishing fleet, whose agents keep their own.
   const rebases = !net && !agents && !!scenario.rebases;
   const rebaseM = rebases ? o.rebaseM ?? REBASE_GUIDE.radiusM : 0;
+  /** Whether this session's frame can move (the 3D window places the camera first where it does). */
+  s.movingFrame = rebases;
 
   /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
   s.end = (text) => s.result ?? finish('ended', text);

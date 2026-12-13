@@ -633,9 +633,16 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     syncForm();
   });
   canvas.addEventListener('pointerup', (ev) => {
-    if (drag && !drag.moved && st.plan.editing && st.plan.route) {
+    if (drag && !drag.moved && st.plan.editing && (st.plan.route || session?.own)) {
       // A click on open chart inserts a waypoint after the selected one.
-      if (drag.wp < 0) {
+      if (drag.wp < 0 && !st.plan.route) {
+        // No plan yet (an area with no lane to plan along): the first click starts one from own ship.
+        const r = canvas.getBoundingClientRect();
+        const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
+        setRoute(buildRoute([{ e: session.own.e, n: session.own.n, name: 'START' }, { e, n, name: 'WP1' }], { name: 'Route' }));
+        st.plan.selected = 1;
+        paintPlan();
+      } else if (drag.wp < 0) {
         const r = canvas.getBoundingClientRect();
         const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
         const at = st.plan.selected + 1;

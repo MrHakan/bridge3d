@@ -414,7 +414,17 @@ function buildPolarDiscGeometry(THREE, rMin, rMax, angSegs, radSegs) {
 
 /* ── Layer 2: 3D wind-slanted rain streaks (GPU-wrapped camera volume) ─── */
 
-function createRainLayer(THREE, lite) {
+/** A rain shell's phase in its box (0–1 per axis): its travel less the camera's position, wrapped in doubles. */
+export const rainPhase = (out, travel, camPos, box) => out.set(wrapMod(travel.x - camPos.x, box.x) / box.x,
+  wrapMod(travel.y - camPos.y, box.y) / box.y, wrapMod(travel.z - camPos.z, box.z) / box.z);
+
+/**
+ * Rain streaks in two shells round the camera. Drawn camera-relative: with the frame's render offset the
+ * camera can be hundreds of kilometres from the scene's origin, where a float32 is a few centimetres coarse
+ * and a near streak is narrower than that. The shells' phase (their travel less the camera's position, over
+ * the box) is wrapped here in doubles for the same reason. Exported for tests.
+ */
+export function createRainLayer(THREE, lite) {
   const count = lite ? 720 : 2800;
   const nearFrac = lite ? 0.70 : 0.62;
   const rng = mulberry32(0x52a14f03);
@@ -452,8 +462,8 @@ function createRainLayer(THREE, lite) {
   const uniforms = {
     uCamPos: { value: new THREE.Vector3() },
     uRainVel: { value: rainVel },
-    uTravelNear: { value: travelNear },
-    uTravelMid: { value: travelMid },
+    uPhaseNear: { value: new THREE.Vector3() },
+    uPhaseMid: { value: new THREE.Vector3() },
     uBoxNear: { value: BOX_NEAR },
     uBoxMid: { value: BOX_MID },
     uRain: { value: 0 },
@@ -473,8 +483,8 @@ function createRainLayer(THREE, lite) {
 
       uniform vec3 uCamPos;
       uniform vec3 uRainVel;
-      uniform vec3 uTravelNear;
-      uniform vec3 uTravelMid;
+      uniform vec3 uPhaseNear; // fract((travel - camera) / box), from JS
+      uniform vec3 uPhaseMid;
       uniform vec3 uBoxNear;
       uniform vec3 uBoxMid;
       uniform float uRain;
@@ -492,11 +502,12 @@ function createRainLayer(THREE, lite) {
         vUv = uv;
         float isMid = aParams.x;
         vec3 box = mix(uBoxNear, uBoxMid, isMid);
-        vec3 travel = mix(uTravelNear, uTravelMid, isMid);
-        vec3 rel = fract(aOrigin + (travel - uCamPos) / box) - 0.5;
-        vec3 center = uCamPos + rel * box;
+        vec3 rel = fract(aOrigin + mix(uPhaseNear, uPhaseMid, isMid)) - 0.5;
+        // From the camera: small numbers wherever the camera is.
+        vec3 offset = rel * box;
+        float centerY = uCamPos.y + offset.y;
 
-        vec3 toCam = uCamPos - center;
+        vec3 toCam = -offset;
         float dist = length(toCam);
         vec3 viewDir = toCam / max(0.001, dist);
         vec3 streakDir = normalize(uRainVel);
@@ -509,14 +520,14 @@ function createRainLayer(THREE, lite) {
         float screenW = min(dist * uPixelScale * 1.75, mix(0.075, 0.16, isMid) * uFovScale);
         float w = max(worldW, screenW);
 
-        vec3 wpos = center + side * (position.x * w) + streakDir * (position.y * len);
+        vec3 rpos = offset + side * (position.x * w) + streakDir * (position.y * len);
 
         float nearFade = isMid < 0.5
           ? smoothstep(2.6, 5.8, dist)
           : smoothstep(10.0, 22.0, dist);
         float boxEdge = max(abs(rel.x), max(abs(rel.y), abs(rel.z)));
         float boxFade = 1.0 - smoothstep(0.32, 0.49, boxEdge);
-        float seaFade = smoothstep(-0.4, 1.8, center.y);
+        float seaFade = smoothstep(-0.4, 1.8, centerY);
         float fogAmt = smoothstep(uFogNear * 0.25, uFogFar * 0.85, dist);
 
         float dayAlpha = mix(0.28, 0.56, uRain) * mix(1.0, 0.66, isMid);
@@ -524,7 +535,8 @@ function createRainLayer(THREE, lite) {
         vAlpha = mix(nightAlpha, dayAlpha, uDayMix) * aParams.w * nearFade * boxFade * seaFade * (1.0 - fogAmt);
         vFog = fogAmt;
 
-        gl_Position = projectionMatrix * viewMatrix * vec4(wpos, 1.0);
+        // The view's rotation only: the camera is at rpos's origin.
+        gl_Position = projectionMatrix * vec4((viewMatrix * vec4(rpos, 0.0)).xyz, 1.0);
       }
     `,
     fragmentShader: /* glsl */`
@@ -570,6 +582,11 @@ function createRainLayer(THREE, lite) {
     reset() {
       travelNear.set(0, 0, 0);
       travelMid.set(0, 0, 0);
+    },
+    /** The camera is about to jump by (dx, dz) with the scene (the render offset's reset): the rain stays put. */
+    shift(dx, dz) {
+      travelNear.x = wrapMod(travelNear.x + dx, BOX_NEAR.x); travelNear.z = wrapMod(travelNear.z + dz, BOX_NEAR.z);
+      travelMid.x = wrapMod(travelMid.x + dx, BOX_MID.x); travelMid.z = wrapMod(travelMid.z + dz, BOX_MID.z);
     },
     update(info, camPos, fogColor, pixelScale, fovScale) {
       const rain = info.rain;
@@ -617,6 +634,8 @@ function createRainLayer(THREE, lite) {
       );
 
       uniforms.uCamPos.value.copy(camPos);
+      rainPhase(uniforms.uPhaseNear.value, travelNear, camPos, BOX_NEAR);
+      rainPhase(uniforms.uPhaseMid.value, travelMid, camPos, BOX_MID);
       uniforms.uRain.value = rain;
       uniforms.uDayMix.value = info.dayMix;
       uniforms.uFogNear.value = info.fogNear;
@@ -1476,6 +1495,7 @@ export function createWeather3d({ THREE, scene, camera, lite = false }) {
     },
     shift(dx, dz) {
       bowSpray.shift(dx, dz);
+      rainLayer.shift(dx, dz);
     },
     update(info) {
       if (!info) return;
