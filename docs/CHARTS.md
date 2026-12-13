@@ -143,6 +143,57 @@ scripts/fetch-gibraltar.sh                        # into ~/Projects/_work/bridge
 node --max-old-space-size=8000 scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
 ```
 
+## Dover Strait
+
+Built by the same pipeline (`DOVER` settings), from outside the CALDOVREP line
+off North Foreland to south-west of the Varne (50.80–51.40°N, 1.00–2.20°E,
+84 × 67 km):
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights, wrecks | OpenStreetMap (ODbL) | As for Istanbul. |
+| Traffic separation scheme | OpenStreetMap (ODbL) | The charted scheme. The main lanes run north-east and south-west (the chart's `north` lane is the south-west-bound one); the inshore lanes are kept as `local`. |
+| Depths | EMODnet DTM (CC BY 4.0) | EMODnet's throughout, to chart datum, tapered only within 600 m of the shore (`shoreTaperM`) so the Varne, the Ridge, the Goodwin Sands and the Sandettie keep their shoals. The runtime grid is 100 m, the soundings sit 900 m apart and the contours are simplified to 12 m. |
+| The Downs anchorage | The exercise's | OpenStreetMap charts none inside the Goodwin Sands. |
+
+The axis runs midway between the two main lanes (`axisLine`). The passage
+starts in the south-west-bound lane 3.5 km before the CALDOVREP line and ends
+south-west of the Varne (about 50 km).
+
+The tide (`js/tide.js`) is an exercise model, not a prediction: one
+semi-diurnal constituent (12 h 25 min) between Dover's mean high and low water
+at springs (6.8 / 0.8 m) or neaps (5.3 / 2.1 m), and a stream that runs
+north-east fastest at HW Dover +2 (2.6 kn springs, 1.8 neaps) and south-west at
+HW −4 (2.9 and 2.0 kn), slack about HW −1 and +5. The seed picks springs or
+neaps and the time of HW; the stream scales and turns the area's current shape
+(strongest where the strait narrows, slacker towards the shores), and the
+height of tide is added to the charted depths under her keel. The briefing
+gives the tide and the stream at the start. The Varne lies under the
+south-west-bound lane's centre line: lane ships pass either side of it, and
+the passage plan the exercise starts with is left on the line for the officer
+to amend.
+
+The traffic: lane ships (10, 16, 22 by density), two ro-pax ferries of
+180–215 m at 18–22 kn on Dover–Calais and Dover–Dunkirk along OpenStreetMap's
+routes, a few ships in the Downs and Boulogne trawlers between the lanes and
+the shore.
+
+CALDOVREP (IMO MSC.85(70); MGN 364): south-west-bound ships report to Dover
+Coastguard on channel 11 not later than the line from North Foreland
+(51°23′N 001°27′E) to the French–Belgian border (51°05′N 002°33′E);
+north-east-bound ships to Gris Nez Traffic on channel 13 before the line from
+the Royal Sovereign light tower through the Bassurelle buoy to the French
+coast. Dover Coastguard (MRCC Dover, MMSI 002320010) keeps the VHF DSC watch;
+Niton NAVTEX (K, 518 kHz, from 0140 UTC every 4 h) the broadcasts, with the
+UK's WZ coastal warnings.
+
+To rebuild:
+
+```sh
+scripts/fetch-dover.sh                            # into ~/Projects/_work/bridge3d/src-dover
+node --max-old-space-size=8000 scripts/build-areas.mjs dover --src ~/Projects/_work/bridge3d/src-dover
+```
+
 ## Singapore Strait
 
 Built by the same pipeline (`SINGAPORE` settings), from west of the Phillip

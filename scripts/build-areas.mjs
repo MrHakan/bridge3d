@@ -5,12 +5,13 @@
 //   node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
 //   node scripts/build-areas.mjs canakkale --src ~/Projects/_work/bridge3d/src-canakkale
 //   node scripts/build-areas.mjs gibraltar --src ~/Projects/_work/bridge3d/src-gibraltar
+//   node scripts/build-areas.mjs dover --src ~/Projects/_work/bridge3d/src-dover
 //
-// The sources come from scripts/fetch-istanbul.sh, fetch-canakkale.sh and
-// fetch-gibraltar.sh (OSM coastline and seamarks, EMODnet DTM). Depths inside
+// The sources come from scripts/fetch-istanbul.sh, fetch-canakkale.sh,
+// fetch-gibraltar.sh and fetch-dover.sh (OSM coastline and seamarks, EMODnet DTM). Depths inside
 // the Turkish Straits are MODELLED from the distance to the OSM coastline and an
 // along-strait axis depth profile, then blended into the EMODnet DTM offshore;
-// the Strait of Gibraltar's are EMODnet's. All are approximate and must never
+// the Straits of Gibraltar's and Dover's are EMODnet's. All are approximate and must never
 // be used for navigation.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -321,6 +322,45 @@ const GIBRALTAR = {
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
 };
 
+/* ── Dover Strait (EMODnet depths, the charted scheme) ───────────────────── */
+
+/**
+ * The Dover Strait from inside the CALDOVREP line (North Foreland to the French–Belgian border) to
+ * south-west of the Varne: a strait 33 km wide with the scheme down its middle, so the axis is drawn
+ * between the two main lanes (axisLine). EMODnet's depths keep the Varne and the Ridge, which lie in
+ * and beside the south-west-going lane.
+ */
+const DOVER = {
+  id: 'dover', label: 'Dover Strait',
+  origin: { lat: 51.08, lon: 1.55 },
+  bounds: { e0: -38000, e1: 45000, n0: -31000, n1: 35500 },
+  axisDepth: () => 40,
+  outside: () => true,
+  wide: true,
+  // The North Downs behind the cliffs and the Boulonnais: land up to 200 m.
+  landMax: 200,
+  // Midway between the main lanes, north-east to south-west.
+  axisLine: [[51.376, 1.973], [51.307, 1.887], [51.237, 1.806], [51.188, 1.738], [51.148, 1.688], [51.084, 1.616], [51.022, 1.516],
+    [50.960, 1.416], [50.913, 1.352], [50.846, 1.281], [50.800, 1.230]],
+  axisSmoothW: 8,
+  // The Varne, the Ridge, the Goodwin Sands and the Sandettie lie offshore: EMODnet's depths over them,
+  // the shore taper only within 600 m of the coast.
+  shoreTaperM: 600,
+  // The main lanes, OpenStreetMap ways in the order of their flow: south-west-going on the English side,
+  // north-east-going on the French; the scheme's other lanes are kept as charted, as 'local' lanes.
+  laneWays: { north: [129924698], south: [150972342, 129924700] },
+  laneNames: { north: 'south-west-bound', south: 'north-east-bound' },
+  bridges: {},
+  // The Downs, inside the Goodwin Sands off Deal (OpenStreetMap charts no anchorage there).
+  anchorages: [
+    { name: 'The Downs', ring: [[51.265, 1.415], [51.265, 1.462], [51.195, 1.462], [51.195, 1.415]], info: 'Exercise anchorage, approximate' }
+  ],
+  // The Flemish banks' many small rings: wider soundings and looser contours than Gibraltar's.
+  tss: 'charted', gridFactor: 4, soundCell: 900, contourTol: 12,
+  depthNote: 'Depths are EMODnet\'s throughout (to chart datum), with a taper within 600 m of the shore where its cells read too shallow.',
+  notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
+};
+
 /* ── Singapore Strait (GEBCO depths, the charted scheme) ─────────────────── */
 
 /**
@@ -624,7 +664,9 @@ function buildStrait(src, cfg) {
       const em = emod(lat, lon);
       if (land[k] > 0 && cfg.outside?.(lat, lon)) {
         // Open sea outside the strait: EMODnet, with a shore taper where its coarse cells read too shallow.
-        seabed[k] = -Math.max(1.2 + 0.02 * Math.min(land[k], 1000), em < 0 ? -em : 0);
+        // Where the area has banks offshore (shoreTaperM), the taper fades out beyond that distance.
+        const floor = 1.2 + 0.02 * Math.min(land[k], 1000), T = cfg.shoreTaperM, w = T ? smooth(T, 2 * T, land[k]) : 0;
+        seabed[k] = -Math.max(floor * (1 - w) + 0.5 * w, em < 0 ? -em : 0);
       } else if (land[k] > 0) {
         const d = land[k];
         const ax = cfg.axisDepth(lat, lon);
@@ -897,7 +939,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  const straits = ['istanbul', 'canakkale', 'gibraltar', 'singapore'];
+  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore'];
   if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
     throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
@@ -906,6 +948,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (id === 'istanbul') buildStrait(src, ISTANBUL);
     else if (id === 'canakkale') buildStrait(srcAt >= 0 ? src : `${src}-canakkale`, CANAKKALE);
     else if (id === 'gibraltar') buildStrait(srcAt >= 0 ? src : `${src}-gibraltar`, GIBRALTAR);
+    else if (id === 'dover') buildStrait(srcAt >= 0 ? src : `${src}-dover`, DOVER);
     else if (id === 'singapore') buildStrait(srcAt >= 0 ? src : `${src}-singapore`, SINGAPORE);
     else throw new Error(`Unknown area ${id}`);
   }

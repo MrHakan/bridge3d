@@ -18,9 +18,10 @@ const istanbul = load('istanbul');
 const canakkale = load('canakkale');
 const gibraltar = load('gibraltar');
 const singapore = load('singapore');
+const dover = load('dover');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'singapore', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
   assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
@@ -252,6 +253,48 @@ test('Gibraltar: eastbound from the Atlantic in the scheme with the east-going c
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(36.0, -5.34)).dist) }), true);
 });
 
+test('Dover: south-west in the south-west-going lane, across the ferries, with the tide', () => {
+  const sc = dover.scenario, ax = sc.axis, o = dover.chart.origin;
+  const P = (lat, lon) => [(lon - o.lon) * 60 * 1852 * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * 60 * 1852];
+  // The charted scheme: the main lanes named by the way they run, the inshore lanes kept as local.
+  assert.notEqual(dover.chart.tss.source, 'exercise');
+  assert.deepEqual(sc.tss.lanes.filter((l) => l.direction !== 'local').map((l) => [l.direction, l.bound]).sort(), [['north', 'south-west-bound'], ['south', 'north-east-bound']]);
+  const sw = sc.tss.lanes.find((l) => l.bound === 'south-west-bound').line;
+  assert.ok(sw.at(-2) < sw[0] && sw.at(-1) < sw[1], 'the south-west-bound lane runs south-west');
+  // She starts just outside the CALDOVREP line (North Foreland to the French–Belgian border), heading south-west.
+  const s = createSession(dover, { seed: 3 }), own = s.own;
+  const [ae, an] = P(51 + 23 / 60, 1 + 27 / 60), [be, bn] = P(51 + 5 / 60, 2 + 33 / 60);
+  assert.ok((be - ae) * (own.n - an) - (bn - an) * (own.e - ae) > 0, 'north-east of the line');
+  assert.ok(own.heading > 195 && own.heading < 235, `heading ${own.heading.toFixed(1)}`);
+  assert.ok(dover.depthAt(own.e, own.n) > 25, 'in deep water');
+  // The Varne keeps its shoal (EMODnet's, not the shore taper's).
+  assert.ok(dover.depthAt(...P(50.976, 1.343)) < 8, 'the Varne');
+  // The tide: springs or neaps from the seed, a stream that turns, the height of tide under her keel.
+  assert.ok(s.tide && ['springs', 'neaps'].includes(s.tide.range));
+  const one = (t) => { s.tideClock.t = t; return s.own.env.current(own.e, own.n); };
+  const hw = s.tide.hwS;
+  const [fe, fn] = one(hw + 2 * 3600), [ee, en] = one(hw - 4 * 3600);
+  assert.ok(fe > 0 && fn > 0, 'north-east-going at HW +2');
+  assert.ok(ee < 0 && en < 0, 'south-west-going at HW −4');
+  assert.ok(Math.hypot(ee, en) <= 2.9 * KN + 1e-9);
+  s.tideClock.t = 0;
+  assert.equal(sc.narrow, false);
+  // Two ro-pax crossings (Dover–Calais, Dover–Dunkirk), the busiest scheme, the Downs.
+  const heavy = createSession(dover, { seed: 5, density: 'heavy' }).traffic.ships;
+  const ferries = heavy.filter((t) => t.spec.type === 'ferry');
+  assert.equal(ferries.length, 2);
+  assert.ok(ferries.every((t) => t.spec.L >= 180 && !t.hsc), 'ro-pax ferries');
+  assert.ok(heavy.filter((t) => t.routeKey?.startsWith('lane')).length >= 14, 'lane ships');
+  assert.ok(heavy.some((t) => t.status === 'anchored'), 'ships in the Downs');
+  // Lane ships pass either side of the Varne, never over it.
+  for (const t of heavy.filter((x) => x.routeKey === 'lane1')) {
+    for (const [e, n] of t.route) assert.ok(dover.depthAt(e, n) > 12, `${t.name} at ${e.toFixed(0)},${n.toFixed(0)}`);
+  }
+  // Done south-west of the Varne, not before.
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(51.0, 1.42)).dist) }), false);
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(50.90, 1.22)).dist) }), true);
+});
+
 test('Singapore: eastbound through the Phillip Channel against the west-going stream, across the Batam ferries', () => {
   const sc = singapore.scenario, ax = sc.axis, o = singapore.chart.origin;
   const P = (lat, lon) => [(lon - o.lon) * 60 * 1852 * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * 60 * 1852];
@@ -288,7 +331,7 @@ test('Singapore: eastbound through the Phillip Channel against the west-going st
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(1.25, 104.06)).dist) }), true);
 });
 
-for (const area of [istanbul, canakkale, gibraltar, singapore]) {
+for (const area of [istanbul, canakkale, gibraltar, dover, singapore]) {
   test(`${area.id}: lane warnings follow the scheme`, () => {
     const sc = area.scenario;
     for (const dir of ['north', 'south']) {
@@ -323,7 +366,7 @@ for (const area of [istanbul, canakkale, gibraltar, singapore]) {
 
   test(`${area.id}: ferries cross in water deep enough all the way and start afloat`, () => {
     const sc = area.scenario;
-    assert.ok(sc.ferryRoutes.length >= (area.id === 'istanbul' ? 4 : 3), `${sc.ferryRoutes.length} routes`);
+    assert.ok(sc.ferryRoutes.length >= (area.id === 'istanbul' ? 4 : area.id === 'dover' ? 2 : 3), `${sc.ferryRoutes.length} routes`);
     for (const route of sc.ferryRoutes) {
       for (const [e, n] of [route[0], route[route.length - 1]]) {
         for (let y = -50; y <= 50; y += 5) for (let x = -50; x <= 50; x += 5) {
@@ -414,7 +457,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [fictional, istanbul, canakkale, gibraltar, singapore]) {
+  for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -443,7 +486,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [fictional, istanbul, canakkale, gibraltar, singapore]) {
+for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });

@@ -23,21 +23,22 @@ test('the start chart frames every area, the straits where they lie and the trai
     assert.ok(L.frames[id].x > L.overview.x + L.overview.w);
   }
   assert.ok(L.frames.fictional.y + L.frames.fictional.h < L.frames.imazu.y);
-  // The Straits of Gibraltar and Singapore in insets along the overview's lower-left corner, each at its
-  // own true shape, clear of each other, the straits' frames and the scale bar.
+  // The Straits of Gibraltar and Dover in insets along the overview's lower-left corner, Singapore's in its
+  // upper-left, each at its own true shape, clear of each other, the straits' frames and the scale bar.
   const apart = (a, b) => a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y;
-  const g = L.frames.gibraltar, sg = L.frames.singapore;
+  const g = L.frames.gibraltar, dv = L.frames.dover, sg = L.frames.singapore;
   assert.ok(g.x - L.overview.x < 10 && L.overview.y + L.overview.h - (g.y + g.h) < 10, 'lower-left corner');
-  assert.ok(sg.x > g.x + g.w && sg.y === g.y, 'Singapore beside Gibraltar');
-  for (const id of ['gibraltar', 'singapore']) {
+  assert.ok(dv.x > g.x + g.w && dv.y === g.y, 'Dover beside Gibraltar');
+  assert.ok(sg.x - L.overview.x < 10 && sg.y - L.overview.y < 10, 'Singapore in the upper-left corner');
+  for (const id of ['gibraltar', 'dover', 'singapore']) {
     const f = L.frames[id], [fw, fs, fe, fn] = previews.insets[id].frame;
     assert.ok(f.far && inside(f, L.overview), id);
     assert.ok(Math.abs(f.w / f.h - ((fe - fw) * Math.cos(((fs + fn) / 2) * Math.PI / 180)) / (fn - fs)) < 1e-9, id);
     assert.ok(apart(f, L.frames.canakkale) && apart(f, L.frames.istanbul), id);
     assert.ok(f.w >= 80 && f.h >= 80, `${id} ${f.w}×${f.h}`);
   }
-  assert.ok(apart(g, sg));
-  assert.ok(sg.x + sg.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
+  assert.ok(apart(g, dv) && apart(dv, sg) && apart(g, sg));
+  assert.ok(dv.x + dv.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
   assert.equal(L.width, START_CHART.width);
 });
 
@@ -56,7 +57,7 @@ test('previews.json stays small and carries each strait\'s own coastline and the
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
   assert.ok(size < 40_000, `${size} bytes`);
   assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0);
-  for (const id of ['gibraltar', 'singapore']) {
+  for (const id of ['gibraltar', 'dover', 'singapore']) {
     assert.ok(previews.insets[id].land.length > 0, id);
     assert.deepEqual(previews.insets[id].lanes.map((l) => l.direction).sort(), ['north', 'south'], id);
   }

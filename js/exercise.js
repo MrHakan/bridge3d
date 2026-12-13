@@ -115,6 +115,11 @@ export function briefing(session, ctx = {}) {
   if (sat?.drill) {
     tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6; the master has the conn while you are there): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
   }
+  const td = session.tide;
+  if (td) {
+    const c = td.cfg;
+    tasks.splice(1, 0, `Work the tide: the stream runs ${c.floodTo} from about HW ${c.port} −1 h to +5 h, ${c.ebbTo} the rest of the cycle, up to ${td.range === 'springs' ? c.springs.ebb : c.neaps.ebb} kn here today, and turns during the passage. Depths on the chart are to chart datum: the water under her keel is the charted depth plus the height of tide, so check the Varne and the banks against her draught at the time she is over them. The Varne (about 4 m at chart datum) lies under the south-west-going lane's centre line, and the plan the exercise starts with follows that line: amend it to pass north-west or south-east of the bank.`);
+  }
   const dt = dscTask(session.dsc);
   if (dt) tasks.splice(1, 0, dt);
   const vt = vtsTask(session.vts);
@@ -148,6 +153,7 @@ export function briefing(session, ctx = {}) {
     ['Sea', session.sea.label],
     ['Rain', session.weather?.label ?? 'None'],
     ['Wind', windKn ? `${String(windFrom).padStart(3, '0')}° ${Math.round(windKn)} kn` : 'Calm'],
+    ...(session.tide ? [['Tide', session.tide.describe(session.tideClock.t)]] : []),
     ['Traffic', o.density[0].toUpperCase() + o.density.slice(1)],
     ['AIS', o.ais === 'none' ? 'None (radar only)' : 'Carried as required'],
     ['Water density', `${c.rho.toFixed(3)} t/m³`]

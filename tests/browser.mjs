@@ -1606,6 +1606,39 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="dover"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="dover"])');
+    assert.match(await page.textContent('#area-caption'), /CALDOVREP.*tide/);
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-conditions'), /Tide(Springs|Neaps): HW Dover \d{4} UTC/);
+    assert.match(await page.textContent('#briefing-tasks'), /Work the tide.*Varne/);
+    assert.match(await page.textContent('#briefing-tasks'), /CALDOVREP.*DOVER COASTGUARD on channel 11/);
+    await startBriefed(page);
+    await ready(page);
+    const s = await page.evaluate(() => {
+      const ss = bridge3d.session, o = ss.own, hw = ss.tide.hwS, at = (t) => { ss.tideClock.t = t; return ss.own.env.current(o.e, o.n); };
+      const flood = at(hw + 7200), ebb = at(hw - 4 * 3600), t0 = ss.time;
+      ss.tideClock.t = t0;
+      return {
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
+        lanes: bridge3d.area.chart.tss.lanes.filter((l) => l.direction !== 'local').length,
+        ferries: ss.traffic.ships.filter((t) => t.spec.type === 'ferry').length,
+        turns: flood[1] > 0 && ebb[1] < 0
+      };
+    });
+    assert.deepEqual(s, { area: 'dover', name: 'Dover Strait', lanes: 2, ferries: 2, turns: true });
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'dover-bridge.png');
+  });
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

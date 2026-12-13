@@ -1,8 +1,8 @@
 /* ── Start screen chart ────────────────────────────────────────────────
    The New session dialog's area chooser, drawn as a chart-folio index: the
    Sea of Marmara with the Istanbul and Çanakkale charts framed where they
-   lie, insets along its lower-left corner for the Straits of Gibraltar and
-   Singapore (as a chart sets a distant area in an inset), and beside it a "Training waters"
+   lie, insets along its lower-left and upper-left corners for the Straits of
+   Gibraltar, Dover and Singapore (as a chart sets a distant area in an inset), and beside it a "Training waters"
    column with the fictional strait and the open sea of the Imazu cases. The frames themselves are radio
    inputs laid over the canvas (js/main.js); this module only lays out and
    draws. Data: data/areas/previews.json (scripts/build-previews.mjs). */
@@ -37,8 +37,8 @@ export const START_NIGHT_COLOURS = Object.freeze({
 const COS = Math.cos(40.65 * Math.PI / 180);
 const MARGIN_DEG = 0.32;
 const MIN_FRAME = Object.freeze({ w: 50, h: 64 });
-/** The far insets' height on the overview (px) and their margin from its edge. */
-const FAR_INSET = Object.freeze({ h: 96, margin: 6 });
+/** The far insets' height on the overview (px), their margin from its edge and the width kept clear for the scale bar. */
+const FAR_INSET = Object.freeze({ h: 96, margin: 6, scaleBar: 120 });
 
 /**
  * Where everything sits on a chart of w by h CSS pixels: the overview's projection, each
@@ -67,13 +67,16 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
     const fy = Math.max(ov.y + 2, Math.min(ov.y + ov.h - fhPx - 2, (y0 + y1 - fhPx) / 2));
     frames[id] = { x: fx, y: fy, w: fwPx, h: fhPx };
   }
-  // Areas far off the overview: insets along its lower-left corner, each at its own true shape.
-  let fx = ov.x + FAR_INSET.margin;
+  // Areas far off the overview: insets along its lower-left corner, each at its own true shape, clear
+  // of the scale bar; those that do not fit there go along its upper-left corner, over Thrace.
+  const rows = [ov.y + ov.h - FAR_INSET.h - FAR_INSET.margin, ov.y + FAR_INSET.margin];
+  let fx = ov.x + FAR_INSET.margin, row = 0;
   for (const [id, inset] of Object.entries(previews.insets ?? {})) {
     const [fw, fs, fe, fn] = inset.frame;
     const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180);
     const fh = FAR_INSET.h, fwPx = fh * ((fe - fw) * cos) / (fn - fs);
-    frames[id] = { x: fx, y: ov.y + ov.h - fh - FAR_INSET.margin, w: fwPx, h: fh, far: true };
+    if (row === 0 && fx > ov.x + FAR_INSET.margin && fx + fwPx > ov.x + ov.w - FAR_INSET.scaleBar) { row = 1; fx = ov.x + FAR_INSET.margin; }
+    frames[id] = { x: fx, y: rows[row], w: fwPx, h: fh, far: true };
     fx += fwPx + FAR_INSET.margin;
   }
   // The training waters: a column of two insets under its header, each under its tag line.

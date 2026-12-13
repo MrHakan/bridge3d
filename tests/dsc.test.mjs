@@ -227,6 +227,15 @@ test('the Strait of Gibraltar: Tarifa Traffic keeps the DSC watch for MRCC Tarif
   assert.ok(['NUEVO SAN PEDRO', 'HERMANOS PEREZ', 'VIRGEN DEL MAR', 'PUNTA PALOMA'].includes(d.casualty.name), d.casualty.name);
 });
 
+test('the Dover Strait: Dover Coastguard keeps the DSC watch for MRCC Dover; the casualty is a French trawler', () => {
+  const d = createDsc({ seed: 4, mode: 'receive', at: { lat: 51.2, lon: 1.7 }, areaId: 'dover', casualtyAt: { lat: 51.1, lon: 1.6 } });
+  assert.equal(d.cs.name, 'DOVER COASTGUARD');
+  assert.equal(d.cs.mmsi, '002320010');
+  assert.equal(d.mrcc, 'MRCC DOVER');
+  assert.match(String(d.casualty.mmsi), /^227\d{6}$/);
+  assert.ok(['ETOILE DU NORD', 'NOTRE DAME DES FLOTS', 'MARIE-JEANNE', 'LA BOULONNAISE'].includes(d.casualty.name), d.casualty.name);
+});
+
 test('the Singapore Strait: Singapore POCC keeps the DSC watch for MRCC Singapore; the casualty is an Indonesian fishing boat', () => {
   const d = createDsc({ seed: 4, mode: 'receive', at: { lat: 1.10, lon: 103.70 }, areaId: 'singapore', casualtyAt: { lat: 1.14, lon: 103.76 } });
   assert.equal(d.cs.name, 'SINGAPORE POCC');

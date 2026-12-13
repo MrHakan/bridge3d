@@ -27,6 +27,14 @@
    VTIS): sector 7 to VTIS WEST on channel 73, east of 103°44.5′E sector 8
    to VTIS CENTRAL on 14, east of 104°02.1′E sector 9 to VTIS EAST on 10;
    a report on crossing into each, a listening watch on its channel.
+
+   The Dover Strait's CALDOVREP (IMO MSC.85(70); MGN 364): south-west-bound
+   ships report to DOVER COASTGUARD on channel 11 not later than crossing
+   the line from North Foreland (51°23′N 001°27′E) to the French–Belgian
+   border (51°05′N 002°33′E); north-east-bound ships to GRIS NEZ TRAFFIC on
+   channel 13 before the line from the Royal Sovereign light tower through
+   the Bassurelle buoy to the French coast; a listening watch through the
+   area.
    ========================================================================== */
 
 import { dscPos, parsePos } from './gmdss/dsc.js';
@@ -88,6 +96,21 @@ const CENTRES = Object.freeze({
         back: { name: 'TARIFA', call: 'TARIFA TRAFFIC', ch: 10, where: 'WESTBOUND, YOU REPORT TO TARIFA TRAFFIC', limit: '005°15′W' }
       },
       { name: 'MEDITERRANEAN', ch: null }
+    ]
+  },
+  dover: {
+    name: 'CALDOVREP', system: 'CALDOVREP',
+    task: (s) => `Report to CALDOVREP, the Dover Strait's mandatory reporting system: south-west-bound, report to DOVER COASTGUARD on channel 11 not later than crossing the line from North Foreland to the French–Belgian border (north-east-bound ships report to GRIS NEZ TRAFFIC on channel 13), within ${VTS_GUIDE.reportS / 60} minutes: her name and position. At the GMDSS station (6), put the VHF RT on the station's channel and keep it there through the strait.${s.ch ? ` She is in the area: report to ${callOf(s)} on channel ${s.ch}.` : ''}`,
+    sectors: [
+      { name: 'NORTH SEA', ch: null, south: [[dm(51, 5), dm(2, 33)], [dm(51, 23), dm(1, 27)]] },
+      {
+        name: 'DOVER', call: 'DOVER COASTGUARD', ch: 11, where: 'SOUTH-WEST-BOUND, YOU REPORT TO DOVER COASTGUARD',
+        limit: 'the North Foreland line',
+        // The western limit: the French coast, the Bassurelle buoy (50°32.8′N 000°57.8′E), the Royal Sovereign light tower.
+        south: [[50.40, 1.58], [dm(50, 32.8), dm(0, 57.8)], [dm(50, 43.4), dm(0, 26.1)]],
+        back: { name: 'GRIS NEZ', call: 'GRIS NEZ TRAFFIC', ch: 13, where: 'NORTH-EAST-BOUND, YOU REPORT TO GRIS NEZ TRAFFIC', limit: 'the Royal Sovereign line' }
+      },
+      { name: 'ENGLISH CHANNEL', ch: null }
     ]
   },
   singapore: {
