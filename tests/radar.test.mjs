@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE } from '../js/radar.js';
+import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -231,4 +231,66 @@ test('radar sectors: a fleet of 700 and 60 buoys paint the same picture, sector 
   let slow = Infinity, quick = Infinity;
   for (let i = 0; i < 3; i++) { slow = Math.min(slow, turn(env({}))); quick = Math.min(quick, turn(env({ sectors: sectorise(lists, own, targets, buoys, rangeM) }))); }
   assert.ok(quick < slow * 0.7, `${quick.toFixed(1)} ms with sectors, ${slow.toFixed(1)} ms without`);
+});
+
+/** A radar on a stand-in canvas (node has none): the PPI's pixels as the sweep paints them. */
+function radarInNode(px = 400) {
+  const images = [];
+  const ctx = new Proxy({ createImageData: (w, h) => { const im = { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; images.push(im); return im; } }, {
+    get: (o, k) => (k in o ? o[k] : () => ({ width: 0 }))
+  });
+  const view = { devicePixelRatio: 1 };
+  const canvas = () => ({ width: 0, height: 0, clientWidth: px, clientHeight: px, ownerDocument: { defaultView: view }, getContext: () => ctx });
+  const saved = globalThis.document;
+  globalThis.document = { createElement: canvas };
+  const radar = createRadar(canvas());
+  radar.update(0, { own: { e: 0, n: 0, heading: 0 }, heightAt: () => -50, antenna: 20, targets: [], bridges: [], buoys: [], seaState: 0, rng: () => 0.5 });
+  globalThis.document = saved;
+  return { radar, image: images[0] };
+}
+
+test('radar trails: true trails stay on the ground, relative ones on own ship; a fading teal behind the echo, none when off', () => {
+  const run = (minutes, mode) => {
+    const { radar, image } = radarInNode();
+    radar.setRange(3);
+    Object.assign(radar.state, { trails: minutes, trailMode: mode });
+    const own = { e: 0, n: 0, heading: 0, spec: { L: 100 } };
+    const still = { e: 600, n: 1200 }, mover = { e: -900, n: 700 };
+    const v = 10 * 0.514444, env = { own, heightAt: () => -50, antenna: 20, bridges: [], buoys: [], seaState: 0, rng: () => 0.5 };
+    for (let t = 0; t < 90; t += 0.1) {
+      own.n = v * t;
+      mover.e = -900 + v * t;
+      env.targets = [still, mover].map((p) => ({ e: p.e, n: p.n, ...shipEcho({ L: 80, B: 14, D: 8, T: 5 }, p === mover ? 90 : 0) }));
+      radar.update(0.1, env);
+    }
+    const size = image.width, half = size / 2, mpp = RADAR_RANGES[3].nm * NM / half, d = image.data;
+    /** Trail pixels (teal: more blue than red, not the background) in a box of the ground. */
+    const count = (e0, e1, n0, n1) => {
+      let c = 0;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const e = own.e + (x + 0.5 - half) * mpp, n = own.n - (y + 0.5 - half) * mpp;
+          if (e < e0 || e > e1 || n < n0 || n > n1) continue;
+          const k = (y * size + x) * 4;
+          if (d[k + 2] > d[k] + 20 && d[k + 2] > 40) c++;
+        }
+      }
+      return c;
+    };
+    return {
+      // Astern of the mover on the ground (she has gone east 463 m), and north of the still target.
+      behindMover: count(mover.e - 420, mover.e - 80, mover.n - 30, mover.n + 30),
+      // Where she was more than a minute ago.
+      longAgo: count(mover.e - 440, mover.e - 340, mover.n - 30, mover.n + 30),
+      northOfStill: count(still.e - 30, still.e + 30, still.n + 80, still.n + 420),
+      all: count(-Infinity, Infinity, -Infinity, Infinity)
+    };
+  };
+  assert.deepEqual(TRAIL_GUIDE.minutes, [0, 1, 3, 6]);
+  const off = run(0, 'T'), tru = run(3, 'T'), rel = run(3, 'R'), short = run(1, 'T');
+  assert.equal(off.all, 0, 'no trail when off');
+  assert.ok(tru.behindMover > 40, `a true trail astern of the mover (${tru.behindMover} px)`);
+  assert.ok(tru.northOfStill < 4, `none for a target that is still on the ground (${tru.northOfStill} px)`);
+  assert.ok(rel.northOfStill > 40, `a relative trail for her, as own ship passes (${rel.northOfStill} px)`);
+  assert.ok(tru.longAgo > 8 && short.longAgo < tru.longAgo / 3, `a 1 min trail shorter than 3 min (${short.longAgo} px against ${tru.longAgo} px over a minute astern)`);
 });

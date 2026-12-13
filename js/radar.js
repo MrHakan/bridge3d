@@ -35,6 +35,11 @@ const BEAM_DEG = 1.2;
  * strait's traffic.
  */
 export const SECTORS = 64;
+/**
+ * Echo trails: how long a trail lasts (min, the choices), and how strong an echo must be to leave
+ * one (of 32 levels). True trails are kept on the ground, relative ones on own ship, both north up.
+ */
+export const TRAIL_GUIDE = Object.freeze({ minutes: Object.freeze([0, 1, 3, 6]), hitLevel: 8, levels: 16 });
 const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
 /**
  * Rain clutter, the exercise's training model (not a propagation model): in heavy rain a cell next to the
@@ -322,6 +327,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const octx = overlayCanvas.getContext('2d');
   let ovImg = null, ov32 = null;
   let pixBin = null, pixCell = null, pixFrac = null, buckets = null;
+  let trailHit = null, trailTag = null, trailPx = [];
+  /** The radar's own clock (s), for the trails; and what the trails were drawn for. */
+  let clock = 0, trailKey = '';
   const sectorLists = Array.from({ length: SECTORS }, () => []);
   const ray = new Float32Array(CELLS);
   let sweep = 0;                // antenna angle relative to the display's up (deg)
@@ -336,7 +344,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     vector: 'T', acq: false,
     // Trial manoeuvre: course (°), speed (kn) and delay (min) to try against every target.
     trial: { on: false, course: 0, speed: 10, delayMin: 0 },
-    trails: false, palette: 'night', standby: false
+    // Echo trails: minutes (0 off) and true or relative.
+    trails: 0, trailMode: 'T', palette: 'night', standby: false
   });
   const state = initial();
 
@@ -360,7 +369,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       own: '#d8f8e4',
       vrm: '#ffad42',
       sweepHead: 'rgba(255, 222, 118, 0.46)',
-      sweepRgb: [255, 198, 66]
+      sweepRgb: [255, 198, 66],
+      trail: [[16, 52, 62], [73, 180, 189]]
     },
     day: {
       surround: '#050a14',
@@ -381,7 +391,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       own: '#ffffff',
       vrm: '#ffbc54',
       sweepHead: 'rgba(255, 234, 140, 0.5)',
-      sweepRgb: [255, 216, 94]
+      sweepRgb: [255, 216, 94],
+      trail: [[24, 68, 88], [92, 194, 214]]
     }
   };
   const SWEEP_WEDGES = Object.freeze([
@@ -526,6 +537,10 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     pixBin = new Int16Array(size * size).fill(-1);
     pixCell = new Int16Array(size * size);
     pixFrac = new Uint8Array(size * size);   // 0…255 of the way to the next cell
+    // Echo trails, on a grid that wraps: when each pixel was last hit (0.1 s), and which wrap of the
+    // grid it was (1…64, 0 none), so a pixel a grid's width away is not taken for it.
+    trailHit = new Uint16Array(size * size);
+    trailTag = new Uint8Array(size * size);
     const counts = new Int32Array(BINS);
     const half = size / 2;
     for (let y = 0; y < size; y++) {
@@ -567,6 +582,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       echoPx.push(i === 0 ? bgPx : pack(col));
       overlayPx.push(i === 0 ? 0 : pack(col, Math.round(150 + 100 * t)));
     }
+    trailPx = [];
+    const [t0, t1] = palette.trail;
+    for (let i = 0; i < TRAIL_GUIDE.levels; i++) trailPx.push(pack(lerp(t0, t1, i / (TRAIL_GUIDE.levels - 1))));
     const [sr, sg, sb] = palette.sweepRgb;
     sweepFills = SWEEP_WEDGES.map(([,, alpha]) => `rgba(${sr}, ${sg}, ${sb}, ${alpha})`);
   }
@@ -576,6 +594,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     if (!data32) return;
     for (let k = 0; k < data32.length; k++) data32[k] = pixBin[k] >= 0 ? bgPx : 0;
     ov32?.fill(0);
+    trailTag?.fill(0);
   }
 
   /** Display rotation: the true bearing at the top of the PPI. */
@@ -591,6 +610,42 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     return f > 0 ? v0 + (ray[c + 1] - v0) * f * (1 / 255) : v0;
   };
 
+  // The trails' frame for this update: north up, on the ground (true) or on own ship (relative).
+  const tf = { c: 1, s: 0, ox: 0, oy: 0, half: 0, now: 0, life: 0 };
+  function trailFrame(own, rangeM, up) {
+    const key = `${state.trailMode}${state.range}${size}`;
+    // A new mode or scale starts the trails again.
+    if (key !== trailKey) { trailKey = key; trailTag.fill(0); }
+    const mpp = rangeM / (size / 2);
+    tf.c = Math.cos(up * RAD); tf.s = Math.sin(up * RAD);
+    tf.ox = state.trailMode === 'T' ? own.e / mpp : 0;
+    tf.oy = state.trailMode === 'T' ? -own.n / mpp : 0;
+    tf.half = size / 2;
+    tf.now = Math.round(clock * 10) & 0xffff;
+    tf.life = state.trails * 600;
+  }
+
+  /** The pixel k with echo level q (0…32): the echo, or the trail where it was. */
+  function trail(k, q) {
+    const x = k % size, y = (k - x) / size;
+    const dx = x + 0.5 - tf.half, dy = y + 0.5 - tf.half;
+    const gx = Math.floor(dx * tf.c - dy * tf.s + tf.ox), gy = Math.floor(dx * tf.s + dy * tf.c + tf.oy);
+    const wx = Math.floor(gx / size), wy = Math.floor(gy / size);
+    const g = (gy - wy * size) * size + (gx - wx * size);
+    const tag = (((wx & 7) << 3) | (wy & 7)) + 1;
+    if (q >= TRAIL_GUIDE.hitLevel) {
+      trailHit[g] = tf.now;
+      trailTag[g] = tag;
+      return echoPx[q];
+    }
+    if (trailTag[g] !== tag) return echoPx[q];
+    const age = (tf.now - trailHit[g]) & 0xffff;
+    if (age >= tf.life) { trailTag[g] = 0; return echoPx[q]; }
+    // An echo brighter than the trail shows through it.
+    const level = Math.floor((1 - age / tf.life) * TRAIL_GUIDE.levels);
+    return q > 2 ? echoPx[q] : trailPx[Math.min(TRAIL_GUIDE.levels - 1, level)];
+  }
+
   /**
    * Advance the antenna by `dt` real seconds and paint the swept bins.
    * @param {object} env {own, heightAt, antenna, targets, bridges, buoys, rng}
@@ -605,13 +660,24 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const sea = env.seaState ?? 0.5;
     const e = { ...env, sea, gain: state.gain, stc: state.sea, rain: env.rain ?? 0, ftc: state.rain };
     e.sectors = sectorise(sectorLists, env.own, env.targets ?? [], env.buoys ?? [], rangeM);
+    clock += dt;
+    const trails = state.trails > 0 && trailHit !== null;
+    if (trails) trailFrame(env.own, rangeM, up);
     for (let a = from; a < to; a += 360 / BINS) {
       const b = Math.floor(((a % 360) / 360) * BINS) % BINS;
       echoRay(ray, up + (b + 0.5) * (360 / BINS), rangeM, e);
       const list = buckets[b];
-      for (let i = 0; i < list.length; i++) {
-        const k = list[i];
-        data32[k] = echoPx[Math.round(sampleRay(k) * 32)];
+      if (trails) {
+        for (let i = 0; i < list.length; i++) {
+          const k = list[i];
+          const q = Math.round(sampleRay(k) * 32);
+          data32[k] = trail(k, q);
+        }
+      } else {
+        for (let i = 0; i < list.length; i++) {
+          const k = list[i];
+          data32[k] = echoPx[Math.round(sampleRay(k) * 32)];
+        }
       }
       if (wantOverlay) {
         // The same ray into the north-up overlay bin it falls in.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { approach, isDangerous, velocity, courseSpeed, KN, NM, TARGET_GUIDE } from '../js/targets.js';
-import { reportInterval, aisText, createAis, transponderClass, AIS_GUIDE } from '../js/ais.js';
+import { reportInterval, aisText, createAis, transponderClass, looksLikeNetBuoy, AIS_GUIDE } from '../js/ais.js';
 import { createTracker, radarPlots, inSight, fuseTargets, TT_GUIDE } from '../js/arpa.js';
 import { loadArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
@@ -308,4 +308,36 @@ test('AIS capacity: over 256 received, the dangerous and activated are shown, th
   for (let t = 0; t < 400; t += 1) few.step(t, own, ships.slice(0, 100));
   assert.equal(few.list(400, ownNow).length, 100);
   assert.deepEqual({ ...few.load }, { received: 100, shown: 100, capacity: 256 });
+});
+
+test('AIS activation: a Class B fishing craft or a slow one at 1.5 NM, not 3; a net buoy only when dangerous; a trainee\'s ship marked', () => {
+  const own = runner('own', 0, 0, 0, 12, 200);
+  const st = (mmsi, name, cls, type, L) => ({ mmsi, cls, callsign: cls === 'A' ? 'ABC1' : '', name, type, dims: { a: 1, b: L - 1, c: 1, d: 1 }, length: L, beam: 4, draught: null, hasHeading: false, hasRot: false });
+  const at = (id, e, n, kn, ais, L = 30) => ({ ...runner(id, e, n, 90, kn, L), ais });
+  const ships = [
+    at(1, 2.5 * NM, 0, 12, st(412000001, 'BIG ONE', 'A', 'Cargo', 180), 180),
+    at(2, -2.5 * NM, 0, 8, st(412000002, 'ZHEPUYU 12345', 'B', 'Fishing', 30)),
+    at(3, -1.2 * NM, 0.3 * NM, 8, st(412000003, 'ZHEPUYU 6789', 'B', 'Fishing', 30)),
+    at(4, 0, -2.5 * NM, 10, st(412000004, 'SEA BREEZE', 'B', 'Pleasure craft', 12), 12),
+    at(5, -2.5 * NM, -0.5 * NM, 2, st(412000005, 'SLOWPOKE', 'B', 'Pleasure craft', 12), 12),
+    at(6, 1 * NM, -0.2 * NM, 0, st(41200006, 'NET MARK 3', 'B', 'Other', 2), 2),
+    at(7, 0, 1 * NM, 0, st(41200007, 'BUOY4 83%', 'B', 'Other', 2), 2),
+    at(-11, 0, -2 * NM, 12, st(412000011, 'TRAINEE ONE', 'A', 'Cargo', 200), 200)
+  ];
+  const ais = createAis({ seed: 3, guide: { ...AIS_GUIDE, lossRate: 0, gnssSigmaM: 0 } });
+  for (let t = 0; t <= 200; t += 1) ais.step(t, own, ships);
+  const list = ais.list(200, { e: 0, n: 0, cog: 0, sog: 12 * KN });
+  const by = (name) => list.find((t) => t.static.name === name);
+  assert.equal(by('BIG ONE').state, 'activated', 'a ship at 2.5 NM');
+  assert.equal(by('ZHEPUYU 12345').state, 'sleeping', 'a Class B fishing craft at 2.5 NM');
+  assert.equal(by('ZHEPUYU 6789').state, 'activated', 'and one at 1.2 NM');
+  assert.equal(by('SEA BREEZE').state, 'activated', 'a Class B craft making 10 kn at 2.5 NM');
+  assert.equal(by('SLOWPOKE').state, 'sleeping', 'one making 2 kn');
+  const abeam = by('NET MARK 3'), ahead = by('BUOY4 83%');
+  assert.ok(abeam.netBuoy && ahead.netBuoy && !by('ZHEPUYU 6789').netBuoy, 'the buoys known as such');
+  assert.equal(abeam.state, 'sleeping', 'a net buoy at 1 NM abeam');
+  assert.ok(ahead.dangerous && ahead.state === 'activated', 'one dead ahead, dangerous');
+  assert.ok(by('TRAINEE ONE').player && !by('BIG ONE').player, 'a trainee\'s ship');
+  for (const name of ['NET MARK 3', 'BUOY7', '48188-2', 'BUOY4 83%', '1234']) assert.ok(looksLikeNetBuoy(st(1, name, 'B', 'Other', 2)), name);
+  assert.ok(!looksLikeNetBuoy(st(1, 'NET MARK 3', 'A', 'Other', 2)) && !looksLikeNetBuoy(st(1, 'BUOY7', 'B', 'Other', 24)) && !looksLikeNetBuoy(st(1, 'SEA BREEZE', 'B', 'Other', 4)));
 });
