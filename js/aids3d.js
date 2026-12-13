@@ -678,7 +678,9 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         const sector = sectorFor(l.light, bearing);
         let on = 0;
         let c = null;
-        if (sector && shine > 0) {
+        // A light reported unlit by NAVTEX is dark (the chart still shows it).
+        const out = view.unlit && l.owner.kind === 'light' && l.owner.e === view.unlit.e && l.owner.n === view.unlit.n;
+        if (sector && shine > 0 && !out) {
           const lv = lightLevel(sector.character, t0 + l.owner.phase, t + l.owner.phase);
           on = lv.level;
           c = lv.colour;
