@@ -434,10 +434,11 @@ MSC.74(69) Annex 4 asks for 2 to 200 m under the transducer, a 20 m and a
 200 m scale, at least 15 minutes of soundings on the display and a depth
 alarm. The rest are this exercise's figures, not a type-approved set.
 
-## GMDSS station: Inmarsat-C
+## GMDSS station: Inmarsat-C and NAVTEX
 
-Key `6` (or **GMDSS** in the bar) opens the GMDSS station. It holds one generic
-Inmarsat-C terminal with the usual F-key pages:
+Key `6` (or **GMDSS** in the bar) opens the GMDSS station. It holds a generic
+Inmarsat-C terminal and a NAVTEX receiver. The terminal has the usual F-key
+pages (at the station F1 to F6 are its menu wherever the focus is):
 
 - **F1 Log-in:** pick the ocean region and the LES. Each region's satellite is listed
   with its elevation from her position.
@@ -448,9 +449,11 @@ Inmarsat-C terminal with the usual F-key pages:
 - **F6 PV test:** the performance verification test.
 
 The distress button only works with its cover lifted and has to be held for 3 s.
-After a false alert the debrief checks that it was cancelled the IMO A.814(19)
-way: a distress-priority message to the RCC through the same LES. **Compose**
-has the wording ready.
+The alert goes whether the terminal is logged in or not, as long as the
+satellite is in view. After a false alert the debrief checks that it was
+cancelled the IMO A.814(19) way: a distress-priority message to the RCC through
+the same LES. **Compose** has the wording ready. With a person in the water, or
+after a collision or a grounding, the alert is not graded as a false one.
 
 The regions are Inmarsat C's since the I-3 to I-4 migration, shown as a
 terminal does: AOR-W (AMER, Inmarsat-4 F3 at 98°W), AOR-E (Inmarsat-3 F5 at
@@ -466,6 +469,29 @@ to the last passage's region, which is out of view here. The drill is to log in
 to a region in view within 10 minutes, send the company a position report, pass
 the PV test and read every EGC message. The distress relay's alarm should be
 answered within a minute.
+
+### NAVTEX
+
+The receiver listens on 518 kHz. **F1 Messages** lists what it printed, each
+message framed `ZCZC B1B2B3B4 … NNNN`: B1 is the station, B2 the subject and
+B3B4 the serial. **F2 Setup** picks the stations and subjects to accept. A
+(navigational warnings), B (meteorological warnings), D (search and rescue) and
+L cannot be rejected, as MSC.1/Circ.1403/Rev.2 requires. A D message sounds the
+alarm until it is read. From the Turkish straits the receiver hears Istanbul
+(D), Samsun (E), Antalya (F), Izmir (I), Varna (J) and Limnos (L); their letters
+and slots come from the ITU list of NAVTEX stations. Istanbul's broadcast
+carries the forecast and the warnings in force. The fictional strait has a
+station of its own, X. The 490 kHz national service is not modelled.
+
+**NAVTEX: maritime safety information** in New session (solo) makes the run's
+messages real. A drifting container, partly submerged, is reported on her
+passage. It is in the water, drifting with the current since it was reported,
+and shows on the radar as a weak echo. A light on her passage is reported unlit
+and is dark in the 3D view; the chart still shows it. A SAR message comes in a
+few minutes later. The debrief checks that the warning was read before she came
+within a mile of the container, that she passed it 150 m or more off (hull to
+container), and that the SAR alarm was answered and the message read within 2
+minutes.
 
 ## Exercise: briefing, familiarisation, debrief
 

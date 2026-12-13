@@ -35,7 +35,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.27</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.28</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -48,7 +48,7 @@
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
       <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
-      <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
+      <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C and NAVTEX (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
     <div class="screens" role="group" aria-label="Screens">
@@ -229,7 +229,8 @@
         <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
       </div>
     </section>
-    <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal. -->
+    <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal,
+         js/gmdss/navtex-panel.js the NAVTEX receiver. -->
     <section id="gmdss-panel" class="panel gmdss" aria-label="GMDSS station" hidden>
       <div class="gmdss-rack">
         <article id="satc" class="satc" aria-label="Inmarsat-C terminal">
@@ -244,6 +245,18 @@
             <button type="button" class="satc-cover" data-satc="cover" aria-pressed="false" title="Lift the cover over the distress button">Cover</button>
             <label class="satc-nature">Nature <select name="satc-nature"></select></label>
             <button type="button" class="satc-distress" disabled title="Hold for 3 seconds to send the distress alert">DISTRESS <span class="satc-hold" aria-hidden="true"></span></button>
+          </footer>
+        </article>
+        <article id="navtex" class="navtex" aria-label="NAVTEX receiver">
+          <header class="navtex-head">
+            <h3>NAVTEX</h3>
+            <span class="navtex-status mono" role="status"></span>
+            <span class="navtex-clock mono"></span>
+          </header>
+          <nav class="navtex-keys" aria-label="Receiver menu"></nav>
+          <div class="navtex-screen mono"></div>
+          <footer class="navtex-foot">
+            <button type="button" class="navtex-ack" data-navtex="ack" disabled title="Silence the alarm">ALARM ACK</button>
           </footer>
         </article>
       </div>
@@ -460,6 +473,7 @@
         <label data-solo>Anchoring <select name="anchor"></select></label>
         <label data-solo>Echo sounder <select name="sounder"></select></label>
         <label data-solo>Inmarsat-C <select name="satc"></select></label>
+        <label data-solo>NAVTEX <select name="navtex"></select></label>
         <label data-imazu-only>Imazu case <select name="drill"></select></label>
         <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <label data-exercise>Mode <select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></label>

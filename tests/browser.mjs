@@ -1341,6 +1341,48 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('GMDSS station: NAVTEX, the run\'s warning read, the subjects that cannot be rejected, the SAR alarm answered and the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&navtex=warning`);
+    await ready(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; });
+    const run = (sec) => page.evaluate((n) => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + n; while (s.time < end && !s.result) s.step(); }, sec);
+    await run(130);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) });
+    // The last broadcast's messages and the container warning, unread.
+    assert.ok(Number(await page.textContent('#navtex .navtex-unread')) >= 3);
+    const warn = await page.evaluate(() => bridge3d.session.navtex.messages.find((m) => m.kind === 'container').uid);
+    await page.click(`#navtex [data-navtex="msg:${warn}"]`);
+    const text = await page.textContent('#navtex .navtex-pre');
+    assert.match(text, /^ZCZC DA\d\d\n/);
+    assert.match(text, /DRIFTING CONTAINER/);
+    assert.match(text, /NNNN$/);
+    // Setup: A cannot be rejected; E can.
+    await page.click('#navtex [data-page="setup"]');
+    await page.$eval('#navtex [data-navtex="subject:A"]', (b) => b.click());
+    assert.equal(await page.getAttribute('#navtex [data-navtex="subject:A"]', 'aria-pressed'), 'true');
+    await page.click('#navtex [data-navtex="subject:E"]');
+    assert.equal(await page.getAttribute('#navtex [data-navtex="subject:E"]', 'aria-pressed'), 'false');
+    await page.click('#navtex [data-page="msgs"]');
+    // The SAR message: the alarm, answered on the unit, then read.
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; const end = s.time + 900; while (s.time < end && !s.navtex.alarm && !s.result) s.step(); });
+    await page.waitForFunction(() => bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'navtex-sar'), null, { timeout: T(5000) });
+    await page.waitForSelector('#navtex.alarm .navtex-ack:not([disabled])', { timeout: T(5000) });
+    await page.click('#navtex .navtex-ack');
+    await page.waitForSelector('#navtex:not(.alarm)', { timeout: T(5000) });
+    const sar = await page.evaluate(() => bridge3d.session.navtex.messages.find((m) => m.subject === 'D').uid);
+    await page.click(`#navtex [data-navtex="msg:${sar}"]`);
+    assert.match(await page.textContent('#navtex .navtex-pre'), /SAR\. MRCC ANKARA/);
+    await run(2);
+    await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'navtex-sar' && (a.state === 'unack' || a.state === 'rectified')), null, { timeout: T(5000) });
+    await shot(page, 'navtex.png');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['navtex-read', 'navtex-sar']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
   // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
   // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
   group = 3;

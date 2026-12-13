@@ -492,6 +492,17 @@ export async function createView3d({ host, entries, lite = false, models: models
     restricted: false, lookYaw: 0, lookPitch: 0, lookFov: DEFAULT_FOV, ownVisual: null
   };
   let mobVisual = null;
+  let container = null;
+  /** A 40 ft box, dented and faded, most of it under water. */
+  function buildContainer() {
+    const g = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(2.44, 2.59, 12.19), new THREE.MeshStandardMaterial({ color: 0x8a3b26, roughness: 0.82, metalness: 0.25 }));
+    const ribs = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.4, 0.12), new THREE.MeshStandardMaterial({ color: 0x6d2d1d, roughness: 0.9 }));
+    g.add(box);
+    for (let k = -5; k <= 5; k++) { const r = ribs.clone(); r.position.z = k * 1.1; g.add(r); }
+    root.add(g);
+    return g;
+  }
   let mobCinematic = null;
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
@@ -542,6 +553,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.cinematic = mobCinematic?.override ?? null;
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
+    // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
+    const hz = session.navtex?.hazard;
+    if (hz) {
+      container ??= buildContainer();
+      const t = session.time + session.acc, chop = session.sea.chop;
+      container.position.set(-hz.e, -1.0 + Math.sin(t * 0.9) * 0.25 * chop, hz.n);
+      container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
+    }
     updateCamera();
     const outside = !!mobCinematic?.active;
     ownVisual.built.group.visible = outside;
@@ -574,7 +593,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The aids' lights read the continuous simulation clock, not the 0.25 s physics steps.
     aids?.update(session.time + session.acc, {
       camera, dayMix, visNm: session.vis.nm ?? 10, restricted: session.vis.restricted,
-      chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt
+      chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, unlit: session.navtex?.unlit ?? null
     });
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
@@ -1165,6 +1184,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();
+      if (container) { root.remove(container); container.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
       mobCinematic?.dispose();
       gear.dispose();
       aids?.dispose();
