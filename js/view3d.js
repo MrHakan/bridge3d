@@ -331,6 +331,31 @@ export async function createView3d({ host, entries, lite = false, models: models
     return { e: p.e + (s.e - p.e) * alpha, n: p.n + (s.n - p.n) * alpha, heading: norm360(p.heading + angleDelta(p.heading, s.heading) * alpha) };
   }
 
+  /** Proxies for the fleet's craft on their tracks: what js/fishing3d.js reads of a visual. */
+  const agentProxies = new Map();
+  const agentList = [];
+  let agentMark = 0;
+  const NO_LIGHTS = [];
+  function placeAgents(list) {
+    agentList.length = 0;
+    if (!list?.length) { if (agentProxies.size) agentProxies.clear(); return agentList; }
+    agentMark++;
+    for (const m of list) {
+      let p = agentProxies.get(m.id);
+      if (!p) {
+        p = { ship: m, holder: new THREE.Object3D(), built: { group: { visible: false } }, shapes: null, lights: NO_LIGHTS, proxy: true, fleetFar: true, mark: 0 };
+        agentProxies.set(m.id, p);
+      }
+      p.ship = m;
+      p.mark = agentMark;
+      p.holder.position.set(-m.e, 0, m.n);
+      p.holder.rotation.set(0, -m.heading * RAD, 0, 'YXZ');
+      agentList.push(p);
+    }
+    for (const [id, p] of agentProxies) if (p.mark !== agentMark) agentProxies.delete(id);
+    return agentList;
+  }
+
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -664,6 +689,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.pixelRatio = renderer.getPixelRatio();
     fishingOpts.viewHeight = host.clientHeight || 768;
     fishingOpts.elapsed = f.elapsed;
+    // The fleet's craft still on their tracks (js/fleet-agents.js): a far hull and its lights each.
+    fishingOpts.agents = placeAgents(session.agents?.visible);
     fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;

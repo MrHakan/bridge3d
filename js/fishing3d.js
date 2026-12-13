@@ -41,8 +41,9 @@ export const FLEET_HULL_PALETTE = Object.freeze([
   0xc9c5b4
 ]);
 
-const MAX_FLEET_HULLS = 256;
-const MAX_LIGHT_POINTS = 768;
+// The fleet's craft on their tracks (js/fleet-agents.js) as well as those in the traffic: up to 400 shown.
+const MAX_FLEET_HULLS = 448;
+const MAX_LIGHT_POINTS = 1024;
 const WALL_NEAR_M = 2.5 * NM;
 
 /** Distance envelope (m) for the night horizon wall: fades out before traffic retires opening vessels at 11 km. */
@@ -335,6 +336,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
   const _m4 = new THREE.Matrix4();
   const _scl = new THREE.Vector3();
+  /** The traffic's fleet visuals and the agents' proxies, one list (kept, not made anew). */
+  const _all = [];
   const _fwd = new THREE.Vector3();
   const _tmp = new THREE.Vector3();
   const _col = new THREE.Color();
@@ -451,7 +454,11 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       reflectCount = 0;
       sprites.length = 0;
 
-      for (const v of visuals.values()) {
+      // The traffic's visuals, then the fleet's craft still on their tracks (proxies, always far).
+      _all.length = 0;
+      for (const v of visuals.values()) _all.push(v);
+      if (opts.agents) for (const p of opts.agents) _all.push(p);
+      for (const v of _all) {
         const s = v.ship;
         if (!s.fleet || s.alive === false) continue;
 
@@ -464,7 +471,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
         const d = Math.hypot(dx, dz);
         const d3 = Math.hypot(dx, dy, dz);
 
-        const isFar = selectFleetLod(d, isLite, !!v.fleetFar);
+        const isFar = v.proxy || selectFleetLod(d, isLite, !!v.fleetFar);
         v.fleetFar = isFar;
 
         // Toggle individual hull & day shapes vs instanced far hull.

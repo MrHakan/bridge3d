@@ -1266,7 +1266,8 @@ try {
     await startBriefed(page);
     await ready(page);
     const s = await page.evaluate(() => {
-      const ships = bridge3d.session.traffic.ships, fleet = ships.filter((t) => t.fleet);
+      // The fleet's nearest vessels in the traffic, the rest on their tracks (js/fleet-agents.js).
+      const ships = bridge3d.session.traffic.ships, fleet = [...ships.filter((t) => t.fleet), ...bridge3d.session.agents.visible];
       return {
         area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
         cautions: bridge3d.area.chart.cautions.length,

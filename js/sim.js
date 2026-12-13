@@ -32,6 +32,7 @@ import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
+import { createFleetAgents, AGENT_GUIDE } from './fleet-agents.js';
 import { createDsc } from './gmdss/dsc.js';
 import { createTide, TIDE_PERIOD_S } from './tide.js';
 
@@ -247,7 +248,15 @@ export function createSession(area, opts = {}) {
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
-  const traffic = net?.traffic ?? createTraffic(scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
+  // she closes them, instead of the traffic placing the fleet round her itself. Not yet in a multiplayer
+  // exercise, where the host's traffic carries the fleet.
+  const agentsOn = !!(scenario.fleet && scenario.fleetWater && !net && !o.familiarise);
+  const traffic = net?.traffic ?? createTraffic(agentsOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  const agents = agentsOn ? createFleetAgents({
+    seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, keep: [[own.e, own.n]], localMid: area.chart?.mid ?? 412
+  }) : null;
+  agents?.step(0, own, traffic, 1);
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
   if (o.familiarise && !net) { traffic.ships.length = 0; traffic.step = () => {}; }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
@@ -274,6 +283,8 @@ export function createSession(area, opts = {}) {
   const marks = [...(area.chart?.buoys ?? []), ...(area.chart?.beacons ?? [])].map((b) => ({ e: b.e, n: b.n, height: 4, id: 'mark' }));
 
   const s = {
+    /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
+    agents,
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
     // The tide (js/tide.js) and its clock, where the area has one.
     tide, tideClock,
@@ -591,6 +602,7 @@ export function createSession(area, opts = {}) {
     const entry = colregEntryId(spec, own.status);
     if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
+    agents?.step(s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.
     for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();
@@ -604,12 +616,14 @@ export function createSession(area, opts = {}) {
       time: s.time, own, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM, bridged: net?.bridged,
       riskCpa: s.vis.restricted && (scenario.narrowAt ? scenario.narrowAt(own.e, own.n) : scenario.narrow) ? 250 : 926
     });
-    ais.step(s.time, own, traffic.ships);
+    // The fleet's craft beyond the traffic (Tier B) carry AIS and show on the radar like any other.
+    const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
+    ais.step(s.time, own, seen);
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
       // On standby the radar transmits nothing: no plots, so tracks go lost and nothing can be acquired.
-      s.plots = s.radarTx ? radarPlots(own, [...traffic.ships, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
+      s.plots = s.radarTx ? radarPlots(own, [...seen, ...marks], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
       tt.scan(s.time, s.plots, own);
     }
     s.stats.distance += Math.hypot(own.e - e0, own.n - n0);
@@ -629,7 +643,7 @@ export function createSession(area, opts = {}) {
     }
     s.record.sample(s, overGround(own)[1] / KN);
     s.passage?.step(dt, own, s.time);
-    s.fleetRules?.step(dt, own, traffic.ships, s.time, { restricted: s.vis.restricted });
+    s.fleetRules?.step(dt, own, seen, s.time, { restricted: s.vis.restricted });
     for (const t of traffic.ships) {
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
@@ -638,6 +652,14 @@ export function createSession(area, opts = {}) {
       if (!net && d < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) {
         recordCollision(s.encounters, own, t, s.time, assessContext());
         return finish('collision', `Collision with ${t.spec.name}.`);
+      }
+    }
+    // A craft of the fleet still on its track (the traffic full of the fleet's nearer vessels) is as
+    // solid as any other.
+    if (agents) {
+      for (const t of agents.visible) {
+        if (Math.abs(t.e - own.e) > 400 || Math.abs(t.n - own.n) > 400) continue;
+        if (distance(own, t) < (own.spec.L + t.spec.L) / 2 + 30 && shipsCollide(own, t)) return finish('collision', `Collision with ${t.spec.name}.`);
       }
     }
     const struck = bridgeStruck(own);

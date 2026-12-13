@@ -421,9 +421,8 @@ function straitScenario(chart, sample) {
   const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
   // The fishing fleet, where the area has one: in the chart's frame, 1 km in from its edges, and in
   // water deep enough for it.
-  const fleet = cfg.fleet ? createFleet({
-    water: (e, n) => e > e0 + 1000 && e < e1 - 1000 && n > n0 + 1000 && n < n1 - 1000 && -sample(e, n) >= FLEET_GUIDE.depth
-  }) : null;
+  const fleetWater = cfg.fleet ? (e, n) => e > e0 + 1000 && e < e1 - 1000 && n > n0 + 1000 && n < n1 - 1000 && -sample(e, n) >= FLEET_GUIDE.depth : null;
+  const fleet = cfg.fleet ? createFleet({ water: fleetWater }) : null;
   const inRing = (ring, e, n) => {
     let inside = false;
     for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
@@ -494,6 +493,8 @@ function straitScenario(chart, sample) {
     tide: cfg.tide ?? null,
     /** Whether the area has a fishing fleet (js/fishing.js) for the briefing. */
     fleet: !!cfg.fleet,
+    /** Where the fleet's vessels can work: in the chart's frame and deep enough (js/fleet-agents.js). */
+    fleetWater,
     axis,
     narrowAt(e, n) {
       if (cfg.narrow === false) return false;
@@ -602,7 +603,8 @@ function straitScenario(chart, sample) {
           speedKn: type === 'trawler' ? between(rng, 2, 3.5) : between(rng, 4, 6) }));
         placeAlong(s, rng());
       }
-      fleet?.populate(ctx, own, add);
+      // With the fleet's agents (js/fleet-agents.js) the fleet joins the traffic from them instead.
+      if (!ctx.scenario.fleetAgents) fleet?.populate(ctx, own, add);
       for (let i = 0; i < densityCount(density, cfg.anchorCount ?? [2, 4, 6]) && anchorRings.length; i++) {
         const ring = anchorRings[i % anchorRings.length];
         const xs = ring.filter((_, k) => k % 2 === 0), ys = ring.filter((_, k) => k % 2 === 1);
@@ -641,7 +643,7 @@ function straitScenario(chart, sample) {
     maintain(ctx, own, add, ships) {
       const lane = ships.filter((s) => s.routeKey?.startsWith('lane') && !s.towedBy).length;
       if (lane < densityCount(ctx.density, cfg.laneCount ?? [5, 9, 13])) this.spawnLane(ctx, own, add, ctx.rng() < 0.5, false);
-      fleet?.maintain(ctx, own, add, ships);
+      if (!ctx.scenario.fleetAgents) fleet?.maintain(ctx, own, add, ships);
     },
     noise: valueNoise
   };
