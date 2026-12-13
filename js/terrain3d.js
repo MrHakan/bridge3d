@@ -82,6 +82,30 @@ const TERRAIN_TEXTURES = Object.freeze({
     mix: [0.20, 0.01, 0.42, 0.70],
     offset: [5381.0, 2749.0],
     scale: 0.92
+  }),
+  // Zhoushan archipelago: subtropical coastal hills, loess/clay soil, weathered grey volcanic rock.
+  zhoushan: Object.freeze({
+    id: 'zhoushan',
+    low: [0.15, 0.24, 0.13],
+    high: [0.23, 0.32, 0.16],
+    dry: [0.46, 0.42, 0.30],
+    rock: [0.49, 0.48, 0.45],
+    mix: [0.20, 0.05, 0.85, 0.64],
+    offset: [6491.0, 3217.0],
+    scale: 1.0
+  })
+});
+
+// Per-area daytime sea and haze overrides (null elsewhere: default colreg3d palette stays untouched).
+const AREA_ATMOSPHERE = Object.freeze({
+  // East China Sea / Yangtze plume: turbid yellow-grey shelf water and warm-grey coastal haze.
+  zhoushan: Object.freeze({
+    deep: 0x3a4c45,
+    shallow: 0x6b6a4e,
+    fog: 0xc7c8bf,
+    horizon: 0xc7c8bf,
+    zenith: 0x7693a3,
+    dayHaze: 0.22
   })
 });
 
@@ -100,6 +124,11 @@ export function terrainStyle(areaId) {
   let h = 2166136261 >>> 0;
   for (const ch of String(areaId ?? '')) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
   return FALLBACK_STYLES[h % FALLBACK_STYLES.length];
+}
+
+/** Optional per-area daytime sea/haze override, or null for the default marine palette. */
+export function areaAtmosphere(areaId) {
+  return (areaId && AREA_ATMOSPHERE[areaId]) || null;
 }
 
 // Four Poly Haven materials packed into two 1024² atlases (four 512² cells with 4 px gutters).

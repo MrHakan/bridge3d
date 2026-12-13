@@ -13,8 +13,8 @@ function rotateUp(ax, az, theta) {
   return [-az * s, c, ax * s];
 }
 
-test('terrainStyle returns dedicated palettes for dover, gibraltar and singapore', () => {
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore']) {
+test('terrainStyle returns dedicated palettes for dover, gibraltar, singapore and zhoushan', () => {
+  for (const id of ['istanbul', 'canakkale', 'fictional', 'dover', 'gibraltar', 'singapore', 'zhoushan']) {
     const style = terrainStyle(id);
     assert.equal(style.id, id);
     assert.equal(style.low.length, 3);
@@ -31,7 +31,7 @@ test('Dover chalk rock colour is brighter than all other area palettes', () => {
   const dover = terrainStyle('dover');
   const doverLuma = luma(dover.rock);
   assert.ok(dover.rock[0] > 0.78, `expected Dover chalk rock.r > 0.78, got ${dover.rock[0]}`);
-  for (const id of ['istanbul', 'canakkale', 'fictional', 'gibraltar', 'singapore']) {
+  for (const id of ['istanbul', 'canakkale', 'fictional', 'gibraltar', 'singapore', 'zhoushan']) {
     const other = terrainStyle(id);
     assert.ok(doverLuma > luma(other.rock), `expected Dover rock (${doverLuma.toFixed(3)}) brighter than ${id} (${luma(other.rock).toFixed(3)})`);
     assert.ok(other.rock[0] <= 0.78, `expected ${id} not to trigger chalk branch (rock.r=${other.rock[0]})`);

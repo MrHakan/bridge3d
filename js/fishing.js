@@ -119,12 +119,15 @@ export function createFleet({ water, guide = FLEET_GUIDE }) {
       placeAlong(s, rng());
       return 1;
     }
-    // A drift-netter lying stopped to her nets, streamed across the sea from her.
+    // A drift-netter lying stopped to her nets, streamed across the sea from her. She is at her
+    // route's end at once; a pingpong with an endless dwell holds her there (a 'once' route would
+    // retire her on the first step).
+    const LIE = 1e9;
     const length = between(rng, 900, 1600), bearing = (h + 90) % 360;
     const to = [e + Math.sin(bearing * RAD) * length, n + Math.cos(bearing * RAD) * length];
     if (!legOK([e, n], to, keep)) return 0;
     const s = make(ctx, add,
-      { L: between(rng, 20, 32), status: 'fishing', route: [[e, n], [e + ux * 20, n + uy * 20]], loop: 'once', speedKn: 0, heading: h },
+      { L: between(rng, 20, 32), status: 'fishing', route: [[e, n], [e + ux * 20, n + uy * 20]], loop: 'pingpong', dwell: LIE, speedKn: 0, heading: h },
       { kind: 'nets', length, bearing });
     s.speed = s.targetSpeed = s.cruiseSpeed = 0;
     s.heading = h;
