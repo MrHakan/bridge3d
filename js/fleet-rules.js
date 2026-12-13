@@ -8,7 +8,7 @@
        between them (the MSA prohibits it);
      · never over a trawl astern of a trawler or a drift-netter's nets: a
        fouled propeller, and the crew's gear lost;
-     · no fishing vessel passed closer than 0.1 NM;
+     · no fishing vessel passed closer than 0.1 NM, hull to hull;
    and, for information, the MSA's guide: 0.5 NM off a fishing vessel, 1 NM
    off a trawler's stern, 0.5 NM off a drift net, and 12 kn or less where
    more than 40 craft work a 10 NM square (8 kn in restricted visibility).
@@ -20,7 +20,7 @@ const RAD = Math.PI / 180;
 
 /** The guide: figures marked MSA are China MSA's; the rest are this simulator's. */
 export const FLEET_RULES_GUIDE = Object.freeze({
-  /** Closer than this to a fishing vessel fails (NM). */
+  /** Closer than this to a fishing vessel, hull to hull, fails (NM). */
   failNm: 0.1,
   /** MSA: a fishing vessel passed at this or more in dense waters (NM). */
   cpaNm: 0.5,
@@ -36,6 +36,8 @@ export const FLEET_RULES_GUIDE = Object.freeze({
   fogKn: 8,
   /** Gear and vessels further than this from her are not looked at (m). */
   rangeM: 4000,
+  /** Time to come down to the guide's speed once among the fleet or in poor visibility (s). */
+  slowS: 300,
   /** A pair or gear within this of her has been met: its row is judged (NM). */
   metNm: 1
 });
@@ -101,14 +103,31 @@ export function pairNet(s, t, a, b, c) {
   c[0] = (s.e + t.e) / 2 - ux * len; c[1] = (s.n + t.n) / 2 - uy * len;
 }
 
+/** Where her bow, middle and stern are, written into `out` ([be, bn, me, mn, se, sn]). */
+function hullPoints(own, out) {
+  const h = own.heading * RAD, half = (own.spec?.L ?? 0) / 2, ux = Math.sin(h) * half, uy = Math.cos(h) * half;
+  out[0] = own.e + ux; out[1] = own.n + uy; out[2] = own.e; out[3] = own.n; out[4] = own.e - ux; out[5] = own.n - uy;
+  return out;
+}
+
+/** Whether any of her bow, middle and stern went across the segment a→b between the two steps. */
+function hullCrossed(was, now, ax, ay, bx, by) {
+  for (let k = 0; k < 6; k += 2) if (crosses(was[k], was[k + 1], now[k], now[k + 1], ax, ay, bx, by)) return true;
+  return false;
+}
+
 /**
  * The watch on her way through the fleet. `step` after each sim step; `rows` for the debrief.
  * @param {{record?: {event: Function}|null, guide?: object}} o
  */
 export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = {}) {
   const line = [0, 0, 0, 0], A = [0, 0], B = [0, 0], C = [0, 0];
-  /** The side of each gear line she was on at the last step, by the vessel's id. */
-  const sides = new Map();
+  /** Her bow, middle and stern now and at the last step. */
+  let hull = [0, 0, 0, 0, 0, 0], prev = [0, 0, 0, 0, 0, 0], hasPrev = false;
+  /** Vessels whose gear she has been over, by id: each counted once. */
+  const overIds = new Set();
+  /** When the fleet became dense round her, and when she came among it in poor visibility. */
+  let denseSince = null, fogSince = null;
   const pairs = new Map();
   const byId = new Map();
   let idClock = Infinity;
@@ -121,7 +140,7 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
     /** Pairs and gear met (within `metNm`), by id. */
     pairsMet: new Set(),
     gearMet: new Set(),
-    /** The closest fishing vessel, trawl and drift net (m), with names and times. */
+    /** The closest fishing vessel (hull to hull), trawl (from abaft the trawler's beam) and drift net (m), with names and times. */
     closest: { d: Infinity, name: null, at: null },
     trawl: { d: Infinity, name: null, at: null },
     nets: { d: Infinity, name: null, at: null },
@@ -156,25 +175,39 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
       }
       let n = 0, ahead = null;
       const h = own.heading * RAD, qx = own.e + Math.sin(h) * met, qy = own.n + Math.cos(h) * met;
+      const tmp = prev; prev = hull; hull = hullPoints(own, tmp);
+      const moved = hasPrev;
+      hasPrev = true;
+      const halfB = (own.spec?.B ?? 0) / 2;
       for (const s of ships) {
         if (!s.fleet || s.alive === false) continue;
         w.seen = true;
         const de = s.e - own.e, dn = s.n - own.n;
         if (count && de * de + dn * dn < SQUARE_R * SQUARE_R) n++;
-        if (Math.abs(de) > R || Math.abs(dn) > R) { sides.delete(s.id); continue; }
-        const d = Math.hypot(de, dn);
+        if (Math.abs(de) > R || Math.abs(dn) > R) continue;
+        // Hull to hull: from her centreline, less half her beam and half the fishing vessel's length.
+        const d = Math.max(0, toSegment(hull[0], hull[1], hull[4], hull[5], s.e, s.n) - halfB - s.spec.L / 2);
         if (d < w.closest.d) { w.closest.d = d; w.closest.name = s.spec.name; w.closest.at = time; }
+        const sh = s.heading * RAD, fx = Math.sin(sh), fy = Math.cos(sh);
         // A pair, once, from the vessel with the lower id: between the two of them is inside their net.
-        if (s.pair != null && s.id < s.pair) {
-          const t = byId.get(s.pair);
-          if (t && t.alive !== false) {
+        const mate = s.pair != null ? byId.get(s.pair) : null;
+        const paired = !!mate && mate.alive !== false;
+        if (paired && s.id < s.pair) {
+          const t = mate;
+          {
             pairNet(s, t, A, B, C);
             const key = `${s.id}-${t.id}`;
             const m = Math.min(toSegment(A[0], A[1], C[0], C[1], own.e, own.n), toSegment(B[0], B[1], C[0], C[1], own.e, own.n), toSegment(A[0], A[1], B[0], B[1], own.e, own.n));
             if (m < met) w.pairsMet.add(key);
-            const mid = toSegment((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, C[0], C[1], own.e, own.n);
-            if (mid < w.trawl.d) { w.trawl.d = mid; w.trawl.name = `${s.spec.name} and ${t.spec.name}`; w.trawl.at = time; }
-            const inside = inTriangle(A, B, C, own.e, own.n);
+            // The guide's mile off the stern: from between their sterns, once she is abaft their beam.
+            const me = (s.e + t.e) / 2 - fx * s.spec.L / 2, mn = (s.n + t.n) / 2 - fy * s.spec.L / 2;
+            if ((own.e - me) * fx + (own.n - mn) * fy < 0) {
+              const mid = Math.hypot(own.e - me, own.n - mn);
+              if (mid < w.trawl.d) { w.trawl.d = mid; w.trawl.name = `${s.spec.name} and ${t.spec.name}`; w.trawl.at = time; }
+            }
+            // Inside their net: her bow, middle or stern in the triangle, or her hull across its sides.
+            const inside = inTriangle(A, B, C, hull[0], hull[1]) || inTriangle(A, B, C, hull[2], hull[3]) || inTriangle(A, B, C, hull[4], hull[5])
+              || crosses(hull[0], hull[1], hull[4], hull[5], A[0], A[1], C[0], C[1]) || crosses(hull[0], hull[1], hull[4], hull[5], B[0], B[1], C[0], C[1]);
             if (count && !ahead && !inside && (crosses(own.e, own.n, qx, qy, A[0], A[1], B[0], B[1]) || crosses(own.e, own.n, qx, qy, A[0], A[1], C[0], C[1]) || crosses(own.e, own.n, qx, qy, B[0], B[1], C[0], C[1]))) {
               ahead = s.spec.name < t.spec.name ? [s.spec.name, t.spec.name] : [t.spec.name, s.spec.name];
             }
@@ -185,19 +218,24 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
             pairs.set(key, inside);
           }
         }
-        if (s.pair != null || !gearLine(s, line)) continue;
+        // A pair's net is judged above; one whose mate has gone tows her own trawl.
+        if (paired || !gearLine(s, line)) continue;
         const g = toSegment(line[0], line[1], line[2], line[3], own.e, own.n);
         const nets = s.gear.kind === 'nets';
-        const near = nets ? w.nets : w.trawl;
-        if (g < near.d) { near.d = g; near.name = s.spec.name; near.at = time; }
+        if (nets) {
+          if (g < w.nets.d) { w.nets.d = g; w.nets.name = s.spec.name; w.nets.at = time; }
+        } else if (de * fx + dn * fy > 0) {
+          // The guide's mile off a trawler's stern, from abaft her beam.
+          const st = Math.hypot(own.e - line[0], own.n - line[1]);
+          if (st < w.trawl.d) { w.trawl.d = st; w.trawl.name = s.spec.name; w.trawl.at = time; }
+        }
         if (g < met) w.gearMet.add(s.id);
-        // Over the gear: she has crossed its line since the last step, within its length.
-        const now = side(line[0], line[1], line[2], line[3], own.e, own.n);
-        const was = sides.get(s.id);
-        sides.set(s.id, now);
-        if (was !== undefined && now !== 0 && was !== 0 && now !== was && g < own.spec.L / 2) {
-          const t = along(line[0], line[1], line[2], line[3], own.e, own.n);
-          if (t < 0 || t > 1) continue;
+        // Over the gear: her bow, middle or stern went across its line since the last step (her own
+        // way, not the gear swinging as a trawler turns), or her hull lies along a drift net.
+        if (overIds.has(s.id)) continue;
+        const lying = nets && g < halfB && along(line[0], line[1], line[2], line[3], own.e, own.n) > 0;
+        if ((moved && hullCrossed(prev, hull, line[0], line[1], line[2], line[3])) || lying) {
+          overIds.add(s.id);
           w.over.push({ name: s.spec.name, kind: s.gear.kind, at: time });
           record?.event(time, 'note', nets
             ? `Over the drift nets of ${s.spec.name}: a fouled propeller, and her nets lost.`
@@ -209,14 +247,18 @@ export function createFleetRules({ record = null, guide = FLEET_RULES_GUIDE } = 
         if (!ahead) w.ahead = null;
         else if (!w.ahead || w.ahead.names[0] !== ahead[0] || w.ahead.names[1] !== ahead[1]) w.ahead = { names: ahead };
       }
-      // Speed through the water against the guide, where the fleet is dense or the visibility poor.
+      // Speed through the water against the guide, where the fleet is dense or the visibility poor,
+      // once she has had time to come down to it.
       const kn = Math.abs(own.speed ?? 0) / KN;
       const dense = w.density > guide.densePer100;
-      if (dense && kn > guide.denseKn + 0.05) {
+      denseSince = dense ? denseSince ?? time : null;
+      const fog = restricted && w.density > 0;
+      fogSince = fog ? fogSince ?? time : null;
+      if (dense && time - denseSince >= guide.slowS && kn > guide.denseKn + 0.05) {
         if (w.fast.at === null) w.fast.at = time;
         w.fast.s += dt; w.fast.kn = Math.max(w.fast.kn, kn); w.fast.count = Math.max(w.fast.count, w.density);
       }
-      if (restricted && w.seen && w.closest.d < 6 * NM && kn > guide.fogKn + 0.05) {
+      if (fog && time - fogSince >= guide.slowS && kn > guide.fogKn + 0.05) {
         if (w.fastFog.at === null) w.fastFog.at = time;
         w.fastFog.s += dt; w.fastFog.kn = Math.max(w.fastFog.kn, kn);
       }
@@ -256,9 +298,9 @@ export function fleetRows(w, { over = false } = {}) {
   });
   const c = w.closest;
   rows.push({
-    id: 'fleet-cpa', label: `Fishing vessels passed at ${G.failNm} NM or more`,
+    id: 'fleet-cpa', label: `Fishing vessels passed at ${G.failNm} NM or more, hull to hull`,
     pass: Number.isFinite(c.d) ? c.d >= G.failNm * NM : null,
-    value: Number.isFinite(c.d) ? `Closest ${nm(c.d)} — ${c.name}` : 'None within 2 NM',
+    value: Number.isFinite(c.d) ? `Closest ${nm(c.d)} clear — ${c.name}` : 'None within 2 NM',
     at: Number.isFinite(c.d) ? c.at : null
   });
   // The MSA's guide, for information: each figure kept or not.

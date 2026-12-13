@@ -15,7 +15,7 @@ function load(id) {
 
 let nextId = 1;
 const vessel = (o) => ({ id: nextId++, fleet: true, alive: true, heading: 0, speed: 0, spec: { L: 30, name: `ZHEPUYU ${10000 + nextId}` }, ...o });
-const own = (e, n, heading, kn = 10) => ({ e, n, heading, speed: kn * KN, spec: { L: 200, name: 'Own' } });
+const own = (e, n, heading, kn = 10) => ({ e, n, heading, speed: kn * KN, spec: { L: 200, B: 32, name: 'Own' } });
 const rec = () => { const events = []; return { events, event: (t, kind, text, extra) => events.push({ t, kind, text, ...extra }) }; };
 
 /** Sails her from (e0, n0) on `heading` for `metres`, a step at a time, past the ships. */
@@ -44,8 +44,8 @@ test('fleet rules: between the two of a pair fails, once per pass, with the pair
   assert.equal(p.pass, false);
   assert.match(p.value, new RegExp(`^Between ${a.spec.name} and ${b.spec.name}$`));
   assert.equal(r.events.filter((e) => /between the pair trawlers/.test(e.text)).length, 1);
-  // The net counts as a trawl astern of them for the guide: she was over it.
-  assert.ok(w.trawl.d < 10, `${w.trawl.d}`);
+  // For the guide's mile off the stern: 185 m from between their sterns.
+  assert.ok(Math.abs(w.trawl.d - 185) < 2, `${w.trawl.d}`);
 });
 
 test('fleet rules: round a pair ahead of them passes; a pair a mile off is not judged', () => {
@@ -94,35 +94,45 @@ test('fleet rules: a fishing vessel under 0.1 NM fails; the MSA guide is informa
   let w = createFleetRules();
   sail(w, own(-1000, 150, 90), [t], 2000);
   assert.equal(row(w, 'fleet-cpa').pass, false);
-  assert.match(row(w, 'fleet-cpa').value, /^Closest 0\.08 NM — /);
+  // Hull to hull: 150 m between them, less half her beam and half the trawler's length.
+  assert.match(row(w, 'fleet-cpa').value, /^Closest 0\.06 NM clear — /);
   w = createFleetRules();
   sail(w, own(-1000, 500, 90), [t], 2000);
   assert.equal(row(w, 'fleet-cpa').pass, true);
   const g = row(w, 'fleet-guide');
   assert.equal(g.pass, null);
-  assert.match(g.value, /^Inside the guide: a fishing vessel at 0\.27 NM \(guide 0\.5\)$/);
+  assert.match(g.value, /^Inside the guide: a fishing vessel at 0\.25 NM \(guide 0\.5\)$/);
   w = createFleetRules();
   sail(w, own(-1000, 1200, 90), [t], 2000);
   assert.equal(row(w, 'fleet-guide').value, 'Every figure kept');
 });
 
 test('fleet rules: speed over 12 kn among more than 40 craft in a 10 NM square, and over 8 kn in fog', () => {
-  const ships = Array.from({ length: 45 }, (_, k) => vessel({ e: 3000 * Math.sin(k), n: 3000 * Math.cos(k) + 5000 }));
+  const ships = Array.from({ length: 45 }, (_, k) => vessel({ e: 3000 * Math.sin(k), n: 3000 * Math.cos(k) - 1500 }));
+  // Seven minutes at 14 kn: past the five she has to come down to 12.
   let w = createFleetRules();
-  sail(w, own(0, 0, 180, 14), ships, 14 * KN * 60);
+  sail(w, own(0, 0, 180, 14), ships, 14 * KN * 420);
   assert.equal(w.density, 45);
   assert.match(row(w, 'fleet-guide').value, /14\.0 kn among 45 craft in 10 NM square, \d+ s over 12 kn/);
+  // Four minutes at 14 kn: still slowing down, no finding.
   w = createFleetRules();
-  sail(w, own(0, 0, 180, 11), ships, 11 * KN * 60);
+  sail(w, own(0, 0, 180, 14), ships, 14 * KN * 240);
+  assert.doesNotMatch(row(w, 'fleet-guide').value, / kn among /);
+  w = createFleetRules();
+  sail(w, own(0, 0, 180, 11), ships, 11 * KN * 420);
   assert.doesNotMatch(row(w, 'fleet-guide').value, / kn among /);
   // Fewer than 40: 14 kn is no finding.
   w = createFleetRules();
-  sail(w, own(0, 0, 180, 14), ships.slice(0, 30), 14 * KN * 60);
+  sail(w, own(0, 0, 180, 14), ships.slice(0, 30), 14 * KN * 420);
   assert.doesNotMatch(row(w, 'fleet-guide').value, / kn among /);
-  // In restricted visibility, 10 kn among the fleet is.
+  // In restricted visibility, 10 kn among the fleet is; with no fishing craft within the square, not.
   w = createFleetRules();
-  sail(w, own(0, 0, 180, 10), ships.slice(0, 5), 10 * KN * 60, { restricted: true });
+  sail(w, own(0, 0, 180, 10), ships.slice(0, 5), 10 * KN * 420, { restricted: true });
   assert.match(row(w, 'fleet-guide').value, /10\.0 kn in restricted visibility, \d+ s over 8 kn/);
+  const far = vessel({ e: 30 * NM, n: 0 });
+  w = createFleetRules();
+  sail(w, own(0, 0, 180, 10), [far, ...ships.slice(0, 2).map((s) => ({ ...s, e: s.e + 20 * NM }))], 10 * KN * 420, { restricted: true });
+  assert.doesNotMatch(row(w, 'fleet-guide').value, /restricted visibility/);
 });
 
 test('fleet rules: a pair her heading runs into within a mile is named for the coach', () => {
@@ -173,5 +183,42 @@ test('fleet rules: in the Zhoushan grounds only; briefed, judged, and between a 
 });
 
 test('fleet rules: the guide\'s figures', () => {
-  assert.deepEqual({ ...FLEET_RULES_GUIDE }, { failNm: 0.1, cpaNm: 0.5, sternNm: 1, netsNm: 0.5, denseKn: 12, densePer100: 40, fogKn: 8, rangeM: 4000, metNm: 1 });
+  assert.deepEqual({ ...FLEET_RULES_GUIDE }, { failNm: 0.1, cpaNm: 0.5, sternNm: 1, netsNm: 0.5, denseKn: 12, densePer100: 40, fogKn: 8, rangeM: 4000, slowS: 300, metNm: 1 });
+});
+
+test('fleet rules: a trawler turning swings her trawl, not a finding against her; ahead of a trawler is not off her stern', () => {
+  // Stopped 200 m abeam of a trawler heading north; the trawler turns through west to south, her
+  // trawl sweeping across where the ship lies.
+  const trawler = vessel({ e: 0, n: 0, heading: 0, speed: 2 * KN, gear: { kind: 'trawl', length: 350 } });
+  const o = own(-200, -150, 90, 0);
+  let w = createFleetRules();
+  for (let k = 0; k <= 180; k += 2) { trawler.heading = (360 - k) % 360; w.step(1, o, [trawler], k); }
+  assert.equal(w.over.length, 0);
+  // 0.6 NM ahead of a trawler, across her bow: clear of her stern's mile.
+  w = createFleetRules();
+  sail(w, own(-2000, 0.6 * NM, 90), [vessel({ e: 0, n: 0, heading: 0, gear: { kind: 'trawl', length: 300 } })], 4000);
+  assert.equal(w.trawl.d, Infinity);
+  assert.doesNotMatch(row(w, 'fleet-guide').value, /a trawl at/);
+  // Across her wake 0.6 NM astern: inside it.
+  w = createFleetRules();
+  sail(w, own(-2000, -0.6 * NM, 90), [vessel({ e: 0, n: 0, heading: 0, gear: { kind: 'trawl', length: 300 } })], 4000);
+  assert.match(row(w, 'fleet-guide').value, /a trawl at 0\.59 NM \(guide 1\)/);
+});
+
+test('fleet rules: her hull along a drift net is over it; one of a pair whose mate has gone tows her own trawl', () => {
+  // Along the net 10 m off its line: her hull lies on it.
+  const netter = vessel({ e: 0, n: 0, gear: { kind: 'nets', length: 1000, bearing: 90 } });
+  let w = createFleetRules();
+  sail(w, own(-400, 10, 90), [netter], 900);
+  assert.equal(w.over.length, 1);
+  // 60 m off it: clear.
+  w = createFleetRules();
+  sail(w, own(-400, 60, 90), [netter], 900);
+  assert.equal(w.over.length, 0);
+  // A pair trawler alone (her mate retired): over her trawl fails like any trawl.
+  const a = vessel({ e: 0, n: 0, heading: 0, gear: { kind: 'trawl', length: 450 }, pair: 99999 });
+  w = createFleetRules();
+  sail(w, own(-800, -200, 90), [a], 1600);
+  assert.equal(w.over.length, 1);
+  assert.equal(w.between.length, 0);
 });
