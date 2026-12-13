@@ -51,7 +51,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.34';
+export const APP_VERSION = '0.15.35';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1567,6 +1567,7 @@ function linkOptions(params, area) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
+    if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }

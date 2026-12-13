@@ -30,7 +30,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
-import { createVts } from './vts.js';
+import { createVts, vtsSector } from './vts.js';
 import { createDsc } from './gmdss/dsc.js';
 
 export const STEP = 0.25;
@@ -503,7 +503,7 @@ export function createSession(area, opts = {}) {
     return { lat, lon };
   })();
   s.dsc = createDsc({
-    seed, mode: dscMode, at: { lat: lat0, lon: lon0 }, areaId: area.id, casualtyAt,
+    seed, mode: dscMode, at: { lat: lat0, lon: lon0 }, areaId: area.id, casualtyAt, workCh: vtsSector(area.id, lat0, lon0)?.ch ?? 12,
     utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }

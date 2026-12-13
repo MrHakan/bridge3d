@@ -14,14 +14,16 @@
    between Kandilli and Kadıköy is the 15 July Martyrs' Bridge, here its
    charted line. Reports at every change of sector, to the new sector, are
    the guide's call point reports (§2.5). The time given for a report and the
-   share of the watch are this simulator's.
+   share of the watch, and the report at the start of the watch, are this
+   simulator's.
    ========================================================================== */
 
-import { dscPos } from './gmdss/dsc.js';
+import { dscPos, parsePos } from './gmdss/dsc.js';
 
 export const VTS_GUIDE = Object.freeze({
   reportS: 180,        // a call point report within 3 minutes of the start or of entering a sector
-  watchShare: 0.9,     // the RT on the sector's channel 90 % of the watch after the first report was due
+  posNm: 1,            // the position reported within 1 NM of hers
+  watchShare: 0.9,     // the RT on the sector's channel 90 % of the watch (not while a report is due, nor on 16 with distress traffic)
   replyS: [8, 15]      // the sector answers after this many seconds
 });
 
@@ -34,7 +36,9 @@ const dm = (d, m) => d + m / 60;
 
 /**
  * Each centre's sectors from north to south. `south` is the sector's southern limit, a line or a
- * polyline drawn so that the sector to its north lies on its right; the last sector has none.
+ * polyline drawn so that the sector to its north lies on its right; the last sector has none. The
+ * side test takes the nearest segment's side: right for turns under 90° (Kadıköy's limit turns by
+ * 56°, 28° and 54°); a limit with a sharper turn would need a crossing count instead.
  */
 const CENTRES = Object.freeze({
   istanbul: {
@@ -78,7 +82,25 @@ function southOf(line, lat, lon) {
   return side > 0;
 }
 
-/** The sector of an area's VTS a position lies in, or null where there is none. */
+/** Whether her track from a to b crosses a limit (its ends drawn out a quarter, to the shore beyond). */
+function crosses(line, a, b) {
+  const k = Math.cos(a.lat * RAD);
+  const xy = ([lat, lon]) => [lon * k, lat];
+  const pts = line.map(xy);
+  if (pts.length === 2) {
+    const [[x0, y0], [x1, y1]] = pts, ex = (x1 - x0) / 4, ey = (y1 - y0) / 4;
+    pts[0] = [x0 - ex, y0 - ey]; pts[1] = [x1 + ex, y1 + ey];
+  }
+  const [px, py] = [a.lon * k, a.lat], [qx, qy] = [b.lon * k, b.lat];
+  const side = (ax, ay, bx, by, cx, cy) => Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [[ax, ay], [bx, by]] = [pts[i], pts[i + 1]];
+    if (side(ax, ay, bx, by, px, py) !== side(ax, ay, bx, by, qx, qy) && side(px, py, qx, qy, ax, ay) !== side(px, py, qx, qy, bx, by)) return true;
+  }
+  return false;
+}
+
+/** The sector of an area's VTS a position lies in (each limit drawn on as a line), or null where there is none. */
 export function vtsSector(areaId, lat, lon) {
   const c = CENTRES[areaId];
   if (!c) return null;
@@ -86,7 +108,8 @@ export function vtsSector(areaId, lat, lon) {
 }
 
 const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const distNm = (a, b) => Math.hypot((b.lat - a.lat) * 60, (b.lon - a.lon) * 60 * Math.cos(((a.lat + b.lat) / 2) * RAD));
 
 /**
  * @param {object} o
@@ -107,12 +130,14 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
     drill: true, centre: centre.name, sectors: centre.sectors.map(({ name, ch }) => ({ name, ch })),
     sector: null, visits: [], watch: { on: 0, total: 0 }, rev: 0, step
   };
+  const changed = () => { vts.rev++; dsc.rev++; };
   const enter = (s) => {
     vts.sector = s;
-    vts.visits.push({ name: s.name, ch: s.ch, enteredAt: clock(), reportAt: null, ident: false, elsewhere: 0 });
-    vts.rev++;
+    vts.visits.push({ name: s.name, ch: s.ch, enteredAt: clock(), leftAt: null, reportAt: null, calls: 0, elsewhere: 0 });
+    changed();
   };
   enter(vtsSector(areaId, at.lat, at.lon));
+  let last = { lat: at.lat, lon: at.lon };
 
   // The handset's ready text: a call point report to the sector she is in.
   dsc.vtsTemplate = () => `SECTOR ${vts.sector.name} SECTOR ${vts.sector.name}, THIS IS ${dsc.id.name}, CALL SIGN ${dsc.id.callSign}. CALL POINT REPORT, POSITION ${dscPos(dsc.nav.lat, dsc.nav.lon)}. OVER.`;
@@ -120,36 +145,65 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
 
   dsc.listeners.push((m) => {
     const sector = centre.sectors.find((s) => s.ch === m.ch);
-    const t = plain(m.text), name = plain(dsc.id.name);
-    if (!sector || !t.includes(name) || !/SECTOR|VTS/.test(t)) return;
-    const cur = vts.sector, v = vts.visits.at(-1);
+    const t = plain(m.text);
+    if (!sector || !/SECTOR|VTS/.test(t)) return;
+    const cur = vts.sector, v = vts.visits.at(-1), name = plain(dsc.id.name);
     const reply = (from, text) => timers.push({ at: clock() + VTS_GUIDE.replyS[0] + rand() * (VTS_GUIDE.replyS[1] - VTS_GUIDE.replyS[0]), fn: () => dsc.hear(`SECTOR ${from.name}`, text, { ch: from.ch }) });
-    if (sector === cur) {
-      if (v.reportAt === null) {
-        v.reportAt = clock();
-        v.ident = t.includes(plain(dsc.id.callSign)) || m.text.replace(/\D/g, '').includes(dsc.id.mmsi);
-        note(`call point report to SECTOR ${cur.name} on channel ${cur.ch}.`);
-      }
-      reply(cur, `${dsc.id.name}, SECTOR ${cur.name}. ROGER, REPORT RECEIVED. KEEP LISTENING WATCH ON CHANNEL ${cur.ch}. OUT.`);
-    } else {
+    if (sector !== cur) {
       v.elsewhere++;
-      note(`a report on channel ${sector.ch} (SECTOR ${sector.name}) while in SECTOR ${cur.name}.`);
-      reply(sector, `${dsc.id.name}, SECTOR ${sector.name}. YOU ARE IN SECTOR ${cur.name}. CALL SECTOR ${cur.name} ON CHANNEL ${cur.ch}. OUT.`);
+      note(`a call on channel ${sector.ch} (SECTOR ${sector.name}) while in SECTOR ${cur.name}.`);
+      reply(sector, `${t.includes(name) ? dsc.id.name : 'STATION CALLING'}, SECTOR ${sector.name}. YOU ARE IN SECTOR ${cur.name}. CALL SECTOR ${cur.name} ON CHANNEL ${cur.ch}. OUT.`);
+    } else {
+      // A call point report (the guide's Annex 4): her name and her position, to this sector.
+      const pos = parsePos(t);
+      const missing = [!t.includes(name) && 'your name', !(pos && distNm(pos, dsc.nav) <= VTS_GUIDE.posNm) && 'your position'].filter(Boolean);
+      const named = t.includes(`SECTOR ${cur.name}`) || t.includes(centre.name);
+      if (!missing.length && named) {
+        if (v.reportAt === null) { v.reportAt = clock(); note(`call point report to SECTOR ${cur.name} on channel ${cur.ch}.`); }
+        reply(cur, `${dsc.id.name}, SECTOR ${cur.name}. ROGER, REPORT RECEIVED. KEEP LISTENING WATCH ON CHANNEL ${cur.ch}. OUT.`);
+      } else {
+        if (v.reportAt === null) v.calls++;
+        reply(cur, `${t.includes(name) ? dsc.id.name : 'STATION CALLING'}, THIS IS SECTOR ${cur.name}. GO AHEAD${missing.length ? ` WITH ${missing.join(' AND ').toUpperCase()}` : ''}. OVER.`);
+      }
     }
     vts.rev++;
   });
+
+  /** Into the next sector across a limit; back into the last one within its reporting time, that visit goes on. */
+  function move(s) {
+    const v = vts.visits.at(-1), prev = vts.visits.at(-2);
+    if (prev && prev.name === s.name && v.reportAt === null && clock() - v.enteredAt < VTS_GUIDE.reportS) {
+      vts.visits.pop();
+      prev.leftAt = null;
+      vts.sector = s;
+      note(`back in SECTOR ${s.name} (channel ${s.ch}).`);
+      changed();
+      return;
+    }
+    v.leftAt = clock();
+    note(`entered SECTOR ${s.name} (channel ${s.ch}).`);
+    enter(s);
+  }
 
   function step(dt, { lat, lon } = {}) {
     if (over()) return;
     const t = clock();
     for (let i = timers.length - 1; i >= 0; i--) if (timers[i].at <= t) { const [x] = timers.splice(i, 1); x.fn(); }
     if (Number.isFinite(lat)) {
-      const s = vtsSector(areaId, lat, lon);
-      if (s && s !== vts.sector) { note(`entered SECTOR ${s.name} (channel ${s.ch}).`); enter(s); }
+      // A sector changes where her track crosses its limit, not by the side of a line drawn on across the land.
+      const here = { lat, lon }, i = centre.sectors.indexOf(vts.sector);
+      const down = centre.sectors[i].south && crosses(centre.sectors[i].south, last, here);
+      const up = i > 0 && crosses(centre.sectors[i - 1].south, last, here);
+      if (down) move(centre.sectors[i + 1]);
+      else if (up) move(centre.sectors[i - 1]);
+      last = here;
     }
-    // The listening watch, from when the first report was due (or given).
-    const first = vts.visits[0];
-    if (first.reportAt !== null || t - first.enteredAt >= VTS_GUIDE.reportS) {
+    // The listening watch: not while a report is due (she has its time to change channel), nor on 16 once
+    // there is distress traffic (one RT: the distress comes first).
+    const v = vts.visits.at(-1);
+    const settled = v.reportAt !== null || t - v.enteredAt >= VTS_GUIDE.reportS;
+    const distress = !!dsc.distress || !!dsc.casualty?.alerts;
+    if (settled && !(distress && dsc.channel === 16)) {
       vts.watch.total += dt;
       if (dsc.channel === vts.sector.ch) vts.watch.on += dt;
     }
@@ -161,7 +215,7 @@ export function createVts({ areaId = '', mode = 'off', at, dsc, seed = 1, record
 export function vtsTask(vts) {
   if (!vts?.drill) return '';
   const s = vts.sector;
-  return `Report to ${vts.centre}: she is in SECTOR ${s.name}, working channel ${s.ch}. At the GMDSS station (6), put the VHF RT on the sector's channel and give a call point report (her name, call sign and position) within ${VTS_GUIDE.reportS / 60} minutes; report again on the new sector's channel within ${VTS_GUIDE.reportS / 60} minutes of every change of sector, and keep the RT on the sector's channel. The sectors: ${vts.sectors.map((x) => `${x.name} ${x.ch}`).join(', ')}.`;
+  return `Report to ${vts.centre}: she is in SECTOR ${s.name}, working channel ${s.ch}. At the GMDSS station (6), put the VHF RT on the sector's channel and give it a call point report (her name and position) within ${VTS_GUIDE.reportS / 60} minutes; report again on the new sector's channel within ${VTS_GUIDE.reportS / 60} minutes of every change of sector, and keep the RT on the sector's channel. The sectors: ${vts.sectors.map((x) => `${x.name} ${x.ch}`).join(', ')}.`;
 }
 
 /** The debrief's rows: a report for each sector she was in, and the listening watch. */
@@ -170,23 +224,25 @@ export function vtsRows(vts, { over = false, time = 0 } = {}) {
   const G = VTS_GUIDE;
   const rows = vts.visits.map((v, i) => {
     const late = v.reportAt !== null && v.reportAt - v.enteredAt > G.reportS;
-    const ok = v.reportAt !== null && !late && v.ident;
-    const due = time - v.enteredAt > G.reportS;
+    const until = v.leftAt ?? time;
+    const due = until - v.enteredAt > G.reportS;
+    const early = v.reportAt === null && !due && (v.leftAt !== null || over);
+    const others = [v.calls && `${v.calls} call${v.calls > 1 ? 's' : ''} without her name and position`, v.elsewhere && `${v.elsewhere} on another sector's channel`].filter(Boolean).join(', ');
     return {
       id: `vts-report-${i + 1}`,
-      label: `Call point report to SECTOR ${v.name} on channel ${v.ch} within ${G.reportS / 60} minutes of ${i ? 'entering the sector' : 'the start'}, with her name and call sign`,
-      pass: ok ? true : v.reportAt !== null || due ? false : null,
-      value: v.reportAt === null
-        ? `${due ? 'Not reported' : over ? 'The run ended before the report was due' : 'Not yet reported'}${v.elsewhere ? `; ${v.elsewhere} call${v.elsewhere > 1 ? 's' : ''} on another sector's channel` : ''}`
-        : `Reported after ${Math.round(v.reportAt - v.enteredAt)} s${v.ident ? '' : ', without her call sign or MMSI'}`,
+      label: `Call point report to SECTOR ${v.name} on channel ${v.ch} within ${G.reportS / 60} minutes of ${i ? 'entering the sector' : 'the start'}: her name and position`,
+      pass: v.reportAt !== null ? !late : due ? false : null,
+      value: v.reportAt !== null
+        ? `Reported after ${Math.round(v.reportAt - v.enteredAt)} s`
+        : `${early ? (v.leftAt !== null ? 'Left the sector before the report was due' : 'The run ended before the report was due') : due ? 'Not reported' : 'Not yet reported'}${others ? `; ${others}` : ''}`,
       at: v.enteredAt
     };
   });
   const w = vts.watch, share = w.total ? w.on / w.total : 0;
   rows.push({
     id: 'vts-watch',
-    label: `Listening watch on the sector's channel: the RT on it ${Math.round(G.watchShare * 100)} % of the time or more after the first report was due`,
-    pass: w.total < 60 ? null : !over ? null : share >= G.watchShare,
+    label: `Listening watch on the sector's channel: the RT on it ${Math.round(G.watchShare * 100)} % of the time or more (not counting the reporting time, nor channel 16 with distress traffic)`,
+    pass: w.total < 60 || !over ? null : share >= G.watchShare,
     value: w.total ? `${Math.round(share * 100)} % of ${mmss(w.total)}` : 'Not yet started',
     at: vts.visits[0].enteredAt
   });

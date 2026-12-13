@@ -26,89 +26,184 @@ test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
   assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale']);
 });
 
-function rig({ lat = 41.08, lon = 29.06, mode = 'reports', area = 'istanbul' } = {}) {
+function rig({ lat = 41.08, lon = 29.06, mode = 'reports', area = 'istanbul', dscMode = 'off' } = {}) {
   let time = 0, over = false;
   const clock = () => time;
-  const dsc = createDsc({ seed: 3, at: { lat, lon }, areaId: area, clock, over: () => over });
+  const dsc = createDsc({ seed: 3, mode: dscMode, at: { lat, lon }, areaId: area, clock, over: () => over, workCh: vtsSector(area, lat, lon)?.ch ?? 12 });
   const vts = createVts({ areaId: area, mode, at: { lat, lon }, dsc, seed: 3, clock, over: () => over });
   const pos = { lat, lon };
-  const run = (s) => { const end = time + s; while (time < end) { time += 0.5; dsc.step(0.5, pos); vts?.step(0.5, pos); } };
-  return { dsc, vts, pos, run, end: () => { over = true; }, get time() { return time; } };
+  const run = (s) => { const end = time + s; while (time < end - 1e-9) { time += 0.5; dsc.step(0.5, pos); vts?.step(0.5, pos); } };
+  // Along a track: a step at each point.
+  const go = (...pts) => { for (const [a, b] of pts) { pos.lat = a; pos.lon = b; run(0.5); } };
+  const report = () => dsc.transmit(dsc.templates().vts);
+  return { dsc, vts, pos, run, go, report, end: () => { over = true; }, get time() { return time; } };
 }
+const rows = (r, over = false) => vtsRows(r.vts, { over, time: r.time });
 
-test('off, outside the straits or without the drill, there is no VTS', () => {
+test('off, outside the straits or without the drill, there is no VTS; the DSC drills start on the sector\'s channel', () => {
   assert.equal(rig({ mode: 'off' }).vts, null);
   assert.equal(rig({ area: 'fictional', lat: 40, lon: -20 }).vts, null);
   assert.deepEqual(vtsRows(null), []);
   assert.equal(vtsTask(null), '');
+  assert.equal(rig({ dscMode: 'receive', lat: 41.03, lon: 29.01 }).dsc.channel, 13, 'Kadıköy works on 13');
+  assert.equal(rig({ dscMode: 'false', area: 'canakkale', lat: 40.40, lon: 26.70 }).dsc.channel, 11, 'Gelibolu on 11');
 });
 
-test('a call point report on the sector\'s channel, answered there; the next sector after the bridge', () => {
+test('the VHF set: channel 11, and what she sends goes to its listeners on every channel', () => {
+  const { dsc } = rig({ mode: 'off' });
+  const heard = [];
+  dsc.listeners.push((m) => heard.push(m.ch));
+  assert.ok(dsc.setChannel(11));
+  dsc.transmit('TEST ONE');
+  dsc.setChannel(16);
+  dsc.transmit('TEST TWO');
+  assert.deepEqual(heard, [11, 16]);
+});
+
+test('a call-up then the report: "go ahead", then "report received"; the call sign is not needed', () => {
   const r = rig();
   assert.equal(r.vts.sector.name, 'KANDILLI');
-  assert.match(vtsTask(r.vts), /SECTOR KANDILLI, working channel 12/);
-  // The handset's ready text names the sector, her name and call sign.
-  const tpl = r.dsc.templates().vts;
-  assert.match(tpl, new RegExp(`^SECTOR KANDILLI SECTOR KANDILLI, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}\\. CALL POINT REPORT, POSITION `));
+  assert.match(vtsTask(r.vts), /SECTOR KANDILLI, working channel 12.*her name and position/);
+  assert.match(r.dsc.templates().vts, new RegExp(`^SECTOR KANDILLI SECTOR KANDILLI, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}\\. CALL POINT REPORT, POSITION 41°05'N 029°04'E\\. OVER\\.$`));
   r.run(30);
-  assert.ok(r.dsc.setChannel(12));
-  r.dsc.transmit(tpl);
+  r.dsc.setChannel(12);
+  r.dsc.transmit(`SECTOR KANDILLI, THIS IS ${r.dsc.id.name}. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /THIS IS SECTOR KANDILLI\. GO AHEAD WITH YOUR POSITION\. OVER\./);
+  assert.equal(rows(r)[0].pass, null, 'a call-up is no report, and no fail');
+  r.dsc.transmit(`SECTOR KANDILLI, ${r.dsc.id.name}, CALL POINT REPORT, POSITION 41 04.8N 029 03.6E.`);
   r.run(20);
   assert.match(r.dsc.rtLog.at(-1).text, /SECTOR KANDILLI\. ROGER, REPORT RECEIVED\. KEEP LISTENING WATCH ON CHANNEL 12/);
   assert.equal(r.dsc.rtLog.at(-1).from, 'SECTOR KANDILLI');
-  let rows = vtsRows(r.vts, { time: r.time });
-  assert.equal(rows[0].pass, true);
-  assert.match(rows[0].value, /^Reported after 30 s$/);
-  // Under the bridge into Kadıköy: a report on the old sector's channel is sent on to the new one.
-  r.pos.lat = 41.03; r.pos.lon = 29.01;
-  r.run(10);
-  assert.equal(r.vts.sector.name, 'KADIKOY');
-  r.dsc.transmit(`SECTOR KANDILLI, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}. PASSING THE BRIDGE. OVER.`);
-  r.run(20);
-  assert.match(r.dsc.rtLog.at(-1).text, /YOU ARE IN SECTOR KADIKOY\. CALL SECTOR KADIKOY ON CHANNEL 13/);
-  rows = vtsRows(r.vts, { time: r.time });
-  assert.equal(rows[1].pass, null, 'still within the time');
-  assert.match(rows[1].value, /1 call on another sector's channel/);
-  // Past the 3 minutes: failed.
-  r.run(VTS_GUIDE.reportS);
-  rows = vtsRows(r.vts, { time: r.time });
-  assert.equal(rows[1].pass, false);
-  assert.match(rows[1].value, /^Not reported; 1 call/);
+  assert.equal(rows(r)[0].pass, true);
+  assert.match(rows(r)[0].value, /^Reported after 50 s$/);
 });
 
-test('a report without the call sign or MMSI, a late one, and the listening watch', () => {
+test('a position over 1 NM out, or the wrong sector named, is no report', () => {
   const r = rig();
   r.dsc.setChannel(12);
-  r.run(VTS_GUIDE.reportS + 10);
-  r.dsc.transmit(`SECTOR KANDILLI, THIS IS ${r.dsc.id.name}. OVER.`);
-  r.run(600);
-  r.dsc.setChannel(16);
-  r.run(120);
-  r.end();
-  const rows = vtsRows(r.vts, { over: true, time: r.time });
-  assert.equal(rows[0].pass, false);
-  assert.match(rows[0].value, /^Reported after 19\d s, without her call sign or MMSI$/);
-  const watch = rows.find((x) => x.id === 'vts-watch');
-  // On 12 from when the report was due (190 s + 600 s), then 120 s on 16: about 85 %.
-  assert.equal(watch.pass, false);
-  assert.match(watch.value, /^8\d % of 1[0-5]:\d\d$/);
+  r.dsc.transmit(`SECTOR KANDILLI, THIS IS ${r.dsc.id.name}, POSITION 41 10.0N 029 10.0E. OVER.`);
+  r.dsc.transmit(`SECTOR KADIKOY, THIS IS ${r.dsc.id.name}, POSITION 41 04.8N 029 03.6E. OVER.`);
+  r.run(30);
+  assert.equal(r.vts.visits[0].reportAt, null);
+  const replies = r.dsc.rtLog.filter((m) => !m.own).map((m) => m.text).join(' | ');
+  assert.match(replies, /GO AHEAD WITH YOUR POSITION/);
+  assert.match(replies, /THIS IS SECTOR KANDILLI\. GO AHEAD\. OVER\./);
+  r.run(VTS_GUIDE.reportS);
+  assert.equal(rows(r)[0].pass, false);
+  assert.match(rows(r)[0].value, /^Not reported; 2 calls without her name and position$/);
 });
 
-test('the watch kept and a report made in time pass; nothing said before the time is not failed', () => {
+test('under the bridge into Kadıköy: a call on the old channel is sent on; not reported in time, failed', () => {
+  const r = rig();
+  r.dsc.setChannel(12);
+  r.report();
+  r.go([41.05, 29.04], [41.03, 29.01]);
+  assert.equal(r.vts.sector.name, 'KADIKOY');
+  r.dsc.transmit(`SECTOR KANDILLI, THIS IS ${r.dsc.id.name}. PASSING THE BRIDGE. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /YOU ARE IN SECTOR KADIKOY\. CALL SECTOR KADIKOY ON CHANNEL 13/);
+  assert.equal(rows(r)[1].pass, null, 'still within the time');
+  r.run(VTS_GUIDE.reportS);
+  assert.equal(rows(r)[1].pass, false);
+  assert.match(rows(r)[1].value, /^Not reported; 1 on another sector's channel$/);
+});
+
+test('back across the limit before the report was due: the same visit goes on, no row left to fail', () => {
+  const r = rig();
+  r.dsc.setChannel(12);
+  r.report();
+  r.go([41.05, 29.04], [41.045, 29.03]);
+  assert.equal(r.vts.sector.name, 'KADIKOY');
+  r.run(20);
+  r.go([41.05, 29.04], [41.06, 29.05]);
+  assert.equal(r.vts.sector.name, 'KANDILLI');
+  assert.equal(r.vts.visits.length, 1);
+  assert.equal(r.vts.visits[0].leftAt, null);
+  // North into Türkeli: a new visit.
+  r.go([41.165, 29.075], [41.19, 29.09]);
+  assert.equal(r.vts.sector.name, 'TURKELI');
+  assert.deepEqual(r.vts.visits.map((v) => v.name), ['KANDILLI', 'TURKELI']);
+});
+
+test('a sector she left before its report was due is not failed', () => {
+  const r = rig();
+  r.dsc.setChannel(12);
+  r.report();
+  r.go([41.05, 29.04], [41.045, 29.03]);
+  r.run(VTS_GUIDE.reportS + 30);
+  r.go([41.05, 29.04], [41.06, 29.05]);    // back after the time: a visit of its own
+  r.run(30);
+  r.go([41.165, 29.075], [41.19, 29.09]);  // on into Türkeli within the time
+  r.run(10);
+  const rs = rows(r);
+  assert.deepEqual(r.vts.visits.map((v) => v.name), ['KANDILLI', 'KADIKOY', 'KANDILLI', 'TURKELI']);
+  assert.equal(rs[1].pass, false);
+  assert.equal(rs[2].pass, null);
+  assert.equal(rs[2].value, 'Left the sector before the report was due');
+});
+
+test('the sector changes where her track crosses a limit, not by a line drawn on across the land', () => {
+  // West of the Gallipoli peninsula the Gelibolu–Nara limit, drawn on, would put her in Nara.
+  assert.equal(vtsSector('canakkale', 40.30, 26.18).name, 'NARA');
+  const r = rig({ area: 'canakkale', lat: 40.40, lon: 26.70 });
+  r.go([40.35, 26.40], [40.30, 26.18]);
+  assert.equal(r.vts.sector.name, 'GELIBOLU');
+  // Down the strait she crosses both limits.
+  const s = rig({ area: 'canakkale', lat: 40.40, lon: 26.70 });
+  s.go([40.33, 26.64], [40.25, 26.45], [40.13, 26.38], [40.07, 26.33], [40.03, 26.24]);
+  assert.deepEqual(s.vts.visits.map((v) => v.name), ['GELIBOLU', 'NARA', 'KUMKALE']);
+});
+
+test('the listening watch: not during the reporting time, nor on 16 with distress traffic; whole seconds', () => {
+  const r = rig();
+  r.dsc.setChannel(12);
+  r.report();
+  r.run(300);
+  // Into Kadıköy, a minute on the old channel then on 13: within the reporting time, not counted.
+  r.go([41.05, 29.04], [41.03, 29.01]);
+  r.run(59);
+  r.dsc.setChannel(13);
+  r.report();
+  r.run(119);
+  // A distress alert of hers: on 16 for it, not counted.
+  r.dsc.sendDistress('undesignated');
+  r.dsc.setChannel(16);
+  r.run(300);
+  r.end();
+  const w = rows(r, true).find((x) => x.id === 'vts-watch');
+  assert.equal(w.pass, true);
+  assert.match(w.value, /^100 % of 0[67]:\d\d$/);
+  // 479.5 s reads 07:59, not 07:60.
+  const q = rig();
+  q.dsc.setChannel(12);
+  q.report();
+  q.run(479.5);
+  q.end();
+  assert.equal(rows(q, true).at(-1).value, '100 % of 07:59');
+  const p = rig();
+  p.dsc.setChannel(12);
+  p.report();
+  p.run(480);
+  p.dsc.setChannel(16);
+  p.run(60);
+  p.end();
+  assert.equal(rows(p, true).at(-1).value, '89 % of 09:00');
+  assert.equal(rows(p, true).at(-1).pass, false);
+});
+
+test('a report not due before the run ended is not failed', () => {
   const r = rig({ area: 'canakkale', lat: 40.25, lon: 26.45 });
   assert.equal(r.vts.sector.name, 'NARA');
   r.dsc.setChannel(12);
-  r.dsc.transmit(r.dsc.templates().vts);
+  r.report();
   r.run(400);
-  r.pos.lat = 40.03; r.pos.lon = 26.24;
+  r.go([40.13, 26.38], [40.07, 26.33]);
   r.run(60);
   r.end();
-  const rows = vtsRows(r.vts, { over: true, time: r.time });
-  assert.deepEqual(rows.map((x) => x.id), ['vts-report-1', 'vts-report-2', 'vts-watch']);
-  assert.equal(rows[0].pass, true);
-  assert.equal(rows[1].pass, null, 'the run ended before the report was due');
-  assert.match(rows[1].value, /^The run ended before the report was due$/);
-  // 400 s on 12 in Nara, then 60 s in Kumkale (channel 13) still on 12.
-  assert.equal(rows[2].pass, false);
-  assert.match(rows[2].value, /^87 % of 07:4\d$/);
+  const rs = rows(r, true);
+  assert.deepEqual(rs.map((x) => x.id), ['vts-report-1', 'vts-report-2', 'vts-watch']);
+  assert.equal(rs[0].pass, true);
+  assert.equal(rs[1].pass, null);
+  assert.equal(rs[1].value, 'The run ended before the report was due');
 });
