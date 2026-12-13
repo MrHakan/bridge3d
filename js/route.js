@@ -380,9 +380,43 @@ export function simplify(points, tol) {
 }
 
 /**
+ * Where a ship at (e, n) joins a lane line [[e, n], …]. Returns her projection on the line (`e`, `n`:
+ * on the line carried on, if she is before its first point or past its last), how far along the line
+ * that is (`at`, negative before it; the line's `length`), her distance off it (`off`), the line's
+ * heading there, and `k`: the index of the first point she steers for.
+ * - Before the line's first point, she steers for that point.
+ * - On the line, she steers for the next point ahead.
+ * - Off the line, she steers for the first point at least three times her distance off ahead of
+ *   her projection, so she closes the line at no more than about 18°.
+ * Points closer than 50 m ahead are passed over. The exercise's start (areas.js) and its passage plan
+ * (`laneRoute`) both use this join, so her heading at the start is the plan's first course.
+ */
+export function laneJoin(pts, e, n) {
+  if (pts.length < 2) return { e: pts[0][0], n: pts[0][1], off: Math.hypot(e - pts[0][0], n - pts[0][1]), heading: 0, k: 0 };
+  const s = [0];
+  for (let k = 1; k < pts.length; k++) s.push(s[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+  // The nearest segment by true distance; only then is its line carried on past either end.
+  let bk = 0, bt = 0, bd = Infinity;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [ax, ay] = pts[k], ex = pts[k + 1][0] - ax, ey = pts[k + 1][1] - ay, L2 = ex * ex + ey * ey || 1;
+    const t = ((e - ax) * ex + (n - ay) * ey) / L2, tc = Math.min(1, Math.max(0, t));
+    const d = Math.hypot(ax + ex * tc - e, ay + ey * tc - n);
+    if (d < bd) { bd = d; bk = k; bt = t; }
+  }
+  const last = pts.length - 2;
+  const t = Math.min(bk === last ? Infinity : 1, Math.max(bk === 0 ? -Infinity : 0, bt));
+  const [ax, ay] = pts[bk], ex = pts[bk + 1][0] - ax, ey = pts[bk + 1][1] - ay, L = Math.hypot(ex, ey) || 1;
+  const pe = ax + ex * t, pn = ay + ey * t, at = s[bk] + t * L, off = Math.hypot(e - pe, n - pn);
+  const want = at < 0 ? at : at + 3 * off;
+  let k = s.findIndex((x) => x > want + 50);
+  if (k < 0) k = pts.length - 1;
+  return { e: pe, n: pn, off, heading: norm360(Math.atan2(ex, ey) / RAD), k, at, length: s[s.length - 1] };
+}
+
+/**
  * The passage plan the exercise starts with: own ship's position, then the
  * centre line of the scheme's traffic lane for `direction`, simplified to
- * waypoints, from abeam own ship to the lane's end (or the exercise's passage
+ * waypoints, from where own ship joins it (`laneJoin`) to the lane's end (or the exercise's passage
  * end, if that comes first) and `extM` beyond. Each leg's XTD limit is
  * narrowed (down `guide.xtdSteps`) until the route check finds nothing on it:
  * land, the separation zones or line, and with a safety contour the contour
@@ -394,10 +428,8 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   if (!line) return null;
   const pts = [];
   for (let k = 0; k < line.length; k += 2) pts.push([line[k], line[k + 1]]);
-  // Join where own ship comes abeam the lane line.
-  let bestK = 0, bestD = Infinity;
-  pts.forEach(([e, n], k) => { const d = Math.hypot(e - own.e, n - own.n); if (d < bestD) { bestD = d; bestK = k; } });
-  let path = pts.slice(Math.min(bestK + 1, pts.length - 1));
+  // Join the lane ahead of her (`laneJoin`), never at a point already abeam or astern.
+  let path = pts.slice(laneJoin(pts, own.e, own.n).k);
   // Stop at the first point past the passage end: the plan goes no further than the exercise.
   const done = area.scenario?.done;
   if (done) {
@@ -407,7 +439,8 @@ export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 6
   const [le, ln] = path[path.length - 1], [pe, pn] = path.length > 1 ? path[path.length - 2] : [own.e, own.n];
   const L = Math.hypot(le - pe, ln - pn) || 1;
   path.push([le + ((le - pe) / L) * extM, ln + ((ln - pn) / L) * extM]);
-  path = simplify([[own.e, own.n], ...path], tol);
+  // The first leg runs from her to the join, as she heads at the start; only the lane is simplified.
+  path = [[own.e, own.n], ...simplify(path, tol)];
   const wps = path.map(([e, n], i) => ({ e, n, name: i === 0 ? 'START' : `WP${i}` }));
   const name = lane ? `${area.label} ${direction}bound lane` : `${area.label} planned track`;
   let route = buildRoute(wps, { name, guide });

@@ -84,7 +84,8 @@ test('targets: steered, she turns and slows as a ship does; moved, she is where 
   assert.ok(turnTo(t.heading, 90) < 1, `round to 090 (${t.heading})`);
   assert.ok(Math.abs(t.speed / KN - 6) < 0.05);
   assert.match(w.steerTarget(t.id, { course: 90, kn: 40 }).why, /speed/);
-  const to = { e: start.e, n: start.n + 2 * NM };
+  // Back where she went in.
+  const to = { e: start.e, n: start.n + 1.5 * NM };
   assert.ok(w.moveTarget(t.id, to).ok);
   assert.deepEqual([t.e, t.n], [to.e, to.n]);
   w.step(1);
@@ -126,7 +127,8 @@ test('targets: the traffic\'s own ships come out the same with targets or none',
   assert.deepEqual(pick(b.w), pick(a.w), 'still vessels where they were');
   const names = (w) => w.traffic.ships.filter((s) => !s.target && s.seat === undefined).slice(0, 10).map((s) => s.spec.name);
   assert.deepEqual(names(b.w).slice(0, 5), names(a.w).slice(0, 5));
-  const mmsi = (w) => w.traffic.ships.filter((s) => !s.target && s.seat === undefined).map((s) => [s.id, s.ais?.mmsi ?? 0]);
+  // In the order they came: a target takes an id from the same count, so later ships' ids differ.
+  const mmsi = (w) => w.traffic.ships.filter((s) => !s.target && s.seat === undefined).map((s) => s.ais?.mmsi ?? 0);
   assert.deepEqual(mmsi(b.w), mmsi(a.w), 'her AIS from her own stream');
 });
 
