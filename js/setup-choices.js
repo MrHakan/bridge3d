@@ -23,7 +23,8 @@ export const SHORT = Object.freeze({
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
   'mob:drill': 'Drill', 'anchor:drill': 'Drill', 'sounder:drill': 'Set it up',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',
-  'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix'
+  'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
+  'vts:reports': 'Reports'
 });
 
 /**

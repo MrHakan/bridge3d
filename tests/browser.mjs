@@ -1476,6 +1476,40 @@ try {
     await shot(page, 'dsc.png');
   });
 
+  await step('VTS reports: the drill only where there is a VTS, a call point report on the sector\'s channel answered there, and the debrief', async () => {
+    // In New session the choice shows for the Turkish Straits, solo.
+    await open(page, `${srv.url}?no3d=1`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    await page.click('.area-card:has(input[value="istanbul"])');
+    assert.equal(await page.isVisible('[data-choice="vts"]'), true);
+    await page.click('.area-card:has(input[value="fictional"])');
+    assert.equal(await page.isVisible('[data-choice="vts"]'), false);
+    await page.click('.area-card:has(input[value="istanbul"])');
+    await page.click('[data-choice="vts"] .choice[data-value="reports"]');
+    await page.click('[data-choice="mode"] .choice[data-value="assessment"]');
+    await page.fill('input[name="seed"]', '7');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    const sector = await page.evaluate(() => bridge3d.session.vts.sector);
+    assert.match(await page.textContent('#briefing-tasks'), new RegExp(`Report to ISTANBUL VTS: she is in SECTOR ${sector.name}, working channel ${sector.ch}`));
+    await startBriefed(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('6');
+    await page.click('#dsc [data-page="rt"]');
+    await page.click(`#dsc [data-dsc="ch:${sector.ch}"]`);
+    await page.click('#dsc [data-dsc="tpl:vts"]');
+    assert.match(await page.inputValue('#dsc .dsc-text'), new RegExp(`^SECTOR ${sector.name} SECTOR ${sector.name}, THIS IS .* CALL POINT REPORT, POSITION`));
+    await page.click('#dsc [data-dsc="tx"]');
+    await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
+    await page.waitForFunction(() => /ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="vts-report-1"]', 'data-pass'), 'true');
+    await page.keyboard.press('Escape');
+  });
+
   // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
   // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
   group = 3;

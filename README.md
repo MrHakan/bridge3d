@@ -541,6 +541,32 @@ simulator's. Three drills are under **VHF DSC** in New session (solo):
 Your own alert in a real emergency (a person in the water, a collision, a
 grounding) is graded on the MAYDAY that follows it on 16, not as a false alert.
 
+### VTS reports
+
+In the Istanbul and Çanakkale straits, **VTS reports** in New session (solo) adds
+the Turkish Straits VTS. It uses the sectors and working channels of its user's
+guide:
+
+- **Istanbul VTS:** Türkeli 11, Kandilli 12, Kadıköy 13, Marmara 14.
+- **Çanakkale VTS:** Gelibolu 11, Nara 12, Kumkale 13.
+
+To report:
+
+1. At the start, put the VHF RT on the sector's channel and give a call point
+   report: her name, call sign and position.
+2. Do it again on the new sector's channel at every change of sector.
+3. Keep the RT on the sector's channel.
+
+The sector answers on its channel. A call on another sector's channel is told
+whom to call instead. The handset has the report as a ready text.
+
+The debrief grades:
+
+- each report: within 3 minutes, with her name and call sign;
+- the listening watch: the RT on the sector's channel 90 % of the time.
+
+These times are this simulator's.
+
 ## Exercise: briefing, familiarisation, debrief
 
 A run follows the brief → familiarise → run → debrief shape that STCW Code

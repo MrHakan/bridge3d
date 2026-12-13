@@ -28,6 +28,7 @@ import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
+import { vtsRows, vtsTask } from './vts.js';
 import { passageRows, passageNotes } from './passage.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
@@ -116,6 +117,8 @@ export function briefing(session, ctx = {}) {
   }
   const dt = dscTask(session.dsc);
   if (dt) tasks.splice(1, 0, dt);
+  const vt = vtsTask(session.vts);
+  if (vt) tasks.splice(1, 0, vt);
   const ntx = session.navtex;
   if (ntx?.drill) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
@@ -388,6 +391,7 @@ export function assess(session, ctx = {}) {
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
+  rows.push(...vtsRows(session.vts, { over: !!session.result, time: session.time }));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.

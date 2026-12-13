@@ -30,6 +30,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { createVts } from './vts.js';
 import { createDsc } from './gmdss/dsc.js';
 
 export const STEP = 0.25;
@@ -68,7 +69,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
@@ -507,6 +508,11 @@ export function createSession(area, opts = {}) {
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
   });
+  // The VTS's sectors and the reports she gives them, on the VHF set's RT (the Turkish Straits).
+  s.vts = createVts({
+    areaId: area.id, mode: o.vts === 'reports' && !s.familiarise ? 'reports' : 'off', at: { lat: lat0, lon: lon0 }, dsc: s.dsc, seed,
+    record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result
+  });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -669,6 +675,7 @@ export function createSession(area, opts = {}) {
     const [cog, sog] = overGround(own);
     s.satc.step(dt, { lat, lon, cog, sog: sog / KN });
     s.dsc.step(dt, { lat, lon });
+    s.vts?.step(dt, { lat, lon });
   }
 
   /**

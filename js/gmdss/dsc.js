@@ -51,7 +51,7 @@ export const DSC_DRILLS = Object.freeze({
 });
 
 /** The RT channels on the set's quick list (70 is DSC only). */
-export const DSC_CHANNELS = Object.freeze([16, 6, 8, 10, 12, 13, 14, 67, 72, 73, 77]);
+export const DSC_CHANNELS = Object.freeze([16, 6, 8, 10, 11, 12, 13, 14, 67, 72, 73, 77]);
 /** Call categories for individual and all-ships calls. */
 export const DSC_CATEGORIES = Object.freeze({ routine: 'Routine', safety: 'Safety', urgency: 'Urgency' });
 
@@ -149,7 +149,9 @@ export function createDsc({
     alarm: false, alarmAck: false,
     rev: 0,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
-    setChannel, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step
+    setChannel, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step,
+    // What she sends goes to these too (js/vts.js listens for its reports), and they can be heard through `hear`.
+    listeners: [], hear: null, vtsTemplate: null, vtsLabel: null
   };
   const bump = () => { dsc.rev++; };
   const heard = (from, text, { ch = 16 } = {}) => {
@@ -159,6 +161,7 @@ export function createDsc({
     bump();
     return true;
   };
+  dsc.hear = heard;
   let uid = 0;
   const rxCall = (c) => {
     const m = { uid: `r${++uid}`, at: clock(), utc: hhmm(dsc.utc()), readAt: null, ackAt: null, ...c };
@@ -261,7 +264,8 @@ export function createDsc({
       mayday: `MAYDAY MAYDAY MAYDAY, THIS IS ${me}. MAYDAY ${id.name}, ${id.callSign}, MMSI ${spaced(id.mmsi)}. POSITION ${dscPos(p.lat, p.lon)}. ${DSC_NATURES[d?.nature ?? 'undesignated'].toUpperCase()}. REQUIRE IMMEDIATE ASSISTANCE. OVER.`,
       received: c ? `MAYDAY ${c.name}, MMSI ${spaced(c.mmsi)}, THIS IS ${me}. RECEIVED MAYDAY. PROCEEDING TO YOUR POSITION. OVER.` : '',
       cancel: `ALL STATIONS ALL STATIONS ALL STATIONS, THIS IS ${me}. PLEASE CANCEL MY DISTRESS ALERT OF ${date} ${d ? hhmm(d.utc) : '----'} UTC. MASTER ${id.name}, ${id.callSign}, MMSI ${spaced(id.mmsi)}. OUT.`,
-      csCall: cs ? `${cs.name} ${cs.name}, THIS IS ${id.name}, CALL SIGN ${id.callSign}. ` : ''
+      csCall: cs ? `${cs.name} ${cs.name}, THIS IS ${id.name}, CALL SIGN ${id.callSign}. ` : '',
+      vts: dsc.vtsTemplate?.() ?? ''
     };
   }
 
@@ -273,6 +277,7 @@ export function createDsc({
     dsc.rtLog.push(m);
     record?.event(clock(), 'note', `VHF ch ${dsc.channel}, ${id.name}: ${t}`);
     bump();
+    for (const fn of dsc.listeners) fn(m);
     if (dsc.channel !== 16) return m;
     const d = dsc.distress, c = dsc.casualty;
     const digits = t.replace(/[^0-9]/g, '');
