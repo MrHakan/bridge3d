@@ -50,7 +50,8 @@ async function shot(page, name) {
   catch (err) { console.warn(`  (screenshot ${name} skipped: ${String(err.message).split('\n')[0]})`); }
 }
 
-const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
+// Scaled like every other wait: CI's runner once took more than a minute to start a page with no 3D.
+const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: T(60000) });
 // Opens a URL from a blank page and waits for the DOM only: on a slow CI runner the outgoing
 // page's 3D render loop (SwiftShader) can hold the load event past Playwright's 30 s default.
 // Each caller then waits for the app itself with ready().
