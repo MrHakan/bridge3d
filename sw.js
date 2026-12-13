@@ -66,6 +66,7 @@ const APP_SHELL = [
   './js/mob3d.js',
   './js/mob-cinematic.js',
   './js/gear3d.js',
+  './js/hsc3d.js',
   './js/replay.js',
   './js/panes.js',
   './js/screens.js',
