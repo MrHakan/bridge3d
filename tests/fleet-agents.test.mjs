@@ -5,6 +5,7 @@ import { createFleetAgents, trackAt, trackRoute, AGENT_GUIDE } from '../js/fleet
 import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP } from '../js/sim.js';
 import { KN, NM } from '../js/colreg/sim-core.js';
+import { createAis } from '../js/ais.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -235,4 +236,15 @@ test('fleet agents: one that joins the traffic carries on along her track', () =
   const want = trackAt(g, t0 + 60, 0, {});
   const d = Math.hypot(ship.e - want.e, ship.n - want.n);
   assert.ok(d < 120, `${d.toFixed(0)} m from her track's place`);
+});
+
+test('fleet agents: a craft made anew under the same id (her water left and come back to) reports from where she is now', () => {
+  const ais = createAis({ seed: 1 });
+  const st = { mmsi: 412000001, cls: 'A', callsign: '', name: 'ZHEPUYU 10001', type: 'Fishing', dims: { a: 12, b: 18, c: 3, d: 3 }, length: 30, beam: 6, draught: 2, hasHeading: true, hasRot: false };
+  const craft = (e) => ({ id: 1e9 + 5, e, n: 0, heading: 0, speed: 0, status: 'trawling', spec: { type: 'trawler', L: 30, B: 6, D: 4, T: 2 }, ais: st });
+  const o = { e: 0, n: 0, spec: { L: 200, B: 32, D: 20, T: 10 } };
+  for (let t = 0; t < 60; t++) ais.step(t, o, [craft(1000)]);
+  for (let t = 60; t < 120; t++) ais.step(t, o, [craft(3000)]);
+  const tgt = ais.targets.get(412000001);
+  assert.ok(Math.abs(tgt.report.e - 3000) < 50, `${tgt.report.e}`);
 });

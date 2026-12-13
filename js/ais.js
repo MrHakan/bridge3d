@@ -137,6 +137,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   const units = new Map();      // ship id → { static, next, ship } or null (no AIS)
   const targets = new Map();    // mmsi → received target
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+  let pruneAt = 60;
 
   function unitFor(ship) {
     if (units.has(ship.id)) return units.get(ship.id);
@@ -189,6 +190,9 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         if (ship.alive === false) continue;
         const u = unitFor(ship);
         if (!u) continue;
+        // The fleet's craft on their tracks are made anew when she comes back to their water: the
+        // transponder follows the craft of that id now.
+        if (u.ship !== ship) u.ship = ship;
         // Rate of turn (deg/min) from the heading, smoothed over about 5 s as a ROT sensor reads.
         if (u.t !== null && time > u.t) {
           const d = ((ship.heading - u.hdg + 540) % 360) - 180, dt = time - u.t;
@@ -210,6 +214,12 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         tgt.report = rep;
         tgt.interval = intervalOf(u, rep);
         tgt.lostAt = null;
+      }
+      // Transponders not stepped for five minutes (ships gone, craft of the fleet left astern) are
+      // forgotten; one that comes back starts its cycle again with the same particulars.
+      if (time >= pruneAt) {
+        pruneAt = time + 60;
+        for (const [id, u] of units) if (u && u.t !== null && time - u.t > 300) units.delete(id);
       }
       // Silent targets: lost after the guide's number of missed reports; dropped after the hold.
       for (const [mmsi, tgt] of targets) {
