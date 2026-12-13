@@ -1248,6 +1248,38 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // Third group, from the drills from a link (man overboard to the VTS reports) and the 3D recovery
+  // cinematic on; the Singapore step runs at the end of the second and the Zhoushan and Dover steps at
+  // the start of the third, to keep the three groups near 12 minutes each on a slow CI runner. Each group starts with a step that opens its page.
+  group = 3;
+  await step('Zhoushan fishing grounds: from its inset on the start chart; the fishing fleet in the briefing, the collision warning zones on the chart, pairs, trawlers and drift-netters', async () => {
+    await open(page, `${srv.url}`);
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await page.waitForSelector('#area-chart.on-chart');
+    assert.equal(await page.getAttribute('.area-card:has(input[value="zhoushan"])', 'class'), 'area-card far');
+    await page.click('.area-card:has(input[value="zhoushan"])');
+    assert.match(await page.textContent('#area-caption'), /fishing fleets.*pair trawlers/);
+    await page.fill('input[name="seed"]', '3');
+    await page.click('#setup button[type="submit"]');
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    assert.match(await page.textContent('#briefing-tasks'), /through the fishing fleet.*Rule 18.*never pass between them/);
+    await startBriefed(page);
+    await ready(page);
+    const s = await page.evaluate(() => {
+      const ships = bridge3d.session.traffic.ships, fleet = ships.filter((t) => t.fleet);
+      return {
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
+        cautions: bridge3d.area.chart.cautions.length,
+        fleet: fleet.length >= 50, pairs: fleet.some((t) => t.pair), nets: fleet.some((t) => t.gear?.kind === 'nets'),
+        chinese: bridge3d.session.aisTargets().filter((x) => /^ZHE/.test(x.static.name)).every((x) => String(x.mmsi).startsWith('412'))
+      };
+    });
+    assert.deepEqual(s, { area: 'zhoushan', name: 'Zhoushan Fishing Grounds', cautions: 3, fleet: true, pairs: true, nets: true, chinese: true });
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+    await shot(page, 'zhoushan-bridge.png');
+  });
+
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
@@ -1281,10 +1313,6 @@ try {
     await shot(page, 'dover-bridge.png');
   });
 
-  // Third group, from the drills from a link (man overboard to the VTS reports) and the 3D recovery
-  // cinematic on; the Singapore and Dover steps run at the end of the second, to keep the three
-  // groups near 11 minutes each on a slow CI runner. Each group starts with a step that opens its page.
-  group = 3;
   await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
     await ready(page);

@@ -20,6 +20,7 @@ import { createProjection } from '../chart/geo.js';
 import { IMAZU_RUN, IMAZU_CASE_COUNT, IMAZU_SOURCE } from '../colreg/imazu.js';
 import { withDeepWater } from './deepwater.js';
 import { DOVER_TIDE } from '../tide.js';
+import { createFleet, FLEET_GUIDE } from '../fishing.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -32,6 +33,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'gibraltar', label: 'Strait of Gibraltar', brief: 'From the Atlantic past Tarifa to Europa Point: eastbound in the traffic separation scheme, across the ferries from Tarifa and Algeciras to Tangier and Ceuta, with the east-going surface current behind her. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Bay of Gibraltar anchorages are the exercise\'s. Approximate — not for navigation.' },
   { id: 'dover', label: 'Dover Strait', brief: 'South-west through the Dover Strait from the North Foreland line: in the south-west-going lane of the world\'s busiest scheme, across the Dover–Calais and Dover–Dunkirk ferries and past the Varne, reporting to CALDOVREP, with the tide: the stream turns and the height of tide is under her keel. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Downs anchorage is the exercise\'s. Approximate — not for navigation.' },
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
+  { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -308,6 +310,23 @@ const STRAITS = {
     // (two in three) or south-east, between it and the separation zone (m right of the centre line).
     laneOff: { north: [[900, 1500], [900, 1500], [-1800, -1500]] },
     fishOff: (rng, half) => between(rng, 0.45, 0.85) * half
+  },
+  zhoushan: {
+    label: 'Zhoushan Fishing Grounds',
+    waterDensity: 1.022,
+    objective: 'Make the coastal route north along 123°00′E through collision warning zone 19, keeping clear of the fishing fleet, to past 30°21′N.',
+    // South of collision warning zone 19 on the coastal route, to 6 NM north of it.
+    startAt: [30.01, 123.0], endAt: [30.355, 123.0],
+    // The shelf's tidal streams turn round the clock; the exercise's model is a weak north-going
+    // set of half a knot (the coastal current), the same for the whole run.
+    current: { kn: 0.5, ref: 20000, min: 0.4, max: 0.6, sign: 1, fadeM: 20000, band: 30000 },
+    // Open water on the shelf: no narrow channel, and the coastal route's lanes are the exercise's.
+    narrow: false,
+    ferries: [], ferryCount: [0, 0, 0], terrainStep: 300,
+    // Coastal traffic on the route, and the fishing fleet (js/fishing.js) round her.
+    laneCount: [4, 6, 9], anchorCount: [0, 0, 0], fishCount: [0, 0, 0],
+    laneExt: 8000, laneTries: 3,
+    fleet: true
   }
 };
 
@@ -380,6 +399,11 @@ function straitScenario(chart, sample) {
   const ferryRoutes = crossings.map((c) => c.path);
 
   const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
+  // The fishing fleet, where the area has one: in the chart's frame, 1 km in from its edges, and in
+  // water deep enough for it.
+  const fleet = cfg.fleet ? createFleet({
+    water: (e, n) => e > e0 + 1000 && e < e1 - 1000 && n > n0 + 1000 && n < n1 - 1000 && -sample(e, n) >= FLEET_GUIDE.depth
+  }) : null;
   const inRing = (ring, e, n) => {
     let inside = false;
     for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
@@ -448,6 +472,8 @@ function straitScenario(chart, sample) {
     narrow: cfg.narrow ?? true,
     /** The area's tide (js/tide.js), where it has one: the session sets the stream and the height of tide from it. */
     tide: cfg.tide ?? null,
+    /** Whether the area has a fishing fleet (js/fishing.js) for the briefing. */
+    fleet: !!cfg.fleet,
     axis,
     narrowAt(e, n) {
       if (cfg.narrow === false) return false;
@@ -563,6 +589,7 @@ function straitScenario(chart, sample) {
           speedKn: type === 'trawler' ? between(rng, 2, 3.5) : between(rng, 4, 6) }));
         placeAlong(s, rng());
       }
+      fleet?.populate(ctx, own, add);
       for (let i = 0; i < densityCount(density, cfg.anchorCount ?? [2, 4, 6]) && anchorRings.length; i++) {
         const ring = anchorRings[i % anchorRings.length];
         const xs = ring.filter((_, k) => k % 2 === 0), ys = ring.filter((_, k) => k % 2 === 1);
@@ -601,6 +628,7 @@ function straitScenario(chart, sample) {
     maintain(ctx, own, add, ships) {
       const lane = ships.filter((s) => s.routeKey?.startsWith('lane') && !s.towedBy).length;
       if (lane < densityCount(ctx.density, cfg.laneCount ?? [5, 9, 13])) this.spawnLane(ctx, own, add, ctx.rng() < 0.5, false);
+      fleet?.maintain(ctx, own, add, ships);
     },
     noise: valueNoise
   };

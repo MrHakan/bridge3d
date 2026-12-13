@@ -12,7 +12,7 @@ const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // The areas' charts and grids (data/areas/, all but the start chart's previews.json, which is in the
 // shell) are cached on first use, not at install, and kept across app versions until the data changes:
 // AREAS_VERSION is a hash of those files (tests/offline.test.mjs checks it and gives the new value).
-const AREAS_VERSION = 'f5137f9bea0d';
+const AREAS_VERSION = 'effcf68d918e';
 const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
@@ -68,6 +68,7 @@ const APP_SHELL = [
   './js/gear3d.js',
   './js/hsc3d.js',
   './js/tide.js',
+  './js/fishing.js',
   './js/replay.js',
   './js/panes.js',
   './js/screens.js',

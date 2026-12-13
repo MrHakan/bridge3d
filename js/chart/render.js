@@ -80,6 +80,7 @@ function preparePaths(chart) {
     // Deep-water routes (INT 1 M27): their limits.
     dwLimits: linePath((tss.deepWater ?? []).flatMap((d) => d.limits)),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
+    cautions: ringsPath((chart.cautions ?? []).map((a) => a.ring)),
     bridges: linePath((chart.bridges ?? []).map((b) => b.line)),
     towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) =>
       Array.from({ length: 16 }, (_, i) => [e + TOWER_RADIUS * Math.sin(i * Math.PI / 8), n + TOWER_RADIUS * Math.cos(i * Math.PI / 8)]).flat())))
@@ -425,6 +426,10 @@ export function createChartRenderer(canvas) {
     if (show('anchorages')) {
       ctx.strokeStyle = P.CHMGF; ctx.lineWidth = px(1.3); ctx.setLineDash([px(9), px(4)]); ctx.stroke(paths.anchorages); ctx.setLineDash([]);
     }
+    // Caution areas (S-52 CTNARE): a dashed magenta boundary.
+    if (show('cautions')) {
+      ctx.strokeStyle = P.CHMGD; ctx.lineWidth = px(1.3); ctx.setLineDash([px(10), px(3), px(2), px(3)]); ctx.stroke(paths.cautions); ctx.setLineDash([]);
+    }
     if (show('bridges')) {
       ctx.strokeStyle = P.CHGRD; ctx.lineWidth = px(4); ctx.lineCap = 'round'; ctx.stroke(paths.bridges); ctx.lineCap = 'butt';
       // Suspension towers in the water: their foundations, filled like land and outlined as an obstruction.
@@ -532,6 +537,17 @@ export function createChartRenderer(canvas) {
         for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
         const p = ws(se / (r.length / 2), sn / (r.length / 2));
         if (onScreen(p)) anchorSymbol(p[0], p[1], P, 1.3);
+      }
+    }
+    // A caution area's '!' at its centre, and its name when the chart is close enough to read it.
+    if (show('cautions')) {
+      for (const c of chart.cautions ?? []) {
+        const r = c.ring; let se = 0, sn = 0;
+        for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
+        const p = ws(se / (r.length / 2), sn / (r.length / 2));
+        if (!onScreen(p)) continue;
+        text('!', p[0], p[1], P.CHMGD, { size: 15, align: 'center', base: 'middle', weight: 'bold' });
+        if (view.scale < 60) text(c.name, p[0], p[1] + 14, P.CHMGD, { size: 10, align: 'center', base: 'top' });
       }
     }
     if (show('bridges') && view.scale < 40) {

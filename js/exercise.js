@@ -120,6 +120,9 @@ export function briefing(session, ctx = {}) {
     const c = td.cfg;
     tasks.splice(1, 0, `Work the tide: the stream runs ${c.floodTo} from about HW ${c.port} −1 h to +5 h, ${c.ebbTo} the rest of the cycle, up to ${td.range === 'springs' ? c.springs.ebb : c.neaps.ebb} kn here today, and turns during the passage. Depths on the chart are to chart datum: the water under her keel is the charted depth plus the height of tide, so check the Varne and the banks against her draught at the time she is over them. The Varne (about 4 m at chart datum) lies under the south-west-going lane's centre line, and the plan the exercise starts with follows that line: amend it to pass north-west or south-east of the bank.`);
   }
+  if (session.scenario.fleet) {
+    tasks.splice(1, 0, 'Make your way through the fishing fleet: vessels engaged in fishing hold their courses and you keep out of their way (Rule 18). Pair trawlers tow one net between them 200 m apart: never pass between them. A drift-netter lies to a kilometre and more of nets: pass round the dan buoy at its end, not over them. Many show only their lights and shapes, not AIS.');
+  }
   const dt = dscTask(session.dsc);
   if (dt) tasks.splice(1, 0, dt);
   const vt = vtsTask(session.vts);

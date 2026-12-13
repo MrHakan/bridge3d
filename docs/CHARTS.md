@@ -232,6 +232,40 @@ scripts/fetch-singapore.sh                        # into ~/Projects/_work/bridge
 node --max-old-space-size=8000 scripts/build-areas.mjs singapore --src ~/Projects/_work/bridge3d/src-singapore
 ```
 
+## Zhoushan fishing grounds
+
+Built by the same pipeline (`ZHOUSHAN` settings), the East China Sea off the
+Zhoushan archipelago (29.82–30.85°N, 122.18–123.22°E, 100 × 114 km):
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights | OpenStreetMap (ODbL) | As for Istanbul. OSM charts no scheme here; its few separation lines off the Yangtze lie outside the frame. |
+| Coastal route | The exercise's | Two lanes either side of an axis along 123°00′E, south to north. |
+| Collision warning zones | China MSA | Zones 17 (west of Haijiao, 30°34′09″–30°48′36″N, 122°58′30.6″–123°01′52.2″E), 18 (Xiaobanmen, 29°54′–30°21′N, 122°35′–122°40′E) and 19 (east of Waishuijiao, 5.5 NM round 30°09′57.2″N 123°00′22.3″E), of the 38 merchant and fishing vessel collision warning zones China MSA publishes, charted as caution areas. |
+| Depths | GEBCO 2026, 15″ (public domain) | Read from GEBCO's OPeNDAP text service (`scripts/gebco.mjs`). The shelf is 10–20 m among the islands and 40–55 m on the route; the depths are tapered within 400 m of the shore. The runtime grid is 200 m and the soundings sit 900 m apart. |
+
+The passage starts on the coastal route at 30°00.6′N, south of zone 19, and
+ends 6 NM north of it at 30°21.3′N (about 20 NM). The set is a weak north-going
+half knot. The real streams on the shelf turn round the clock.
+
+The fleet (`js/fishing.js`) is placed round her at the start (1.5–10.5 km, none
+of its gear within 900 m of her) and kept topped up ahead of her, within 75° of
+her heading, as the traffic retires the vessels astern. The mix is three pairs,
+five single trawlers and three drift-netters in eleven. The pairs' 400–500 m nets,
+3–4 kn and 200 m spacing are Ningbo MSA's guidance; the rest is this simulator's.
+
+Shanghai MRCC (MMSI 004122100, 31°06′N 121°32′E) keeps the coast's VHF DSC
+watch, out of VHF range from the route; Shanghai NAVTEX (Q, 518 kHz, from 0240
+UTC every 4 h) does the broadcasts. Class B and fishing vessels' MMSIs carry
+China's MID 412.
+
+To rebuild:
+
+```sh
+scripts/fetch-zhoushan.sh                         # into ~/Projects/_work/bridge3d/src-zhoushan
+node --max-old-space-size=8000 scripts/build-areas.mjs zhoushan --src ~/Projects/_work/bridge3d/src-zhoushan
+```
+
 ## Presentation
 
 `js/chart/s52.js` holds the S-52 day, dusk and night colour tables and the

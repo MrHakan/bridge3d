@@ -105,12 +105,12 @@ function straitLand(chart, tol = 60, minArea = 1e-6) {
 }
 
 /** An area far off the overview, for its inset: its frame, coastline and traffic lanes (lon, lat). */
-function farInset(chart) {
+function farInset(chart, { tol = 250, minArea = 2e-5 } = {}) {
   const p = createProjection(chart.origin.lat, chart.origin.lon);
   const ll = (flat) => pairs(flat).map(([e, n]) => { const [lat, lon] = p.toLatLon(e, n); return [lon, lat]; });
   return {
     frame: frameOf(chart),
-    land: straitLand(chart, 250, 2e-5),
+    land: straitLand(chart, tol, minArea),
     // The scheme's through lanes only, not a port's approach lanes.
     lanes: chart.tss.lanes.filter((l) => l.direction !== 'local').map((l) => ({ direction: l.direction, line: flatten(simplify(ll(l.line), 0.004), 1e3) }))
   };
@@ -152,7 +152,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
-    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')) },
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }) },
     fictional: fictionalInset(read('fictional'))
   };
 }

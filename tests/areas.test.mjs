@@ -20,9 +20,10 @@ const canakkale = load('canakkale');
 const gibraltar = load('gibraltar');
 const singapore = load('singapore');
 const dover = load('dover');
+const zhoushan = load('zhoushan');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
   assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
@@ -296,6 +297,53 @@ test('Dover: south-west in the south-west-going lane, across the ferries, with t
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(50.90, 1.22)).dist) }), true);
 });
 
+test('Zhoushan: north on the coastal route through collision warning zone 19, among the fishing fleet', () => {
+  const sc = zhoushan.scenario, ax = sc.axis, o = zhoushan.chart.origin;
+  const P = (lat, lon) => [(lon - o.lon) * 60 * 1852 * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * 60 * 1852];
+  // China MSA's three collision warning zones, charted; zone 19 a circle of 5.5 NM.
+  assert.deepEqual(zhoushan.chart.cautions.map((c) => c.name.match(/zone (\d+)/)[1]), ['17', '18', '19']);
+  const z19 = zhoushan.chart.cautions[2].ring, [ce, cn] = zhoushan.projection.toEN(30 + 9 / 60 + 57.2 / 3600, 123 + 22.3 / 3600);
+  for (let k = 0; k < z19.length; k += 2) assert.ok(Math.abs(Math.hypot(z19[k] - ce, z19[k + 1] - cn) - 5.5 * 1852) < 2);
+  assert.equal(zhoushan.chart.mid, 412);
+  assert.equal(sc.narrow, false);
+  // She starts south of zone 19, heading north in deep water.
+  const s = createSession(zhoushan, { seed: 3 }), own = s.own;
+  assert.ok(Math.hypot(own.e - ce, own.n - cn) > 5.5 * 1852, 'outside zone 19');
+  assert.ok(own.n < cn);
+  assert.ok(own.heading < 10 || own.heading > 350, `heading ${own.heading.toFixed(1)}`);
+  assert.ok(zhoushan.depthAt(own.e, own.n) > 30, 'in deep water');
+  // Done north of zone 19, not before.
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(30.30, 123.0)).dist) }), false);
+  assert.equal(sc.done({ ...ax.at(ax.locate(...P(30.36, 123.0)).dist) }), true);
+  // The fleet: pairs 200 m abeam, single trawlers, drift-netters lying to their nets, all holding on.
+  const heavy = createSession(zhoushan, { seed: 5, density: 'heavy' });
+  const fleet = heavy.traffic.ships.filter((t) => t.fleet);
+  assert.ok(fleet.length >= 100, `${fleet.length} fleet vessels`);
+  for (const t of fleet) {
+    assert.match(t.spec.name, /^ZHE[A-Z]+YU \d{5}$/);
+    assert.ok(t.holdsCourse && t.gear, t.spec.name);
+    assert.ok(['trawling', 'fishing'].includes(t.status), t.status);
+    assert.ok(zhoushan.depthAt(t.e, t.n) >= 12, `${t.spec.name} in ${zhoushan.depthAt(t.e, t.n).toFixed(1)} m`);
+  }
+  const pairs = fleet.filter((t) => t.pair);
+  assert.ok(pairs.length >= 20 && pairs.length % 2 === 0, `${pairs.length} in pairs`);
+  for (const t of pairs) {
+    const m = heavy.traffic.ships.find((x) => x.id === t.pair);
+    assert.equal(m.pair, t.id);
+    assert.ok(Math.abs(Math.hypot(t.e - m.e, t.n - m.n) - 200) < 15, 'pair 200 m apart');
+  }
+  const netters = fleet.filter((t) => t.gear.kind === 'nets');
+  assert.ok(netters.length >= 5 && netters.every((t) => t.speed === 0 && t.gear.length >= 900));
+  // Her own way clear at the start: no fleet vessel within 900 m.
+  assert.ok(fleet.every((t) => Math.hypot(t.e - heavy.own.e, t.n - heavy.own.n) > 900));
+  // On AIS under China's MID (412), but not all of them: some fishing vessels carry no transponder.
+  for (let i = 0; i < 20; i++) heavy.step();
+  const names = new Set(fleet.map((t) => t.spec.name.toUpperCase()));
+  const seen = heavy.aisTargets().filter((x) => names.has(x.static.name));
+  assert.ok(seen.length > 0 && seen.length < fleet.length, `${seen.length} of ${fleet.length} on AIS`);
+  assert.ok(seen.every((x) => String(x.mmsi).startsWith('412')), 'Chinese MMSIs');
+});
+
 test('Singapore: eastbound through the Phillip Channel against the west-going stream, across the Batam ferries', () => {
   const sc = singapore.scenario, ax = sc.axis, o = singapore.chart.origin;
   const P = (lat, lon) => [(lon - o.lon) * 60 * 1852 * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * 60 * 1852];
@@ -332,7 +380,7 @@ test('Singapore: eastbound through the Phillip Channel against the west-going st
   assert.equal(sc.done({ ...ax.at(ax.locate(...P(1.25, 104.06)).dist) }), true);
 });
 
-for (const area of [istanbul, canakkale, gibraltar, dover, singapore]) {
+for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
   test(`${area.id}: lane warnings follow the scheme`, () => {
     const sc = area.scenario;
     for (const dir of ['north', 'south']) {
@@ -367,7 +415,7 @@ for (const area of [istanbul, canakkale, gibraltar, dover, singapore]) {
 
   test(`${area.id}: ferries cross in water deep enough all the way and start afloat`, () => {
     const sc = area.scenario;
-    assert.ok(sc.ferryRoutes.length >= (area.id === 'istanbul' ? 4 : area.id === 'dover' ? 2 : 3), `${sc.ferryRoutes.length} routes`);
+    assert.ok(sc.ferryRoutes.length >= ({ istanbul: 4, dover: 2, zhoushan: 0 }[area.id] ?? 3), `${sc.ferryRoutes.length} routes`);
     for (const route of sc.ferryRoutes) {
       for (const [e, n] of [route[0], route[route.length - 1]]) {
         for (let y = -50; y <= 50; y += 5) for (let x = -50; x <= 50; x += 5) {
@@ -458,7 +506,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore]) {
+  for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -487,7 +535,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore]) {
+for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });
