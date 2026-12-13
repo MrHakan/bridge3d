@@ -1,1 +1,1623 @@
-/* ECDIS console: the type-approved console look of the ECDIS station (loaded after styles.css). */
+/* ==========================================================================
+   Bridge 3D — ECDIS console chrome (type-approved console presentation)
+   Loaded after styles.css; all ECDIS overrides live here.
+   ========================================================================== */
+
+#ecdis-panel {
+  container-type: inline-size;
+  container-name: ecdis;
+
+  /* Day palette tokens */
+  --ec-chassis: #151b23;
+  --ec-box: #1b232d;
+  --ec-head: #26313e;
+  --ec-well: #10151c;
+  --ec-line: #364352;
+  --ec-label: #8fb4d9;
+  --ec-value: #f1f5f9;
+  --ec-unit: #95a3b3;
+  --ec-btn: #26303b;
+  --ec-btn-line: #3f4c5c;
+  --ec-btn-text: #dbe4ee;
+  --ec-on: #5fb4ec;
+  --ec-on-text: #0d1620;
+  --ec-alarm: #ff4d4f;
+  --ec-warning: #ffa23a;
+  --ec-caution: #f5d442;
+  --ec-good: #4cd98a;
+
+  --ec-perm-bg: #261015;
+  --ec-perm-line: #662430;
+  --ec-perm-text: #e8b0b6;
+  --ec-scale-bg: #9e1b2e;
+  --ec-scale-line: #ff6e82;
+  --ec-scale-text: #f1f5f9;
+  --ec-al-ink: #0d1620;
+  --ec-al-alarm-fg: #ff9e9f;
+  --ec-al-warn-fg: #ffc887;
+  --ec-al-caut-fg: #f7e48b;
+  --ec-ack-bg: #ffa23a;
+  --ec-ack-line: #ffa23a;
+  --ec-ack-fg: #0d1620;
+  --ec-row-alt: rgb(255 255 255 / 2.5%);
+  --ec-row-hover: rgb(95 180 236 / 9%);
+  --ec-row-sel: rgb(95 180 236 / 16%);
+
+  /* Keep legacy variable names in sync for any inherited selectors */
+  --ec-bar: var(--ec-chassis);
+  --ec-side: var(--ec-chassis);
+  --ec-border: var(--ec-line);
+  --ec-btn-hi: var(--ec-btn-line);
+  --ec-on-bg: var(--ec-on);
+  --ec-on-border: var(--ec-on);
+
+  background: var(--ec-chassis);
+  border: 1px solid var(--ec-line);
+  border-radius: 2px;
+  box-shadow: none;
+  color: var(--ec-value);
+}
+
+#ecdis-panel[data-palette="dusk"] {
+  --ec-chassis: #0e1319;
+  --ec-box: #131a22;
+  --ec-head: #1c2530;
+  --ec-well: #0a0e13;
+  --ec-line: #293440;
+  --ec-label: #6b88a5;
+  --ec-value: #b8c4d0;
+  --ec-unit: #717d8a;
+  --ec-btn: #1b232c;
+  --ec-btn-line: #303b48;
+  --ec-btn-text: #a8b4c0;
+  --ec-on: #4588b5;
+  --ec-on-text: #0a1118;
+  --ec-alarm: #dc4244;
+  --ec-warning: #d98730;
+  --ec-caution: #cfb138;
+  --ec-good: #3bb370;
+
+  --ec-perm-bg: #1c0c10;
+  --ec-perm-line: #521d26;
+  --ec-perm-text: #be8d93;
+  --ec-scale-bg: #7a1624;
+  --ec-scale-line: #cf5667;
+  --ec-scale-text: #c2ccd6;
+  --ec-al-ink: #0a1118;
+  --ec-al-alarm-fg: #db8688;
+  --ec-al-warn-fg: #d9a770;
+  --ec-al-caut-fg: #cfbf72;
+  --ec-ack-bg: #d98730;
+  --ec-ack-line: #d98730;
+  --ec-ack-fg: #0a1118;
+  --ec-row-alt: rgb(184 196 208 / 2.5%);
+  --ec-row-hover: rgb(69 136 181 / 10%);
+  --ec-row-sel: rgb(69 136 181 / 16%);
+}
+
+/* S-52 / IEC 62288 night palette: dim throughout, no white anywhere. */
+#ecdis-panel[data-palette="night"] {
+  --ec-chassis: #06080b;
+  --ec-box: #0b0f14;
+  --ec-head: #111821;
+  --ec-well: #040608;
+  --ec-line: #1b2430;
+  --ec-label: #4d6a87;
+  --ec-value: #9fb2c4;
+  --ec-unit: #5c6b7a;
+  --ec-btn: #10161e;
+  --ec-btn-line: #1e2935;
+  --ec-btn-text: #8496a8;
+  --ec-on: #2d6a93;
+  --ec-on-text: #dce7f1;
+  --ec-alarm: #c43c3c;
+  --ec-warning: #b97a2c;
+  --ec-caution: #a8922f;
+  --ec-good: #318a58;
+
+  --ec-perm-bg: #14080a;
+  --ec-perm-line: #44181f;
+  --ec-perm-text: #a4686e;
+  --ec-scale-bg: #5c1620;
+  --ec-scale-line: #9e3844;
+  --ec-scale-text: #b8989c;
+  --ec-al-ink: #06080b;
+  --ec-al-alarm-fg: #c27878;
+  --ec-al-warn-fg: #be9460;
+  --ec-al-caut-fg: #b2a25c;
+  --ec-ack-bg: #6b4517;
+  --ec-ack-line: #b97a2c;
+  --ec-ack-fg: #c9a77c;
+  --ec-row-alt: rgb(159 178 196 / 2%);
+  --ec-row-hover: rgb(45 106 147 / 12%);
+  --ec-row-sel: rgb(45 106 147 / 20%);
+}
+
+#ecdis-panel * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ec-btn-line) transparent;
+}
+
+#ecdis-panel button {
+  background-image: none;
+  box-shadow: none;
+  transition: none;
+}
+
+#ecdis-panel button:active {
+  transform: none;
+}
+
+#ecdis-panel button:focus-visible,
+#ecdis-panel input:focus-visible,
+#ecdis-panel select:focus-visible,
+#ecdis-panel canvas:focus-visible {
+  outline: 2px solid var(--ec-on);
+  outline-offset: -2px;
+}
+
+#ecdis-panel .ec-u {
+  color: var(--ec-unit);
+  font-size: 0.78em;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ── 1. Top status bar (segmented cells with hairline dividers) ────────── */
+
+#ecdis-panel .ec-status {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  height: 28px;
+  background: var(--ec-chassis);
+  border-bottom: 1px solid var(--ec-line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+}
+
+#ecdis-panel .ec-status > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--ec-line);
+  border-radius: 0;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  box-shadow: none;
+  background-image: none;
+}
+
+/* Mode tabs: NAVI / CHARTS / CHART 1 / PLAN */
+#ecdis-panel .ec-status .ec-mode {
+  background: var(--ec-head);
+  color: var(--ec-btn-text);
+  border-top: 2px solid transparent;
+  padding-top: 0;
+  cursor: pointer;
+}
+
+#ecdis-panel .ec-status span.ec-mode {
+  cursor: default;
+}
+
+#ecdis-panel .ec-status .ec-mode.is-on,
+#ecdis-panel .ec-status .ec-mode[aria-pressed="true"] {
+  background: var(--ec-on);
+  color: var(--ec-on-text);
+  border-top-color: var(--ec-on);
+}
+
+/* When an overlay mode tab (CHARTS / CHART 1 / PLAN) is open, NAVI yields its active fill. */
+#ecdis-panel .ec-status:has(.ec-mode[aria-pressed="true"]) .ec-mode.is-on {
+  background: var(--ec-head);
+  color: var(--ec-btn-text);
+  border-top-color: transparent;
+}
+
+#ecdis-panel .ec-status .ec-mode[data-act="plan"] {
+  border-right: 2px solid var(--ec-btn-line);
+}
+
+/* Display controls: CHART ONLY, STND DISP, IMO ALL, palette */
+#ecdis-panel .ec-status .ec-toggle,
+#ecdis-panel .ec-status .ec-cat {
+  background: var(--ec-btn);
+  color: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-status .ec-cat {
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-status .ec-toggle[data-act="palette"] {
+  border-right: 2px solid var(--ec-btn-line);
+  min-width: 44px;
+}
+
+#ecdis-panel .ec-status .ec-toggle[aria-pressed="true"] {
+  background: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+#ecdis-panel .ec-status button:hover {
+  filter: none;
+  background: var(--ec-head);
+  color: var(--ec-value);
+  border-color: var(--ec-line);
+}
+
+#ecdis-panel .ec-status button[aria-pressed="true"]:hover {
+  background: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+/* Range/scale and orientation/motion status readouts */
+#ecdis-panel .ec-status .ec-sb {
+  background: var(--ec-well);
+  color: var(--ec-label);
+  font-variant-numeric: tabular-nums;
+  gap: 6px;
+}
+
+#ecdis-panel .ec-status [data-out="sbRange"] {
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-status [data-out="sbScale"] {
+  color: var(--ec-unit);
+  font-weight: 600;
+}
+
+#ecdis-panel .ec-status .ec-spacer {
+  flex: 1 1 4px;
+  min-width: 0;
+  padding: 0;
+  background: var(--ec-chassis);
+  border-right: 0;
+}
+
+/* Status-bar alert indicator: fixed width, priority fill, 1 Hz unack flash */
+@keyframes ec-sb-flash {
+  0%, 49.9% {
+    background: var(--sb-al-tone);
+    color: var(--ec-al-ink);
+  }
+  50%, 100% {
+    background: var(--ec-well);
+    color: var(--sb-al-tone);
+  }
+}
+
+#ecdis-panel .ec-status .ec-sb-alert {
+  display: block;
+  width: 176px;
+  flex: 0 0 176px;
+  line-height: 27px;
+  padding: 0 8px;
+  border-left: 1px solid var(--ec-line);
+  border-right: 1px solid var(--ec-line);
+  background: var(--ec-well);
+  color: var(--ec-unit);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0.03em;
+}
+
+#ecdis-panel .ec-status .ec-sb-alert[data-level="alarm"] {
+  --sb-al-tone: var(--ec-alarm);
+  background: var(--ec-alarm);
+  color: var(--ec-al-ink);
+}
+
+#ecdis-panel .ec-status .ec-sb-alert[data-level="warning"] {
+  --sb-al-tone: var(--ec-warning);
+  background: var(--ec-warning);
+  color: var(--ec-al-ink);
+}
+
+#ecdis-panel .ec-status .ec-sb-alert[data-level="caution"] {
+  --sb-al-tone: var(--ec-caution);
+  background: var(--ec-caution);
+  color: var(--ec-al-ink);
+}
+
+#ecdis-panel .ec-status .ec-sb-alert[data-unack="true"]:not([data-level="none"]) {
+  animation: ec-sb-flash 1s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ecdis-panel .ec-status .ec-sb-alert[data-unack="true"]:not([data-level="none"]) {
+    animation: none;
+    background: var(--ec-well);
+    color: var(--sb-al-tone);
+    border-left: 4px solid var(--sb-al-tone);
+    padding-left: 5px;
+  }
+}
+
+/* Clock and pop-out cell */
+#ecdis-panel .ec-status .ec-clock {
+  background: var(--ec-well);
+  color: var(--ec-value);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+  min-width: 68px;
+}
+
+#ecdis-panel .ec-status .pop-slot {
+  display: contents;
+}
+
+#ecdis-panel .ec-status .pop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: var(--ec-btn);
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-status .pop-btn:hover {
+  background: var(--ec-head);
+  color: var(--ec-value);
+  border-color: var(--ec-line);
+}
+
+body.popout #ecdis-panel .ec-status .pop-btn,
+body.popout #ecdis-panel[data-palette="dusk"] .ec-status .pop-btn,
+body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn {
+  background: var(--ec-on);
+  color: var(--ec-on-text);
+  border: 0;
+  box-shadow: none;
+}
+
+body.popout #ecdis-panel .ec-status .pop-btn:hover,
+body.popout #ecdis-panel[data-palette="dusk"] .ec-status .pop-btn:hover,
+body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
+  background: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+/* ── 2. Body grid & left icon toolbar ──────────────────────────────────── */
+
+#ecdis-panel .ec-body {
+  display: grid;
+  grid-template-columns: 55px minmax(0, 1fr) 224px;
+  min-height: 0;
+  background: var(--ec-chassis);
+}
+
+#ecdis-panel .ec-instant {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 3px;
+  background: var(--ec-chassis);
+  border-right: 1px solid var(--ec-line);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#ecdis-panel .ec-instant button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 46px;
+  height: 44px;
+  min-height: 0;
+  padding: 3px 2px;
+  flex: none;
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+#ecdis-panel .ec-instant button:hover {
+  background: var(--ec-head);
+  border-color: var(--ec-label);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-instant button[aria-expanded="true"]:not([aria-pressed="true"]) {
+  background: var(--ec-head);
+  border-color: var(--ec-on);
+  color: var(--ec-on);
+}
+
+#ecdis-panel .ec-instant button[aria-pressed="true"] {
+  background: var(--ec-on);
+  border-color: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+@media (max-height: 750px) {
+  #ecdis-panel .ec-instant {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  #ecdis-panel .ec-instant button {
+    height: 40px;
+    gap: 2px;
+    padding: 2px;
+  }
+
+  #ecdis-panel .ec-instant .ec-ico {
+    width: 17px;
+    height: 17px;
+  }
+}
+
+#ecdis-panel .ec-instant .ec-ico {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#ecdis-panel .ec-instant .ec-cap {
+  display: block;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+#ecdis-panel .ec-instant button[data-act="zoomIn"],
+#ecdis-panel .ec-instant button[data-act="zoomOut"] {
+  font-size: 9.5px;
+  line-height: 1;
+}
+
+#ecdis-panel .ec-instant button[data-act="zoomIn"] .ec-cap,
+#ecdis-panel .ec-instant button[data-act="zoomOut"] .ec-cap {
+  font-size: 11px;
+  line-height: 0.9;
+}
+
+/* ── 3. Chart area overlays & badges ───────────────────────────────────── */
+
+#ecdis-panel .ec-chart {
+  background: var(--ec-well);
+}
+
+#ecdis-panel .ec-scale {
+  left: 24px;
+  top: 6px;
+  background: var(--ec-scale-bg);
+  border: 1px solid var(--ec-scale-line);
+  color: var(--ec-scale-text);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+}
+
+#ecdis-panel .ec-chart .filter-chip {
+  top: 6px;
+  left: 24px;
+  background: var(--ec-chassis);
+  border: 1px solid var(--ec-on);
+  color: var(--ec-on);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* ── 4. Right data column & console boxes ──────────────────────────────── */
+
+#ecdis-panel .ec-side {
+  background: var(--ec-chassis);
+  border-left: 1px solid var(--ec-line);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: var(--mono);
+}
+
+#ecdis-panel .ec-box {
+  background: var(--ec-box);
+  border: 1px solid var(--ec-line);
+  border-radius: 2px;
+  padding: 0;
+  flex: none;
+}
+
+#ecdis-panel .ec-box h4 {
+  margin: 0;
+  padding: 3px 7px;
+  background: var(--ec-head);
+  border-bottom: 1px solid var(--ec-line);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ec-label);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+#ecdis-panel .ec-box dl {
+  margin: 0;
+  padding: 3px 7px 4px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  line-height: 1.24;
+}
+
+#ecdis-panel .ec-box dt {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ec-label);
+  white-space: nowrap;
+}
+
+#ecdis-panel .ec-box dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ec-value);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Primary conning readouts: HDG / COG / SOG larger, separated from secondary sensors */
+#ecdis-panel .ec-sensor dt.ec-key {
+  font-size: 10.5px;
+  font-weight: 700;
+  align-self: center;
+}
+
+#ecdis-panel .ec-sensor dd.ec-key {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: 0.01em;
+}
+
+#ecdis-panel .ec-sensor dt.ec-key-end,
+#ecdis-panel .ec-sensor dd.ec-key-end {
+  padding-bottom: 3px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--ec-line);
+}
+
+#ecdis-panel .ec-own dt.ec-key-sm {
+  font-size: 10.5px;
+  font-weight: 700;
+  align-self: center;
+}
+
+#ecdis-panel .ec-own dd.ec-key-sm {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.16;
+}
+
+#ecdis-panel .ec-box dd.ec-mob {
+  color: var(--ec-alarm);
+  font-weight: 700;
+}
+
+/* Position wells (SENSOR and CURSOR) */
+#ecdis-panel .ec-pos {
+  margin: 0;
+  padding: 3px 7px;
+  background: var(--ec-well);
+  border-top: 1px solid var(--ec-line);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.26;
+  text-align: right;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-box[aria-label="Cursor box"] .ec-pos {
+  border-top: 0;
+  border-bottom: 1px solid var(--ec-line);
+  padding: 4px 7px;
+  margin: 0;
+}
+
+/* ROUTE monitoring box */
+#ecdis-panel .ec-sub {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--ec-well);
+  border: 1px solid var(--ec-line);
+  color: var(--ec-unit);
+  white-space: nowrap;
+}
+
+#ecdis-panel .ec-sub[data-state="on"] {
+  color: var(--ec-good);
+  border-color: var(--ec-line);
+}
+
+#ecdis-panel .ec-sub[data-state="end"] {
+  color: var(--ec-caution);
+}
+
+#ecdis-panel .ec-route .ec-route-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 4px 6px 3px;
+  margin: 0;
+}
+
+#ecdis-panel .ec-route .ec-rt-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--ec-line);
+}
+
+#ecdis-panel .ec-route .ec-rt-cell dt {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ec-label);
+  line-height: 1.1;
+}
+
+#ecdis-panel .ec-route .ec-rt-cell dd {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-route .ec-rt-primary {
+  background: var(--ec-well);
+  border: 1px solid var(--ec-line);
+  border-radius: 2px;
+  padding: 3px 5px;
+}
+
+#ecdis-panel .ec-route .ec-rt-primary dd {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+#ecdis-panel .ec-route .ec-rt-wpt dd {
+  color: var(--ec-on);
+}
+
+#ecdis-panel .ec-route .ec-rt-xtd .ec-dir {
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-route .ec-rt-xtd:has(dd.is-over) {
+  border-color: var(--ec-alarm);
+  background: color-mix(in srgb, var(--ec-alarm) 14%, var(--ec-well));
+}
+
+#ecdis-panel .ec-box dd.is-over,
+#ecdis-panel .ec-route .ec-rt-cell dd.is-over,
+#ecdis-panel[data-palette="night"] .ec-box dd.is-over,
+#ecdis-panel[data-palette="night"] .ec-route .ec-rt-cell dd.is-over {
+  color: var(--ec-alarm);
+  font-weight: 700;
+}
+
+#ecdis-panel .ec-route .ec-rt-xtd dd.is-over .ec-u,
+#ecdis-panel .ec-route .ec-rt-xtd dd.is-over .ec-dir {
+  color: var(--ec-alarm);
+}
+
+#ecdis-panel .ec-route .ec-rt-turn {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0 6px 6px;
+  padding: 3px 5px;
+  background: var(--ec-well);
+  border: 1px solid var(--ec-line);
+  border-left: 2px solid var(--ec-on);
+  border-radius: 2px;
+}
+
+#ecdis-panel .ec-route .ec-rt-turn .ec-rt-cell {
+  border-bottom: 0;
+  padding: 1px 2px;
+}
+
+#ecdis-panel .ec-route .ec-rt-turn dd {
+  font-size: 12px;
+  color: var(--ec-value);
+}
+
+/* TARGET box */
+#ecdis-panel .ec-tgt-name {
+  margin: 5px 6px 2px;
+  padding: 3px 6px;
+  background: var(--ec-well);
+  border: 1px solid var(--ec-line);
+  border-left: 2px solid var(--ec-on);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  color: var(--ec-on);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#ecdis-panel .ec-tgt:has(dl dt:only-of-type) .ec-tgt-name {
+  border-left-color: var(--ec-line);
+  color: var(--ec-unit);
+  font-weight: 600;
+}
+
+#ecdis-panel .ec-tgt dl {
+  padding: 3px 7px 5px;
+  gap: 2px 6px;
+}
+
+#ecdis-panel .ec-tgt dt {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-tgt dd {
+  font-size: 11.5px;
+}
+
+#ecdis-panel .ec-tgt dt:only-of-type {
+  color: var(--ec-unit);
+}
+
+#ecdis-panel .ec-tgt dd:only-of-type {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ec-unit);
+}
+
+#ecdis-panel .ec-tgt dt:last-of-type:not(:only-of-type),
+#ecdis-panel .ec-tgt dd:last-of-type:not(:only-of-type) {
+  margin-top: 2px;
+  padding-top: 3px;
+  border-top: 1px solid var(--ec-line);
+}
+
+#ecdis-panel .ec-tgt:has(dl.is-danger),
+#ecdis-panel[data-palette="night"] .ec-tgt:has(dl.is-danger) {
+  border-color: var(--ec-alarm);
+}
+
+#ecdis-panel .ec-tgt:has(dl.is-danger) .ec-tgt-name,
+#ecdis-panel[data-palette="night"] .ec-tgt:has(dl.is-danger) .ec-tgt-name {
+  background: color-mix(in srgb, var(--ec-alarm) 14%, var(--ec-well));
+  border-color: var(--ec-alarm);
+  border-left-color: var(--ec-alarm);
+  color: var(--ec-al-alarm-fg);
+}
+
+#ecdis-panel .ec-tgt dl.is-danger dd,
+#ecdis-panel[data-palette="night"] .ec-tgt dl.is-danger dd {
+  color: var(--ec-al-alarm-fg);
+}
+
+#ecdis-panel .ec-tgt dl.is-danger dd:last-of-type:not(:only-of-type),
+#ecdis-panel[data-palette="night"] .ec-tgt dl.is-danger dd:last-of-type:not(:only-of-type) {
+  color: var(--ec-alarm);
+}
+
+/* PICK REPORT box */
+#ecdis-panel .ec-pick p {
+  margin: 0;
+  padding: 4px 7px;
+  border-bottom: 1px solid var(--ec-line);
+  font-family: var(--sans);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-pick p:last-child {
+  border-bottom: 0;
+}
+
+#ecdis-panel .ec-pick b {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-pick span {
+  color: var(--ec-unit);
+}
+
+/* ALERT box */
+#ecdis-panel .ec-alerts h4 {
+  padding: 3px 5px 3px 7px;
+}
+
+#ecdis-panel .ec-alert-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+#ecdis-panel .ec-ack {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  line-height: 1.2;
+  border-radius: 2px;
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  color: var(--ec-btn-text);
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-ack:hover:not(:disabled) {
+  filter: none;
+  background: var(--ec-chassis);
+  border-color: var(--ec-on);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-ack[data-act="ack"]:not(:disabled),
+#ecdis-panel[data-palette="night"] .ec-ack[data-act="ack"]:not(:disabled) {
+  background: var(--ec-ack-bg);
+  border-color: var(--ec-ack-line);
+  color: var(--ec-ack-fg);
+}
+
+#ecdis-panel .ec-ack:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+#ecdis-panel .ec-alerts ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 5px 5px;
+  display: grid;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+#ecdis-panel .ec-quiet {
+  color: var(--ec-unit);
+  padding: 2px 3px;
+  font-size: 10px;
+}
+
+#ecdis-panel .ec-alerts li:not(.ec-quiet) {
+  padding: 3px 5px;
+  border: 1px solid var(--al-border);
+  border-left: 3px solid var(--al-tone);
+  border-radius: 2px;
+  background-color: var(--al-bg);
+  color: var(--al-fg);
+  line-height: 1.25;
+}
+
+#ecdis-panel .ec-alerts li:not(.ec-quiet)::before {
+  color: var(--ec-al-ink);
+}
+
+#ecdis-panel .ec-alerts .ec-alarm,
+#ecdis-panel[data-palette="night"] .ec-alerts .ec-alarm {
+  --al-tone: var(--ec-alarm);
+  --al-fg: var(--ec-al-alarm-fg);
+  --al-bg: color-mix(in srgb, var(--ec-alarm) 13%, var(--ec-well));
+  --al-bg-hi: color-mix(in srgb, var(--ec-alarm) 28%, var(--ec-well));
+  --al-bg-lo: color-mix(in srgb, var(--ec-alarm) 5%, var(--ec-well));
+  --al-border: color-mix(in srgb, var(--ec-alarm) 45%, var(--ec-line));
+  --al-border-lo: color-mix(in srgb, var(--ec-alarm) 18%, var(--ec-line));
+}
+
+#ecdis-panel .ec-alerts .ec-warning,
+#ecdis-panel[data-palette="night"] .ec-alerts .ec-warning {
+  --al-tone: var(--ec-warning);
+  --al-fg: var(--ec-al-warn-fg);
+  --al-bg: color-mix(in srgb, var(--ec-warning) 11%, var(--ec-well));
+  --al-bg-hi: color-mix(in srgb, var(--ec-warning) 24%, var(--ec-well));
+  --al-bg-lo: color-mix(in srgb, var(--ec-warning) 4%, var(--ec-well));
+  --al-border: color-mix(in srgb, var(--ec-warning) 42%, var(--ec-line));
+  --al-border-lo: color-mix(in srgb, var(--ec-warning) 16%, var(--ec-line));
+}
+
+#ecdis-panel .ec-alerts .ec-caution,
+#ecdis-panel[data-palette="night"] .ec-alerts .ec-caution {
+  --al-tone: var(--ec-caution);
+  --al-fg: var(--ec-al-caut-fg);
+  --al-bg: color-mix(in srgb, var(--ec-caution) 10%, var(--ec-well));
+  --al-bg-hi: color-mix(in srgb, var(--ec-caution) 22%, var(--ec-well));
+  --al-bg-lo: color-mix(in srgb, var(--ec-caution) 4%, var(--ec-well));
+  --al-border: color-mix(in srgb, var(--ec-caution) 38%, var(--ec-line));
+  --al-border-lo: color-mix(in srgb, var(--ec-caution) 15%, var(--ec-line));
+}
+
+#ecdis-panel .ec-alerts li.is-unack::after {
+  background: var(--ec-well);
+}
+
+#ecdis-panel .ec-alerts li.is-rectified {
+  opacity: 0.66;
+  border-style: dashed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ecdis-panel .ec-alerts li.is-unack {
+    animation: none;
+    background-color: var(--al-bg-hi);
+    border-left-width: 5px;
+    outline: none;
+  }
+}
+
+/* ── 5. Permanent bottom warning strip ─────────────────────────────────── */
+
+#ecdis-panel .ec-permanent {
+  background: var(--ec-perm-bg);
+  border-top: 1px solid var(--ec-perm-line);
+  color: var(--ec-perm-text);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  padding: 2px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 6. Popover console dialogs (.ec-settings family) ──────────────────── */
+
+#ecdis-panel .ec-settings {
+  background: var(--ec-box);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  box-shadow: none;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-settings .ec-note {
+  font-family: var(--sans);
+  color: var(--ec-unit);
+}
+
+/* Chart display settings dialog */
+#ecdis-panel .ec-disp {
+  width: min(268px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+}
+
+#ecdis-panel .ec-disp[hidden] {
+  display: none;
+}
+
+#ecdis-panel .ec-dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  background: var(--ec-head);
+  border-bottom: 1px solid var(--ec-line);
+  flex: none;
+}
+
+#ecdis-panel .ec-dlg-head h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-dlg-close {
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+}
+
+#ecdis-panel .ec-dlg-close:hover {
+  background: var(--ec-chassis);
+  border-color: var(--ec-on);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-dlg-body {
+  padding: 8px 10px 9px;
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+#ecdis-panel .ec-disp label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-disp label.ec-chk {
+  justify-content: flex-start;
+  gap: 7px;
+  cursor: pointer;
+}
+
+#ecdis-panel .ec-disp .ec-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#ecdis-panel .ec-disp select,
+#ecdis-panel .ec-disp input[type="number"] {
+  background: var(--ec-well);
+  border: 1px solid var(--ec-line);
+  border-radius: 2px;
+  color: var(--ec-value);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 5px;
+}
+
+#ecdis-panel .ec-disp input[type="number"] {
+  width: 60px;
+  text-align: right;
+}
+
+#ecdis-panel .ec-disp input[type="checkbox"] {
+  accent-color: var(--ec-on);
+}
+
+#ecdis-panel .ec-disp .ec-note {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ec-line);
+  font-size: 10.5px;
+}
+
+/* Target filter dialog (#ec-filter) */
+#ecdis-panel .ec-filter {
+  top: 8px;
+  left: 8px;
+  right: auto;
+  width: min(304px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  padding: 0;
+  gap: 0;
+  background: var(--ec-box);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+#ecdis-panel .filter-chip:not([hidden]) ~ .ec-filter {
+  top: 32px;
+  max-height: calc(100% - 40px);
+}
+
+#ecdis-panel .ec-filter header {
+  padding: 6px 8px;
+  background: var(--ec-head);
+  border-bottom: 1px solid var(--ec-line);
+  gap: 8px;
+}
+
+#ecdis-panel .ec-filter h3 {
+  margin: 0 auto 0 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-filter header label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-filter .switch-track {
+  background: var(--ec-well);
+  border: 1px solid var(--ec-btn-line);
+}
+
+#ecdis-panel .ec-filter .switch-track::after {
+  background: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-filter input:checked + .switch-track {
+  background: var(--ec-on);
+  border-color: var(--ec-on);
+}
+
+#ecdis-panel .ec-filter input:checked + .switch-track::after {
+  background: var(--ec-on-text);
+}
+
+#ecdis-panel .ec-filter header button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-filter header button:hover {
+  background: var(--ec-chassis);
+  border-color: var(--ec-on);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-filter-label {
+  padding: 7px 9px 4px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-filter-label span {
+  color: var(--ec-unit);
+  font-weight: 600;
+}
+
+#ecdis-panel .ec-filter [role="group"] {
+  padding: 0 9px 8px;
+  gap: 4px;
+}
+
+#ecdis-panel .ec-filter [role="group"] button {
+  padding: 6px 2px;
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+#ecdis-panel .ec-filter [role="group"] button:hover {
+  background: var(--ec-head);
+  border-color: var(--ec-label);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-filter [role="group"] button[aria-pressed="true"] {
+  background: var(--ec-on);
+  border-color: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+#ecdis-panel .ec-filter [data-filter="compact"] {
+  margin-left: 4px;
+}
+
+/* Chart 1 symbol browser (.ec-chart1) */
+#ecdis-panel .ec-chart1,
+#ecdis-panel[data-palette="dusk"] .ec-chart1,
+#ecdis-panel[data-palette="night"] .ec-chart1 {
+  --c1-bg: var(--ec-box);
+  --c1-head: var(--ec-head);
+  --c1-card: var(--ec-chassis);
+  --c1-border: var(--ec-btn-line);
+  --c1-card-border: var(--ec-line);
+  --c1-text: var(--ec-value);
+  --c1-muted: var(--ec-unit);
+  --c1-title: var(--ec-label);
+  --c1-ref-bg: var(--ec-well);
+  --c1-ref-border: var(--ec-on);
+  --c1-ref-fg: var(--ec-on);
+  --c1-code-bg: var(--ec-well);
+  --c1-code-border: var(--ec-line);
+  --c1-code-fg: var(--ec-label);
+  --c1-rhythm-border: var(--ec-line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-chart1 .ec-c1-close,
+#ecdis-panel .ec-chart1 .ec-c1-close[aria-pressed="true"] {
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+}
+
+#ecdis-panel .ec-chart1 .ec-c1-close:hover {
+  filter: none;
+  background: var(--ec-chassis);
+  border-color: var(--ec-on);
+  color: var(--ec-value);
+}
+
+/* Route planning dialog (.ec-plan) */
+#ecdis-panel .ec-plan,
+#ecdis-panel[data-palette="dusk"] .ec-plan,
+#ecdis-panel[data-palette="night"] .ec-plan {
+  --pl-bg: var(--ec-box);
+  --pl-head: var(--ec-head);
+  --pl-well: var(--ec-well);
+  --pl-th: var(--ec-head);
+  --pl-row-alt: var(--ec-row-alt);
+  --pl-row-hover: var(--ec-row-hover);
+  --pl-sel: var(--ec-row-sel);
+  --pl-border: var(--ec-btn-line);
+  --pl-line: var(--ec-line);
+  --pl-text: var(--ec-value);
+  --pl-muted: var(--ec-label);
+  --pl-title: var(--ec-label);
+  --pl-accent: var(--ec-on);
+  --pl-ok: var(--ec-good);
+  --pl-warn: var(--ec-warning);
+  --pl-caut: var(--ec-caution);
+  --pl-del-hover: var(--ec-alarm);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-plan-head {
+  font-family: var(--mono);
+}
+
+#ecdis-panel .ec-plan-close {
+  background: var(--ec-btn);
+  border: 1px solid var(--ec-btn-line);
+  border-radius: 2px;
+  color: var(--ec-btn-text);
+  font-family: var(--mono);
+}
+
+#ecdis-panel .ec-plan-close:hover {
+  filter: none;
+  background: var(--ec-chassis);
+  border-color: var(--ec-on);
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-plan-tools {
+  border-radius: 2px;
+}
+
+#ecdis-panel .ec-plan-tools button {
+  font-family: var(--mono);
+  color: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-plan-tools button[aria-pressed="true"] {
+  background: var(--ec-on);
+  border-color: var(--ec-on);
+  color: var(--ec-on-text);
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-wpt input[type="number"] {
+  box-shadow: none;
+}
+
+#ecdis-panel .ec-check li::before {
+  color: var(--ec-al-ink);
+}
+
+/* ── 7. Responsive compact variants via #ecdis-panel container query ───── */
+
+/* First step down (~960 px): drop compilation scale denominator from status bar. */
+@container ecdis (max-width: 980px) {
+  #ecdis-panel .ec-status [data-out="sbScale"] {
+    display: none;
+  }
+
+  #ecdis-panel .ec-body {
+    grid-template-columns: 44px minmax(0, 1fr) 186px;
+  }
+
+  #ecdis-panel .ec-instant {
+    padding: 3px;
+    gap: 2px;
+  }
+
+  #ecdis-panel .ec-instant button {
+    width: 38px;
+    height: 34px;
+    gap: 2px;
+    padding: 2px 1px;
+    font-size: 8px;
+  }
+
+  #ecdis-panel .ec-instant .ec-ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  #ecdis-panel .ec-instant button[data-act="zoomIn"] .ec-cap,
+  #ecdis-panel .ec-instant button[data-act="zoomOut"] .ec-cap {
+    font-size: 9.5px;
+  }
+
+  #ecdis-panel .ec-side {
+    padding: 3px;
+    gap: 3px;
+  }
+
+  #ecdis-panel .ec-box h4 {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  #ecdis-panel .ec-box dl {
+    padding: 3px 5px 4px;
+    gap: 1.5px 5px;
+    font-size: 11px;
+  }
+
+  #ecdis-panel .ec-box dt {
+    font-size: 9px;
+  }
+
+  #ecdis-panel .ec-box dd {
+    font-size: 11px;
+  }
+
+  #ecdis-panel .ec-sensor dt.ec-key {
+    font-size: 9.5px;
+  }
+
+  #ecdis-panel .ec-sensor dd.ec-key {
+    font-size: 14px;
+  }
+
+  #ecdis-panel .ec-own dd.ec-key-sm {
+    font-size: 12.5px;
+  }
+
+  #ecdis-panel .ec-pos {
+    padding: 3px 5px;
+    font-size: 10px;
+  }
+
+  #ecdis-panel .ec-route .ec-route-grid {
+    padding: 4px 5px 3px;
+    gap: 3px;
+  }
+
+  #ecdis-panel .ec-route .ec-rt-primary {
+    padding: 3px 4px;
+  }
+
+  #ecdis-panel .ec-route .ec-rt-primary dd {
+    font-size: 13px;
+  }
+
+  #ecdis-panel .ec-route .ec-rt-cell dd {
+    font-size: 11px;
+  }
+
+  #ecdis-panel .ec-route .ec-rt-turn {
+    margin: 0 5px 4px;
+    padding: 2px 4px;
+  }
+
+  #ecdis-panel .ec-route .ec-rt-turn dd {
+    font-size: 10.5px;
+  }
+
+  #ecdis-panel .ec-tgt-name {
+    margin: 4px 5px 2px;
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
+
+  #ecdis-panel .ec-alerts ul {
+    padding: 3px 4px 4px;
+  }
+
+  #ecdis-panel .ec-status .ec-sb-alert {
+    width: 118px;
+    flex-basis: 118px;
+  }
+}
+
+/* Bridge pane & two-screen popout (~680-860 px): drop repeated range/motion cells, tighten bar. */
+@container ecdis (max-width: 860px) {
+  #ecdis-panel .ec-status {
+    height: 24px;
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+  }
+
+  #ecdis-panel .ec-status > * {
+    padding: 0 5px;
+  }
+
+  #ecdis-panel .ec-status .ec-sb {
+    display: none;
+  }
+
+  #ecdis-panel .ec-status .ec-sb-alert {
+    width: 100px;
+    flex-basis: 100px;
+    line-height: 23px;
+    padding: 0 5px;
+  }
+
+  #ecdis-panel .ec-status .ec-clock {
+    font-size: 10px;
+    min-width: 56px;
+    padding: 0 5px;
+  }
+
+  #ecdis-panel .ec-status .pop-btn {
+    font-size: 9px;
+    padding: 0 5px;
+    gap: 3px;
+  }
+
+  #ecdis-panel .ec-permanent {
+    font-size: 9.5px;
+    padding: 1px 6px;
+  }
+}
+
+/* Very narrow split (< 640 px): keep all interactive buttons, drop passive clock & NAVI label. */
+@container ecdis (max-width: 640px) {
+  #ecdis-panel .ec-status span.ec-mode,
+  #ecdis-panel .ec-status .ec-clock {
+    display: none;
+  }
+
+  #ecdis-panel .ec-status > * {
+    padding: 0 4px;
+  }
+
+  #ecdis-panel .ec-status .ec-sb-alert {
+    width: 72px;
+    flex-basis: 72px;
+  }
+
+  #ecdis-panel .ec-body {
+    grid-template-columns: 40px minmax(0, 1fr) 164px;
+  }
+
+  #ecdis-panel .ec-instant button {
+    width: 34px;
+    height: 30px;
+  }
+}
+
+/* Bridge layout height (~300 px pane): compact toolbar buttons vertically so all 10 fit. */
+#stations[data-layout="bridge"] #ecdis-panel .ec-body {
+  grid-template-columns: 41px minmax(0, 1fr) 182px;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-instant {
+  padding: 2px;
+  gap: 2px;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-instant button {
+  width: 35px;
+  height: 25px;
+  min-height: 25px;
+  padding: 1px;
+  gap: 1px;
+  font-size: 7.5px;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-instant .ec-ico {
+  width: 11px;
+  height: 11px;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-instant button[data-act="zoomIn"] .ec-cap,
+#stations[data-layout="bridge"] #ecdis-panel .ec-instant button[data-act="zoomOut"] .ec-cap {
+  font-size: 8.5px;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-filter {
+  padding: 0;
+  gap: 0;
+}
+
+#stations[data-layout="bridge"] #ecdis-panel .ec-filter [role="group"] button {
+  padding: 4px 2px;
+}

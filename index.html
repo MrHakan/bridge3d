@@ -37,7 +37,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.15.54</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.15.55</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -114,62 +114,69 @@
     <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>
 
     <section id="radar-panel" class="panel radar" aria-label="Radar">
-      <canvas id="radar-canvas" aria-label="Radar picture"></canvas>
-      <span class="filter-chip" hidden></span>
+      <div class="radar-shell">
       <div class="radar-ctl" role="toolbar" aria-label="Radar controls">
-        <span class="rlabel">RANGE <b data-out="rrange">3 NM</b></span>
-        <span class="rctl-pair">
-          <button type="button" data-radar="in" aria-label="Range in">−</button>
-          <button type="button" data-radar="out" aria-label="Range out">+</button>
-        </span>
-        <span class="rctl-sep" aria-hidden="true"></span>
-        <button type="button" data-radar="pres" title="Presentation">H UP</button>
-        <button type="button" data-radar="ebl" aria-pressed="true" title="EBL (Alt + wheel)">EBL</button>
-        <button type="button" data-radar="vrm" aria-pressed="true" title="VRM (Shift + wheel)">VRM</button>
-        <span class="rctl-sep" aria-hidden="true"></span>
-        <label class="rctl-slider">GAIN <input type="range" name="gain" min="0" max="100" step="1"></label>
-        <label class="rctl-slider">SEA <input type="range" name="sea" min="0" max="100" step="1"></label>
-        <label class="rctl-slider" title="Rain clutter (FTC)">RAIN <input type="range" name="rain" min="0" max="100" step="1"></label>
-        <span class="rctl-sep" aria-hidden="true"></span>
-        <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
-        <button type="button" data-radar="hl" title="Heading line off while held">HL OFF</button>
-        <span class="rctl-sep" aria-hidden="true"></span>
-        <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
-        <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM (the exercise's guide)">AUTO ACQ</button>
-        <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); Shift-click or Shift+Delete cancels every track">CNCL TT</button>
-        <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
-        <span class="rctl-pair" role="group" aria-label="Echo trails">
-          <button type="button" data-radar="trails" aria-pressed="false" title="Echo trails: off, 1, 3 or 6 minutes">TRL OFF</button>
-          <button type="button" data-radar="trailmode" title="Echo trails true (on the ground) or relative (on own ship)">TRL T</button>
-        </span>
-        <button type="button" data-radar="trial" aria-pressed="false" title="Trial manoeuvre, a what-if at constant velocities (the turn and the speed change taken as instant): CPA and TCPA of every target if own ship took a trial course and speed after the delay">TRIAL</button>
+        <div class="rctl-range" role="group" aria-label="Range scale">
+          <span class="rctl-head" aria-hidden="true">RANGE</span>
+          <span class="rctl-pair rctl-range-row">
+            <button type="button" data-radar="in" aria-label="Range in">−</button>
+            <span class="rlabel"><span class="rlabel-k" aria-hidden="true">RANGE </span><b data-out="rrange">3 NM</b></span>
+            <button type="button" data-radar="out" aria-label="Range out">+</button>
+          </span>
+        </div>
+        <div class="rctl-grid">
+          <button type="button" data-radar="stby" title="Standby / transmit">STBY</button>
+          <button type="button" data-radar="pres" title="Presentation">H UP</button>
+          <button type="button" data-radar="ebl" aria-pressed="true" title="EBL (Alt + wheel)">EBL</button>
+          <button type="button" data-radar="vrm" aria-pressed="true" title="VRM (Shift + wheel)">VRM</button>
+          <button type="button" data-radar="hl" title="Heading line off while held">HL OFF</button>
+          <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
+          <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
+          <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM (the exercise's guide)">AUTO ACQ</button>
+          <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); Shift-click or Shift+Delete cancels every track">CNCL TT</button>
+          <button type="button" data-radar="trial" aria-pressed="false" title="Trial manoeuvre, a what-if at constant velocities (the turn and the speed change taken as instant): CPA and TCPA of every target if own ship took a trial course and speed after the delay">TRIAL</button>
+          <span class="rctl-pair rctl-trails" role="group" aria-label="Echo trails">
+            <button type="button" data-radar="trails" aria-pressed="false" title="Echo trails: off, 1, 3 or 6 minutes">TRL OFF</button>
+            <button type="button" data-radar="trailmode" title="Echo trails true (on the ground) or relative (on own ship)">TRL T</button>
+          </span>
+        </div>
         <span id="trial-set" class="trial-set" hidden>
           <label>CRS <input name="trialCourse" type="number" min="0" max="359" step="1" value="0"></label>
           <label>SPD <input name="trialSpeed" type="number" min="0" max="30" step="0.5" value="10"></label>
           <label>DELAY <input name="trialDelay" type="number" min="0" max="10" step="0.5" value="0"> min</label>
           <output id="trial-out" class="trial-out" aria-live="polite"></output>
         </span>
-        <span id="radar-cursor" class="mono">CURSOR ***</span>
-        <span class="pop-slot" data-pop-slot></span>
+        <div class="rctl-tune" role="group" aria-label="Receiver tuning">
+          <label class="rctl-slider"><span>GAIN</span><input type="range" name="gain" min="0" max="100" step="1"></label>
+          <label class="rctl-slider"><span>SEA</span><input type="range" name="sea" min="0" max="100" step="1"></label>
+          <label class="rctl-slider" title="Rain clutter (FTC)"><span>RAIN</span><input type="range" name="rain" min="0" max="100" step="1"></label>
+        </div>
+        <div class="rctl-foot">
+          <span id="radar-cursor" class="mono">CURSOR ***</span>
+          <span class="pop-slot" data-pop-slot></span>
+        </div>
       </div>
-      <dl id="radar-tgt" class="radar-tgt mono" aria-label="Target data" aria-live="off"></dl>
+      <div class="radar-stage">
+        <canvas id="radar-canvas" aria-label="Radar picture"></canvas>
+        <span class="filter-chip" hidden></span>
+      </div>
       <aside class="radar-side mono" aria-label="Radar data">
-        <section class="radar-box" aria-label="Own ship data">
+        <section class="radar-box radar-own" aria-label="Own ship data">
           <h4>OWN SHIP</h4>
           <dl>
-            <dt>HDG</dt><dd data-rout="hdg">***</dd>
+            <dt>HDG</dt><dd data-rout="hdg" class="rkey">***</dd>
             <dt>STW</dt><dd data-rout="stw">***</dd>
             <dt>COG</dt><dd data-rout="cog">***</dd>
-            <dt>SOG</dt><dd data-rout="sog">***</dd>
-            <dt>SET</dt><dd data-rout="set">***</dd>
+            <dt>SOG</dt><dd data-rout="sog" class="rkey">***</dd>
+            <dt>SET</dt><dd data-rout="set" class="runit">***</dd>
           </dl>
           <p class="radar-pos"><span data-rout="lat">***</span> <span data-rout="lon">***</span></p>
         </section>
-        <section class="radar-box" aria-label="Radar settings">
-          <h4>RADAR <span data-rout="tx">TX</span></h4>
+        <section class="radar-box radar-set" aria-label="Radar settings">
+          <h4>RADAR <span data-rout="tx" class="radar-tx">TX</span></h4>
           <dl>
-            <dt>RANGE</dt><dd data-rout="range">***</dd>
-            <dt>RINGS</dt><dd data-rout="rings">***</dd>
+            <dt>RANGE</dt><dd data-rout="range" class="rkey">***</dd>
+            <dt>RINGS</dt><dd data-rout="rings" class="runit">***</dd>
             <dt>PULSE</dt><dd data-rout="pulse">***</dd>
             <dt>MODE</dt><dd data-rout="mode">***</dd>
             <dt>VECT</dt><dd data-rout="vector">***</dd>
@@ -179,13 +186,14 @@
             <dt>RAIN</dt><dd data-rout="rain">***</dd>
           </dl>
         </section>
-        <section class="radar-box" aria-label="EBL and VRM">
+        <section class="radar-box radar-meas" aria-label="EBL and VRM">
+          <h4>EBL / VRM</h4>
           <dl>
             <dt>EBL</dt><dd data-rout="ebl">***</dd>
             <dt>VRM</dt><dd data-rout="vrm">***</dd>
           </dl>
         </section>
-        <section class="radar-box" aria-label="Cursor">
+        <section class="radar-box radar-cur" aria-label="Cursor">
           <h4>CURSOR</h4>
           <dl>
             <dt>BRG</dt><dd data-rout="cbrg">***</dd>
@@ -193,11 +201,16 @@
           </dl>
           <p class="radar-pos"><span data-rout="clat">***</span> <span data-rout="clon">***</span></p>
         </section>
+        <section class="radar-box radar-tgt-box" aria-label="Target data">
+          <h4>TARGET</h4>
+          <dl id="radar-tgt" class="radar-tgt mono" aria-label="Target data" aria-live="off"></dl>
+        </section>
         <section class="radar-box radar-alerts" aria-label="Alert box">
           <h4>ALERT <button type="button" data-radar="ack" title="Acknowledge the top unacknowledged alert">ACK</button></h4>
           <ul data-rout="alerts"><li class="radar-quiet">No alerts</li></ul>
         </section>
       </aside>
+      </div>
     </section>
 
     <section id="conning" class="panel conning" aria-label="Conning">

@@ -1,10 +1,939 @@
-/* Radar console: the type-approved console look of the radar station (loaded after styles.css). */
-/* Radar data column (mechanics; the visual pass lays it out). */
-.radar-side { position: absolute; top: 8px; right: 8px; width: 190px; display: grid; gap: 6px; font-size: 11px; pointer-events: auto; }
-.radar-box { background: rgb(4 9 16 / 80%); border: 1px solid #2b3a33; padding: 4px 6px; }
-.radar-box h4 { margin: 0 0 2px; font-size: 10px; display: flex; justify-content: space-between; color: #7bb594; }
-.radar-box dl { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; margin: 0; }
-.radar-box dd { margin: 0; text-align: right; color: #c2f2d4; }
-.radar-box dt { color: #7bb594; }
-.radar-pos { margin: 2px 0 0; text-align: right; color: #c2f2d4; }
-.radar-alerts ul { list-style: none; margin: 0; padding: 0; max-height: 64px; overflow-y: auto; }
+/* Radar console: type-approved console chrome for the radar station (loaded after styles.css). */
+
+/* ── Palette tokens (Day default; Night follows IEC 62288 / S-52 — no white) ── */
+#radar-panel {
+  --r-chassis: #151b23;
+  --r-box: #1b232d;
+  --r-head: #26313e;
+  --r-line: #364352;
+  --r-label: #8fb4d9;
+  --r-value: #f1f5f9;
+  --r-unit: #95a3b3;
+  --r-btn: #26303b;
+  --r-btn-line: #3f4c5c;
+  --r-btn-text: #dbe4ee;
+  --r-btn-hover: #303d4b;
+  --r-on: #5fb4ec;
+  --r-on-text: #0d1620;
+  --r-alarm: #ff4d4f;
+  --r-warning: #ffa23a;
+  --r-caution: #f5d442;
+  --r-good: #4cd98a;
+  --r-well: #0e1319;
+  --r-flash-bg: #362226;
+
+  container-type: inline-size;
+  container-name: radar;
+  display: block;
+  background: var(--r-chassis);
+  border-color: var(--r-line);
+  border-radius: 2px;
+  box-shadow: none;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--r-value);
+}
+
+#radar-panel .radar-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr) 218px;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "ctl stage side";
+}
+
+html[data-daylight="night"] #radar-panel:not(:has(#radar-canvas[data-palette="day"])),
+#radar-panel:has(#radar-canvas[data-palette="night"]) {
+  --r-chassis: #06080b;
+  --r-box: #0b0f14;
+  --r-head: #111821;
+  --r-line: #1b2430;
+  --r-label: #4d6a87;
+  --r-value: #9fb2c4;
+  --r-unit: #5c6b7a;
+  --r-btn: #10161e;
+  --r-btn-line: #1e2935;
+  --r-btn-text: #8496a8;
+  --r-btn-hover: #17202c;
+  --r-on: #2d6a93;
+  --r-on-text: #dce7f1;
+  --r-alarm: #c43c3c;
+  --r-warning: #b97a2c;
+  --r-caution: #a8922f;
+  --r-good: #2f9660;
+  --r-well: #040608;
+  --r-flash-bg: #221012;
+}
+
+/* ── Centre PPI stage ─────────────────────────────────────────────────────── */
+#radar-panel .radar-stage {
+  grid-area: stage;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: var(--r-chassis);
+}
+
+#radar-panel #radar-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+#radar-panel .filter-chip {
+  top: 8px;
+  left: 8px;
+  background: var(--r-box);
+  border: 1px solid var(--r-on);
+  border-radius: 2px;
+  color: var(--r-on);
+  font: 700 10px/1.25 var(--mono);
+  letter-spacing: 0.04em;
+}
+
+/* ── Left icon toolbar (wide layouts >= 760 px) ───────────────────────────── */
+#radar-panel .radar-ctl {
+  grid-area: ctl;
+  container-type: normal;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  background: var(--r-chassis);
+  border-top: 0;
+  border-right: 1px solid var(--r-line);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--r-btn-text);
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+/* Range box: − [ 3 NM ] + */
+#radar-panel .rctl-range {
+  background: var(--r-box);
+  border: 1px solid var(--r-line);
+  border-radius: 2px;
+  flex: none;
+}
+
+#radar-panel .rctl-head {
+  display: block;
+  padding: 1px 4px;
+  background: var(--r-head);
+  border-bottom: 1px solid var(--r-line);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  color: var(--r-label);
+}
+
+#radar-panel .rctl-range-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+}
+
+#radar-panel .rctl-range-row button {
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  padding: 0;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+#radar-panel .rlabel {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0;
+  color: var(--r-value);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+#radar-panel .rlabel-k { display: none; }
+
+#radar-panel .rlabel b {
+  color: var(--r-value);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 2-column square icon button grid */
+#radar-panel .rctl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  flex: none;
+}
+
+#radar-panel .rctl-trails {
+  display: contents;
+}
+
+/* Base console button override (flat, 1 px border, no gradient/glow/shadow) */
+#radar-panel .radar-ctl button,
+#radar-panel .radar-ctl .pop-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 2px;
+  background: var(--r-btn);
+  border: 1px solid var(--r-btn-line);
+  border-radius: 2px;
+  box-shadow: none;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  color: var(--r-btn-text);
+  white-space: nowrap;
+  text-transform: uppercase;
+  transition: none;
+}
+
+#radar-panel .rctl-grid button {
+  height: 42px;
+}
+
+#radar-panel .radar-ctl button:hover,
+#radar-panel .radar-ctl .pop-btn:hover {
+  background: var(--r-btn-hover);
+  border-color: var(--r-label);
+  color: var(--r-value);
+  box-shadow: none;
+}
+
+#radar-panel .radar-ctl button:active {
+  transform: none;
+}
+
+/* Pressed / active state: console light-blue fill with dark text */
+#radar-panel .radar-ctl button[aria-pressed="true"],
+#radar-panel .radar-ctl button[data-radar="acq"][aria-pressed="true"],
+#radar-panel .radar-ctl button[data-radar="auto"][aria-pressed="true"],
+#radar-panel .radar-ctl button[data-radar="trial"][aria-pressed="true"],
+body.popout #radar-panel .radar-ctl .pop-btn {
+  background: var(--r-on);
+  border-color: var(--r-on);
+  color: var(--r-on-text);
+  box-shadow: none;
+}
+
+#radar-panel .radar-ctl button[aria-pressed="true"]:hover,
+#radar-panel .radar-ctl button[data-radar="acq"][aria-pressed="true"]:hover,
+#radar-panel .radar-ctl button[data-radar="auto"][aria-pressed="true"]:hover,
+#radar-panel .radar-ctl button[data-radar="trial"][aria-pressed="true"]:hover {
+  background: var(--r-on);
+  border-color: var(--r-value);
+  color: var(--r-on-text);
+}
+
+/* Standby button state */
+#radar-panel .radar-ctl button[data-radar="stby"] {
+  background: var(--r-btn);
+  border-color: var(--r-btn-line);
+  color: var(--r-warning);
+}
+
+#radar-panel:has(#radar-canvas[data-stby="1"]) .radar-ctl button[data-radar="stby"] {
+  background: var(--r-warning);
+  border-color: var(--r-warning);
+  color: var(--r-on-text);
+}
+
+#radar-panel .radar-ctl button[data-radar="cancel"]:hover {
+  background: var(--r-btn-hover);
+  border-color: var(--r-alarm);
+  color: var(--r-alarm);
+}
+
+/* Icons via CSS mask on ::before (leaves button textContent untouched) */
+#radar-panel .rctl-grid button::before,
+#radar-panel .radar-ctl .pop-btn::before {
+  content: "";
+  display: block;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border-radius: 0;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+#radar-panel .radar-ctl button[data-radar="acq"][aria-pressed="true"]::before,
+#radar-panel .radar-ctl button[data-radar="auto"][aria-pressed="true"]::before,
+#radar-panel .radar-ctl button[data-radar="trial"][aria-pressed="true"]::before {
+  background-color: currentColor;
+}
+
+#radar-panel .radar-ctl button[data-radar="stby"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 15V8M6 15h6M6.2 6.2a4 4 0 0 1 5.6 0M3.8 3.8a7.4 7.4 0 0 1 10.4 0'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 15V8M6 15h6M6.2 6.2a4 4 0 0 1 5.6 0M3.8 3.8a7.4 7.4 0 0 1 10.4 0'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="pres"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='10' r='5.5'/%3E%3Cpath d='M9 2v5M7 4l2-2 2 2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='10' r='5.5'/%3E%3Cpath d='M9 2v5M7 4l2-2 2 2'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="ebl"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='4.5' cy='13.5' r='1.6' fill='%23000' stroke='none'/%3E%3Cpath d='M6 12l2.4-2.4M10.4 7.6L12.8 5.2M14.6 3.4l.8-.8'/%3E%3Cpath d='M3.5 5a9.5 9.5 0 0 1 9.5 9.5' stroke-opacity='.55'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='4.5' cy='13.5' r='1.6' fill='%23000' stroke='none'/%3E%3Cpath d='M6 12l2.4-2.4M10.4 7.6L12.8 5.2M14.6 3.4l.8-.8'/%3E%3Cpath d='M3.5 5a9.5 9.5 0 0 1 9.5 9.5' stroke-opacity='.55'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="vrm"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Ccircle cx='9' cy='9' r='6' stroke-dasharray='3.2 2.2'/%3E%3Ccircle cx='9' cy='9' r='1.6' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5'%3E%3Ccircle cx='9' cy='9' r='6' stroke-dasharray='3.2 2.2'/%3E%3Ccircle cx='9' cy='9' r='1.6' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="hl"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M9 2.5v13M4 14L14 4'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M9 2.5v13M4 14L14 4'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="vector"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5.5' cy='12.5' r='2.5'/%3E%3Cpath d='M7.4 10.6L14 4M10.5 4H14v3.5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5.5' cy='12.5' r='2.5'/%3E%3Cpath d='M7.4 10.6L14 4M10.5 4H14v3.5'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="acq"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5'/%3E%3Ccircle cx='9' cy='9' r='1.7' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5'/%3E%3Ccircle cx='9' cy='9' r='1.7' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="auto"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 11.5a6.2 6.2 0 0 1 9 0M2.5 8.5a9.2 9.2 0 0 1 13 0M4.5 11.5l-2-3M13.5 11.5l2-3'/%3E%3Ccircle cx='9' cy='14' r='1.5' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 11.5a6.2 6.2 0 0 1 9 0M2.5 8.5a9.2 9.2 0 0 1 13 0M4.5 11.5l-2-3M13.5 11.5l2-3'/%3E%3Ccircle cx='9' cy='14' r='1.5' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="cancel"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='9' cy='9' r='6.2' stroke-opacity='.55'/%3E%3Cpath d='M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='9' cy='9' r='6.2' stroke-opacity='.55'/%3E%3Cpath d='M6.2 6.2l5.6 5.6M11.8 6.2l-5.6 5.6'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="trial"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 15V9.5l8-5.5M9.5 3.5h3.5V7'/%3E%3Cpath d='M4.5 7.5V3.5' stroke-dasharray='2 2'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 15V9.5l8-5.5M9.5 3.5h3.5V7'/%3E%3Cpath d='M4.5 7.5V3.5' stroke-dasharray='2 2'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="trails"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='%23000'%3E%3Ccircle cx='13.5' cy='4.8' r='2.1'/%3E%3Ccircle cx='10.2' cy='8.1' r='1.5' fill-opacity='.75'/%3E%3Ccircle cx='7.2' cy='11.1' r='1.2' fill-opacity='.55'/%3E%3Ccircle cx='4.5' cy='13.8' r='0.9' fill-opacity='.38'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='%23000'%3E%3Ccircle cx='13.5' cy='4.8' r='2.1'/%3E%3Ccircle cx='10.2' cy='8.1' r='1.5' fill-opacity='.75'/%3E%3Ccircle cx='7.2' cy='11.1' r='1.2' fill-opacity='.55'/%3E%3Ccircle cx='4.5' cy='13.8' r='0.9' fill-opacity='.38'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl button[data-radar="trailmode"]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 14.5h12M5 11.5l3-7M10.5 11.5l3-7M11.2 4.5H14v2.8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 14.5h12M5 11.5l3-7M10.5 11.5l3-7M11.2 4.5H14v2.8'/%3E%3C/svg%3E");
+}
+
+#radar-panel .radar-ctl .pop-btn::before {
+  width: 13px;
+  height: 13px;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4H3.5v10.5H14V10.5M9.5 8.5l5-5M11 3.5h3.5V7'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4H3.5v10.5H14V10.5M9.5 8.5l5-5M11 3.5h3.5V7'/%3E%3C/svg%3E");
+}
+
+/* Trial manoeuvre parameter box inside the left column */
+#radar-panel .trial-set {
+  display: grid;
+  gap: 3px;
+  padding: 5px;
+  background: var(--r-box);
+  border: 1px solid var(--r-warning);
+  border-radius: 2px;
+  font-size: 9.5px;
+  color: var(--r-label);
+  white-space: normal;
+  flex: none;
+}
+
+#radar-panel .trial-set[hidden] { display: none; }
+
+#radar-panel .trial-set label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  font-weight: 700;
+  color: var(--r-label);
+}
+
+#radar-panel .trial-set input {
+  width: 48px;
+  height: 18px;
+  padding: 0 3px;
+  background: var(--r-well);
+  border: 1px solid var(--r-line);
+  border-radius: 2px;
+  color: var(--r-value);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-align: right;
+}
+
+#radar-panel .trial-set input:hover {
+  border-color: var(--r-label);
+}
+
+#radar-panel .trial-out {
+  padding: 2px 4px;
+  background: var(--r-well);
+  border: 1px solid var(--r-line);
+  border-radius: 2px;
+  font-size: 9.5px;
+  color: var(--r-value);
+  text-align: center;
+  white-space: normal;
+}
+
+#radar-panel .trial-out[data-danger="true"] {
+  border-color: var(--r-alarm);
+  color: var(--r-alarm);
+  background: var(--r-well);
+}
+
+/* GAIN / SEA / RAIN console slider block */
+#radar-panel .rctl-tune {
+  display: grid;
+  gap: 3px;
+  padding: 4px 5px;
+  background: var(--r-box);
+  border: 1px solid var(--r-line);
+  border-radius: 2px;
+  flex: none;
+}
+
+#radar-panel .rctl-slider {
+  display: grid;
+  gap: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--r-label);
+  white-space: nowrap;
+}
+
+#radar-panel .rctl-slider input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+#radar-panel .rctl-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--r-well);
+  border: 1px solid var(--r-line);
+  border-radius: 1px;
+}
+
+#radar-panel .rctl-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 12px;
+  margin-top: -5px;
+  background: var(--r-on);
+  border: 1px solid var(--r-value);
+  border-radius: 1px;
+}
+
+#radar-panel .rctl-slider input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--r-well);
+  border: 1px solid var(--r-line);
+  border-radius: 1px;
+}
+
+#radar-panel .rctl-slider input[type="range"]::-moz-range-thumb {
+  width: 8px;
+  height: 12px;
+  background: var(--r-on);
+  border: 1px solid var(--r-value);
+  border-radius: 1px;
+}
+
+/* Toolbar footer: POP OUT button pinned to bottom; #radar-cursor kept for tests, visually hidden */
+#radar-panel .rctl-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+}
+
+#radar-panel .pop-slot {
+  display: block;
+}
+
+#radar-panel .radar-ctl .pop-btn {
+  width: 100%;
+  flex-direction: row;
+  height: 26px;
+  gap: 5px;
+  padding: 2px 4px;
+  font-size: 9.5px;
+}
+
+#radar-panel #radar-cursor {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── Right data column (.radar-side) ──────────────────────────────────────── */
+#radar-panel .radar-side {
+  grid-area: side;
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 4px;
+  background: var(--r-chassis);
+  border-left: 1px solid var(--r-line);
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+}
+
+#radar-panel .radar-box {
+  background: var(--r-box);
+  border: 1px solid var(--r-line);
+  border-radius: 2px;
+  padding: 0;
+  flex: none;
+}
+
+#radar-panel .radar-box h4 {
+  margin: 0;
+  padding: 1.5px 6px;
+  background: var(--r-head);
+  border-bottom: 1px solid var(--r-line);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-label);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 16px;
+}
+
+#radar-panel .radar-box dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.5px 8px;
+  margin: 0;
+  padding: 2px 6px 3px;
+}
+
+#radar-panel .radar-box dt {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--r-label);
+  white-space: nowrap;
+}
+
+#radar-panel .radar-box dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--r-value);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Key values (HDG, SOG, RANGE) larger than the rest */
+#radar-panel .radar-box dd.rkey {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: 0.01em;
+}
+
+/* Secondary / unit-heavy values dimmer and slightly smaller */
+#radar-panel .radar-box dd.runit {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--r-unit);
+}
+
+#radar-panel .radar-pos {
+  margin: 0;
+  padding: 1.5px 6px 2.5px;
+  border-top: 1px solid color-mix(in srgb, var(--r-line) 55%, transparent);
+  text-align: right;
+  font-size: 10px;
+  line-height: 1.15;
+  color: var(--r-unit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* TX / STBY indicator in the RADAR header */
+#radar-panel .radar-tx {
+  padding: 0 5px;
+  background: var(--r-well);
+  border: 1px solid var(--r-good);
+  border-radius: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--r-good);
+}
+
+#radar-panel:has(#radar-canvas[data-stby="1"]) .radar-tx {
+  border-color: var(--r-warning);
+  color: var(--r-warning);
+}
+
+/* EBL / VRM readouts use subtle amber accent when active */
+#radar-panel .radar-meas dd {
+  color: var(--r-warning);
+}
+
+/* ── Target data box inside the right column ──────────────────────────────── */
+#radar-panel .radar-tgt-box:has(#radar-tgt:empty) {
+  display: none;
+}
+
+#radar-panel .radar-tgt-box:has(#radar-tgt.is-danger) {
+  border-color: var(--r-alarm);
+}
+
+#radar-panel .radar-tgt-box:has(#radar-tgt.is-danger) h4 {
+  color: var(--r-alarm);
+  border-bottom-color: var(--r-alarm);
+}
+
+#radar-panel[style*="--radar-ctl-h"] .radar-tgt,
+#radar-panel .radar-tgt,
+#stations[data-layout="bridge"] #radar-panel .radar-tgt,
+#stations[data-layout="radar"] #radar-panel .radar-tgt,
+#stations[data-popout="ecdis-radar"] #radar-panel .radar-tgt {
+  position: static;
+  right: auto;
+  bottom: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 3px 6px 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--r-value);
+  pointer-events: auto;
+  overflow: visible;
+}
+
+#radar-panel .radar-tgt dt {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--r-label);
+}
+
+#radar-panel .radar-tgt dd {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--r-value);
+}
+
+#radar-panel .radar-tgt dt:first-of-type,
+#radar-panel .radar-tgt dd:first-of-type {
+  border-bottom-color: var(--r-line);
+}
+
+#radar-panel .radar-tgt dd:first-of-type {
+  font-size: 11.5px;
+  color: var(--r-value);
+}
+
+#radar-panel .radar-tgt dt:last-of-type,
+#radar-panel .radar-tgt dd:last-of-type {
+  border-top-color: var(--r-line);
+}
+
+#radar-panel .radar-tgt dd:last-of-type {
+  color: var(--r-on);
+}
+
+#radar-panel .radar-tgt.is-danger {
+  border: 0;
+  box-shadow: none;
+}
+
+#radar-panel .radar-tgt.is-danger dt:first-of-type,
+#radar-panel .radar-tgt.is-danger dd:first-of-type,
+#radar-panel .radar-tgt.is-danger dt:last-of-type,
+#radar-panel .radar-tgt.is-danger dd:last-of-type {
+  border-color: var(--r-alarm);
+}
+
+#radar-panel .radar-tgt.is-danger dd,
+#radar-panel .radar-tgt.is-danger dd:first-of-type,
+#radar-panel .radar-tgt.is-danger dd:last-of-type {
+  color: var(--r-alarm);
+}
+
+/* ── Alert box (bottom of right column) ───────────────────────────────────── */
+#radar-panel .radar-alerts {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+#radar-panel .radar-alerts button[data-radar="ack"] {
+  padding: 1px 7px;
+  background: var(--r-btn);
+  border: 1px solid var(--r-alarm);
+  border-radius: 2px;
+  box-shadow: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  color: var(--r-value);
+  transition: none;
+}
+
+#radar-panel .radar-alerts button[data-radar="ack"]:hover:not(:disabled) {
+  background: var(--r-alarm);
+  color: var(--r-on-text);
+}
+
+#radar-panel .radar-alerts button[data-radar="ack"]:disabled {
+  border-color: var(--r-btn-line);
+  color: var(--r-unit);
+  opacity: 0.6;
+  cursor: default;
+}
+
+#radar-panel .radar-alerts ul {
+  list-style: none;
+  margin: 0;
+  padding: 3px;
+  display: grid;
+  gap: 2px;
+  max-height: 76px;
+  overflow-y: auto;
+}
+
+#radar-panel .radar-alerts li {
+  padding: 3px 5px 3px 7px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  background: var(--r-well);
+  border: 1px solid var(--r-line);
+  border-left: 3px solid var(--r-line);
+  border-radius: 1px;
+  color: var(--r-value);
+}
+
+#radar-panel .radar-alerts li.radar-quiet {
+  background: transparent;
+  border: 0;
+  padding: 4px 5px;
+  color: var(--r-unit);
+}
+
+#radar-panel .radar-alerts li.radar-alarm { border-left-color: var(--r-alarm); }
+#radar-panel .radar-alerts li.radar-warning { border-left-color: var(--r-warning); }
+#radar-panel .radar-alerts li.radar-caution { border-left-color: var(--r-caution); }
+#radar-panel .radar-alerts li.is-rectified { opacity: 0.68; }
+
+@keyframes radar-alert-flash {
+  0%, 49% { background: var(--r-flash-bg); }
+  50%, 100% { background: var(--r-well); }
+}
+
+#radar-panel .radar-alerts li.is-unack {
+  animation: radar-alert-flash 1s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #radar-panel .radar-alerts li.is-unack {
+    animation: none;
+    border-left-width: 5px;
+    background: var(--r-flash-bg);
+  }
+}
+
+/* ── Compact mode (< 760 px wide: Bridge layout & two-screen popout) ──────── */
+@container radar (max-width: 759px) {
+  #radar-panel .radar-side {
+    display: none;
+  }
+
+  #radar-panel .radar-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "stage" "ctl";
+  }
+
+  #radar-panel .radar-ctl {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 4px;
+    padding: 3px 5px;
+    border-right: 0;
+    border-top: 1px solid var(--r-line);
+    overflow: visible;
+  }
+
+  #radar-panel .rctl-range,
+  #radar-panel .rctl-grid,
+  #radar-panel .rctl-tune,
+  #radar-panel .rctl-foot {
+    display: contents;
+  }
+
+  #radar-panel .rctl-head {
+    display: none;
+  }
+
+  #radar-panel .rctl-range-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0;
+  }
+
+  #radar-panel .rctl-range-row button {
+    width: 19px;
+    height: 19px;
+    font-size: 12px;
+  }
+
+  #radar-panel .rlabel {
+    padding: 0 3px;
+    font-size: 9.5px;
+  }
+
+  #radar-panel .rlabel b {
+    font-size: 10px;
+  }
+
+  #radar-panel .rctl-trails {
+    display: inline-flex;
+    gap: 2px;
+  }
+
+  #radar-panel .rctl-grid button,
+  #radar-panel .radar-ctl button,
+  #radar-panel .radar-ctl .pop-btn {
+    flex-direction: row;
+    height: 19px;
+    width: auto;
+    padding: 1px 5px;
+    gap: 0;
+    font-size: 9px;
+    line-height: 1;
+  }
+
+  #radar-panel .rctl-grid button::before,
+  #radar-panel .radar-ctl .pop-btn::before {
+    display: none;
+  }
+
+  #radar-panel .rctl-slider {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 9px;
+  }
+
+  #radar-panel .rctl-slider input[type="range"] {
+    width: 40px;
+    height: 12px;
+  }
+
+  #radar-panel .trial-set {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 5px;
+  }
+
+  #radar-panel .trial-set input {
+    width: 42px;
+    height: 17px;
+  }
+
+  #radar-panel #radar-cursor {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    margin-left: auto;
+    padding: 1px 5px;
+    background: var(--r-well);
+    border: 1px solid var(--r-line);
+    border-radius: 2px;
+    font-size: 9.5px;
+    color: var(--r-label);
+  }
+
+  #radar-panel .pop-slot {
+    display: inline-flex;
+  }
+}

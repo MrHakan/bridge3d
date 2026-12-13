@@ -44,6 +44,11 @@ function rangeButton(nm, i) {
   return filterButton('rangeNm', nm, `${nm} NM`, `M12 12h.1M${12 - r} 12a${r} ${r} 0 1 1 0 .01Z`, nm);
 }
 
+// Left toolbar button: icon over short caption, with zero extra text nodes so textContent stays exact.
+function toolButton(act, label, title, icon, attrs = '') {
+  return html`<button type="button" data-act="${act}" title="${title}"${attrs}><svg class="ec-ico" viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span class="ec-cap">${label}</span></button>`;
+}
+
 export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
@@ -55,43 +60,47 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
       <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO ALL</button>
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
-      <span class="ec-sb" title="Range and scale"><span data-out="sbRange">***</span> <span data-out="sbScale">***</span></span>
-      <span class="ec-sb" data-out="sbMotion" title="Orientation and motion">N UP TM</span>
+      <span class="ec-sb ec-sb-scale" title="Range and scale"><span data-out="sbRange">***</span><span data-out="sbScale">***</span></span>
+      <span class="ec-sb ec-sb-motion" data-out="sbMotion" title="Orientation and motion">N UP TM</span>
       <span class="ec-spacer"></span>
-      <span class="ec-sb-alert" data-out="sbAlert" data-level="none" title="The top alert">NO ALERT</span>
+      <span class="ec-sb-alert" data-out="sbAlert" data-level="none" data-unack="false" title="The top alert">NO ALERT</span>
       <span class="ec-clock" data-out="clock">00:00:00</span>
       <span class="pop-slot" data-pop-slot></span>
     </div>
     <div class="ec-body">
       <nav class="ec-instant" aria-label="Chart toolbar">
-        <button type="button" data-act="zoomIn" title="Range in (smaller range)" aria-label="Range in">−</button>
-        <button type="button" data-act="zoomOut" title="Range out (larger range)" aria-label="Range out">+</button>
-        <button type="button" data-act="centre" title="Centre on own ship" aria-pressed="true">OS</button>
-        <button type="button" data-act="orient" title="Orientation">N UP</button>
-        <button type="button" data-act="vrm" aria-pressed="false" title="Variable range marker (wheel over the chart with Shift)">VRM</button>
-        <button type="button" data-act="ebl" aria-pressed="false" title="Electronic bearing line (wheel over the chart with Alt)">EBL</button>
-        <button type="button" data-act="track" aria-pressed="true" title="Own ship's past track">TRK</button>
-        <button type="button" data-act="overlay" aria-pressed="false" title="Radar overlay on the chart">RAD</button>
-        <button type="button" data-act="ais" aria-pressed="true" title="AIS and tracked radar targets">TGT</button>
-        <button type="button" data-act="filter" aria-label="FLT · Target filter" aria-pressed="false" aria-expanded="false" aria-controls="ec-filter" title="Filter sleeping AIS targets on ECDIS and radar">FLT</button>
+        ${toolButton('zoomIn', '−', 'Range in (smaller range)', '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M7.5 10.5h6"/>', ' aria-label="Range in"')}
+        ${toolButton('zoomOut', '+', 'Range out (larger range)', '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M7.5 10.5h6M10.5 7.5v6"/>', ' aria-label="Range out"')}
+        ${toolButton('centre', 'OS', 'Centre on own ship', '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>', ' aria-pressed="true"')}
+        ${toolButton('orient', 'N UP', 'Orientation', '<circle cx="12" cy="12" r="8"/><path d="M12 5.5l3 8.5-3-2-3 2Z" fill="currentColor" stroke="none"/>')}
+        ${toolButton('vrm', 'VRM', 'Variable range marker (wheel over the chart with Shift)', '<circle cx="12" cy="12" r="7.5" stroke-dasharray="3.2 2.4"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>', ' aria-pressed="false"')}
+        ${toolButton('ebl', 'EBL', 'Electronic bearing line (wheel over the chart with Alt)', '<circle cx="6.5" cy="17.5" r="1.8" fill="currentColor" stroke="none"/><path d="M6.5 17.5V5.5" opacity="0.5"/><path d="M6.5 17.5L18.5 5.5" stroke-dasharray="3 2.2"/><path d="M6.5 10.5a7 7 0 0 1 5 2"/>', ' aria-pressed="false"')}
+        ${toolButton('track', 'TRK', "Own ship's past track", '<path d="M4.5 19.5l5-6 5.5-2 4.5-7"/><circle cx="4.5" cy="19.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="9.5" cy="13.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="11.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="19.5" cy="4.5" r="1.8"/>', ' aria-pressed="true"')}
+        ${toolButton('overlay', 'RAD', 'Radar overlay on the chart', '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.2-5.8"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>', ' aria-pressed="false"')}
+        ${toolButton('ais', 'TGT', 'AIS and tracked radar targets', '<path d="M12 4.5l5 14-5-3-5 3Z"/><path d="M12 4.5V1.8"/>', ' aria-pressed="true"')}
+        ${toolButton('filter', 'FLT', 'Filter sleeping AIS targets on ECDIS and radar', '<path d="M3.5 5h17l-6.5 7.5v6l-4-2v-4Z"/>', ' aria-label="FLT · Target filter" aria-pressed="false" aria-expanded="false" aria-controls="ec-filter"')}
       </nav>
       <div class="ec-chart">
         <canvas aria-label="Electronic chart" tabindex="0"></canvas>
         <div class="ec-scale" data-out="scale"></div>
         <span class="filter-chip" hidden></span>
-        <form class="ec-settings" data-out="settings" hidden aria-label="Chart display settings" tabindex="-1">
-          <h3>Chart display</h3>
-          <label>Safety contour <select name="safetyContour"></select> m</label>
-          <label>Shallow contour <select name="shallowContour"></select> m</label>
-          <label>Deep contour <select name="deepContour"></select> m</label>
-          <label>Safety depth <input name="safetyDepth" type="number" min="1" max="200" step="1"> m</label>
-          <label>Depth shades <select name="shades"><option value="4">4 shades</option><option value="2">2 shades</option></select></label>
-          <label><input name="shallowPattern" type="checkbox"> Shallow pattern</label>
-          <label><input name="graticule" type="checkbox"> Graticule</label>
-          <label>Vector time <select name="vectorMin"><option>3</option><option>6</option><option>12</option><option>24</option></select> min</label>
-          <label title="Anti-grounding: how far ahead along COG the safety contour is watched">Look-ahead <select name="lookAheadMin"><option>1</option><option>2</option><option>3</option><option>6</option><option>12</option></select> min</label>
-          <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
-          <button type="button" data-act="charts">Close</button>
+        <form class="ec-settings ec-disp" data-out="settings" hidden aria-label="Chart display settings" tabindex="-1">
+          <header class="ec-dlg-head">
+            <h3>Chart display</h3>
+            <button type="button" class="ec-dlg-close" data-act="charts">Close</button>
+          </header>
+          <div class="ec-dlg-body">
+            <label>Safety contour <span class="ec-field"><select name="safetyContour"></select><span class="ec-u">m</span></span></label>
+            <label>Shallow contour <span class="ec-field"><select name="shallowContour"></select><span class="ec-u">m</span></span></label>
+            <label>Deep contour <span class="ec-field"><select name="deepContour"></select><span class="ec-u">m</span></span></label>
+            <label>Safety depth <span class="ec-field"><input name="safetyDepth" type="number" min="1" max="200" step="1"><span class="ec-u">m</span></span></label>
+            <label>Depth shades <select name="shades"><option value="4">4 shades</option><option value="2">2 shades</option></select></label>
+            <label class="ec-chk"><input name="shallowPattern" type="checkbox"> <span>Shallow pattern</span></label>
+            <label class="ec-chk"><input name="graticule" type="checkbox"> <span>Graticule</span></label>
+            <label>Vector time <span class="ec-field"><select name="vectorMin"><option>3</option><option>6</option><option>12</option><option>24</option></select><span class="ec-u">min</span></span></label>
+            <label title="Anti-grounding: how far ahead along COG the safety contour is watched">Look-ahead <span class="ec-field"><select name="lookAheadMin"><option>1</option><option>2</option><option>3</option><option>6</option><option>12</option></select><span class="ec-u">min</span></span></label>
+            <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
+          </div>
         </form>
         <section class="ec-settings ec-filter" id="ec-filter" data-out="filter" hidden aria-label="Target filter" tabindex="-1">
           <header>
@@ -146,12 +155,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         </section>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
-        <section class="ec-box" aria-label="Sensor box">
+        <section class="ec-box ec-sensor" aria-label="Sensor box">
           <h4>SENSOR</h4>
           <dl>
-            <dt>HDG</dt><dd data-out="hdg">***</dd>
-            <dt>COG</dt><dd data-out="cog">***</dd>
-            <dt>SOG</dt><dd data-out="sog">***</dd>
+            <dt class="ec-key">HDG</dt><dd class="ec-key" data-out="hdg">***</dd>
+            <dt class="ec-key">COG</dt><dd class="ec-key" data-out="cog">***</dd>
+            <dt class="ec-key ec-key-end">SOG</dt><dd class="ec-key ec-key-end" data-out="sog">***</dd>
             <dt>STW</dt><dd data-out="stw">***</dd>
             <dt>ROT</dt><dd data-out="rot">***</dd>
             <dt>DPT</dt><dd data-out="depth">***</dd>
@@ -160,10 +169,10 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           </dl>
           <p class="ec-pos" data-out="pos">*** <br> ***</p>
         </section>
-        <section class="ec-box" aria-label="Own ship box">
+        <section class="ec-box ec-own" aria-label="Own ship box">
           <h4>OWN SHIP</h4>
           <dl>
-            <dt>RANGE</dt><dd data-out="range">***</dd>
+            <dt class="ec-key-sm">RANGE</dt><dd class="ec-key-sm" data-out="range">***</dd>
             <dt>SCALE</dt><dd data-out="ratio">***</dd>
             <dt>MODE</dt><dd data-out="orient">NORTH UP</dd>
             <dt>VECT</dt><dd data-out="vector">6 min T</dd>
@@ -212,7 +221,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   const out = Object.fromEntries([...root.querySelectorAll('[data-out]')].map((el) => [el.dataset.out, el]));
   // The first element for each action: the header button, not a panel's own Close button.
   const buttons = Object.fromEntries([...root.querySelectorAll('[data-act]')].reverse().map((el) => [el.dataset.act, el]));
+  const orientCap = buttons.orient.querySelector('.ec-cap') ?? buttons.orient;
   const form = out.settings;
+  const unit = (s) => `<span class="ec-u">${s}</span>`;
 
   const st = {
     settings: { ...DEFAULT_SETTINGS, graticule: false },
@@ -354,11 +365,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     form.elements.lookAheadMin.value = String(st.lookAheadMin);
     buttons.category.textContent = CATEGORY_LABEL[S.category];
     buttons.palette.textContent = S.palette.toUpperCase();
-    buttons.orient.textContent = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
+    const orientText = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
+    orientCap.textContent = orientText;
     out.orient.textContent = ORIENTATIONS[st.orientation];
     // The chart is always true motion; the orientation is what changes.
-    out.sbMotion.textContent = `${buttons.orient.textContent} TM`;
-    out.vector.textContent = `${st.vectorMin} min T`;
+    out.sbMotion.textContent = `${orientText} TM`;
+    out.vector.innerHTML = `${st.vectorMin}${unit(' min T')}`;
     const press = (b, on) => b.setAttribute('aria-pressed', String(!!on));
     press(buttons.centre, st.follow);
     press(buttons.vrm, st.vrm.on);
@@ -667,23 +679,25 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     textClock = 0.25;
     const P = st.area.projection;
     const [lat, lon] = P.toLatLon(own.e, own.n);
-    out.hdg.textContent = `${pad3(sen.hdg)}°`;
-    out.cog.textContent = `${pad3(sen.cog)}°`;
-    out.sog.textContent = `${sen.sog.toFixed(1)} kn`;
-    out.stw.textContent = `${sen.stw.toFixed(1)} kn`;
-    out.rot.textContent = `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}°/min`;
-    out.depth.textContent = sen.depth === null ? '***' : `${sen.depth.toFixed(1)} m`;
-    out.set.textContent = sen.drift > 0.05 ? `${pad3(sen.set)}° ${sen.drift.toFixed(1)} kn` : '—';
+    out.hdg.innerHTML = `${pad3(sen.hdg)}${unit('°')}`;
+    out.cog.innerHTML = `${pad3(sen.cog)}${unit('°')}`;
+    out.sog.innerHTML = `${sen.sog.toFixed(1)}${unit(' kn')}`;
+    out.stw.innerHTML = `${sen.stw.toFixed(1)}${unit(' kn')}`;
+    out.rot.innerHTML = `${sen.rot >= 0 ? '+' : '−'}${Math.abs(sen.rot).toFixed(0)}${unit('°/min')}`;
+    out.depth.innerHTML = sen.depth === null ? '***' : `${sen.depth.toFixed(1)}${unit(' m')}`;
+    out.set.innerHTML = sen.drift > 0.05 ? `${pad3(sen.set)}${unit('°')} ${sen.drift.toFixed(1)}${unit(' kn')}` : '—';
     // The MOB mark's bearing and range from own ship, while there is one.
     const mob = session.mob?.mark;
     out.mob.hidden = out.mobKey.hidden = !mob;
-    if (mob) out.mob.textContent = `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}° ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)} NM`;
+    if (mob) out.mob.innerHTML = `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}${unit('°')} ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)}${unit(' NM')}`;
     out.pos.innerHTML = `${formatLat(lat)}<br>${formatLon(lon)}`;
-    out.range.textContent = `${range} NM`;
-    out.ratio.textContent = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;
-    if (out.sbRange.textContent !== out.range.textContent) out.sbRange.textContent = out.range.textContent;
-    if (out.sbScale.textContent !== out.ratio.textContent) out.sbScale.textContent = out.ratio.textContent;
-    out.safety.textContent = `${st.settings.safetyContour} m`;
+    const rangeTxt = `${range} NM`;
+    const ratioTxt = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;
+    out.range.innerHTML = `${range}${unit(' NM')}`;
+    out.ratio.textContent = ratioTxt;
+    if (out.sbRange.textContent !== rangeTxt) out.sbRange.textContent = rangeTxt;
+    if (out.sbScale.textContent !== ratioTxt) out.sbScale.textContent = ratioTxt;
+    out.safety.innerHTML = `${st.settings.safetyContour}${unit(' m')}`;
     out.scale.textContent = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2 ? 'OVERSCALE' : '';
     out.scale.hidden = !out.scale.textContent;
     const hrs = Math.floor(session.time / 3600), min = Math.floor(session.time / 60) % 60, sec = Math.floor(session.time) % 60;
@@ -692,8 +706,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       const [e, n] = renderer.toWorld(st.view, ...st.cursor);
       const [cl, co] = P.toLatLon(e, n);
       out.cpos.innerHTML = `${formatLat(cl)}<br>${formatLon(co)}`;
-      out.cbrg.textContent = `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}°T`;
-      out.crng.textContent = `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)} NM`;
+      out.cbrg.innerHTML = `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}${unit('°T')}`;
+      out.crng.innerHTML = `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)}${unit(' NM')}`;
     }
     paintRouteBox(st.plan.info);
     paintTarget(st.targets.find((t) => t.id === extra.selected) ?? null);
@@ -736,18 +750,20 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   const hmm = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
   function paintRouteBox(i) {
     out.rmon.textContent = i ? (i.finished ? 'ROUTE END' : 'MONITORED') : 'NOT MONITORED';
+    out.rmon.dataset.state = i ? (i.finished ? 'end' : 'on') : 'off';
     const set = (k, v) => { out[k].textContent = v; };
+    const setHtml = (k, v) => { out[k].innerHTML = v; };
     if (!i) { for (const k of ['wpt', 'wbrg', 'wdist', 'xtd', 'cts', 'next', 'wop', 'ttg']) set(k, '***'); return; }
     set('wpt', i.wpName);
-    set('wbrg', `${pad3(i.brg)}°`);
-    set('wdist', `${(i.dist / NM).toFixed(2)} NM`);
-    set('xtd', `${Math.abs(i.xtd).toFixed(0)} m ${i.xtd >= 0 ? 'S' : 'P'}`);
+    setHtml('wbrg', `${pad3(i.brg)}${unit('°')}`);
+    setHtml('wdist', `${(i.dist / NM).toFixed(2)}${unit(' NM')}`);
+    setHtml('xtd', `${Math.abs(i.xtd).toFixed(0)}${unit(' m')} <span class="ec-dir">${i.xtd >= 0 ? 'S' : 'P'}</span>`);
     out.xtd.classList.toggle('is-over', Math.abs(i.xtd) > i.xtdLimit);
     out.xtd.title = `Cross-track limit ${i.xtdLimit} m (exercise guide)`;
-    set('cts', `${pad3(i.course)}°`);
-    set('next', i.nextCourse === null ? '—' : `${pad3(i.nextCourse)}°`);
-    set('wop', i.wopTime === null ? '—' : `${mmss(i.wopTime)} min`);
-    set('ttg', i.ttg === null ? '—' : `${hmm(i.ttg)} h`);
+    setHtml('cts', `${pad3(i.course)}${unit('°')}`);
+    setHtml('next', i.nextCourse === null ? '—' : `${pad3(i.nextCourse)}${unit('°')}`);
+    setHtml('wop', i.wopTime === null ? '—' : `${mmss(i.wopTime)}${unit(' min')}`);
+    setHtml('ttg', i.ttg === null ? '—' : `${hmm(i.ttg)}${unit(' h')}`);
   }
 
   /** Route monitoring step (called by the bridge with the latest sensors). */
