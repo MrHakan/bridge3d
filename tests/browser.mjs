@@ -50,7 +50,8 @@ async function shot(page, name) {
   catch (err) { console.warn(`  (screenshot ${name} skipped: ${String(err.message).split('\n')[0]})`); }
 }
 
-const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: 60000 });
+// Scaled like every other wait: CI's runner once took more than a minute to start a page with no 3D.
+const ready = (page) => page.waitForFunction(() => globalThis.bridge3d?.ready && globalThis.bridge3d.session, null, { timeout: T(60000) });
 // Opens a URL from a blank page and waits for the DOM only: on a slow CI runner the outgoing
 // page's 3D render loop (SwiftShader) can hold the load event past Playwright's 30 s default.
 // Each caller then waits for the app itself with ready().
@@ -87,6 +88,12 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // A script or module that never arrived (not a page's own abort on leaving): logged, so a step that
+  // times out on CI says why.
+  page.on('requestfailed', (r) => {
+    const why = r.failure()?.errorText ?? '';
+    if (/\.(m?js|json)$/.test(new URL(r.url()).pathname) && !/ERR_ABORTED/.test(why)) console.log(`  (request failed: ${r.url()} ${why})`);
+  });
 
   await step('setup dialog starts an Istanbul Strait session', async () => {
     await open(page, srv.url);
