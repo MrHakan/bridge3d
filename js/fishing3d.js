@@ -604,6 +604,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   let litMarkerCount = 0;
   let lastMarkerStamp = -1;
   let lastMarkersRef = null;
+  let lastOffsetE = 0;
+  let lastOffsetN = 0;
 
   // Pre-allocated reflection proxies for batched / handed-off Rule 26 lights (zero per-frame allocs).
   const sprites = [];
@@ -660,6 +662,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     litMarkerCount = 0;
     lastMarkerStamp = -1;
     lastMarkersRef = null;
+    lastOffsetE = 0;
+    lastOffsetN = 0;
     sprites.length = 0;
     _all.length = 0;
     hullMesh.count = 0;
@@ -914,9 +918,13 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       // Weak white flashing lights on a subset of stow-net marker buoys at night (rebuilt only on markerStamp change).
       const markers = opts.markers ?? null;
       const mStamp = opts.markerStamp ?? 0;
-      if (markers !== lastMarkersRef || mStamp !== lastMarkerStamp) {
+      const offsetE = opts.offsetE ?? 0;
+      const offsetN = opts.offsetN ?? 0;
+      if (markers !== lastMarkersRef || mStamp !== lastMarkerStamp || offsetE !== lastOffsetE || offsetN !== lastOffsetN) {
         lastMarkersRef = markers;
         lastMarkerStamp = mStamp;
+        lastOffsetE = offsetE;
+        lastOffsetN = offsetN;
         litMarkerCount = 0;
         if (markers && markers.length > 0) {
           for (let i = 0, n = markers.length; i < n && litMarkerCount < MAX_MARKERS; i++) {
@@ -925,8 +933,8 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
             const h = Math.imul((m.id | 0), 2654435761) >>> 0;
             const rec = litMarkers[litMarkerCount++];
             rec.id = m.id;
-            rec.x = -m.e;
-            rec.z = m.n;
+            rec.x = -(m.e + offsetE);
+            rec.z = m.n + offsetN;
             rec.phase = ((h >>> 8) & 1023) / 1024;
             rec.period = 2.4 + ((h >>> 18) & 15) * 0.12;
             rec.sight = 1;

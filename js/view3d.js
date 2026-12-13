@@ -164,6 +164,41 @@ export async function createView3d({ host, entries, lite = false, models: models
   let visible = true;
   let paused = false;
 
+  // World translation added to session (e, n) so a frame rebase (js/rebase.js) leaves own ship,
+  // the camera and the world-space water shader stationary. Bound to 400 km (~22 moves, roughly a
+  // day of passage) and reset to zero on the next move so shader world coordinates stay well
+  // within float32 precision; a single sea-pattern pop a day of passage is acceptable.
+  const RENDER_OFFSET_MAX = 400_000;
+  const renderOffset = { e: 0, n: 0 };
+  const worldX = (e) => -(e + renderOffset.e);
+  const worldZ = (n) => n + renderOffset.n;
+
+  function onSessionRebase(T) {
+    if (!session) return;
+    const oldE = (session.own.e - T.tx) / T.sx;
+    const oldN = (session.own.n - T.ty) / T.sy;
+    const prevE = renderOffset.e;
+    const prevN = renderOffset.n;
+    let nextE = prevE + (oldE - session.own.e);
+    let nextN = prevN + (oldN - session.own.n);
+    if (Math.hypot(nextE, nextN) > RENDER_OFFSET_MAX) {
+      nextE = 0;
+      nextN = 0;
+    }
+    renderOffset.e = nextE;
+    renderOffset.n = nextN;
+    // Own ship's render-space delta (zero on ordinary rebases; ~400 km when the bound resets).
+    const shiftX = -(session.own.e + nextE) - (-(oldE + prevE));
+    const shiftZ = (session.own.n + nextN) - (oldN + prevN);
+    if (Math.abs(shiftX) > 1e-3 || Math.abs(shiftZ) > 1e-3) weather.shift(shiftX, shiftZ);
+  }
+
+  function detachRebase() {
+    if (!session?.onRebase) return;
+    const idx = session.onRebase.indexOf(onSessionRebase);
+    if (idx >= 0) session.onRebase.splice(idx, 1);
+  }
+
   /* ── Ships ─────────────────────────────────────────────────────────── */
 
   function buildShapes(defs, mounts, spec) {
@@ -307,7 +342,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     const holder = new THREE.Group();
     holder.add(built.group);
     root.add(holder);
-    const v = { ship, built, holder, isOwn, lights: [], shapes: null, entryId: undefined, phase: (ship.spec.seed % 1000) / 159, prevHeading: ship.heading, rot: 0, roll: 0 };
+    const v = {
+      ship, built, holder, isOwn, lights: [], shapes: null, entryId: undefined,
+      phase: (ship.spec.seed % 1000) / 159, prevHeading: ship.heading, rot: 0, roll: 0,
+      at: { e: ship.e, n: ship.n, heading: ship.heading }
+    };
     if (isOwn) {
       // Keep the original exterior for the recovery camera. The cabin is a sibling
       // of the near hull, never a child of the light-occluding geometry.
@@ -335,10 +374,16 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   /** Pose between the previous simulation step and the latest one. */
-  function poseOf(s, alpha) {
+  function poseOf(s, alpha, out) {
     const p = s.pose0;
-    if (!p || Math.abs(s.e - p.e) + Math.abs(s.n - p.n) > 60) return s;
-    return { e: p.e + (s.e - p.e) * alpha, n: p.n + (s.n - p.n) * alpha, heading: norm360(p.heading + angleDelta(p.heading, s.heading) * alpha) };
+    if (!p || Math.abs(s.e - p.e) + Math.abs(s.n - p.n) > 60) {
+      out.e = s.e; out.n = s.n; out.heading = s.heading;
+      return out;
+    }
+    out.e = p.e + (s.e - p.e) * alpha;
+    out.n = p.n + (s.n - p.n) * alpha;
+    out.heading = norm360(p.heading + angleDelta(p.heading, s.heading) * alpha);
+    return out;
   }
 
   // Agent trawlers of the same length have the same dimensions and mounts. Keep
@@ -392,14 +437,15 @@ export async function createView3d({ host, entries, lite = false, models: models
     let count = 0;
     for (let i = 0, n = list?.length ?? 0; i < n; i++) {
       const s = list[i];
-      const dx = -s.e - camera.position.x, dz = s.n - camera.position.z;
+      const dx = worldX(s.e) - camera.position.x, dz = worldZ(s.n) - camera.position.z;
       const d2 = dx * dx + dz * dz;
       let v = agentProxies.get(s.id);
       const far = selectFleetLod(Math.sqrt(d2), scene.lite, v?.fleetFar);
       if (!v || far !== v.fleetFar) {
         if (far) {
           v = { holder: new THREE.Object3D(), lights: agentLights(s), fleetFar: true, proxy: true,
-            phase: (s.spec.seed % 1000) / 159, prevHeading: s.heading, rot: 0, roll: 0 };
+            phase: (s.spec.seed % 1000) / 159, prevHeading: s.heading, rot: 0, roll: 0,
+            at: { e: s.e, n: s.n, heading: s.heading } };
         } else {
           // A near agent joins the ordinary ship, day-shape and light passes, not the traffic.
           v = createVisual(s);
@@ -427,7 +473,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const L = s.spec.L;
     const chop = session.sea.chop;
     const size = clamp(70 / L, 0.12, 1.6);
-    const at = poseOf(s, alpha);
+    const at = poseOf(s, alpha, v.at);
     if (dt > 0) {
       const turn = angleDelta(v.prevHeading, at.heading) / dt;
       v.rot += (turn - v.rot) * Math.min(1, dt * 1.5);
@@ -438,10 +484,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     const heave = Math.sin((t * Math.PI * 2) / (5 + L * 0.02) + v.phase) * 0.35 * chop * size;
     const roll = Math.sin((t * Math.PI * 2) / (6 + L * 0.035) + v.phase * 1.3) * 0.05 * chop * size + heel;
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
-    v.holder.position.set(-at.e, heave, at.n);
+    v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
     v.roll = roll;
-    v.at = at;
   }
 
   /* ── Light visibility ──────────────────────────────────────────────── */
@@ -464,7 +509,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const check = (v) => {
       if (v.ship === exclude || v.isOwn) return false;
       const at = v.at ?? v.ship;
-      const cx = -at.e, cz = at.n;
+      const cx = worldX(at.e), cz = worldZ(at.n);
       const t = ((cx - a.x) * dx + (cz - a.z) * dz) / len2;
       if (t <= 0.02 || t >= 0.98) return false;
       const px = a.x + dx * t, pz = a.z + dz * t;
@@ -611,7 +656,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (s.status === 'moored' || (kn < 0.5 && engine > -0.1)) return;
       const item = wakePool[n] ?? (wakePool[n] = { x: 0, z: 0, heading: 0, speed: 0, length: 0, beam: 0, rot: 0, engine: 0 });
       const at = v?.at ?? s;
-      item.x = -at.e; item.z = at.n; item.heading = at.heading * RAD;
+      item.x = worldX(at.e); item.z = worldZ(at.n); item.heading = at.heading * RAD;
       item.speed = Math.max(0, kn); item.length = s.spec.L;
       item.beam = s.spec.B * (s.hsc ? 1 + 0.45 * smooth(12, 32, kn) : 1);
       item.rot = (v?.rot ?? 0) * RAD; item.engine = engine;
@@ -667,19 +712,20 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobCinematic = null;
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
-    camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null
+    camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
+    offsetE: 0, offsetN: 0
   };
   const gear = createGearVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const gearOpts = {
     elapsed: 0, chop: 0.35, dayMix: 0, restricted: false, fogFar: 14000,
     camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite,
-    markers: null, markerStamp: 0
+    markers: null, markerStamp: 0, offsetE: 0, offsetN: 0
   };
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const fishingOpts = {
     camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
     pixelRatio: 1, viewHeight: 768, lineOfSight, glowScale, elapsed: 0,
-    markers: null, markerStamp: 0
+    markers: null, markerStamp: 0, offsetE: 0, offsetN: 0
   };
   const aidsOpts = {
     camera, dayMix: 0, visNm: 10, fogFar: 14000, restricted: false, chop: 0.35,
@@ -705,6 +751,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
+    // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
+    // render offset moves both a long way); on a fixed chart, after the agents, as it always was (their LOD
+    // and the MOB's smoke read the camera of the frame before).
+    const movingFrame = !!session.movingFrame;
+    if (movingFrame) updateCamera();
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -723,6 +774,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.windFrom = session.own.env?.windFrom ?? 0;
       mobOpts.windKn = session.own.env?.windKn ?? 0;
       mobOpts.cinematic = mobCinematic?.override ?? null;
+      mobOpts.offsetE = renderOffset.e;
+      mobOpts.offsetN = renderOffset.n;
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
@@ -731,12 +784,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (hz) {
       container ??= buildContainer();
       const t = session.time + session.acc, chop = session.sea.chop;
-      container.position.set(-hz.e, -1.0 + Math.sin(t * 0.9) * 0.25 * chop, hz.n);
+      container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
-    updateCamera();
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
+    if (!movingFrame) updateCamera();
     const outside = !!mobCinematic?.active;
     ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;
@@ -763,6 +816,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.elapsed = f.elapsed;
     fishingOpts.markers = session.agents?.markers ?? null;
     fishingOpts.markerStamp = session.agents?.markerStamp ?? 0;
+    fishingOpts.offsetE = renderOffset.e;
+    fishingOpts.offsetN = renderOffset.n;
     fishing.update(visuals, fishingOpts);
     gearOpts.elapsed = f.elapsed;
     gearOpts.chop = session.sea.chop;
@@ -773,6 +828,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     gearOpts.lite = !!scene.lite;
     gearOpts.markers = session.agents?.markers ?? null;
     gearOpts.markerStamp = session.agents?.markerStamp ?? 0;
+    gearOpts.offsetE = renderOffset.e;
+    gearOpts.offsetN = renderOffset.n;
     gear.update(gearVisuals, session.time + session.acc, gearOpts);
     world?.update(session.time, {
       camera, dayMix, fogFar: session.vis.fogFar, restricted: session.vis.restricted,
@@ -1357,6 +1414,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       };
     },
     get mobCinematic() { return mobCinematic; },
+    get renderOffset() { return { e: renderOffset.e, n: renderOffset.n }; },
     playRecovery(info) {
       // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.
       if (!visible) return Promise.resolve({ skipped: true, cancelled: false });
@@ -1367,9 +1425,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     setSession(s) {
       mobCinematic?.cancel();
+      detachRebase();
       clearShips();
+      renderOffset.e = 0;
+      renderOffset.n = 0;
       session = s;
       if (!s) { weather.reset(); return; }
+      s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
       lastSimTime = s.time;
@@ -1392,6 +1454,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       look.fov = clamp(fov, LOOK_LIMITS.fovMin, LOOK_LIMITS.fovMax);
     },
     dispose() {
+      detachRebase();
       unFrame();
       weather.dispose();
       clearShips();

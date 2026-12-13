@@ -499,6 +499,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   let markerBuildCount = 0;
   let lastMarkerStamp = -1;
   let lastMarkersRef = null;
+  let lastOffsetE = 0;
+  let lastOffsetN = 0;
+  let offsetE = 0;
+  let offsetN = 0;
   let stowStakeCount = 0;
   let stowFlagCount = 0;
 
@@ -615,8 +619,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     for (let k = 0; k < netCount; k++) {
       const frac = netCount > 1 ? k / (netCount - 1) : 1;
       const dist = startOff + (len - startOff) * frac;
-      const nx = -at.e + dirX * dist;
-      const nz = at.n + dirZ * dist;
+      const nx = -(at.e + offsetE) + dirX * dist;
+      const nz = at.n + offsetN + dirZ * dist;
       sampleSea(nx, nz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
       const ny = _sea.h;
 
@@ -656,9 +660,11 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
   /** Rebuilds marker buoy matrices & flag instances ONLY when session.agents.markerStamp changes. */
   function syncMarkers(markers, stamp, windFrom, camX, camZ, hasCam) {
-    if (markers === lastMarkersRef && stamp === lastMarkerStamp) return;
+    if (markers === lastMarkersRef && stamp === lastMarkerStamp && offsetE === lastOffsetE && offsetN === lastOffsetN) return;
     lastMarkersRef = markers;
     lastMarkerStamp = stamp;
+    lastOffsetE = offsetE;
+    lastOffsetN = offsetN;
     markerCount = 0;
 
     if (markers && markers.length > 0) {
@@ -670,8 +676,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
       for (let i = 0, n = markers.length; i < n && markerCount < maxM; i++) {
         const m = markers[i];
-        const mx = -m.e;
-        const mz = m.n;
+        const mx = -(m.e + offsetE);
+        const mz = m.n + offsetN;
         const d = hasCam ? Math.hypot(mx - camX, mz - camZ) : (m.range ?? 0);
         if (d > STOW_RANGE_M) continue;
 
@@ -787,12 +793,12 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
       // Local +X (port) in scene for heading h: (cos h, sin h) => side * (-cos(aftRad), -sin(aftRad)).
       const latX = -Math.cos(aftRad) * side, latZ = -Math.sin(aftRad) * side;
-      const entryX = -at.e + aftX * (L * 0.46 + entryDist) + latX * B * 0.54;
-      const entryZ = at.n + aftZ * (L * 0.46 + entryDist) + latZ * B * 0.54;
+      const entryX = -(at.e + offsetE) + aftX * (L * 0.46 + entryDist) + latX * B * 0.54;
+      const entryZ = at.n + offsetN + aftZ * (L * 0.46 + entryDist) + latZ * B * 0.54;
       sampleSea(entryX, entryZ, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
 
-      const endX = -at.e + aftX * (L * 0.46 + subDist) + latX * B * 0.64;
-      const endZ = at.n + aftZ * (L * 0.46 + subDist) + latZ * B * 0.64;
+      const endX = -(at.e + offsetE) + aftX * (L * 0.46 + subDist) + latX * B * 0.64;
+      const endZ = at.n + offsetN + aftZ * (L * 0.46 + subDist) + latZ * B * 0.64;
       const endY = _sea.h - 2.2;
 
       // Two-segment warp with slight natural catenary droop under drag.
@@ -808,8 +814,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
     // Subtle foaming surface disturbance where the warps slice the sea and trail astern.
     const startD = L * 0.46 + entryDist - 4;
-    const wx = -at.e + aftX * startD;
-    const wz = at.n + aftZ * startD;
+    const wx = -(at.e + offsetE) + aftX * startD;
+    const wz = at.n + offsetN + aftZ * startD;
     sampleSea(wx, wz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
     addWash(
       wx, _sea.h + 0.14 + 0.08 * Math.min(1.4, chop), wz,
@@ -823,8 +829,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
     const sA = vA.ship, sB = vB.ship;
     const atA = vA.at ?? sA, atB = vB.at ?? sB;
-    _poseA.e = atA.e; _poseA.n = atA.n; _poseA.heading = atA.heading; _poseA.L = sA.spec.L; _poseA.length = sA.gear?.length ?? 450;
-    _poseB.e = atB.e; _poseB.n = atB.n; _poseB.heading = atB.heading; _poseB.L = sB.spec.L; _poseB.length = sB.gear?.length ?? 450;
+    _poseA.e = atA.e + offsetE; _poseA.n = atA.n + offsetN; _poseA.heading = atA.heading; _poseA.L = sA.spec.L; _poseA.length = sA.gear?.length ?? 450;
+    _poseB.e = atB.e + offsetE; _poseB.n = atB.n + offsetN; _poseB.heading = atB.heading; _poseB.L = sB.spec.L; _poseB.length = sB.gear?.length ?? 450;
     pairTrawlGeometry(_poseA, _poseB, _pair);
 
     const codX = -_pair.codE;
@@ -917,10 +923,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     const len = g.length ?? 0;
     if (len < 12) return false;
     const br = (g.bearing ?? 0) * RAD;
-    out.fe = at.e;
-    out.fn = at.n;
-    out.te = at.e + Math.sin(br) * len;
-    out.tn = at.n + Math.cos(br) * len;
+    out.fe = at.e + offsetE;
+    out.fn = at.n + offsetN;
+    out.te = out.fe + Math.sin(br) * len;
+    out.tn = out.fn + Math.cos(br) * len;
     out.len = len;
     return true;
   }
@@ -1070,6 +1076,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     markerCount = 0;
     lastMarkerStamp = -1;
     lastMarkersRef = null;
+    lastOffsetE = 0;
+    lastOffsetN = 0;
+    offsetE = 0;
+    offsetN = 0;
     sprites.length = 0;
     candidates.length = 0;
     for (let i = 0; i < candidatePool.length; i++) {
@@ -1140,6 +1150,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
       const dayMix = opts?.dayMix ?? 0;
       const restricted = !!opts?.restricted;
       const lit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+      offsetE = opts?.offsetE ?? 0;
+      offsetN = opts?.offsetN ?? 0;
 
       // Prune line-of-sight records of retired or removed vessels and recycle them.
       if (danSightCache.size > 0) {
@@ -1166,7 +1178,7 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           const bv = visuals.get(towBargeId);
           if (bv && bv.ship.alive !== false) {
             const at = v.at ?? s;
-            const d = hasCam ? Math.hypot(-at.e - camX, at.n - camZ) : 0;
+            const d = hasCam ? Math.hypot(-(at.e + offsetE) - camX, (at.n + offsetN) - camZ) : 0;
             if (!hasCam || d <= GEAR_RANGE_M * 1.4) {
               const slot = candidatePool[candCount] ?? (candidatePool[candCount] = { v: null, bv: null, kind: '', dist: 0, gear: false, danOnly: false });
               slot.v = v; slot.bv = bv; slot.kind = 'tow'; slot.dist = d - 1e6; slot.gear = true; slot.danOnly = false;
@@ -1178,7 +1190,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
         if (!s.gear) continue;
         const at = v.at ?? s;
-        let d = hasCam ? Math.hypot(-at.e - camX, at.n - camZ) : 0;
+        const ae = at.e + offsetE, an = at.n + offsetN;
+        let d = hasCam ? Math.hypot(-ae - camX, an - camZ) : 0;
         let gearEligible = !hasCam || d <= GEAR_RANGE_M;
         let danOnly = false;
         if (s.gear.kind === 'nets' && hasCam) {
@@ -1186,10 +1199,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           // and keep the outer dan-buoy lantern eligible through DAN_FADE_END_M even when floats/wires are culled.
           const br = (s.gear.bearing ?? 0) * RAD;
           const nl = s.gear.length ?? 0;
-          const te = at.e + Math.sin(br) * nl;
-          const tn = at.n + Math.cos(br) * nl;
+          const te = ae + Math.sin(br) * nl;
+          const tn = an + Math.cos(br) * nl;
           const dEnd = Math.hypot(-te - camX, tn - camZ);
-          const dMid = Math.hypot(-(at.e + te) * 0.5 - camX, (at.n + tn) * 0.5 - camZ);
+          const dMid = Math.hypot(-(ae + te) * 0.5 - camX, (an + tn) * 0.5 - camZ);
           let dGear = d;
           if (dEnd < dGear) dGear = dEnd;
           if (dMid < dGear) dGear = dMid;
@@ -1199,9 +1212,9 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
         } else if (s.gear.kind === 'stow' && hasCam) {
           const br = (s.gear.bearing ?? 0) * RAD;
           const nl = s.gear.length ?? 0;
-          const te = at.e + Math.sin(br) * nl;
-          const tn = at.n + Math.cos(br) * nl;
-          d = distToSegment(camX, camZ, -at.e, at.n, -te, tn);
+          const te = ae + Math.sin(br) * nl;
+          const tn = an + Math.cos(br) * nl;
+          d = distToSegment(camX, camZ, -ae, an, -te, tn);
           gearEligible = d <= STOW_RANGE_M;
         }
         if (!gearEligible && !danOnly) continue;

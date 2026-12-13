@@ -92,6 +92,16 @@ const COLOUR_TOKEN = { red: 'CHRED', green: 'CHGRN', yellow: 'CHYLW', black: 'CH
 export function createChartRenderer(canvas) {
   const ctx = canvas.getContext('2d');
   let chart = null, paths = null, area = null, litAids = [];
+  // The frame positions are in: the area's, until a passage moves it with her (js/rebase.js).
+  let frame = null;
+  // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is.
+  const seaBox = { e0: 0, n0: 0, e1: 0, n1: 0 };
+  const boxOf = (view) => {
+    if (!area.scenario?.rebases) return chart.bounds;
+    const half = Math.hypot(w, h) * 0.5 * view.scale + 1;
+    seaBox.e0 = view.ce - half; seaBox.e1 = view.ce + half; seaBox.n0 = view.cn - half; seaBox.n1 = view.cn + half;
+    return seaBox;
+  };
   let w = 0, h = 0, dpr = 1;
 
   function resize() {
@@ -105,6 +115,7 @@ export function createChartRenderer(canvas) {
   function setArea(a) {
     area = a;
     chart = a.chart;
+    frame = a.projection;
     paths = preparePaths(chart);
     // One light record per lit aid (js/chart/lights.js), with its INT 1 label.
     litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
@@ -374,7 +385,7 @@ export function createChartRenderer(canvas) {
     ctx.fillRect(0, 0, w, h);
 
     worldTransform(view);
-    const b = chart.bounds;
+    const b = boxOf(view);
     ctx.save();
     ctx.beginPath();
     ctx.rect(b.e0, b.n0, b.e1 - b.e0, b.n1 - b.n0);
@@ -637,11 +648,11 @@ export function createChartRenderer(canvas) {
   }
 
   function drawGraticule(P, ws) {
-    const proj = area.projection, view = lastView;
+    const proj = frame, view = lastView, box = boxOf(view);
     const steps = [0.25, 0.5, 1, 2, 5, 10, 30];   // minutes
     const mPerMin = NM;
     const step = steps.find((m) => (m * mPerMin) / view.scale > 110) ?? 60;
-    const [la0, lo0] = proj.toLatLon(chart.bounds.e0, chart.bounds.n0), [la1, lo1] = proj.toLatLon(chart.bounds.e1, chart.bounds.n1);
+    const [la0, lo0] = proj.toLatLon(box.e0, box.n0), [la1, lo1] = proj.toLatLon(box.e1, box.n1);
     ctx.strokeStyle = P.UINFF; ctx.lineWidth = 0.6; ctx.setLineDash([2, 4]);
     ctx.beginPath();
     for (let m = Math.ceil(la0 * 60 / step) * step; m <= la1 * 60; m += step) {
@@ -1515,6 +1526,8 @@ export function createChartRenderer(canvas) {
 
   return {
     setArea, draw: drawWithView, pick, resize, drawSymbol, drawRhythm,
+    /** The frame the session's positions are now in (js/rebase.js): the graticule follows it. */
+    setFrame(P) { frame = P; },
     get size() { return { w, h }; },
     toWorld: (view, x, y) => screenToWorld(view, w, h, x, y),
     toScreen: (view, e, n) => worldToScreen(view, w, h, e, n)

@@ -19,6 +19,7 @@
  */
 
 import { TARGET_GUIDE } from './targets.js';
+import { shiftDeep } from './rebase.js';
 import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
@@ -208,6 +209,19 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
         telegraph: own.telegraph, ukc: s.ukc?.net ?? null, traffic
       });
       if (rec.samples.length > guide.maxSamples) rec.samples.splice(0, rec.samples.length - guide.maxSamples);
+    },
+    /** Carries the samples and events into a moved frame (js/rebase.js): `T` its map, `seen` the rebase's. */
+    shift(T, seen) {
+      // A replay's drawing that keeps its samples' positions draws them again (js/replay.js).
+      rec.frameRev = (rec.frameRev ?? 0) + 1;
+      for (const x of rec.samples) {
+        x.e = T.e(x.e); x.n = T.n(x.n);
+        const a = x.traffic;
+        // Not rounded again: a metre's rounding at each move would add up over a long passage.
+        for (let i = 0; i < a.length; i += 4) { a[i + 1] = T.e(a[i + 1]); a[i + 2] = T.n(a[i + 2]); }
+      }
+      shiftDeep(rec.events, T, seen);
+      shiftDeep(rec.alarms, T, seen);
     },
     /** A timed event: kind is 'alert' | 'ack' | 'order' | 'result' | 'note'. */
     event(t, kind, text, extra = {}) {

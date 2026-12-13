@@ -22,6 +22,7 @@ import { withDeepWater } from './deepwater.js';
 import { DOVER_TIDE } from '../tide.js';
 import { createFleet, FLEET_GUIDE } from '../fishing.js';
 import { laneJoin } from '../route.js';
+import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -37,6 +38,14 @@ export const AREA_LIST = Object.freeze([
   { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
+
+/** Areas a link can open that the set-up does not list yet: the open ocean, whose frame moves with her. */
+export const UNLISTED_AREAS = Object.freeze([
+  { id: 'ocean', label: OCEAN_SCENARIO.label, generated: true, brief: OCEAN_SCENARIO.brief }
+]);
+
+/** An area of the set-up's list or a link's. */
+export const findArea = (id) => AREA_LIST.find((a) => a.id === id) ?? UNLISTED_AREAS.find((a) => a.id === id) ?? null;
 
 const NM = 1852;
 /** Depth of the open-sea area (m): the Imazu scenario's seabed. */
@@ -62,6 +71,24 @@ export function openSeaChart() {
   };
 }
 
+/**
+ * The open ocean's chart, generated here: no land, no aids and no soundings, at a notional position.
+ * Its frame moves with her, so nothing on it is fixed to the frame; the grid is a token one.
+ */
+export function oceanChart() {
+  const half = 26000, step = 2000, cols = (2 * half) / step + 1;
+  return {
+    id: 'ocean', label: OCEAN_SCENARIO.label, kind: 'fictional',
+    origin: { ...OCEAN.origin },
+    notice: 'Open ocean at a notional position. Nothing here is charted.',
+    attribution: [],
+    bounds: { e0: -half, e1: half, n0: -half, n1: half },
+    land: [], contours: { 2: [], 5: [], 10: [], 20: [], 30: [], 50: [] }, soundings: [],
+    lights: [], buoys: [], beacons: [], wrecks: [], anchorages: [], tss: null, bridges: [],
+    grid: { file: null, e0: -half, n0: -half, step, cols, rows: cols, scale: 1 }
+  };
+}
+
 /** Bilinear sampler over an Int16 grid (value × scale); clamps to the edges. */
 export function createSampler(meta, data) {
   const { e0, n0, step, cols, rows, scale = 1 } = meta;
@@ -79,6 +106,10 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
   if (id === 'imazu') {
     const chart = openSeaChart();
     return makeArea(chart, new Int16Array(chart.grid.cols * chart.grid.rows).fill(-OPEN_SEA_DEPTH / chart.grid.scale));
+  }
+  if (id === 'ocean') {
+    const chart = oceanChart();
+    return makeArea(chart, new Int16Array(chart.grid.cols * chart.grid.rows).fill(-OCEAN.depth / chart.grid.scale));
   }
   const res = await fetchImpl(`${base}${id}.json`);
   if (!res.ok) throw new Error(`Area ${id}: HTTP ${res.status}`);
@@ -113,12 +144,13 @@ export function makeArea(chart, gridData) {
   // The fictional strait is colreg3d's, with this simulator's bank and deep-water routes under it.
   // colreg3d's start there heads due north; here she heads for the passage plan's first waypoint.
   const fictional = () => Object.freeze({ ...FICTIONAL, start: (spec) => { const p = FICTIONAL.start(spec); return { ...p, ...onPlan(chart.tss, p, false) }; } });
-  const scenario = chart.id === 'fictional' ? fictional() : chart.id === 'imazu' ? SCENARIOS.imazu : straitScenario(chart, sample);
+  const scenario = chart.id === 'fictional' ? fictional() : chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
   const { e0, n0, step, cols, rows } = chart.grid;
-  const covers = (e, n) => e >= e0 && n >= n0 && e <= e0 + (cols - 1) * step && n <= n0 + (rows - 1) * step;
+  // A rebasing area's (js/rebase.js) is all of it, wherever the frame has moved.
+  const covers = scenario.rebases ? () => true : (e, n) => e >= e0 && n >= n0 && e <= e0 + (cols - 1) * step && n <= n0 + (rows - 1) * step;
   const sampleCovered = (e, n) => (covers(e, n) ? sample(e, n) : -100);
   // The Imazu cases' planned track: due north through the meeting point to the waypoint and on.
   const plannedTrack = chart.id === 'imazu' ? [0, -IMAZU_RUN * NM, 0, IMAZU_RUN * NM, 0, (IMAZU_RUN + 2) * NM] : null;

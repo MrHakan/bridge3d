@@ -35,6 +35,8 @@ import { createFleetRules } from './fleet-rules.js';
 import { createFleetAgents, referenceStart, AGENT_GUIDE } from './fleet-agents.js';
 import { createDsc } from './gmdss/dsc.js';
 import { createTide, TIDE_PERIOD_S } from './tide.js';
+import { frameShift } from './chart/geo.js';
+import { rebaseFrame, shiftDeep, REBASE_GUIDE } from './rebase.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -71,7 +73,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', fictional: 'THE STRAIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
@@ -293,6 +295,9 @@ export function createSession(area, opts = {}) {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
+    // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
+    // (js/rebase.js). `frameRev` counts the moves; `onRebase` are told of each with its map.
+    projection: area.projection, frameRev: 0, onRebase: [],
     // The tide (js/tide.js) and its clock, where the area has one.
     tide, tideClock,
     time: 0, acc: 0, warpIndex: 0, paused: false, result: null, familiarise: !!o.familiarise,
@@ -523,7 +528,7 @@ export function createSession(area, opts = {}) {
     unlit: navWarn ? lightAhead({ scenario, chart: area.chart, own, seed }) : null,
     sarAt: navWarn ? seaPositionNear(area, scenario, own, seed) : null,
     current: own.env.current, water: (e, n) => !scenario.isLand(e, n),
-    toLatLon: (e, n) => area.projection.toLatLon(e, n),
+    toLatLon: (e, n) => s.projection.toLatLon(e, n),
     weather: { windFrom: own.env.windFrom, windKn: s.sea.windKn, sea: o.sea, visibility: o.visibility },
     utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time
@@ -600,6 +605,7 @@ export function createSession(area, opts = {}) {
   }
 
   function stepOnce(dt) {
+    if (rebaseM && Math.hypot(own.e, own.n) > rebaseM) s.rebase(...s.projection.toLatLon(own.e, own.n));
     const e0 = own.e, n0 = own.n;
     remember(own);
     for (const t of traffic.ships) remember(t);
@@ -727,7 +733,7 @@ export function createSession(area, opts = {}) {
 
   /** The Inmarsat-C terminal, with the GNSS fix: her position and her course and speed over the ground. */
   function stepSatC(dt) {
-    const [lat, lon] = area.projection.toLatLon(own.e, own.n);
+    const [lat, lon] = s.projection.toLatLon(own.e, own.n);
     const [cog, sog] = overGround(own);
     s.satc.step(dt, { lat, lon, cog, sog: sog / KN });
     s.dsc.step(dt, { lat, lon });
@@ -788,6 +794,41 @@ export function createSession(area, opts = {}) {
     s.record.event(s.time, 'note', 'Taken over from the host, on the autopilot.');
     return true;
   };
+
+  /**
+   * Moves the frame to an origin near (lat, lon) on the guide's grid (a set-up's `rebaseGridDeg`),
+   * carrying every position the session holds into it (js/rebase.js); then the scenario and `onRebase`
+   * are told. Returns the map, or null where that is the frame already or the frame cannot move.
+   *
+   * Between latitudes a degree of longitude is not the same number of metres, so the move scales east
+   * distances by the ratio (`T.sx`, about 0.2% for 10′ of latitude at 36°N): the new frame's are the truer
+   * near her, and a pair of ships exactly at a threshold of the rules (a mile's CPA) can fall either side.
+   */
+  s.rebase = (lat, lon) => {
+    // Only where the frame can move (below), and to a frame there is.
+    const to = rebases ? rebaseFrame(lat, lon, o.rebaseGridDeg) : null;
+    // Still the frame she is in (the grid's cell): nothing to move.
+    if (!to || (to.lat0 === s.projection.lat0 && to.lon0 === s.projection.lon0)) return null;
+    const T = frameShift(s.projection, to);
+    // A map that is not all numbers (a longitude far past the date line) would move nothing well: refuse it
+    // before the first position is touched.
+    if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
+    const seen = new WeakSet();
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, s.passage]) shiftDeep(root, T, seen);
+    s.record.shift(T, seen);
+    scenario.rebase?.(T, to);
+    s.projection = to;
+    s.frameRev++;
+    for (const f of s.onRebase) f(T, to);
+    return T;
+  };
+  // A rebasing area (its scenario's `rebases`: nothing of it fixed to the frame) moves the frame once she
+  // is the guide's distance from its origin, or a set-up's `rebaseM`. Not in a multiplayer exercise,
+  // whose stations share the host's frame, nor with a fishing fleet, whose agents keep their own.
+  const rebases = !net && !agents && !!scenario.rebases;
+  const rebaseM = rebases ? o.rebaseM ?? REBASE_GUIDE.radiusM : 0;
+  /** Whether this session's frame can move (the 3D window places the camera first where it does). */
+  s.movingFrame = rebases;
 
   /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
   s.end = (text) => s.result ?? finish('ended', text);

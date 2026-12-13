@@ -9,7 +9,7 @@
    Layouts: the full bridge (all four) or one station filling the screen.
    ========================================================================== */
 
-import { AREA_LIST, loadArea } from './areas/areas.js';
+import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
 import { AIS_GUIDE } from './ais.js';
@@ -55,7 +55,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.15.55';
+export const APP_VERSION = '0.15.56';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -285,6 +285,11 @@ async function startSession(opts, { brief = false, net = null } = {}) {
   rp.querySelector('[name="trialSpeed"]').value = String(rs.trial.speed);
   rp.querySelector('[name="trialDelay"]').value = String(rs.trial.delayMin);
   session.radarTx = true;
+  // A passage that moves the frame (js/rebase.js) keeps the radar's true trails on the ground under her.
+  session.onRebase.push((T) => {
+    const { e, n } = session.own;
+    app.radar.shiftGround(e - (e - T.tx) / T.sx, n - (n - T.ty) / T.sy);
+  });
   syncRadarButtons();
   if (opts.plan) app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map((w) => ({ ...w })), { name: opts.plan.name }));
   app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
@@ -365,7 +370,10 @@ function bindExercise() {
     if (app.net) return;
     $('#briefing').close();
     const r = app.ecdis.state.plan.route;
-    app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map((w) => ({ ...w })) } : null };
+    // The waypoints in the frame the session starts in: the area's, where the passage has moved it.
+    const P = app.session?.projection, A = app.area?.projection;
+    const at = (w) => { if (!P || !A || P === A) return { ...w }; const [e, n] = A.toEN(...P.toLatLon(w.e, w.n)); return { ...w, e, n }; };
+    app.opts = { ...app.opts, plan: r ? { name: r.name, waypoints: r.waypoints.map(at) } : null };
     await startSession({ ...app.opts, familiarise: true });
   });
   $('#brief-start').addEventListener('click', () => beginExercise());
@@ -1311,13 +1319,13 @@ function paintRadarCursor(m) {
   const line = m ? `CURSOR ${m.bearing.toFixed(1).padStart(5, '0')}°T  ${(m.range / NM).toFixed(2)} NM` : 'CURSOR ***';
   const label = $('#radar-cursor');
   if (label.textContent !== line) label.textContent = line;
-  const s = app.session, P = app.area?.projection;
+  const s = app.session, P = s?.projection;
   const ll = m && s && P ? P.toLatLon(s.own.e + Math.sin(m.bearing * Math.PI / 180) * m.range, s.own.n + Math.cos(m.bearing * Math.PI / 180) * m.range) : null;
   setOuts(cursorReadout(m, ll));
 }
 let radarAlertHtml = '';
 function paintRadarData(s, alerts) {
-  const P = app.area?.projection;
+  const P = s.projection;
   setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(s.own.e, s.own.n) : null, app.ecdis.state.vectorMin, !!app.trial));
   // The crosshair stays where it is while the range, the heading or own ship moves under it.
   const c = app.radar.state.cursor;
@@ -2968,7 +2976,7 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
     app.syncSetup();
     $('#setup').showModal();
-  } else if (quick && AREA_LIST.some((a) => a.id === quick)) {
+  } else if (quick && findArea(quick)) {
     const { opts, ignored } = linkOptions(params, quick);
     await startSession(opts, { brief: params.get('brief') === '1' });
     if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');

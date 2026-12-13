@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './cha
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
+import { shiftDeep } from './rebase.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 
@@ -273,8 +274,39 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     // Each run starts with the standard vector time (the radar's vectors use it too) and the
     // picture on: targets shown, not CHART ONLY.
     st.vectorMin = 6; st.ais = true; st.chartOnly = false;
+    renderer.setFrame(s.projection);
+    s.onRebase?.push(shiftFrame);
     setRoute(laneRoute(st.area, s.own, { direction: s.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour }));
     syncForm();
+  }
+
+  /**
+   * The session's frame has moved (js/rebase.js): the view's centre, a pan under way and the route go
+   * with it. The route is built again in the new frame; the monitor stays on the leg it was on (by the
+   * leg, not the element's index: a turn's arc can come or go with the scale), and a check's result stands.
+   */
+  function shiftFrame(T, P) {
+    st.view.ce = T.e(st.view.ce); st.view.cn = T.n(st.view.cn);
+    if (drag) { drag.ce = T.e(drag.ce); drag.cn = T.n(drag.cn); }
+    renderer.setFrame(P);
+    const p = st.plan, r = p.route;
+    if (!r) return;
+    const was = p.monitor, selected = p.selected, checks = p.checks, info = p.info, html = out.check.innerHTML;
+    setRoute(buildRoute(r.waypoints.map((w) => ({ ...w, e: T.e(w.e), n: T.n(w.n) })), { name: r.name }));
+    const el = was && r.elements[was.index], els = p.route.elements;
+    if (el && p.monitor) {
+      // The same element (a leg, or the turn after it); a turn that is gone, the leg it led onto.
+      let k = els.findIndex((x) => x.leg === el.leg && x.type === el.type);
+      if (k < 0) k = els.findIndex((x) => x.type === 'leg' && x.leg === el.leg + 1);
+      if (k >= 0) p.monitor.index = k;
+      p.monitor.finished = was.finished;
+    }
+    p.selected = selected;
+    shiftDeep(checks, T);
+    p.checks = checks;
+    p.info = info;
+    out.check.innerHTML = html;
+    paintPlan();
   }
 
   /* ── Route planning ─────────────────────────────────────────────────── */
@@ -304,7 +336,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const p = st.plan, r = p.route;
     out.routeName.textContent = r ? r.name : 'no route';
     if (!r || !st.area) { out.wpts.innerHTML = ''; return; }
-    const P = st.area.projection;
+    const P = session?.projection ?? st.area.projection;
     out.wpts.innerHTML = r.waypoints.map((w, i) => {
       const [lat, lon] = P.toLatLon(w.e, w.n);
       const leg = r.legs[i - 1];
@@ -601,9 +633,16 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     syncForm();
   });
   canvas.addEventListener('pointerup', (ev) => {
-    if (drag && !drag.moved && st.plan.editing && st.plan.route) {
+    if (drag && !drag.moved && st.plan.editing && (st.plan.route || session?.own)) {
       // A click on open chart inserts a waypoint after the selected one.
-      if (drag.wp < 0) {
+      if (drag.wp < 0 && !st.plan.route) {
+        // No plan yet (an area with no lane to plan along): the first click starts one from own ship.
+        const r = canvas.getBoundingClientRect();
+        const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
+        setRoute(buildRoute([{ e: session.own.e, n: session.own.n, name: 'START' }, { e, n, name: 'WP1' }], { name: 'Route' }));
+        st.plan.selected = 1;
+        paintPlan();
+      } else if (drag.wp < 0) {
         const r = canvas.getBoundingClientRect();
         const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
         const at = st.plan.selected + 1;
@@ -685,7 +724,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     textClock -= dt;
     if (textClock > 0) return;
     textClock = 0.25;
-    const P = st.area.projection;
+    const P = session.projection ?? st.area.projection;
     const [lat, lon] = P.toLatLon(own.e, own.n);
     put(out.hdg, `${pad3(sen.hdg)}${unit('°')}`);
     put(out.cog, `${pad3(sen.cog)}${unit('°')}`);
