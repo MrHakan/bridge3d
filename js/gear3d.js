@@ -23,14 +23,22 @@
    Scene frame (js/colreg/scene.js): x = −east, y = up, z = north.
    ========================================================================== */
 
-import { gearLine } from './passage.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
 import { NM } from './colreg/sim-core.js';
 
 const RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
 const WAVE_FADE = 1050;
-const DAN_RANGE_M = 2 * NM;
+export const DAN_RANGE_M = 2 * NM;
+export const DAN_FADE_END_M = DAN_RANGE_M * 1.15;
+const INITIAL_CANDIDATES = 256;
+
+const cmpCandidateDist = (a, b) => a.dist - b.dist;
+
+/** Whether a drift-net dan-buoy lantern should still be updated at `danDistM`. */
+export function danLanternEligible(danDistM, lit) {
+  return lit > 0.01 && danDistM <= DAN_FADE_END_M;
+}
 
 /** Instanced pool budgets for Full and Lite FX (nearest vessels win if over budget). */
 export const GEAR_POOLS = Object.freeze({
@@ -332,6 +340,7 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   /* ── Scratch objects & pre-allocated pools (zero per-frame allocs) ─── */
 
   const _sea = { h: 0, dhdx: 0, dhdz: 0 };
+  const _net = { fe: 0, fn: 0, te: 0, tn: 0, len: 0 };
   const _pair = {
     midE: 0, midN: 0, aftE: 0, aftN: 0, netLength: 0,
     codE: 0, codN: 0, sternAE: 0, sternAN: 0, sternBE: 0, sternBN: 0, sep: 0
@@ -353,7 +362,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   const _vP0 = new THREE.Vector3();
   const _vP1 = new THREE.Vector3();
   const _vMid = new THREE.Vector3();
-  const _vDir = new THREE.Vector3();
+  const _wireMid = new THREE.Vector3();
+  const _wireDir = new THREE.Vector3();
   const _vTmp = new THREE.Vector3();
   const _yUp = new THREE.Vector3(0, 1, 0);
   const _losPt = [0, 0, 0];
@@ -374,8 +384,9 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   const COL_BULB_ON = new THREE.Color(0xffe478);
   const COL_DAN_LIGHT = new THREE.Color(LIGHT_COLOURS.yellow);
 
-  // Per-dan line-of-sight cache (keyed by ship id -> reused record) and reflection proxies.
+  // Per-dan line-of-sight cache (keyed by ship id -> recycled record) and reflection proxies.
   const danSightCache = new Map();
+  const sightFree = Array.from({ length: MAX_DANS * 2 }, () => ({ sight: 1, next: 0 }));
   const sprites = [];
   const spriteProxies = Array.from({ length: MAX_DANS }, () => {
     const p = {
@@ -387,8 +398,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     return p;
   });
 
-  // Reusable nearest-first candidate array (zero per-frame allocs).
-  const candidatePool = [];
+  // Pre-allocated nearest-first candidate pool (zero per-frame allocs).
+  const candidatePool = Array.from({ length: INITIAL_CANDIDATES }, () => ({
+    v: null, bv: null, kind: '', dist: 0, gear: false, danOnly: false
+  }));
   const candidates = [];
 
   let wireCount = 0;
@@ -404,13 +417,13 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
   function addWire(a, b, radius, color, extend = 1.0) {
     if (wireCount >= MAX_WIRES) return;
-    _vDir.subVectors(b, a);
-    const len = _vDir.length();
+    _wireDir.subVectors(b, a);
+    const len = _wireDir.length();
     if (len < 0.05) return;
-    _vMid.addVectors(a, b).multiplyScalar(0.5);
-    _vDir.divideScalar(len);
-    _q.setFromUnitVectors(_yUp, _vDir);
-    _m4.compose(_vMid, _q, _scl.set(radius, len * extend, radius));
+    _wireMid.addVectors(a, b).multiplyScalar(0.5);
+    _wireDir.divideScalar(len);
+    _q.setFromUnitVectors(_yUp, _wireDir);
+    _m4.compose(_wireMid, _q, _scl.set(radius, len * extend, radius));
     wireMesh.setMatrixAt(wireCount, _m4);
     wireMesh.setColorAt(wireCount, color);
     wireCount++;
@@ -501,7 +514,7 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     const aftRad = (at.heading + 180) * RAD;
     const aftX = -Math.sin(aftRad), aftZ = Math.cos(aftRad);
 
-    for (const side of [-1, 1]) {
+    for (let side = -1; side <= 1; side += 2) {
       _vA.set(side * B * 0.34, gantryY, gantryZ);
       v.holder.localToWorld(_vA);
 
@@ -621,7 +634,7 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     addFloat(codX, _sea.h + 0.34, codZ, 0.88, 0.72, 0.88, cp, cr, COL_FLOAT_MARKER);
     // Flanking headline floats just ahead of the cod-end.
     const perpX = aftZ, perpZ = -aftX;
-    for (const side of [-1, 1]) {
+    for (let side = -1; side <= 1; side += 2) {
       const hx = codX - aftX * 14 + perpX * side * 9;
       const hz = codZ - aftZ * 14 + perpZ * side * 9;
       sampleSea(hx, hz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
@@ -630,63 +643,23 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     }
   }
 
-  function updateNets(v, line, camDist, elapsed, chop, isLite, cam, hasCam, opts) {
-    const s = v.ship;
-    const at = v.at ?? s;
-    const fe = at.e, fn = at.n;
-    const te = fe + (line.to[0] - line.from[0]);
-    const tn = fn + (line.to[1] - line.from[1]);
-    const de = te - fe, dn = tn - fn;
-    const len = Math.hypot(de, dn);
-    if (len < 12) return;
+  /** Computes drift-net endpoints into scratch `out` (zero allocations). */
+  function fillNetEndpoints(s, at, out) {
+    const g = s.gear;
+    if (!g || g.kind !== 'nets') return false;
+    const len = g.length ?? 0;
+    if (len < 12) return false;
+    const br = (g.bearing ?? 0) * RAD;
+    out.fe = at.e;
+    out.fn = at.n;
+    out.te = at.e + Math.sin(br) * len;
+    out.tn = at.n + Math.cos(br) * len;
+    out.len = len;
+    return true;
+  }
 
-    const ue = de / len, un = dn / len;
-    // Perpendicular unit vector for a gentle current bow along the corkline.
-    const pe = -un, pn = ue;
-    const bowMax = Math.min(4.2, len * 0.015);
-
-    const startOff = Math.max(6.5, s.spec.L * 0.42);
-    const endOff = len - 5.5;
-    // Adaptive corkline spacing: 10 m close up, widening smoothly past 700 m to fit dense fleets.
-    const step = isLite
-      ? (camDist < 650 ? 12 : camDist < 1500 ? 22 : 34)
-      : (camDist < 700 ? 10 : camDist < 1600 ? 18 : 28);
-    const camX = hasCam ? cam.position.x : 0;
-    const camZ = hasCam ? cam.position.z : 0;
-
-    // Short leader rope from the netter's stern/quarter down to the first float.
-    v.holder.updateMatrixWorld(false);
-    _vA.set(0, Math.max(1.2, (s.spec.D - s.spec.T) + 0.4), -s.spec.L * 0.42);
-    v.holder.localToWorld(_vA);
-
-    let firstFloat = true;
-    let idx = 0;
-    for (let dist = startOff; dist <= endOff; dist += step, idx++) {
-      const u = dist / len;
-      const bow = Math.sin(u * Math.PI) * bowMax;
-      const e = fe + ue * dist + pe * bow;
-      const n = fn + un * dist + pn * bow;
-      const x = -e, z = n;
-      sampleSea(x, z, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
-
-      const isMarker = idx > 0 && idx % 4 === 0;
-      const r = isMarker ? 0.62 : 0.42;
-      const ry = r * 0.80;
-      const y = _sea.h + ry * 0.42;
-      const col = isMarker ? COL_FLOAT_MARKER
-        : (idx % 3 === 0 ? COL_FLOAT_WHITE : idx % 3 === 1 ? COL_FLOAT_ORANGE : COL_FLOAT_YELLOW);
-      addFloat(x, y, z, r, ry, r, clamp(_sea.dhdz * 0.6, -0.35, 0.35), clamp(-_sea.dhdx * 0.6, -0.35, 0.35), col);
-
-      if (firstFloat) {
-        _vB.set(x, y, z);
-        addWire(_vA, _vB, 0.045, COL_TETHER, 1.0);
-        firstFloat = false;
-      }
-    }
-
-    // Instanced dan buoy at the outer end of the drift-net.
-    if (danCount >= MAX_DANS) return;
-    const di = danCount++;
+  /** Computes the dan buoy's sea-riding transform into `_mDan` and lantern world position into `_vA`. */
+  function poseDanBuoy(te, tn, elapsed, chop, isLite, camX, camZ, hasCam) {
     const dx = -te, dz = tn;
     sampleSea(dx, dz, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
     const phase = ((te * 0.13 + tn * 0.07) % TAU + TAU) % TAU;
@@ -696,56 +669,126 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     _e.set(swayX, 0, swayZ, 'YXZ');
     _q.setFromEuler(_e);
     _mDan.compose(_pos.set(dx, _sea.h, dz), _q, _scl.set(1, 1, 1));
-    danBodyMesh.setMatrixAt(di, _mDan);
-
-    // Flag streams downwind (local +X of flag points along flag fly) at local y = 3.00.
-    const windFrom = opts?.windFrom ?? 30;
-    const downX = Math.sin(windFrom * RAD);
-    const downZ = -Math.cos(windFrom * RAD);
-    const flutter = Math.sin(elapsed * 4.2 + phase) * 0.11 * motion;
-    _e.set(0, Math.atan2(-downZ, downX) + flutter, 0, 'YXZ');
-    _qFlag.setFromEuler(_e);
-    _mLocal.compose(_vTmp.set(0, 3.00, 0), _qFlag, _scl.set(1, 1, 1));
-    _m4.multiplyMatrices(_mDan, _mLocal);
-    danFlagMesh.setMatrixAt(di, _m4);
-
-    // Lantern bulb at local y = 3.92.
-    const dayMix = opts?.dayMix ?? 0;
-    const restricted = !!opts?.restricted;
-    const lit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
     _vA.set(0, 3.92, 0).applyMatrix4(_mDan);
-    _m4.compose(_vA, _q, _scl.set(1, 1, 1));
-    danBulbMesh.setMatrixAt(di, _m4);
-    danBulbMesh.setColorAt(di, lit > 0.25 ? COL_BULB_ON : COL_BULB_OFF);
+    return phase;
+  }
 
-    // Night all-round yellow marker light, visible to ~2 NM (1 instanced draw call for all dans).
-    if (lit > 0.01 && hasCam) {
-      let sc = danSightCache.get(s.id);
-      if (!sc) { sc = { sight: 1, next: 0 }; danSightCache.set(s.id, sc); }
-      if (elapsed >= sc.next && opts?.lineOfSight) {
-        sc.next = elapsed + 0.25;
-        _losPt[0] = _vA.x; _losPt[1] = _vA.y; _losPt[2] = _vA.z;
-        sc.sight = opts.lineOfSight(_losPt) ? 1 : 0;
-      }
-      const dist = cam.position.distanceTo(_vA);
-      const fogFar = opts?.fogFar ?? 14000;
-      const rangeFade = 1 - smooth(DAN_RANGE_M * 0.82, DAN_RANGE_M * 1.15, dist);
-      const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, dist) : 1;
-      const o = lit * rangeFade * fogFade * sc.sight;
-      if (o > 0.01 && danGlowCount < MAX_DANS) {
-        const gi = danGlowCount++;
-        const gs = Math.max(0.95, opts?.glowScale ? opts.glowScale(dist) * 0.72 : dist * 0.0068);
-        _m4.compose(_vA, cam.quaternion, _scl.set(gs, gs, 1));
-        danGlowMesh.setMatrixAt(gi, _m4);
-        _glowCol.copy(COL_DAN_LIGHT).multiplyScalar(o);
-        danGlowMesh.setColorAt(gi, _glowCol);
+  /** Emits the dan buoy's yellow all-round night lantern glow (and reflection proxy) at `_vA`. */
+  function emitDanLantern(s, elapsed, cam, hasCam, opts, lit) {
+    if (lit <= 0.01 || !hasCam || danGlowCount >= MAX_DANS) return;
+    let sc = danSightCache.get(s.id);
+    if (!sc) {
+      sc = sightFree.length > 0 ? sightFree.pop() : { sight: 1, next: 0 };
+      sc.sight = 1;
+      sc.next = 0;
+      danSightCache.set(s.id, sc);
+    }
+    if (elapsed >= sc.next && opts?.lineOfSight) {
+      sc.next = elapsed + 0.25;
+      _losPt[0] = _vA.x; _losPt[1] = _vA.y; _losPt[2] = _vA.z;
+      sc.sight = opts.lineOfSight(_losPt) ? 1 : 0;
+    }
+    const dist = cam.position.distanceTo(_vA);
+    const fogFar = opts?.fogFar ?? 14000;
+    const rangeFade = 1 - smooth(DAN_RANGE_M * 0.82, DAN_FADE_END_M, dist);
+    const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, dist) : 1;
+    const o = lit * rangeFade * fogFade * sc.sight;
+    if (o > 0.01) {
+      const gi = danGlowCount++;
+      const gs = Math.max(0.95, opts?.glowScale ? opts.glowScale(dist) * 0.72 : dist * 0.0068);
+      _m4.compose(_vA, cam.quaternion, _scl.set(gs, gs, 1));
+      danGlowMesh.setMatrixAt(gi, _m4);
+      _glowCol.copy(COL_DAN_LIGHT).multiplyScalar(o);
+      danGlowMesh.setColorAt(gi, _glowCol);
 
-        const proxy = spriteProxies[gi];
-        proxy._x = _vA.x; proxy._y = _vA.y; proxy._z = _vA.z;
-        proxy.material.opacity = o;
-        sprites.push(proxy);
+      const proxy = spriteProxies[gi];
+      proxy._x = _vA.x; proxy._y = _vA.y; proxy._z = _vA.z;
+      proxy.material.opacity = o;
+      sprites.push(proxy);
+    }
+  }
+
+  function updateNets(v, net, camDist, elapsed, chop, isLite, cam, hasCam, opts, lit, gearInRange) {
+    const s = v.ship;
+    const fe = net.fe, fn = net.fn;
+    const te = net.te, tn = net.tn;
+    const len = net.len;
+    const camX = hasCam ? cam.position.x : 0;
+    const camZ = hasCam ? cam.position.z : 0;
+
+    if (gearInRange) {
+      const de = te - fe, dn = tn - fn;
+      const ue = de / len, un = dn / len;
+      // Perpendicular unit vector for a gentle current bow along the corkline.
+      const pe = -un, pn = ue;
+      const bowMax = Math.min(4.2, len * 0.015);
+
+      const startOff = Math.max(6.5, s.spec.L * 0.42);
+      const endOff = len - 5.5;
+      // Adaptive corkline spacing: 10 m close up, widening smoothly past 700 m to fit dense fleets.
+      const step = isLite
+        ? (camDist < 650 ? 12 : camDist < 1500 ? 22 : 34)
+        : (camDist < 700 ? 10 : camDist < 1600 ? 18 : 28);
+
+      // Short leader rope from the netter's stern/quarter down to the first float.
+      v.holder.updateMatrixWorld(false);
+      _vA.set(0, Math.max(1.2, (s.spec.D - s.spec.T) + 0.4), -s.spec.L * 0.42);
+      v.holder.localToWorld(_vA);
+
+      let firstFloat = true;
+      let idx = 0;
+      for (let dist = startOff; dist <= endOff; dist += step, idx++) {
+        const u = dist / len;
+        const bow = Math.sin(u * Math.PI) * bowMax;
+        const e = fe + ue * dist + pe * bow;
+        const n = fn + un * dist + pn * bow;
+        const x = -e, z = n;
+        sampleSea(x, z, elapsed, chop, isLite, camX, camZ, hasCam, _sea);
+
+        const isMarker = idx > 0 && idx % 4 === 0;
+        const r = isMarker ? 0.62 : 0.42;
+        const ry = r * 0.80;
+        const y = _sea.h + ry * 0.42;
+        const col = isMarker ? COL_FLOAT_MARKER
+          : (idx % 3 === 0 ? COL_FLOAT_WHITE : idx % 3 === 1 ? COL_FLOAT_ORANGE : COL_FLOAT_YELLOW);
+        addFloat(x, y, z, r, ry, r, clamp(_sea.dhdz * 0.6, -0.35, 0.35), clamp(-_sea.dhdx * 0.6, -0.35, 0.35), col);
+
+        if (firstFloat) {
+          _vB.set(x, y, z);
+          addWire(_vA, _vB, 0.045, COL_TETHER, 1.0);
+          firstFloat = false;
+        }
       }
     }
+
+    // Pose the dan buoy at the outer end of the drift-net.
+    const phase = poseDanBuoy(te, tn, elapsed, chop, isLite, camX, camZ, hasCam);
+
+    // Physical dan buoy (body, flag, bulb) only within physical gear range.
+    if (gearInRange && danCount < MAX_DANS) {
+      const di = danCount++;
+      danBodyMesh.setMatrixAt(di, _mDan);
+
+      // Flag streams downwind (local +X of flag points along flag fly) at local y = 3.00.
+      const windFrom = opts?.windFrom ?? 30;
+      const downX = Math.sin(windFrom * RAD);
+      const downZ = -Math.cos(windFrom * RAD);
+      const motion = reducedMotion ? 0 : 1;
+      const flutter = Math.sin(elapsed * 4.2 + phase) * 0.11 * motion;
+      _e.set(0, Math.atan2(-downZ, downX) + flutter, 0, 'YXZ');
+      _qFlag.setFromEuler(_e);
+      _mLocal.compose(_vTmp.set(0, 3.00, 0), _qFlag, _scl.set(1, 1, 1));
+      _m4.multiplyMatrices(_mDan, _mLocal);
+      danFlagMesh.setMatrixAt(di, _m4);
+
+      // Lantern bulb at local y = 3.92.
+      _m4.compose(_vA, _q, _scl.set(1, 1, 1));
+      danBulbMesh.setMatrixAt(di, _m4);
+      danBulbMesh.setColorAt(di, lit > 0.25 ? COL_BULB_ON : COL_BULB_OFF);
+    }
+
+    // Night all-round yellow marker light continues updating through DAN_FADE_END_M even when floats/wires are culled.
+    emitDanLantern(s, elapsed, cam, hasCam, opts, lit);
   }
 
   function clear() {
@@ -756,6 +799,16 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     danCount = 0;
     danGlowCount = 0;
     sprites.length = 0;
+    candidates.length = 0;
+    for (let i = 0; i < candidatePool.length; i++) {
+      candidatePool[i].v = null;
+      candidatePool[i].bv = null;
+    }
+    for (const sc of danSightCache.values()) {
+      sc.sight = 1;
+      sc.next = 0;
+      sightFree.push(sc);
+    }
     danSightCache.clear();
     wireMesh.count = 0; wireMesh.visible = false;
     floatMesh.count = 0; floatMesh.visible = false;
@@ -769,6 +822,19 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   return {
     group,
     sprites,
+    get wireCount() { return wireCount; },
+    get floatCount() { return floatCount; },
+    get danCount() { return danCount; },
+    get danGlowCount() { return danGlowCount; },
+    get candidatePoolLength() { return candidatePool.length; },
+    get activeCandidateCount() { return candidates.length; },
+    get danSightCount() { return danSightCache.size; },
+    hasRetainedVisuals() {
+      for (let i = 0; i < candidatePool.length; i++) {
+        if (candidatePool[i].v !== null || candidatePool[i].bv !== null) return true;
+      }
+      return candidates.length > 0;
+    },
     /**
      * Updates all active gear for the current traffic visuals.
      * @param {Map<number, object>} visuals traffic visuals keyed by ship id
@@ -793,6 +859,21 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
       const camX = hasCam ? cam.position.x : 0;
       const camZ = hasCam ? cam.position.z : 0;
       const dayMix = opts?.dayMix ?? 0;
+      const restricted = !!opts?.restricted;
+      const lit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+
+      // Prune line-of-sight records of retired or removed vessels and recycle them.
+      if (danSightCache.size > 0) {
+        for (const [id, sc] of danSightCache) {
+          const v = visuals.get(id);
+          if (!v || v.ship.alive === false) {
+            danSightCache.delete(id);
+            sc.sight = 1;
+            sc.next = 0;
+            sightFree.push(sc);
+          }
+        }
+      }
 
       // Gather gear-bearing vessels within range and sort nearest-first so close gear never drops.
       let candCount = 0;
@@ -808,8 +889,8 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
             const at = v.at ?? s;
             const d = hasCam ? Math.hypot(-at.e - camX, at.n - camZ) : 0;
             if (!hasCam || d <= GEAR_RANGE_M * 1.4) {
-              const slot = candidatePool[candCount] ?? (candidatePool[candCount] = { v: null, bv: null, kind: '', dist: 0, line: null });
-              slot.v = v; slot.bv = bv; slot.kind = 'tow'; slot.dist = d - 1e6; slot.line = null;
+              const slot = candidatePool[candCount] ?? (candidatePool[candCount] = { v: null, bv: null, kind: '', dist: 0, gear: false, danOnly: false });
+              slot.v = v; slot.bv = bv; slot.kind = 'tow'; slot.dist = d - 1e6; slot.gear = true; slot.danOnly = false;
               candCount++;
             }
           }
@@ -819,27 +900,34 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
         if (!s.gear) continue;
         const at = v.at ?? s;
         let d = hasCam ? Math.hypot(-at.e - camX, at.n - camZ) : 0;
+        let gearEligible = !hasCam || d <= GEAR_RANGE_M;
+        let danOnly = false;
         if (s.gear.kind === 'nets' && hasCam) {
-          // Net stretches up to 1.6 km from the vessel: include if either end or midpoint is within range.
+          // Net stretches up to 1.6 km from the vessel: include physical gear if any point is within GEAR_RANGE_M,
+          // and keep the outer dan-buoy lantern eligible through DAN_FADE_END_M even when floats/wires are culled.
           const br = (s.gear.bearing ?? 0) * RAD;
           const nl = s.gear.length ?? 0;
           const te = at.e + Math.sin(br) * nl;
           const tn = at.n + Math.cos(br) * nl;
           const dEnd = Math.hypot(-te - camX, tn - camZ);
           const dMid = Math.hypot(-(at.e + te) * 0.5 - camX, (at.n + tn) * 0.5 - camZ);
-          if (dEnd < d) d = dEnd;
-          if (dMid < d) d = dMid;
+          let dGear = d;
+          if (dEnd < dGear) dGear = dEnd;
+          if (dMid < dGear) dGear = dMid;
+          gearEligible = dGear <= GEAR_RANGE_M;
+          danOnly = !gearEligible && danLanternEligible(dEnd, lit);
+          d = gearEligible ? dGear : dEnd;
         }
-        if (hasCam && d > GEAR_RANGE_M) continue;
+        if (!gearEligible && !danOnly) continue;
 
-        const slot = candidatePool[candCount] ?? (candidatePool[candCount] = { v: null, bv: null, kind: '', dist: 0, line: null });
-        slot.v = v; slot.bv = null; slot.kind = s.gear.kind; slot.dist = d; slot.line = null;
+        const slot = candidatePool[candCount] ?? (candidatePool[candCount] = { v: null, bv: null, kind: '', dist: 0, gear: false, danOnly: false });
+        slot.v = v; slot.bv = null; slot.kind = s.gear.kind; slot.dist = d; slot.gear = gearEligible; slot.danOnly = danOnly;
         candCount++;
       }
 
       candidates.length = candCount;
       for (let i = 0; i < candCount; i++) candidates[i] = candidatePool[i];
-      if (candCount > 1) candidates.sort((a, b) => a.dist - b.dist);
+      if (candCount > 1) candidates.sort(cmpCandidateDist);
 
       for (let i = 0; i < candCount; i++) {
         const c = candidates[i];
@@ -862,10 +950,19 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           }
           updateSingleTrawl(v, elapsed, chop, isLite, camX, camZ, hasCam);
         } else if (c.kind === 'nets') {
-          const line = gearLine(s);
-          if (line) updateNets(v, line, c.dist, elapsed, chop, isLite, cam, hasCam, opts);
+          if (fillNetEndpoints(s, v.at ?? s, _net)) {
+            updateNets(v, _net, c.dist, elapsed, chop, isLite, cam, hasCam, opts, lit, c.gear);
+          }
         }
       }
+
+      // Release all transient candidate references so unused pool slots never retain old session visuals.
+      for (let i = 0; i < candCount; i++) {
+        const c = candidates[i];
+        c.v = null;
+        c.bv = null;
+      }
+      candidates.length = 0;
 
       wireMesh.count = wireCount;
       wireMesh.visible = wireCount > 0;
