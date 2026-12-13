@@ -83,6 +83,9 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    # With the browser flows skipped on a push to main, the default success() would skip this job too:
+    # a skipped job anywhere upstream counts. Deploy whenever the build succeeded.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
