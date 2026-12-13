@@ -19,7 +19,7 @@ export const DSC_PAGES = Object.freeze([
 ]);
 const CH_NOTE = Object.freeze({
   16: 'DISTRESS · SAFETY', 6: 'INTERSHIP SAFETY', 8: 'INTERSHIP', 10: 'PORT OPS · VTS',
-  12: 'PORT OPS · VTS', 13: 'BRIDGE-TO-BRIDGE', 14: 'PORT OPS · VTS',
+  11: 'PORT OPS · VTS', 12: 'PORT OPS · VTS', 13: 'BRIDGE-TO-BRIDGE', 14: 'PORT OPS · VTS',
   67: 'SMALL CRAFT · SAFETY', 72: 'INTERSHIP', 73: 'PORT OPS', 77: 'INTERSHIP'
 });
 
@@ -201,6 +201,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
             ${tpl.received ? '<button type="button" data-dsc="tpl:received">Received MAYDAY</button>' : ''}
             <button type="button" data-dsc="tpl:cancel">Cancel false alert</button>
             ${tpl.csCall ? `<button type="button" data-dsc="tpl:csCall">Call ${esc(dsc.cs.name)}</button>` : ''}
+            ${tpl.vts ? `<button type="button" data-dsc="tpl:vts">${esc(dsc.vtsLabel())}</button>` : ''}
           </div>
         </div>`;
     }
