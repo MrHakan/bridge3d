@@ -2100,12 +2100,18 @@ try {
     assert.equal(await pressed(), '1');
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('bridge3d.screens'))), { count: 1 });
     await page.evaluate(() => { localStorage.removeItem('bridge3d.screens'); localStorage.removeItem('bridge3d.panes'); });
+    // The page back in front, with frames again: on CI the page that opened those windows can be left
+    // without animation frames for a while, and the next step's waits on them run out.
+    await page.bringToFront();
+    await page.waitForFunction(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))), null, { timeout: T(10000) });
   });
 
   await step('controls: an order on a key of the trainee\'s choice, and a controller\'s wheel and lever', async () => {
-    await page.evaluate(() => localStorage.removeItem('bridge3d.input'));
+    await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
     await open(page, `${srv.url}?area=fictional&seed=21&no3d=1`);
     await ready(page);
+    // The controller's status is drawn on animation frames.
+    assert.equal(await page.evaluate(() => document.visibilityState), 'visible', 'the page is shown');
     // A fake controller: axis 0 a wheel, axis 1 a lever; button 0 free.
     await page.evaluate(() => {
       const pad = { id: 'Test wheel', connected: true, axes: [0, 0], buttons: [{ pressed: false }, { pressed: false }] };
@@ -2205,6 +2211,9 @@ try {
   });
 
   await step('restricted visibility: fog signal programme, whistle, a signal heard and the debrief', async () => {
+    // The default keys, even if the step before failed with its own keys kept (run alone, the page is
+    // still blank and has none).
+    await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
     await open(page, `${srv.url}?area=fictional&seed=21&no3d=1&visibility=fog&mode=assessment`);
     await ready(page);
     assert.equal(await page.evaluate(() => bridge3d.session.vis.restricted), true);
