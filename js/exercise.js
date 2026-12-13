@@ -25,6 +25,7 @@ import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
+import { passageRows, passageNotes } from './passage.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -106,10 +107,14 @@ export function briefing(session, ctx = {}) {
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
   }
+  // The strait's passage notes: the bank, its deep-water routes, and what works across the lanes.
+  // In every run in the strait (familiarisation and multiplayer too): the bank is there for all.
+  tasks.splice(1, 0, ...passageNotes(session.scenario, { cbd: session.own.underwayStatus === 'cbd', draught: c.mean }));
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog })).filter(Boolean);
   const ship = [
     ['Ship', session.shipLabel],
     ['Loading', c.label],
+    ...(session.own.underwayStatus === 'cbd' ? [['Status', 'Constrained by her draught (Rule 28)']] : []),
     ['Length × beam', `${f1(c.L)} × ${f1(c.B)} m`],
     ['Draught fwd / aft', `${f2(c.fwd)} / ${f2(c.aft)} m`],
     ['Displacement', `${Math.round(c.disp).toLocaleString('en-GB')} t`],
@@ -371,6 +376,7 @@ export function assess(session, ctx = {}) {
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
   if (session.anchorBerth) return rows;
+  rows.push(...passageRows(session.passage));
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',

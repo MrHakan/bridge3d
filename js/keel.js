@@ -36,7 +36,8 @@ export const HULLS = Object.freeze({
   container: { cb: 0.65, cw: 0.78, kg: { ballast: 0.45, part: 0.56, loaded: 0.62 }, fsc: 0.15, above: 14 },
   ferry: { cb: 0.58, cw: 0.74, kg: { ballast: 0.70, part: 0.76, loaded: 0.80 }, fsc: 0.12, above: 16 },
   coaster: { cb: 0.75, cw: 0.85, kg: { ballast: 0.48, part: 0.57, loaded: 0.62 }, fsc: 0.08, above: 4 },
-  tug: { cb: 0.55, cw: 0.78, kg: { ballast: 0.60, part: 0.61, loaded: 0.62 }, fsc: 0.05, above: 4 }
+  tug: { cb: 0.55, cw: 0.78, kg: { ballast: 0.60, part: 0.61, loaded: 0.62 }, fsc: 0.05, above: 4 },
+  tanker: { cb: 0.83, cw: 0.9, kg: { ballast: 0.4, part: 0.47, loaded: 0.52 }, fsc: 0.3, above: 4 }
 });
 
 /**

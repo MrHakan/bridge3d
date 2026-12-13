@@ -82,7 +82,8 @@ const ABOVE = Object.freeze({
   container: { h: 17, len: 0.12, cargo: 10 },
   ferry: { h: 14, len: 0.75, cargo: 0 },
   coaster: { h: 8.4, len: 0.15, cargo: 0 },
-  tug: { h: 5.6, len: 0.45, cargo: 0 }
+  tug: { h: 5.6, len: 0.45, cargo: 0 },
+  tanker: { h: 15, len: 0.1, cargo: 0 }
 });
 const aboveOf = (type) => ABOVE[type] ?? ABOVE.coaster;
 
@@ -578,7 +579,7 @@ export function createAnchors(o) {
       }
     } else if (!held) stillFor = 0;
     // At anchor until no anchor is on the bottom: weighing one with the other still down, she is at anchor.
-    if (own.status === 'anchored' && !down) own.status = 'underway';
+    if (own.status === 'anchored' && !down) own.status = own.underwayStatus ?? 'underway';
   }
 
   function horizontalReach(a) {

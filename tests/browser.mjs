@@ -481,7 +481,8 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
-  // Second group, the multiplayer exercises in their own tabs: about 400 s of CI's 1400 s.
+  // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
+  // Çanakkale Strait to the echo sounder drill.
   group = 2;
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
@@ -836,8 +837,8 @@ try {
     }
   });
 
-  // Third group: about 580 s of CI's 1400 s; the first, before the multiplayer steps, about 420 s.
-  group = 3;
+  // The second group goes on: Çanakkale, offline, targets and the drills (about 420 s of CI's
+  // 1500 s with the multiplayer steps above).
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
     await open(page, `${srv.url}?area=canakkale&seed=2`);
     await ready(page);
@@ -1274,6 +1275,9 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // Third group, from the 3D recovery cinematic on (about 480 s on CI's software renderer); the
+  // first, before the multiplayer steps, about 500 s. Each group starts with a step that opens its page.
+  group = 3;
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);
@@ -1832,8 +1836,11 @@ try {
     assert.deepEqual(await page.evaluate(() => bridge3d.session.fog.blasts.map((b) => b.kind).join('')), 'PSS');
     // A ship 0.8 nm ahead sounds within two minutes: heard ahead on the sound reception system.
     await page.evaluate(() => {
-      const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway');
+      // A lane ship (the strait's crossings wait on their own errands; js/passage.js).
+      const s = bridge3d.session, t = s.traffic.ships.find((x) => x.status === 'underway' && !x.crossing);
       t.e = s.own.e; t.n = s.own.n + 1500; t.heading = 180;
+      // The only one in earshot: the rest (the crossings waiting in the strait among them) well away.
+      for (const x of s.traffic.ships) if (x !== t && x.status !== 'towed' && Math.hypot(x.e - s.own.e, x.n - s.own.n) < 4000) x.n = s.own.n + 9000 + 300 * (x.id % 10);
       const end = s.time + 130;
       while (s.time < end && !s.result && !s.fog.heard.some((h) => h.id === t.id)) s.step();
     });
@@ -1843,8 +1850,10 @@ try {
     const said1 = await page.textContent('#sound-rx-say');
     assert.match(said1, /^\d\d:\d\d:\d\d fog signal heard: one prolonged blast, ahead\.$/);
     await page.evaluate(() => {
-      const s = bridge3d.session, n = s.fog.heardTotal, end = s.time + 130;
-      while (s.time < end && !s.result && s.fog.heardTotal === n) s.step();
+      // Kept dead ahead for her next signal (the sector's edge is only ±11°).
+      const s = bridge3d.session, n = s.fog.heardTotal, end = s.time + 130, id = s.fog.heard.at(-1).id;
+      const t = s.traffic.ships.find((x) => x.id === id);
+      while (s.time < end && !s.result && s.fog.heardTotal === n) { t.e = s.own.e; t.n = s.own.n + 800; t.heading = 180; s.step(); }
     });
     await page.waitForFunction((was) => document.querySelector('#sound-rx-say').textContent !== was, said1, { timeout: T(5000) });
     assert.match(await page.textContent('#sound-rx-say'), /fog signal heard: one prolonged blast, ahead\.$/);

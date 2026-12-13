@@ -1,13 +1,14 @@
 // Wire formats for the multiplayer bridge (M15). The host (the instructor's station) and the ships'
 // stations exchange `b3d:*` messages over the site's netplay. Everything that arrives passes through
 // here: a message that does not decode is dropped (null), and every number is checked and clamped.
-import { SHIP_TYPES, STATUSES, OWN_SHIPS, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
+import { SHIP_TYPES, STATUSES, makeShipSpec, mulberry32 } from '../colreg/sim-core.js';
+import { OWN_SHIPS } from '../fleet.js';
 import { IMAZU_CASE_NUMBERS } from '../colreg/imazu.js';
 import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 
-export const NET_VERSION = 2;
+export const NET_VERSION = 3;
 /** The most ships one snapshot or ships message carries (traffic and trainees). */
 export const MAX_SHIPS = 80;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */

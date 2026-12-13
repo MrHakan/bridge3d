@@ -123,6 +123,9 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   padding-left: 12px;
 }
 #area-name { color: var(--text); font-weight: 600; }
+/* Constrained by her draught (Rule 28): the badge in the colour of her three red lights. */
+.ship-status { flex: none; display: inline-block; margin: 0 6px 0 -4px; padding: 0 5px; background: rgb(208 70 60 / 16%); border: 1px solid #d0463c; border-radius: 3px; color: #ff8a80; font: 700 11px/16px var(--mono); letter-spacing: 0.06em; }
+.ship-status[hidden] { display: none; }
 .voyage .dot { margin: 0 6px; color: var(--dim); }
 .layouts {
   display: flex;
