@@ -32,8 +32,12 @@ test('the service worker precaches every reachable module, and the areas are cac
   const files = readdirSync(join(root, 'data/areas')).filter((f) => f !== 'previews.json').sort();
   for (const f of files) assert.ok(!shell.includes(`data/areas/${f}`), `data/areas/${f} is precached; areas are cached on first use`);
   // The areas cache is kept across app versions until the data changes: its version is the data's hash.
+  // The Mediterranean's tiles (data/med/) are kept with them, fetched as she nears each, never precached.
+  const med = ['manifest.json', 'overview.bin', 'folio.bin', 'lights.json', ...readdirSync(join(root, 'data/med/t')).sort().map((f) => `t/${f}`)];
+  for (const f of med) assert.ok(!shell.includes(`data/med/${f}`), `data/med/${f} is precached; its tiles are fetched as she nears them`);
   const h = createHash('sha256');
   for (const f of files) h.update(`${f}\0`).update(readFileSync(join(root, 'data/areas', f)));
+  for (const f of med) h.update(`med/${f}\0`).update(readFileSync(join(root, 'data/med', f)));
   const version = h.digest('hex').slice(0, 12);
   assert.equal(sw.match(/const AREAS_VERSION = '([0-9a-f]+)';/)?.[1], version, `the area data changed: set AREAS_VERSION in sw.js to '${version}'`);
 });

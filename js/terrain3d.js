@@ -93,6 +93,19 @@ const TERRAIN_TEXTURES = Object.freeze({
     mix: [0.20, 0.05, 0.85, 0.64],
     offset: [6491.0, 3217.0],
     scale: 1.0
+  }),
+  // Mediterranean basin: dry olive-grey garrigue and maquis, pale limestone rock, sun-baked ochre soil.
+  med: Object.freeze({
+    id: 'med',
+    low: [0.24, 0.29, 0.15],
+    high: [0.42, 0.39, 0.23],
+    dry: [0.63, 0.47, 0.27],
+    rock: [0.71, 0.66, 0.56],
+    mix: [0.38, 0.07, 0.76, 0.68],
+    offset: [7603.0, 3821.0],
+    scale: 1.04,
+    heightScale: 520,
+    vertexWeight: 0.22
   })
 });
 
@@ -106,6 +119,15 @@ const AREA_ATMOSPHERE = Object.freeze({
     horizon: 0xc7c8bf,
     zenith: 0x7693a3,
     dayHaze: 0.22
+  }),
+  // Mediterranean Sea: clear deep sapphire-blue open water, lighter turquoise over shallows, light warm summer haze.
+  med: Object.freeze({
+    deep: 0x06275a,
+    shallow: 0x26b4b8,
+    fog: 0xb4cadb,
+    horizon: 0x9ec4df,
+    zenith: 0x1e6cbe,
+    dayHaze: 0.07
   })
 });
 
@@ -146,6 +168,8 @@ uniform vec4 uTerrainMix;
 uniform vec2 uTerrainOffset;
 uniform float uTerrainScale;
 uniform float uTerrainHD;
+uniform float uTerrainVertexWeight;
+uniform float uTerrainFade;
 
 varying vec3 vTerrainWorld;
 varying vec3 vTerrainWorldNormal;
@@ -408,7 +432,7 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
   vec3 vSrgb = pow(max(vertexLinear, vec3(0.0001)), vec3(1.0 / 2.2));
   vec3 vTint = clamp(vSrgb / 0.36, vec3(0.66), vec3(1.32));
   float grain = 0.52 + 1.38 * dot(albedoSrgb, vec3(0.2126, 0.7152, 0.0722));
-  vec3 tinted = mix(albedoSrgb * mix(vec3(1.0), vTint, 0.46), vSrgb * grain, 0.18);
+  vec3 tinted = mix(albedoSrgb * mix(vec3(1.0), vTint, 0.46 * uTerrainVertexWeight), vSrgb * grain, 0.18 * uTerrainVertexWeight);
   if (chalkMask > 0.01) tinted = mix(tinted, albedoSrgb, chalkMask * 0.90);
 
   SurfaceMaterial m;
@@ -479,7 +503,8 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uTerrainMix: { value: new THREE.Vector4(0.18, 0.05, 0.95, 0.56) },
     uTerrainOffset: { value: new THREE.Vector2(613.0, 1429.0) },
     uTerrainScale: { value: 1.0 },
-    uTerrainHD: { value: 0.0 }
+    uTerrainHD: { value: 0.0 },
+    uTerrainVertexWeight: { value: 1.0 }
   };
 
   function configureAtlas(tex) {
@@ -532,19 +557,27 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uniforms.uTerrainMix.value.set(style.mix[0], style.mix[1], style.mix[2], style.mix[3]);
     uniforms.uTerrainOffset.value.set(style.offset[0], style.offset[1]);
     uniforms.uTerrainScale.value = style.scale;
+    uniforms.uTerrainVertexWeight.value = style.vertexWeight ?? 1.0;
   }
 
   function apply(mesh, area) {
     if (!mesh || !mesh.material) return;
     const style = terrainStyle(area?.id);
     applyStyle(style);
-    uniforms.uTerrainHeightRange.value.set(0, measureLandScale(mesh.geometry));
+    uniforms.uTerrainHeightRange.value.set(0, style.heightScale ?? measureLandScale(mesh.geometry));
 
     const mat = mesh.material;
+    const fadeUniform = mat.userData.terrainFadeUniform ?? (mat.userData.terrainFadeUniform = { value: 1.0 });
+    fadeUniform.value = 1.0;
+    // Slight depth bias stops flat near-zero coastal triangles z-fighting the water plane at grazing angles.
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = 1.0;
+    mat.polygonOffsetUnits = 2.0;
     if (!mat.userData.terrainPatched) {
       mat.userData.terrainPatched = true;
       mat.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, uniforms);
+        shader.uniforms.uTerrainFade = fadeUniform;
         shader.vertexShader = shader.vertexShader
           .replace(
             'void main() {',
@@ -561,6 +594,14 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
             `#include <color_fragment>
 \tvec3 tWorldN = normalize(vTerrainWorldNormal);
 \tfloat tDist = length(vTerrainWorld - uTerrainEye);
+\t// Beyond the near wave grid the sea is flat at y = 0; discard submerged shore triangles so depth-buffer precision never leaks mud through the sea.
+\tif (tDist > 1100.0 && vTerrainWorld.y < -0.02) discard;
+\t// Complementary screen-door cross-fade during a moving-frame rebuild (uTerrainFade in (0,1) fades in; (-1,0) fades out).
+\tif (uTerrainFade < 0.999) {
+\t\tfloat tIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+\t\tif (uTerrainFade >= 0.0) { if (tIgn >= uTerrainFade) discard; }
+\t\telse { if (tIgn < -uTerrainFade) discard; }
+\t}
 \tfloat tH = clamp((vTerrainWorld.y - uTerrainHeightRange.x) / max(1.0, uTerrainHeightRange.y - uTerrainHeightRange.x), 0.0, 1.0);
 \tSurfaceMaterial tMat = surfaceMaterial(vTerrainWorld, tWorldN, tDist, tH, diffuseColor.rgb);
 \tdiffuseColor.rgb = tMat.color;`
@@ -581,13 +622,14 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 \treflectedLight.indirectDiffuse *= mix(1.0, tMat.ao, 0.45);`
           );
       };
-      mat.customProgramCacheKey = () => 'bridge3d-terrain-v1';
+      mat.customProgramCacheKey = () => 'bridge3d-terrain-v2';
       mat.needsUpdate = true;
     }
 
     mesh.userData.terrainMaterial = {
       ready,
       style: style.id,
+      fade: fadeUniform,
       get loaded() { return loaded; },
       get hd() { return uniforms.uTerrainHD.value > 0.5; }
     };

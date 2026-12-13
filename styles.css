@@ -2577,6 +2577,7 @@ legend {
 }
 .area-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .area-card input { position: absolute; opacity: 0; pointer-events: none; }
+.area-card:has(input:disabled) { opacity: 0.4; pointer-events: none; }
 .area-name { font-size: 12.5px; font-weight: 700; line-height: 1.25; color: #f6f7f8; }
 .area-brief { color: var(--muted); font-size: 11px; line-height: 1.38; }
 html[data-daylight="night"] .area-card:has(input:checked) { background: #191a1c; }
@@ -2591,9 +2592,9 @@ html[data-daylight="night"] .area-name { color: var(--text); }
   font-weight: 600;
   letter-spacing: 0.03em;
 }
-.setup-grid [data-imazu-only] { grid-column: span 2; }
-.setup-grid [data-imazu-only][hidden],
-[data-imazu-only][hidden] { display: none; }
+.setup-grid [data-imazu-only], .setup-grid [data-med-only] { grid-column: span 2; }
+.setup-grid [data-imazu-only][hidden], .setup-grid [data-med-only][hidden],
+[data-imazu-only][hidden], [data-med-only][hidden] { display: none; }
 .setup-grid select, .setup-grid input {
   width: 100%;
   min-width: 0;
@@ -3032,7 +3033,7 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
   .voyage { border-left: 0; padding-left: 0; }
   .conning { grid-template-columns: 1fr; }
   .area-cards, .setup-grid { grid-template-columns: 1fr; }
-  .setup-grid [data-imazu-only] { grid-column: auto; }
+  .setup-grid [data-imazu-only], .setup-grid [data-med-only] { grid-column: auto; }
 }
 
 /* Shown only when the page is opened from file:// or without JavaScript. */
@@ -6805,7 +6806,7 @@ html[data-daylight="night"] #vhf-send:hover {
 .setup-main { display: grid; grid-template-columns: minmax(0, 680px) minmax(0, 1fr); gap: 0 16px; align-items: start; }
 .setup-main:has(> fieldset[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .setup-main > .setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
-.setup-main > .setup-grid [data-imazu-only] { grid-column: span 2; }
+.setup-main > .setup-grid [data-imazu-only], .setup-main > .setup-grid [data-med-only] { grid-column: span 2; }
 .area-chart { position: relative; }
 .area-chart:not(.on-chart) #area-canvas { display: none; }
 .area-chart.on-chart { width: 100%; aspect-ratio: 680 / 440; }
@@ -6864,7 +6865,11 @@ html[data-daylight="night"] #vhf-send:hover {
 /* Keep Istanbul's tag inside the Marmara overview, clear of the Training Waters border. */
 .area-chart.on-chart .area-card[data-area="istanbul"] .area-name { left: auto; right: -1px; }
 /* A far area's inset (the Strait of Gibraltar): its tag inside its top-left corner, as an inset's title. */
-.area-chart.on-chart .area-card.far .area-name { bottom: auto; top: 2px; left: 2px; font-size: 9.5px; }
+.area-chart.on-chart .area-card.far .area-name { bottom: auto; top: 2px; left: 2px; font-size: 9.5px; max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; }
+.area-chart.on-chart .area-card.far:hover .area-name,
+.area-chart.on-chart .area-card.far:has(input:checked) .area-name { max-width: none; z-index: 4; }
+/* Place the Mediterranean's title over empty inland North Africa so the northern coast and passages stay clear. */
+.area-chart.on-chart .area-card[data-area="med"] .area-name { top: auto; bottom: 2px; left: 2px; }
 .area-chart.on-chart .area-card:hover .area-name { border-color: #7ccbf8; color: #eef6fc; }
 .area-chart.on-chart .area-card:has(input:checked) .area-name { background: #174c6e; color: #ffffff; border-color: #52b8f5; }
 .area-caption {

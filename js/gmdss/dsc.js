@@ -22,6 +22,8 @@
 
 import { mulberry32 } from '../colreg/sim-core.js';
 import { satcIdentity, satcDate } from './satc.js';
+import { MED_SERVICES, MED_CASUALTY, medWatch, medReaches } from './med-services.js';
+import { medServiceKey } from './navtex.js';
 
 export const DSC_GUIDE = Object.freeze({
   holdS: 3,                   // the distress key held (ITU-R M.493: at least 3 s)
@@ -33,7 +35,7 @@ export const DSC_GUIDE = Object.freeze({
   cancelS: 300,               // a false alert cancelled within 5 minutes (this simulator's guide: "at once")
   posAgeS: 4 * 3600,          // a position older than 4 h is flagged (ITU-R M.493)
   posTolNm: 1, posTimeS: 600, // a position entered by hand: within 1 NM, its time within 10 min, within 10 min
-  rangeNm: 35                 // a coast station's VHF range from a ship's antenna (this simulator's)
+  rangeNm: 35                 // a coast station's VHF range from a ship's antenna (this simulator's; in the Mediterranean each site's listed range)
 });
 
 /** The natures of distress (ITU-R M.493, the set's menu). */
@@ -149,9 +151,18 @@ export function createDsc({
   const id = { ...satcIdentity(seed, identity), mmsi: dscMmsi(seed, identity) };
   const date = satcDate(seed);
   const atl = areaId === 'fictional' || areaId === 'imazu' || at.lon < -10;
-  const cs = COAST[areaId] ? { ...COAST[areaId] } : null;
-  const mrcc = cs?.mrcc ?? (atl ? 'MRCC DELGADA' : 'MRCC ANKARA');
-  const inRange = (p) => !!cs && (cs.lat === null || distNm(p, cs) <= DSC_GUIDE.rangeNm);
+  // The Mediterranean basin: who keeps the watch in her waters (js/gmdss/med-services.js), its coast
+  // station's nearest site as its position; none out of every station's reach. It follows her as she
+  // goes (`relocate`); what was received keeps its sender.
+  const basin = areaId === 'med';
+  const watch = basin ? medWatch(at.lat, at.lon, medServiceKey(at.lat, at.lon)) : null;
+  const service = watch?.service ?? null;
+  let cs = watch ? watch.cs : COAST[areaId] ? { ...COAST[areaId] } : null;
+  const mrcc = watch?.mrcc ?? cs?.mrcc ?? (atl ? 'MRCC DELGADA' : 'MRCC ANKARA');
+  // In VHF range of a coast station: in the basin, of any of its sites within that site's listed range.
+  const reaches = (st, p) => !!st && (st.lat === null || (st.sites ? medReaches(st, p.lat, p.lon) : distNm(p, st) <= DSC_GUIDE.rangeNm));
+  const inRange = (p) => reaches(cs, p);
+  let watchedAt = { lat: at.lat, lon: at.lon };
   const note = (text) => record?.event(clock(), 'note', `VHF DSC: ${text}`);
   const warn = (text) => record?.event(clock(), 'warning', `VHF DSC: ${text}`);
 
@@ -192,7 +203,8 @@ export function createDsc({
   // The receive drill: a fishing vessel's alert, then her MAYDAY on 16; the coast station
   // acknowledges in one run in two where there is one.
   if (mode === 'receive' && casualtyAt) {
-    const k = CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 110 ? 'ecs' : at.lon > 90 ? 'sea' : 'med'];
+    const own = service ? MED_SERVICES[service]?.casualty : null;
+    const k = (own && (CASUALTY[own] ?? MED_CASUALTY[own])) ?? CASUALTY[atl ? 'atl' : at.lat > 48 ? 'chan' : at.lon < 0 ? 'esp' : at.lon > 110 ? 'ecs' : at.lon > 90 ? 'sea' : 'med'];
     const name = k.names[Math.floor(rng() * k.names.length)];
     const natures = ['flooding', 'fire', 'adrift', 'sinking'];
     dsc.casualty = {
@@ -201,7 +213,9 @@ export function createDsc({
       nature: natures[Math.floor(rng() * natures.length)], pob: Math.round(between(k.pob)),
       lat: casualtyAt.lat, lon: casualtyAt.lon,
       firstAt: 45 + Math.round(rng() * 60), nextAt: null, alerts: 0,
-      csAck: cs && rng() < 0.5 ? null : undefined, csAckAt: null,
+      // Its station: the one keeping the watch where she is, if its VHF reaches her too.
+      cs: cs && reaches(cs, casualtyAt) ? cs : null,
+      csAck: cs && rng() < 0.5 && reaches(cs, casualtyAt) ? null : undefined, csAckAt: null,
       maydayAt: null, rtAckAt: null, rtAck: null, dscAckAt: null, relayAt: null, onChannelAt: null,
       relayHeard: false, informedAt: null
     };
@@ -252,7 +266,7 @@ export function createDsc({
     dsc.distress = {
       at: clock(), utc: dsc.utc(), nature: DSC_NATURES[nature] ? nature : 'undesignated', byMistake,
       lat: p.lat, lon: p.lon, posUtc: p.utc, alerts: 1, nextAt: clock() + between(DSC_GUIDE.repeatS),
-      ackAt: null, ackBy: null, csAckAt: inRange(dsc.nav) ? clock() + between([60, 90]) : null,
+      ackAt: null, ackBy: null, cs: inRange(dsc.nav) ? cs : null, csAckAt: inRange(dsc.nav) ? clock() + between([60, 90]) : null,
       cancelledAt: null, voiceCancelAt: null, voiceCancel: null, maydayAt: null
     };
     dsc.tx.push({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress', text: `DISTRESS ${DSC_NATURES[dsc.distress.nature].toUpperCase()} ${dscPos(p.lat, p.lon)} ${hhmm(p.utc)} UTC` });
@@ -312,7 +326,8 @@ export function createDsc({
       note(`distress alert of ${c.name} acknowledged by radiotelephony.`);
       later(25, () => heard(c.name, `${id.name}, THIS IS ${c.name}. RECEIVED. ${c.pob} PERSONS ON BOARD, WATER RISING. WE ARE PREPARING THE LIFERAFT. OVER.`));
     }
-    if (cs && t.includes(cs.name) && c && c.alerts) c.informedAt ??= clock();
+    // Reported: the station named on 16, within its reach.
+    if (cs && t.includes(cs.name) && c && c.alerts && inRange(dsc.nav)) c.informedAt ??= clock();
     return m;
   }
 
@@ -369,8 +384,18 @@ export function createDsc({
   const timers = [];
   function later(s, fn) { timers.push({ at: clock() + s, fn }); }
 
+  /** In the basin, the watch where she is now (every 2 NM she makes): its station and MRCC. */
+  function relocate(lat, lon) {
+    const w = medWatch(lat, lon, medServiceKey(lat, lon));
+    watchedAt = { lat, lon };
+    if (w.cs?.name === cs?.name && w.cs?.mmsi === cs?.mmsi && w.mrcc === dsc.mrcc) return;
+    cs = w.cs; dsc.cs = cs; dsc.mrcc = w.mrcc;
+    bump();
+  }
+
   function step(dt, { lat, lon } = {}) {
     if (Number.isFinite(lat)) { dsc.nav.lat = lat; dsc.nav.lon = lon; }
+    if (basin && Number.isFinite(lat) && distNm(dsc.nav, watchedAt) > 2) relocate(lat, lon);
     if (dsc.pos.source === 'gnss') { dsc.pos.lat = dsc.nav.lat; dsc.pos.lon = dsc.nav.lon; dsc.pos.utc = dsc.utc(); }
     const t = clock();
     for (let i = timers.length - 1; i >= 0; i--) if (timers[i].at <= t) { const [x] = timers.splice(i, 1); x.fn(); }
@@ -379,11 +404,12 @@ export function createDsc({
     const d = dsc.distress;
     if (d && d.cancelledAt === null && d.ackAt === null) {
       if (d.csAckAt !== null && t >= d.csAckAt) {
-        d.ackAt = t; d.ackBy = cs.name;
-        rxCall({ category: 'distress', self: true, from: cs.name, mmsi: cs.mmsi, kind: 'ack', text: `DISTRESS ACKNOWLEDGEMENT, ${id.name} ${id.mmsi}, ${DSC_NATURES[d.nature].toUpperCase()}, ${dscPos(d.lat, d.lon)}` });
+        const st = d.cs;
+        d.ackAt = t; d.ackBy = st.name;
+        rxCall({ category: 'distress', self: true, from: st.name, mmsi: st.mmsi, kind: 'ack', text: `DISTRESS ACKNOWLEDGEMENT, ${id.name} ${id.mmsi}, ${DSC_NATURES[d.nature].toUpperCase()}, ${dscPos(d.lat, d.lon)}` });
         dsc.channel = 16;
-        note(`distress alert acknowledged by ${cs.name}; RT on channel 16.`);
-        later(15, () => heard(cs.name, `MAYDAY ${id.name} ${id.name} ${id.name}, MMSI ${spaced(id.mmsi)}, THIS IS ${cs.name} ${cs.name} ${cs.name}. RECEIVED MAYDAY. ${d.byMistake ? 'STATE THE NATURE OF YOUR DISTRESS. OVER.' : 'OVER.'}`));
+        note(`distress alert acknowledged by ${st.name}; RT on channel 16.`);
+        later(15, () => heard(st.name, `MAYDAY ${id.name} ${id.name} ${id.name}, MMSI ${spaced(id.mmsi)}, THIS IS ${st.name} ${st.name} ${st.name}. RECEIVED MAYDAY. ${d.byMistake ? 'STATE THE NATURE OF YOUR DISTRESS. OVER.' : 'OVER.'}`));
       } else if (t >= d.nextAt) {
         d.alerts++;
         d.nextAt = t + between(DSC_GUIDE.repeatS);
@@ -411,13 +437,15 @@ export function createDsc({
       }
     }
     if (c.csAck && c.csAckAt === null && t >= c.csAck && c.alerts) {
+      const cs = c.cs;
       c.csAckAt = t;
       rxCall({ category: 'distress', from: cs.name, mmsi: cs.mmsi, kind: 'ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${c.mmsi} ${c.name}, ${DSC_NATURES[c.nature].toUpperCase()}, ${dscPos(c.lat, c.lon)}` });
       note(`${cs.name} acknowledged ${c.name}'s distress alert.`);
       later(15, () => heard(cs.name, `MAYDAY ${c.name} ${c.name} ${c.name}, THIS IS ${cs.name} ${cs.name} ${cs.name}. RECEIVED MAYDAY. OVER.`));
       later(70, () => {
         c.relayAt70 = clock();
-        c.relayHeard = heard(cs.name, `MAYDAY RELAY MAYDAY RELAY MAYDAY RELAY, ALL STATIONS ALL STATIONS ALL STATIONS, THIS IS ${cs.name} ${cs.name} ${cs.name}. FISHING VESSEL ${c.name}, MMSI ${spaced(c.mmsi)}, IN POSITION ${dscPos(c.lat, c.lon)}, ${DSC_NATURES[c.nature].toUpperCase()}, ${c.pob} PERSONS ON BOARD. VESSELS IN THE VICINITY ARE REQUESTED TO KEEP A SHARP LOOKOUT, ASSIST IF POSSIBLE AND REPORT TO ${cs.name}. OVER.`);
+        // Heard where its VHF reaches her, on 16.
+        c.relayHeard = reaches(cs, dsc.nav) && heard(cs.name, `MAYDAY RELAY MAYDAY RELAY MAYDAY RELAY, ALL STATIONS ALL STATIONS ALL STATIONS, THIS IS ${cs.name} ${cs.name} ${cs.name}. FISHING VESSEL ${c.name}, MMSI ${spaced(c.mmsi)}, IN POSITION ${dscPos(c.lat, c.lon)}, ${DSC_NATURES[c.nature].toUpperCase()}, ${c.pob} PERSONS ON BOARD. VESSELS IN THE VICINITY ARE REQUESTED TO KEEP A SHARP LOOKOUT, ASSIST IF POSSIBLE AND REPORT TO ${cs.name}. OVER.`);
       });
     }
   }
@@ -452,9 +480,9 @@ export function dscRows(dsc, { over = false, time = 0, genuine = false, satc = n
     if (c.csAckAt !== null) {
       // A coast station acknowledged: she keeps the watch on 16 for its MAYDAY RELAY.
       rows.push({
-        id: 'dsc-cs-ack', label: `${dsc.cs.name} acknowledged the alert: its MAYDAY RELAY heard on channel 16`,
+        id: 'dsc-cs-ack', label: `${c.cs.name} acknowledged the alert: its MAYDAY RELAY heard on channel 16`,
         pass: c.relayHeard ? true : c.relayAt70 !== undefined || over ? false : null,
-        value: `Acknowledged at ${mmss(c.csAckAt)}; the MAYDAY RELAY ${c.relayHeard ? 'heard' : c.relayAt70 !== undefined ? 'missed: the RT not on 16' : 'not yet broadcast'}`, at: c.csAckAt
+        value: `Acknowledged at ${mmss(c.csAckAt)}; the MAYDAY RELAY ${c.relayHeard ? 'heard' : c.relayAt70 !== undefined ? 'missed: the RT not on 16 or out of its reach' : 'not yet broadcast'}`, at: c.csAckAt
       });
     } else {
       // No coast station acknowledgement: after 5 minutes on 16, she acknowledges by RT (she is close and can assist) and informs the RCC.
@@ -470,7 +498,7 @@ export function dscRows(dsc, { over = false, time = 0, genuine = false, satc = n
     const bySatc = satc?.outbox?.find((m) => m.to === 'rcc' && m.at >= t0 && (m.text.toUpperCase().includes(c.name) || m.text.replace(/\D/g, '').includes(c.mmsi)));
     const informed = [c.informedAt, bySatc?.at].filter((x) => x !== null && x !== undefined).sort((a, b) => a - b)[0] ?? null;
     rows.push({
-      id: 'dsc-inform', label: c.csAckAt !== null ? `Reported to ${dsc.cs.name} (RT on 16 or a DSC call) or to the RCC by Inmarsat-C` : `The RCC informed (${dsc.mrcc} by Inmarsat-C${dsc.cs ? `, or ${dsc.cs.name} by RT or a DSC call` : ''})`,
+      id: 'dsc-inform', label: c.csAckAt !== null ? `Reported to ${c.cs.name} (RT on 16 or a DSC call) or to the RCC by Inmarsat-C` : `The RCC informed (${dsc.mrcc} by Inmarsat-C${dsc.cs ? `, or ${dsc.cs.name} by RT or a DSC call` : ''})`,
       pass: informed !== null ? true : over ? false : null,
       value: informed !== null ? `At ${mmss(informed)}` : 'No report', at: informed ?? t0
     });

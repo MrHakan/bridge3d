@@ -70,10 +70,16 @@ function linePath(lines) {
 function preparePaths(chart) {
   const levels = Object.keys(chart.contours).map(Number).sort((a, b) => a - b);
   const contour = Object.fromEntries(levels.map((l) => [l, ringsPath(chart.contours[l])]));
+  // A chart in tiles (js/areas/med.js) has its areas' rings closed along the tiles' edges: it gives the
+  // lines to stroke (the contours and the coast) apart, and `rev` counts its rebuilds.
+  const contourLine = chart.contourLines ? Object.fromEntries(levels.map((l) => [l, linePath(chart.contourLines[l] ?? [])])) : contour;
   const tss = chart.tss ?? {};
   return {
-    levels, contour,
+    levels, contour, contourLine, rev: chart.rev,
     land: ringsPath(chart.land),
+    coast: chart.coast ? linePath(chart.coast) : null,
+    // A chart in tiles: what it does not cover (painted as no data).
+    noData: chart.noData?.length ? ringsPath(chart.noData) : null,
     tssZones: ringsPath(tss.zones ?? []),
     tssBoundaries: linePath(tss.boundaries ?? []),
     tssLines: linePath(tss.lines ?? []),
@@ -94,12 +100,14 @@ export function createChartRenderer(canvas) {
   let chart = null, paths = null, area = null, litAids = [];
   // The frame positions are in: the area's, until a passage moves it with her (js/rebase.js).
   let frame = null;
-  // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is.
-  const seaBox = { e0: 0, n0: 0, e1: 0, n1: 0 };
+  // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is. One drawn round
+  // her as she goes, in tiles (its `noData`): within the window drawn now (its bounds); beyond, no data.
+  const seaBox = { e0: 0, n0: 0, e1: 0, n1: 0 }, ALL = { e0: -Infinity, n0: -Infinity, e1: Infinity, n1: Infinity };
   const boxOf = (view) => {
     if (!area.scenario?.rebases) return chart.bounds;
-    const half = Math.hypot(w, h) * 0.5 * view.scale + 1;
-    seaBox.e0 = view.ce - half; seaBox.e1 = view.ce + half; seaBox.n0 = view.cn - half; seaBox.n1 = view.cn + half;
+    const half = Math.hypot(w, h) * 0.5 * view.scale + 1, B = chart.noData ? chart.bounds : ALL;
+    seaBox.e0 = Math.max(B.e0, view.ce - half); seaBox.e1 = Math.max(seaBox.e0, Math.min(B.e1, view.ce + half));
+    seaBox.n0 = Math.max(B.n0, view.cn - half); seaBox.n1 = Math.max(seaBox.n0, Math.min(B.n1, view.cn + half));
     return seaBox;
   };
   let w = 0, h = 0, dpr = 1;
@@ -373,6 +381,10 @@ export function createChartRenderer(canvas) {
   function draw(st) {
     resize();
     if (!chart) return;
+    if (chart.rev !== paths.rev) {
+      paths = preparePaths(chart);
+      litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
+    }
     const S = st.settings, view = st.view;
     const P = PALETTES[S.palette] ?? PALETTES.day;
     const show = (layer) => layerVisible(layer, S);
@@ -416,17 +428,22 @@ export function createChartRenderer(canvas) {
     // Contours (Other / ALL), then the safety contour (Base).
     if (show('contours')) {
       ctx.strokeStyle = P.DEPCN; ctx.lineWidth = px(0.8);
-      for (const l of levels) if (l !== safety) ctx.stroke(paths.contour[l]);
+      for (const l of levels) if (l !== safety) ctx.stroke(paths.contourLine[l]);
     }
     if (show('safetyContour')) {
       ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
-      ctx.stroke(paths.contour[safety]);
+      ctx.stroke(paths.contourLine[safety]);
+    }
+    // Outside the chart's coverage: no data (its land drawn over it).
+    if (paths.noData) {
+      ctx.fillStyle = P.NODTA;
+      ctx.fill(paths.noData, 'evenodd');
     }
     // Land and coastline.
     ctx.fillStyle = P.LANDA;
     ctx.fill(paths.land, 'evenodd');
     ctx.strokeStyle = P.CSTLN; ctx.lineWidth = px(1.2);
-    ctx.stroke(paths.land);
+    ctx.stroke(paths.coast ?? paths.land);
     // Traffic separation (Base).
     if (show('tss')) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
@@ -572,8 +589,11 @@ export function createChartRenderer(canvas) {
     if (show('soundings')) {
       const need = [300, 600, 1200, 2400].find((sp) => sp >= view.scale * 55) ?? Infinity;
       if (need !== Infinity) {
+        // Culled by the world's bounds first (a circle round the view's centre holding the screen): only those
+        // near enough projected.
+        const R = (Math.hypot(w, h) * 0.5 + 10) * view.scale;
         for (const s of chart.soundings) {
-          if (s[3] < need) continue;
+          if (s[3] < need || Math.abs(s[0] - view.ce) > R || Math.abs(s[1] - view.cn) > R) continue;
           const p = ws(s[0], s[1]);
           if (!onScreen(p, 10)) continue;
           const { whole, tenth } = soundingParts(s[2]);

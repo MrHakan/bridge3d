@@ -182,7 +182,7 @@ export function briefing(session, ctx = {}) {
  */
 export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
   const rec = {
-    samples: [], events: [], next: 0,
+    samples: [], events: [], next: 0, trimmed: 0,
     /** Every event ever recorded (the list keeps the latest maxEvents): a cursor that only grows. */
     total: 0,
     /** Alarm raised and acknowledged events, kept apart from the capped list for the assessment. */
@@ -208,7 +208,16 @@ export function createRecorder({ guide = EXERCISE_GUIDE } = {}) {
         set: s.steering?.mode === 'auto' ? s.steering.setHeading : null,
         telegraph: own.telegraph, ukc: s.ukc?.net ?? null, traffic
       });
-      if (rec.samples.length > guide.maxSamples) rec.samples.splice(0, rec.samples.length - guide.maxSamples);
+      if (rec.samples.length > guide.maxSamples) {
+        rec.samples.splice(0, rec.samples.length - guide.maxSamples);
+        // Each hour of samples let go, the ships no kept sample has are let go too (a long passage meets
+        // thousands): the replay draws only the samples kept.
+        if (++rec.trimmed % 720 === 0) {
+          const kept = new Set();
+          for (const x of rec.samples) for (let k = 0; k < x.traffic.length; k += 4) kept.add(x.traffic[k]);
+          for (const id of rec.ships.keys()) if (!kept.has(id)) rec.ships.delete(id);
+        }
+      }
     },
     /** Carries the samples and events into a moved frame (js/rebase.js): `T` its map, `seen` the rebase's. */
     shift(T, seen) {

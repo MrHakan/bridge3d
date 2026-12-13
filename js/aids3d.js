@@ -192,6 +192,12 @@ function makeStreakTexture(THREE, lite) {
  */
 export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) {
   const group = new THREE.Group();
+  /** A phase in [0, 7) s from a mark's id (FNV-1a). */
+  const idPhase = (id) => {
+    let h = 0x811c9dc5;
+    for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193);
+    return ((h >>> 0) % 7000) / 1000;
+  };
   group.name = 'aids';
   const seg = lite ? 10 : 18;
   // Unit primitives; frustums and stripe segments are keyed by their top/bottom radius ratio.
@@ -528,11 +534,13 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   const mk = (src, kind, light) => {
     const ground = Math.max(groundAt(src.e, src.n), -60);
     const cur = kind === 'buoy' && areaCurrent ? areaCurrent(src.e, src.n) : null;
-    // A stable per-mark phase so lights of the same character do not flash in step.
+    // A stable per-mark phase so lights of the same character do not flash in step: of the mark's id
+    // where it has one (a rebasing area's, whose metres change as the frame moves).
+    const id = src.src?.id ?? src.aid?.id;
     const owner = {
       e: src.e, n: src.n, kind, src, ground, floating: kind === 'buoy', glassIndex: -1, washR: 0,
       baseCe: cur?.[0] ?? 0, baseCn: cur?.[1] ?? 0, leanKn: 0, leanDx: 0, leanDz: 0,
-      matrix: new THREE.Matrix4(), phase: (((src.e * 0.137 + src.n * 0.071) % 7) + 7) % 7
+      matrix: new THREE.Matrix4(), phase: id !== undefined ? idPhase(id) : (((src.e * 0.137 + src.n * 0.071) % 7) + 7) % 7
     };
     owner.matrix.makeTranslation(-src.e, 0, src.n);
     const built = kind === 'buoy' ? buoy(owner, src) : kind === 'beacon' ? beacon(owner, src, ground) : lightStructure(owner, src, ground);
@@ -661,7 +669,9 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       const streamObj = view.stream && typeof view.stream === 'object' ? view.stream : null;
       const streamFn = typeof view.stream === 'function' ? view.stream : null;
       const streamScale = view.streamScale ?? 0;
-      cam.copy(view.camera.position);
+      // The camera in the group's own space: a rebasing area's group is placed by the render offset
+      // (js/view3d.js), and the marks' positions, ranges and bearings are the group's.
+      cam.copy(view.camera.position).sub(group.position);
       // Skip physical aid bodies (buoys/towers) when every aid is beyond visual/fog range
       // (e.g. offshore passages like Zhoushan where charted coastal aids are 26+ km away).
       // Lights and glow sprites below still evaluate at full geographic/luminous range.
@@ -739,7 +749,8 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         const l = lights[cursor++ % lights.length];
         const p = l.sprite.position;
         if (l.owner.floating) p.set(0, l.owner.lightY, 0).applyMatrix4(l.owner.matrix);
-        losPt[0] = p.x; losPt[1] = p.y; losPt[2] = p.z;
+        // The sight line is in the scene's space.
+        losPt[0] = p.x + group.position.x; losPt[1] = p.y + group.position.y; losPt[2] = p.z + group.position.z;
         l.sight = view.lineOfSight(losPt) ? 1 : 0;
       }
       let glassDirty = false;
@@ -756,7 +767,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         let on = 0;
         let c = null;
         // A light reported unlit by NAVTEX is dark (the chart still shows it).
-        const out = view.unlit && l.owner.kind === 'light' && l.owner.e === view.unlit.e && l.owner.n === view.unlit.n;
+        const out = view.unlit && l.owner.kind === 'light' && (view.unlit.id !== undefined ? l.owner.src.src?.id === view.unlit.id : l.owner.e === view.unlit.e && l.owner.n === view.unlit.n);
         if (sector && shine > 0 && !out) {
           const lv = lightLevel(sector.character, t0 + l.owner.phase, t + l.owner.phase);
           on = lv.level;

@@ -13,7 +13,6 @@ import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './cha
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
-import { shiftDeep } from './rebase.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 
@@ -283,7 +282,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   /**
    * The session's frame has moved (js/rebase.js): the view's centre, a pan under way and the route go
    * with it. The route is built again in the new frame; the monitor stays on the leg it was on (by the
-   * leg, not the element's index: a turn's arc can come or go with the scale), and a check's result stands.
+   * leg, not the element's index: a turn's arc can come or go with the scale). A check run is run again
+   * in the new frame, on the chart as it is now: its result is never one of a chart that has gone.
    */
   function shiftFrame(T, P) {
     st.view.ce = T.e(st.view.ce); st.view.cn = T.n(st.view.cn);
@@ -291,7 +291,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     renderer.setFrame(P);
     const p = st.plan, r = p.route;
     if (!r) return;
-    const was = p.monitor, selected = p.selected, checks = p.checks, info = p.info, html = out.check.innerHTML;
+    const was = p.monitor, selected = p.selected, checked = out.check.innerHTML !== '', info = p.info;
     setRoute(buildRoute(r.waypoints.map((w) => ({ ...w, e: T.e(w.e), n: T.n(w.n) })), { name: r.name }));
     const el = was && r.elements[was.index], els = p.route.elements;
     if (el && p.monitor) {
@@ -302,10 +302,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       p.monitor.finished = was.finished;
     }
     p.selected = selected;
-    shiftDeep(checks, T);
-    p.checks = checks;
     p.info = info;
-    out.check.innerHTML = html;
+    if (checked) runCheck();
     paintPlan();
   }
 
@@ -371,13 +369,17 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     }
     return `no land, ${contour} m safety contour, separation zone or separation line found at the points checked across each leg's corridor`;
   }
+  // The heights the shown check read (the chart's, and a basin's tiles): when they change it is run again.
+  let checkChart = null, checkBasin = null;
+  const revised = () => (st.area.chart?.rev ?? 0) !== checkChart || (st.area.basin?.rev ?? 0) !== checkBasin;
   function runCheck() {
     const p = st.plan;
     if (!p.route) return;
+    checkChart = st.area.chart?.rev ?? 0; checkBasin = st.area.basin?.rev ?? 0;
     p.checks = checkRoute(p.route, st.area, st.settings);
     out.check.innerHTML = p.checks.length
       ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
-      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: ${passedWhat(st.area, st.settings.safetyContour)} (every ${ROUTE_GUIDE.checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
+      : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: ${passedWhat(st.area, st.settings.safetyContour)} (every ${(st.area.scenario?.routeGuide ?? ROUTE_GUIDE).checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
   }
 
   function syncFilter(f) {
@@ -692,6 +694,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   function update(dt, extra = {}) {
     if (!session || !st.area) return;
+    // A route check shown against heights since revised (tiles come or let go) no longer holds: check again.
+    if (checkChart !== null && out.check.childElementCount && st.plan.route && revised()) runCheck();
     const own = session.own;
     const sen = session.sensors();
     const { w, h } = renderer.size.w ? renderer.size : { w: canvas.clientWidth, h: canvas.clientHeight };

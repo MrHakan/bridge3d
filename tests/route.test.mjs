@@ -87,7 +87,8 @@ test('lane join: ahead of her on the line, at a fine angle off it, the first poi
 });
 
 test('every strait: she starts on her passage plan\'s track and course, and holds it a minute without an order', () => {
-  for (const { id } of AREA_LIST.filter((a) => !a.generated)) {
+  // The Mediterranean's passages: tests/med.test.mjs.
+  for (const { id } of AREA_LIST.filter((a) => !a.generated && !a.basin)) {
     const area = load(id);
     const s = createSession(area, { seed: 3, density: 'light' });
     const plan = laneRoute(area, s.own, { direction: s.scenario.routeDirection ?? 'north' });

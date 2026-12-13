@@ -29,7 +29,8 @@ import { createMob } from './mob.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
-import { createNavtex, hazardAhead, lightAhead, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
 import { createFleetAgents, referenceStart, AGENT_GUIDE } from './fleet-agents.js';
@@ -512,10 +513,15 @@ export function createSession(area, opts = {}) {
   });
   // The GMDSS station's Inmarsat-C terminal, where she is; the drill starts it as the last passage left it.
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
+  // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
+  const basinEgc = area.id === 'med' ? (() => {
+    const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
+    return { mrcc: medWatch(lat0, lon0, medServiceKey(lat0, lon0)).mrcc, waters: medWaters(lat0, lon0), derelict: near(0xe9c), relay: near(0xe9d) };
+  })() : null;
   s.satc = createSatC({
     seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
-    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }, basin: basinEgc
   });
   // The NAVTEX receiver; with the warning set up, the run's container on her passage and the unlit light.
   const navWarn = o.navtex === 'warning' && !s.familiarise;
