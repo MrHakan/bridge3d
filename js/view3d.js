@@ -515,6 +515,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     elapsed: 0, chop: 0.35, dayMix: 0, restricted: false, fogFar: 14000,
     camera, lineOfSight, glowScale, windFrom: 0, lite: !!scene.lite
   };
+  const aidsOpts = {
+    camera, dayMix: 0, visNm: 10, restricted: false, chop: 0.35,
+    lineOfSight, glowScale, frameDt: 0, unlit: null, streamScale: 0
+  };
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
@@ -594,10 +598,16 @@ export async function createView3d({ host, entries, lite = false, models: models
       chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, lite: !!scene.lite
     });
     // The aids' lights read the continuous simulation clock, not the 0.25 s physics steps.
-    aids?.update(session.time + session.acc, {
-      camera, dayMix, visNm: session.vis.nm ?? 10, restricted: session.vis.restricted,
-      chop: session.sea.chop, lineOfSight, glowScale, frameDt: f.dt, unlit: session.navtex?.unlit ?? null
-    });
+    if (aids) {
+      aidsOpts.dayMix = dayMix;
+      aidsOpts.visNm = session.vis.nm ?? 10;
+      aidsOpts.restricted = session.vis.restricted;
+      aidsOpts.chop = session.sea.chop;
+      aidsOpts.frameDt = f.dt;
+      aidsOpts.unlit = session.navtex?.unlit ?? null;
+      aidsOpts.streamScale = !session.own.env?.current ? 0 : session.tide ? -session.tide.stream(session.tideClock.t) : 1;
+      aids.update(session.time + session.acc, aidsOpts);
+    }
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
     shore?.update(camera);

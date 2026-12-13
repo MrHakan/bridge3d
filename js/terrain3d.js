@@ -49,6 +49,39 @@ const TERRAIN_TEXTURES = Object.freeze({
     mix: [0.14, 0.03, 0.90, 0.54],
     offset: [2311.0, 977.0],
     scale: 0.96
+  }),
+  // Dover Strait: downland green turf on top, grey-green chalk scrub on gentle slopes, bright white chalk cliffs.
+  dover: Object.freeze({
+    id: 'dover',
+    low: [0.24, 0.34, 0.17],
+    high: [0.32, 0.40, 0.21],
+    dry: [0.46, 0.48, 0.37],
+    rock: [0.90, 0.91, 0.87],
+    mix: [0.12, 0.01, 0.98, 0.66],
+    offset: [3119.0, 1621.0],
+    scale: 1.0
+  }),
+  // Strait of Gibraltar: karst pale limestone on the Rock and Jebel Musa, dark Mediterranean maquis, dry ochre.
+  gibraltar: Object.freeze({
+    id: 'gibraltar',
+    low: [0.16, 0.23, 0.12],
+    high: [0.28, 0.33, 0.19],
+    dry: [0.58, 0.46, 0.28],
+    rock: [0.75, 0.72, 0.65],
+    mix: [0.26, 0.10, 0.98, 0.70],
+    offset: [4271.0, 2153.0],
+    scale: 1.08
+  }),
+  // Singapore Strait: deep tropical rainforest greens, red laterite earth, sparse exposed rock.
+  singapore: Object.freeze({
+    id: 'singapore',
+    low: [0.12, 0.23, 0.10],
+    high: [0.18, 0.31, 0.13],
+    dry: [0.56, 0.36, 0.24],
+    rock: [0.42, 0.39, 0.35],
+    mix: [0.20, 0.01, 0.42, 0.70],
+    offset: [5381.0, 2749.0],
+    scale: 0.92
   })
 });
 
@@ -181,20 +214,39 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
   float macro2 = tVnoise(p.xz / 2600.0 + vec2(37.2, 19.8));
   float macro = macro1 * 0.60 + macro2 * 0.40;
 
+  // Bright rock palettes (e.g. Dover chalk, rock.r > 0.78) trigger a steep coastal cliff
+  // branch with faint horizontal flint strata, leaving flat downland tops in turf.
+  float isChalk = step(0.78, uTerrainRock.r);
   float bare = clamp(
     uTerrainMix.x
       + (1.0 - uTerrainMix.x) * (
           smoothstep(0.46, 0.78, patchNoise) * (0.24 + 0.34 * smoothstep(0.25, 0.75, h))
           + smoothstep(0.40, 0.78, macro1) * 0.42
-        ),
+        )
+      + isChalk * smoothstep(0.045, 0.10, steep) * 0.42,
     0.0, 0.92
   );
-  float rock = clamp(
-    uTerrainMix.y
-      + smoothstep(0.08, 0.26, steep + (patchNoise - 0.5) * 0.07 + (macro2 - 0.5) * 0.08) * uTerrainMix.z
-      + smoothstep(0.58, 0.94, h + (macro2 - 0.5) * 0.22) * 0.34,
-    0.0, 0.94
+  float chalkMask = isChalk
+    * smoothstep(0.066, 0.132, steep + (patchNoise - 0.5) * 0.025 + (macro2 - 0.5) * 0.015)
+    * smoothstep(1.8, 6.5, worldPos.y);
+  float rock = mix(
+    clamp(
+      uTerrainMix.y
+        + smoothstep(0.08, 0.26, steep + (patchNoise - 0.5) * 0.07 + (macro2 - 0.5) * 0.08) * uTerrainMix.z
+        + smoothstep(0.58, 0.94, h + (macro2 - 0.5) * 0.22) * 0.34,
+      0.0, 0.94
+    ),
+    chalkMask,
+    isChalk
   );
+  float flintBand = 1.0;
+  if (chalkMask > 0.01) {
+    float wave = tVnoise(p.xz / 220.0) * 3.5;
+    float s1 = sin(worldPos.y * 0.55 + wave);
+    float s2 = sin(worldPos.y * 1.45 + wave * 1.7 + 1.3);
+    float seam = smoothstep(0.74, 0.98, s1) * 0.09 + smoothstep(0.80, 0.99, s2) * 0.045;
+    flintBand = 1.0 - seam + s1 * 0.025;
+  }
   // Narrow shoreline band below ~2.2 m (mud/pebble wet edge fading into dry coastal verge).
   float shore = 1.0 - smoothstep(0.05, 2.3, worldPos.y);
   float wetLine = 1.0 - smoothstep(-0.15, 1.25, worldPos.y);
@@ -280,11 +332,15 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
     }
 
     vec3 rockCol = tTextureTint(stone.rgb, uTerrainRock) * (0.86 + 0.28 * broad) * (0.86 + 0.28 * macro2);
+    if (isChalk > 0.5) {
+      float stoneLuma = dot(stone.rgb, vec3(0.2126, 0.7152, 0.0722));
+      rockCol = uTerrainRock * (0.94 + 0.20 * stoneLuma) * (0.95 + 0.10 * broad) * flintBand;
+    }
     albedoSrgb = mix(vegetation, rockCol, rock);
     float nStr = max(closeNStr, broadNStr);
     outNormal = normalize(mix(n, normalize(mix(groundN, rockN, rock)), nStr));
     outRoughness = mix(grass.a, stone.a, rock);
-    outAO = mix(groundAO, rockAO, rock);
+    outAO = mix(mix(groundAO, rockAO, rock), 1.0, chalkMask * 0.7);
 
     if (shore > 0.005) {
       float shoreFar = smoothstep(220.0, 1800.0, dist);
@@ -303,13 +359,13 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
     float patchN = broad - 0.5;
     albedoSrgb = mix(uTerrainGrassLow, uTerrainGrassHigh, smoothstep(0.05, 0.72, h + patchN * 0.28 + (macro - 0.5) * 0.36));
     albedoSrgb = mix(albedoSrgb, uTerrainDry, clamp(bare * 0.82, 0.0, 0.90));
-    albedoSrgb = mix(albedoSrgb, uTerrainRock, rock);
+    albedoSrgb = mix(albedoSrgb, uTerrainRock * mix(1.0, flintBand * 1.04, isChalk), rock);
     float fine = 1.0 - smoothstep(180.0, 1100.0, dist);
     float tex = (tVnoise(ground / 12.0) - 0.5) * 0.30 * fine
               + (tVnoise(ground / 48.0) - 0.5) * 0.28 * (1.0 - smoothstep(600.0, 3200.0, dist))
               + (tVnoise(ground / 160.0) - 0.5) * 0.24
               + (macro - 0.5) * 0.30;
-    albedoSrgb *= 1.0 + tex;
+    albedoSrgb *= 1.0 + tex * (1.0 - 0.55 * chalkMask);
     if (shore > 0.005) {
       vec3 shoreCol = uTerrainDry * mix(0.72, 0.34, wetLine);
       albedoSrgb = mix(albedoSrgb, shoreCol, shore * 0.85);
@@ -324,6 +380,7 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
   vec3 vTint = clamp(vSrgb / 0.36, vec3(0.66), vec3(1.32));
   float grain = 0.52 + 1.38 * dot(albedoSrgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 tinted = mix(albedoSrgb * mix(vec3(1.0), vTint, 0.46), vSrgb * grain, 0.18);
+  if (chalkMask > 0.01) tinted = mix(tinted, albedoSrgb, chalkMask * 0.90);
 
   SurfaceMaterial m;
   m.color = pow(clamp(tinted, vec3(0.0), vec3(1.0)), vec3(2.2));
