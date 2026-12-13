@@ -127,7 +127,9 @@ export function staticData(ship, cls, rng, localMid) {
  */
 export function looksLikeNetBuoy(st) {
   if (!st || st.cls !== 'B' || st.callsign || !(st.length <= 6)) return false;
-  return /\bNET\b|BUOY|%|^\d+(-\d+)?$/.test(st.name ?? '');
+  // A vessel's type (a pleasure craft, a fishing boat) says she is not one.
+  if (st.type && st.type !== 'Other') return false;
+  return /^(NET MARK ?\d+|BUOY ?\d+|\d+(-\d+)?)( \d{1,3}%)?$/.test((st.name ?? '').trim());
 }
 
 /** The antenna's position: `dims.a` back from the bow, on the centre line give or take `c`/`d`. */
@@ -252,7 +254,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         if (!tgt) {
           tgt = { mmsi: u.static.mmsi, static: u.static, report: null, interval: 10, activated: false, manual: false, lostAt: null, firstAt: time, netBuoy: looksLikeNetBuoy(u.static),
             // A ship with a trainee on her bridge (a seat's: js/net/codec.js seatId).
-            player: ship.id <= -10 };
+            player: ship.seat != null || ship.id <= -10 };
           targets.set(tgt.mmsi, tgt);
         }
         tgt.report = rep;

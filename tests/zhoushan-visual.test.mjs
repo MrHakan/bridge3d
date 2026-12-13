@@ -605,9 +605,10 @@ test('stow-net strings, marker buoys (rebuilt only on markerStamp change), far s
     }
     assert.equal(gear.markerBuildCount, 1, 'markers are NOT rebuilt while markerStamp is unchanged');
 
-    // Removing AIS from markers reduces wire count (whip antennas removed) on next markerStamp.
-    const noAisMarkers = markers.slice(0, 9).map((m) => ({ ...m, ais: null }));
-    gearOpts.markers = noAisMarkers;
+    // Removing AIS from markers reduces wire count (whip antennas removed) on next markerStamp: the same
+    // array, regathered in place, so only the stamp tells.
+    markers.length = 9;
+    for (const m of markers) m.ais = null;
     gearOpts.markerStamp = 2;
     gear.update(visuals, 2.1, gearOpts);
     assert.equal(gear.markerBuildCount, 2, 'markers rebuild when markerStamp increments');

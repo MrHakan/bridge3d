@@ -77,6 +77,8 @@ const app = {
   // Sensor targets (AIS and radar tracks) this frame, and the one selected for the target data; the
   // ones the target filter shows (drawn and picked), and how many it hides.
   sensorTargets: [], selected: null, shownTargets: [], hiddenTargets: 0,
+  // The radar's: those shown and any the trial manoeuvre makes dangerous (drawn and picked), and how many it hides.
+  radarTargets: [], radarHidden: 0,
   // The exercise: the options of the run (for Run again), its mode and phase, and the coach.
   opts: null, mode: 'training', voice: true, phase: 'run', coach: null, spoken: 0
 };
@@ -1102,8 +1104,9 @@ function bindRadar() {
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
-      case 'trails': s.trails = TRAIL_GUIDE.minutes[(TRAIL_GUIDE.minutes.indexOf(s.trails) + 1) % TRAIL_GUIDE.minutes.length]; break;
-      case 'trailmode': s.trailMode = s.trailMode === 'T' ? 'R' : 'T'; break;
+      // Trails off, or true for relative: the picture starts afresh (paused too), as for a new range.
+      case 'trails': s.trails = TRAIL_GUIDE.minutes[(TRAIL_GUIDE.minutes.indexOf(s.trails) + 1) % TRAIL_GUIDE.minutes.length]; if (!s.trails) r.clear(); break;
+      case 'trailmode': s.trailMode = s.trailMode === 'T' ? 'R' : 'T'; r.clear(); break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
         s.trial.on = !s.trial.on;
@@ -1177,7 +1180,7 @@ function bindRadar() {
       return;
     }
     // A click on a target selects it; anywhere else sets EBL and VRM on the point.
-    const tgt = pickTarget(app.shownTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
+    const tgt = pickTarget(app.radarTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
     if (tgt) { app.selected = app.selected === tgt.id ? null : tgt.id; return; }
     Object.assign(r.state.ebl, { on: true, bearing: m.bearing });
     Object.assign(r.state.vrm, { on: true, range: m.range });
@@ -1226,10 +1229,22 @@ let radarTgtHtml = '';
  * change are taken as instant, and the delay is counted from now. The targets are copies marked dangerous by the trial,
  * so the live alarms are not touched.
  */
-/** The trial's targets the filter shows: and any the trial makes dangerous. */
-function trialShown(list, shown) {
-  const ids = new Set(shown.map((t) => t.id));
-  return list.filter((t) => t.dangerous || ids.has(t.id));
+const radarList = [];
+/**
+ * The radar's targets: those the filter shows, and with a trial any it makes dangerous (its copies, in
+ * the same order as the sensor targets, as `shown` is). Sets app.radarTargets and app.radarHidden.
+ */
+function radarTargets(trial, shown) {
+  app.radarHidden = app.hiddenTargets;
+  if (!trial) { app.radarTargets = shown; return shown; }
+  radarList.length = 0;
+  for (let i = 0, j = 0; i < trial.targets.length; i++) {
+    const t = trial.targets[i];
+    if (j < shown.length && shown[j].id === t.id) { j++; radarList.push(t); }
+    else if (t.dangerous) { radarList.push(t); app.radarHidden--; }
+  }
+  app.radarTargets = radarList;
+  return radarList;
 }
 
 function trialPicture(s, targets) {
@@ -1498,16 +1513,17 @@ function pollPad(s) {
 
 /* ── Frame loop ───────────────────────────────────────────────────────── */
 
-let filterChips, lastHidden = -1;
+let filterChips;
 function paintFilterChips() {
-  // Zero hidden is still a filtered picture. Only rewrite the labels when the count changes.
-  const count = app.targetFilter.settings.on ? app.hiddenTargets : -1;
-  if (count === lastHidden) return;
-  lastHidden = count;
-  const text = count < 0 ? '' : `FLT · ${count} HID`;
+  // Zero hidden is still a filtered picture. Only rewrite a label when its count changes. The radar's
+  // own count: a trial brings back the targets it makes dangerous.
+  const on = app.targetFilter.settings.on;
   for (const chip of filterChips) {
-    chip.hidden = count < 0;
-    chip.textContent = text;
+    const count = !on ? -1 : chip.radar ? app.radarHidden : app.hiddenTargets;
+    if (chip.count === count) continue;
+    chip.count = count;
+    chip.el.hidden = count < 0;
+    chip.el.textContent = count < 0 ? '' : `FLT · ${count} HID`;
   }
 }
 
@@ -1556,7 +1572,8 @@ function frame() {
   const shown = view.shown;
   app.shownTargets = shown;
   app.hiddenTargets = view.hidden;
-  paintFilterChips();
+  app.radarTargets = shown;
+  app.radarHidden = view.hidden;
   // Symbols of dangerous or lost targets whose alert is unacknowledged flash at 1 Hz.
   const blink = (app.blink ??= new Set());
   blink.clear();
@@ -1572,8 +1589,9 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: trial ? trialShown(trial.targets, shown) : shown, selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
+    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
   }
+  paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
   if (!s.paused && !s.result) app.bamClock += dt;
   readoutClock -= dt;
@@ -2847,7 +2865,7 @@ async function boot() {
   onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); }
 });
   app.ecdis.syncFilter(app.targetFilter.settings);
-  filterChips = $$('.filter-chip');
+  filterChips = [...$$('.filter-chip')].map((el) => ({ el, radar: !!el.closest('#radar-panel'), count: -2 }));
 // Browsers only start audio from a user gesture.
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });

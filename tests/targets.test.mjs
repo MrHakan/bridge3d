@@ -322,7 +322,9 @@ test('AIS activation: a Class B fishing craft or a slow one at 1.5 NM, not 3; a 
     at(5, -2.5 * NM, -0.5 * NM, 2, st(412000005, 'SLOWPOKE', 'B', 'Pleasure craft', 12), 12),
     at(6, 1 * NM, -0.2 * NM, 0, st(41200006, 'NET MARK 3', 'B', 'Other', 2), 2),
     at(7, 0, 1 * NM, 0, st(41200007, 'BUOY4 83%', 'B', 'Other', 2), 2),
-    at(-11, 0, -2 * NM, 12, st(412000011, 'TRAINEE ONE', 'A', 'Cargo', 200), 200)
+    at(-11, 0, -2 * NM, 12, st(412000011, 'TRAINEE ONE', 'A', 'Cargo', 200), 200),
+    // On the host, a trainee's ship has the traffic's id and her seat (js/net/world.js addSeat).
+    { ...at(12, 0, -4 * NM, 12, st(412000012, 'TRAINEE TWO', 'A', 'Cargo', 200), 200), seat: 2 }
   ];
   const ais = createAis({ seed: 3, guide: { ...AIS_GUIDE, lossRate: 0, gnssSigmaM: 0 } });
   for (let t = 0; t <= 200; t += 1) ais.step(t, own, ships);
@@ -337,7 +339,8 @@ test('AIS activation: a Class B fishing craft or a slow one at 1.5 NM, not 3; a 
   assert.ok(abeam.netBuoy && ahead.netBuoy && !by('ZHEPUYU 6789').netBuoy, 'the buoys known as such');
   assert.equal(abeam.state, 'sleeping', 'a net buoy at 1 NM abeam');
   assert.ok(ahead.dangerous && ahead.state === 'activated', 'one dead ahead, dangerous');
-  assert.ok(by('TRAINEE ONE').player && !by('BIG ONE').player, 'a trainee\'s ship');
-  for (const name of ['NET MARK 3', 'BUOY7', '48188-2', 'BUOY4 83%', '1234']) assert.ok(looksLikeNetBuoy(st(1, name, 'B', 'Other', 2)), name);
-  assert.ok(!looksLikeNetBuoy(st(1, 'NET MARK 3', 'A', 'Other', 2)) && !looksLikeNetBuoy(st(1, 'BUOY7', 'B', 'Other', 24)) && !looksLikeNetBuoy(st(1, 'SEA BREEZE', 'B', 'Other', 4)));
+  assert.ok(by('TRAINEE ONE').player && by('TRAINEE TWO').player && !by('BIG ONE').player, 'a trainee\'s ship, on a station and on the host');
+  for (const name of ['NET MARK 3', 'BUOY7', '48188-2', 'BUOY4 83%', '1234', '27012-4 61%']) assert.ok(looksLikeNetBuoy(st(1, name, 'B', 'Other', 2)), name);
+  for (const [name, cls, type, L] of [['NET MARK 3', 'A', 'Other', 2], ['BUOY7', 'B', 'Other', 24], ['SEA BREEZE', 'B', 'Other', 4], ['BUOYANT', 'B', 'Other', 6],
+    ['100% FUN', 'B', 'Other', 6], ['NET MARK 3', 'B', 'Pleasure craft', 6], ['BUOY7', 'B', 'Fishing', 5]]) assert.ok(!looksLikeNetBuoy(st(1, name, cls, type, L)), `${name} (${type})`);
 });

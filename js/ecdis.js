@@ -525,6 +525,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   root.addEventListener('pointerdown', (ev) => {
     if (!out.filter.hidden && !ev.target.closest('.ec-filter, [data-act="filter"]')) togglePanel('filter');
   });
+  // Tab out of the filter closes it too, leaving the focus where it went.
+  out.filter.addEventListener('focusout', (ev) => {
+    const to = ev.relatedTarget;
+    if (out.filter.hidden || !to || to.closest('.ec-filter, [data-act="filter"]')) return;
+    out.filter.hidden = true;
+    panelOpener = null;
+    syncForm();
+  });
 
   /* Chart interaction: drag to pan, wheel to change range, click to pick. */
   let drag = null;

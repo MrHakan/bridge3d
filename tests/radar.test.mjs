@@ -300,3 +300,71 @@ test('radar trails: true trails stay on the ground, relative ones on own ship; a
   assert.ok(rough.behindMover > 30, `a trail astern of the mover through the noise (${rough.behindMover} px)`);
   assert.ok(rough.all < tru.all * 3, `the noise leaves hardly any trail (${rough.all} px against ${tru.all} px without it)`);
 });
+
+test('radar trails: off then on starts afresh; hours on, a cell is not revived; at a high time factor they still form', () => {
+  const v = 10 * 0.514444;
+  const setup = () => {
+    const { radar, image } = radarInNode();
+    radar.setRange(3);
+    Object.assign(radar.state, { trails: 3, trailMode: 'T' });
+    const own = { e: 0, n: 0, heading: 0, spec: { L: 100 } };
+    const env = { own, heightAt: () => -50, antenna: 20, bridges: [], buoys: [], seaState: 0, rng: () => 0.5, targets: [] };
+    const mover = { e: -900, n: 700 };
+    /** Steps (s) with the mover making 10 kn east (or none), own ship still. */
+    // Eight movers round the compass at 1 NM (with `ring`), all making 10 kn east.
+    const ringAt = Array.from({ length: 8 }, (_, i) => ({ e: Math.sin(i * Math.PI / 4) * NM, n: Math.cos(i * Math.PI / 4) * NM }));
+    const self = {};
+    const run = (steps, withMover = true) => {
+      for (const dt of steps) {
+        mover.e += v * dt;
+        for (const p of ringAt) p.e += v * dt;
+        const at = self.ring ? ringAt : [mover];
+        env.targets = withMover ? at.map((p) => ({ e: p.e, n: p.n, ...shipEcho({ L: 80, B: 14, D: 8, T: 5 }, 90) })) : [];
+        radar.update(dt, env);
+      }
+    };
+    const teal = () => {
+      const d = image.data;
+      let c = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k + 2] > d[k] + 20 && d[k + 2] > 40) c++;
+      return c;
+    };
+    /** One antenna turn with a still echo at (e, n), then none. */
+    const blip = (e, n) => {
+      env.targets = [{ e, n, ...shipEcho({ L: 80, B: 14, D: 8, T: 5 }, 90) }];
+      for (let t = 0; t < 2.5; t += 0.1) radar.update(0.1, env);
+    };
+    return Object.assign(self, { radar, own, run, teal, blip });
+  };
+  const steps = (dt, seconds) => Array.from({ length: Math.round(seconds / dt) }, () => dt);
+  // Off for a turn, then on: no trail comes back from before.
+  const a = setup();
+  a.run(steps(0.1, 90));
+  assert.ok(a.teal() > 40, `a trail (${a.teal()} px)`);
+  a.radar.state.trails = 0;
+  a.run(steps(0.1, 3), false);
+  a.radar.state.trails = 3;
+  a.run(steps(0.1, 3), false);
+  assert.equal(a.teal(), 0, 'none revived after off and on');
+  // Away for two hours (past a 16-bit clock in tenths), then back over the same water: nothing there.
+  const b = setup();
+  b.run(steps(0.1, 90));
+  b.own.e = 40 * NM;
+  b.run([7200], false);
+  b.own.e = 0;
+  b.run(steps(0.1, 3), false);
+  assert.equal(b.teal(), 0, 'no trail two hours on');
+  // There, one sweep's echo on her old track (as noise would be) leaves none either.
+  b.blip(-900 + v * 45, 700);
+  b.run(steps(0.1, 3), false);
+  assert.equal(b.teal(), 0, 'an old trail\'s cell takes one echo for none');
+  // At x16: updates of 1.6, 1.6, 1.0 and 1.6 s (of the simulation) still correlate sweep to sweep.
+  const ring = (pattern) => {
+    const c = setup();
+    c.ring = true;
+    c.run(Array.from({ length: Math.round(96 / pattern.reduce((x, y) => x + y) * pattern.length) }, (_, i) => pattern[i % pattern.length]));
+    return c.teal();
+  };
+  const x1 = ring([0.1]), x16 = ring([1.6, 1.6, 1.0, 1.6]);
+  assert.ok(x16 > x1 * 0.6, `trails at x16 as at x1, all round (${x16} px against ${x1} px)`);
+});

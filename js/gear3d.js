@@ -349,11 +349,11 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
   const floatSegW = lite ? 4 : 5;
   const stowStakeGeo = track(mergeColoredGeos(THREE, [
     // Port & starboard slightly splayed bamboo/steel stakes driven through the float cluster
-    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: -0.11, tx: -0.92, ty: 0.92, color: 0xcab47e },
-    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: 0.11, tx: 0.92, ty: 0.92, color: 0x7e8a94 },
+    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: 0.11, tx: -0.92, ty: 0.92, color: 0xcab47e },
+    { geo: new THREE.CylinderGeometry(0.088, 0.115, 3.6, stakeSegs), rz: -0.11, tx: 0.92, ty: 0.92, color: 0x7e8a94 },
     // Dark steel collar bands near tops of stakes
-    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: -0.11, tx: -1.08, ty: 2.35, color: 0x22282e },
-    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: 0.11, tx: 1.08, ty: 2.35, color: 0x22282e },
+    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: 0.11, tx: -1.08, ty: 2.35, color: 0x22282e },
+    { geo: new THREE.CylinderGeometry(0.11, 0.11, 0.24, stakeSegs), rz: -0.11, tx: 1.08, ty: 2.35, color: 0x22282e },
     // Horizontal cross-tie spar linking the pair above the waterline
     { geo: new THREE.CylinderGeometry(0.055, 0.055, 1.95, 4), rz: Math.PI / 2, ty: 0.88, color: 0x5c4d38 },
     // Clustered net head floats riding the waterline between the stakes
@@ -407,14 +407,15 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
     color: 0xffffff, roughness: 0.58, metalness: 0.04, side: THREE.DoubleSide
   }));
   stowFlagMat.onBeforeCompile = (shader) => {
-    // Orange/black flags pass instanceColor with g > 0.25 (top orange, bottom black); red flags pass g <= 0.25 (solid red).
+    // Orange/black flags pass instanceColor with g > 0.05 (linear: orange 0.102, top orange, bottom black); red flags
+    // pass g <= 0.05 (linear 0.016, solid red).
     shader.vertexShader = shader.vertexShader.replace(
       '#include <color_vertex>',
       `#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR )
 \tvColor = vec4( 1.0 );
 #endif
 #ifdef USE_INSTANCING_COLOR
-\tfloat isTwoTone = step( 0.25, instanceColor.g );
+\tfloat isTwoTone = step( 0.05, instanceColor.g );
 \tvec3 bandCol = mix( vec3( 0.08, 0.09, 0.11 ), instanceColor.rgb, uv.x );
 \tvColor.rgb *= mix( instanceColor.rgb, bandCol, isTwoTone );
 #endif`
@@ -1245,18 +1246,18 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
       // Stow-net marker buoys: rebuild cached instances & flags ONLY when markerStamp changes.
       syncMarkers(opts?.markers ?? null, opts?.markerStamp ?? 0, opts?.windFrom ?? 30, camX, camZ, hasCam);
+      // A marker is drawn whole (float, pole and flag) or not at all: the pools may be full of nets.
+      let markersShown = 0;
       for (let i = 0; i < markerCount; i++) {
         const rec = markerCache[i];
-        if (floatCount < MAX_FLOATS) {
-          floatMesh.setMatrixAt(floatCount, rec.floatMat);
-          floatMesh.setColorAt(floatCount, rec.floatCol);
-          floatCount++;
-        }
-        if (wireCount < MAX_WIRES) {
-          wireMesh.setMatrixAt(wireCount, rec.poleMat);
-          wireMesh.setColorAt(wireCount, COL_MARKER_POLE);
-          wireCount++;
-        }
+        if (floatCount >= MAX_FLOATS || wireCount >= MAX_WIRES) break;
+        markersShown++;
+        floatMesh.setMatrixAt(floatCount, rec.floatMat);
+        floatMesh.setColorAt(floatCount, rec.floatCol);
+        floatCount++;
+        wireMesh.setMatrixAt(wireCount, rec.poleMat);
+        wireMesh.setColorAt(wireCount, COL_MARKER_POLE);
+        wireCount++;
         if (rec.hasAis) {
           if (floatCount < MAX_FLOATS) {
             floatMesh.setMatrixAt(floatCount, rec.aisBoxMat);
@@ -1270,6 +1271,9 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
           }
         }
       }
+      // Flags only on the poles drawn (the flags' instances follow the markers' order).
+      stowFlagMesh.count = markersShown;
+      stowFlagMesh.visible = markersShown > 0;
 
       // Release all transient candidate references so unused pool slots never retain old session visuals.
       for (let i = 0; i < candCount; i++) {

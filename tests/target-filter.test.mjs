@@ -21,7 +21,10 @@ test('target filter: off as it starts; on, it hides sleeping targets by range, C
   f.set({ rangeNm: Infinity, classB: true });
   v = f.apply(list);
   assert.deepEqual(v.shown.map((t) => t.id), ['far', 'near', 'slow', 'beyond'], 'Class B (the buoy too) hidden');
-  f.set({ classB: false, netBuoys: true, slow: true });
+  f.set({ classB: false, netBuoys: true });
+  v = f.apply(list);
+  assert.deepEqual(v.shown.map((t) => t.id), ['far', 'near', 'b', 'slow', 'beyond'], 'the net buoy hidden');
+  f.set({ slow: true });
   v = f.apply(list);
   assert.deepEqual(v.shown.map((t) => t.id), ['far', 'near', 'b', 'beyond'], 'the net buoy and the slow one hidden');
   assert.equal(v.hidden, 2);

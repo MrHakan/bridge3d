@@ -1324,7 +1324,8 @@ try {
       ss.step(1.2);
       return true;
     });
-    if (hasStow) {
+    assert.ok(hasStow, 'a stow-net group in Zhoushan, seed 3');
+    {
       await page.waitForFunction(() => bridge3d.view3d.gear.stowStakes > 0 && bridge3d.view3d.gear.stowFlags > 0, null, { timeout: T(5000) });
       const stow3d = await page.evaluate(() => ({
         boat: !!bridge3d.view3d.scene.scene.getObjectByName('stow_net'),

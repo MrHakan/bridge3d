@@ -112,6 +112,9 @@ test('net: Zhoushan\'s fleet on the wire: the host\'s Tier A whole, with gear, p
   assert.ok(fleet.length >= 6 && fleet.length <= 2 * AGENT_GUIDE.tierA, `Tier A (${fleet.length})`);
   assert.ok(fleet.every((s) => s.agent >= 1e9 && world.agents.groups.some((g) => g.members.some((m) => m.id === s.agent))), 'each one an agent');
   assert.ok(host.agents.remote && !world.agents.remote, 'the instructor\'s own view draws the fleet; the world takes it in');
+  // A stow-net string goes with its count of nets (none came near in this seed: one is made so).
+  const stow = fleet.find((s) => s.gear?.kind === 'nets');
+  stow.gear = { ...stow.gear, kind: 'stow', nets: 9 };
   world.shipsDelta();
   const list = world.shipsFull(), snap = world.snapshot(Math.round(world.time / STEP), 1, false);
   assert.equal(list.cut, undefined, 'the whole list goes');
@@ -127,6 +130,7 @@ test('net: Zhoushan\'s fleet on the wire: the host\'s Tier A whole, with gear, p
     assert.equal(s.gear.kind, h.gear.kind);
     near(s.gear.length, h.gear.length, 0.5, 'gear length');
     if (h.gear.bearing !== undefined) near(s.gear.bearing, h.gear.bearing, 0.05, 'net bearing');
+    assert.equal(s.gear.nets, h.gear.nets, `${h.spec.name}'s nets`);
     assert.equal(s.pair, h.pair, 'her mate');
     assert.equal(s.entryId, h.entryId, `${h.spec.name}'s lights`);
   }

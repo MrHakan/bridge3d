@@ -12,7 +12,8 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
 // 6: the fleet's agents (js/fleet-agents.js): a vessel the host's traffic takes from them carries her
 //    agent's id, so every station leaves that craft out of the fleet it draws; stow nets as a gear.
-export const NET_VERSION = 6;
+// 7: a stow-net string carries how many nets it has, so every station draws the host's.
+export const NET_VERSION = 7;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -148,10 +149,12 @@ export function encodeShip(ship) {
   };
   // Ships that do not move are placed here once; the snapshot carries only the ones that do.
   if (out.mode === 'anchored' || out.mode === 'moored') out.pose = encodePose(ship);
-  // A fishing fleet vessel (js/fishing.js): her gear (kind, length, bearing of a net) and her mate.
+  // A fishing fleet vessel (js/fishing.js): her gear (kind, length, bearing of a net), her mate, and a
+  // stow-net string's count of nets.
   const g = ship.fleet ? ship.gear : null, kind = g ? GEAR_KINDS.indexOf(g.kind) : -1;
   if (kind >= 0 && Number.isFinite(g.length)) {
     out.fl = [kind, Math.round(g.length), Number.isFinite(g.bearing) ? Math.round(g.bearing * 10) % 3600 : -1, ship.pair ?? 0];
+    if (isInt(g.nets, 1, MAX_NETS)) out.fl.push(g.nets);
   }
   // One of the fleet's agents in the host's traffic (Tier A): her agent's id.
   if (ship.fleet && isAgent(ship.agent)) out.ag = ship.agent;
@@ -161,6 +164,8 @@ export function encodeShip(ship) {
   return out;
 }
 
+/** The most nets a stow-net string carries on the wire. */
+const MAX_NETS = 32;
 /** The fishing gear kinds a fleet vessel can carry, by their wire code (append only). */
 const GEAR_KINDS = Object.freeze(['trawl', 'nets', 'stow']);
 /** The fleet's agents' ids (js/fleet-agents.js: 1e9 + twice a group's key + her place in it). */
@@ -208,10 +213,12 @@ export function decodeShip(m) {
   if (!Object.hasOwn(STATUSES, ship.status)) ship.status = 'underway';
   if (m.fl !== undefined) {
     const f = m.fl;
-    if (!Array.isArray(f) || f.length !== 4 || !isInt(f[0], 0, GEAR_KINDS.length - 1) || !isInt(f[1], 0, 5000) || !isInt(f[2], -1, 3599) || !(f[3] === 0 || isId(f[3]))) return null;
+    if (!Array.isArray(f) || (f.length !== 4 && f.length !== 5) || !isInt(f[0], 0, GEAR_KINDS.length - 1) || !isInt(f[1], 0, 5000) || !isInt(f[2], -1, 3599) || !(f[3] === 0 || isId(f[3]))
+      || (f.length === 5 && !isInt(f[4], 1, MAX_NETS))) return null;
     ship.fleet = true;
     ship.gear = { kind: GEAR_KINDS[f[0]], length: f[1] };
     if (f[2] >= 0) ship.gear.bearing = f[2] / 10;
+    if (f.length === 5) ship.gear.nets = f[4];
     if (f[3] !== 0) ship.pair = f[3];
   }
   if (m.ag !== undefined) {
