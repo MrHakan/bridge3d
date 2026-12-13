@@ -1,7 +1,7 @@
 // VTS reporting (js/vts.js): the Turkish Straits VTS sectors and the reports she gives them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { vtsSector, createVts, vtsRows, vtsTask, VTS_GUIDE, VTS_AREAS } from '../js/vts.js';
+import { vtsSector, vtsChannel, createVts, vtsRows, vtsTask, VTS_GUIDE, VTS_AREAS } from '../js/vts.js';
 import { createDsc } from '../js/gmdss/dsc.js';
 
 test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
@@ -23,13 +23,13 @@ test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
   assert.equal(at('canakkale', 40.12, 26.38), 'NARA');
   assert.equal(at('canakkale', 40.03, 26.24), 'KUMKALE');
   assert.equal(vtsSector('fictional', 40, 26), null);
-  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale']);
+  assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar']);
 });
 
 function rig({ lat = 41.08, lon = 29.06, mode = 'reports', area = 'istanbul', dscMode = 'off' } = {}) {
   let time = 0, over = false;
   const clock = () => time;
-  const dsc = createDsc({ seed: 3, mode: dscMode, at: { lat, lon }, areaId: area, clock, over: () => over, workCh: vtsSector(area, lat, lon)?.ch ?? 12 });
+  const dsc = createDsc({ seed: 3, mode: dscMode, at: { lat, lon }, areaId: area, clock, over: () => over, workCh: vtsChannel(area, lat, lon) ?? 12 });
   const vts = createVts({ areaId: area, mode, at: { lat, lon }, dsc, seed: 3, clock, over: () => over });
   const pos = { lat, lon };
   const run = (s) => { const end = time + s; while (time < end - 1e-9) { time += 0.5; dsc.step(0.5, pos); vts?.step(0.5, pos); } };
@@ -206,4 +206,64 @@ test('a report not due before the run ended is not failed', () => {
   assert.equal(rs[0].pass, true);
   assert.equal(rs[1].pass, null);
   assert.equal(rs[1].value, 'The run ended before the report was due');
+});
+
+test('GIBREP: no report west of 005°58′W; eastbound across it to Tangier on 69, westbound across 005°15′W to Tarifa on 10', () => {
+  const at = (lat, lon) => vtsSector('gibraltar', lat, lon)?.name;
+  assert.equal(at(35.886, -5.99), 'ATLANTIC');
+  assert.equal(at(35.93, -5.70), 'TANGIER');
+  assert.equal(at(36.00, -5.20), 'MEDITERRANEAN');
+  assert.equal(vtsChannel('gibraltar', 35.886, -5.99), 69, 'she keeps the next station\'s channel');
+  assert.equal(vtsChannel('istanbul', 41.03, 29.01), 13);
+  assert.equal(vtsChannel('fictional', 40, -20), null);
+  assert.equal(rig({ dscMode: 'receive', area: 'gibraltar', lat: 35.886, lon: -5.99 }).dsc.channel, 69, 'the DSC drills start on Tangier\'s channel');
+  const r = rig({ area: 'gibraltar', lat: 35.886, lon: -5.99 });
+  assert.deepEqual(r.vts.sectors.map((s) => [s.call, s.ch]), [['TANGIER TRAFFIC', 69], ['TARIFA TRAFFIC', 10]]);
+  assert.equal(r.vts.visits.length, 0);
+  assert.equal(r.dsc.templates().vts, '', 'nothing to report outside the area');
+  assert.match(vtsTask(r.vts), /005°58′W, report to TANGIER TRAFFIC on channel 69.*TARIFA TRAFFIC on channel 10 at 005°15′W/);
+  // A call before the area: told to report on entering it.
+  r.dsc.setChannel(69);
+  r.dsc.transmit(`TANGIER TRAFFIC, THIS IS ${r.dsc.id.name}. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /YOU ARE OUTSIDE THE GIBREP AREA\. REPORT ON ENTERING IT/);
+  assert.equal(r.dsc.rtLog.at(-1).from, 'TANGIER TRAFFIC');
+  // Across 005°58′W: a visit to Tangier Traffic; the report on 69.
+  r.go([35.895, -5.95]);
+  assert.equal(r.vts.sector.name, 'TANGIER');
+  assert.match(r.dsc.templates().vts, new RegExp(`^TANGIER TRAFFIC TANGIER TRAFFIC, THIS IS ${r.dsc.id.name}, CALL SIGN ${r.dsc.id.callSign}\\. GIBREP REPORT, POSITION 35°54'N 005°57'W\\. OVER\\.$`));
+  // On Tarifa's channel she is sent to Tangier.
+  r.dsc.setChannel(10);
+  r.dsc.transmit(`TARIFA TRAFFIC, THIS IS ${r.dsc.id.name}. OVER.`);
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /EASTBOUND, YOU REPORT TO TANGIER TRAFFIC\. CALL TANGIER TRAFFIC ON CHANNEL 69/);
+  r.dsc.setChannel(69);
+  r.report();
+  r.run(20);
+  assert.match(r.dsc.rtLog.at(-1).text, /TANGIER TRAFFIC\. ROGER, REPORT RECEIVED\. KEEP LISTENING WATCH ON CHANNEL 69/);
+  const rs = rows(r);
+  assert.equal(rs[0].pass, true);
+  assert.match(rs[0].label, /^GIBREP report to TANGIER TRAFFIC on channel 69 within 3 minutes of crossing 005°58′W/);
+  assert.match(rs[0].value, /^Reported after \d+ s$/);
+  assert.equal(r.vts.visits[0].elsewhere, 1);
+  // Out past 005°15′W: the area left, no watch kept beyond it.
+  r.run(300);
+  r.go([36.0, -5.30], [36.0, -5.20]);
+  assert.equal(r.vts.sector.name, 'MEDITERRANEAN');
+  const total = r.vts.watch.total;
+  r.run(120);
+  assert.equal(r.vts.watch.total, total);
+  r.end();
+  assert.equal(rows(r, true).at(-1).pass, true);
+  // Westbound, from the Mediterranean across 005°15′W: Tarifa Traffic on 10.
+  const w = rig({ area: 'gibraltar', lat: 36.0, lon: -5.20 });
+  w.go([36.0, -5.30]);
+  assert.equal(w.vts.sector.name, 'TARIFA');
+  assert.equal(w.vts.visits[0].call, 'TARIFA TRAFFIC');
+  w.dsc.setChannel(10);
+  w.report();
+  w.run(20);
+  assert.equal(w.dsc.rtLog.at(-1).from, 'TARIFA TRAFFIC');
+  assert.match(rows(w)[0].label, /TARIFA TRAFFIC on channel 10 within 3 minutes of crossing 005°15′W/);
+  assert.equal(rows(w)[0].pass, true);
 });

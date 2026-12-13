@@ -217,3 +217,12 @@ test('in a session: the receive drill puts the vessel in distress on the chart a
   assert.equal(off.dsc.rx.length, 0);
   assert.ok(!assess(off).some((r) => r.id.startsWith('dsc-')));
 });
+
+test('the Strait of Gibraltar: Tarifa Traffic keeps the DSC watch for MRCC Tarifa; the casualty is a Spanish fishing vessel', () => {
+  const d = createDsc({ seed: 4, mode: 'receive', at: { lat: 35.93, lon: -5.70 }, areaId: 'gibraltar', casualtyAt: { lat: 35.97, lon: -5.62 } });
+  assert.equal(d.cs.name, 'TARIFA TRAFFIC');
+  assert.equal(d.cs.mmsi, '002240994');
+  assert.equal(d.mrcc, 'MRCC TARIFA');
+  assert.match(String(d.casualty.mmsi), /^224\d{6}$/);
+  assert.ok(['NUEVO SAN PEDRO', 'HERMANOS PEREZ', 'VIRGEN DEL MAR', 'PUNTA PALOMA'].includes(d.casualty.name), d.casualty.name);
+});

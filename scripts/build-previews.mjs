@@ -9,6 +9,8 @@
 //   its own coastline inside it (the overview's 1:10m land closes the narrows).
 // - The fictional strait's inset: its own land, traffic separation scheme and
 //   deep-water routes, from data/areas/fictional.json (local metres).
+// - The insets of areas far off the overview (the Strait of Gibraltar): the
+//   frame, its own coastline and its traffic lanes, as latitude and longitude.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createProjection } from '../js/chart/geo.js';
@@ -94,12 +96,23 @@ function overviewLand(geojson) {
 }
 
 /** A strait's own coastline in its frame, as rings of [lon, lat, …] (Natural Earth closes the narrows). */
-function straitLand(chart) {
+function straitLand(chart, tol = 60, minArea = 1e-6) {
   const p = createProjection(chart.origin.lat, chart.origin.lon);
   return chart.land
-    .map((flat) => simplifyRing(pairs(flat), 60).map(([e, n]) => { const [lat, lon] = p.toLatLon(e, n); return [lon, lat]; }))
-    .filter((r) => r.length >= 3 && Math.abs(area(r)) > 1e-6)
+    .map((flat) => simplifyRing(pairs(flat), tol).map(([e, n]) => { const [lat, lon] = p.toLatLon(e, n); return [lon, lat]; }))
+    .filter((r) => r.length >= 3 && Math.abs(area(r)) > minArea)
     .map((r) => flatten(r, 1e4));
+}
+
+/** An area far off the overview, for its inset: its frame, coastline and traffic lanes (lon, lat). */
+function farInset(chart) {
+  const p = createProjection(chart.origin.lat, chart.origin.lon);
+  const ll = (flat) => pairs(flat).map(([e, n]) => { const [lat, lon] = p.toLatLon(e, n); return [lon, lat]; });
+  return {
+    frame: frameOf(chart),
+    land: straitLand(chart, 250, 2e-5),
+    lanes: chart.tss.lanes.map((l) => ({ direction: l.direction, line: flatten(simplify(ll(l.line), 0.004), 1e3) }))
+  };
 }
 
 /** A strait's frame: its chart's bounds as [west, south, east, north]. */
@@ -134,10 +147,11 @@ export function buildPreviews({ land }) {
   const read = (id) => JSON.parse(readFileSync(`${AREA_DIR}/${id}.json`));
   return {
     note: 'Start-screen previews; built by scripts/build-previews.mjs. Not for navigation.',
-    attribution: 'Overview land: Natural Earth (public domain). Strait frames: the areas\' own charts.',
+    attribution: 'Overview land: Natural Earth (public domain). Strait frames and insets: the areas\' own charts.',
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
+    insets: { gibraltar: farInset(read('gibraltar')) },
     fictional: fictionalInset(read('fictional'))
   };
 }

@@ -23,7 +23,8 @@ fetch() {  # name query min-bytes
 fetch coast "[out:json][timeout:200];way[\"natural\"=\"coastline\"]($BBOX);out geom;" 100000
 fetch seamarks "[out:json][timeout:200];(node[\"seamark:type\"]($BBOX);way[\"seamark:type\"]($BBOX);relation[\"seamark:type\"]($BBOX););out geom;" 10000
 fetch structures "[out:json][timeout:200];(way[\"man_made\"=\"bridge\"]($BBOX);node[\"man_made\"=\"lighthouse\"]($BBOX);way[\"man_made\"=\"lighthouse\"]($BBOX);way[\"man_made\"~\"pier|breakwater|groyne\"]($BBOX););out geom;" 2000
-code=$(curl -s -m 180 -o emodnet.tif -w "%{http_code}" "https://ows.emodnet-bathymetry.eu/wcs?service=WCS&version=1.0.0&request=GetCoverage&coverage=emodnet:mean&crs=EPSG:4326&bbox=$W,$S,$E,$N&format=image/tiff&resx=0.00104166667&resy=0.00104166667")
+# WCS 2.0.1 (the service dropped 1.0.0): the DTM at its native 1/16 arc-minute, with land heights.
+code=$(curl -s -m 240 -o emodnet.tif -w "%{http_code}" "https://ows.emodnet-bathymetry.eu/wcs?service=WCS&version=2.0.1&request=GetCoverage&coverageId=emodnet__mean&subset=Lat($S,$N)&subset=Long($W,$E)&format=image/tiff")
 echo "emodnet -> $code $(wc -c < emodnet.tif)"
 echo "{\"bbox\":[$S,$W,$N,$E],\"fetched\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > meta.json
 echo fetch-all-done

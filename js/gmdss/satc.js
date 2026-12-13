@@ -140,24 +140,28 @@ export function satcDate(seed) {
 /**
  * The run's EGC traffic for where she is: the NAVAREA and METAREA, the MRCC and the positions.
  * Marmara and the Turkish straits are in NAVAREA III (Spain) and METAREA III (Greece); the
- * fictional waters lie in the Atlantic by the Azores, NAVAREA II and METAREA II (France).
+ * fictional waters lie in the Atlantic by the Azores, NAVAREA II and METAREA II (France). The
+ * Strait of Gibraltar (west of 0°) is NAVAREA III's and METAREA III's western end, MRCC Tarifa's.
  */
 export function egcPlan(lat, lon, { drill = false, seed = 1 } = {}) {
   const r = mulberry32((seed ^ 0xe9c) >>> 0);
-  const med = lon > 10;
-  const nav = med ? 'NAVAREA III' : 'NAVAREA II', met = med ? 'METAREA III' : 'METAREA II';
+  const med = lon > 10, spain = !med && lon > -10;
+  const nav = med || spain ? 'NAVAREA III' : 'NAVAREA II', met = med || spain ? 'METAREA III' : 'METAREA II';
   const n = (a, b) => a + Math.floor(r() * (b - a));
   // Positions in open water: central Marmara; the Black Sea off Şile or the Aegean east of
-  // Limnos; in the Atlantic, offsets from the area's origin clear of the Azores.
-  const derelict = med ? [40.75, 28.0] : [lat - 0.3, lon - 0.6];
-  // Off Şile in the Black Sea; west of Bozcaada (MRCC Ankara's waters, clear of Limnos).
-  const relay = !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
-  const mrcc = med ? 'MRCC ANKARA' : 'MRCC DELGADA';
+  // Limnos; the Alboran Sea east of the strait; in the Atlantic, offsets from the area's origin
+  // clear of the Azores.
+  const derelict = med ? [40.75, 28.0] : spain ? [36.05, -4.6] : [lat - 0.3, lon - 0.6];
+  // Off Şile in the Black Sea; west of Bozcaada (MRCC Ankara's waters, clear of Limnos); in the
+  // Gulf of Cádiz (MRCC Tarifa's).
+  const relay = spain ? [36.2, -6.6] : !med ? [lat - 0.6, lon + 0.2] : lat > 40.8 ? [41.45, 29.6] : [39.83, 25.83];
+  const mrcc = med ? 'MRCC ANKARA' : spain ? 'MRCC TARIFA' : 'MRCC DELGADA';
   const metNr = n(100, 900), navNr = n(100, 999);
+  const waters = med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : spain ? 'ALBORAN' : 'AZORES';
   const list = [
     {
       at: 60, priority: 'safety', kind: 'met', id: `${met} ${metNr}`, from: met,
-      text: `${met} WARNING NR ${metNr}. ${med ? (lat > 40.5 ? 'MARMARA' : 'NORTH AEGEAN') : 'AZORES'}: ${med ? 'NORTHEASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
+      text: `${met} WARNING NR ${metNr}. ${waters}: ${med ? 'NORTHEASTERLY' : spain ? 'EASTERLY' : 'SOUTHWESTERLY'} 6 TO 7, LOCALLY GALE 8 LATER. SEA ROUGH. VISIBILITY MODERATE IN SHOWERS.`
     },
     {
       at: 150, priority: 'safety', kind: 'nav', id: `${nav} ${navNr}/26`, from: nav,

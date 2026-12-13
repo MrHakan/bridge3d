@@ -23,6 +23,16 @@ test('the start chart frames every area, the straits where they lie and the trai
     assert.ok(L.frames[id].x > L.overview.x + L.overview.w);
   }
   assert.ok(L.frames.fictional.y + L.frames.fictional.h < L.frames.imazu.y);
+  // The Strait of Gibraltar in an inset in the overview's lower-left corner, at its own true shape, clear
+  // of the straits' frames and the scale bar.
+  const g = L.frames.gibraltar, [fw, fs, fe, fn] = previews.insets.gibraltar.frame;
+  assert.ok(g.far && inside(g, L.overview));
+  assert.ok(g.x - L.overview.x < 10 && L.overview.y + L.overview.h - (g.y + g.h) < 10, 'lower-left corner');
+  assert.ok(Math.abs(g.w / g.h - ((fe - fw) * Math.cos(((fs + fn) / 2) * Math.PI / 180)) / (fn - fs)) < 1e-9);
+  const apart = (a, b) => a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y;
+  assert.ok(apart(g, L.frames.canakkale) && apart(g, L.frames.istanbul));
+  assert.ok(g.x + g.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
+  assert.ok(g.w >= 80 && g.h >= 80, `${g.w}×${g.h}`);
   assert.equal(L.width, START_CHART.width);
 });
 
@@ -41,6 +51,8 @@ test('previews.json stays small and carries each strait\'s own coastline and the
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
   assert.ok(size < 40_000, `${size} bytes`);
   assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0);
+  assert.ok(previews.insets.gibraltar.land.length > 0);
+  assert.deepEqual(previews.insets.gibraltar.lanes.map((l) => l.direction).sort(), ['north', 'south']);
   assert.equal(previews.fictional.tss.deepWater.length, 2);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /'\.\/data\/areas\/previews\.json'/);
