@@ -1721,7 +1721,8 @@ try {
     assert.match(await page.textContent('#satc .satc-pre[data-priority="distress"]'), /MRCC ANKARA/);
     await run(2);
     await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'egc-distress' && (a.state === 'unack' || a.state === 'rectified')), null, { timeout: T(5000) });
-    assert.equal(await page.isHidden('#gmdss-pip'), true);
+    // The pip is painted with the next frame: waited for, not read at once.
+    await page.waitForSelector('#gmdss-pip', { state: 'hidden', timeout: T(5000) });
     // The distress button: nothing without the cover lifted.
     assert.equal(await page.isDisabled('#satc .satc-distress'), true);
     await page.click('#btn-debrief');
