@@ -476,19 +476,26 @@ The receiver listens on 518 kHz. **F1 Messages** lists what it printed, each
 message framed `ZCZC B1B2B3B4 … NNNN`: B1 is the station, B2 the subject and
 B3B4 the serial. **F2 Setup** picks the stations and subjects to accept. A
 (navigational warnings), B (meteorological warnings), D (search and rescue) and
-L cannot be rejected, as MSC.1/Circ.1403/Rev.2 requires. A D message sounds the
-alarm until it is read. From the Turkish straits the receiver hears Istanbul
-(D), Samsun (E), Antalya (F), Izmir (I), Varna (J) and Limnos (L); their letters
-and slots come from the ITU list of NAVTEX stations. Istanbul's broadcast
-carries the forecast and the warnings in force. The fictional strait has a
-station of its own, X. The 490 kHz national service is not modelled.
+L cannot be rejected, as MSC.1/Circ.1403/Rev.2 requires, and a message
+numbered 00 is printed whatever the setting. A D message sounds the alarm until
+it is read. In the Bosphorus the receiver is in range of Istanbul (D), Varna
+(J), Limnos (L), Izmir (I), Samsun (E) and Antalya (F); in the Dardanelles of all
+but Samsun. Their letters and slots come from the ITU list of NAVTEX stations.
+Istanbul's broadcast (ISTANBUL TURK RADIO) carries the forecast and the warnings
+in force, worded and numbered as Turkish NAVTEX warnings are. The fictional
+strait has a station of its own, X. The 490 kHz national service is not
+modelled.
 
 **NAVTEX: maritime safety information** in New session (solo) makes the run's
-messages real. A drifting container, partly submerged, is reported on her
-passage. It is in the water, drifting with the current since it was reported,
-and shows on the radar as a weak echo. A light on her passage is reported unlit
+messages real. A drifting container, partly submerged, is reported beside her
+passage plan, close enough that holding the plan passes it too close. It is in
+the water, drifting with the current since it was reported. On the radar it is a
+weak echo that comes and goes from scan to scan, lost beyond about 2 NM in a
+calm sea and nearer as the sea rises. A light on her passage is reported unlit
 and is dark in the 3D view; the chart still shows it. A SAR message comes in a
-few minutes later. The debrief checks that the warning was read before she came
+few minutes later, its casualty at sea on the chart. In the open sea there is
+no light to report; the container lies ahead on her heading. The drill is off in
+familiarisation. The debrief checks that the warning was read before she came
 within a mile of the container, that she passed it 150 m or more off (hull to
 container), and that the SAR alarm was answered and the message read within 2
 minutes.

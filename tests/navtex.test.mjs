@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { assess, briefing } from '../js/exercise.js';
+import { openSeaChart } from '../js/areas/areas.js';
+import { laneRoute } from '../js/route.js';
 import {
-  createNavtex, stationsFrom, lastSlot, navtexRows, NAVTEX_GUIDE, NAVTEX_LOCKED, NAVTEX_STATIONS
+  createNavtex, stationsFrom, lastSlot, navtexRows, ntxPos, ntxText, NAVTEX_GUIDE, NAVTEX_LOCKED, NAVTEX_STATIONS
 } from '../js/gmdss/navtex.js';
 
 function load(id) {
+  if (id === 'imazu') { const c = openSeaChart(); return makeArea(c, new Int16Array(c.grid.cols * c.grid.rows).fill(-60 / c.grid.scale)); }
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
@@ -38,7 +41,7 @@ test('the receiver: messages framed ZCZC … NNNN, A/B/D/L cannot be rejected, a
   assert.deepEqual(nav.messages.map((m) => m.kind).sort(), ['far', 'forecast']);
   assert.ok(nav.messages.every((m) => m.stored && m.readAt === null && m.at < 0));
   const f = nav.frame(nav.messages[0]);
-  assert.match(f, /^ZCZC D[AE]\d\d\n\d{4} UTC\nNAVTEX ISTANBUL\n/);
+  assert.match(f, /^ZCZC D[AE]\d\d\n\d{6} UTC [A-Z]{3} \d\d\nISTANBUL TURK RADIO\n/);
   assert.match(f, /\nNNNN$/);
   for (const l of NAVTEX_LOCKED) assert.equal(nav.toggleSubject(l), false);
   assert.equal(nav.toggleSubject('E'), true);
@@ -109,7 +112,6 @@ test('the run\'s warning: the container lies on her passage ahead, drifts with t
 test('passed clear: the berth is measured hull to container; the warning read too late fails', () => {
   let t = 0;
   const nav = createNavtex({ seed: 3, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, clock: () => t });
-  nav.hazardDrift = 0;
   const own = { e: 260, n: -3000, heading: 0, spec: { L: 180, B: 30 } };
   const run = (s) => { for (let i = 0; i < s; i++) { t += 1; own.n += 5; nav.step(1, { own }); } };
   run(1000);
@@ -129,4 +131,94 @@ test('NAVTEX off: no container, no unlit light, no debrief rows; the routine bro
   assert.equal(s.navtex.unlit, null);
   assert.ok(s.navtex.messages.length >= 2);
   assert.deepEqual(navtexRows(s.navtex, { over: true }), []);
+});
+
+/** Distance of (e, n) from a route's legs, + to starboard. */
+function offRoute(route, e, n) {
+  let best = { d: Infinity };
+  for (const leg of route.legs) {
+    const a = route.waypoints[leg.from], de = e - a.e, dn = n - a.n;
+    const t = Math.max(0, Math.min(leg.length, de * leg.ue + dn * leg.un));
+    const ce = a.e + leg.ue * t, cn = a.n + leg.un * t, d = Math.hypot(e - ce, n - cn);
+    if (d < best.d) best = { d, side: Math.sign(de * leg.un - dn * leg.ue) || 1, xtd: leg.xtdM };
+  }
+  return best;
+}
+
+test('the container beside her plan in every area: held on the plan she passes it too close; the berth fits inside the XTD limit', () => {
+  for (const id of ['istanbul', 'canakkale', 'fictional', 'imazu']) {
+    const area = load(id);
+    for (const seed of [1, 7, 23, 101, 4242, 90001]) {
+      for (const ship of ['container', 'tanker', 'bulk']) {
+        const s = createSession(area, { seed, navtex: 'warning', density: 'light', ship });
+        const h = s.navtex.hazard;
+        assert.ok(h, `${id} ${seed}: a container`);
+        assert.ok(!s.scenario.isLand(h.e, h.n) && area.depthAt(h.e, h.n) > s.own.spec.T + 4, `${id} ${seed} ${ship}: deep water`);
+        const route = laneRoute(area, s.own, { direction: s.scenario.routeDirection ?? 'north' });
+        const o = offRoute(route, h.e, h.n);
+        const B = s.own.spec.B ?? s.own.spec.L * 0.16;
+        // On the plan: hull to box under the guide's berth. Clear by the berth: inside the leg's XTD.
+        assert.ok(o.d - B / 2 - 4 < NAVTEX_GUIDE.clearM, `${id} ${seed} ${ship}: ${Math.round(o.d)} m off the plan`);
+        assert.ok(NAVTEX_GUIDE.clearM + B / 2 + 4 - o.d <= o.xtd, `${id} ${seed} ${ship}: needs ${Math.round(NAVTEX_GUIDE.clearM + B / 2 + 4 - o.d)} m, XTD ${o.xtd}`);
+        // The SAR casualty at sea on the chart.
+        const sar = s.navtex.plan.find((p) => p.kind === 'sar');
+        const m = /IN POSITION (\d\d) (\d\d\.\d\d) ([NS]) - (\d{3}) (\d\d\.\d\d) ([EW])/.exec(sar.text);
+        assert.ok(m, sar.text);
+        const lat = (+m[1] + m[2] / 60) * (m[3] === 'S' ? -1 : 1), lon = (+m[4] + m[5] / 60) * (m[6] === 'W' ? -1 : 1);
+        const [e, n] = area.projection.toEN(lat, lon);
+        assert.ok(!s.scenario.isLand(e, n), `${id} ${seed}: SAR position at sea`);
+      }
+    }
+  }
+});
+
+test('reported where it was a quarter of an hour before, carried to where it lies; no jump at the first step', () => {
+  const s = createSession(load('istanbul'), { seed: 7, navtex: 'warning', density: 'light' });
+  const h = s.navtex.hazard, e0 = h.e, n0 = h.n;
+  assert.ok(Math.hypot(h.rep.e - h.e, h.rep.n - h.n) > 100, 'the current carried it on');
+  s.step(0.25);
+  assert.ok(Math.hypot(h.e - e0, h.n - n0) < 5);
+});
+
+test('the SAR message: silencing the alarm is not reading it; B3B4 00 is printed whatever the setting', () => {
+  let t = 0;
+  const nav = createNavtex({ seed: 3, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, clock: () => t });
+  assert.ok(nav.toggleStation('D'));
+  const sar = nav.plan.find((p) => p.kind === 'sar');
+  while (t < sar.at + 1) { t += 1; nav.step(1); }
+  const m = nav.messages.find((x) => x.subject === 'D');
+  assert.ok(m, 'printed with Istanbul rejected');
+  assert.ok(nav.rejected.length > 0 || nav.messages.every((x) => x.subject === 'D' || x.stored));
+  t += 30; nav.ack();
+  t += 870; nav.read(m.uid);
+  const row = navtexRows(nav, { over: true, time: t }).find((r) => r.id === 'navtex-sar');
+  assert.equal(row.pass, false);
+  assert.match(row.value, /read after 90\d s/);
+  // Read inside the 2 minutes: passes.
+  let t2 = 0;
+  const b = createNavtex({ seed: 3, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, clock: () => t2 });
+  while (t2 < sar.at + 1) { t2 += 1; b.step(1); }
+  t2 += 60; b.read(b.messages.find((x) => x.subject === 'D').uid);
+  assert.equal(navtexRows(b, { over: true, time: t2 }).find((r) => r.id === 'navtex-sar').pass, true);
+});
+
+test('the warnings as Turkish NAVTEX writes them: numbered in order, positions, the date-time group, no Turkish letters', () => {
+  const nav = createNavtex({ seed: 5, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, unlit: { name: 'Kuruçeşme', chart: 'Fl G 3s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 13)) });
+  const nums = nav.plan.filter((p) => /N\/W : \d+\/26/.test(p.text)).map((p) => +/N\/W : (\d+)/.exec(p.text)[1]);
+  assert.equal(nums.length, 2);
+  assert.ok(nums[1] === nums[0] + 1, nums.join(' '));
+  const unlit = nav.plan.find((p) => p.kind === 'unlit');
+  assert.match(unlit.text, /KURUCESME LIGHT IN POSITION \d\d \d\d\.\d\d N - \d{3} \d\d\.\d\d E \(FL G 3S\) TEMPORARILY UNLIT\.\nCAUTION ADVISED\./);
+  assert.equal(ntxPos(41.0417, 29.02833), '41 02.50 N - 029 01.70 E');
+  assert.equal(ntxText('İzmir Körfezi'), 'IZMIR KORFEZI');
+  const m = nav.messages.find((x) => x.kind === 'unlit');
+  assert.match(nav.frame(m), /^ZCZC DA\d\d\n13\d{4} UTC DEC 26\nISTANBUL TURK RADIO\n/);
+  // The fictional strait's station X: its own slot, 03:50.
+  assert.equal(NAVTEX_STATIONS.find((s) => s.id === 'X').slot, 230);
+});
+
+test('familiarisation: no NAVTEX drill even with the option on', () => {
+  const s = createSession(load('istanbul'), { seed: 7, navtex: 'warning', familiarise: true });
+  assert.equal(s.navtex.drill, false);
+  assert.equal(s.navtex.hazard, null);
 });
