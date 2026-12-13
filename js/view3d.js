@@ -25,6 +25,7 @@ import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual } from './gear3d.js';
+import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 
 const RAD = Math.PI / 180;
@@ -164,7 +165,7 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   /** Swaps a ship's procedural hull for its textured model; lights and shapes keep their mounts. */
   function fitModel(v) {
-    if (v.model || !models?.size) return;
+    if (v.ship.hsc || v.model || !models?.size) return;
     const m = models.get(v.ship.spec.type);
     if (!m) return;
     for (const child of v.built.group.children) child.visible = false;
@@ -229,7 +230,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function createVisual(ship, isOwn = false) {
-    const built = buildShip(THREE, ship.spec, materials);
+    const built = ship.hsc ? buildHsc(THREE, ship.spec, materials, { lite: scene.lite }) : buildShip(THREE, ship.spec, materials);
     const holder = new THREE.Group();
     holder.add(built.group);
     root.add(holder);
@@ -452,7 +453,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       const item = wakePool[n] ?? (wakePool[n] = { x: 0, z: 0, heading: 0, speed: 0, length: 0, beam: 0, rot: 0, engine: 0 });
       const at = v?.at ?? s;
       item.x = -at.e; item.z = at.n; item.heading = at.heading * RAD;
-      item.speed = Math.max(0, kn); item.length = s.spec.L; item.beam = s.spec.B;
+      item.speed = Math.max(0, kn); item.length = s.spec.L;
+      item.beam = s.spec.B * (s.hsc ? 1 + 0.45 * smooth(12, 32, kn) : 1);
       item.rot = (v?.rot ?? 0) * RAD; item.engine = engine;
       n++;
     };
