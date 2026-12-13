@@ -35,8 +35,12 @@ export function createRemoteTraffic({ selfId = null } = {}) {
   function setStatus(ship, status) {
     if (!status || ship.status === status) return;
     ship.status = status;
-    ship.entryId = colregEntryId(ship.spec, status);
+    ship.entryId = entryOf(ship, status);
   }
+
+  /** Her lights' entry: the host's own (a drift-netter lying to her nets) while she keeps that status. */
+  const entryOf = (ship, status) =>
+    (ship.fixedEntry?.status === status ? ship.fixedEntry.entryId : colregEntryId(ship.spec, status));
 
   /** Where a ship's last fix puts her at station time `t`. */
   function reckon(ship, t) {
@@ -58,7 +62,7 @@ export function createRemoteTraffic({ selfId = null } = {}) {
 
   function addShip(ship) {
     if (ship.id === selfId || byId.has(ship.id)) return;
-    ship.entryId = colregEntryId(ship.spec, ship.status);
+    ship.entryId = entryOf(ship, ship.status);
     ship.seen = time;
     byId.set(ship.id, ship);
     // A ship with no position yet waits for the first snapshot that places her.

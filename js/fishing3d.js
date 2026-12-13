@@ -10,9 +10,10 @@
      · Near fleet vessels keep their full individual models and day shapes.
      · At night, ONE THREE.Points buffer (updated in place, zero per-frame
        allocations, no bloom/composer) renders the East China Sea "wall of
-       lights" for fleet vessels 2.5–12 NM out, and in Lite FX also batches
-       far fleet Rule 26 navigation lights so every vessel keeps its lights
-       at any range without burning per-sprite draw calls.
+       lights" crossfading smoothly from Rule 26 mast lights and fading out
+       before 11 km traffic retirement, and in Lite FX also batches far fleet
+       Rule 26 navigation lights so every vessel keeps its lights at any range
+       without burning per-sprite draw calls.
 
    Scene frame (js/colreg/scene.js): x = −east, y = up, z = north.
    ========================================================================== */
@@ -43,7 +44,12 @@ export const FLEET_HULL_PALETTE = Object.freeze([
 const MAX_FLEET_HULLS = 256;
 const MAX_LIGHT_POINTS = 768;
 const WALL_NEAR_M = 2.5 * NM;
-const WALL_FAR_M = 12 * NM;
+
+/** Distance envelope (m) for the night horizon wall: fades out before traffic retires opening vessels at 11 km. */
+export const WALL_ENVELOPE = Object.freeze({
+  fadeStartM: 8500,
+  farM: 10800
+});
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (a, b, x) => {
@@ -53,15 +59,59 @@ const smooth = (a, b, x) => {
 
 /**
  * Pure near/far LOD decision with hysteresis so a vessel cruising near the
- * cutoff never pops back and forth.
+ * cutoff never pops back and forth. Accepts either primitive `(distM, lite, wasFar)`
+ * (zero allocations in per-frame loops) or `{ lite, wasFar }` options.
  * @param {number} distM distance from camera in metres
- * @param {{ lite?: boolean, wasFar?: boolean }} [opts]
+ * @param {boolean | { lite?: boolean, wasFar?: boolean }} [liteOrOpts]
+ * @param {boolean} [wasFar]
  * @returns {boolean} true if the vessel should use the instanced far hull
  */
-export function selectFleetLod(distM, { lite = false, wasFar = false } = {}) {
-  const cutoff = lite ? FLEET_LOD.liteM : FLEET_LOD.fullM;
-  if (wasFar) return distM >= cutoff - FLEET_LOD.hysteresisM;
+export function selectFleetLod(distM, liteOrOpts = false, wasFar = false) {
+  let isLite = false;
+  let prevFar = false;
+  if (liteOrOpts && typeof liteOrOpts === 'object') {
+    isLite = !!liteOrOpts.lite;
+    prevFar = !!liteOrOpts.wasFar;
+  } else {
+    isLite = !!liteOrOpts;
+    prevFar = !!wasFar;
+  }
+  const cutoff = isLite ? FLEET_LOD.liteM : FLEET_LOD.fullM;
+  if (prevFar) return distM >= cutoff - FLEET_LOD.hysteresisM;
   return distM > cutoff;
+}
+
+/**
+ * Complementary crossfade weights between a Rule 26 light's real sprite and its
+ * distant horizon-wall point (`real + wall === 1` at every distance).
+ */
+export function wallCrossfadeWeights(distM, lightRangeM = 2 * NM) {
+  const wall = smooth(lightRangeM * 1.05, lightRangeM * 1.6, distM);
+  return { real: 1 - wall, wall };
+}
+
+/** Far distance fade for the horizon wall (1 up to 8.5 km, 0 by 10.8 km before 11 km retirement). */
+export function wallFarFade(distM) {
+  return 1 - smooth(WALL_ENVELOPE.fadeStartM, WALL_ENVELOPE.farM, distM);
+}
+
+/** Night-only intensity for the horizon wall and deck glow (depends only on darkness, not restricted vis). */
+export function wallNightIntensity(dayMix) {
+  return 1 - smooth(0.3, 0.9, dayMix);
+}
+
+/**
+ * Camera-space depth cutoff for far instanced hulls, matching Three.js linear fog
+ * (`vFogDepth = -mvPosition.z`) so hulls near screen edges do not vanish early.
+ */
+export function isFarHullVisible(viewDepth, fogFar, marginM = 60) {
+  if (!Number.isFinite(fogFar)) return true;
+  return viewDepth <= fogFar + marginM;
+}
+
+/** Projected CSS pixel size of a world-scale billboard at camera-space depth `viewDepth`. */
+export function pointSizePxFromDepth(worldScale, viewDepth, pxPerUnit) {
+  return clamp((worldScale / Math.max(1, viewDepth)) * pxPerUnit, 2.0, 64.0);
 }
 
 /** Deterministic hull palette colour for a fleet vessel. */
@@ -173,24 +223,25 @@ export function buildFleetHullGeometry(THREE) {
 
 const WALL_VERT = /* glsl */`
   attribute float aSize;
-  attribute vec3 aColor;
+  attribute vec4 aColor;
   uniform float uPixelRatio;
-  varying vec3 vColor;
+  varying vec4 vColor;
   void main() {
     vColor = aColor;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
-    gl_PointSize = clamp(aSize * uPixelRatio, 1.5, 42.0);
+    gl_PointSize = clamp(aSize * uPixelRatio, 1.5, 64.0 * uPixelRatio);
   }
 `;
 
 const WALL_FRAG = /* glsl */`
-  precision mediump float;
   uniform sampler2D uMap;
-  varying vec3 vColor;
+  varying vec4 vColor;
   void main() {
     vec4 tex = texture2D(uMap, gl_PointCoord);
-    gl_FragColor = vec4(vColor * tex.rgb, tex.a);
+    gl_FragColor = vec4(vColor.rgb * tex.rgb, vColor.a * tex.a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
@@ -244,11 +295,11 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   /* ── 2. Night "wall of lights" + Lite far Rule 26 batch (1 DC) ──────── */
 
   const ptPos = new Float32Array(MAX_LIGHT_POINTS * 3);
-  const ptCol = new Float32Array(MAX_LIGHT_POINTS * 3);
+  const ptCol = new Float32Array(MAX_LIGHT_POINTS * 4);
   const ptSize = new Float32Array(MAX_LIGHT_POINTS);
   const ptGeo = new THREE.BufferGeometry();
   const posAttr = new THREE.BufferAttribute(ptPos, 3);
-  const colAttr = new THREE.BufferAttribute(ptCol, 3);
+  const colAttr = new THREE.BufferAttribute(ptCol, 4);
   const sizeAttr = new THREE.BufferAttribute(ptSize, 1);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   colAttr.setUsage(THREE.DynamicDrawUsage);
@@ -270,6 +321,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     depthTest: false,
+    toneMapped: true,
     fog: false
   });
   const wallPoints = new THREE.Points(ptGeo, ptMat);
@@ -286,33 +338,62 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
   const _fwd = new THREE.Vector3();
   const _tmp = new THREE.Vector3();
   const _col = new THREE.Color();
+  const _losPt = [0, 0, 0];
   const _cGreen = new THREE.Color(LIGHT_COLOURS.green);
   const _cRed = new THREE.Color(LIGHT_COLOURS.red);
   const _cWhite = new THREE.Color(LIGHT_COLOURS.white);
   const _cDeck = new THREE.Color(0xfff0cc);
   const _palette = FLEET_HULL_PALETTE.map((hex) => new THREE.Color(hex));
 
+  // Pre-allocated reflection proxies for batched / handed-off Rule 26 lights (zero per-frame allocs).
+  const sprites = [];
+  const reflectProxies = Array.from({ length: MAX_LIGHT_POINTS }, () => {
+    const p = {
+      visible: true,
+      _x: 0, _y: 0, _z: 0,
+      material: { opacity: 0, color: new THREE.Color() },
+      getWorldPosition(target) { return target.set(p._x, p._y, p._z); }
+    };
+    return p;
+  });
+
   let farCount = 0;
   let nearCount = 0;
   let pointCount = 0;
+  let reflectCount = 0;
 
-  function emitPoint(x, y, z, r, g, b, sizePx) {
+  function emitPoint(x, y, z, r, g, b, a, sizePx) {
     if (pointCount >= MAX_LIGHT_POINTS) return;
     const i3 = pointCount * 3;
+    const i4 = pointCount * 4;
     ptPos[i3] = x;
     ptPos[i3 + 1] = y;
     ptPos[i3 + 2] = z;
-    ptCol[i3] = r;
-    ptCol[i3 + 1] = g;
-    ptCol[i3 + 2] = b;
+    ptCol[i4] = r;
+    ptCol[i4 + 1] = g;
+    ptCol[i4 + 2] = b;
+    ptCol[i4 + 3] = a;
     ptSize[pointCount] = sizePx;
     pointCount++;
+  }
+
+  function emitReflectProxy(x, y, z, opacity, color) {
+    if (reflectCount >= MAX_LIGHT_POINTS) return;
+    const proxy = reflectProxies[reflectCount++];
+    proxy._x = x;
+    proxy._y = y;
+    proxy._z = z;
+    proxy.material.opacity = opacity;
+    proxy.material.color.copy(color);
+    sprites.push(proxy);
   }
 
   function clear() {
     farCount = 0;
     nearCount = 0;
     pointCount = 0;
+    reflectCount = 0;
+    sprites.length = 0;
     hullMesh.count = 0;
     hullMesh.visible = false;
     ptGeo.setDrawRange(0, 0);
@@ -321,6 +402,7 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
 
   return {
     group,
+    sprites,
     get farCount() { return farCount; },
     get nearCount() { return nearCount; },
     get lightPoints() { return pointCount; },
@@ -337,29 +419,37 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
       const fogFar = opts.fogFar ?? 14000;
       const pixelRatio = opts.pixelRatio ?? 1;
       const viewHeight = opts.viewHeight ?? 768;
+      const lineOfSight = opts.lineOfSight ?? null;
+      const elapsed = opts.elapsed ?? 0;
 
       const camX = cam.position.x;
+      const camY = cam.position.y;
       const camZ = cam.position.z;
       cam.getWorldDirection(_fwd);
-      let fLen = Math.hypot(_fwd.x, _fwd.z);
+      const fLen = Math.hypot(_fwd.x, _fwd.z);
       const fx = fLen > 1e-4 ? _fwd.x / fLen : 0;
       const fz = fLen > 1e-4 ? _fwd.z / fLen : 1;
       // Right vector in XZ: (-fz, fx). Generous horizontal frustum margin to avoid edge pop.
       const halfFovRad = (cam.fov * 0.5) * RAD;
       const tanHalfV = Math.tan(halfFovRad);
       const tanHalfH = tanHalfV * (cam.aspect || 1.77) * 1.18 + 0.14;
-      // World-space glow sprite height -> screen pixels multiplier (matches THREE.Sprite).
+      // World-space glow sprite height -> screen CSS pixels multiplier (matches THREE.Sprite).
       const pxPerUnit = viewHeight / (2 * Math.max(0.05, tanHalfV));
       const fovBoost = Math.tan(21 * RAD) / Math.max(0.05, tanHalfV);
 
-      const lit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
-      const showWall = lit > 0.01;
+      const navLit = restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+      const wallLit = wallNightIntensity(dayMix);
+      const showNavBatch = isLite && navLit > 0.01;
+      const showWall = wallLit > 0.01;
       const showShapes = dayMix > 0.35;
 
       let instIdx = 0;
+      let deckChecks = 0;
       farCount = 0;
       nearCount = 0;
       pointCount = 0;
+      reflectCount = 0;
+      sprites.length = 0;
 
       for (const v of visuals.values()) {
         const s = v.ship;
@@ -369,24 +459,27 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
         const py = v.holder.position.y;
         const pz = v.holder.position.z;
         const dx = px - camX;
+        const dy = py - camY;
         const dz = pz - camZ;
         const d = Math.hypot(dx, dz);
+        const d3 = Math.hypot(dx, dy, dz);
 
-        const isFar = selectFleetLod(d, { lite: isLite, wasFar: !!v.fleetFar });
+        const isFar = selectFleetLod(d, isLite, !!v.fleetFar);
         v.fleetFar = isFar;
 
         // Toggle individual hull & day shapes vs instanced far hull.
         v.built.group.visible = !isFar;
         if (v.shapes) v.shapes.visible = !isFar && showShapes;
 
-        // Horizontal frustum cull for instanced hulls and horizon points.
+        // Horizontal frustum cull and camera-space depth (matches Three.js r185 linear fog).
         const ahead = dx * fx + dz * fz;
         const lat = Math.abs(-dx * fz + dz * fx);
         const inView = ahead > -60 && lat <= Math.max(0, ahead) * tanHalfH + 70;
+        const viewDepth = dx * _fwd.x + dy * _fwd.y + dz * _fwd.z;
 
         if (isFar) {
           farCount++;
-          if (inView && instIdx < MAX_FLEET_HULLS && d <= fogFar * 1.15) {
+          if (inView && instIdx < MAX_FLEET_HULLS && isFarHullVisible(viewDepth, fogFar)) {
             _scl.set(s.spec.B / REF_B, s.spec.L / REF_L, s.spec.L / REF_L);
             _m4.compose(v.holder.position, v.holder.quaternion, _scl);
             hullMesh.setMatrixAt(instIdx, _m4);
@@ -394,48 +487,131 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
             hullMesh.setColorAt(instIdx, _palette[seed % _palette.length]);
             instIdx++;
           }
-
-          // In Lite FX at night, batch far fleet Rule 26 sprites into the 1-DC Points layer
-          // so Rule 26 lights stay visible at any range while saving ~40 sprite draw calls.
-          if (isLite && showWall) {
-            v.holder.updateMatrixWorld(false);
-            for (let li = 0; li < v.lights.length; li++) {
-              const l = v.lights[li];
-              if (!l.sprite.visible) continue;
-              const o = l.sprite.material.opacity;
-              l.sprite.visible = false;
-              if (!inView || o <= 0.01) continue;
-              l.sprite.getWorldPosition(_tmp);
-              const ld = Math.max(10, cam.position.distanceTo(_tmp));
-              const sizePx = clamp((l.sprite.scale.x / ld) * pxPerUnit, 2.5, 36);
-              _col.copy(l.sprite.material.color);
-              emitPoint(_tmp.x, _tmp.y, _tmp.z, _col.r * o, _col.g * o, _col.b * o, sizePx);
-            }
-          }
         } else {
           nearCount++;
         }
 
-        // Night "wall of lights" (2.5–12 NM): iconic East China Sea fishing-fleet band on the horizon.
-        if (showWall && inView && d >= WALL_NEAR_M * 0.85 && d <= WALL_FAR_M) {
-          const nearFade = smooth(WALL_NEAR_M * 0.85, WALL_NEAR_M * 1.12, d);
-          const farFade = 1 - smooth(WALL_FAR_M * 0.72, WALL_FAR_M, d);
-          const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.65, fogFar * 1.35, d) : 1;
-          const intensity = lit * nearFade * farFade * fogFade;
-          if (intensity > 0.015) {
-            const topC = s.status === 'trawling' ? _cGreen : _cRed;
+        if (!showNavBatch && !showWall) continue;
+
+        const farFade = showWall ? wallFarFade(d) : 0;
+        const fogFade = Number.isFinite(fogFar) ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, d3) : 1;
+        const distGain = 1 - 0.55 * smooth(WALL_NEAR_M, WALL_ENVELOPE.farM, d);
+        const basePx = clamp((3.4 + 2.4 * distGain) * Math.sqrt(clamp(fovBoost, 0.7, 5.5)), 2.4, 15.0);
+        const wallGain = wallLit * farFade * fogFade * (0.48 + 0.42 * distGain);
+
+        let topLight = null;
+        let midLight = null;
+        let holderUpdated = false;
+        const lights = v.lights;
+
+        for (let li = 0; li < lights.length; li++) {
+          const l = lights[li];
+          const id = l.def?.id;
+          const isTop = id === 'allround-green' || id === 'allround-red';
+          const isMid = id === 'allround-white';
+          if (isTop) topLight = l;
+          else if (isMid) midLight = l;
+
+          const isPair = isTop || isMid;
+          const lRange = l.range || (2 * NM);
+          const wallW = (isPair && showWall) ? smooth(lRange * 1.05, lRange * 1.6, d3) : 0;
+          const realW = 1 - wallW;
+          const batchReal = showNavBatch && isFar && l.sprite.visible;
+
+          if (!batchReal && wallW <= 0) continue;
+
+          const sight = l.sight ?? 1;
+          const realA = l.sprite.visible ? l.sprite.material.opacity * sight : 0;
+          // Hand off to the 1-DC Points layer so a Rule 26 light is never drawn twice.
+          l.sprite.visible = false;
+
+          const wallA = (isPair && wallW > 0 && farFade > 0)
+            ? wallGain * wallW * sight * (isMid ? 0.92 : 1.0)
+            : 0;
+          const totalA = Math.min(1, realA + wallA);
+          if (totalA <= 0.015) continue;
+
+          if (!holderUpdated) {
+            v.holder.updateMatrixWorld(false);
+            holderUpdated = true;
+          }
+          l.sprite.getWorldPosition(_tmp);
+          _col.copy(l.sprite.material.color);
+
+          if (inView) {
+            const vz = (_tmp.x - camX) * _fwd.x + (_tmp.y - camY) * _fwd.y + (_tmp.z - camZ) * _fwd.z;
+            if (vz > 0.5) {
+              const pairBasePx = isMid ? basePx * 0.92 : basePx;
+              let sizePx;
+              if (realA <= 0.01) {
+                sizePx = pairBasePx;
+              } else {
+                const realPx = pointSizePxFromDepth(l.sprite.scale.x, vz, pxPerUnit);
+                sizePx = wallA <= 0.001 ? realPx : realPx * realW + pairBasePx * wallW;
+              }
+              emitPoint(_tmp.x, _tmp.y, _tmp.z, _col.r, _col.g, _col.b, totalA, sizePx);
+            }
+          }
+
+          if (realA >= 0.05) {
+            emitReflectProxy(_tmp.x, _tmp.y, _tmp.z, realA, _col);
+          }
+        }
+
+        // Fallback if a fleet visual has no mounted Rule 26 sprites (e.g. minimal mock visuals).
+        if (showWall && inView && farFade > 0 && !topLight && !midLight) {
+          const wallW = smooth(2 * NM * 1.05, 2 * NM * 1.6, d3);
+          const br = wallGain * wallW;
+          if (br > 0.015) {
             const scaleY = s.spec.L / REF_L;
-            const topY = py + 11.2 * scaleY;
-            const midY = py + 8.6 * scaleY;
+            const topY = py + 11.78 * scaleY;
+            const midY = py + 9.78 * scaleY;
+            let sight = 1;
+            if (lineOfSight) {
+              _losPt[0] = px; _losPt[1] = topY; _losPt[2] = pz;
+              sight = lineOfSight(_losPt, s) ? 1 : 0;
+            }
+            if (sight > 0) {
+              const vz = dx * _fwd.x + (topY - camY) * _fwd.y + dz * _fwd.z;
+              if (vz > 0.5) {
+                const topC = s.status === 'trawling' ? _cGreen : _cRed;
+                emitPoint(px, topY, pz, topC.r, topC.g, topC.b, br, basePx);
+                emitPoint(px, midY, pz, _cWhite.r, _cWhite.g, _cWhite.b, br * 0.92, basePx * 0.92);
+              }
+            }
+          }
+        }
+
+        // Warm working deck glow (Full FX, night-only, line-of-sight occluded).
+        if (!isLite && showWall && inView && farFade > 0) {
+          const pairRange = topLight?.range || midLight?.range || (2 * NM);
+          const pairWallW = smooth(pairRange * 1.05, pairRange * 1.6, d3);
+          if (pairWallW > 0.01) {
+            const scaleY = s.spec.L / REF_L;
             const deckY = py + 5.2 * scaleY;
-            const distGain = 1 - 0.55 * smooth(WALL_NEAR_M, WALL_FAR_M, d);
-            const basePx = clamp((3.4 + 2.4 * distGain) * Math.sqrt(clamp(fovBoost, 0.7, 5.5)), 2.4, 15.0);
-            const br = intensity * (0.48 + 0.42 * distGain);
-            // Rule 26 vertical pair (green-over-white or red-over-white) + warm working deck glow.
-            emitPoint(px, topY, pz, topC.r * br, topC.g * br, topC.b * br, basePx);
-            emitPoint(px, midY, pz, _cWhite.r * br * 0.92, _cWhite.g * br * 0.92, _cWhite.b * br * 0.92, basePx * 0.92);
-            if (!isLite) {
-              emitPoint(px, deckY, pz, _cDeck.r * br * 0.55, _cDeck.g * br * 0.55, _cDeck.b * br * 0.55, basePx * 1.15);
+            const topSight = topLight ? (topLight.sight ?? 1) : 1;
+            const midSight = midLight ? (midLight.sight ?? 1) : topSight;
+            let deckSight;
+            if (lineOfSight) {
+              if (v.deckSight === undefined || (elapsed >= v.deckSightNext && deckChecks < 8)) {
+                if (v.deckSight !== undefined || deckChecks < 8) {
+                  _losPt[0] = px; _losPt[1] = deckY; _losPt[2] = pz;
+                  v.deckSight = lineOfSight(_losPt, s) ? 1 : 0;
+                  v.deckSightNext = elapsed + 0.35 + ((s.id ?? 0) & 7) * 0.03;
+                  deckChecks++;
+                }
+              }
+              deckSight = v.deckSight !== undefined ? v.deckSight : midSight;
+            } else {
+              deckSight = topSight < midSight ? topSight : midSight;
+            }
+            if (topLight && midLight && topSight === 0 && midSight === 0) deckSight = 0;
+            const deckA = wallGain * pairWallW * deckSight * 0.55;
+            if (deckA > 0.015) {
+              const vzDeck = dx * _fwd.x + (deckY - camY) * _fwd.y + dz * _fwd.z;
+              if (vzDeck > 0.5) {
+                emitPoint(px, deckY, pz, _cDeck.r, _cDeck.g, _cDeck.b, deckA, basePx * 1.15);
+              }
             }
           }
         }
