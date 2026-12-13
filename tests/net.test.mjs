@@ -95,6 +95,41 @@ test('net codec: a ship is rebuilt on a station as the host built her', () => {
   assert.equal(moving.ais, null);
 });
 
+test('net: Zhoushan\'s fishing fleet reaches a station whole, with its gear, its pairs and a netter\'s lights', () => {
+  const zhoushan = load('zhoushan'), seed = 5, density = 'heavy';
+  const seats = createSeats({ seed, mid: zhoushan.chart.mid });
+  const world = createWorld({ area: zhoushan, seed, density, seats });
+  const hostSeat = seats.claim('host', { ship: 'container', name: 'Instructor' });
+  const host = createSession(zhoushan, { seed, density, net: { traffic: world.traffic, specSeed: seatSpecSeed(seed, hostSeat.seat), name: hostSeat.name, start: world.startFor(world.seatSpec(hostSeat)), seat: hostSeat } });
+  world.setHostShip(hostSeat, host.own);
+  const guest = seats.claim('guest', { ship: 'ferry', name: 'Trainee One' });
+  world.addSeat(guest, world.startFor(world.seatSpec(guest)));
+  for (let k = 0; k < 20; k++) host.step(STEP);
+  const fleet = world.traffic.ships.filter((s) => s.fleet && s.alive !== false);
+  assert.ok(fleet.length >= 80, `a heavy fleet (${fleet.length})`);
+  const list = world.shipsFull(), snap = world.snapshot(Math.round(world.time / STEP), 1, false);
+  assert.equal(list.cut, undefined, 'the whole list goes');
+  assert.equal(snap.cut, undefined, 'every moving ship is in the snapshot');
+  const mirror = createRemoteTraffic({ selfId: guest.id });
+  assert.ok(mirror.applyShips(decodeShips(wire(list))));
+  mirror.applySnap(decodeSnap(wire(snap)), world.time);
+  const got = mirror.ships.filter((s) => s.fleet);
+  assert.equal(got.length, fleet.length, 'every fleet vessel');
+  for (const h of fleet) {
+    const s = mirror.byId(h.id);
+    assert.equal(s.gear.kind, h.gear.kind);
+    near(s.gear.length, h.gear.length, 0.5, 'gear length');
+    if (h.gear.bearing !== undefined) near(s.gear.bearing, h.gear.bearing, 0.05, 'net bearing');
+    assert.equal(s.pair, h.pair, 'her mate');
+    assert.equal(s.entryId, h.entryId, `${h.spec.name}'s lights`);
+  }
+  assert.ok(got.some((s) => s.entryId === 'fishing-other-gear-150m') && got.some((s) => s.pair !== undefined));
+  // A list that says nonsense about her gear is dropped whole.
+  const bad = wire(list);
+  bad.add.find((m) => m.fl).fl = [7, 400, -1, 0];
+  assert.equal(decodeShips(bad), null);
+});
+
 test('net mirror: ships follow the snapshots smoothly and go when the host drops them', () => {
   const m = createRemoteTraffic({ selfId: seatId(1) });
   const spec = makeShipSpec('container', mulberry32(1), { L: 200 });

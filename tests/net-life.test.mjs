@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP, WARPS } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
-import { MSG, encodeCmd, decodeCmd, encodeOwn, encodeShips, encodeSnap, MAX_SHIPS, decodeShips, seatId } from '../js/net/codec.js';
+import { MSG, encodeCmd, decodeCmd, encodeOwn, encodeShips, encodeSnap, MAX_SHIPS, decodeShips, seatId, NET_VERSION } from '../js/net/codec.js';
 import { createNetHost, createNetStation, rejoinKeys, sha256Hex, HOST_GONE_S, MAX_WARP, QUIET_S, FIRST_REPORT_S, RELINK_S } from '../js/net/session.js';
 import { createSeats } from '../js/net/seats.js';
 import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
@@ -234,7 +234,7 @@ test('net life: ten reports beyond her ship take it from her station; her run en
   assert.equal(a.session.result?.kind, 'ended', 'her run is over');
   assert.ok(a.events.some(([t, v]) => t === 'ended' && /beyond/.test(v)));
   // A fresh hello from the same link is refused.
-  x.hub.forge('g0', 'host', MSG.hello, { v: 3, ship: 'ferry', loading: 'loaded', name: 'again' });
+  x.hub.forge('g0', 'host', MSG.hello, { v: NET_VERSION, ship: 'ferry', loading: 'loaded', name: 'again' });
   let said = null;
   const off = a.link.on(MSG.cmd, (d) => { said = decodeCmd(d); });
   x.hub.flush();
