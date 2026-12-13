@@ -2135,8 +2135,12 @@ try {
     const [e, r] = [await box(pair, '#ecdis-panel'), await box(pair, '#radar-panel')];
     assert.ok(e.right <= r.left && Math.abs(e.height - r.height) < 2, `side by side: ${JSON.stringify([e, r])}`);
     // A divider between them, over the gap; its arrows move it and give no helm order.
+    // (Placed when the window's layout settles: its stylesheets may still be arriving.)
+    await pair.waitForFunction(() => {
+      const [s, a, b] = ['.pane-split-col', '#ecdis-panel', '#radar-panel'].map((q) => document.querySelector(q).getBoundingClientRect());
+      return s.left < a.right && s.right > b.left && Math.abs(s.height - a.height) < 2;
+    }, null, { timeout: T(5000), polling: 100 }).catch(async () => assert.fail(`the divider sits over the gap: ${JSON.stringify([await box(pair, '.pane-split-col'), e, r])}`));
     const split = await box(pair, '.pane-split-col');
-    assert.ok(split.left < e.right && split.right > r.left, 'the divider sits over the gap');
     const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
     await pair.focus('.pane-split-col');
     await pair.keyboard.press('ArrowRight');

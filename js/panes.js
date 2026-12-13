@@ -351,6 +351,9 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
       ro.observe(panels.ecdis);
     }
     windows.set(key, win);
+    // A stylesheet arriving after the panels moves them without a rendered frame to tell the
+    // ResizeObserver (a window in the background): place the divider again as each one loads.
+    for (const l of css) l.addEventListener('load', () => { if (windows.get(key) === win) gridWindow(win); });
     bindWindow(w);
     w.addEventListener('pagehide', () => { if (windows.get(key) === win) for (const n of [...win.names]) dock(n); });
     for (const n of names) label(n);
