@@ -486,19 +486,18 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     heard(from.id);
     // Her says in her order: one overtaken on the way (a relay's late batch, a repeat) is not taken again;
     // an ask for real time already heard is acknowledged again, so she asks no more.
-    if (m.seq !== undefined) {
-      const last = warpSeqs.get(from.id) ?? 0;
-      if (m.seq <= last) { if (m.slow) link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer); return; }
-      warpSeqs.delete(from.id);
-      warpSeqs.set(from.id, m.seq);
-      if (warpSeqs.size > 4 * MAX_SEATS) warpSeqs.delete(warpSeqs.keys().next().value);
-    }
+    if (m.ack) return;
+    const last = warpSeqs.get(from.id) ?? 0;
+    if (m.seq <= last) { if (m.slow) link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer); return; }
+    warpSeqs.delete(from.id);
+    warpSeqs.set(from.id, m.seq);
+    if (warpSeqs.size > 4 * MAX_SEATS) warpSeqs.delete(warpSeqs.keys().next().value);
     if (m.slow) {
       // Her ask for real time: a warp on goes back to ×1; at ×1 an ask is taken back if it is hers, or the
       // one standing as she had it (not another ship's later one). Heard: she is told, so she asks no more.
-      const ask = vote.ask, theirs = ask && ask.by !== seat.seat && m.ask !== undefined && ask.id !== m.ask;
+      const ask = vote.ask, theirs = ask && ask.by !== seat.seat && ask.id !== m.ask;
       if (warpNow() > 1 || (ask && !theirs)) realTime('asked');
-      if (m.seq) link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer);
+      link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer);
     } else if (m.want) askWarp(seat, m.want);
     else if (vote.vote(seat.seat, m.id, m.yes)) {
       if (m.yes) settle();
