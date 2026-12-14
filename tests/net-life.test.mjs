@@ -45,10 +45,11 @@ function exercise({ kind = 'peer', seed = 21, rows = ['safe'] } = {}) {
   const host = x.host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' }, now: () => x.ms });
   const notes = x.notes;
   host.on('note', (t) => notes.push(t));
-  x.join = (id, me = {}) => {
+  // (`rate`: her machine's clock against the host's.)
+  x.join = (id, me = {}, { rate = 1 } = {}) => {
     const link = hub.guest(id);
-    const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id, ...me }, { now: () => x.ms });
-    const s = { id, link, st, start: null, session: null, events: [] };
+    const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id, ...me }, { now: () => x.ms * rate });
+    const s = { id, link, st, rate, start: null, session: null, events: [] };
     st.on('start', (v) => { s.start = v; });
     for (const t of ['refused', 'ended', 'down', 'note']) st.on(t, (v) => s.events.push([t, v]));
     x.stations.push(s);
@@ -74,7 +75,7 @@ function exercise({ kind = 'peer', seed = 21, rows = ['safe'] } = {}) {
       x.ms += dt * 1000;
       x.hs.advance(dt);
       host.tick(dt);
-      for (const s of x.stations) { s.st.tick(dt, x.ms); x.attach(s); }
+      for (const s of x.stations) { s.st.tick(dt, x.ms * s.rate); x.attach(s); }
       hub.flush();
     }
   };
@@ -1072,7 +1073,33 @@ test('net life: her run over, her page stalled before her debrief goes: the host
   assert.equal(told[0].result.kind, 'ended', told[0].result.text);
 });
 
-test('net life: a station that never grades her run again on the host\'s verdict: the host keeps its own, and says it has her debrief', () => {
+test('net life: a station from before (0.21.0, no regrading): the host keeps its own verdict, says it has her debrief, and asks her nothing', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // Her debriefs as one from before sends them: no `g`.
+  const before = (m) => { if (m.type === MSG.debrief) delete m.data.g; return false; };
+  x.hub.drop = (m) => before(m) || m.to === 'g0' || m.from === 'g0';
+  x.run(1);
+  strikeOnce(x, seat.seat);
+  x.run(HOST_GONE_S + 2);
+  assert.equal(a.session.result?.kind, 'ended');
+  const verdicts = [];
+  x.hub.drop = (m) => { if (m.type === MSG.cmd && m.data.kind === 'verdict') verdicts.push(m); return before(m); };
+  x.run(60);
+  assert.equal(verdicts.length, 0);
+  assert.equal(a.session.result.kind, 'ended');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
+  assert.equal(a.st.seat.debriefed, true);
+});
+
+test('net life: the host\'s words lost to her for 55 s after his verdict, hers reaching him: her run graded again on it once they come', () => {
   const x = exercise();
   const a = x.join('g0');
   const told = [];
@@ -1086,10 +1113,80 @@ test('net life: a station that never grades her run again on the host\'s verdict
   strikeOnce(x, seat.seat);
   x.run(HOST_GONE_S + 2);
   assert.equal(a.session.result?.kind, 'ended');
-  x.hub.drop = (m) => m.to === 'g0' && m.type === MSG.cmd && m.data.kind === 'verdict';
-  x.run(60);
+  // One way: her debriefs reach the host, his words (the verdict asked again each time) never her.
+  x.hub.drop = (m) => m.to === 'g0';
+  x.run(55);
   assert.equal(a.session.result.kind, 'ended');
-  assert.equal(told.length, 1);
-  assert.equal(told[0].result.kind, 'collision');
+  assert.notEqual(x.host.seats.get(seat.seat).debriefed, true);
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(a.session.result.kind, 'collision');
+  assert.equal(told.length, 2);
+  assert.equal(told[1].result.kind, 'collision');
   assert.equal(a.st.seat.debriefed, true);
+});
+
+test('net life: the ship she struck taken out of the exercise before the host\'s verdict reached her: her contact with her graded as struck, as had she stayed', () => {
+  const graded = [];
+  for (const takenOut of [false, true]) {
+    const x = exercise({ rows: ['safe', 'encounters'] });
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    // A ship she tracks (a contact of her encounters log).
+    x.run(1);
+    const other = a.session.traffic.ships.find((s) => s.id > 0 && a.session.encounters.contacts.has(s.id));
+    assert.ok(other, 'a contact');
+    x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+    strikeOnce(x, seat.seat, other.id);
+    x.run(0.5);
+    if (takenOut) assert.ok(x.host.world.traffic.remove(other.id) !== false);
+    x.run(3.2);
+    // Back: the verdict (the roster's or the cmd) reaches her only after the list without that ship.
+    let goneAt = null;
+    x.hub.drop = (m) => {
+      if (goneAt === null && a.session.traffic.byId(other.id) === undefined) goneAt = x.ms;
+      return takenOut && m.to === 'g0' && (m.type === MSG.seats || m.type === MSG.cmd) && (goneAt === null || x.ms < goneAt + 1000);
+    };
+    x.run(10);
+    x.hub.drop = null;
+    x.run(10);
+    if (takenOut) {
+      assert.equal(a.session.traffic.byId(other.id), undefined, 'gone from her traffic');
+      assert.ok(goneAt !== null);
+    }
+    assert.equal(a.session.result?.kind, 'collision');
+    const struck = a.session.encounters.list.filter((c) => c.id === other.id);
+    assert.equal(struck.length, 1, 'one contact with her');
+    assert.equal(struck[0].collided, true);
+    assert.equal(struck[0].lost, false);
+    graded.push(told.at(-1).sum.rows.find((r) => r.id === 'encounters'));
+  }
+  assert.deepEqual(graded[1], graded[0]);
+});
+
+test('net life: her clock runs fast against the host\'s over a long run: her end is dated on the latest snapshots, not the drift of all of them', () => {
+  // Her ms 1% fast: after 600 s the first snapshots' offset is 6 s more than the latest's.
+  const x = exercise();
+  const a = x.join('g0', {}, { rate: 1.01 });
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(600);
+  const seat = a.st.seat;
+  // Her link down; her run ended by her 1 s after, the host's verdict on her ship (his to steer) 2 s after that.
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(1);
+  a.session.end('Over.');
+  x.run(2);
+  strikeOnce(x, seat.seat);
+  x.run(2);
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(told.at(-1).result.kind, 'ended', 'her end came first');
 });

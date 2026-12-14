@@ -24,9 +24,13 @@ export const STALE_S = 20;
  *   `p` is the station's to draw (`drawn`: she is drawn now): one that is not is kept, named and unplaced,
  *   until a snapshot puts her near. The trainees' ships are always drawn.
  */
+/** Ships gone from her traffic kept, as she last had them (`departed`). */
+const GONE_KEPT = 32;
+
 export function createRemoteTraffic({ selfId = null, near = null } = {}) {
   const ships = [];
   const byId = new Map();
+  const gone = new Map();
   let time = 0;
   let rev = -1;
 
@@ -66,6 +70,7 @@ export function createRemoteTraffic({ selfId = null, near = null } = {}) {
 
   function addShip(ship) {
     if (ship.id === selfId || byId.has(ship.id)) return;
+    gone.delete(ship.id);
     ship.entryId = entryOf(ship, ship.status);
     ship.seen = time;
     byId.set(ship.id, ship);
@@ -81,6 +86,8 @@ export function createRemoteTraffic({ selfId = null, near = null } = {}) {
     if (!ship) return;
     byId.delete(id);
     ship.alive = false;
+    gone.set(id, ship);
+    if (gone.size > GONE_KEPT) gone.delete(gone.keys().next().value);
     const i = ships.indexOf(ship);
     if (i >= 0) ships.splice(i, 1);
   }
@@ -90,6 +97,8 @@ export function createRemoteTraffic({ selfId = null, near = null } = {}) {
     get time() { return time; },
     get rev() { return rev; },
     byId: (id) => byId.get(id),
+    /** A ship gone from her traffic (the latest GONE_KEPT), as she last had her: a host's verdict may name her. */
+    departed: (id) => gone.get(id),
     /**
      * A ships message (decoded). Returns false when a revision was missed: the station then asks for
      * the whole list.

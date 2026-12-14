@@ -150,7 +150,7 @@ test('instructor wire: debrief summary, weather inject and VHF calls are checked
   // Her end on the host's clock: carried whole, absent when she does not know it, a bad one refused.
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, null, 402.6))).t, 403);
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).t, null);
-  for (const t of [-1, 1.5, '4', 2e9]) assert.equal(decodeDebrief({ result: { kind: 'ended', text: 'Over.' }, t }), null, `t ${t}`);
+  for (const t of [-1, 1.5, '4', 2e13]) assert.equal(decodeDebrief({ result: { kind: 'ended', text: 'Over.' }, t }), null, `t ${t}`);
   // The host's verdict that reached her after her run's end: what she struck, as a strike's.
   assert.deepEqual(decodeCmd(wire(encodeCmd({ kind: 'verdict', with: 7, text: 'Collision.' }))), { kind: 'verdict', with: 7, text: 'Collision.' });
   assert.equal(decodeCmd({ kind: 'verdict', with: 0, text: 'Collision.' }), null);

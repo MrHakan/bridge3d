@@ -266,7 +266,7 @@ export function idbStore(id, idb = indexedDbOf(), locks = globalThis.navigator?.
 export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', ports = [], progress = null, arrived = null, closed = () => true, store = memoryStore(), guide = VOYAGE_GUIDE } = {}) {
   // (`wxRev`: the weather's revision last seen; `wxTold`: her record told its change.)
   let wxRev = null, wxTold = false;
-  let ended = false, over = false, next = 0, last = null, prev = null, cursor = 0, adopted = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
+  let ended = false, over = false, endResult = null, next = 0, last = null, prev = null, cursor = 0, adopted = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
   const chunk = { fixes: [], entries: [] };
   // Chunks a store would not take: still the voyage's.
   const held = [];
@@ -285,6 +285,12 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     get fixes() { return fixN; },
     step(s) {
       const own = s.own;
+      // The host's verdict, a collision before her run's end, that reached her after it (js/net/session.js
+      // `verdict`): her run's end the collision, the passage not made.
+      if (over && s.result && s.result !== endResult && s.result.kind === 'collision' && endResult?.kind !== 'collision') {
+        struckLate(s);
+        return;
+      }
       // Her run over, her log is: the world running on round her is not her voyage.
       if (ended || !own || !s.projection) return;
       // Over at an earlier step: the record's last (the alerts of the result's frame), then closed.
@@ -330,6 +336,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       // record is (the result's own frame's alerts in).
       if (s.result) {
         over = true;
+        endResult = s.result;
         if (closed(s)) log.end();
       }
     },
@@ -416,6 +423,17 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     return [...[...byN.values()].sort((a, b) => a.n - b.n), cur];
   }
   /** The record's events since the last look, those of the voyage logged. */
+  /** Her run's end taken back by the host's late verdict: the collision logged, her arrival not hers. */
+  function struckLate(s) {
+    endResult = s.result;
+    const arrived = log.arrivedAt !== null;
+    log.arrivedAt = null;
+    if (log.share !== null) log.share = Math.min(log.share, 0.999);
+    if (!last) return;
+    readRecord(s, last.t, last.lat, last.lon);
+    entry(last.t, 'note', `The host's verdict, a collision, came before her run's end and reached her after it${arrived ? ': the passage not made' : ''}.`, last.lat, last.lon);
+    if (ended) flush();
+  }
   function readRecord(s, t, lat, lon) {
     if (!s.record) return;
     for (const e of s.record.since(cursor)) {

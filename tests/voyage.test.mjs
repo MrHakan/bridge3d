@@ -622,3 +622,30 @@ test('a passage sailed on the Mediterranean through many moves of the frame: her
   assert.ok(m.share > 0.2 && m.share < 0.6, `${m.share} made good`);
   assert.ok(m.ports.length >= 2, 'the ports she passed');
 });
+
+test('the host\'s verdict, a collision before her run\'s end, heard after it: the collision logged, her arrival not hers', async () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  let at = false;
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => at });
+  log.step(s);
+  at = true; s.time = 120; s.own.e += 900; log.step(s);
+  s.result = { kind: 'success', passage: true, text: 'Passage completed.', time: 120 };
+  s.record.events.push({ t: 120, kind: 'result', text: 'Passage completed.' });
+  s.time = 121; log.step(s);
+  assert.equal(log.arrivedAt, 120);
+  assert.match(toText(log, await log.allEntries()), /Passage made good 100%, complete at/);
+  // Her run graded again on it (js/sim.js strike, late): a new result, its record event.
+  s.result = { kind: 'collision', text: 'Collision with FERRY.', time: 121 };
+  s.record.events.push({ t: 121, kind: 'result', text: 'Collision with FERRY.' });
+  s.time = 122; log.step(s);
+  assert.equal(log.arrivedAt, null);
+  assert.equal(log.share, 0.999);
+  const text = toText(log, await log.allEntries());
+  assert.doesNotMatch(text, /complete at/);
+  assert.match(text, /Collision with FERRY\./);
+  assert.match(text, /reached her after it: the passage not made\./);
+  // Once only: the world running on round her is still not hers.
+  const n = (await log.allEntries()).length;
+  s.time = 200; s.own.e += 900; log.step(s);
+  assert.equal((await log.allEntries()).length, n);
+});

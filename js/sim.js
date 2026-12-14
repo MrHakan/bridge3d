@@ -781,8 +781,15 @@ export function createSession(area, opts = {}) {
   s.strike = (withId, text, { late = false } = {}) => {
     if (s.result && !(late && s.result.kind !== 'collision')) return s.result;
     s.result = null;
-    const t = traffic.byId?.(withId) ?? traffic.ships.find((x) => x.id === withId);
-    if (t) recordCollision(s.encounters, own, t, s.time, assessContext());
+    const live = traffic.byId?.(withId) ?? traffic.ships.find((x) => x.id === withId);
+    // A ship gone from her traffic before the verdict reached her (taken out of the exercise after the
+    // impact): as she last had her, and her contact with her the one struck, not a track lost.
+    const t = live ?? traffic.departed?.(withId);
+    if (t) {
+      const c = live ? null : s.encounters.contacts.get(withId);
+      if (c?.lost && !c.collided) c.lost = false;
+      recordCollision(s.encounters, own, t, s.time, assessContext());
+    }
     return finish('collision', text);
   };
   /**

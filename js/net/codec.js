@@ -30,6 +30,8 @@ export const NET_VERSION = 11;
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
 export const MAX_SEATS = 6;
+/** The host's own clock (ms since it began: a snapshot's and a debrief's `t`) goes up to this (~317 years). */
+export const WALL_MAX_MS = 1e13;
 export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 
 export const MSG = Object.freeze({
@@ -119,7 +121,7 @@ export function decodeSnap(m) {
   const out = { k: m.k, w: m.w, p: m.p === 1, r: m.r, humans, ai };
   // The host's own clock when it sent it (ms since it began; js/net/session.js).
   if (m.t !== undefined) {
-    if (!isInt(m.t, 0, 1e9)) return null;
+    if (!isInt(m.t, 0, WALL_MAX_MS)) return null;
     out.t = m.t;
   }
   if (m.v !== undefined) {
@@ -495,9 +497,12 @@ const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
  * true, false or null for not judged).
  */
 /** Her result, her run's summary, and `t`: her run's end on the host's own clock (ms since the host began), when she knows it. */
-export function encodeDebrief(result, sum = null, t = null) {
+export function encodeDebrief(result, sum = null, t = null, { regrades = false } = {}) {
   const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
-  if (Number.isFinite(t) && t >= 0) m.t = Math.min(1e9, Math.round(t));
+  if (Number.isFinite(t) && t >= 0) m.t = Math.min(WALL_MAX_MS, Math.round(t));
+  // Her station grades her run again on a host's verdict that reaches her late (`verdict`, CMD_KINDS);
+  // one from before (0.21.0) does not say so, and is never asked.
+  if (regrades) m.g = 1;
   // Her run ended by her passage made (js/sim.js): the instructor's card complete from it.
   if (result.passage === true) m.result.p = 1;
   if (sum) {
@@ -514,8 +519,9 @@ export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
   if (r.p !== undefined && r.p !== 1) return null;
-  if (m.t !== undefined && !isInt(m.t, 0, 1e9)) return null;
-  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null, t: m.t ?? null };
+  if (m.t !== undefined && !isInt(m.t, 0, WALL_MAX_MS)) return null;
+  if (m.g !== undefined && m.g !== 1) return null;
+  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null, t: m.t ?? null, regrades: m.g === 1 };
   const s = m.sum;
   if (s !== undefined) {
     const num = (v, lo, hi) => v === null || isNum(v, lo, hi);
