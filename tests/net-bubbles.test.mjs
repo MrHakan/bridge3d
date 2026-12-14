@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadMed } from '../js/areas/med.js';
+import { loadArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { createSeats } from '../js/net/seats.js';
 import { createWorld } from '../js/net/world.js';
@@ -175,11 +176,11 @@ test('shared sea: the traffic in an encounter is measured where the host has it,
 
 test('shared sea: a ship whose run is over has no traffic made round her; the traffic left there counts for no bubble, and the instructor\'s ship is kept clear of', async () => {
   // Her ship some 360 nm off, with and without the instructor's (north of the other, and east: a tow's
-  // barge where seed 207 puts one); and 10 nm off, where the traffic left round her is in the other's sea.
+  // barge where seed 2381 puts one); and 10 nm off, where the traffic left round her is in the other's sea.
   const cases = [
     { withHost: true, seed: 7, where: [FAR[1], FAR[2]], off: [0, 6.1] },
     { withHost: false, seed: 7, where: [FAR[1], FAR[2]] },
-    { withHost: true, seed: 207, where: [FAR[1], FAR[2]], off: [6.1, 0] },
+    { withHost: true, seed: 2381, where: [FAR[1], FAR[2]], off: [6.1, 0] },
     { withHost: false, seed: 7, where: [[FAR[2][0] + 10 / 60, FAR[2][1]], FAR[2]], close: true }
   ];
   for (const { withHost, seed, where, off, close } of cases) {
@@ -204,7 +205,7 @@ test('shared sea: a ship whose run is over has no traffic made round her; the tr
     // the instructor's ship hers is the first helmed one, which sim-core would top the traffic up round.
     seats.out(done.seat);
     done.speed = 0;
-    // 10 nm off, the other sails on east at 12 kn (as her reports have her): the traffic left round
+    // 10 nm off, the other sails on east at 12 kn (the world reckons her on): the traffic left round
     // the ship whose run is over is in her sea a while.
     if (close) Object.assign(on, { heading: 90, speed: 12 * 0.514444 });
     const there = (r = 30 * NM) => moving(world).filter((s) => near(s, done) < r);
@@ -212,7 +213,6 @@ test('shared sea: a ship whose run is over has no traffic made round her; the tr
     assert.ok(before.size >= 5, `${before.size} round her as her run ends`);
     let least = Infinity;
     for (let i = 0; i < 400; i++) {
-      if (close) on.e += on.speed * 3;
       step(3);
       watch();
       if (i < 100) continue;
@@ -222,8 +222,8 @@ test('shared sea: a ship whose run is over has no traffic made round her; the tr
     // The vessels left round her ship (some 360 nm off) are for the nearer bubble, and count in none:
     // the other's sea is kept up to the quota (heavy: 12 under way) all the while, and none is made round her.
     // 10 nm off, what is left round her ship counts only within the traffic's reach of the other's (sim-core's
-    // 16 km): counted to 26 nm, it keeps that sea below 9 (seed 7).
-    assert.ok(least >= (close ? 9 : 7), `${seed} ${withHost}: ${least} at the least round the second trainee's ship`);
+    // 16 km): counted to 26 nm, it keeps that sea below 12 (seed 7).
+    assert.ok(least >= (close ? 12 : 7), `${seed} ${withHost}: ${least} at the least round the second trainee's ship`);
     if (!close) assert.deepEqual(there().filter((s) => !before.has(s.id)).map((s) => s.id), [], 'no vessel made round her since');
     if (!own) continue;
     assert.ok(moving(world).filter((s) => near(s, own) < 12 * NM).length >= 5, 'traffic round the instructor\'s');
@@ -240,6 +240,32 @@ test('shared sea: the room closed, the host\'s chart gives up the bubbles\' tile
   assert.equal(held.size, 3, 'a window round each bubble');
   world.close();
   assert.equal(held.size, 0);
+});
+
+test('open ocean: every ship of an encounter, a tow\'s barge too, joins clear of the helmed ships', async () => {
+  const area = await loadArea('ocean');
+  for (const seed of [633]) {
+    const seats = createSeats({ seed });
+    const world = createWorld({ area, seed, density: 'heavy', seats, frame: createWireFrame(area.projection) });
+    const hostSeat = seats.claim('host', { ship: 'ferry', name: 'H' }, 'instructor');
+    // 200 nm from where the traffic began (the bubble's own, then), the instructor's ship 6.1 nm east of
+    // the trainee's: seed 633 has a tow join there, her barge 2.49 km off one of them but for the guard.
+    const own = createOwnShip(world.seatSpec(hostSeat), { e: 6.1 * NM, n: 200 * NM, heading: 90, speed: 0 });
+    world.setHostShip(hostSeat, own);
+    const on = world.addSeat(seats.claim('p0', { ship: 'ferry', name: 'S0' }), { e: 0, n: 200 * NM, heading: 90, speed: 0 });
+    // The vessels that join from now on.
+    const seen = new Set(world.traffic.ships.map((s) => s.id)), first = seen.size;
+    let closest = Infinity;
+    for (let t = 0; t < 60; t += STEP) {
+      world.traffic.step(STEP, own);
+      for (const s of world.traffic.ships) if (s.seat === undefined && s.alive !== false && !seen.has(s.id)) {
+        seen.add(s.id);
+        closest = Math.min(closest, near(s, own), near(s, on));
+      }
+    }
+    assert.ok(seen.size - first >= 3, `${seed}: vessels joining (${seen.size - first})`);
+    assert.ok(closest > 2500, `${seed}: no vessel joins within 2.5 km of a helmed ship (closest ${Math.round(closest)} m)`);
+  }
 });
 
 test('shared sea: the host leaving gives up its chart\'s windows round the bubbles', async () => {

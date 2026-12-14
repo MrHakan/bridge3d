@@ -23,10 +23,16 @@ const OPEN = SCENARIOS.open;
 const AWAY = Object.freeze({ e: -100000, n: 0 });
 
 /**
+ * How far off a helmed ship (a trainee's, the instructor's) every ship of an encounter joins, a tow's barge
+ * too (m): sim-core's HELMED_JOIN_CLEAR, which it keeps only for where the first is put.
+ */
+export const JOIN_CLEAR_M = 2500;
+
+/**
  * colreg3d's open-sea encounter, placed as if she were `AWAY` (the ships with her, for the clearances and
  * the staggered meetings), then carried back to her: every ship it adds, and her route.
  */
-function spawnEncounter(ctx, own, add, index = 0) {
+function placeEncounter(ctx, own, add, index) {
   const de = AWAY.e - own.e, dn = AWAY.n - own.n;
   const ships = ctx.ships.map((s) => ({ e: s.e + de, n: s.n + dn, mode: s.mode, spec: s.spec, meetAt: s.meetAt }));
   const added = [];
@@ -36,6 +42,21 @@ function spawnEncounter(ctx, own, add, index = 0) {
     for (const p of x.route ?? []) { p[0] -= de; p[1] -= dn; }
   }
   return s;
+}
+
+/**
+ * An encounter (`placeEncounter`). With helmed ships in the traffic (a shared sea's), a dry run first with
+ * the same draws, nothing added: the encounter only if every ship of it is JOIN_CLEAR_M off each of them.
+ */
+function spawnEncounter(ctx, own, add, index = 0) {
+  const helmed = ctx.ships.filter((s) => s.mode === 'helmed');
+  if (!helmed.length) return placeEncounter(ctx, own, add, index);
+  const draws = [], dry = [];
+  const record = () => { const v = ctx.rng(); draws.push(v); return v; };
+  if (!placeEncounter({ ...ctx, rng: record }, own, (x) => { dry.push(x); return x; }, index)) return null;
+  if (!dry.every((x) => helmed.every((h) => Math.hypot(x.e - h.e, x.n - h.n) >= JOIN_CLEAR_M + h.spec.L / 2))) return null;
+  let k = 0;
+  return placeEncounter({ ...ctx, rng: () => (k < draws.length ? draws[k++] : ctx.rng()) }, own, add, index);
 }
 
 export const OCEAN_SCENARIO = Object.freeze({
