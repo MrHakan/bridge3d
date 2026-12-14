@@ -847,7 +847,47 @@ test('shared sea: a warp raised while a visibility closes still stops (what each
   assert.deepEqual(seen.filter((f) => f === 'A').length, 2, 'A asked twice, then heard');
   assert.equal(hostAsks.at(-1)?.want, 2, 'B\'s ask stands');
   assert.equal(warpOf(x.hs), 1);
+  // Her says overtaken on the way are not taken again. B withdraws her ask and is heard; then the ask
+  // she sent before it comes late (a relay's late batch): nothing asked, still ×1.
+  const held = [];
+  x.hub.drop = ({ type, from, to, data }) => type === MSG.warp && from === 'B' && data.w !== undefined && held.push({ from, to, type, data }) > 0;
+  assert.equal(b.st.askWarp(4), true);
+  await x.run(0.5);
+  x.hub.drop = null;
+  assert.equal(held.length, 1);
+  assert.equal(b.st.askWarp(1), true);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null, 'B\'s ask taken back');
+  for (const h of held) x.hub.forge(h.from, h.to, h.type, h.data);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null, 'her late ask not taken');
+  assert.equal(warpOf(x.hs), 1);
+  // A repeat of an ask for real time already heard (its word back lost) is acknowledged, not taken again:
+  // a warp agreed since stands.
+  const acked = [];
+  let repeat = null;
+  x.hub.drop = ({ type, from, to, data }) => {
+    if (type !== MSG.warp) return false;
+    if (from === 'A' && data.s === 1 && !repeat) { repeat = { from, to, type, data }; return false; }
+    if (to === 'A' && data.k !== undefined) { acked.push(data.k); return acked.length === 1; }
+    return false;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.3);
+  assert.equal(x.host.askWarp(2), true);
+  await x.run(0.5);
+  for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 2, 'a warp agreed since');
+  x.hub.forge(repeat.from, repeat.to, repeat.type, repeat.data);
+  await x.run(0.5);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 2, 'her old ask for real time not taken again');
+  assert.ok(acked.length >= 2 && acked.every((k) => k === repeat.data.q), `acknowledged again: ${acked}`);
   // On the wire: her ask for real time, its sequence and the ask she had; the host's word back.
+  assert.deepEqual(decodeWarp(encodeWarp({ want: 4, seq: 9 })), { want: 4, seq: 9 });
+  assert.deepEqual(decodeWarp(encodeWarp({ id: 2, yes: false, seq: 10 })), { id: 2, yes: false, seq: 10 });
+  assert.equal(decodeWarp({ w: 2, q: 1.5 }), null);
   assert.deepEqual(decodeWarp(encodeWarp({ slow: true, seq: 7, ask: 3 })), { slow: true, seq: 7, ask: 3 });
   assert.deepEqual(decodeWarp(encodeWarp({ ack: 7 })), { ack: 7 });
   assert.equal(decodeWarp({ s: 1, q: 0, x: 0 }), null);

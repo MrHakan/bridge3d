@@ -10,7 +10,7 @@ import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
-  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM
+  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS
 } from './codec.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -193,6 +193,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // one ship (js/net/regions.js): elsewhere the clock and the weather are the instructor's alone.
   const shared = !!frame.moves;
   const vote = createWarpVote();
+  /** Each station's last say on the clock, by her peer (her sequence): one overtaken is not taken again. */
+  const warpSeqs = new Map();
   let regions = [], lookClock = 0, ownVk = 0;
   /** The visibility (nm) where each sailing ship was at the last look (seat → nm). */
   const visSeen = new Map();
@@ -482,6 +484,15 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const seat = seatOf(from), m = decodeWarp(data);
     if (!shared || !seat || !m || phase !== 'run' || ended || seat.state !== 'human' || !world.shipOf(seat.seat)) return;
     heard(from.id);
+    // Her says in her order: one overtaken on the way (a relay's late batch, a repeat) is not taken again;
+    // an ask for real time already heard is acknowledged again, so she asks no more.
+    if (m.seq !== undefined) {
+      const last = warpSeqs.get(from.id) ?? 0;
+      if (m.seq <= last) { if (m.slow) link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer); return; }
+      warpSeqs.delete(from.id);
+      warpSeqs.set(from.id, m.seq);
+      if (warpSeqs.size > 4 * MAX_SEATS) warpSeqs.delete(warpSeqs.keys().next().value);
+    }
     if (m.slow) {
       // Her ask for real time: a warp on goes back to ×1; at ×1 an ask is taken back if it is hers, or the
       // one standing as she had it (not another ship's later one). Heard: she is told, so she asks no more.
@@ -856,7 +867,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // her own page (a sleeping laptop) is not his silence: the watch starts again after one.
   let hostHeard = null, lastTickMs = null;
   /** Her ask for real time, sent again until the host says it is heard (one message may be lost). */
-  let slow = null, slowSeq = 0;
+  let slow = null, warpSeq = 0;
   // The page's way to have the chart ready where she is about to be (attach), and the take waiting on it.
   let prepare = null, takeWait = null;
   // The weather as the host last told it (the exercise's, and round single ships on a shared sea), the
@@ -1248,14 +1259,15 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       // The instructor's run is over: the clock stays real, and she is told so again.
       if (want > 1 && warpWhy === 'over') { ev.emit('note', WARP_TEXT.over); return false; }
       const t = now();
-      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000, seq: ++slowSeq, ask: warpAsked };
-      link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want } : { slow: true, seq: slow.seq, ask: slow.ask }));
+      const seq = ++warpSeq;
+      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000, seq, ask: warpAsked };
+      link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want, seq } : { slow: true, seq, ask: slow.ask }));
       return true;
     },
     /** Her yes or no to the ask `id` for time warp. */
     answerWarp(id, yes) {
       if (!frame.moves || !seat || closed) return false;
-      link.sendToHost(MSG.warp, encodeWarp({ id, yes }));
+      link.sendToHost(MSG.warp, encodeWarp({ id, yes, seq: ++warpSeq }));
       // Her yes to more time warp is her word now: no ask for real time still to be sent.
       if (yes) slow = null;
       return true;

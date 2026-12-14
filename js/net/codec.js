@@ -135,25 +135,25 @@ function decodeWarpState(v) {
  * or real time now (`slow`).
  */
 /**
- * `b3d:warp`: a station's ask (`want`), her yes or no to ask `id`, or her ask for real time (`slow`: its
- * sequence `seq`, and the ask `ask` standing as she had it, 0 for none); from the host, `ack`: her ask
- * for real time `seq` heard.
+ * `b3d:warp`: a station's ask (`want`), her yes or no to ask `id`, or her ask for real time (`slow`, with
+ * the ask `ask` standing as she had it, 0 for none), each with her sequence `seq` (her order of them);
+ * from the host, `ack`: her ask for real time `seq` heard.
  */
 export function encodeWarp({ want, id, yes, slow, seq, ask, ack } = {}) {
   if (ack !== undefined) return { k: ack };
-  if (slow) return Number.isInteger(seq) ? { s: 1, q: seq, x: ask ?? 0 } : { s: 1 };
-  if (id !== undefined) return { a: id, y: yes ? 1 : 0 };
-  return { w: want };
+  const q = Number.isInteger(seq) ? { q: seq } : {};
+  if (slow) return { s: 1, ...q, ...(Number.isInteger(ask) ? { x: ask } : {}) };
+  if (id !== undefined) return { a: id, y: yes ? 1 : 0, ...q };
+  return { w: want, ...q };
 }
 export function decodeWarp(m) {
   if (!m || typeof m !== 'object') return null;
   if (m.k !== undefined) return isInt(m.k, 1, 1e9) ? { ack: m.k } : null;
-  if (m.s === 1) {
-    if (m.q === undefined) return { slow: true };
-    return isInt(m.q, 1, 1e9) && isInt(m.x, 0, 1e9) ? { slow: true, seq: m.q, ask: m.x } : null;
-  }
-  if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1 } : null;
-  return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w } : null;
+  if (m.q !== undefined && !isInt(m.q, 1, 1e9)) return null;
+  const q = m.q !== undefined ? { seq: m.q } : {};
+  if (m.s === 1) return m.x === undefined || isInt(m.x, 0, 1e9) ? { slow: true, ...q, ...(m.x !== undefined ? { ask: m.x } : {}) } : null;
+  if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1, ...q } : null;
+  return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w, ...q } : null;
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
