@@ -906,10 +906,16 @@ try {
     }
   });
 
-  await step('updates: a new version applies itself as the site opens; a page in use waits for the next open', async () => {
+  await step('updates: a new version loads behind the loading screen as the site opens, before the app starts; a page in use waits for the next open', async () => {
     await page.goto('about:blank');
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     ctx.setDefaultTimeout(T(30000));
+    // What each page had when it went: had the app started, and what did the loading screen say.
+    await ctx.addInitScript(() => addEventListener('pagehide', () => {
+      if (location.protocol !== 'http:') return;
+      sessionStorage.setItem('b3d.gone', JSON.stringify({ app: !!globalThis.bridge3d?.ready, boot: document.getElementById('boot-text')?.textContent ?? null }));
+    }));
+    const gone = () => tab.evaluate(() => JSON.parse(sessionStorage.getItem('b3d.gone') ?? 'null'));
     const tab = await ctx.newPage();
     const errs = [];
     tab.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
@@ -933,10 +939,16 @@ try {
       }
       await ready(tab);
       assert.equal(await tab.evaluate(waiting), false, 'nothing left waiting');
+      // The old version never started: the loading screen loaded the new one and reloaded into it.
+      const g = await gone();
+      assert.equal(g?.app, false, `the old version started: ${JSON.stringify(g)}`);
+      assert.match(g?.boot ?? '', /new version/, JSON.stringify(g));
+      await tab.waitForSelector('#boot', { state: 'detached', timeout: T(5000) });
     };
     try {
       await open(tab, `${srv.url}?area=istanbul&seed=4&no3d=1`);
       await ready(tab);
+      await tab.waitForSelector('#boot', { state: 'detached', timeout: T(5000) });
       await until(async () => !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller,
         60000, 'the service worker controls the page');
       assert.equal(await tab.$('#update'), null, 'no Reload notice');

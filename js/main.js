@@ -57,7 +57,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.19.0';
+export const APP_VERSION = '0.19.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -3026,7 +3026,16 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     await startSession(opts, { brief: params.get('brief') === '1' });
     if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');
   } else $('#setup').showModal();
+  bootScreen();
   app.ready = true;
 }
 
-boot();
+/** The loading screen (index.html, js/loader.js) goes once the app is ready. */
+function bootScreen() {
+  const el = document.getElementById('boot');
+  if (!el) return;
+  el.dataset.gone = '1';
+  setTimeout(() => el.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+}
+
+boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
