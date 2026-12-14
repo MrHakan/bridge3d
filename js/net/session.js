@@ -61,7 +61,7 @@ const DEBRIEF_GAP_S = 3;
 export const VHF_GAP_MS = 1000, HOST_VHF_GAP_MS = 700;
 /** The weather again to every station this often (s), and the end to a station still running this often (ms). */
 const WX_GAP_S = 5, END_GAP_MS = 1000;
-/** A station's ask for real time: sent again every SLOW_GAP_S until the host is heard at ×1, for SLOW_ASK_S at most. */
+/** A station's ask for real time: sent again every SLOW_GAP_S until the host says it is heard, for SLOW_ASK_S at most. */
 const SLOW_GAP_S = 1, SLOW_ASK_S = 10;
 /** Hellos from peers netplay has not seated (yet) the host keeps for when it does, at most this many. */
 const OFF_LINK_MAX = 32;
@@ -482,7 +482,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const seat = seatOf(from), m = decodeWarp(data);
     if (!shared || !seat || !m || phase !== 'run' || ended || seat.state !== 'human' || !world.shipOf(seat.seat)) return;
     heard(from.id);
-    if (m.slow) { if (warpNow() > 1 || vote.ask) realTime('asked'); } else if (m.want) askWarp(seat, m.want);
+    if (m.slow) {
+      // Her ask for real time: a warp on goes back to ×1; at ×1 an ask is taken back if it is hers, or the
+      // one standing as she had it (not another ship's later one). Heard: she is told, so she asks no more.
+      const ask = vote.ask, theirs = ask && ask.by !== seat.seat && m.ask !== undefined && ask.id !== m.ask;
+      if (warpNow() > 1 || (ask && !theirs)) realTime('asked');
+      if (m.seq) link.send(MSG.warp, encodeWarp({ ack: m.seq }), seat.peer);
+    } else if (m.want) askWarp(seat, m.want);
     else if (vote.vote(seat.seat, m.id, m.yes)) {
       if (m.yes) settle();
       else { ev.emit('warp-ask', null); ev.emit('note', `${seat.name}: ${WARP_TEXT.refused}`); }
@@ -849,8 +855,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
   // her own page (a sleeping laptop) is not his silence: the watch starts again after one.
   let hostHeard = null, lastTickMs = null;
-  /** Her ask for real time, sent again until the host is heard at ×1 (one message may be lost). */
-  let slow = null;
+  /** Her ask for real time, sent again until the host says it is heard (one message may be lost). */
+  let slow = null, slowSeq = 0;
   // The page's way to have the chart ready where she is about to be (attach), and the take waiting on it.
   let prepare = null, takeWait = null;
   // The weather as the host last told it (the exercise's, and round single ships on a shared sea), the
@@ -858,7 +864,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   let wxBase = null, wxRegions = [], lookClock = 0;
   // The shared clock's last ask she was asked about (and whether her page shows it), and why it last
   // went back to ×1 (null: not yet heard).
-  let warpAsked = 0, warpBy = -1, askShown = false, warpWhy = null, warpK = -1;
+  let warpAsked = 0, askShown = false, warpWhy = null, warpK = -1;
   /** The weather where her ship is now, in the exercise's `base` and the `regions` round single ships. */
   function wxAt(base, list) {
     const own = session?.own;
@@ -884,7 +890,6 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   }
   /** The shared clock as a snapshot has it: an ask for her leave, or why it went back to real time. */
   function warpState(v) {
-    warpBy = v.id ? v.by : -1;
     if (v.id !== warpAsked) {
       warpAsked = v.id;
       // A new ask (not hers) wants her leave; with none standing, the question goes (once).
@@ -1049,6 +1054,12 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const m = decodeShips(data);
     if (m && !mirror.applyShips({ ...m, add: inFrame(m.add) })) ask('ships');
   }));
+  // The host has heard her ask for real time: no more of it.
+  offs.push(link.on(MSG.warp, (data, from) => {
+    if (!fromHost(from) || closed) return;
+    const m = decodeWarp(data);
+    if (m?.ack && slow?.seq === m.ack) slow = null;
+  }));
   offs.push(link.on(MSG.snap, (data, from) => {
     if (!fromHost(from) || closed) return;
     const m = decodeSnap(data);
@@ -1207,11 +1218,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       session.paused = clock.paused;
       const wi = WARPS.indexOf(clock.warp);
       if (wi >= 0) session.warpIndex = wi;
-      // Her ask for real time stands until the host is heard after it at ×1 with no ask standing that it
-      // takes back (hers, or the one standing as she asked; another ship's later one is not hers), SLOW_ASK_S at most.
+      // Her ask for real time, the same one, until the host says it is heard (SLOW_ASK_S at most).
       if (slow) {
-        if ((clock.warp <= 1 && hostHeard !== null && hostHeard > slow.at && (!warpAsked || (warpBy !== seat?.seat && warpAsked !== slow.ask))) || nowMs - slow.at > SLOW_ASK_S * 1000) slow = null;
-        else if (nowMs >= slow.next) { slow.next = nowMs + SLOW_GAP_S * 1000; link.sendToHost(MSG.warp, encodeWarp({ slow: true })); }
+        if (nowMs - slow.at > SLOW_ASK_S * 1000) slow = null;
+        else if (nowMs >= slow.next) { slow.next = nowMs + SLOW_GAP_S * 1000; link.sendToHost(MSG.warp, encodeWarp({ slow: true, seq: slow.seq, ask: slow.ask })); }
       }
       // Her reports: at the link's rate (twice it through the relays at a time warp, where a second of
       // the host's is a fraction of one), and at once when she gives an order.
@@ -1237,9 +1247,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (!frame.moves || !seat || closed || !session || session.result) return false;
       // The instructor's run is over: the clock stays real, and she is told so again.
       if (want > 1 && warpWhy === 'over') { ev.emit('note', WARP_TEXT.over); return false; }
-      link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want } : { slow: true }));
       const t = now();
-      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000, ask: warpAsked };
+      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000, seq: ++slowSeq, ask: warpAsked };
+      link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want } : { slow: true, seq: slow.seq, ask: slow.ask }));
       return true;
     },
     /** Her yes or no to the ask `id` for time warp. */

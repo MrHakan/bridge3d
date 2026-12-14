@@ -952,7 +952,15 @@ try {
       assert.equal(await host.isVisible('#warp-ask'), false);
 
       // The instructor asks for more (], time warp up); her station refuses. Then she has real time at once
-      // (her time warp button, or [, time warp down: real time from any warp, no ask).
+      // (her time warp button, or [, time warp down: real time from any warp, no ask). The traffic taken
+      // out of their way first, and none made in its place: a risk of collision with it takes the clock
+      // back, and its ask with it (tests/net-warp.test.mjs has that; not this flow).
+      await host.evaluate(() => {
+        const sc = bridge3d.area.scenario, t = bridge3d.net.host.world.traffic;
+        sc.maintain = () => {};
+        sc.populate = () => {};
+        for (const s of [...t.ships]) if (s.seat === undefined && s !== bridge3d.session.own) t.remove(s.id);
+      });
       await host.evaluate(() => document.activeElement?.blur());
       await host.keyboard.press(']');
       // Should it not come, why: what each bridge had (a stop of the clock, an ask gone).

@@ -134,14 +134,24 @@ function decodeWarpState(v) {
  * A station's say on the clock of a shared sea: an ask for warp factor `want`, a yes or no to ask `id`,
  * or real time now (`slow`).
  */
-export function encodeWarp({ want, id, yes, slow } = {}) {
-  if (slow) return { s: 1 };
+/**
+ * `b3d:warp`: a station's ask (`want`), her yes or no to ask `id`, or her ask for real time (`slow`: its
+ * sequence `seq`, and the ask `ask` standing as she had it, 0 for none); from the host, `ack`: her ask
+ * for real time `seq` heard.
+ */
+export function encodeWarp({ want, id, yes, slow, seq, ask, ack } = {}) {
+  if (ack !== undefined) return { k: ack };
+  if (slow) return Number.isInteger(seq) ? { s: 1, q: seq, x: ask ?? 0 } : { s: 1 };
   if (id !== undefined) return { a: id, y: yes ? 1 : 0 };
   return { w: want };
 }
 export function decodeWarp(m) {
   if (!m || typeof m !== 'object') return null;
-  if (m.s === 1) return { slow: true };
+  if (m.k !== undefined) return isInt(m.k, 1, 1e9) ? { ack: m.k } : null;
+  if (m.s === 1) {
+    if (m.q === undefined) return { slow: true };
+    return isInt(m.q, 1, 1e9) && isInt(m.x, 0, 1e9) ? { slow: true, seq: m.q, ask: m.x } : null;
+  }
   if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1 } : null;
   return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w } : null;
 }
