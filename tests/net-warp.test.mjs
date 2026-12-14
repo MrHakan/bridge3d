@@ -7,7 +7,7 @@ import { loadMed } from '../js/areas/med.js';
 import { loadArea } from '../js/areas/areas.js';
 import { createSession, WARPS, VISIBILITY } from '../js/sim.js';
 import { createVisibility } from '../js/fog.js';
-import { MSG, encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSnap, decodeSnap, encodeOwn, decodeOwn, SEES_MAX_NM } from '../js/net/codec.js';
+import { MSG, encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSnap, decodeSnap, encodeOwn, decodeOwn, decodeSetup, SEES_MAX_NM } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createWarpVote, warpStop, WARP_GUIDE, WARP_TEXT } from '../js/net/warp.js';
 import { weatherAt, addRegion, distNm, REGION_GUIDE } from '../js/net/regions.js';
@@ -457,6 +457,7 @@ test('shared sea: a trainee\'s keel in her wind; the exercise ended takes the in
   x.host.askWarp(4);
   await x.run(1);
   assert.ok(b.asks.at(-1));
+  const shown = b.asks.length;
   b.session.end('Done.');
   await x.run(1);
   assert.equal(b.asks.at(-1), null);
@@ -465,6 +466,8 @@ test('shared sea: a trainee\'s keel in her wind; the exercise ended takes the in
   a.st.askWarp(4);
   await x.run(1);
   assert.ok(x.host.warpAsk);
+  // Her page told once that the question went, and not asked again.
+  assert.deepEqual(b.asks.slice(shown), [null]);
   assert.ok(x.host.end());
   await x.run(1);
   assert.equal(x.host.warpAsk, null);
@@ -547,4 +550,93 @@ test('shared sea: a ship that joins as a fog bank is set again begins in the new
   // (Each run's clock from its own start: the bank closes in at one moment for both.)
   const until = (s) => s.session.vis.onset - s.session.time;
   assert.ok(Math.abs(until(c) - until(a)) < 0.5, `${until(c)} s, ${until(a)} s`);
+});
+
+test('shared sea: a joiner whose first weather is lost begins in the bank round her; a station that misses its clearing has the bank set again', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  assert.equal(a.session.options.visibility, 'bank');
+  for (let i = 0; i < 120 && !a.session.vis.closed; i++) await x.run(10);
+  assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  // D's first weather lost (the one ahead of her set-up): she begins on the next, in A's bank.
+  let lost = 0, heardAt = null, startAt = null;
+  x.hub.drop = ({ to, type }) => {
+    if (to !== 'D' || type !== MSG.wx) return false;
+    if (lost++ === 0) return true;
+    heardAt ??= x.ms;
+    return false;
+  };
+  const d = x.join('D');
+  await x.run(2);
+  assert.equal(lost, 1);
+  assert.equal(d.start, null, 'she waits for the weather');
+  for (let i = 0; i < 80 && !d.session; i++) { await x.run(0.1); if (d.start) startAt ??= x.ms; }
+  x.hub.drop = null;
+  assert.ok(d.session, 'D sails');
+  assert.ok(startAt - heardAt <= 100, `on the weather as it came: ${heardAt} ms, ${startAt} ms`);
+  assert.ok(Math.abs(d.session.vis.nm - a.session.vis.nm) < 0.01, `D ${d.session.vis.nm} nm, A ${a.session.vis.nm} nm`);
+  await x.run(6);
+  assert.deepEqual(d.notes.filter((t) => /weather/i.test(t)), []);
+  assert.deepEqual(d.session.record.since(0).filter((e) => /Weather changed/.test(e.text)).map((e) => e.text), []);
+  // The bank round A clears and is set again, the clearing lost on her link: she has the new bank.
+  x.hub.drop = ({ to, type }) => to === a.id && type === MSG.wx;
+  assert.ok(x.host.weather({ visibility: 'clear' }, { seat: seatOf(x, a) }));
+  await x.run(1);
+  x.hub.drop = null;
+  assert.equal(a.session.options.visibility, 'bank');
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  for (const s of [a, d]) assert.equal(s.session.vis.nm, VISIBILITY.bank.nm, s.id);
+  for (const s of [a, d]) assert.equal(reckons(x, s), true);
+  // D gone: the instructor's card for her ship says nothing of what a bridge sees.
+  const dSeat = seatOf(x, d);
+  d.link.leave();
+  x.stations.splice(x.stations.indexOf(d), 1);
+  await x.run(2);
+  assert.equal(x.host.cards().find((c) => c.seat === dSeat).sees, null);
+});
+
+test('shared sea: a ship taken over far from where her run was is in the weather there as it began', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  const seat = seatOf(x, a), R = REGION_GUIDE.nm * 1852;
+  const at = { e: x.host.world.shipOf(seat).e, n: x.host.world.shipOf(seat).n };
+  // A fog bank round a place east of A, its edge 10 km off her (the instructor's ship there for the call).
+  const keep = [x.hs.own.e, x.hs.own.n];
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 10000, at.n];
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: x.host.mine.seat }));
+  [x.hs.own.e, x.hs.own.n] = keep;
+  await x.run(800, 0.5);
+  assert.equal(a.session.options.visibility, 'clear', 'A outside it');
+  // Her station quiet, the host steers her: her ship is in the bank (closed in by now) when she is back.
+  const tick = a.st.tick;
+  a.st.tick = () => 0;
+  for (let i = 0; i < 60 && x.host.seats.get(seat).state !== 'bot'; i++) await x.run(1);
+  assert.equal(x.host.seats.get(seat).state, 'bot');
+  Object.assign(x.host.world.shipOf(seat), { e: at.e + 13000, n: at.n });
+  const notes = a.notes.length;
+  a.st.tick = tick;
+  for (let i = 0; i < 100 && Math.hypot(a.session.own.e - at.e - 13000, a.session.own.n - at.n) > 500; i++) await x.run(0.2);
+  assert.equal(x.host.seats.get(seat).state, 'human');
+  assert.ok(Math.hypot(a.session.own.e - at.e - 13000, a.session.own.n - at.n) < 500, 'she has her ship where the host had her');
+  await x.run(3);
+  assert.equal(a.session.options.visibility, 'bank');
+  assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  assert.deepEqual(a.notes.slice(notes).filter((t) => /weather/i.test(t)), []);
+  assert.equal(reckons(x, a), true);
+});
+
+test('codec: a set-up after a weather inject at step 0 (paused) is taken', async () => {
+  const x = await sea({ ids: ['A'] });
+  let got = null;
+  x.hub.drop = ({ type, data }) => { if (type === MSG.setup && data.you >= 0) got = data; return false; };
+  x.join('C');
+  await x.run(1);
+  x.hub.drop = null;
+  assert.ok(got);
+  assert.ok(decodeSetup({ ...got, k: 0, wk: 1, vk: 1 }));
+  assert.equal(decodeSetup({ ...got, k: 0, wk: 2, vk: 1 }), null);
+  assert.equal(decodeSetup({ ...got, k: 5, wk: 6, vk: 1 }), null);
 });
