@@ -187,7 +187,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // On a sea whose frame moves with each ship (js/net/frame.js), the wire's is the frame the room opened in.
   const frame = createWireFrame(area.scenario?.rebases && area.projection ? area.projection : null);
   /** The seats as the stations are told of them: their starts in the wire's frame. */
-  const wireSeats = () => seats.public().map((s) => (s.start ? { ...s, start: frame.out(s.start) } : s));
+  // (`debriefed`: her debrief is the host's, the word her station stops sending it on.)
+  const wireSeats = () => seats.public().map((s) => ({ ...s, ...(s.start ? { start: frame.out(s.start) } : {}), ...(debriefs.has(s.seat) ? { debriefed: true } : {}) }));
   const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
   let sendClock = 0, acc = 0;
@@ -539,15 +540,20 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   offs.push(link.on(MSG.debrief, (data, from) => {
     let seat = seatOf(from);
     const m = decodeDebrief(data);
-    // Her link back with her result, her seat still kept for her (released while she was quiet): hers
-    // again, to read out (her debrief kept, her run's end by the passage made with it).
-    if (!seat && m && world && !closed && seats.list.some((x) => x.state === 'bot' && x.lastPeer === from?.id)) seat = seats.claim(from.id);
+    // Her link back with her result, her seat still kept for her (released while she was quiet, steered
+    // by the host or out since): hers again, to read out (her debrief kept, her run's end with it).
+    // (Not on her own end of a run she took the host for gone in: her ship kept for her, she may come back
+    // for it, unless the host has ended the exercise.)
+    if (!seat && m && world && !closed && (m.result.kind !== 'ended' || ended)) seat = seats.reclaim(from?.id);
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
-    // Her result again: the roster that shows her out went missing.
-    if (debriefs.has(seat.seat)) { if (seat.state === 'out') link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
+    // Her result again: the roster that says the host has it went missing.
+    if (debriefs.has(seat.seat)) { link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
     debriefs.set(seat.seat, m);
-    if (seat.state === 'human') { world.out(seat); tellSeats(); }
+    // Out already or not (the host's own verdict on her, a collision, may have come first), the roster
+    // says the host has her debrief.
+    if (seat.state === 'human') world.out(seat);
+    tellSeats();
     if (!ended) ev.emit('note', `${seat.name}: ${m.result.text}`);
     ev.emit('debrief', { seat: seat.seat, ...m });
   }));
@@ -1018,9 +1024,12 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const flags = ownFlags({ mob: session.mob?.state, over: !!session.result });
     link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags, sees: session.vis?.nm }));
   };
-  /** Her result again until her seat reads out (the host's roster), her run over by her own or the host's end. */
+  /**
+   * Her result again until the host's roster says it has it (her seat out is not that: the host's own
+   * verdict on her may have put her out first), her run over by her own or the host's end.
+   */
   function resendDebrief(dt) {
-    if (!debriefMsg || seat?.state === 'out') return;
+    if (!debriefMsg || seat?.debriefed) return;
     debriefClock += dt;
     if (debriefClock >= DEBRIEF_GAP_S) { debriefClock = 0; link.sendToHost(MSG.debrief, debriefMsg); }
   }

@@ -179,22 +179,27 @@ test('an export while a chunk is stored (a station runs on in her debrief): ever
   const base = memoryStore();
   let gate = null;
   // The store's read held up while the 10th fix rolls the chunk over and stores it.
-  const store = { ...base, all: async () => { const got = await base.all(); if (gate) await gate; return got; } };
+  // (A chunk in the store before the export: the store is read, and the read held at the gate.)
+  let atGate = false;
+  const store = { ...base, all: async () => { const got = await base.all(); if (gate) { atGate = true; await gate; } return got; } };
   const s = fakeSession(plane(36, 0));
   const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store, guide: { ...VOYAGE_GUIDE, chunkFixes: 10 } });
-  for (let k = 0; k < 9; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  for (let k = 0; k < 19; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(base.size, 1);
   let open;
   gate = new Promise((r) => { open = r; });
   const reading = log.track();
   await new Promise((r) => setTimeout(r, 0));
-  for (let k = 9; k < 12; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  assert.ok(atGate, 'the store read, and held');
+  for (let k = 19; k < 22; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(base.size, 1, 'the chunk stored while the read was out');
+  assert.equal(base.size, 2, 'the chunk stored while the read was out');
   open();
   const got = await reading;
-  assert.deepEqual(got.map((f) => f[0]), [0, 60, 120, 180, 240, 300, 360, 420, 480]);
+  assert.deepEqual(got.map((f) => f[0] / 60), [...Array(19).keys()]);
   gate = null;
-  assert.deepEqual((await log.track()).map((f) => f[0] / 60), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual((await log.track()).map((f) => f[0] / 60), [...Array(22).keys()]);
 });
 
 test('a read of the store that fails: tried again once, else the export refused (never part of the voyage as the whole)', async () => {

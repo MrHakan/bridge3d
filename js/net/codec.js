@@ -23,7 +23,8 @@ import { REGION_GUIDE } from './regions.js';
 //    (`b3d:warp`), the snapshots carry the ask; the weather may be the instructor's round one ship
 //    (js/net/regions.js), `b3d:wx` carrying those regions.
 // 11: a station's debrief says her run ended by her passage made (`result.p`): the instructor's card
-//    complete from it alone (an older station never says so).
+//    complete from it alone (an older station never says so); the roster says whose debrief the host
+//    has (`db`), and a station sends hers until it does.
 export const NET_VERSION = 11;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
@@ -337,6 +338,8 @@ const SEAT_STATES = ['human', 'bot', 'out'];
 /** A seat as every station knows it (seats.public()), with its ship's start once the exercise is on. */
 function encodeSeat(s) {
   const out = { seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: aisText(s.name ?? ''), mmsi: s.mmsi, call: s.call, state: s.state };
+  // Her debrief is the host's (`db`): her station stops sending it on this word alone.
+  if (s.debriefed) out.db = 1;
   if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
   return out;
 }
@@ -345,7 +348,9 @@ function decodeSeat(m) {
   if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || m.id !== seatId(m.seat)) return null;
   if (!ROLES.includes(m.role) || !own(OWN_SHIPS, m.ship) || !own(LOADINGS, m.loading) || !SEAT_STATES.includes(m.state)) return null;
   if (typeof m.name !== 'string' || !isInt(m.mmsi, 1e8, 999999999) || typeof m.call !== 'string' || !CALL_RE.test(m.call)) return null;
+  if (m.db !== undefined && m.db !== 1) return null;
   const seat = { seat: m.seat, id: m.id, role: m.role, ship: m.ship, loading: m.loading, name: aisText(m.name) || `TRAINEE ${m.seat + 1}`, mmsi: m.mmsi, call: m.call, state: m.state };
+  if (m.db === 1) seat.debriefed = true;
   if (m.start !== undefined) {
     const p = decodePose(m.start);
     if (!p) return null;
