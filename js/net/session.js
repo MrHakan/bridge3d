@@ -858,7 +858,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   let wxBase = null, wxRegions = [], lookClock = 0;
   // The shared clock's last ask she was asked about (and whether her page shows it), and why it last
   // went back to ×1 (null: not yet heard).
-  let warpAsked = 0, askShown = false, warpWhy = null, warpK = -1;
+  let warpAsked = 0, warpBy = -1, askShown = false, warpWhy = null, warpK = -1;
   /** The weather where her ship is now, in the exercise's `base` and the `regions` round single ships. */
   function wxAt(base, list) {
     const own = session?.own;
@@ -884,6 +884,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   }
   /** The shared clock as a snapshot has it: an ask for her leave, or why it went back to real time. */
   function warpState(v) {
+    warpBy = v.id ? v.by : -1;
     if (v.id !== warpAsked) {
       warpAsked = v.id;
       // A new ask (not hers) wants her leave; with none standing, the question goes (once).
@@ -1206,9 +1207,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       session.paused = clock.paused;
       const wi = WARPS.indexOf(clock.warp);
       if (wi >= 0) session.warpIndex = wi;
-      // Her ask for real time stands until the host is heard at ×1 after it, for SLOW_ASK_S at most.
+      // Her ask for real time stands until the host is heard after it at ×1 with no ask standing that it
+      // takes back (hers, or the one standing as she asked; another ship's later one is not hers), SLOW_ASK_S at most.
       if (slow) {
-        if ((clock.warp <= 1 && hostHeard !== null && hostHeard > slow.at) || nowMs - slow.at > SLOW_ASK_S * 1000 || session.result) slow = null;
+        if ((clock.warp <= 1 && hostHeard !== null && hostHeard > slow.at && (!warpAsked || (warpBy !== seat?.seat && warpAsked !== slow.ask))) || nowMs - slow.at > SLOW_ASK_S * 1000) slow = null;
         else if (nowMs >= slow.next) { slow.next = nowMs + SLOW_GAP_S * 1000; link.sendToHost(MSG.warp, encodeWarp({ slow: true })); }
       }
       // Her reports: at the link's rate (twice it through the relays at a time warp, where a second of
@@ -1237,7 +1239,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (want > 1 && warpWhy === 'over') { ev.emit('note', WARP_TEXT.over); return false; }
       link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want } : { slow: true }));
       const t = now();
-      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000 };
+      slow = want > 1 ? null : { at: t, next: t + SLOW_GAP_S * 1000, ask: warpAsked };
       return true;
     },
     /** Her yes or no to the ask `id` for time warp. */

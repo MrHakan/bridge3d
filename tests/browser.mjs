@@ -955,7 +955,14 @@ try {
       // (her time warp button, or [, time warp down: real time from any warp, no ask).
       await host.evaluate(() => document.activeElement?.blur());
       await host.keyboard.press(']');
-      await guest.waitForSelector('#warp-ask:not([hidden])');
+      // Should it not come, why: what each bridge had (a stop of the clock, an ask gone).
+      await guest.waitForSelector('#warp-ask:not([hidden])', { timeout: T(30000) }).catch(async (e) => {
+        const [h, g] = await Promise.all([
+          host.evaluate(() => ({ warp: bridge3d.session.warpIndex, notes: window.notes, status: document.querySelector('#status').textContent })),
+          guest.evaluate(() => ({ warp: bridge3d.session.warpIndex, status: document.querySelector('#status').textContent, seat: bridge3d.net.station.seat?.state }))
+        ]);
+        throw new Error(`no ask at her bridge: host ${JSON.stringify(h)}, guest ${JSON.stringify(g)}: ${e.message}`);
+      });
       assert.match(await guest.textContent('#warp-ask-text'), /^INSTRUCTOR asks for time warp ×\d\.$/i);
       await guest.click('#warp-ask [data-warp-answer="no"]');
       await told('A ship has refused the time warp.');
@@ -971,12 +978,15 @@ try {
         await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
         await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
       }
-      // At ×1 her button asks for ×2 of every ship (refused by nobody yet: withdrawn by her key).
+      // At ×1 her button asks for ×2 of every ship (the instructor's bridge asked); her key withdraws it.
       await guest.click('#btn-warp');
       assert.deepEqual(await guest.evaluate(() => window.asked), [1, 2]);
+      await host.waitForSelector('#warp-ask:not([hidden])');
       await guest.evaluate(() => document.activeElement?.blur());
       await guest.keyboard.press('[');
       assert.match(await guest.textContent('#status'), /^Real time already/);
+      await host.waitForSelector('#warp-ask', { state: 'hidden', timeout: T(15000) });
+      assert.equal(await host.evaluate(() => bridge3d.session.warpIndex), 0);
 
       // Fog round her ship (30 nm: the instructor's too, should she be within it).
       await host.evaluate(() => document.activeElement?.blur());

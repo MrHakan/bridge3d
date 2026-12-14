@@ -811,6 +811,31 @@ test('shared sea: a warp raised while a visibility closes still stops (what each
   await x.run(2);
   x.hub.drop = null;
   assert.deepEqual(sent, []);
+  // At ×1 A asks for ×2, then withdraws it, the withdrawal lost: sent again until her ask is gone at the host.
+  const hostAsks = [];
+  x.host.on('warp-ask', (q) => hostAsks.push(q));
+  assert.equal(a.st.askWarp(2), true);
+  for (let i = 0; i < 9 && !hostAsks.at(-1); i++) await x.run(0.1);
+  const mine = hostAsks.at(-1);
+  assert.equal(mine?.want, 2);
+  tries = 0;
+  x.hub.drop = ({ type }) => type === MSG.warp && ++tries === 1;
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(3);
+  x.hub.drop = null;
+  assert.ok(tries >= 2, `${tries} withdrawals`);
+  assert.equal(hostAsks.at(-1), null, 'her ask withdrawn at the host');
+  assert.equal(x.host.answerWarp(mine.id, true), false);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 1);
+  // Another ship's later ask is not hers to take back: her withdrawal stops once it is heard.
+  const seen = [];
+  x.hub.drop = ({ type, from }) => (type === MSG.warp && seen.push(from), false);
+  assert.equal(b.st.askWarp(2), true);
+  await x.run(2);
+  x.hub.drop = null;
+  assert.deepEqual(seen, ['B']);
+  assert.equal(hostAsks.at(-1)?.want, 2);
 });
 
 test('shared sea: clear weather has no edge: a fog cleared again where it was is no news to a ship that crosses into it', async () => {
