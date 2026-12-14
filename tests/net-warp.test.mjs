@@ -938,6 +938,34 @@ test('shared sea: a warp raised while a visibility closes still stops (what each
   x.hub.drop = null;
   assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)} after ${lost} asks: ${x.hostNotes.join(' | ')}`);
   assert.equal(x.hostNotes.at(-1), WARP_TEXT.asked);
+  // At ×1, her ask for real time unheard as yet (its words back held up); B asks ×2, the host agrees, A
+  // says no. Her no and her ask sent again after it come the other way round: her ask takes back the one
+  // she refused (her no, overtaken, is not taken), and B's ask does not stand.
+  await x.run(2);
+  assert.equal(hostAsks.at(-1), null);
+  let no = null;
+  x.hub.drop = ({ type, from, to, data }) => {
+    if (type !== MSG.warp) return false;
+    if (to === 'A' && data.k !== undefined) return true;
+    if (from === 'A' && data.a !== undefined && data.y === 0 && !no) { no = { from, to, type, data }; return true; }
+    return false;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.3);
+  const shownBefore = a.asks.at(-1)?.id;
+  assert.equal(b.st.askWarp(2), true);
+  for (let i = 0; i < 20 && !(a.asks.at(-1)?.want === 2 && a.asks.at(-1).id !== shownBefore); i++) await x.run(0.1);
+  assert.equal(hostAsks.at(-1)?.want, 2);
+  assert.equal(x.host.answerWarp(hostAsks.at(-1).id, true), true);
+  assert.equal(a.st.answerWarp(a.asks.at(-1).id, false), true);
+  await x.run(0.5);
+  assert.ok(no, 'her no held');
+  x.hub.forge(no.from, no.to, no.type, no.data);
+  await x.run(1);
+  x.hub.drop = null;
+  await x.run(1.5);
+  assert.equal(hostAsks.at(-1), null, 'the ask she refused taken back');
+  assert.equal(warpOf(x.hs), 1);
   // On the wire: her ask for real time, its sequence and the ask she had; the host's word back.
   assert.deepEqual(decodeWarp(encodeWarp({ want: 4, seq: 9 })), { want: 4, seq: 9 });
   assert.deepEqual(decodeWarp(encodeWarp({ id: 2, yes: false, seq: 10 })), { id: 2, yes: false, seq: 10 });

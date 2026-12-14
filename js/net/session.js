@@ -1272,9 +1272,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       link.sendToHost(MSG.warp, encodeWarp({ id, yes, seq: ++warpSeq }));
       // Her yes to more time warp is her word now: no ask for real time still to be sent. After her no, her
       // ask for real time still unheard goes again as a later say (the host takes her says in order, and
-      // would have the earlier one as heard already).
+      // would have the earlier one as heard already), and takes back the ask she refused: heard before her
+      // no (a relay's batches out of order, the no then overtaken), it does what her no would have.
       if (yes) slow = null;
-      else if (slow) { slow.seq = ++warpSeq; slow.next = 0; }
+      else if (slow) { slow.seq = ++warpSeq; slow.ask = id; slow.next = 0; }
       return true;
     },
     /** Her VHF call on the exercise's channel (the host passes it on to every station). */
