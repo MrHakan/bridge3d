@@ -1119,6 +1119,18 @@ try {
       await ready(tab);
       assert.equal(await tab.evaluate(() => !!navigator.serviceWorker.controller), false, 'loaded past the worker');
       await tab.waitForFunction(() => document.documentElement.dataset.takenOver === '1', null, { timeout: T(5000) });
+      // So too when its scripts would not load meanwhile: the page waits for that answer, then reloads into
+      // the new version once, and starts.
+      const retriedKey = () => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.boot.retried.'));
+      await tab.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('bridge3d.boot.retried.')) sessionStorage.removeItem(k); });
+      await tab.evaluate(() => sessionStorage.setItem('test-slow-registration', '1'));
+      let broke = 0;
+      srv.override('/js/main.js', (text) => (broke++ ? text : "throw new SyntaxError(\"The requested module './session.js' does not provide an export named 'gone'\");"));
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await ready(tab);
+      srv.override('/js/main.js', null);
+      assert.ok(broke >= 1);
+      assert.equal(await tab.evaluate(retriedKey), true, 'reloaded into the new version');
       await cdp.detach();
       // A page whose scripts are of another version than it (a new version taken over by another tab
       // while it loaded) reloads into the one serving it, once; then it starts as it is.

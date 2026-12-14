@@ -162,6 +162,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // (`toldOut`: when a link whose ship is out and whose run goes on may be told the roster again, in the
   // exercise's real time. Once the exercise is ended her end comes as the end itself, again: endAgain.)
   const toldOut = new Map();
+  /** The host's verdict on each seat's ship (seat → {with, text}), for her station when it went missing. */
+  const struck = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
     if (!area.voyage?.route || !area.scenario?.progress) return null;
@@ -202,7 +204,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const setupFor = (seat) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
     w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
-    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr, d0: date0 } : {})
+    // (The exercise's day on every set-up: her GMDSS sets' and voyage log's calendar the host's.)
+    d0: date0, ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {})
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -415,17 +418,24 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     link.send(MSG.setup, setupFor(seat), peer);
     if (phase === 'run' && world?.awaitingTake(seat)) retake(seat, true);
   }
-  /** The end again, to a station whose run went on after it (her `b3d:end` went missing). */
+  /** The host's verdict on her ship (a collision), again ahead of what ends her run: hers, not a bare end. */
+  function strikeAgain(seat, peer) {
+    const hit = seat && struck.get(seat.seat);
+    if (hit) link.send(MSG.cmd, encodeCmd({ kind: 'strike', ...hit }), peer);
+  }
   /** The roster to a link whose ship is out and whose run goes on: her run ends with it (at most once a report gap). */
-  function tellOut(peer) {
+  function tellOut(peer, seat) {
     if (realT < (toldOut.get(peer) ?? -Infinity)) return;
     toldOut.set(peer, realT + DEBRIEF_GAP_S);
+    strikeAgain(seat, peer);
     link.send(MSG.seats, encodeSeats(wireSeats()), peer);
   }
-  function endAgain(peer) {
+  /** The end again, to a station whose run went on after it (her `b3d:end` went missing). */
+  function endAgain(peer, seat) {
     const t = now();
     if (t - (lastEnd.get(peer) ?? -Infinity) < END_GAP_MS) return;
     lastEnd.set(peer, t);
+    strikeAgain(seat, peer);
     link.send(MSG.end, encodeEnd({ text: END_TEXT }), peer);
   }
   /** Whether netplay has this peer in the room (a link with no roster, as the tests' hub, has everyone). */
@@ -482,7 +492,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (h.mismatch) { say(from.id, 'full', 'This exercise runs another version of bridge3d: reload the page.'); return; }
     if (seats.barred(from.id)) { say(from.id, 'off', 'The host has taken your ship from you in this exercise.'); return; }
     const had = seats.byPeer(from.id);
-    if (had && ended) { if (!debriefs.has(had.seat)) endAgain(from.id); return; }
+    if (had && ended) { if (!debriefs.has(had.seat)) endAgain(from.id, had); return; }
     if (had) { heard(from.id); resend(had, from.id); return; }
     if (h.proof) { prove(from.id, h); return; }
     seatNew(from.id, h);
@@ -494,10 +504,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       // Her link went quiet long enough for netplay to take her for gone, and lives on: hers again.
       const back = seats.list.find((x) => (x.state === 'bot' || x.state === 'out') && x.lastPeer === from.id);
       // Her run goes on after the end (the end went missing while she was away): the end again.
-      if (ended) { if (back && !debriefs.has(back.seat)) endAgain(from.id); }
+      if (ended) { if (back && !debriefs.has(back.seat)) endAgain(from.id, back); }
       else if (back?.state === 'bot' && phase === 'run' && seats.claim(from.id) === back) { handOver(back); tellSeats(); }
       // Her ship out while her link was away (the roster that said so went missing): the roster to her.
-      else if (back?.state === 'out') tellOut(from.id);
+      else if (back?.state === 'out') tellOut(from.id, back);
       return;
     }
     const msg = decodeOwn(data);
@@ -505,9 +515,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const peer = seat.peer;
     heard(peer);
     // Her run goes on after the end: her end went missing.
-    if (ended) { if (!debriefs.has(seat.seat)) endAgain(peer); return; }
-    // Her ship out, her run going on (the roster that said so went missing in a short outage): the roster to her.
-    if (seat.state === 'out') { tellOut(peer); return; }
+    if (ended) { if (!debriefs.has(seat.seat)) endAgain(peer, seat); return; }
+    // Her ship out, her run going on (the verdict and the roster that said so went missing in a short
+    // outage): both to her.
+    if (seat.state === 'out') { tellOut(peer, seat); return; }
     const v = world.report(seat, msg);
     if (v === 'ok' && due.has(peer)) due.set(peer, realT + QUIET_S);
     else if (v === 'retake') retake(seat);
@@ -548,7 +559,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // hello again.
     if (!seat) { if (what === 'setup') link.send(MSG.setup, setupFor(null), from.id); return; }
     heard(from.id);
-    if (ended && !debriefs.has(seat.seat)) endAgain(from.id);
+    if (ended && !debriefs.has(seat.seat)) endAgain(from.id, seat);
     if (what === 'setup') resend(seat, from.id);
     else if (world) sendFull(from.id);
   }));
@@ -733,6 +744,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         else if (seat) {
           // The host's verdict ends her run: her station hears it, and her ship lies stopped.
           if (seat.peer) link.send(MSG.cmd, encodeCmd({ kind: 'strike', with: hit.with, text: hit.text }), seat.peer);
+          struck.set(seat.seat, { with: hit.with, text: hit.text });
           world.out(seat);
           ev.emit('note', `${seat.name}: ${hit.text}`);
           outs++;

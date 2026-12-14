@@ -275,7 +275,8 @@ export function createNavtex({
   /** The date-time group of a message sent at `utc` (s from the run's day, 00 UTC). */
   const dtg = (utc) => {
     const d = new Date(day0 + Math.floor(utc / 60) * 60000);
-    return `${String(d.getUTCDate()).padStart(2, '0')}${hhmm(utc)} UTC ${MONTHS[d.getUTCMonth()]} ${yy}`;
+    // (Its own year: a run past midnight on 31 December dates in the new one.)
+    return `${String(d.getUTCDate()).padStart(2, '0')}${hhmm(utc)} UTC ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(-2)}`;
   };
   // One series of warning numbers, counting up in the order they were issued.
   const nwNo = (() => { let k = 1000 + Math.floor(rng() * 7000); return () => ++k; })();

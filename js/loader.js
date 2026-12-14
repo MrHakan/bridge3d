@@ -60,7 +60,7 @@ async function update() {
     // (Whether a worker was active as it loaded: asked now, heard at once, a claim that comes before the
     // answer not missed.)
     const had = sw.getRegistration().then((reg) => !!reg?.active, () => false);
-    sw.addEventListener('controllerchange', () => { had.then((h) => { if (h) mark(); }); }, { once: true });
+    sw.addEventListener('controllerchange', () => { marking = had.then((h) => { if (h) mark(); }); }, { once: true });
     return false;
   }
   // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this
@@ -134,6 +134,9 @@ addEventListener('bridge3d:boot-failed', (e) => failed(e.detail));
  * asked another for what it no longer has): the page reloads into the new version, once in this tab for
  * this page's version.
  */
+/** The mark of a new version taken over while it is still being made (a claim heard, the answer to whether a worker was active not yet in): retried() waits for it. */
+let marking = null;
+
 function retried() {
   if (!document.documentElement.dataset.takenOver) return false;
   try {
@@ -153,6 +156,6 @@ update()
   .then((reloading) => {
     if (reloading) return;
     say('Loading the bridge');
-    return import('./main.js').then(shown, (err) => { if (!retried()) throw err; });
+    return import('./main.js').then(shown, async (err) => { await marking; if (!retried()) throw err; });
   })
   .catch(failed);

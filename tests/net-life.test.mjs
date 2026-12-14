@@ -13,6 +13,7 @@ import { createWorld, BOT_MAX_KN, START_SPACING_M } from '../js/net/world.js';
 import { createClock } from '../js/net/clock.js';
 import { createRemoteTraffic, STALE_S } from '../js/net/mirror.js';
 import { createHub } from './helpers/fake-net.mjs';
+import { assess } from '../js/exercise.js';
 import { roomCode, inviteLink, netplayUrl, loadNetplay, listRoom, NETPLAY_VERSION } from '../js/net/link.js';
 
 function load(id) {
@@ -669,7 +670,7 @@ test('net life: the exercise ended while her link was down and her ship out: its
   x.run(10);
   const hits = x.host.world.collisions;
   let once = true;
-  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
   x.run(2);
   assert.equal(x.host.seats.get(seat.seat).state, 'out');
   assert.ok(x.host.end());
@@ -679,8 +680,10 @@ test('net life: the exercise ended while her link was down and her ship out: its
   x.hub.drop = (m) => m.to === 'g0' && m.type === 'b3d:seats' && lost++ === 0;
   x.run(10);
   assert.ok(lost >= 1);
-  assert.equal(a.session.result?.text, 'The instructor has ended the exercise.');
+  // Her run ended by the host's verdict on her, not by the exercise's end.
+  assert.equal(a.session.result?.kind, 'collision');
   assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
 });
 
 test('net life: her ship out by the host\'s verdict in a short outage, the roster that said so lost: told her again, her run ends and her debrief is the host\'s', () => {
@@ -696,15 +699,19 @@ test('net life: her ship out by the host\'s verdict in a short outage, the roste
   x.hub.drop = (m) => m.to === 'g0';
   const hits = x.host.world.collisions;
   let once = true;
-  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
   x.run(3);
   assert.equal(x.host.seats.get(seat.seat).state, 'out');
   assert.equal(x.host.seats.get(seat.seat).peer, 'g0', 'her seat still hers');
   assert.equal(a.session.result, null);
   x.hub.drop = null;
   x.run(10);
-  assert.ok(a.session.result, 'her run over');
+  // Her run ended by the host's verdict, as it is without the outage: the collision, not a bare end.
+  assert.equal(a.session.result?.kind, 'collision');
+  assert.equal(a.session.result?.text, 'Collision.');
+  assert.equal(assess(a.session).find((r) => r.id === 'safe').pass, false);
   assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
 });
 
 test('net life: her debrief sent again as the host is heard after a silence, then the gaps from the first', () => {
@@ -728,4 +735,14 @@ test('net life: her debrief sent again as the host is heard after a silence, the
   assert.ok(sent.length >= 2, `${sent}`);
   const gap = (sent[1] - sent[0]) / 1000;
   assert.ok(gap >= 2.5 && gap <= 3.5, `the first gap again: ${gap} s`);
+});
+
+test('net life: a station\'s NAVTEX dates its messages on the host\'s day off a voyage too', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  // (The host's day another than hers.)
+  x.hub.drop = (m) => { if (m.type === MSG.setup && m.data?.d0) m.data.d0 = '2028-02-29'; return false; };
+  x.begin();
+  assert.equal(a.start.net.date0, '2028-02-29');
+  assert.match(a.session.navtex.dtg(), /^29\d{4} UTC FEB 28$/);
 });
