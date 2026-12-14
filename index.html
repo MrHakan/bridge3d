@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bridge 3D — ECDIS, Radar and Bridge Simulator</title>
-  <meta name="description" content="Desktop bridge simulator: an ECDIS with S-52 chart presentation, an X-band radar PPI and the 3D view from the bridge, with live COLREG traffic in a fictional strait and the Istanbul and Çanakkale Straits.">
+  <meta name="description" content="Desktop bridge simulator: an ECDIS with S-52 chart presentation, an X-band radar PPI and the 3D view from the bridge, with live COLREG traffic in the Istanbul and Çanakkale Straits, four more straits and the open Mediterranean.">
   <meta name="theme-color" content="#0b0c0e">
   <meta name="color-scheme" content="dark">
   <!-- All paths are relative so the app works from a GitHub Pages project page. -->
@@ -37,13 +37,12 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.16.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.17.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
       <span id="ship-name">—</span>
     </div>
-    <span id="ship-status" class="ship-status" role="img" aria-label="Constrained by her draught (Rule 28)" title="Constrained by her draught: three all-round red lights in a vertical line, or a cylinder by day (Rule 28)" hidden>CBD</span>
     <button type="button" id="net-chip" class="net-chip" title="The multiplayer exercise: its code and who is in it" hidden></button>
     <nav class="layouts" aria-label="Layout">
       <button type="button" data-layout-btn="bridge" aria-pressed="true" title="Window, ECDIS, radar and conning (1)">Bridge</button>

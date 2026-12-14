@@ -7,8 +7,6 @@
 //   https://www.naturalearthdata.com), clipped to the overview and simplified.
 // - Each strait's frame: its chart's bounds as latitude and longitude, and
 //   its own coastline inside it (the overview's 1:10m land closes the narrows).
-// - The fictional strait's inset: its own land, traffic separation scheme and
-//   deep-water routes, from data/areas/fictional.json (local metres).
 // - The insets of areas far off the overview (the Straits of Gibraltar and Singapore): the
 //   frame, its own coastline and its traffic lanes, as latitude and longitude.
 // - The Mediterranean's inset: the basin's coast from its 1′ overview (data/med/), coarsened to
@@ -129,25 +127,6 @@ function frameOf(chart) {
   return [r(w), r(s), r(e), r(n)];
 }
 
-/** The fictional strait for its inset, in its own metres (rounded to 10 m). */
-function fictionalInset(chart) {
-  const ring = (flat, tol) => flatten(simplifyRing(pairs(flat), tol), 0.1);
-  const line = (flat, tol) => flatten(simplify(pairs(flat), tol), 0.1);
-  const r10 = (v) => Math.round(v / 10) * 10;
-  return {
-    bounds: chart.bounds,
-    land: chart.land.map((r) => ring(r, 40)).filter((r) => r.length >= 6),
-    bridges: (chart.bridges ?? []).map((b) => ({ line: b.line.map(r10), clearance: b.clearance })),
-    lights: (chart.lights ?? []).filter((l) => l.major).map((l) => [r10(l.e), r10(l.n)]),
-    tss: {
-      lanes: chart.tss.lanes.map((l) => ({ direction: l.direction, line: line(l.line, 25) })),
-      zones: chart.tss.zones.map((z) => ring(z, 25)),
-      boundaries: chart.tss.boundaries.map((b) => line(b, 25)),
-      deepWater: (chart.tss.deepWater ?? []).map((d) => ({ direction: d.direction, depth: d.depth, limits: d.limits.map((l) => line(l, 25)) }))
-    }
-  };
-}
-
 /** The Mediterranean's inset: its frame (the basin's water), coast (at 6′, to a tenth of a degree) and the passages' tracks. */
 export function medInset({ dir = resolve('data/med'), every = 6, tol = 2, minArea = 0.25 } = {}) {
   const manifest = JSON.parse(readFileSync(`${dir}/manifest.json`));
@@ -182,8 +161,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
-    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), med: medInset() },
-    fictional: fictionalInset(read('fictional'))
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), med: medInset() }
   };
 }
 

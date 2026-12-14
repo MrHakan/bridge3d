@@ -15,7 +15,7 @@ function load(id) {
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
 }
-const fictional = load('fictional');
+const strait = load('canakkale');
 // The open sea: no shore to run into on a long run.
 const openSea = await loadArea('imazu');
 const run = (s, secs) => { const end = s.time + secs; while (s.time < end - 1e-6 && !s.result) s.step(); };
@@ -74,12 +74,12 @@ test('Rule 35: the signal for each status, in time and in words', () => {
 });
 
 test('a fog bank: clear at the start, closing in after its onset, restricted under the guide', () => {
-  const s = createSession(fictional, { seed: 9, visibility: 'bank' });
+  const s = createSession(strait, { seed: 9, visibility: 'bank' });
   assert.equal(s.vis.restricted, false);
   assert.equal(s.vis.nm, VISIBILITY.clear.nm);
   const [a, b] = FOG_GUIDE.bankOnsetS;
   assert.ok(s.vis.onset >= a && s.vis.onset <= b, `onset ${s.vis.onset}`);
-  assert.equal(createSession(fictional, { seed: 9, visibility: 'bank' }).vis.onset, s.vis.onset, 'the seed sets the onset');
+  assert.equal(createSession(strait, { seed: 9, visibility: 'bank' }).vis.onset, s.vis.onset, 'the seed sets the onset');
   run(s, s.vis.onset - 1);
   assert.equal(s.vis.nm, VISIBILITY.clear.nm, 'still clear just before the onset');
   run(s, FOG_GUIDE.bankCloseS / 4);
@@ -97,12 +97,12 @@ test('a fog bank: clear at the start, closing in after its onset, restricted und
 });
 
 test('the briefing: fog expected, the fog signal task and criterion', () => {
-  const s = createSession(fictional, { seed: 9, visibility: 'bank' });
+  const s = createSession(strait, { seed: 9, visibility: 'bank' });
   const b = briefing(s, { route: true });
   assert.equal(Object.fromEntries(b.conditions).Visibility, VISIBILITY.bank.brief);
   assert.ok(b.tasks.some((t) => /Fog is expected.*Rule 35.*Rule 6.*Rule 19/.test(t)));
   assert.ok(b.criteria.some((c) => /Rule 35/.test(c) && /Rule 19\(e\)/.test(c) && /exercise's guide/.test(c)));
-  const clear = briefing(createSession(fictional, { seed: 9 }), { route: true });
+  const clear = briefing(createSession(strait, { seed: 9 }), { route: true });
   assert.ok(!clear.criteria.some((c) => /Rule 35/.test(c)));
 });
 
@@ -337,6 +337,21 @@ test('stopping from speed: either signal is right while the STW still reads betw
   assert.match(fogRows(b.log)[0].label, /Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over 0\.5 kn, stopped under 0\.05 kn, either between and 2 min after a change/);
 });
 
+test('just brought up: the signal under way is still right, Rule 35(c)\'s is not (no own ship is restricted)', () => {
+  const b = bareLog(0);
+  b.to(1);
+  b.own.status = 'anchored';
+  b.to(5);
+  b.log.whistle('P', b.time); b.log.whistle('P', b.time);
+  b.to(40);
+  assert.equal(b.log.wrong.length, 0, 'two prolonged blasts a moment after she brought up');
+  assert.equal(b.log.ok, 1);
+  b.log.whistle('P', b.time); b.log.whistle('S', b.time); b.log.whistle('S', b.time);
+  b.to(80);
+  assert.ok(b.time - b.log.anchorFlipAt < FOG_GUIDE.switchGraceS, 'still in the grace');
+  assert.equal(b.log.wrong.length, 1, 'one prolonged and two short: not hers');
+});
+
 test('a speed the STW readout shows as 0.5 kn is not making way: either signal is right there', () => {
   // 0.54 kn reads 0.5, the guide's making-way figure is over 0.5 kn.
   const b = bareLog(0.54);
@@ -437,7 +452,7 @@ test('after the result the fog programme stays as it was', () => {
 });
 
 test('rain closes the visibility in: heavy rain restricts it; a thicker fog keeps its own', () => {
-  const s = (visibility, precip) => createSession(fictional, { seed: 3, density: 'light', visibility, precip });
+  const s = (visibility, precip) => createSession(strait, { seed: 3, density: 'light', visibility, precip });
   const dry = s('clear', 'none');
   assert.equal(dry.vis.nm, VISIBILITY.clear.nm);
   assert.deepEqual([dry.weather.rain, dry.weather.label], [0, 'None']);
@@ -463,7 +478,7 @@ test('rain closes the visibility in: heavy rain restricts it; a thicker fog keep
 });
 
 test('a change of weather in the run: setWeather restricts the visibility, roughens the sea and is logged', () => {
-  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'clear', sea: 'calm' });
+  const s = createSession(strait, { seed: 3, density: 'light', visibility: 'clear', sea: 'calm' });
   for (let i = 0; i < 40; i++) s.step();
   assert.equal(s.setWeather({ precip: 'heavy', sea: 'rough' }), true);
   assert.deepEqual([s.vis.nm, s.vis.restricted, s.weather.rain, s.weather.rev], [PRECIP.heavy.nm, true, 1, 1]);
@@ -496,13 +511,13 @@ test('setWeather: a change of sea or rain keeps a closed fog bank where it is', 
 });
 
 test('setWeather: unknown set-up ids fall back at the start, nothing changes after the result or is logged in familiarisation', () => {
-  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'foggy', sea: 'storm', precip: 'snow' });
+  const s = createSession(strait, { seed: 3, density: 'light', visibility: 'foggy', sea: 'storm', precip: 'snow' });
   assert.deepEqual([s.options.visibility, s.options.sea, s.weather.precip], ['clear', 'moderate', 'none']);
   assert.equal(s.setWeather({ sea: 'rough' }), true);
   s.result = { kind: 'collision', text: 'test' };
   assert.equal(s.setWeather({ precip: 'heavy' }), false);
   assert.equal(s.weather.precip, 'none');
-  const f = createSession(fictional, { seed: 3, density: 'light', familiarise: true });
+  const f = createSession(strait, { seed: 3, density: 'light', familiarise: true });
   const n = f.record.events.length;
   assert.equal(f.setWeather({ precip: 'rain' }), true);
   assert.equal(f.record.events.length, n);
@@ -549,7 +564,7 @@ test('setWeather: rain during a bank\'s approach caps it at the rain, and taken 
 });
 
 test('weather ids: prototype keys are unknown ids', () => {
-  const s = createSession(fictional, { seed: 3, density: 'light', visibility: 'constructor', sea: 'toString', precip: '__proto__' });
+  const s = createSession(strait, { seed: 3, density: 'light', visibility: 'constructor', sea: 'toString', precip: '__proto__' });
   assert.deepEqual([s.options.visibility, s.options.sea, s.weather.precip], ['clear', 'moderate', 'none']);
   for (const patch of [{ visibility: 'constructor' }, { sea: 'constructor' }, { precip: 'toString' }]) assert.equal(s.setWeather(patch), false);
   assert.deepEqual([s.options.sea, s.weather.rev], ['moderate', 0]);

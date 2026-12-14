@@ -293,13 +293,10 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     // the signal she gave a moment before is still right.
     const L = ctx.own?.spec?.L ?? 0;
     const anchored = log.anchored, grace = time - log.anchorFlipAt <= FOG_GUIDE.switchGraceS;
-    // Constrained by her draught she gives Rule 35(c)'s signal, making way or not.
-    const cbd = ctx.own?.status === 'cbd';
-    const underWay = cbd ? signalFor('cbd', makingWay, L) : null;
-    const want = anchored ? signalFor('anchored', false, L) : underWay ?? (makingWay ? SIGNALS.way : SIGNALS.stopped);
+    const want = anchored ? signalFor('anchored', false, L) : makingWay ? SIGNALS.way : SIGNALS.stopped;
     const ok = (p) => p === want.pattern
-      || (!anchored && !cbd && p === (makingWay ? SIGNALS.stopped : SIGNALS.way).pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))
-      || (grace && (anchored ? [SIGNALS.way, SIGNALS.stopped, SIGNALS.restricted].some((s) => s.pattern === p) : p === signalFor('anchored', false, L).pattern));
+      || (!anchored && p === (makingWay ? SIGNALS.stopped : SIGNALS.way).pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))
+      || (grace && (anchored ? [SIGNALS.way, SIGNALS.stopped].some((s) => s.pattern === p) : p === signalFor('anchored', false, L).pattern));
     if (ok(pattern)) { log.gap = 0; log.ok++; return true; }
     if (log.wrong.length < 20) log.wrong.push({ t: time, pattern, want: want.pattern, by });
     const state = anchored ? 'at anchor' : makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
@@ -420,8 +417,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     // Own programme.
     const prog = PROGRAMMES[log.programme];
     if (prog.signal && time >= log.programmeNext) {
-      // The making-way and stopped programmes sound Rule 35(c)'s signal for a ship constrained by her draught.
-      const sig = prog.anchored ? signalFor('anchored', false, own.spec?.L ?? 0) : own.status === 'cbd' ? signalFor('cbd', way, own.spec?.L ?? 0) : prog.signal;
+      const sig = prog.anchored ? signalFor('anchored', false, own.spec?.L ?? 0) : prog.signal;
       log.programmeNext = time + (prog.anchored ? FOG_GUIDE.anchorProgrammeS : FOG_GUIDE.programmeS);
       sound({ pattern: sig.pattern, at: time, own: true });
       given(sig.pattern, time, 'programme', ctx, way, log.between);

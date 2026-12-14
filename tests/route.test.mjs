@@ -106,7 +106,7 @@ test('every strait: she starts on her passage plan\'s track and course, and hold
 });
 
 test('route check finds land, the safety contour and separation zones; the lane plans pass', () => {
-  for (const id of ['fictional', 'istanbul', 'canakkale']) {
+  for (const id of ['istanbul', 'canakkale']) {
     const area = load(id);
     const own = area.scenario.start({ L: 120 });
     const plan = laneRoute(area, own, { direction: 'north' });
@@ -122,16 +122,26 @@ test('route check finds land, the safety contour and separation zones; the lane 
   const darPlan = laneRoute(dar, dar.scenario.start({ L: 120 }), { direction: 'north' });
   const ends = darPlan.waypoints.filter((w) => dar.scenario.done(w)).length;
   assert.ok(ends <= 2, `waypoints past the passage end: ${ends}`);
-  // The fictional strait's separation zone runs up the middle.
-  const area = load('fictional');
-  const zone = area.chart.tss.zones[0];
-  // Both sides of the zone where it crosses n = −3000.
-  const sides = [];
-  for (let k = 0; k < zone.length; k += 2) if (zone[k + 1] === -3000) sides.push(zone[k]);
-  assert.equal(sides.length, 2);
-  const midE = (sides[0] + sides[1]) / 2;
-  const through = buildRoute([{ e: midE, n: -3100 }, { e: midE, n: -2900 }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
-  assert.ok(checkRoute(through, area, { safetyContour: 10 }).some((f) => f.kind === 'zone'), 'separation zone found');
+  // A track through the Strait of Gibraltar's separation zone: a point inside it, 100 m either side.
+  const gib = load('gibraltar');
+  const zone = gib.chart.tss.zones[0];
+  const inside = (e, n) => {
+    let c = false;
+    for (let i = 0, j = zone.length - 2; i < zone.length; j = i, i += 2) {
+      if ((zone[i + 1] > n) !== (zone[j + 1] > n) && e < zone[j] + (n - zone[j + 1]) * (zone[i] - zone[j]) / (zone[i + 1] - zone[j + 1])) c = !c;
+    }
+    return c;
+  };
+  let inZone = null;
+  for (let i = 0; i < zone.length && !inZone; i += 2) {
+    for (let j = i + 4; j < zone.length && !inZone; j += 2) {
+      const e = (zone[i] + zone[j]) / 2, n = (zone[i + 1] + zone[j + 1]) / 2;
+      if (inside(e, n)) inZone = { e, n };
+    }
+  }
+  assert.ok(inZone, 'a point inside the zone');
+  const through = buildRoute([{ e: inZone.e, n: inZone.n - 100 }, { e: inZone.e, n: inZone.n + 100 }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
+  assert.ok(checkRoute(through, gib, { safetyContour: 10 }).some((f) => f.kind === 'zone'), 'separation zone found');
   // In the Çanakkale Strait the lanes are divided by a line: a plan along it is flagged too.
   const sepLine = dar.chart.tss.lines[0], mid = 2 * Math.floor(sepLine.length / 4);
   const along = buildRoute([{ e: sepLine[mid], n: sepLine[mid + 1] }, { e: sepLine[mid + 2], n: sepLine[mid + 3] }], { guide: { ...ROUTE_GUIDE, xtdM: 20 } });
@@ -150,18 +160,21 @@ test('route check finds land, the safety contour and separation zones; the lane 
   const left = checkRoute(deep, ist, { safetyContour: 20 });
   assert.ok(left.length < checkRoute(laneRoute(ist, ist.scenario.start({ L: 220 })), ist, { safetyContour: 20 }).length, `findings left: ${left.length}`);
   // A safety contour deeper than the strait flags every leg.
-  const plan = laneRoute(area, area.scenario.start({ L: 120 }));
-  assert.ok(checkRoute(plan, area, { safetyContour: 500 }).some((f) => f.kind === 'safety'));
+  const plan = laneRoute(ist, ist.scenario.start({ L: 120 }));
+  assert.ok(checkRoute(plan, ist, { safetyContour: 500 }).some((f) => f.kind === 'safety'));
 });
 
 test('look-ahead: clear along the lane, the shore ahead when heading for it', () => {
-  const area = load('fictional');
-  // Mid-strait at n = 0, where the strait runs north and the east shore is about 1.2 km off.
-  const own = { e: 0, n: 0, spec: { L: 120 } };
-  assert.equal(lookAhead(area, own, { cog: 0, sog: 6, safetyContour: 10, minutes: 2 }), null);
-  const hit = lookAhead(area, own, { cog: 90, sog: 6, safetyContour: 10, minutes: 6 });
-  assert.equal(lookAhead(area, own, { cog: 90, sog: 6, safetyContour: 10, minutes: 2 }), null, 'beyond a 2 min look-ahead');
+  // At the Istanbul Strait's start: clear ahead along her lane, and a shore abeam within 6 minutes.
+  const area = load('istanbul');
+  const start = area.scenario.start({ L: 120 });
+  const own = { e: start.e, n: start.n, spec: { L: 120 } };
+  assert.equal(lookAhead(area, own, { cog: start.heading, sog: 6, safetyContour: 10, minutes: 2 }), null);
+  const cog = [90, -90].map((d) => (start.heading + d + 360) % 360)
+    .find((c) => lookAhead(area, own, { cog: c, sog: 6, safetyContour: 10, minutes: 6 }));
+  const hit = lookAhead(area, own, { cog, sog: 6, safetyContour: 10, minutes: 6 });
   assert.ok(hit && hit.dist > 0 && hit.dist <= 6 * 60 * 6, JSON.stringify(hit));
+  assert.equal(lookAhead(area, own, { cog, sog: 6, safetyContour: 10, minutes: hit.time / 60 / 2 }), null, 'beyond a shorter look-ahead');
   near(hit.time, hit.dist / 6, 1e-9, 'time to the contour');
 });
 

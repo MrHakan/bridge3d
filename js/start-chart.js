@@ -2,8 +2,8 @@
    The New session dialog's area chooser, drawn as a chart-folio index: the
    Sea of Marmara with the Istanbul and Çanakkale charts framed where they
    lie, insets along its lower-left and upper-left corners for the Straits of
-   Gibraltar, Dover and Singapore (as a chart sets a distant area in an inset), and beside it a "Training waters"
-   column with the fictional strait and the open sea of the Imazu cases. The frames themselves are radio
+   Gibraltar, Dover and Singapore (as a chart sets a distant area in an inset), and beside it an "Open waters"
+   column with the Mediterranean and the open sea of the Imazu cases. The frames themselves are radio
    inputs laid over the canvas (js/main.js); this module only lays out and
    draws. Data: data/areas/previews.json (scripts/build-previews.mjs). */
 
@@ -19,8 +19,7 @@ export const START_COLOURS = Object.freeze({
   graticule: '#1a2836', graticuleLand: 'rgba(200, 220, 235, 0.045)', neatline: '#2d3d4e',
   water: '#66849e', label: '#8ea2b4', labelBg: 'rgba(11, 18, 26, 0.78)',
   column: '#3d4c5c', columnBg: '#0b121a', columnRule: '#23303d',
-  tssZone: 'rgba(196, 94, 196, 0.24)', tss: '#c864c8', dw: '#d474d4',
-  bridge: '#a9b8c6', light: '#d87ad8',
+  tss: '#c864c8',
   ring: '#2d4156', own: '#e8eef4', target: '#7ccbf8', targetFill: 'rgba(124, 203, 248, 0.22)', vector: '#7ccbf8'
 });
 
@@ -31,8 +30,7 @@ export const START_NIGHT_COLOURS = Object.freeze({
   graticule: '#111b26', graticuleLand: 'rgba(160, 185, 205, 0.035)', neatline: '#1f2b38',
   water: '#40586d', label: '#637687', labelBg: 'rgba(7, 11, 16, 0.84)',
   column: '#283440', columnBg: '#060a0f', columnRule: '#19232d',
-  tssZone: 'rgba(140, 68, 140, 0.22)', tss: '#8f4a8f', dw: '#9b529b',
-  bridge: '#778594', light: '#a356a3',
+  tss: '#8f4a8f',
   ring: '#1d2b3a', own: '#bac6d1', target: '#4e91b5', targetFill: 'rgba(78, 145, 181, 0.18)', vector: '#4e91b5'
 });
 
@@ -47,7 +45,7 @@ const FAR_INSET = Object.freeze({ h: 96, minH: 80, margin: 6, scaleBar: 120 });
 
 /**
  * Where everything sits on a chart of w by h CSS pixels: the overview's projection, each
- * area's frame (x, y, w, h) and the insets of the training waters.
+ * area's frame (x, y, w, h) and the insets of the open waters.
  */
 export function startChartLayout(previews, w = START_CHART.width, h = START_CHART.height) {
   const { gap, pad, caption, header } = START_CHART;
@@ -77,6 +75,8 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
   const rows = [ov.y + ov.h - FAR_INSET.h - FAR_INSET.margin, ov.y + FAR_INSET.margin];
   let fx = ov.x + FAR_INSET.margin, row = 0;
   for (const [id, inset] of Object.entries(previews.insets ?? {})) {
+    // A basin (the Mediterranean, with its passages) is the open waters' column's, not the overview's.
+    if (inset.passages?.length) continue;
     const [fw, fs, fe, fn] = inset.frame;
     const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180);
     const aspect = ((fe - fw) * cos) / (fn - fs);
@@ -88,12 +88,19 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
     frames[id] = { x: fx, y: rows[row], w: fwPx, h: fh, far: true };
     fx += fwPx + FAR_INSET.margin;
   }
-  // The training waters: a column of two insets under its header, each under its tag line.
+  // The open waters: a column under its header, the basin at its own true shape over the open sea of
+  // the Imazu cases, which takes the rest; each under its tag line.
   const col = { x: ovW + gap, y: 0, w: w - ovW - gap, h };
-  const insetH = (col.h - header - 3 * pad - 2 * caption) / 2;
-  const inset = (i) => ({ x: col.x + pad, y: col.y + header + pad + caption + i * (insetH + pad + caption), w: col.w - 2 * pad, h: insetH });
-  frames.fictional = inset(0);
-  frames.imazu = inset(1);
+  const iw = col.w - 2 * pad;
+  let y = col.y + header + pad + caption;
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) {
+    if (!inset.passages?.length) continue;
+    const [fw, fs, fe, fn] = inset.frame;
+    const ih = iw * (fn - fs) / ((fe - fw) * Math.cos(((fs + fn) / 2) * Math.PI / 180));
+    frames[id] = { x: col.x + pad, y, w: iw, h: ih, column: true };
+    y += ih + pad + caption;
+  }
+  frames.imazu = { x: col.x + pad, y, w: iw, h: col.y + col.h - pad - y };
   return { width: w, height: h, overview: { ...ov, bbox: [w0, s0, e0, n0], k, project }, column: col, frames };
 }
 
@@ -244,7 +251,10 @@ function insetBox(ctx, r, C) {
   ctx.fillRect(r.x, r.y, r.w, r.h);
 }
 
-/** A far area's inset on the overview: its coastline and traffic lanes, at its own scale, in a neatline. */
+/**
+ * A far area's inset on the overview (or the basin's in the open waters' column, `r.column`): its
+ * coastline and traffic lanes, at its own scale, in a neatline.
+ */
 function drawFarInset(ctx, inset, r, C) {
   const [fw, fs, fe, fn] = inset.frame;
   const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180), k = r.h / (fn - fs);
@@ -252,8 +262,10 @@ function drawFarInset(ctx, inset, r, C) {
   const basin = !!inset.passages?.length;
   ctx.save();
   // A gap of the overview's sea round it, so it reads as laid on the sheet.
-  ctx.fillStyle = C.sea;
-  ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  if (!r.column) {
+    ctx.fillStyle = C.sea;
+    ctx.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+  }
   insetBox(ctx, r, C);
   ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
   ctx.fillStyle = basin ? (C.landBasin ?? C.land) : C.land;
@@ -322,106 +334,6 @@ function drawFarInset(ctx, inset, r, C) {
   ctx.restore();
   ctx.strokeStyle = C.neatline; ctx.lineWidth = 1;
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-}
-
-function drawFictional(ctx, previews, r, C) {
-  const f = previews.fictional;
-  insetBox(ctx, r, C);
-  // Frame the strait itself (the TSS extent plus a margin) so its lanes, DW routes and bridge read clearly.
-  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
-  for (const line of [...f.tss.boundaries, ...f.tss.lanes.map((l) => l.line)]) {
-    for (let i = 0; i < line.length; i += 2) {
-      if (line[i] < minE) minE = line[i];
-      if (line[i] > maxE) maxE = line[i];
-      if (line[i + 1] < minN) minN = line[i + 1];
-      if (line[i + 1] > maxN) maxN = line[i + 1];
-    }
-  }
-  const margin = 650;
-  const spanN = Math.max(1000, (maxN - minN) + 2 * margin);
-  const ce = (minE + maxE) / 2, cn = (minN + maxN) / 2;
-  const k = r.h / spanN;
-  const ox = r.x + r.w / 2, oy = r.y + r.h / 2;
-  const toXY = (e, n) => [ox + (e - ce) * k, oy + (cn - n) * k];
-  ctx.save();
-  ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
-  // Subtle 2 km chart grid over the sea.
-  ctx.strokeStyle = C.graticule; ctx.lineWidth = 1;
-  for (let g = -6000; g <= 6000; g += 2000) {
-    const [gx] = toXY(g, 0), [, gy] = toXY(0, g);
-    ctx.beginPath(); ctx.moveTo(Math.round(gx) + 0.5, r.y); ctx.lineTo(Math.round(gx) + 0.5, r.y + r.h); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(r.x, Math.round(gy) + 0.5); ctx.lineTo(r.x + r.w, Math.round(gy) + 0.5); ctx.stroke();
-  }
-  ctx.fillStyle = C.land; ctx.strokeStyle = C.shore; ctx.lineWidth = 0.9;
-  for (const ring of f.land) { path(ctx, ring, toXY, true); ctx.fill(); ctx.stroke(); }
-  // The traffic separation scheme: zones tinted, boundaries dashed, two lane arrows each way.
-  ctx.fillStyle = C.tssZone;
-  for (const z of f.tss.zones) { path(ctx, z, toXY, true); ctx.fill(); }
-  ctx.strokeStyle = C.tss; ctx.lineWidth = 0.9; ctx.setLineDash([4, 3]);
-  for (const line of f.tss.boundaries) { path(ctx, line, toXY, false); ctx.stroke(); }
-  // The deep-water routes' limits (INT 1 M27): finer dashes.
-  ctx.strokeStyle = C.dw; ctx.lineWidth = 0.9; ctx.setLineDash([2, 2]);
-  for (const d of f.tss.deepWater) for (const l of d.limits) { path(ctx, l, toXY, false); ctx.stroke(); }
-  ctx.setLineDash([]);
-  for (const lane of f.tss.lanes) {
-    const p = lane.line, pts = p.length / 2;
-    for (const frac of [0.28, 0.74]) {
-      const idx = Math.max(0, Math.min(pts - 2, Math.floor(pts * frac))) * 2;
-      const [x0, y0] = toXY(p[idx], p[idx + 1]), [x1, y1] = toXY(p[idx + 2], p[idx + 3]);
-      arrow(ctx, (x0 + x1) / 2, (y0 + y1) / 2, Math.atan2(y1 - y0, x1 - x0), 13, C.tss);
-    }
-  }
-  // Suspension bridge across the narrows (INT 1 D22 twin bar + abutments).
-  for (const b of f.bridges ?? []) {
-    const [x0, y0] = toXY(b.line[0], b.line[1]), [x1, y1] = toXY(b.line[2], b.line[3]);
-    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len * 1.6, ny = dx / len * 1.6;
-    ctx.strokeStyle = C.bridge; ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(x0 + nx, y0 + ny); ctx.lineTo(x1 + nx, y1 + ny);
-    ctx.moveTo(x0 - nx, y0 - ny); ctx.lineTo(x1 - nx, y1 - ny);
-    ctx.moveTo(x0 + nx * 1.8, y0 + ny * 1.8); ctx.lineTo(x0 - nx * 1.8, y0 - ny * 1.8);
-    ctx.moveTo(x1 + nx * 1.8, y1 + ny * 1.8); ctx.lineTo(x1 - nx * 1.8, y1 - ny * 1.8);
-    ctx.stroke();
-    if (b.clearance) {
-      ctx.fillStyle = C.label; ctx.font = '8px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(`${b.clearance}m`, x1 + 4, (y0 + y1) / 2);
-    }
-  }
-  // Four entrance lighthouses (magenta flare symbol).
-  for (const [le, ln] of f.lights ?? []) {
-    const [lx, ly] = toXY(le, ln);
-    const dir = le < ce ? -1 : 1;
-    ctx.fillStyle = C.light;
-    ctx.beginPath(); ctx.arc(lx, ly, 1.5, 0, 2 * Math.PI); ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(lx + dir * 1.5, ly - 1);
-    ctx.lineTo(lx + dir * 7, ly - 4.5);
-    ctx.lineTo(lx + dir * 5.5, ly - 1);
-    ctx.closePath(); ctx.fill();
-  }
-  // DW label placed cleanly on the west shore with a short leader pointing to the west DW limit.
-  if (f.tss.deepWater.length) {
-    let bestE = Infinity, bestN = -2200;
-    for (const d of f.tss.deepWater) {
-      for (const l of d.limits) {
-        for (let i = 0; i < l.length; i += 2) {
-          if (Math.abs(l[i + 1] - (-2200)) <= 400 && l[i] < bestE) { bestE = l[i]; bestN = l[i + 1]; }
-        }
-      }
-    }
-    if (Number.isFinite(bestE)) {
-      const [x, y] = toXY(bestE, bestN);
-      const tx = Math.min(x - 16, ox - 28);
-      ctx.strokeStyle = C.dw; ctx.lineWidth = 0.8;
-      ctx.beginPath(); ctx.moveTo(tx + 2, y); ctx.lineTo(x - 2, y); ctx.stroke();
-      ctx.fillStyle = C.dw; ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      ctx.fillText('DW', tx, y);
-    }
-  }
-  ctx.restore();
 }
 
 function arrow(ctx, x, y, a, len, colour) {
@@ -508,7 +420,7 @@ export function drawStartChart(canvas, previews, { imazuCase = 1, night = false 
   const C = night ? START_NIGHT_COLOURS : START_COLOURS;
   const L = startChartLayout(previews, w, h);
   drawOverview(ctx, previews, L, C);
-  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id]) drawFarInset(ctx, inset, L.frames[id], C);
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id] && !L.frames[id].column) drawFarInset(ctx, inset, L.frames[id], C);
   const col = L.column;
   ctx.save();
   ctx.fillStyle = C.columnBg;
@@ -525,9 +437,9 @@ export function drawStartChart(canvas, previews, { imazuCase = 1, night = false 
   ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TRAINING WATERS', col.x + col.w / 2, col.y + (START_CHART.header + 4) / 2);
+  ctx.fillText('OPEN WATERS', col.x + col.w / 2, col.y + (START_CHART.header + 4) / 2);
   ctx.restore();
-  drawFictional(ctx, previews, L.frames.fictional, C);
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id]?.column) drawFarInset(ctx, inset, L.frames[id], C);
   drawImazu(ctx, L.frames.imazu, imazuCase, C);
   return L;
 }

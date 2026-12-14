@@ -22,7 +22,7 @@ test('the sectors of the Istanbul and Çanakkale VTS, north to south', () => {
   assert.equal(at('canakkale', 40.25, 26.45), 'NARA');
   assert.equal(at('canakkale', 40.12, 26.38), 'NARA');
   assert.equal(at('canakkale', 40.03, 26.24), 'KUMKALE');
-  assert.equal(vtsSector('fictional', 40, 26), null);
+  assert.equal(vtsSector('imazu', 40, 26), null);
   assert.deepEqual([...VTS_AREAS], ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore']);
 });
 
@@ -42,7 +42,7 @@ const rows = (r, over = false) => vtsRows(r.vts, { over, time: r.time });
 
 test('off, outside the straits or without the drill, there is no VTS; the DSC drills start on the sector\'s channel', () => {
   assert.equal(rig({ mode: 'off' }).vts, null);
-  assert.equal(rig({ area: 'fictional', lat: 40, lon: -20 }).vts, null);
+  assert.equal(rig({ area: 'imazu', lat: 40, lon: -20 }).vts, null);
   assert.deepEqual(vtsRows(null), []);
   assert.equal(vtsTask(null), '');
   assert.equal(rig({ dscMode: 'receive', lat: 41.03, lon: 29.01 }).dsc.channel, 13, 'Kadıköy works on 13');
@@ -215,7 +215,7 @@ test('GIBREP: no report west of 005°58′W; eastbound across it to Tangier on 6
   assert.equal(at(36.00, -5.20), 'MEDITERRANEAN');
   assert.equal(vtsChannel('gibraltar', 35.886, -5.99), 69, 'she keeps the next station\'s channel');
   assert.equal(vtsChannel('istanbul', 41.03, 29.01), 13);
-  assert.equal(vtsChannel('fictional', 40, -20), null);
+  assert.equal(vtsChannel('imazu', 40, -20), null);
   assert.equal(rig({ dscMode: 'receive', area: 'gibraltar', lat: 35.886, lon: -5.99 }).dsc.channel, 69, 'the DSC drills start on Tangier\'s channel');
   const r = rig({ area: 'gibraltar', lat: 35.886, lon: -5.99 });
   assert.deepEqual(r.vts.sectors.map((s) => [s.call, s.ch]), [['TANGIER TRAFFIC', 69], ['TARIFA TRAFFIC', 10]]);

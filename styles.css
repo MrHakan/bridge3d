@@ -124,8 +124,6 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 }
 #area-name { color: var(--text); font-weight: 600; }
 /* Constrained by her draught (Rule 28): the badge in the colour of her three red lights. */
-.ship-status { flex: none; display: inline-block; margin: 0 6px 0 -4px; padding: 0 5px; background: rgb(208 70 60 / 16%); border: 1px solid #d0463c; border-radius: 3px; color: #ff8a80; font: 700 11px/16px var(--mono); letter-spacing: 0.06em; }
-.ship-status[hidden] { display: none; }
 .voyage .dot { margin: 0 6px; color: var(--dim); }
 .layouts {
   display: flex;
@@ -6862,14 +6860,12 @@ html[data-daylight="night"] #vhf-send:hover {
   border-radius: 2px;
   pointer-events: none;
 }
-/* Keep Istanbul's tag inside the Marmara overview, clear of the Training Waters border. */
+/* Keep Istanbul's tag inside the Marmara overview, clear of the Open Waters border. */
 .area-chart.on-chart .area-card[data-area="istanbul"] .area-name { left: auto; right: -1px; }
 /* A far area's inset (the Strait of Gibraltar): its tag inside its top-left corner, as an inset's title. */
 .area-chart.on-chart .area-card.far .area-name { bottom: auto; top: 2px; left: 2px; font-size: 9.5px; max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; }
 .area-chart.on-chart .area-card.far:hover .area-name,
 .area-chart.on-chart .area-card.far:has(input:checked) .area-name { max-width: none; z-index: 4; }
-/* Place the Mediterranean's title over empty inland North Africa so the northern coast and passages stay clear. */
-.area-chart.on-chart .area-card[data-area="med"] .area-name { top: auto; bottom: 2px; left: 2px; }
 .area-chart.on-chart .area-card:hover .area-name { border-color: #7ccbf8; color: #eef6fc; }
 .area-chart.on-chart .area-card:has(input:checked) .area-name { background: #174c6e; color: #ffffff; border-color: #52b8f5; }
 .area-caption {

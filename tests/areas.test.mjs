@@ -14,7 +14,6 @@ function load(id, patch = {}) {
   const buf = readFileSync(new URL(`../data/areas/${chart.grid.file}`, import.meta.url));
   return makeArea(chart, new Int16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2));
 }
-const fictional = load('fictional');
 const istanbul = load('istanbul');
 const canakkale = load('canakkale');
 const gibraltar = load('gibraltar');
@@ -23,9 +22,8 @@ const dover = load('dover');
 const zhoushan = load('zhoushan');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['fictional', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'med', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['med', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
-  assert.equal(fictional.scenario.id, 'strait');
   assert.equal(istanbul.scenario.id, 'istanbul');
   assert.equal(canakkale.scenario.id, 'canakkale');
   assert.equal(canakkale.scenario.label, 'Çanakkale Strait');
@@ -518,7 +516,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
+  for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -547,7 +545,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
+for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });
@@ -570,7 +568,7 @@ for (const area of [fictional, istanbul, canakkale, gibraltar, dover, singapore,
 }
 
 test('advance() runs whole steps at the chosen warp and stops at a result', () => {
-  const s = createSession(fictional, { seed: 3 });
+  const s = createSession(istanbul, { seed: 3 });
   s.setWarp(2);
   assert.equal(s.advance(0.5), 8);       // 0.5 s × 4 = 2 s = 8 steps
   s.paused = true;

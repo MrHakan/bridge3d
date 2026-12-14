@@ -333,7 +333,7 @@ test('anchors: the drill berth is clear of the lanes, on the chart, and in water
       }
     }
   }
-  // The fictional strait: never in the channel, nor within the lane guide of its lanes.
+  // colreg3d's winding strait (a geometry of its own): never in the channel, nor within the lane guide of its lanes.
   const own = { e: 275, n: -8400, heading: 0 };
   const isLand = (e, n) => Math.abs(e - STRAIT.centre(n)) > STRAIT.halfWidth(n) && Math.abs(n) < 6000;
   const inLanes = (e, n) => Math.abs(n) < 5600 || Math.abs(e - STRAIT.centre(n)) < STRAIT.laneHalf(n) + 1200;

@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.16.0';
+const APP_VERSION = '0.17.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -13,7 +13,7 @@ const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // shell, and the Mediterranean's tiles, data/med/) are cached on first use, not at install, and kept
 // across app versions until the data changes: AREAS_VERSION is a hash of those files
 // (tests/offline.test.mjs checks it and gives the new value).
-const AREAS_VERSION = '433b419aaa9d';
+const AREAS_VERSION = '5f1046078017';
 const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
@@ -66,9 +66,7 @@ const APP_SHELL = [
   './js/gmdss/dsc.js',
   './js/vts.js',
   './js/gmdss/dsc-panel.js',
-  './js/passage.js',
   './js/fleet.js',
-  './js/areas/deepwater.js',
   './js/sounder-panel.js',
   './js/mob3d.js',
   './js/mob-cinematic.js',

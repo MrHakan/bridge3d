@@ -20,14 +20,14 @@
    (C, slots from 0020 UTC) serves the Singapore Strait; its warnings'
    numbering and the forecast's wording here are this simulator's. Niton (K,
    slots from 0140 UTC) serves the Dover Strait with the UK's WZ coastal
-   warnings; its forecast's wording here is this simulator's. The fictional
-   strait's station is this simulator's. In the Mediterranean basin the
+   warnings; its forecast's wording here is this simulator's. The station of
+   the Imazu cases' fictional waters is this simulator's. In the Mediterranean basin the
    other stations of NAVAREA III on the same list serve too, each its own
    waters (js/gmdss/med-services.js). The 490 kHz national service is not
    modelled.
    ========================================================================== */
 
-import { mulberry32, STRAIT } from '../colreg/sim-core.js';
+import { mulberry32 } from '../colreg/sim-core.js';
 import { MED_SERVICES, medWaters, medWatch } from './med-services.js';
 
 /** Exercise guide (not IMO figures). */
@@ -61,7 +61,7 @@ export const NAVTEX_LETTERS = Object.freeze('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('
 
 /**
  * Stations on 518 kHz: B1, name, position, range (NM) and the first slot (min past 00 UTC; every
- * 4 h after). The Turkish, Greek, Spanish, Singapore and Niton stations from the ITU list; 'X' is the fictional strait's.
+ * 4 h after). The Turkish, Greek, Spanish, Singapore and Niton stations from the ITU list; 'X' is the fictional waters' (the Imazu cases').
  */
 export const NAVTEX_STATIONS = Object.freeze([
   { id: 'D', name: 'Istanbul', lat: 41.067, lon: 28.95, rangeNm: 400, slot: 30 },
@@ -158,8 +158,8 @@ const REGIONS = Object.freeze({
     report: 'THE COAST STATION', far: ['ATLANTIC, WEST OF THE STRAIT', [38 + 10 / 60, -(31 + 20 / 60)], [38 + 20 / 60, -31]]
   }
 });
-/** The region of an area: the fictional waters' Atlantic, the Channel north of 48° (the Dover Strait), Spain west of 0° (the Strait of Gibraltar), Singapore east of 90°, else Turkey. */
-export const navtexRegion = (areaId, at) => (areaId === 'fictional' || areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lat > 48 ? 'channel' : at.lon < 0 ? 'spain' : at.lon > 110 && at.lat > 20 ? 'china' : at.lon > 90 ? 'singapore' : 'turkey');
+/** The region of an area: the Imazu cases' fictional waters' Atlantic, the Channel north of 48° (the Dover Strait), Spain west of 0° (the Strait of Gibraltar), Singapore east of 90°, else Turkey. */
+export const navtexRegion = (areaId, at) => (areaId === 'imazu' || at.lon < -10 ? 'atlantic' : at.lat > 48 ? 'channel' : at.lon < 0 ? 'spain' : at.lon > 110 && at.lat > 20 ? 'china' : at.lon > 90 ? 'singapore' : 'turkey');
 /** Upper case in the NAVTEX alphabet: no Turkish letters or accents. */
 export const ntxText = (s) => String(s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** A position as Turkish NAVTEX warnings write it: 41 02.50 N - 029 01.70 E. */
@@ -176,7 +176,7 @@ const COMPASS = ['NORTHERLY', 'NORTHEASTERLY', 'EASTERLY', 'SOUTHEASTERLY', 'SOU
 const BEAUFORT = [1, 4, 7, 11, 17, 22, 28, 34, 41, 48, 56, 64];
 const force = (kn) => BEAUFORT.findIndex((k) => kn < k) === -1 ? 12 : BEAUFORT.findIndex((k) => kn < k);
 
-/** The stations in range of (lat, lon), nearest first; the fictional strait's only in its own waters. */
+/** The stations in range of (lat, lon), nearest first; the fictional waters' only in their own. */
 export function stationsFrom(lat, lon, { fictional = false, basin = false } = {}) {
   return NAVTEX_STATIONS.filter((s) => !!s.fictional === fictional && (basin || !s.basin))
     .map((s) => ({ ...s, distNm: distNm({ lat, lon }, s) }))
@@ -192,20 +192,15 @@ export function lastSlot(station, utc) {
 
 /**
  * Where on her passage the reported container lies, `ahead` m on: in her lane of the strait (the
- * real straits' axis, up the fictional strait's eastern side). Null in open water.
+ * straits' axis). Null in open water.
  */
-export function hazardAhead({ scenario, areaId, own, seed = 1, ahead = NAVTEX_GUIDE.aheadM }) {
+export function hazardAhead({ scenario, own, seed = 1, ahead = NAVTEX_GUIDE.aheadM }) {
   const r = mulberry32((seed ^ 0xc0a7) >>> 0);
   if (scenario?.axis) {
     const ax = scenario.axis, d0 = ax.locate(own.e, own.n).dist;
     const p = ax.at(Math.min(ax.length - 600, d0 + ahead + r() * 800));
     const off = 0.45 * Math.max(60, p.half - 140) + (r() - 0.5) * 60;
     return { e: p.e + p.un * off, n: p.n - p.ue * off };
-  }
-  if (areaId === 'fictional') {
-    // On her track up the eastern side, short of the ferries' first crossing.
-    const n = own.n + ahead * 0.85 + r() * 600;
-    return { e: STRAIT.centre(n) + 380 + (r() - 0.5) * 120, n };
   }
   return null;
 }

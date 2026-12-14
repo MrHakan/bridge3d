@@ -6,7 +6,7 @@ import { AREA_LIST } from '../js/areas/areas.js';
 
 const previews = JSON.parse(readFileSync(new URL('../data/areas/previews.json', import.meta.url)));
 
-test('the start chart frames every area, the straits where they lie and the training waters beside them', () => {
+test('the start chart frames every area, the straits where they lie and the open waters beside them', () => {
   const L = startChartLayout(previews);
   assert.deepEqual(Object.keys(L.frames).sort(), AREA_LIST.map((a) => a.id).sort());
   const inside = (r, box) => r.x >= box.x - 0.01 && r.y >= box.y - 0.01 && r.x + r.w <= box.x + box.w + 0.01 && r.y + r.h <= box.y + box.h + 0.01;
@@ -17,12 +17,17 @@ test('the start chart frames every area, the straits where they lie and the trai
   }
   assert.ok(L.frames.istanbul.x > L.frames.canakkale.x + L.frames.canakkale.w);
   assert.ok(L.frames.istanbul.y < L.frames.canakkale.y);
-  // The training waters in their own column, one above the other, never on the overview.
-  for (const id of ['fictional', 'imazu']) {
+  // The open waters in their own column, one above the other, never on the overview: the Mediterranean
+  // at its own true shape over the Imazu cases.
+  for (const id of ['med', 'imazu']) {
     assert.ok(inside(L.frames[id], L.column), id);
     assert.ok(L.frames[id].x > L.overview.x + L.overview.w);
   }
-  assert.ok(L.frames.fictional.y + L.frames.fictional.h < L.frames.imazu.y);
+  assert.ok(L.frames.med.y + L.frames.med.h < L.frames.imazu.y);
+  const [mw, ms, me, mn] = previews.insets.med.frame;
+  const aspect = ((me - mw) * Math.cos(((ms + mn) / 2) * Math.PI / 180)) / (mn - ms);
+  assert.ok(Math.abs(L.frames.med.w / L.frames.med.h - aspect) < 1e-9, 'the basin at its own shape');
+  assert.ok(L.frames.imazu.h >= L.frames.imazu.w, 'the Imazu cases take the rest');
   // The Straits of Gibraltar and Dover in insets along the overview's lower-left corner, Singapore's and
   // Zhoushan's along its upper-left, each at its own true shape, clear of each other, the straits' frames
   // and the scale bar.
@@ -40,11 +45,8 @@ test('the start chart frames every area, the straits where they lie and the trai
     assert.ok(f.w >= 80 && f.h >= 80, `${id} ${f.w}×${f.h}`);
   }
   assert.ok(apart(g, dv) && apart(dv, sg) && apart(g, sg) && apart(zs, sg) && apart(zs, dv) && apart(zs, g));
-  // The Mediterranean's, as wide as two, beside Zhoushan: shrunk to the top row's width, not below 80 px high.
-  const md = L.frames.med, [mw, ms, me, mn] = previews.insets.med.frame;
-  assert.ok(md.far && inside(md, L.overview) && md.x > zs.x + zs.w && md.y === zs.y, 'the Mediterranean beside Zhoushan');
-  assert.ok(md.h >= 80 && Math.abs(md.w / md.h - ((me - mw) * Math.cos(((ms + mn) / 2) * Math.PI / 180)) / (mn - ms)) < 1e-9);
-  for (const id of ['istanbul', 'canakkale', 'singapore', 'zhoushan', 'gibraltar', 'dover']) assert.ok(apart(md, L.frames[id]), id);
+  // The Mediterranean is the open waters' column's, not on the overview.
+  assert.ok(!L.frames.med.far && !inside(L.frames.med, L.overview), 'the Mediterranean off the overview');
   assert.ok(dv.x + dv.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
   assert.equal(L.width, START_CHART.width);
 });
@@ -60,15 +62,15 @@ test('the overview keeps the true shape: one scale both ways at the overview\'s 
   assert.ok(lw <= w0 && ls <= s0 && le >= e0 && ln >= n0, `${previews.overview.bbox} covers ${L.overview.bbox}`);
 });
 
-test('previews.json stays small and carries each strait\'s own coastline and the fictional routes', () => {
+test('previews.json stays small and carries each strait\'s own coastline', () => {
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
-  assert.ok(size < 43_500, `${size} bytes`);
+  assert.ok(size < 42_000, `${size} bytes`);
   assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0);
   for (const id of ['gibraltar', 'dover', 'singapore', 'zhoushan']) {
     assert.ok(previews.insets[id].land.length > 0, id);
     assert.deepEqual(previews.insets[id].lanes.map((l) => l.direction).sort(), ['north', 'south'], id);
   }
-  assert.equal(previews.fictional.tss.deepWater.length, 2);
+  assert.equal(previews.fictional, undefined);
   // The Mediterranean: the basin's coast, its frame from Gibraltar to the Levant, and the two passages.
   const med = previews.insets.med;
   assert.ok(med.land.length >= 5 && med.frame[0] <= -5.5 && med.frame[2] >= 36 && med.frame[1] <= 30.5 && med.frame[3] >= 45.5, String(med.frame));

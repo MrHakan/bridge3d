@@ -107,7 +107,7 @@ test('IALA Region A marks: colours, topmarks and the side to pass', () => {
 });
 
 test('every charted light in every area parses, and the 3D and the ECDIS share one record', () => {
-  for (const id of ['fictional', 'istanbul', 'canakkale']) {
+  for (const id of ['istanbul', 'canakkale', 'gibraltar']) {
     const c = area(id);
     const lights = chartLights(c);
     const expected = c.lights.length + c.buoys.filter((b) => b.light).length + (c.beacons ?? []).filter((b) => b.light).length;
@@ -164,7 +164,7 @@ test('Chart 1 browser: every entry resolves, cardinal samples carry the IALA cha
 test('modelled timing fits the charted period and keeps the group apart', () => {
   // Every shipped light without a light-list sequence: one cycle is the charted period,
   // and the eclipse closing a group is longer than any eclipse inside it.
-  for (const id of ['fictional', 'istanbul', 'canakkale']) {
+  for (const id of ['istanbul', 'canakkale']) {
     for (const x of chartLights(area(id))) {
       for (const rec of [x.light, ...x.light.sectors]) {
         const c = rec.character, src = rec.chart ?? x.light.chart;

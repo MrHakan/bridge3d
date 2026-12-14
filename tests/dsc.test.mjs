@@ -195,7 +195,7 @@ test('no GNSS input: the set holds a position over 4 h old until her position an
 });
 
 test('in a session: the receive drill puts the vessel in distress on the chart ahead of her, briefs the task and assesses it', () => {
-  for (const id of ['istanbul', 'canakkale', 'fictional']) {
+  for (const id of ['istanbul', 'canakkale', 'dover']) {
     const area = load(id);
     const s = createSession(area, { seed: 5, dsc: 'receive' });
     const c = s.dsc.casualty;

@@ -1,7 +1,7 @@
 # Charts and areas
 
-Bridge 3D has three charted sailing areas: a fictional strait, Istanbul (the
-Bosphorus) and Çanakkale (the Dardanelles). All are drawn from an S-57-style
+Bridge 3D's charted sailing areas include Istanbul (the Bosphorus) and
+Çanakkale (the Dardanelles). All are drawn from an S-57-style
 object model (depth areas, contours, soundings, coastline, aids to
 navigation, traffic separation scheme, bridges, anchorages) by
 `scripts/build-areas.mjs`, which writes:
@@ -14,15 +14,6 @@ navigation, traffic separation scheme, bridges, anchorages) by
 
 No licensed ENC (S-57/S-63 cells) is used anywhere. **No area is fit for
 navigation**; the chart says so in its permanent warning line.
-
-## Fictional strait
-
-The geography of colreg3d's strait scenario (`SCENARIOS.strait` in
-`js/colreg/sim-core.js`): a winding channel with a traffic separation scheme, a
-bridge, a harbour and buoyage. The chart is built from the same functions the
-3D world uses, so the chart, the radar and the window always agree. It sits at
-a notional open-ocean position (38.5° N, 30° W) only so that latitude and longitude read
-sensibly.
 
 ## Istanbul Strait
 
@@ -50,7 +41,6 @@ To rebuild:
 ```sh
 scripts/fetch-istanbul.sh                         # OSM via Overpass + EMODnet WCS into ~/Projects/_work/bridge3d/src
 node scripts/build-areas.mjs istanbul --src ~/Projects/_work/bridge3d/src
-node scripts/build-areas.mjs fictional
 ```
 
 ## Çanakkale Strait
