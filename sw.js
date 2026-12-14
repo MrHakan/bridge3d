@@ -95,6 +95,8 @@ const APP_SHELL = [
   './js/net/seats.js',
   './js/net/world.js',
   './js/net/bubbles.js',
+  './js/net/warp.js',
+  './js/net/regions.js',
   './js/net/session.js',
   './js/net/overview.js',
   './js/net/link.js',

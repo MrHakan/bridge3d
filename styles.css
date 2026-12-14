@@ -8762,3 +8762,17 @@ html[data-daylight="night"] .choice[aria-checked="true"]:hover {
 }
 html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #7bb5d6; }
 
+
+/* Another ship's ask for time warp on a shared sea (js/net/warp.js) */
+.warp-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.warp-ask[hidden] { display: none; }
+.warp-ask span { flex: 1 1 100%; color: var(--text); font-weight: 600; }
+.warp-ask button { width: auto; padding: 2.5px 10px; font-size: 10.5px; }

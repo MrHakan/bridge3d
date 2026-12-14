@@ -662,6 +662,23 @@ trainee on her own bridge and every ship in the others' traffic.
   collisions between ships. Every ship has her seat's MMSI and call sign on
   AIS. The chip in the app bar (code · ships) opens the roster during the run.
   Time warp goes to ×8 on a direct connection and ×4 through the relays.
+- **One clock on the Mediterranean.** There the ships may be hundreds of miles
+  apart on one clock, so time warp is every ship's: any bridge (the
+  instructor's too) asks for it with the warp button or keys, every other
+  bridge sees *Agree* or *Refuse*, and it comes on once every ship sailing with
+  her station has agreed (an ask lapses after a minute). Any of them has real
+  time again at once with ×1. The instructor's station takes the clock back to
+  ×1 by itself, saying why, when a risk of collision develops (a ship closing
+  to pass within 0.5 NM in 12 minutes), a ship is within 6 minutes of water
+  with less than 10 m under her keel, the chart round a ship is still coming,
+  the visibility where a ship is gets worse, or a ship joins. Pause stays the
+  instructor's.
+- **Weather round one ship.** On the Mediterranean the instructor's weather
+  change can be for every ship or round one of them: 30 NM round where she is
+  (at most eight such places; a newer one over another's centre replaces it).
+  Each bridge has the weather where her own ship is, so a ship that sails into
+  a fog bank round another meets it then, and one that sails out leaves it.
+  The weather for every ship clears them all.
 - **Joining late, dropping out, coming back.** A trainee who joins an exercise
   under way starts clear of every ship, on the instructor's clock; in a full
   exercise she takes the ship the instructor's station has steered longest. A
@@ -676,7 +693,8 @@ trainee on her own bridge and every ship in the others' traffic.
 - **Instructor station** (key 5, the host's). An overview of the area with
   every ship, her name and a 6-minute vector; a card for each ship (heading,
   speed and course over the ground, rudder, engine order, steering, under-keel
-  clearance, who has her); the clock; a **weather** change for every ship;
+  clearance, who has her); the clock; a **weather** change for every ship (or,
+  on the Mediterranean, round one);
   a **man overboard** from a ship on her bridge (port or starboard); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
