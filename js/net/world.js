@@ -35,6 +35,8 @@ export const REFEREE_GUIDE = Object.freeze({
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
+/** The traffic's reach round a ship: sim-core retires a vessel 16 km off every ship sailing. */
+const TRAFFIC_REACH_M = 16000;
 /** On a sea whose frame moves (the Mediterranean) a ship starts offshore: no land this near her (m). */
 export const OFFSHORE_M = NM;
 /**
@@ -183,7 +185,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     for (const g of groups) {
       const lead = leadOf(g);
       const within = (s) => g.ships.some((h) => Math.hypot(s.e - h.e, s.n - h.n) < BUBBLE_GUIDE.interestOutM);
-      const mine = ships.filter((s) => s.cell === g.id && within(s));
+      // Its own: the vessels within the traffic's reach of its ships (sim-core retires one 16 km off every
+      // ship sailing), not those left round a ship whose run is over a little farther off.
+      const mine = ships.filter((s) => s.cell === g.id && g.ships.some((h) => Math.hypot(s.e - h.e, s.n - h.n) < TRAFFIC_REACH_M));
       const near = ships.filter(within)
         .map((s) => (s.cell === g.id || s.seat !== undefined || s.meetAt === undefined ? s : { e: s.e, n: s.n, mode: s.mode, spec: s.spec }));
       // The instructor's ship is not among the traffic's: a vessel joins clear of her as of any helmed ship.

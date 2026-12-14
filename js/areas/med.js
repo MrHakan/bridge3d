@@ -44,6 +44,8 @@ export const MED_LEVELS = Object.freeze([2, 5, 10, 20, 30, 50, 100, 200]);
  * through (m) and how far her route is looked along (m); and how long a voyage's start waits for its tiles
  * (`tileWaitMs`: one that comes later is drawn when it comes).
  */
+/** How far off a helmed ship a vessel may join the traffic (m): sim-core's HELMED_JOIN_CLEAR, for every ship of an encounter. */
+const JOIN_CLEAR_M = 2500;
 export const MED_GUIDE = Object.freeze({ near: 1, far: 4, keep: 16, simplify: 0.2, soundEvery: 6, trafficDepth: 15, routeM: 60000, terrainM: 40000, terrainStep: 250, tileWaitMs: 8000, tileExpireMs: 30000 });
 
 /**
@@ -699,6 +701,10 @@ export function createMedArea(data) {
     // Every ship where she is put, a tow's barge too, and the water between a tug and her tow (and half the
     // tug's length more astern of the barge, where the tow's first step can put her).
     if (!dry.every((x) => atSea(x.e, x.n))) return null;
+    // Every one of them clear of each helmed ship near (a trainee's, the instructor's), a tow's barge too:
+    // sim-core keeps only where the first is put HELMED_JOIN_CLEAR off them.
+    const helmed = ctx.ships.filter((s) => s.mode === 'helmed');
+    if (!dry.every((x) => helmed.every((h) => Math.hypot(x.e - h.e, x.n - h.n) >= JOIN_CLEAR_M + h.spec.L / 2))) return null;
     for (const tug of dry) {
       const barge = tug.tow ? dry.find((x) => x.mode === 'towed' && x !== tug && Math.hypot(x.e - tug.e, x.n - tug.n) < 2000) : null;
       if (!barge) continue;
