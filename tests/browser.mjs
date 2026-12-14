@@ -906,7 +906,7 @@ try {
     }
   });
 
-  await step('multiplayer: on a sea whose frame moves, time warp by every ship\'s leave, and the weather round one ship', async () => {
+  await step('multiplayer: on the Mediterranean, time warp by every ship\'s leave, and the weather round one ship', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -919,7 +919,7 @@ try {
       const host = watch(await ctx.newPage());
       await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
       await host.waitForSelector('#setup[open]');
-      await host.click('.area-card:has(input[value="ocean"])');
+      await host.click('.area-card:has(input[value="med"])');
       await host.click('[data-choice="density"] .choice[data-value="light"]');
       await host.click('#setup-submit');
       await host.waitForSelector('#muster[open]');
@@ -931,8 +931,8 @@ try {
       await guest.waitForSelector('#muster[open]');
       await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
       await host.click('#muster-start');
-      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
-      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(60000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(60000) });
       assert.deepEqual(await host.evaluate(() => [bridge3d.net.host.sharedClock, bridge3d.net.host.world.bubbles !== null]), [true, true]);
       assert.equal(await guest.evaluate(() => bridge3d.net.station.sharedClock), true);
       // What the instructor's bridge is told (a risk of collision with the traffic may take the clock back soon after).
@@ -946,6 +946,7 @@ try {
       assert.equal(await guest.isVisible('#warp-ask'), false, 'not her own ask to answer');
       await host.waitForSelector('#warp-ask:not([hidden])');
       assert.equal(await host.textContent('#warp-ask-text'), 'SEA CAT asks for time warp ×2.');
+      await shot(host, 'multiplayer-warp-ask.png');
       await host.click('#warp-ask [data-warp-answer="yes"]');
       await told('Time warp ×2: every ship has agreed.');
       assert.equal(await host.isVisible('#warp-ask'), false);

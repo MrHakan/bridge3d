@@ -662,9 +662,8 @@ trainee on her own bridge and every ship in the others' traffic.
   collisions between ships. Every ship has her seat's MMSI and call sign on
   AIS. The chip in the app bar (code · ships) opens the roster during the run.
   Time warp goes to ×8 on a direct connection and ×4 through the relays.
-- **One clock on a sea whose frame moves** (the Mediterranean, the open ocean).
-  There the ships may be hundreds of miles apart on one clock, so time warp is
-  every ship's: any bridge (the
+- **One clock on the Mediterranean.** There the ships may be hundreds of miles
+  apart on one clock, so time warp is every ship's: any bridge (the
   instructor's too) asks for it with the warp button or keys, every other
   bridge sees *Agree* or *Refuse*, and it comes on once every ship sailing with
   her station has agreed (an ask lapses after a minute). Any of them has real
@@ -674,7 +673,7 @@ trainee on her own bridge and every ship in the others' traffic.
   with less than 10 m under her keel, the chart round a ship is still coming,
   the visibility where a ship is gets worse, or a ship joins. Pause stays the
   instructor's.
-- **Weather round one ship.** On such a sea the instructor's weather
+- **Weather round one ship.** On the Mediterranean the instructor's weather
   change can be for every ship or round one of them: 30 NM round where she is
   (at most eight such places; a newer one over another's centre replaces it).
   Each bridge has the weather where her own ship is, so a ship that sails into
@@ -695,7 +694,7 @@ trainee on her own bridge and every ship in the others' traffic.
   every ship, her name and a 6-minute vector; a card for each ship (heading,
   speed and course over the ground, rudder, engine order, steering, under-keel
   clearance, who has her); the clock; a **weather** change for every ship (or,
-  on the Mediterranean and the open ocean, round one);
+  on the Mediterranean, round one);
   a **man overboard** from a ship on her bridge (port or starboard); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
