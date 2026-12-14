@@ -1,6 +1,7 @@
 // The loading screen. As the site opens it asks for a new version first and, when there is one, loads it
 // and starts it before the app runs, so nobody works in an old copy (or half of one) of the site. Then it
-// starts the app (main.js), and takes the screen away once the app is ready.
+// starts the app (main.js), and takes the screen away once the app is ready. A new version that takes
+// over after the app's scripts are asked for is caught by main.js (oneVersion there).
 
 /** The most the screen waits for the server's answer to "is there a new version?" (offline: at once). */
 export const CHECK_MS = 6000;
@@ -57,7 +58,7 @@ async function update() {
   const taken = new Promise((done) => sw.addEventListener('controllerchange', () => { changed = true; done(true); }, { once: true }));
   const reload = () => { location.reload(); return true; };
   const left = () => (changed ? reload() : false);
-  const reg = await sw.getRegistration().catch(() => null);
+  const reg = await Promise.race([sw.getRegistration().catch(() => null), sleep(CHECK_MS).then(() => null)]);
   if (!reg) return left();
   let progress = performance.now(), version = '';
   sw.addEventListener('message', (e) => {

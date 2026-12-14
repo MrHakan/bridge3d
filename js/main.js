@@ -3033,4 +3033,24 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
   app.ready = true;
 }
 
-boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
+/**
+ * This page and this main.js are one version. Not (a new version taken over by another tab while the page
+ * loaded, so its scripts came from the new one): the page reloads into the version that serves it now,
+ * once for each such pair; then it starts as it is.
+ */
+function oneVersion() {
+  const page = document.querySelector('.brand .version')?.textContent.trim().replace(/^v/, '');
+  if (!page || page === APP_VERSION) return true;
+  try {
+    const key = `bridge3d.versions.${page}.${APP_VERSION}`;
+    if (sessionStorage.getItem(key)) return true;
+    sessionStorage.setItem(key, '1');
+  } catch {
+    return true;
+  }
+  console.warn(`[boot] page v${page}, app v${APP_VERSION}: reloading`);
+  location.reload();
+  return false;
+}
+
+if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));

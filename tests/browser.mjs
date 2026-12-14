@@ -991,6 +991,25 @@ try {
         assert.equal((await gone(p))?.app, false, 'neither tab started the old version');
       }
       await other.close();
+      // A page whose scripts are of another version than it (a new version taken over by another tab
+      // while it loaded) reloads into the one serving it, once; then it starts as it is.
+      srv.override('/index.html', (text) => text.replace(/(<span class="version">)v[\d.]+</, '$1v0.0.1<'));
+      // (No worker there: the page and its scripts come from the server as they are.)
+      const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await ctx2.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+      const mixed = await ctx2.newPage();
+      let mixedLoads = 0;
+      mixed.on('load', () => { mixedLoads++; });
+      mixed.on('pageerror', (e) => errs.push(`pageerror (mixed): ${e.message}`));
+      try {
+        await mixed.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
+        await ready(mixed);
+        assert.equal(mixedLoads, 2, 'reloaded once, then started');
+        assert.equal(await mixed.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.versions.0.0.1.'))), true);
+      } finally {
+        srv.override('/index.html', null);
+        await ctx2.close();
+      }
       assert.deepEqual(errs, []);
     } finally {
       srv.override('/sw.js', null);

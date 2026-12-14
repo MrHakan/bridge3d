@@ -156,11 +156,14 @@ self.addEventListener('install', (event) => {
     // activation clears its cache.
     const files = [...APP_SHELL.map((p) => [shell, p]), ...missing.map((p) => [vendor, p])];
     let next = 0, done = 0, told = 0;
+    // Progress for the loading screen: a word that cannot be said is no reason to fail the install.
     const tell = async () => {
       told = done;
-      for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
-        c.postMessage({ type: 'INSTALL_PROGRESS', version: APP_VERSION, done, total: files.length });
-      }
+      try {
+        for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
+          c.postMessage({ type: 'INSTALL_PROGRESS', version: APP_VERSION, done, total: files.length });
+        }
+      } catch {}
     };
     await tell();
     const worker = async () => {
