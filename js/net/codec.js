@@ -117,7 +117,7 @@ export function decodeSnap(m) {
   const ai = m.a.map((r) => decodePose(r, false, true));
   if (humans.some((x) => !x || seatOf(x.id) === null) || ai.some((x) => !x || x.id < 0)) return null;
   const out = { k: m.k, w: m.w, p: m.p === 1, r: m.r, humans, ai };
-  // The host's own clock when it sent it (tenths of a second since its exercise began; js/net/session.js).
+  // The host's own clock when it sent it (ms since it began; js/net/session.js).
   if (m.t !== undefined) {
     if (!isInt(m.t, 0, 1e9)) return null;
     out.t = m.t;
@@ -434,7 +434,8 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
  * (her ship back from the host, in `state`), `full` (no seat for her) or `off` (the host took her ship
  * from her); `text` says what happened.
  */
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob']);
+// (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict']);
 export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1 }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
   // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
@@ -446,7 +447,7 @@ export function encodeCmd({ kind, with: withId = 0, text = '', state = null, sid
 
 export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
-  if (m.kind === 'strike' && !isId(m.with)) return null;
+  if ((m.kind === 'strike' || m.kind === 'verdict') && !isId(m.with)) return null;
   if (m.kind === 'mob' && m.side !== -1 && m.side !== 1) return null;
   const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
   if (m.kind === 'mob') out.side = m.side;
@@ -493,8 +494,8 @@ const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
  * ship (m), least under-keel clearance (m), and the criteria as judged ([id, pass, label, value], pass
  * true, false or null for not judged).
  */
-/** Her result, her run's summary, and `k`: the host's step her run ended on (her clock), when she knows it. */
-export function encodeDebrief(result, sum = null, t = null, alt = null) {
+/** Her result, her run's summary, and `t`: her run's end on the host's own clock (ms since the host began), when she knows it. */
+export function encodeDebrief(result, sum = null, t = null) {
   const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
   if (Number.isFinite(t) && t >= 0) m.t = Math.min(1e9, Math.round(t));
   // Her run ended by her passage made (js/sim.js): the instructor's card complete from it.
@@ -504,42 +505,29 @@ export function encodeDebrief(result, sum = null, t = null, alt = null) {
     m.sum = {
       t: num(sum.time, 0, 1e7), d: num(sum.distance, 0, 1e7), c: num(sum.closest, 0, 1e6), u: num(sum.minUkc, -100, 1000),
       r: (sum.rows ?? []).filter((r) => CRIT_ID.test(r.id)).slice(0, MAX_CRITERIA)
-        .map(critRow)
+        .map((r) => [r.id, r.pass === true ? 1 : r.pass === false ? 0 : null, plain(r.label, 60), plain(r.value, 80)])
     };
-    // Her rows had the host's verdict, a collision, ended her run: each as in her rows (its id) or as it
-    // would read (passage, distress alerts).
-    if (alt) {
-      const same = new Map(m.sum.r.map((r) => [r[0], JSON.stringify(r)]));
-      m.sum.x = alt.filter((r) => CRIT_ID.test(r.id)).slice(0, MAX_CRITERIA).map(critRow)
-        .map((r) => (same.get(r[0]) === JSON.stringify(r) ? r[0] : r));
-    }
   }
   return m;
 }
-const critRow = (r) => [r.id, r.pass === true ? 1 : r.pass === false ? 0 : null, plain(r.label, 60), plain(r.value, 80)];
 export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
   if (r.p !== undefined && r.p !== 1) return null;
   if (m.t !== undefined && !isInt(m.t, 0, 1e9)) return null;
-  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null, t: m.t ?? null, alt: null };
+  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null, t: m.t ?? null };
   const s = m.sum;
   if (s !== undefined) {
     const num = (v, lo, hi) => v === null || isNum(v, lo, hi);
     if (!s || typeof s !== 'object' || !num(s.t, 0, 1e7) || !num(s.d, 0, 1e7) || !num(s.c, 0, 1e6) || !num(s.u, -100, 1000)) return null;
     if (!Array.isArray(s.r) || s.r.length > MAX_CRITERIA) return null;
-    const row = (x) => (!Array.isArray(x) || x.length !== 4 || typeof x[0] !== 'string' || !CRIT_ID.test(x[0]) || ![0, 1, null].includes(x[1])
-      || typeof x[2] !== 'string' || typeof x[3] !== 'string' ? null
-      : { id: x[0], pass: x[1] === null ? null : x[1] === 1, label: plain(x[2], 60), value: plain(x[3], 80) });
-    const rows = s.r.map(row);
-    if (rows.includes(null)) return null;
-    out.sum = { time: s.t, distance: s.d, closest: s.c, minUkc: s.u, rows };
-    if (s.x !== undefined) {
-      if (!Array.isArray(s.x) || s.x.length > MAX_CRITERIA) return null;
-      const alt = s.x.map((x) => (typeof x === 'string' ? rows.find((r) => r.id === x) ?? null : row(x)));
-      if (alt.includes(null)) return null;
-      out.alt = alt;
+    const rows = [];
+    for (const row of s.r) {
+      if (!Array.isArray(row) || row.length !== 4 || typeof row[0] !== 'string' || !CRIT_ID.test(row[0]) || ![0, 1, null].includes(row[1])
+        || typeof row[2] !== 'string' || typeof row[3] !== 'string') return null;
+      rows.push({ id: row[0], pass: row[1] === null ? null : row[1] === 1, label: plain(row[2], 60), value: plain(row[3], 80) });
     }
+    out.sum = { time: s.t, distance: s.d, closest: s.c, minUkc: s.u, rows };
   }
   return out;
 }

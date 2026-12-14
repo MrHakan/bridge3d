@@ -774,9 +774,13 @@ export function createSession(area, opts = {}) {
     };
   }
 
-  /** The host's verdict in a multiplayer exercise: a collision with the ship `withId` (wire id). */
-  s.strike = (withId, text) => {
-    if (s.result) return s.result;
+  /**
+   * The host's verdict in a multiplayer exercise: a collision with the ship `withId` (wire id). `late`:
+   * one that came before her run's end and reached her after it, her run's end then the collision.
+   */
+  s.strike = (withId, text, { late = false } = {}) => {
+    if (s.result && !(late && s.result.kind !== 'collision')) return s.result;
+    s.result = null;
     const t = traffic.byId?.(withId) ?? traffic.ships.find((x) => x.id === withId);
     if (t) recordCollision(s.encounters, own, t, s.time, assessContext());
     return finish('collision', text);

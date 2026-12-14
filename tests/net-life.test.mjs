@@ -630,7 +630,7 @@ for (const gone of [false, true]) {
     // The host's own verdict on her ship, while she is away.
     const hits = x.host.world.collisions;
     let once = true;
-    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
     x.run(gone ? HOST_GONE_S : 2);
     assert.equal(x.host.seats.get(seat.seat).state, 'out');
     assert.equal(a.session.result?.kind === 'ended', gone, a.session.result?.text);
@@ -638,7 +638,7 @@ for (const gone of [false, true]) {
     // (Her result at once on the host's first word after the silence, ended by her or by him.)
     x.run(6);
     assert.ok(a.session.result, 'her run over');
-    assert.equal(told.length, 1);
+    assert.equal(told.length, gone ? 2 : 1, 'gone: the host\'s, then hers graded on his verdict');
     assert.equal(a.st.seat.debriefed, true);
   });
 }
@@ -799,10 +799,10 @@ test('net life: the host\'s verdict on her ship as her link went down, she takes
   assert.equal(a.session.result?.kind, 'ended', 'she took the host for gone');
   x.hub.drop = null;
   x.run(30);
-  assert.equal(told.length, 1);
-  assert.equal(told[0].result.kind, 'collision');
-  assert.equal(told[0].result.text, 'Collision.');
-  const safe = told[0].sum?.rows.find((r) => r.id === 'safe');
+  assert.equal(told.length, 2, 'the host\'s, then hers graded on his verdict');
+  assert.equal(told[1].result.kind, 'collision');
+  assert.equal(told[1].result.text, 'Collision.');
+  const safe = told[1].sum?.rows.find((r) => r.id === 'safe');
   assert.equal(safe?.pass, false);
 });
 
@@ -854,10 +854,10 @@ test('net life: the host\'s verdict on her ship, then her passage made before it
   a.session.result = { kind: 'success', text: 'Transit complete.', time: a.session.time, passage: true };
   x.hub.drop = null;
   x.run(10);
-  assert.equal(told.length, 1);
-  assert.equal(told[0].result.kind, 'collision');
-  assert.equal(told[0].result.text, 'Collision.');
-  assert.equal(told[0].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
+  assert.equal(told.length, 2, 'the host\'s, then hers graded on his verdict');
+  assert.equal(told[1].result.kind, 'collision');
+  assert.equal(told[1].result.text, 'Collision.');
+  assert.equal(told[1].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
 });
 
 for (const after of [3, 12]) {
@@ -881,9 +881,9 @@ for (const after of [3, 12]) {
     assert.equal(a.session.result?.kind, 'ended', 'she took the host for gone');
     x.hub.drop = null;
     x.run(30);
-    assert.equal(told.length, 1);
-    assert.equal(told[0].result.kind, 'collision');
-    assert.equal(told[0].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
+    assert.equal(told.length, 2, 'the host\'s, then hers graded on his verdict');
+    assert.equal(told[1].result.kind, 'collision');
+    assert.equal(told[1].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
   });
 }
 
@@ -917,10 +917,10 @@ test('net life: the host paused in her outage hears her end, then the ship he st
 });
 
 /** Strikes her ship on the host's world once, at the next step. */
-const strikeOnce = (x, seat) => {
+const strikeOnce = (x, seat, withId = 1) => {
   const hits = x.host.world.collisions;
   let once = true;
-  x.host.world.collisions = () => (once ? ((once = false), [{ seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat, with: withId, text: 'Collision.' }]) : hits.call(x.host.world));
 };
 
 for (const back of [6, 36]) {
@@ -945,11 +945,11 @@ for (const back of [6, 36]) {
     x.run(back - 4.5);
     x.hub.drop = null;
     x.run(30);
-    // Back in time, the host's word reaches her; after she took him for gone, her debrief takes it.
-    if (back < HOST_GONE_S) assert.equal(a.session.result?.kind, 'collision');
-    else assert.equal(a.session.result?.kind, 'ended');
-    assert.equal(told.length, 1);
-    assert.equal(told[0].result.kind, 'collision');
+    // Back in time, the host's word reaches her; after she took him for gone, his verdict comes with her
+    // debrief and her run is graded again on it.
+    assert.equal(a.session.result?.kind, 'collision');
+    assert.equal(told.length, back < HOST_GONE_S ? 1 : 2);
+    assert.equal(told.at(-1).result.kind, 'collision');
   });
 }
 
@@ -979,7 +979,7 @@ test('net life: the host from x8 to x1 in her outage; a collision on her ship af
 });
 
 test('net life: the host\'s verdict her debrief takes is in all her rows: the passage not made, her distress alert a real emergency\'s', () => {
-  const x = exercise({ rows: ['safe', 'done', 'satc-alert', 'satc-false-alert'] });
+  const x = exercise({ rows: ['safe', 'encounters', 'done', 'satc-alert', 'satc-false-alert'] });
   const a = x.join('g0');
   const told = [];
   x.host.on('debrief', (d) => told.push(d));
@@ -991,17 +991,105 @@ test('net life: the host\'s verdict her debrief takes is in all her rows: the pa
   const seat = a.st.seat;
   x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
   x.run(3);
-  strikeOnce(x, seat.seat);
+  // A ship of the traffic she knows: the contact struck.
+  const other = a.session.traffic.ships.find((s) => s.id > 0);
+  strikeOnce(x, seat.seat, other.id);
   x.run(HOST_GONE_S + 2);
   assert.equal(a.session.result?.kind, 'ended');
   x.hub.drop = null;
   x.run(30);
-  assert.equal(told.length, 1);
-  assert.equal(told[0].result.kind, 'collision');
-  const rows = Object.fromEntries(told[0].sum.rows.map((r) => [r.id, r]));
-  assert.deepEqual(Object.keys(rows), ['safe', 'satc-alert', 'done']);
+  assert.equal(told.length, 2, 'the host\'s, then hers graded on his verdict');
+  assert.equal(told[1].result.kind, 'collision');
+  assert.equal(a.session.result.kind, 'collision');
+  assert.equal(a.session.encounters.contacts.get(other.id)?.collided, true, 'the contact struck graded as one');
+  const rows = Object.fromEntries(told[1].sum.rows.map((r) => [r.id, r]));
+  assert.deepEqual(Object.keys(rows).filter((id) => id !== 'encounters'), ['safe', 'satc-alert', 'done']);
   assert.equal(rows.safe.pass, false);
   assert.equal(rows.safe.value, 'Collision.');
   assert.equal(rows['satc-alert'].pass, true);
   assert.deepEqual([rows.done.pass, rows.done.value], [false, 'No']);
+});
+
+test('net life: a snapshot that came late before her outage never dates her end earlier: the host\'s verdict before it is hers', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  let held = null;
+  x.hub.drop = (m) => { if (!held && m.to === 'g0' && m.type === MSG.snap) { held = m; return true; } return false; };
+  x.run(0.2);
+  assert.ok(held, 'a snapshot held back');
+  const outage = (m) => m.to === 'g0' || m.from === 'g0';
+  x.hub.drop = outage;
+  x.run(0.4);
+  // It comes 0.4 s late, the link down for the rest.
+  x.hub.drop = null;
+  x.hub.forge(held.from, 'g0', held.type, held.data);
+  x.hub.flush();
+  x.hub.drop = outage;
+  strikeOnce(x, seat.seat);
+  x.run(0.1);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  x.run(0.15);
+  a.session.end('Over.');
+  x.run(1);
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(told.at(-1).result.kind, 'collision', told.at(-1).result.text);
+});
+
+test('net life: her run over, her page stalled before her debrief goes: the host\'s verdict after her end is not hers', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // Her run ends in a step her station runs, and her page stalls the next 0.4 s (the host on, his
+  // snapshots coming); the host's verdict on her ship 0.2 s into it.
+  const step = a.session.step;
+  a.session.step = (dt) => { step(dt); a.session.result ??= { kind: 'ended', text: 'Over.', time: a.session.time }; };
+  for (let i = 0; !a.session.result && i < 60; i++) { x.ms += 1000 / 30; x.hs.advance(1 / 30); x.host.tick(1 / 30); a.st.tick(1 / 30, x.ms); x.hub.flush(); }
+  assert.ok(a.session.result, 'her run over');
+  const stalled = x.ms;
+  let struck = false;
+  while (x.ms < stalled + 400) {
+    x.ms += 1000 / 30;
+    if (!struck && x.ms >= stalled + 200) { struck = true; strikeOnce(x, seat.seat); }
+    x.hs.advance(1 / 30);
+    x.host.tick(1 / 30);
+    x.hub.flush();
+  }
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  x.run(30);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'ended', told[0].result.text);
+});
+
+test('net life: a station that never grades her run again on the host\'s verdict: the host keeps its own, and says it has her debrief', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(1);
+  strikeOnce(x, seat.seat);
+  x.run(HOST_GONE_S + 2);
+  assert.equal(a.session.result?.kind, 'ended');
+  x.hub.drop = (m) => m.to === 'g0' && m.type === MSG.cmd && m.data.kind === 'verdict';
+  x.run(60);
+  assert.equal(a.session.result.kind, 'ended');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
+  assert.equal(a.st.seat.debriefed, true);
 });
