@@ -205,6 +205,38 @@ try {
     assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
   });
 
+  await step('3D window: the console shows the ECDIS to port and the radar to starboard', async () => {
+    for (const lite of [false, true]) {
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4${lite ? '&fx=lite' : ''}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
+      await page.click('#look-bar [data-look="console"]');
+      assert.deepEqual(await page.evaluate(() => ({ yaw: bridge3d.view3d.look.yaw, pitch: bridge3d.view3d.look.pitch, fov: bridge3d.view3d.look.fov })),
+        { yaw: 0, pitch: -22, fov: 48 });
+      // With neither station on the page, the chart and the PPI are drawn for the console and copied in:
+      // each picture area has many colours (a blank glass with its NO PICTURE caption has a few).
+      const seen = await page.waitForFunction(() => {
+        const mesh = bridge3d.view3d.scene.scene.getObjectByName('console-displays');
+        const cv = mesh?.material.map.image;
+        if (!cv?.width) return null;
+        const k = cv.width / 2048, c = cv.getContext('2d');
+        const colours = (x, y, w, h) => {
+          const d = c.getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(h * k)).data;
+          const set = new Set();
+          for (let i = 0; i < d.length; i += 4) set.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+          return set.size;
+        };
+        const out = { ecdis: colours(40, 90, 620, 440), radar: colours(1320, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: cv.width };
+        return out.ecdis > 150 && out.radar > 150 ? out : null;
+      }, null, { timeout: T(15000) }).then((h) => h.jsonValue());
+      assert.equal(seen.lite, lite);
+      assert.equal(seen.w, lite ? 1024 : 2048);
+      // The binoculars take the wheelhouse away: nothing more is drawn for it.
+      await page.click('#look-bar [data-look="bino"]');
+      await page.waitForFunction(() => !bridge3d.view3d.consoleShown, null, { timeout: T(10000) });
+    }
+  });
+
   await step('3D window: HD models in full FX; the standard set in Lite, HD in the binoculars', async () => {
     const asked = [];
     const onRequest = (r) => { const p = new URL(r.url()).pathname; if (p.endsWith('.glb')) asked.push(p); };

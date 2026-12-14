@@ -1,80 +1,14 @@
 /* Enclosed wheelhouse. Metres from the conning position; +x port, +z ahead.
    The panes are openings, not tinted quads over the lookout's view. */
 import { createPartBuilder } from './colreg/ship-models.js';
-import { KN } from './colreg/sim-core.js';
+import { consoleDisplays, DISPLAY } from './console-displays.js';
 
 const SIDES = [-1, 1];
 const GASKET = 0x141b20, EDGE = 0x889399, LINER = 0x68747a, TRIM = 0x37444c;
 const PANEL = 0x222c32, CASE = 0x424f56, STEEL = 0xb0b9b8;
-
-// A single tilted faceplate. Keep these repeaters in step with conning, even
-// when the exercise is paused or sped up. No simulated targets or alarms.
-function repeaters(THREE, lite) {
-  const canvas = document.createElement('canvas');
-  canvas.width = lite ? 768 : 1536;
-  canvas.height = canvas.width / 8;
-  const c = canvas.getContext('2d');
-  if (lite) c.scale(0.5, 0.5);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false });
-  // Two banks on one texture, leaving a clear sightline down the centre.
-  const face = new THREE.BufferGeometry();
-  face.setAttribute('position', new THREE.Float32BufferAttribute([
-    -1.52, 0.14, 0, -1.52, -0.14, 0, -0.44, 0.14, 0, -0.44, -0.14, 0,
-    0.44, 0.14, 0, 0.44, -0.14, 0, 1.52, 0.14, 0, 1.52, -0.14, 0
-  ], 3));
-  face.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 0.5, 1, 0.5, 0, 0.5, 1, 0.5, 0, 1, 1, 1, 0], 2));
-  face.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
-  const mesh = new THREE.Mesh(face, material);
-  let previous = '', next = 0;
-  function update(day, ship, time) {
-    if (time < next) return;
-    next = time + (lite ? 0.4 : 0.2);
-    const heading = (Math.round(ship.heading * 10) % 3600 / 10).toFixed(1).padStart(5, '0');
-    const speed = (ship.speed / KN).toFixed(1), rudder = Math.round(ship.rudder);
-    const key = `${heading}:${speed}:${rudder}:${day > 0.45}`;
-    if (key === previous) return;
-    previous = key;
-    const night = day <= 0.45;
-    const ink = night ? '#a54926' : '#cad7d6', label = night ? '#6e341f' : '#92a2a8';
-    const rect = (x, y, w, h, colour) => { c.fillStyle = colour; c.fillRect(x, y, w, h); };
-    const text = (x, y, str, size, colour) => {
-      c.font = `bold ${size}px monospace`; c.fillStyle = colour; c.textAlign = 'center'; c.fillText(str, x, y);
-    };
-    rect(0, 0, 1536, 192, night ? '#05070a' : '#11181e');
-    for (let i = 0; i < 6; i++) {
-      const x = i * 256;
-      rect(x + 5, 4, 246, 184, night ? '#0a0b0e' : '#303c43');
-      rect(x + 7, 6, 242, 2, night ? '#141319' : '#59666d');
-      for (const dx of [16, 240]) for (const y of [17, 175]) {
-        rect(x + dx - 3, y - 3, 6, 6, night ? '#17191b' : '#758187');
-        rect(x + dx - 3, y, 6, 1, '#090b0c');
-      }
-      text(x + 128, 26, ['WIPER CONTROL', 'SPEED LOG   /   kn', 'GYRO   /   HDG', 'RUDDER ANGLE', 'NAV LIGHTS', 'PANEL DIMMER'][i], 15, label);
-      if (i === 1 || i === 2) {
-        rect(x + 25, 37, 206, 85, '#03090d');
-        text(x + 128, 100, i === 1 ? speed : heading + '°', 48, night ? ink : '#90e3c6');
-      } else if (i === 3) {
-        rect(x + 25, 37, 206, 85, '#03090d');
-        for (let a = -35; a <= 35; a += 5) rect(x + 127 + a * 2.6, 52, 2, a % 10 ? 8 : 14, night ? label : a < 0 ? '#e06650' : '#63c28d');
-        rect(x + 126 + rudder * 2.6, 50, 4, 24, ink);
-        text(x + 128, 108, `${Math.abs(rudder)}° ${rudder < 0 ? 'P' : rudder > 0 ? 'S' : 'MID'}`, 30, ink);
-      } else {
-        for (let j = 0; j < 4; j++) {
-          const u = x + 47 + j * 54;
-          rect(u - 20, 44, 40, 47, '#080d10');
-          rect(u - 17, 47, 34, 38, night ? '#21130d' : '#45565e');
-          rect(u - 10, 53, 20, 4, ink);
-          text(u, 111, ['PORT', 'CTR', 'STBD', 'AFT'][j], 11, label);
-        }
-      }
-      for (let j = 0; j < 6; j++) rect(x + 29 + j * 34, 140, 26, 25, night ? '#121214' : '#172129');
-    }
-    map.needsUpdate = true;
-  }
-  return { mesh, update, dispose() { mesh.geometry.dispose(); material.dispose(); map.dispose(); } };
-}
+// Each console display's size and the centre of its face from the sightline (m, before a cabin's scale).
+const FACE_W = DISPLAY.outer - DISPLAY.inner, FACE_H = DISPLAY.top - DISPLAY.bottom;
+const FACE_X = (DISPLAY.outer + DISPLAY.inner) / 2;
 
 function glazing(b, w, aft, lite) {
   const width = w * 2;
@@ -219,9 +153,11 @@ function consoleDesk(b, screens, w, drop, lite) {
   b.box(w * 2 - 0.4, 0.83, 0.64, [0, -1.3, 1.53], CASE);
   b.box(w * 2 - 0.36, 0.05, 0.75, [0, -0.873, 1.51], GASKET);
   for (const s of SIDES) {
-    plate(s * 0.98, 1.164, 0.341, 0.19, 0.108, CASE);
-    plate(s * 0.98, 1.11, 0.303, 0.013, 0.007, GASKET);
-    b.box(1.178, 0.019, 0.113, [s * 0.98, y + 0.12, 1.69], PANEL);
+    plate(s * FACE_X, FACE_W + 0.084, FACE_H + 0.06, 0.19, 0.108, CASE);
+    plate(s * FACE_X, FACE_W + 0.03, FACE_H + 0.022, 0.013, 0.007, GASKET);
+    // A glare hood along the top of each display.
+    const up = DISPLAY.top + 0.03;
+    b.box(FACE_W + 0.098, 0.019, 0.113, [s * FACE_X, y + up * Math.cos(tilt) + 0.02, z - up * Math.sin(tilt) + 0.05], PANEL);
     plate(s * 2, 0.83, 0.45, 0.18, 0.104, TRIM);
     plate(s * 2, 0.775, 0.406, 0.02, 0.01, GASKET);
     plate(s * 2, 0.73, 0.37, 0.01, -0.006, PANEL);
@@ -328,19 +264,20 @@ function compactCabin(b, screens, spec, w, aft, lite) {
   b.box(deskW, lowerH - 0.04, 0.44, [0, floorY + (lowerH - 0.04) / 2, cz + 0.05], CASE);
   b.box(deskW + 0.02, 0.045, 0.50, [0, sillY - 0.02, cz + 0.04], GASKET);
   for (const s of SIDES) {
-    const px = s * 0.98 * sc;
-    b.box(1.164 * sc, 0.341 * sc, 0.16 * sc, [px, cy + 0.10 * sc * Math.sin(tilt), cz + 0.10 * sc * Math.cos(tilt)], CASE, { rot: [tilt, Math.PI, 0] });
-    b.box(1.11 * sc, 0.303 * sc, 0.012, [px, cy + 0.008 * Math.sin(tilt), cz + 0.008 * Math.cos(tilt)], GASKET, { rot: [tilt, Math.PI, 0] });
+    const px = s * FACE_X * sc;
+    b.box((FACE_W + 0.084) * sc, (FACE_H + 0.06) * sc, 0.16 * sc, [px, cy + 0.10 * sc * Math.sin(tilt), cz + 0.10 * sc * Math.cos(tilt)], CASE, { rot: [tilt, Math.PI, 0] });
+    b.box((FACE_W + 0.03) * sc, (FACE_H + 0.022) * sc, 0.012, [px, cy + 0.008 * Math.sin(tilt), cz + 0.008 * Math.cos(tilt)], GASKET, { rot: [tilt, Math.PI, 0] });
   }
-  // Compact helm wheel and twin throttle levers on the pilot launch dash (z >= 1.12 > near).
+  // Compact helm wheel ahead of the helmsman, between the displays, and twin throttle levers beside it
+  // to starboard (z >= 1.12 > near).
   if (pilot) {
     const wheel = new b.THREE.TorusGeometry(0.17, 0.018, 6, 18);
-    b.add(wheel, { at: [-0.40, cy - 0.12, cz - 0.12], rot: [0.42, 0, 0], color: GASKET });
+    b.add(wheel, { at: [0, cy - 0.12, cz - 0.12], rot: [0.42, 0, 0], color: GASKET });
     wheel.dispose();
-    b.cyl(0.06, 0.14, 0.06, [-0.40, cy - 0.10, cz - 0.06], STEEL, { rot: [Math.PI / 2 + 0.42, 0, 0] });
+    b.cyl(0.06, 0.14, 0.06, [0, cy - 0.10, cz - 0.06], STEEL, { rot: [Math.PI / 2 + 0.42, 0, 0] });
     for (const dx of [-0.03, 0.03]) {
-      b.cyl(0.016, 0.16, 0.016, [-0.10 + dx, cy + 0.06, cz - 0.02], STEEL, { rot: [-0.25, 0, 0] });
-      b.cyl(0.036, 0.036, 0.036, [-0.10 + dx, cy + 0.14, cz - 0.05], GASKET);
+      b.cyl(0.016, 0.16, 0.016, [-0.235 + dx, cy + 0.06, cz - 0.02], STEEL, { rot: [-0.25, 0, 0] });
+      b.cyl(0.036, 0.036, 0.036, [-0.235 + dx, cy + 0.14, cz - 0.05], GASKET);
     }
   }
 }
@@ -398,10 +335,11 @@ function yachtHelm(b, screens, w, aft, lite) {
   b.box(width - 0.08, lowerH - 0.02, 0.44, [0, floorY + (lowerH - 0.02) / 2, cz + 0.08], CASE);
   b.box(width - 0.06, 0.05, 0.50, [0, sillY - 0.01, cz + 0.06], DARK_TRIM);
   for (const s of SIDES) {
-    const px = s * 0.98 * sc;
-    b.box(1.16 * sc, 0.34 * sc, 0.14 * sc, [px, cy + 0.08 * sc * Math.sin(tilt), cz + 0.08 * sc * Math.cos(tilt)], DARK_TRIM, { rot: [tilt, Math.PI, 0] });
+    const px = s * FACE_X * sc;
+    b.box((FACE_W + 0.08) * sc, (FACE_H + 0.06) * sc, 0.14 * sc, [px, cy + 0.08 * sc * Math.sin(tilt), cz + 0.08 * sc * Math.cos(tilt)], DARK_TRIM, { rot: [tilt, Math.PI, 0] });
   }
-  const wx = -0.34, wy = -0.76, wz = 1.24;
+  // The wheel ahead of the helmsman between the displays; the throttles outboard of the radar.
+  const wx = 0, wy = -0.76, wz = 1.24;
   const rim = new b.THREE.TorusGeometry(0.18, 0.017, 6, 20);
   b.add(rim, { at: [wx, wy, wz], rot: [0.46, 0, 0], color: CHROME });
   rim.dispose();
@@ -413,14 +351,15 @@ function yachtHelm(b, screens, w, aft, lite) {
         CHROME, { rot: [0.46, 0, -a] });
     }
   }
-  b.box(0.14, 0.06, 0.18, [-0.66, -0.70, 1.32], DARK_TRIM);
+  const tx = -0.93;
+  b.box(0.14, 0.06, 0.18, [tx, -0.70, 1.32], DARK_TRIM);
   for (const dx of [-0.032, 0.032]) {
-    b.cyl(0.014, 0.16, 0.014, [-0.66 + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });
-    b.cyl(0.032, 0.034, 0.032, [-0.66 + dx, -0.54, 1.27], DARK_TRIM);
+    b.cyl(0.014, 0.16, 0.014, [tx + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });
+    b.cyl(0.032, 0.034, 0.032, [tx + dx, -0.54, 1.27], DARK_TRIM);
   }
 }
 
-/** Ship-fixed interior. Only the repeater texture changes with the instruments. */
+/** Ship-fixed interior. Only the console displays' texture changes with the instruments. */
 export function buildWheelhouse(THREE, spec, eye, lite) {
   const group = new THREE.Group();
   group.name = 'wheelhouse';
@@ -430,7 +369,7 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const yacht = type === 'motorboat', pilot = type === 'pilot', trawler = type === 'trawler';
   const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
   const aft = yacht ? 1.95 : pilot ? 2.25 : trawler ? 2.55 : type === 'tug' ? 2.72 : 3.68;
-  const instruments = repeaters(THREE, lite);
+  const instruments = consoleDisplays(THREE, lite);
   if (yacht) {
     yachtHelm(b, instruments.mesh, w, aft, lite);
   } else if (pilot || trawler) {
@@ -497,10 +436,11 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
         props.push(mesh);
       }
     },
-    update(t, ship, elapsed) {
+    /** `feed` gives the console displays the stations' pictures (js/console-displays.js). */
+    update(t, ship, elapsed, feed) {
       material.color.copy(night).lerp(day, t);
       for (const p of props) p.material.color.copy(material.color);
-      instruments.update(t, ship, elapsed);
+      instruments.update(t, ship, elapsed, feed);
     },
     dispose() {
       paint.dispose(); material.dispose(); instruments.dispose();
