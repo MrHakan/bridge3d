@@ -459,6 +459,8 @@ const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
  */
 export function encodeDebrief(result, sum = null) {
   const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
+  // Her run ended by her passage made (js/sim.js): the instructor's card complete from it.
+  if (result.passage === true) m.result.p = 1;
   if (sum) {
     const num = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 10) / 10)) : null);
     m.sum = {
@@ -472,7 +474,8 @@ export function encodeDebrief(result, sum = null) {
 export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
-  const out = { result: { kind: r.kind, text: plain(r.text, 160) }, sum: null };
+  if (r.p !== undefined && r.p !== 1) return null;
+  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null };
   const s = m.sum;
   if (s !== undefined) {
     const num = (v, lo, hi) => v === null || isNum(v, lo, hi);

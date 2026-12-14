@@ -134,7 +134,8 @@ export function idbStore(id, idb = indexedDbOf()) {
   const mem = memoryStore();
   // How many chunks the database has taken: none, and there is nothing in it to read back. `gone`: the
   // database given up to a newer page's version, the voyage's chunks read into memory first.
-  let db = null, closed = false, taken = 0, gone = false;
+  // (`moving`: the chunks being read into memory; a read of the voyage waits for it.)
+  let db = null, closed = false, taken = 0, gone = false, moving = null;
   const open = new Promise((resolve) => {
     let req;
     try { req = idb.open('bridge3d-voyage', 1); } catch { resolve(null); return; }
@@ -144,14 +145,18 @@ export function idbStore(id, idb = indexedDbOf()) {
       // A newer page's database (a version to come) is not held up by this one: the voyage's chunks
       // read into memory, then the connection let go; the voyage goes on in memory.
       db.onversionchange = () => {
-        const done = () => { gone = true; db.close(); };
-        try {
-          const req = db.transaction('chunks', 'readonly').objectStore('chunks').getAll(range());
-          req.onsuccess = () => { for (const { voyage, ...c } of req.result ?? []) mem.put(c); done(); };
-          req.onerror = done;
-        } catch {
-          done();
-        }
+        // Every write from now on to memory: none can come after the read.
+        gone = true;
+        moving = new Promise((res) => {
+          const done = () => { db.close(); res(); };
+          try {
+            const req = db.transaction('chunks', 'readonly').objectStore('chunks').getAll(range());
+            req.onsuccess = () => { for (const { voyage, ...c } of req.result ?? []) mem.put(c); done(); };
+            req.onerror = done;
+          } catch {
+            done();
+          }
+        });
       };
       if (closed) { db.close(); resolve(null); } else resolve(db);
     };
@@ -188,6 +193,7 @@ export function idbStore(id, idb = indexedDbOf()) {
     },
     /** Every chunk of the voyage; a read that fails rejects (an export of part of it is not given as the whole). */
     async all() {
+      if (moving) await moving;
       const got = (await open) && taken && !gone ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
       return [...got.map(({ voyage, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
     },
@@ -225,7 +231,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   const chunk = { fixes: [], entries: [] };
   // Chunks a store would not take: still the voyage's.
   const held = [];
-  const near = new Map(), atPort = new Map();
+  const near = new Map(), atPort = new Map(), offAtEnd = [];
   const log = {
     ship, voyage, utc0, date0,
     distanceNm: 0, sailedS: 0, startT: null, lastT: 0,
@@ -251,7 +257,8 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
         return;
       }
       const [lat, lon] = s.projection.toLatLon(own.e, own.n), t = s.time;
-      if (log.startT === null) { log.startT = t; next = t; cursor = s.record?.total ?? 0; }
+      // (Her record read from its start: what came before her first frame, an instructor's call, is hers.)
+      if (log.startT === null) { log.startT = t; next = t; }
       if (last) {
         const d = gcNm(last.lat, last.lon, lat, lon);
         // (Her track takes it as a new segment: nothing drawn or measured across it.)
@@ -296,7 +303,13 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     end() {
       ended = true;
       for (const id of [...near.keys()]) leave(id);
-      for (const name of [...atPort.keys()]) leavePort(name);
+      // The ports she is off as it ends: off them still, not passed.
+      for (const [name, at] of atPort) {
+        offAtEnd.push({ name, nm: at.nm, t: at.t });
+        const e = portEntry(name, at, 'end');
+        entry(e.t, e.kind, e.text, at.lat, at.lon);
+      }
+      atPort.clear();
       return flush();
     },
     /**
@@ -321,7 +334,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     },
     /** The ports she is off now (within `portNm`, not yet passed). */
     get portsOff() {
-      return [...atPort].map(([name, at]) => ({ name, nm: at.nm, t: at.t })).sort((a, b) => a.t - b.t);
+      return [...offAtEnd, ...[...atPort].map(([name, at]) => ({ name, nm: at.nm, t: at.t }))].sort((a, b) => a.t - b.t);
     },
     /** The closest encounters so far, the ships near her now with them. */
     get closestNow() {
@@ -344,7 +357,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
    */
   async function whole() {
     // (The ports she is off now with the chunk being filled: logged as they stand.)
-    const upto = chunkN, cur = { n: upto, fixes: chunk.fixes.slice(), entries: [...chunk.entries, ...[...atPort].map(([name, at]) => portEntry(name, at, true))] }, saved = saving;
+    const upto = chunkN, cur = { n: upto, fixes: chunk.fixes.slice(), entries: [...chunk.entries, ...[...atPort].map(([name, at]) => portEntry(name, at, 'now'))] }, saved = saving;
     await saved;
     let got = [];
     // Every chunk held here (none the store took): nothing to read back from it.
@@ -436,14 +449,14 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     atPort.delete(name);
     if (!at) return;
     log.ports.push({ name, nm: at.nm, t: at.t });
-    const e = portEntry(name, at, false);
+    const e = portEntry(name, at, 'passed');
     entry(e.t, e.kind, e.text, at.lat, at.lon);
   }
-  /** A port's entry, where she was at her closest; `now`, she is off it still. */
-  function portEntry(name, at, now) {
-    const text = now
-      ? `${name}: ${at.nm < 1 ? 'reached' : `${at.nm.toFixed(1)} NM off at her closest so far`} (she is off it now).`
-      : `${name}: ${at.nm < 1 ? 'reached' : `passed ${at.nm.toFixed(1)} NM off`}.`;
+  /** A port's entry, where she was at her closest: 'passed', or she is off it 'now', or was as the voyage ended ('end'). */
+  function portEntry(name, at, state) {
+    const text = state === 'passed'
+      ? `${name}: ${at.nm < 1 ? 'reached' : `passed ${at.nm.toFixed(1)} NM off`}.`
+      : `${name}: ${at.nm < 1 ? 'reached' : `${at.nm.toFixed(1)} NM off at her closest`}${state === 'now' ? ' so far (she is off it now)' : ' (she was off it as the voyage ended)'}.`;
     return { t: at.t, kind: 'port', text, lat: +at.lat.toFixed(5), lon: +at.lon.toFixed(5) };
   }
   return log;

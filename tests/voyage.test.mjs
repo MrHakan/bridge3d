@@ -250,6 +250,22 @@ test('the least clearance her session kept between two looks; a port she is off 
   assert.deepEqual(log.summary().ports, []);
 });
 
+test('her record read from its start: what came before her first frame logged; a port she is off as it ends off it still', async () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  const [plat, plon] = P.toLatLon(0, 0.5 * NM);
+  s.record.events.push({ t: 0, kind: 'note', text: 'VHF ch 16 — Instructor: all stations, report your positions.' });
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, ports: [{ name: 'Nearport', lat: plat, lon: plon }] });
+  log.step(s);
+  s.time = 60;
+  log.step(s);
+  await log.end();
+  const es = await log.allEntries();
+  assert.ok(es.some((e) => /report your positions/.test(e.text)), JSON.stringify(es));
+  assert.deepEqual(log.summary().ports, []);
+  assert.deepEqual(log.summary().off.map((p) => p.name), ['Nearport']);
+  assert.match(es.find((e) => e.kind === 'port').text, /^Nearport: reached \(she was off it as the voyage ended\)\.$/);
+});
+
 test('a run ended at the passage\'s end by a person lost: her share whole, her entry an incident, not an arrival', async () => {
   const s = fakeSession(plane(36, 0));
   const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => true });

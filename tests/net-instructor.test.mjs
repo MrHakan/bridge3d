@@ -95,16 +95,16 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.equal(cardReadout({ e: 0, n: 0, made: 1 }).made, 'Complete');
   // Short of the passage's end (projected to it, or her run over elsewhere): not complete.
   assert.equal(cardReadout({ e: 0, n: 0, made: 0.999, over: true }).made, '99%');
-  // A station whose run ended at the passage's end ahead of the host's clock: reckoned back from the fix
-  // she reported, short of it; her fix at it makes it whole, and it stays whole.
+  // Her card whole only by her own bridge's word (her run ended by the passage made), never by where she is reckoned.
   const sc = { done: (o) => o.e >= 1000, progress: (o) => Math.max(0, Math.min(1, o.e / 1000)) };
-  assert.deepEqual(passageMade(sc, { e: 900, n: 0 }), { at: false, made: 0.9 });
-  assert.deepEqual(passageMade(sc, { e: 999.5, n: 0, net: { fix: { e: 1000, n: 0 } } }), { at: true, made: 1 });
-  assert.deepEqual(passageMade(sc, { e: 999.5, n: 0 }), { at: false, made: 0.999 });
-  assert.deepEqual(passageMade(sc, { e: 1200, n: 0 }), { at: true, made: 1 });
-  assert.deepEqual(passageMade(sc, { e: 400, n: 0 }, true), { at: true, made: 1 });
-  // A person in the water: her passage's finish waits.
-  assert.deepEqual(passageMade(sc, { e: 1200, n: 0 }, false, true), { at: false, made: 0.999 });
+  assert.equal(passageMade(sc, { e: 900, n: 0 }), 0.9);
+  assert.equal(passageMade(sc, { e: 1200, n: 0 }), 0.999);
+  assert.equal(passageMade(sc, { e: 999.9, n: 0 }, true), 1);
+  // Her debrief carries it.
+  assert.deepEqual(decodeDebrief(encodeDebrief({ kind: 'success', text: 'Med: transit complete.', passage: true })).result, { kind: 'success', text: 'Med: transit complete.', passage: true });
+  assert.deepEqual(decodeDebrief(encodeDebrief({ kind: 'success', text: 'Person recovered.' })).result, { kind: 'success', text: 'Person recovered.' });
+  assert.equal(decodeDebrief({ result: { kind: 'success', text: 'x', p: 2 } }), null);
+  assert.equal(decodeDebrief({ result: { kind: 'mob-lost', text: 'x', p: 1 } }).result.passage, undefined);
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

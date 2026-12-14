@@ -426,4 +426,11 @@ test('shared sea: on a passage the instructor\'s cards show each ship\'s passage
     const own = c.mine ? x.hs : a.session, mine = own.scenario.progress(own.own);
     assert.ok(c.made >= 0 && c.made < 0.01 && Math.abs(c.made - mine) < 1e-4 && (!c.mine || c.made > 0), `${c.name}: ${c.made} vs ${mine}`);
   }
+  // Her run ended by her passage made (her bridge's word, in her debrief): her card whole, wherever the host reckons her.
+  const done = a.session.scenario.done;
+  a.session.scenario.done = (o) => o === a.session.own || done(o);
+  await x.run(2);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  const cards = x.host.cards();
+  assert.deepEqual(cards.map((c) => [c.mine, c.made === 1]), [[true, false], [false, true]], JSON.stringify(cards.map((c) => c.made)));
 });
