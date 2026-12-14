@@ -59,7 +59,8 @@ function exercise({ kind = 'peer', seed = 21 } = {}) {
   x.attach = (s) => {
     if (s.session || !s.start) return;
     s.session = createSession(istanbul, { seed: s.start.setup.seed, ...s.start.setup.opts, net: s.start.net });
-    s.st.attach(s.session);
+    // (Her debrief's summary as the page gives it, its safety row hers.)
+    s.st.attach(s.session, { summary: () => ({ time: s.session.time, distance: 0, closest: null, minUkc: null, rows: assess(s.session).filter((r) => r.id === 'safe') }) });
   };
   x.begin = () => {
     hub.flush();
@@ -745,4 +746,62 @@ test('net life: a station\'s NAVTEX dates its messages on the host\'s day off a 
   x.begin();
   assert.equal(a.start.net.date0, '2028-02-29');
   assert.match(a.session.navtex.dtg(), /^29\d{4} UTC FEB 28$/);
+});
+
+for (const after of ['only its strike lost', 'a trainee joins as her link is back', 'the exercise is ended as her link is back', 'her ship the host\'s, her reports lost']) {
+  test(`net life: the host's verdict on her ship, its strike lost (${after}): her result and her debrief the collision`, () => {
+    const x = exercise();
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    x.hub.drop = after === 'only its strike lost' ? (m) => m.to === 'g0' && m.type === MSG.cmd : (m) => m.to === 'g0';
+    if (after === 'her ship the host\'s, her reports lost') {
+      // Her reports lost till the host steers her ship; what the host says reaches her.
+      x.hub.drop = (m) => m.from === 'g0';
+      x.run(QUIET_S + 3);
+      assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+    }
+    const hits = x.host.world.collisions;
+    let once = true;
+    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+    x.run(after === 'only its strike lost' ? 1 : 3);
+    assert.equal(x.host.seats.get(seat.seat).state, 'out');
+    x.hub.drop = null;
+    if (after === 'a trainee joins as her link is back') x.join('g1');
+    if (after === 'the exercise is ended as her link is back') assert.ok(x.host.end());
+    x.run(10);
+    assert.equal(a.session.result?.kind, 'collision', a.session.result?.text);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].result.kind, 'collision');
+  });
+}
+
+test('net life: the host\'s verdict on her ship as her link went down, she takes the host for gone: her debrief is the collision, not her bare end', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  const hits = x.host.world.collisions;
+  let once = true;
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+  x.run(2);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  x.run(HOST_GONE_S + 5);
+  assert.equal(a.session.result?.kind, 'ended', 'she took the host for gone');
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
+  assert.equal(told[0].result.text, 'Collision.');
+  const safe = told[0].sum?.rows.find((r) => r.id === 'safe');
+  assert.equal(safe?.pass, false);
 });

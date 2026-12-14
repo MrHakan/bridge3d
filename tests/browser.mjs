@@ -1113,12 +1113,15 @@ try {
         ServiceWorkerContainer.prototype.getRegistration = function (...a) { return new Promise((r) => setTimeout(r, 500)).then(() => get.apply(this, a)); };
         document.addEventListener('DOMContentLoaded', () => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
       });
+      // The app waits for that mark before it starts: it reloads into the new version once (main.js oneVersion).
+      await tab.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('bridge3d.versions.')) sessionStorage.removeItem(k); });
       await tab.evaluate(() => sessionStorage.setItem('test-slow-registration', '1'));
       const cdp = await ctx.newCDPSession(tab);
       await cdp.send('Page.reload', { ignoreCache: true });
       await ready(tab);
-      assert.equal(await tab.evaluate(() => !!navigator.serviceWorker.controller), false, 'loaded past the worker');
-      await tab.waitForFunction(() => document.documentElement.dataset.takenOver === '1', null, { timeout: T(5000) });
+      const seen = await tab.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('bridge3d.versions.')));
+      assert.equal(seen.length, 1, seen.join(' '));
+      assert.match(seen[0], /^bridge3d\.versions\.(\d+\.\d+\.\d+)\.\1\.taken-over$/);
       // So too when its scripts would not load meanwhile: the page waits for that answer, then reloads into
       // the new version once, and starts.
       const retriedKey = () => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.boot.retried.'));

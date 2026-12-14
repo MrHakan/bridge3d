@@ -60,7 +60,11 @@ async function update() {
     // (Whether a worker was active as it loaded: asked now, heard at once, a claim that comes before the
     // answer not missed.)
     const had = sw.getRegistration().then((reg) => !!reg?.active, () => false);
-    sw.addEventListener('controllerchange', () => { marking = had.then((h) => { if (h) mark(); }); }, { once: true });
+    sw.addEventListener('controllerchange', () => {
+      marking = had.then((h) => { if (h) mark(); });
+      // (main.js waits for it too before it reads the mark: js/main.js oneVersion.)
+      globalThis.bridge3dMarking = marking;
+    }, { once: true });
     return false;
   }
   // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this

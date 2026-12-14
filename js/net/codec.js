@@ -340,6 +340,9 @@ function encodeSeat(s) {
   const out = { seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: aisText(s.name ?? ''), mmsi: s.mmsi, call: s.call, state: s.state };
   // Her debrief is the host's (`db`): her station stops sending it on this word alone.
   if (s.debriefed) out.db = 1;
+  // The host's verdict on her ship (`hit`: what she struck, what it says), with the word that she is out:
+  // her station's run ends on it, not on a bare end.
+  if (s.hit && isId(s.hit.with)) out.hit = { w: s.hit.with, t: plain(s.hit.text, 120) };
   if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
   return out;
 }
@@ -351,6 +354,10 @@ function decodeSeat(m) {
   if (m.db !== undefined && m.db !== 1) return null;
   const seat = { seat: m.seat, id: m.id, role: m.role, ship: m.ship, loading: m.loading, name: aisText(m.name) || `TRAINEE ${m.seat + 1}`, mmsi: m.mmsi, call: m.call, state: m.state };
   if (m.db === 1) seat.debriefed = true;
+  if (m.hit !== undefined) {
+    if (!m.hit || typeof m.hit !== 'object' || !isId(m.hit.w) || typeof m.hit.t !== 'string') return null;
+    seat.hit = { with: m.hit.w, text: plain(m.hit.t, 120) };
+  }
   if (m.start !== undefined) {
     const p = decodePose(m.start);
     if (!p) return null;
@@ -448,9 +455,26 @@ export function decodeCmd(m) {
   return out;
 }
 
-/** The host ends the exercise for every station: what it says. */
-export const encodeEnd = ({ text }) => ({ text: String(text ?? '').slice(0, 120) });
-export const decodeEnd = (m) => (m && typeof m === 'object' && typeof m.text === 'string' ? { text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') } : null);
+/**
+ * The host ends the exercise for every station: what it says, and the host's verdicts on the ships out
+ * (`hits`: [seat, what she struck, what it says]), each station's run ending on hers, not on the end.
+ */
+export const encodeEnd = ({ text, hits = [] }) => ({
+  text: String(text ?? '').slice(0, 120),
+  ...(hits.some(([, w]) => isId(w)) ? { h: hits.filter(([, w]) => isId(w)).slice(0, MAX_SEATS).map(([seat, w, t]) => [seat, w, plain(t, 120)]) } : {})
+});
+export function decodeEnd(m) {
+  if (!m || typeof m !== 'object' || typeof m.text !== 'string') return null;
+  const out = { text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' '), hits: [] };
+  if (m.h !== undefined) {
+    if (!Array.isArray(m.h) || m.h.length > MAX_SEATS) return null;
+    for (const h of m.h) {
+      if (!Array.isArray(h) || h.length !== 3 || !isInt(h[0], 0, MAX_SEATS - 1) || !isId(h[1]) || typeof h[2] !== 'string') return null;
+      out.hits.push({ seat: h[0], with: h[1], text: plain(h[2], 120) });
+    }
+  }
+  return out;
+}
 
 /** Free text from a station, as it may be shown: no control characters, at most `n` characters. */
 const plain = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);

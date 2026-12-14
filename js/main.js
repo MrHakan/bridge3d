@@ -3185,4 +3185,7 @@ function oneVersion() {
   return false;
 }
 
-if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
+// (A takeover the loading screen heard and is still marking, js/loader.js: its mark waited for, then read.)
+Promise.resolve(globalThis.bridge3dMarking).then(() => {
+  if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
+});
