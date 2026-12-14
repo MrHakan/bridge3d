@@ -763,3 +763,79 @@ test('shared sea: a warp agreed before the host\'s first look stops as the fog c
   const [got] = decodeWx(wire(encodeWx({ visibility: 'clear', sea: 'moderate', precip: 'none', k: 9, vk: 0, regions: x.host.regions }))).regions;
   assert.deepEqual([got.lat, got.lon], [r.lat, r.lon]);
 });
+
+test('shared sea: a warp raised while a visibility closes still stops (what each bridge saw is kept); a station\'s ask for real time is sent again until the host is at ×1', async () => {
+  const x = await sea({ lead: 0 });
+  const [a, b] = x.stations, ms0 = x.ms;
+  // The host looks round every eleventh tick of 0.1 s (lookClock): the ticks are counted from her start.
+  const ticks = () => Math.round((x.ms - ms0) / 100);
+  const agree = async (want, who = [a, b]) => {
+    x.host.askWarp(want);
+    for (let i = 0; i < 9 && !who.every((s) => s.asks.at(-1)?.want === want); i++) await x.run(0.1);
+    return who.map((s) => s.asks.at(-1).id);
+  };
+  const [ia, ib] = await agree(2);
+  a.st.answerWarp(ia, true); b.st.answerWarp(ib, true);
+  await x.run(0.1);
+  assert.equal(warpOf(x.hs), 2, x.hostNotes.join(' | '));
+  // ×4 asked: A agrees; B's yes comes as a fog has reached every bridge, before the next look.
+  const [ja, jb] = await agree(4);
+  a.st.answerWarp(ja, true);
+  while (ticks() % 11 !== 0) await x.run(0.1);
+  assert.equal(warpOf(x.hs), 2);
+  assert.ok(x.host.weather({ visibility: 'fog' }));
+  await x.run(0.8);
+  b.st.answerWarp(jb, true);
+  await x.run(0.1);
+  for (let i = 0; i < 40 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)}: ${x.hostNotes.join(' | ')}`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.visibility);
+  // Clear again, ×4 agreed; A's ask for real time is lost on her link: she sends it again.
+  assert.ok(x.host.weather({ visibility: 'clear' }));
+  await x.run(1.2);
+  const [ka, kb] = await agree(4);
+  a.st.answerWarp(ka, true); b.st.answerWarp(kb, true);
+  await x.run(0.2);
+  assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  let tries = 0;
+  x.hub.drop = ({ type }) => type === MSG.warp && ++tries === 1;
+  assert.equal(a.st.askWarp(1), true);
+  for (let i = 0; i < 30 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)}`);
+  assert.ok(tries >= 2, `${tries} asks`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.asked);
+  // Heard at ×1: no more asks for real time from her (a later warp is not taken back by an old one).
+  const sent = [];
+  x.hub.drop = ({ type, from }) => (type === MSG.warp && sent.push(from), false);
+  await x.run(2);
+  x.hub.drop = null;
+  assert.deepEqual(sent, []);
+});
+
+test('shared sea: clear weather has no edge: a fog cleared again where it was is no news to a ship that crosses into it', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  const seat = seatOf(x, a), R = REGION_GUIDE.nm * 1852;
+  const at = { e: x.host.world.shipOf(seat).e, n: x.host.world.shipOf(seat).n };
+  // Fog round the instructor's ship east of A, its edge 1 km off her; then clear there again.
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  assert.ok(x.host.weather({ visibility: 'fog' }, { seat: x.host.mine.seat }));
+  await x.run(2);
+  assert.ok(x.host.weather({ visibility: 'clear' }, { seat: x.host.mine.seat }));
+  await x.run(2);
+  assert.equal(x.hs.options.visibility, 'clear');
+  const wxNews = (s, from) => s.record.since(from).filter((e) => /weather/i.test(e.text)).map((e) => e.text);
+  const notes = a.notes.length, mine = a.session.record.total, hers = x.hs.record.total;
+  // The instructor's ship out of it and back; A sails into it.
+  [x.hs.own.e, x.hs.own.n] = [at.e - 4 * R, at.n];
+  await x.run(1.2);
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  await x.run(1.2);
+  Object.assign(a.session.own, { e: a.session.own.e + 2000 });
+  await x.run(2.4);
+  assert.deepEqual(a.notes.slice(notes).filter((n) => /weather/i.test(n)), []);
+  assert.deepEqual(wxNews(a.session, mine), []);
+  assert.deepEqual(wxNews(x.hs, hers), []);
+  assert.equal(a.session.options.visibility, 'clear');
+});

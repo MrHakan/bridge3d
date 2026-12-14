@@ -36,6 +36,3 @@ export function addRegion(regions, region) {
   const kept = regions.filter((r) => distNm(r.lat, r.lon, region.lat, region.lon) > region.nm);
   return [...kept, region].slice(-REGION_GUIDE.max);
 }
-
-/** Where a weather is from: the exercise's, or a region (by its place), so a ship that sails from one into another is told. */
-export const regionKey = (w) => (w.lat === undefined ? 'base' : `${w.lat},${w.lon}`);

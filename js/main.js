@@ -1776,7 +1776,7 @@ function sharedClock() {
 function askWarp(want) {
   const n = app.net, link = n?.host ?? n?.station;
   if (!link || link.askWarp(want) === false) return;
-  status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : 'Real time: every ship is told.');
+  status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : app.session?.warpIndex > 0 ? 'Real time: every ship is told.' : 'Real time already: any ask for time warp is withdrawn.');
 }
 /** Another ship's ask for time warp, for her yes or no (null: none standing). */
 function showWarpAsk(a) {

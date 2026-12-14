@@ -960,17 +960,23 @@ try {
       await guest.click('#warp-ask [data-warp-answer="no"]');
       await told('A ship has refused the time warp.');
       assert.equal(await guest.isVisible('#warp-ask'), false);
-      // Her button and key ask the host for real time (the traffic may have taken the clock back already).
+      // At ×4, her button and her key each ask the host for real time, and have it at once.
       await guest.evaluate(() => { const st = bridge3d.net.station, ask = st.askWarp; window.asked = []; st.askWarp = (w) => (window.asked.push(w), ask(w)); });
-      const warped = await guest.evaluate(() => bridge3d.session.warpIndex > 0);
+      for (const escape of [() => guest.click('#btn-warp'), () => guest.evaluate(() => document.activeElement?.blur()).then(() => guest.keyboard.press('['))]) {
+        await host.evaluate(() => bridge3d.session.setWarp(2));
+        await guest.waitForFunction(() => bridge3d.session.warpIndex === 2, null, { timeout: T(15000) });
+        await guest.evaluate(() => { window.asked = []; });
+        await escape();
+        assert.deepEqual(await guest.evaluate(() => window.asked), [1], 'real time from ×4');
+        await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
+        await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
+      }
+      // At ×1 her button asks for ×2 of every ship (refused by nobody yet: withdrawn by her key).
       await guest.click('#btn-warp');
+      assert.deepEqual(await guest.evaluate(() => window.asked), [1, 2]);
       await guest.evaluate(() => document.activeElement?.blur());
       await guest.keyboard.press('[');
-      const asked = await guest.evaluate(() => window.asked);
-      assert.deepEqual(asked.slice(1), [1]);
-      assert.equal(asked[0], warped ? 1 : 2, 'real time from a warp; at ×1 the button asks ×2');
-      await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
-      await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
+      assert.match(await guest.textContent('#status'), /^Real time already/);
 
       // Fog round her ship (30 nm: the instructor's too, should she be within it).
       await host.evaluate(() => document.activeElement?.blur());
