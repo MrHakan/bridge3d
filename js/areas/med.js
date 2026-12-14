@@ -686,7 +686,8 @@ export function createMedArea(data) {
   }
 
   /**
-   * colreg3d's open-sea encounter (as on the open ocean, js/areas/ocean.js), placed only where all of its
+   * colreg3d's open-sea encounter (as on the open ocean, js/areas/ocean.js: every ship of it clear of each
+   * helmed ship), placed only where all of its
    * run to the meeting and some miles past is at sea: a dry run first with the same draws (nothing added),
    * then the encounter itself, its ships on routes that turn along the coast beyond.
    */

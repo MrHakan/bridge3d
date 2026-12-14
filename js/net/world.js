@@ -13,8 +13,10 @@ import { OWN_SHIPS } from '../fleet.js';
 import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
-import { encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
+import { encodePose, encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
 import { createWireFrame } from './frame.js';
+import { BUBBLE_GUIDE, createBubbles } from './bubbles.js';
+import { STALE_S } from './mirror.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
 
 /** The seed of a seat's ship (her build and look): the same on the host and on her station. */
@@ -33,6 +35,8 @@ export const REFEREE_GUIDE = Object.freeze({
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
+/** The traffic's reach round a ship: sim-core retires a vessel 16 km off every ship sailing. */
+const TRAFFIC_REACH_M = 16000;
 /** On a sea whose frame moves (the Mediterranean) a ship starts offshore: no land this near her (m). */
 export const OFFSHORE_M = NM;
 /**
@@ -113,7 +117,13 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   // Where the area has a fishing fleet out to the horizon (js/fleet-agents.js), its nearest craft join
   // the traffic round every seat's ship, instead of the traffic placing the fleet itself.
   const fleetOn = !!(scenario.fleet && scenario.fleetWater);
-  const inner = createTraffic(fleetOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
+  // On a sea whose frame moves (the Mediterranean) the people's ships may be hundreds of miles apart:
+  // the traffic is topped up round each bubble of them (js/net/bubbles.js), not round one ship.
+  const bubbles = scenario.rebases ? createBubbles() : null;
+  const props = {};
+  if (fleetOn) props.fleetAgents = { value: true };
+  if (bubbles) props.maintain = { value: maintainBubbles };
+  const inner = createTraffic(Object.keys(props).length ? Object.create(scenario, props) : scenario, { seed, density, own: ref, drillCase: Number(drill) || 1 });
   // Every station draws the same fleet: clear of where the traffic is placed from, and of no ship in
   // particular (the stations do not know the traffic's ships as it begins).
   const agents = fleetOn ? createFleetAgents({ seed, water: scenario.fleetWater, density, keep: [referenceStart(scenario, seed)], localMid: area.chart?.mid ?? 412 }) : null;
@@ -145,6 +155,57 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   }
 
   const humans = () => [...helmed.values(), ...(host ? [host.own] : [])];
+  /** The people's ships still on their runs (a ship out lies stopped: no traffic is made for her). */
+  const sailing = () => humans().filter((s) => seats.get(s.seat)?.state !== 'out');
+
+  /**
+   * The scenario's top-up (sim-core calls it every few seconds round `centre`, own ship or the first
+   * helmed one), once for each bubble: round the bubble's own ship (`centre` where it is in it, else its
+   * lowest seat's), counting only the vessels that are for that bubble, and seeing only the ships
+   * within BUBBLE_GUIDE.interestOutM of it: the meetings a bubble staggers are its own (another's, far
+   * off, would leave it no time to meet in), and a vessel keeps clear of every ship near where she is put,
+   * the instructor's too. A vessel left far from every bubble (round a ship whose run is over) is no
+   * bubble's to count. With nobody sailing, none is made.
+   */
+  function maintainBubbles(ctx, centre, add, ships) {
+    const groups = bubbles.update(sailing());
+    for (const s of ships) if (s.seat === undefined && s.alive !== false && !s.target) bubbles.assign(s);
+    // The host's chart round each bubble (its own window of tiles: js/areas/med.js `want`), so its traffic
+    // is put on the sea's real depths; a bubble gone gives its window up.
+    for (const [id, owner] of windows) if (!groups.some((g) => g.id === id)) { area.basin?.release?.(owner); windows.delete(id); }
+    for (const id of topped) if (!groups.some((g) => g.id === id)) topped.delete(id);
+    const leadOf = (g) => (g.ships.includes(centre) ? centre : g.lead);
+    if (area.basin?.want && area.latLon) {
+      for (const g of groups) {
+        if (!windows.has(g.id)) windows.set(g.id, {});
+        const lead = leadOf(g);
+        area.basin.want(...area.latLon(lead.e, lead.n), undefined, windows.get(g.id))?.catch?.(() => {});
+      }
+    }
+    for (const g of groups) {
+      const lead = leadOf(g);
+      const within = (s) => g.ships.some((h) => Math.hypot(s.e - h.e, s.n - h.n) < BUBBLE_GUIDE.interestOutM);
+      // Its own: the vessels within the traffic's reach of its ships (sim-core retires one 16 km off every
+      // ship sailing), not those left round a ship whose run is over a little farther off.
+      const mine = ships.filter((s) => s.cell === g.id && g.ships.some((h) => Math.hypot(s.e - h.e, s.n - h.n) < TRAFFIC_REACH_M));
+      const near = ships.filter(within)
+        .map((s) => (s.cell === g.id || s.seat !== undefined || s.meetAt === undefined ? s : { e: s.e, n: s.n, mode: s.mode, spec: s.spec }));
+      // The instructor's ship is not among the traffic's: a vessel joins clear of her as of any helmed ship.
+      if (host && within(host.own)) near.push({ e: host.own.e, n: host.own.n, mode: 'helmed', spec: host.own.spec });
+      const put = (x) => { const s = add(x); if (s) { s.cell = g.id; mine.push(s); near.push(s); } return s; };
+      // A new bubble with no traffic of its own has its sea at once, as a run's start has; then the top-up.
+      const fresh = !topped.has(g.id) && !mine.length;
+      topped.add(g.id);
+      if (fresh && scenario.populate) scenario.populate.call(this, { ...ctx, ships: near }, lead, put);
+      else scenario.maintain.call(this, { ...ctx, ships: near }, lead, put, mine);
+    }
+  }
+  const windows = new Map();       // bubble id → the owner of its window of the host's chart tiles
+  const topped = new Set();        // the bubbles whose traffic has been made
+  const lastSent = new Map();      // id → the host step a traffic vessel was last in a snapshot
+  const noticed = new Map();       // id → the host step a vessel never yet in one was first left out
+  // A vessel unnamed this long (host steps, half the time a station keeps one unnamed) goes in whatever the budget.
+  const OVERDUE_K = Math.round(STALE_S / 2 / STEP);
   const still = (s) => s.mode === 'anchored' || s.mode === 'moored';
   /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed; in the wire's frame. */
   const wire = (s) => frame.out(s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
@@ -311,6 +372,35 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   };
   for (const s of inner.ships) s.ais = aisFor(s);
 
+  /**
+   * The traffic a snapshot of `room` bytes has: the core's (within BUBBLE_GUIDE.coreM of a person's
+   * ship, measured in the host's frame: the wire's may be hundreds of miles off and scaled) and any
+   * vessel unnamed for OVERDUE_K steps, then the rest, the one longest unsent first. Each row costs its
+   * JSON in the wire's frame and a comma.
+   */
+  function withinBudget(k, people, ai, room) {
+    const near = (s) => people.reduce((d, h) => Math.min(d, Math.hypot(s.e - h.e, s.n - h.n)), Infinity);
+    const cost = (s) => JSON.stringify([s.id, ...encodePose(frame.out(s))]).length + 1;
+    for (const s of ai) if (!lastSent.has(s.id) && !noticed.has(s.id)) noticed.set(s.id, k);
+    const all = ai.map((s) => ({ s, d: near(s), at: lastSent.get(s.id) ?? -1, since: lastSent.get(s.id) ?? noticed.get(s.id) }));
+    const must = (x) => x.d <= BUBBLE_GUIDE.coreM || k - x.since >= OVERDUE_K;
+    const core = all.filter(must).sort((a, b) => a.d - b.d);
+    const rest = all.filter((x) => !must(x)).sort((a, b) => a.at - b.at || a.d - b.d);
+    const out = [];
+    for (const x of core) { out.push(x.s); room -= cost(x.s); }
+    for (const x of rest) {
+      const c = cost(x.s);
+      if (c > room) continue;
+      out.push(x.s);
+      room -= c;
+    }
+    for (const s of out) { lastSent.set(s.id, k); noticed.delete(s.id); }
+    for (const map of [lastSent, noticed]) {
+      if (map.size > 2 * ai.length + 32) { const ids = new Set(ai.map((s) => s.id)); for (const id of map.keys()) if (!ids.has(id)) map.delete(id); }
+    }
+    return out;
+  }
+
   /** A helmed ship's state as a take carries it (codec encodeCmd), in the wire's frame. */
   const stateOf = (ship) => frame.out({
     k: Math.round(inner.time / STEP), e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: ship.rot ?? 0,
@@ -326,6 +416,11 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     get rev() { return rev; },
     /** The wire's frame (js/net/frame.js). */
     frame,
+    /** The room is closed: the host's chart gives up the bubbles' windows of tiles. */
+    close() {
+      for (const owner of windows.values()) area.basin?.release?.(owner);
+      windows.clear();
+    },
     /**
      * What the host's session carries into its new frame besides her own ship and the traffic's (sim.js
      * `rebase`): the seats' starts, the seats' and targets' ships wherever they are, and the reference ship.
@@ -490,15 +585,23 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       const ship = helmed.get(seat.seat);
       return !!ship && ship.mode === 'helmed' && !!ship.net?.took && ship.net.n === -1;
     },
-    /** The snapshot at host step `k`. */
-    snapshot(k, w, p) {
+    /**
+     * The snapshot at host step `k`. With a budget (`bytes`, its JSON's length: the relays'), the traffic
+     * within BUBBLE_GUIDE.coreM of a person's ship always, nearest first, and the rest as the budget
+     * allows, the one longest unsent first: each is named every few snapshots, and none in an encounter
+     * is ever left out.
+     */
+    snapshot(k, w, p, { bytes = Infinity } = {}) {
       const rows = [];
       for (const ship of helmed.values()) rows.push(wire(ship));
       if (host) rows.push(wire(host.own));
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
-      const ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored').map(frame.out);
-      return encodeSnap({ k, w, p, r: rev, humans: rows, ai });
+      let ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
+      if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, humans: rows, ai: [] })).length);
+      return encodeSnap({ k, w, p, r: rev, humans: rows, ai: ai.map(frame.out) });
     },
+    /** The bubbles of the people's ships as the traffic was last topped up (null where there are none). */
+    get bubbles() { return bubbles; },
     /** Every vessel the stations should know, as ships (the host's own ship under her seat id). */
     all() {
       const list = inner.ships.filter((s) => s.alive !== false).map(wire);

@@ -779,6 +779,14 @@ another where they are on the Earth however far they sail. Its lobby stays on
 the site's open list while it runs (*Full* when every seat is taken): a ship
 joining under way starts beside the fleet, a mile clear of land, and a trainee
 who drops keeps her seat two minutes before a newcomer may take her ship.
+Ships hundreds of miles apart each have a sea of their own: the host tops the
+traffic up round each group of them (ships within 6 nm share one, until 8 nm
+apart), a vessel is for the group whose ship is nearest her and changes group
+only once another's is a mile nearer, and the host still runs every vessel
+once, so two ships that meet see the same ferry. On the relays a snapshot
+keeps to 2 KiB (4 KiB/s): the traffic within 3 nm of a trainee's ship is in
+every one, the rest by turns, the one longest unsent first. A station draws the
+traffic within 24 nm of her own ship (`js/net/bubbles.js`).
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of
