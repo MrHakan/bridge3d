@@ -2,7 +2,9 @@
 // referee and what it sends) and a ship's station's side (its seat, the mirror of the traffic, the
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
-import { STEP, WARPS, VISIBILITY } from '../sim.js';
+import { STEP, WARPS, VISIBILITY, PRECIP } from '../sim.js';
+import { createVisibility } from '../fog.js';
+import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
 import { KN } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
@@ -192,22 +194,49 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   let regions = [], lookClock = 0, ownWx = 'base';
   /** The visibility (nm) where each sailing ship was at the last look (seat → nm). */
   const visSeen = new Map();
+  /** A trainee's ship's loading condition (her keel), by her ship's spec. */
+  const keels = new WeakMap();
+  const rho = area.waterDensity ?? area.scenario?.waterDensity ?? RHO_SW;
   /** The seats whose leave the clock waits on: every ship sailing with her station, and the instructor's while her run goes on. */
   const voters = () => seats.list.filter((s) => s.state === 'human' && (s === mine ? !!session && !session.result : !!s.peer && !!world?.shipOf(s.seat)));
   const shipFor = (s) => (s === mine ? session?.own : world?.shipOf(s.seat)) ?? null;
   const warpNow = () => (session && !session.result ? warpCode(session.warpIndex) : 1);
+  /** Lat and lon of a point of the host's frame (the Mediterranean's, or the open ocean's). */
+  const latLonOf = (p) => area.projection.toLatLon(p.e, p.n);
   /** The weather where a ship of the host's frame is: a region round her, else the exercise's. */
-  const weatherHere = (ship) => (regions.length ? weatherAt({ ...weatherNow(), vk }, regions, ...area.latLon(ship.e, ship.n)) : { ...weatherNow(), vk });
+  const weatherHere = (ship) => (regions.length ? weatherAt({ ...weatherNow(), vk }, regions, ...latLonOf(ship)) : { ...weatherNow(), vk });
+  /**
+   * How far she sees (nm) in weather `w` at host time `t`: a fog bank as far closed as it is on the
+   * exercise's clock (the same for every ship: js/sim.js), the rain where it is the thicker.
+   */
+  function seesNm(w, t) {
+    const def = VISIBILITY[w.visibility] ?? VISIBILITY.clear;
+    const v = createVisibility(def, VISIBILITY[def.bank] ?? null, session?.seed ?? seed, w.vk * STEP);
+    v.step(t);
+    return Math.min(v.nm, PRECIP[w.precip]?.nm || Infinity);
+  }
+  /** Her under-keel clearance (m) were she at (e, n): the simulator's keel (squat, trim, heel, her footprint) over the chart. */
+  function ukcFor(s, ship) {
+    let c = s === mine ? session?.keel : keels.get(ship.spec);
+    if (!c) { c = loadingCondition({ ...ship.spec, T: ship.spec.designT ?? ship.spec.T }, s.loading, rho); keels.set(ship.spec, c); }
+    const seabed = (e, n) => -(area.depthAt?.(e, n) ?? Infinity), covers = (e, n) => area.covers?.(e, n) !== false;
+    const env = { windFrom: ship.env?.windFrom ?? 0, windKn: ship.env?.windKn ?? 0, covers };
+    return (e, n) => keelClearance({ ...ship, e, n }, c, seabed, env).ukc;
+  }
   /** Back to real time, and any ask with it, for `why` (WARP_WHY): every bridge is told. */
   function realTime(why) {
     const had = warpNow() > 1 || !!vote.ask;
+    // Nothing to take back: no word to any bridge (but why an ask goes unheard once her run is over).
+    if (!had && why !== 'over') return;
     if (vote.ask) ev.emit('warp-ask', null);
     vote.stop(why);
     if (session && !session.result) session.setWarp(0);
-    if (had) ev.emit('note', WARP_TEXT[why]);
+    ev.emit('note', WARP_TEXT[why]);
   }
   /** Time warp ×`want` once every ship's station has agreed: at once if hers is the only one. */
   function askWarp(seat, want) {
+    // Once the instructor's run is over the world runs on in real time (tick).
+    if (!session || session.result) { realTime('over'); return; }
     const w = Math.min(want, WARPS[maxWarpIndex(link)]);
     if (w <= 1) { realTime('asked'); return; }
     const ask = vote.propose(seat.seat, w, realT);
@@ -215,9 +244,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     settle();
   }
   function settle() {
+    if (!session || session.result) { if (vote.ask) realTime('over'); return; }
     const want = vote.agreed(voters().map((s) => s.seat));
-    if (want) ev.emit('warp-ask', null);
-    if (!want || !session || session.result) return;
+    if (!want) return;
+    ev.emit('warp-ask', null);
     session.setWarp(WARPS.indexOf(want));
     ev.emit('note', `Time warp ×${want}: every ship has agreed.`);
   }
@@ -231,29 +261,35 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   /** Each second on a shared sea: what each sailing ship's visibility is, and whether the clock must go back to ×1. */
   function lookRound() {
-    const people = [];
+    // A ship gone from the exercise has no say: an ask every one left has agreed to is on.
+    if (vote.ask) settle();
+    const people = [], t = hostK() * STEP;
     for (const s of voters()) {
       const ship = shipFor(s);
       if (!ship) continue;
-      const nm = VISIBILITY[weatherHere(ship).visibility]?.nm ?? Infinity, was = visSeen.get(s.seat);
+      const nm = seesNm(weatherHere(ship), t), was = visSeen.get(s.seat);
       visSeen.set(s.seat, nm);
-      people.push({ ship, ready: area.covers?.(ship.e, ship.n) ?? true, worse: was !== undefined && nm < was });
+      // Her chart there: the area's, and its soundings round her loaded (the Mediterranean's tiles).
+      const ready = (area.covers?.(ship.e, ship.n) ?? true) && (area.basin?.readyLL?.(...latLonOf(ship)) ?? true);
+      people.push({ ship, ready, worse: was !== undefined && nm < was, ukc: ukcFor(s, ship) });
     }
     if (warpNow() <= 1) return;
     const others = world.traffic.ships.filter((x) => x.alive !== false);
     if (session?.own && !others.includes(session.own)) others.push(session.own);
-    const why = warpStop({ people, others, depthAt: (e, n) => area.depthAt?.(e, n) ?? Infinity });
+    const why = warpStop({ people, others });
     if (why) realTime(why);
   }
   /** The instructor's weather round the ship of seat `at` alone (a shared sea's, while it runs). */
   function weatherRound(at, patch) {
     const s = seats.get(at), ship = s && shipFor(s);
     if (!shared || phase !== 'run' || ended || !ship) return false;
-    const [lat, lon] = area.latLon(ship.e, ship.n), here = weatherHere(ship);
+    const [lat, lon] = latLonOf(ship), here = weatherHere(ship);
     const next = { visibility: here.visibility, sea: here.sea, precip: here.precip, ...patch };
     if (!['visibility', 'sea', 'precip'].every((k) => SETUP_CHOICES[k](next[k]))) return false;
     wk = Math.max(1, hostK());
-    regions = addRegion(regions, { lat, lon, nm: REGION_GUIDE.nm, ...next, k: wk, vk: next.visibility !== here.visibility ? wk : here.vk });
+    // A fog bank in it closes from now: a ship already in that visibility keeps hers as it is (sim.js
+    // setWeather), and one that comes into it starts hers then.
+    regions = addRegion(regions, { lat, lon, nm: REGION_GUIDE.nm, ...next, k: wk, vk: wk });
     weatherOwn();
     wxClock = 0;
     link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk, regions }));
@@ -278,7 +314,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!pose) return false;
     seat.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
     world.addSeat(seat, seat.start);
-    if (shared && warpNow() > 1) realTime('join');
+    // A ship joining (or back) takes the clock to real time, and any ask with it: hers is a new say.
+    if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
     due.set(seat.peer, realT + FIRST_REPORT_S);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
@@ -287,7 +324,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   /** A trainee takes a ship under way (her own again, or one the host steered): as the host has her now. */
   function handOver(seat) {
     const state = world.take(seat);
-    if (shared && warpNow() > 1) realTime('join');
+    if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
     due.set(seat.peer, realT + FIRST_REPORT_S);
     seat.retakeAt = realT;
     link.send(MSG.setup, setupFor(seat), seat.peer);
@@ -571,6 +608,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const lim = maxWarpIndex(link);
       if (session.warpIndex > lim) session.warpIndex = lim;
       if (shared) {
+        if (session.result && vote.ask) realTime('over');
         if (vote.lapse(realT)) { ev.emit('warp-ask', null); ev.emit('note', WARP_TEXT.lapsed); }
         lookClock += dt;
         if (lookClock >= 1) { lookClock = 0; lookRound(); weatherOwn(); }
@@ -613,11 +651,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const delta = world.shipsDelta();
       if (delta?.cut) console.warn(`[net] ${delta.cut} ships left out of the list`);
       if (delta) link.send(MSG.ships, delta);
-      const bytes = onRelays(link) && world.frame.moves ? RELAY_SNAP_BYTES : Infinity;
+      // On a shared sea the snapshots carry the clock's ask, and why it last went back to real time
+      // (`"v":`, within the relays' budget).
+      const v = shared ? encodeWarpState({ id: vote.ask?.id, want: vote.ask?.want, by: vote.ask?.by, why: vote.why }) : null;
+      const bytes = onRelays(link) && world.frame.moves ? RELAY_SNAP_BYTES - (v ? JSON.stringify(v).length + 5 : 0) : Infinity;
       const snap = world.snapshot(hostK(), session.result ? 1 : warpCode(session.warpIndex), session.paused && !session.result, { bytes });
       if (snap.cut) console.warn(`[net] ${snap.cut} ships left out of the snapshot`);
-      // On a shared sea the snapshots carry the clock's ask, and why it last went back to real time.
-      if (shared) snap.v = encodeWarpState({ id: vote.ask?.id, want: vote.ask?.want, by: vote.ask?.by, why: vote.why });
+      if (v) snap.v = v;
       link.send(MSG.snap, snap);
     },
     /** Whether the instructor has ended the exercise. */
@@ -766,7 +806,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // one she is in, and when she last looked where she is.
   let wxBase = null, wxRegions = [], wxKey = 'base', lookClock = 0;
   // The shared clock's last ask she was asked about, and why it last went back to ×1 (null: not yet heard).
-  let warpAsked = 0, warpWhy = null;
+  let warpAsked = 0, warpWhy = null, warpK = -1;
   /**
    * Her weather where her ship is now. `told`: the host has just said it; else she has sailed on, and
    * a fog she sails into closes in from now.
@@ -790,7 +830,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (v.id !== warpAsked) {
       warpAsked = v.id;
       // A new ask (not hers) wants her leave; with none standing, the question goes.
-      ev.emit('warp-ask', v.id && v.by !== seat?.seat ? { id: v.id, want: v.want, by: seatList.find((x) => x.seat === v.by)?.name ?? 'A ship' } : null);
+      // Only a ship on her run has a say: one whose run is over is not asked.
+      const asked = v.id && v.by !== seat?.seat && session && !session.result && seat?.state === 'human';
+      ev.emit('warp-ask', asked ? { id: v.id, want: v.want, by: seatList.find((x) => x.seat === v.by)?.name ?? 'A ship' } : null);
     }
     if (warpWhy !== null && v.why && v.why !== warpWhy) ev.emit('note', WARP_TEXT[v.why]);
     warpWhy = v.why;
@@ -830,7 +872,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   /** A host's rows (snapshot or list) into her frame. */
   const inFrame = (rows) => (frame.moves ? rows.map((r) => frame.in(r)) : rows);
   /** The latest weather inject she has (host step), and the host step its visibility began. */
-  let wxK = 0, visK = 0;
+  let wxK = 0, visK = 0, wxHeard = '';
   const offs = [];
   const fromHost = (from) => !!from && !!link.hostId && from.id === link.hostId;
   const ask = (what) => {
@@ -849,6 +891,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (session && !session.result) session.end(text);
     tellResult();
     closed = true;
+    // Her say on the clock goes with her run.
+    if (warpAsked) { warpAsked = 0; ev.emit('warp-ask', null); }
     ev.emit('ended', text);
   }
   /** Her result, once, with her debrief's summary for the instructor's table. */
@@ -938,9 +982,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // Snapshots and no exercise here: the set-up that started it went missing.
     if (!session && !starting && seat) { ask('setup'); return; }
     if (!mirror || !clock) return;
+    // The clock's ask, and why it went back to real time: from every snapshot no older than the last,
+    // a paused host's too (the clock takes nothing from those).
+    if (m.v && m.k >= warpK) { warpK = m.k; warpState(m.v); }
     const hostT = clock.onSnap(m.k, m.w, m.p, now());
     if (hostT === null) return;
-    if (m.v) warpState(m.v);
     if (mirror.applySnap({ ...m, humans: inFrame(m.humans), ai: inFrame(m.ai) }, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
   }));
   offs.push(link.on(MSG.cmd, (data, from) => {
@@ -970,10 +1016,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // Older than what she has; two injects in one host step (a pause) share a k, and the later counts.
     if (!m || m.k < wxK) return;
     wxK = m.k; visK = m.vk;
-    // The host sends the weather again every few seconds: the same weather is no change.
+    // The host sends the weather again every few seconds: the same weather again is no inject (a fog
+    // bank she sails into then closes from that moment, as between them).
+    const key = JSON.stringify([m.visibility, m.sea, m.precip, m.vk, m.regions ?? []]), told = key !== wxHeard;
+    wxHeard = key;
     wxBase = { visibility: m.visibility, sea: m.sea, precip: m.precip, vk: m.vk };
     wxRegions = m.regions ?? [];
-    weatherHere(true);
+    weatherHere(told);
   }));
   offs.push(link.on(MSG.vhf, (data, from) => {
     if (!fromHost(from)) return;

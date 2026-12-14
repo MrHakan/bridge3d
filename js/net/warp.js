@@ -27,7 +27,7 @@ export const WARP_GUIDE = Object.freeze({
 });
 
 /** Why the clock went back to ×1 (wire codes: append only, a code never changes meaning). */
-export const WARP_WHY = Object.freeze(['', 'refused', 'asked', 'risk', 'shallow', 'chart', 'visibility', 'join', 'lapsed']);
+export const WARP_WHY = Object.freeze(['', 'refused', 'asked', 'risk', 'shallow', 'chart', 'visibility', 'join', 'lapsed', 'over']);
 
 /** What the bridges are told when the clock goes back to ×1. */
 export const WARP_TEXT = Object.freeze({
@@ -38,7 +38,8 @@ export const WARP_TEXT = Object.freeze({
   chart: 'The chart round a ship is still coming.',
   visibility: 'The visibility round a ship is restricted.',
   join: 'A ship has joined the exercise.',
-  lapsed: 'Not every ship agreed to the time warp in time.'
+  lapsed: 'Not every ship agreed to the time warp in time.',
+  over: 'The instructor\'s run is over: the clock runs in real time.'
 });
 
 /**
@@ -93,18 +94,20 @@ const motion = (s) => {
 
 /**
  * Why the clock must run at ×1 now (a WARP_WHY), or ''. `people`: each sailing ship's station, as
- * `{ ship, ready, worse }` (her chart there; the visibility where she is worse than a second ago); `others`: every ship
- * afloat, the people's too; `depthAt(e, n)`: the depth (m) in the same frame.
+ * `{ ship, ready, worse, ukc }` (her chart there; the visibility where she is worse than a second ago;
+ * `ukc(e, n)`, her under-keel clearance (m) were she there, null where it is not known); `others`:
+ * every ship afloat, the people's too.
  */
-export function warpStop({ people, others, depthAt }) {
+export function warpStop({ people, others }) {
   if (people.some((p) => !p.ready)) return 'chart';
   if (people.some((p) => p.worse)) return 'visibility';
   const ahead = WARP_GUIDE.aheadMin * 60;
-  for (const { ship } of people) {
-    const m = motion(ship), T = ship.spec?.T ?? 0;
+  for (const { ship, ukc } of people) {
+    if (!ukc) continue;
+    const m = motion(ship);
     for (const t of [0, ahead]) {
-      const d = depthAt(m.e + m.ve * t, m.n + m.vn * t);
-      if (Number.isFinite(d) && d - T < WARP_GUIDE.ukcM) return 'shallow';
+      const u = ukc(m.e + m.ve * t, m.n + m.vn * t);
+      if (Number.isFinite(u) && u < WARP_GUIDE.ukcM) return 'shallow';
     }
   }
   const range = WARP_GUIDE.rangeNm * NM, cpa = WARP_GUIDE.cpaNm * NM, tcpa = WARP_GUIDE.tcpaMin * 60;

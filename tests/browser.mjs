@@ -958,8 +958,10 @@ try {
       await guest.click('#warp-ask [data-warp-answer="no"]');
       await told('A ship has refused the time warp.');
       assert.equal(await guest.isVisible('#warp-ask'), false);
-      await guest.evaluate(() => document.activeElement?.blur());
+      // Her key asks the host for real time (the traffic may have taken the clock back already).
+      await guest.evaluate(() => { const st = bridge3d.net.station, ask = st.askWarp; window.asked = []; st.askWarp = (w) => (window.asked.push(w), ask(w)); document.activeElement?.blur(); });
       await guest.keyboard.press('[');
+      assert.deepEqual(await guest.evaluate(() => window.asked), [1]);
       await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
       await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
 
@@ -975,7 +977,7 @@ try {
       assert.match(await host.textContent('#status'), /Weather changed round SEA CAT \(30 nm\)/);
       await guest.waitForFunction(() => bridge3d.session.options.visibility === 'fog', null, { timeout: T(15000) });
       const far = await host.evaluate((s) => { const o = bridge3d.session.own, t = bridge3d.net.host.world.shipOf(s); return Math.hypot(o.e - t.e, o.n - t.n) / 1852; }, seat);
-      if (far > 30) assert.notEqual(await host.evaluate(() => bridge3d.session.options.visibility), 'fog', 'the instructor\'s ship is out of it');
+      assert.equal(await host.evaluate(() => bridge3d.session.options.visibility) === 'fog', far <= 30, `the instructor's ship ${far.toFixed(1)} nm off`);
       assert.deepEqual(errs, []);
     } finally {
       await ctx.close();

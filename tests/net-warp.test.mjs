@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadMed } from '../js/areas/med.js';
-import { createSession, WARPS } from '../js/sim.js';
+import { loadArea } from '../js/areas/areas.js';
+import { createSession, WARPS, VISIBILITY } from '../js/sim.js';
+import { createVisibility } from '../js/fog.js';
 import { MSG, encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSnap, decodeSnap } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createWarpVote, warpStop, WARP_GUIDE, WARP_TEXT } from '../js/net/warp.js';
@@ -66,7 +68,8 @@ async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true } 
       x.ms += dt * 1000;
       x.hs.advance(dt);
       host.tick(dt);
-      for (const s of x.stations) { s.st.tick(dt, x.ms); if (s.session) { if (!s.st.taking) s.session.advance(dt); } else await x.attach(s); }
+      // A station's run goes on the host's clock (its tick drives her session).
+      for (const s of x.stations) { s.st.tick(dt, x.ms); if (!s.session) await x.attach(s); }
       hub.flush();
     }
     await settle();
@@ -105,15 +108,18 @@ test('warp vote: warp only once every station has agreed; a no ends the ask; an 
 
 test('warp stop: real time for a chart still coming, worse visibility, shoaling water ahead, and a risk of collision', () => {
   const ship = { e: 0, n: 0, heading: 0, speed: 12 * KN, spec: { T: 6 } };
-  const deep = () => 500;
-  const calm = { people: [{ ship, ready: true, worse: false }], others: [ship], depthAt: deep };
+  // Her under-keel clearance were she at (e, n): here the depth less her 6 m.
+  const keel = (depthAt) => (e, n) => depthAt(e, n) - 6;
+  const calm = { people: [{ ship, ready: true, worse: false, ukc: keel(() => 500) }], others: [ship] };
   assert.equal(warpStop(calm), '');
   assert.equal(warpStop({ ...calm, people: [{ ship, ready: false }] }), 'chart');
   assert.equal(warpStop({ ...calm, people: [{ ship, ready: true, worse: true }] }), 'visibility');
   // Shoaling 6 minutes ahead (1.2 nm at 12 kn): 14 m under her 6 m draught leaves 8 m, under the 10 m.
   const ahead = (e, n) => (n > 1.1 * NM ? 14 : 500);
-  assert.equal(warpStop({ ...calm, depthAt: ahead }), 'shallow');
-  assert.equal(warpStop({ ...calm, depthAt: (e, n) => (n > 1.3 * NM ? 14 : 500) }), '', 'beyond what she makes in 6 minutes');
+  const with_ = (ukc) => ({ ...calm, people: [{ ...calm.people[0], ukc }] });
+  assert.equal(warpStop(with_(keel(ahead))), 'shallow');
+  assert.equal(warpStop(with_(keel((e, n) => (n > 1.3 * NM ? 14 : 500)))), '', 'beyond what she makes in 6 minutes');
+  assert.equal(warpStop(with_(() => null)), '', 'off the chart her clearance is not known');
   // Head on 4 nm off at 12 kn: CPA 0 in 10 minutes.
   const other = { e: 0, n: 4 * NM, heading: 180, speed: 12 * KN };
   assert.equal(warpStop({ ...calm, others: [ship, other] }), 'risk');
@@ -166,6 +172,10 @@ test('shared sea: time warp only by every ship\'s leave; any station has real ti
   const [a, b] = x.stations;
   assert.deepEqual(x.traffic().map((v) => v.id), [], 'a quiet sea');
   assert.ok(x.host.sharedClock && a.st.sharedClock);
+  // Real time asked for in real time, nothing asked: no word to any bridge.
+  x.host.askWarp(1);
+  await x.run(1);
+  assert.deepEqual([...a.notes, ...x.hostNotes].filter((t) => t === WARP_TEXT.asked), []);
   assert.ok(a.st.askWarp(4));
   await x.run(1);
   assert.equal(warpOf(x.hs), 1, 'asked, not yet agreed');
@@ -254,16 +264,104 @@ test('shared sea: the weather round one ship is hers and her neighbours\', and m
   await x.run(1);
   assert.deepEqual(x.host.regions, []);
   for (const s of [a, b]) assert.deepEqual([s.session.options.visibility, s.session.options.sea], ['clear', 'rough'], s.id);
-  // A fog bank just ahead of A, its edge a cable off: she sails into it, and is told so.
+  // A fog bank round a place just ahead of A, its edge a cable off, set at the start: she sails into it,
+  // is told so, and it closes in from then (the host's repeats of the same weather are no inject).
   a.session.setTelegraph?.(4);
   const [lat, lon] = a.session.projection.toLatLon(a.session.own.e, a.session.own.n), h = a.session.own.heading * Math.PI / 180;
   const off = (REGION_GUIDE.nm + 0.1) / 60;
-  const region = { lat: lat + Math.cos(h) * off, lon: lon + Math.sin(h) * off / Math.cos(lat * Math.PI / 180), nm: REGION_GUIDE.nm, visibility: 'fog', sea: 'rough', precip: 'none', k: 1e6, vk: 1e6 };
-  x.hostLink.send(MSG.wx, encodeWx({ visibility: 'clear', sea: 'rough', precip: 'none', k: 1e6, vk: 0, regions: [region] }));
+  const region = { lat: lat + Math.cos(h) * off, lon: lon + Math.sin(h) * off / Math.cos(lat * Math.PI / 180), nm: REGION_GUIDE.nm, visibility: 'bank', sea: 'rough', precip: 'none', k: 1e6, vk: 1 };
+  const wx = encodeWx({ visibility: 'clear', sea: 'rough', precip: 'none', k: 1e6, vk: 0, regions: [region] });
+  x.hostLink.send(MSG.wx, wx);
   x.hub.flush();
   await x.run(1);
   assert.equal(a.session.options.visibility, 'clear', 'not yet in it');
-  await x.run(120, 0.5);
-  assert.equal(a.session.options.visibility, 'fog', `${(distNm(lat, lon, ...a.session.projection.toLatLon(a.session.own.e, a.session.own.n)) * 1852).toFixed(0)} m made good`);
+  let since = 0;
+  for (let i = 0; i < 240 && a.session.options.visibility === 'clear'; i++) {
+    since = a.session.time;
+    x.hostLink.send(MSG.wx, wx);
+    x.hub.flush();
+    await x.run(0.5, 0.5);
+  }
+  assert.equal(a.session.options.visibility, 'bank', `${(distNm(lat, lon, ...a.session.projection.toLatLon(a.session.own.e, a.session.own.n)) * 1852).toFixed(0)} m made good`);
   assert.ok(a.notes.includes('The weather has changed where you are.'), a.notes.join(' | '));
+  const onset = createVisibility(VISIBILITY.bank, VISIBILITY.fog, a.session.seed, 0).onset;
+  assert.ok(a.session.vis.onset >= since + onset, `the bank closes in from ${(a.session.vis.onset - onset).toFixed(0)} s; she came into it after ${since.toFixed(0)} s`);
+});
+
+test('shared sea: real time as the rain closes in round a ship, her chart there is still coming, or her keel nears the ground', async () => {
+  const x = await sea();
+  const [a, b] = x.stations;
+  const agree = async () => {
+    x.host.askWarp(4);
+    await x.run(1);
+    for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+    await x.run(1);
+    assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  };
+  const stopped = async (why) => {
+    await x.run(2);
+    assert.equal(warpOf(x.hs), 1, why);
+    assert.equal(x.hostNotes.at(-1), WARP_TEXT[why]);
+  };
+  // Heavy rain: the visibility set is as it was, but she sees under a mile.
+  await agree();
+  assert.ok(x.host.weather({ precip: 'heavy' }));
+  await stopped('visibility');
+  assert.ok(x.host.weather({ precip: 'none' }));
+  // On the chart's coverage, its soundings round her not yet loaded.
+  await agree();
+  const basin = x.hostArea.basin, ready = basin.readyLL;
+  basin.readyLL = () => false;
+  await stopped('chart');
+  basin.readyLL = ready;
+  // A twentieth of a metre more than the 10 m under her mean draught: less what she squats, trims and heels.
+  await agree();
+  const ships = [x.hs.own, ...[a, b].map((s) => x.host.world.shipOf(seatOf(x, s)))];
+  const depthAt = x.hostArea.depthAt, T = Math.max(...ships.map((s) => s.spec.T));
+  x.hostArea.depthAt = () => T + WARP_GUIDE.ukcM + 0.05;
+  try { await stopped('shallow'); } finally { x.hostArea.depthAt = depthAt; }
+});
+
+test('shared sea: an ask reaches a paused sea; a ship gone has no say; with the instructor\'s run over the clock stays real', async () => {
+  const x = await sea();
+  const [a, b] = x.stations;
+  // Paused, the host's snapshots are of one step: its ask goes all the same.
+  x.hs.paused = true;
+  x.host.askWarp(4);
+  await x.run(1);
+  for (const s of [a, b]) assert.equal(s.asks.at(-1)?.want, 4, s.id);
+  x.hs.paused = false;
+  // A agrees; B, who has not, leaves the exercise: every ship left has agreed.
+  a.st.answerWarp(a.asks.at(-1).id, true);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 1, 'B has yet to agree');
+  b.link.leave();
+  x.stations.splice(x.stations.indexOf(b), 1);
+  await x.run(2);
+  assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  assert.equal(warpOf(a.session), 4);
+  // The instructor's run is over: the world runs on in real time, and an ask is told so.
+  x.hs.end('Over.');
+  await x.run(1);
+  const asked = x.hostAsks.length;
+  a.st.askWarp(4);
+  await x.run(1);
+  assert.equal(x.host.warpAsk, null);
+  assert.deepEqual(x.hostAsks.slice(asked).filter(Boolean), [], 'the instructor is not asked');
+  assert.equal(warpOf(a.session), 1);
+  assert.ok(a.notes.includes(WARP_TEXT.over), a.notes.join(' | '));
+  assert.ok(x.hostNotes.includes(WARP_TEXT.over));
+});
+
+test('open ocean: the weather round one ship, where the frame is the ocean\'s projection', async () => {
+  const hub = createHub({ kind: 'peer' });
+  const area = await loadArea('ocean');
+  const host = createNetHost(hub.host(), { area, areaId: 'ocean', seed: 5, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
+  assert.ok(host.sharedClock);
+  const hs = createSession(area, { seed: 5, ...OPTS, net: host.prepare() });
+  host.begin(hs);
+  for (let t = 0; t < 2; t += 0.1) { hs.advance(0.1); host.tick(0.1); hub.flush(); }
+  assert.ok(host.weather({ visibility: 'fog' }, { seat: host.mine.seat }));
+  assert.equal(host.regions.length, 1);
+  assert.equal(hs.options.visibility, 'fog');
 });
