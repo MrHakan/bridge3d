@@ -301,6 +301,8 @@ test('net life: a trainee who joins under way starts clear of every ship, on the
   const t0 = late.start.net.t0;
   assert.ok(t0 > 25, `at the host's time (${t0})`);
   assert.ok(Math.abs(late.session.time + late.st.clock.offset - x.hs.time) <= 1 + STEP, 'and keeps it');
+  // Her GMDSS sets' clocks read the exercise's UTC, as the host's do.
+  for (const k of ['satc', 'navtex', 'dsc']) assert.ok(Math.abs(late.session[k].utc() - x.hs[k].utc()) <= 1 + STEP, `${k}: ${late.session[k].utc()} / ${x.hs[k].utc()}`);
   const seat = late.st.seat;
   const others = [x.hs.own, x.host.world.shipOf(a.st.seat.seat)];
   for (const o of others) assert.ok(gap(seat.start, o) >= START_SPACING_M - 1, 'clear of the others');
@@ -608,4 +610,47 @@ test('net life: a link down both ways till she takes the host for gone: her own 
   x.run(8);
   assert.equal(told.length, 0);
   assert.equal(x.host.seats.get(seat.seat).state, 'bot', 'kept for her to come back to');
+});
+
+for (const gone of [false, true]) {
+  test(`net life: her ship out by the host's verdict while her link was down${gone ? ' till she took the host for gone' : ''}, her link back: she hears it and the host has her debrief`, () => {
+    const x = exercise();
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+    x.run(10);
+    assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+    // The host's own verdict on her ship, while she is away.
+    const hits = x.host.world.collisions;
+    let once = true;
+    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+    x.run(gone ? HOST_GONE_S : 2);
+    assert.equal(x.host.seats.get(seat.seat).state, 'out');
+    assert.equal(a.session.result?.kind === 'ended', gone, a.session.result?.text);
+    x.hub.drop = null;
+    x.run(30);
+    assert.ok(a.session.result, 'her run over');
+    assert.equal(told.length, 1);
+    assert.equal(a.st.seat.debriefed, true);
+  });
+}
+
+test('net life: a debrief the host never says it has is sent again less and less often', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  let sent = 0;
+  x.hub.drop = (m) => { if (m.from === 'g0' && m.type === 'b3d:debrief') sent++; return m.to === 'g0' || m.from === 'g0'; };
+  a.session.scenario.done = (o) => o === a.session.own;
+  x.run(120);
+  assert.ok(a.session.result);
+  // 3, 6, 12, 24 s, then every 24 s: 7 in two minutes (every 3 s would be 40).
+  assert.ok(sent >= 5 && sent <= 8, String(sent));
 });

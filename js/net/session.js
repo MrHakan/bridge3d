@@ -52,8 +52,8 @@ const FULL_GAP_S = 2;
 export const QUIET_S = 8, FIRST_REPORT_S = 90;
 /** The take again, to a station whose reports show she never had it: no more often than this (s). */
 const RETAKE_GAP_S = 2;
-/** A station's result again, until her seat reads out: this often (s). */
-const DEBRIEF_GAP_S = 3;
+/** A station's result again, until the host's roster says it has it: first after this (s), each gap twice the last up to the most. */
+const DEBRIEF_GAP_S = 3, DEBRIEF_MAX_GAP_S = 24;
 /**
  * A station's VHF calls: her page takes no more than one in VHF_GAP_MS; the host, one in HOST_VHF_GAP_MS
  * (shorter: the two clocks and the link's jitter differ).
@@ -159,6 +159,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
+  // (`toldOut`: when a link whose ship went out while she was away may be told the roster again.)
+  const toldOut = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
     if (!area.voyage?.route || !area.scenario?.progress) return null;
@@ -483,8 +485,14 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     let seat = seatOf(from);
     if (!seat) {
       // Her link went quiet long enough for netplay to take her for gone, and lives on: hers again.
-      const back = seats.list.find((x) => x.state === 'bot' && x.lastPeer === from.id);
-      if (back && phase === 'run' && seats.claim(from.id) === back) { handOver(back); tellSeats(); }
+      const back = seats.list.find((x) => (x.state === 'bot' || x.state === 'out') && x.lastPeer === from.id);
+      if (back?.state === 'bot' && phase === 'run' && seats.claim(from.id) === back) { handOver(back); tellSeats(); }
+      // Her ship out while her link was away (the roster that said so went missing): the roster to her,
+      // her run ends with it (at most once a report gap).
+      else if (back?.state === 'out' && !(realT < (toldOut.get(from.id) ?? -Infinity))) {
+        toldOut.set(from.id, realT + DEBRIEF_GAP_S);
+        link.send(MSG.seats, encodeSeats(wireSeats()), from.id);
+      }
       return;
     }
     const msg = decodeOwn(data);
@@ -542,9 +550,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const m = decodeDebrief(data);
     // Her link back with her result, her seat still kept for her (released while she was quiet, steered
     // by the host or out since): hers again, to read out (her debrief kept, her run's end with it).
-    // (Not on her own end of a run she took the host for gone in: her ship kept for her, she may come back
-    // for it, unless the host has ended the exercise.)
-    if (!seat && m && world && !closed && (m.result.kind !== 'ended' || ended)) seat = seats.reclaim(from?.id);
+    // (A ship the host steers is not taken back on her own end of a run she took the host for gone in:
+    // kept for her to come back to, unless the host has ended the exercise. One out is read out with it.)
+    if (!seat && m && world && !closed) seat = seats.reclaim(from?.id, { steered: m.result.kind !== 'ended' || ended });
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
     // Her result again: the roster that says the host has it went missing.
@@ -892,7 +900,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
   let helloClock = HELLO_GAP_S, hellos = 0, relinkClock = RELINK_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
-  let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
+  let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
   // her own page (a sleeping laptop) is not his silence: the watch starts again after one.
@@ -1017,6 +1025,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
     debriefMsg = encodeDebrief(session.result, sum);
     debriefClock = 0;
+    debriefGap = DEBRIEF_GAP_S;
     link.sendToHost(MSG.debrief, debriefMsg);
   }
   const report = () => {
@@ -1031,7 +1040,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   function resendDebrief(dt) {
     if (!debriefMsg || seat?.debriefed) return;
     debriefClock += dt;
-    if (debriefClock >= DEBRIEF_GAP_S) { debriefClock = 0; link.sendToHost(MSG.debrief, debriefMsg); }
+    // Each gap twice the last, up to DEBRIEF_MAX_GAP_S: a host that never says it has it is not sent it for ever.
+    if (debriefClock >= debriefGap) { debriefClock = 0; debriefGap = Math.min(debriefGap * 2, DEBRIEF_MAX_GAP_S); link.sendToHost(MSG.debrief, debriefMsg); }
   }
 
   offs.push(link.on(MSG.setup, (data, from) => {
@@ -1110,6 +1120,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const m = decodeSnap(data);
     if (!m) return;
     downSince = null;
+    // The host heard again after a silence, her result not his yet: sent again now, the gaps from the first.
+    if (debriefMsg && !seat?.debriefed && now() - hostHeard > DEBRIEF_GAP_S * 1000) { debriefGap = DEBRIEF_GAP_S; debriefClock = DEBRIEF_GAP_S; }
     hostHeard = now();
     // Snapshots and no exercise here: the set-up that started it went missing.
     if (!session && !starting && seat) { ask('setup'); return; }

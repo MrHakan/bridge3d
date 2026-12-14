@@ -506,13 +506,16 @@ export function createSession(area, opts = {}) {
   });
   // The GMDSS station's Inmarsat-C terminal, where she is; the drill starts it as the last passage left it.
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
+  // The GMDSS sets' UTC as her run began: the exercise's, at the host's time `net.t0` for a station that
+  // joins under way (her session's time 0 lies there), so every station's clocks read alike.
+  const gmdssUtc0 = (o.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0);
   // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
   const basinEgc = area.id === 'med' ? (() => {
     const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
     return { mrcc: medWatch(lat0, lon0, medServiceKey(lat0, lon0)).mrcc, waters: medWaters(lat0, lon0), derelict: near(0xe9c), relay: near(0xe9d) };
   })() : null;
   s.satc = createSatC({
-    seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
+    seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }, basin: basinEgc
   });
@@ -529,7 +532,7 @@ export function createSession(area, opts = {}) {
     current: own.env.current, water: (e, n) => !scenario.isLand(e, n),
     toLatLon: (e, n) => s.projection.toLatLon(e, n),
     weather: { windFrom: own.env.windFrom, windKn: s.sea.windKn, sea: o.sea, visibility: o.visibility },
-    utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
+    utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time
   });
   // The VHF DSC set; in the receive drill a fishing vessel in distress some 4 NM ahead.
@@ -543,7 +546,7 @@ export function createSession(area, opts = {}) {
   })();
   s.dsc = createDsc({
     seed, mode: dscMode, at: { lat: lat0, lon: lon0 }, areaId: area.id, casualtyAt, workCh: vtsChannel(area.id, lat0, lon0) ?? 12,
-    utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600,
+    utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
   });

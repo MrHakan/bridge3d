@@ -5,8 +5,7 @@
  *
  * Kept in latitude and longitude, so a move of the frame (js/rebase.js) moves nothing in it. The
  * track goes in chunks to a store (IndexedDB in the browser, `idbStore`): a passage of days keeps a
- * bounded memory (the chunk being filled, and an overview of every tenth fix for the debrief), and
- * every fix is there for the export. Exported as GPX (the track) and as text (the log).
+ * bounded memory (the chunk being filled), and every fix is there for the export. Exported as GPX (the track) and as text (the log).
  *
  * The exercise's recorder (js/exercise.js) keeps four hours for the replay; this keeps the voyage.
  */
@@ -15,14 +14,17 @@ const NM = 1852;
 const RAD = Math.PI / 180;
 /** How often a voyage open in a tab writes its mark of life (pruneVoyages keeps one marked within its age). */
 const LIFE_MS = 86400e3;
+/**
+ * The Web Lock a voyage open in a tab holds for as long as it is open (a tab paused, asleep or frozen holds
+ * it still): pruneVoyages leaves a voyage whose lock is held, however old its last write.
+ */
+export const VOYAGE_LOCK = 'bridge3d-voyage:';
 
 export const VOYAGE_GUIDE = Object.freeze({
   /** A fix of her position every this many simulated seconds. */
   fixS: 60,
   /** Fixes a chunk of track holds (six hours) before it goes to the store. */
   chunkFixes: 360,
-  /** The overview the debrief draws keeps every this-many-th fix. */
-  overviewEvery: 10,
   /** A port within this (NM) is passed (or left, or reached): its least distance logged. */
   portNm: 20,
   /** A ship nearer than this (NM) is an encounter: the nearest she came logged. */
@@ -91,10 +93,13 @@ export function indexedDbOf() {
 /**
  * Voyages not written to for more than `maxAgeMs` (a page closed on its voyage) deleted from IndexedDB:
  * by each voyage's last chunk or mark of life written (`w`; idbStore marks a voyage open in a tab each
- * day), so one still open in another tab is kept however long ago it began or lay paused. Resolves when
- * done (or when there is nothing to do).
+ * day), so one still open in another tab is kept however long ago it began or lay paused; and never one
+ * whose Web Lock (`VOYAGE_LOCK`) a tab holds, however long that tab has been frozen. Resolves when done
+ * (or when there is nothing to do).
  */
-export function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs = Date.now()) {
+export async function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs = Date.now(), locks = globalThis.navigator?.locks) {
+  let held = new Set();
+  try { held = new Set(((await locks?.query?.())?.held ?? []).map((l) => l.name)); } catch { /* no locks: by age alone */ }
   return new Promise((resolve) => {
     if (!idb) { resolve(); return; }
     try {
@@ -113,7 +118,7 @@ export function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs 
               c.continue();
               return;
             }
-            for (const [v, w] of last) if (!(nowMs - w <= maxAgeMs)) os.delete(IDBKeyRange.bound([v, -1], [v, Infinity]));
+            for (const [v, w] of last) if (!(nowMs - w <= maxAgeMs) && !held.has(VOYAGE_LOCK + v)) os.delete(IDBKeyRange.bound([v, -1], [v, Infinity]));
           };
           tx.oncomplete = tx.onabort = tx.onerror = done;
         } catch {
@@ -142,13 +147,15 @@ export function memoryStore() {
  * browser has no IndexedDB or refuses it (a private window); a chunk the database will not take (its
  * quota full, a write aborted) is kept in memory too, still in the voyage, and the next one tried again.
  */
-export function idbStore(id, idb = indexedDbOf()) {
+export function idbStore(id, idb = indexedDbOf(), locks = globalThis.navigator?.locks) {
   if (!idb) return memoryStore();
   const mem = memoryStore();
   // How many chunks the database has taken: none, and there is nothing in it to read back. `gone`: the
   // database given up to a newer page's version, the voyage's chunks read into memory first.
   // (`moving`: the chunks being read into memory; a read of the voyage waits for it. `life`: its mark's timer.)
-  let db = null, closed = false, taken = 0, gone = false, moving = null, life = null;
+  // (`lost`: chunks the database had that could not be read into memory as it was given up.)
+  // (`unlock`: lets its Web Lock go.)
+  let db = null, closed = false, taken = 0, gone = false, moving = null, life = null, lost = false, unlock = null;
   const touch = () => { if (!closed && !gone) tx('readwrite', (os) => os.put({ voyage: id, n: -1, w: Date.now() })).catch(() => {}); };
   const open = new Promise((resolve) => {
     let req;
@@ -167,14 +174,19 @@ export function idbStore(id, idb = indexedDbOf()) {
           try {
             const req = db.transaction('chunks', 'readonly').objectStore('chunks').getAll(range());
             req.onsuccess = () => { for (const { voyage, w, ...c } of req.result ?? []) mem.put(c); done(); };
-            req.onerror = done;
+            req.onerror = () => { lost = taken > 0; done(); };
           } catch {
+            lost = taken > 0;
             done();
           }
         });
       };
       if (closed) { db.close(); resolve(null); return; }
       resolve(db);
+      // Its lock, held while it is open (let go as it closes, or with the page).
+      try {
+        locks?.request?.(VOYAGE_LOCK + id, () => (closed ? null : new Promise((r) => { unlock = r; })))?.catch?.(() => {});
+      } catch { /* no locks: its marks of life alone */ }
       // Her voyage's mark of life (`n` -1, outside its chunks): written as it opens and each day it is open,
       // so pruneVoyages in another tab leaves it however long it lies paused here.
       touch();
@@ -216,6 +228,7 @@ export function idbStore(id, idb = indexedDbOf()) {
     /** Every chunk of the voyage; a read that fails rejects (an export of part of it is not given as the whole). */
     async all() {
       if (moving) await moving;
+      if (lost) throw Object.assign(new Error('part of the voyage was lost from the browser\'s storage'), { lost: true });
       const got = (await open) && taken && !gone ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
       return [...got.map(({ voyage, w, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
     },
@@ -228,6 +241,7 @@ export function idbStore(id, idb = indexedDbOf()) {
     close() {
       closed = true;
       clearInterval(life);
+      unlock?.();
       db?.close();
     }
   };
@@ -260,8 +274,6 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   const log = {
     ship, voyage, utc0, date0,
     distanceNm: 0, sailedS: 0, startT: null, lastT: 0,
-    /** Every `overviewEvery`-th fix, [t, lat, lon]: the debrief's picture of the whole voyage. */
-    overview: [],
     /** The latest entries: { t, kind, text, lat, lon }. */
     entries: [],
     ports: [],
@@ -435,7 +447,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     if (taken && fixN > 0) f.push(1);
     taken = false;
     chunk.fixes.push(f);
-    if (fixN++ % guide.overviewEvery === 0) log.overview.push([t, f[1], f[2]]);
+    fixN++;
     if (chunk.fixes.length >= guide.chunkFixes) flush();
   }
   function flush() {
@@ -503,7 +515,11 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   }
   /** A port's entry, where she was at her closest: 'passed', or she is off it 'now', or was as the voyage ended ('end'). */
   function portEntry(name, at, state) {
-    const text = state === 'passed'
+    // A port she began off and only drew away from (her closest where she began): left, not passed.
+    const left = at.t === log.startT;
+    const text = state === 'passed' && left
+      ? `${name}: ${at.nm < 1 ? 'departed' : `left astern (${at.nm.toFixed(1)} NM off as she began)`}.`
+      : state === 'passed'
       ? `${name}: ${at.nm < 1 ? 'reached' : `passed ${at.nm.toFixed(1)} NM off`}.`
       : `${name}: ${at.nm < 1 ? 'reached' : `${at.nm.toFixed(1)} NM off at her closest`}${state === 'now' ? ' so far (she is off it now)' : ' (she was off it as the voyage ended)'}.`;
     return { t: at.t, kind: 'port', text, lat: +at.lat.toFixed(5), lon: +at.lon.toFixed(5) };

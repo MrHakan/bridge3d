@@ -52,14 +52,20 @@ async function settled(stop) {
 async function update() {
   if (!('serviceWorker' in navigator) || location.protocol === 'file:') return false;
   const sw = navigator.serviceWorker;
-  // A first visit (no worker yet) came from the network, the newest there is.
-  if (!sw.controller) return false;
+  const mark = () => { document.documentElement.dataset.takenOver = '1'; };
+  // A first visit (no worker yet) came from the network, the newest there is. A page loaded past the worker
+  // (a hard reload, a worker active already) is taken over by a newer one that claims it as it loads
+  // (another tab's update): marked so, for main.js and retried() (a first visit's claim is its own version).
+  if (!sw.controller) {
+    sw.getRegistration().then((reg) => { if (reg?.active) sw.addEventListener('controllerchange', mark, { once: true }); }).catch(() => {});
+    return false;
+  }
   // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this
   // page reloads into it whatever else happened, never runs the old one under it.
   let changed = false;
   const taken = new Promise((done) => sw.addEventListener('controllerchange', () => {
     changed = true;
-    document.documentElement.dataset.takenOver = '1';
+    mark();
     done(true);
   }, { once: true }));
   const reload = () => { location.reload(); return true; };
