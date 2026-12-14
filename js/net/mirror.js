@@ -18,9 +18,13 @@ export const JUMP_M = 200;
 export const STALE_S = 20;
 
 /**
- * @param {{selfId?: number|null}} opts `selfId`: this station's own seat id, never mirrored.
+ * @param {object} opts
+ * @param {number|null} [opts.selfId] this station's own seat id, never mirrored
+ * @param {(p: {e: number, n: number}, drawn: boolean) => boolean} [opts.near] whether a traffic vessel at
+ *   `p` is the station's to draw (`drawn`: she is drawn now): one that is not is kept, named and unplaced,
+ *   until a snapshot puts her near. The trainees' ships are always drawn.
  */
-export function createRemoteTraffic({ selfId = null } = {}) {
+export function createRemoteTraffic({ selfId = null, near = null } = {}) {
   const ships = [];
   const byId = new Map();
   let time = 0;
@@ -115,13 +119,20 @@ export function createRemoteTraffic({ selfId = null } = {}) {
      */
     applySnap(snap, t) {
       const unknown = [];
-      for (const row of [...snap.humans, ...snap.ai]) {
+      const people = snap.humans.length;
+      for (const [i, row] of [...snap.humans, ...snap.ai].entries()) {
         if (row.id === selfId) continue;
         const ship = byId.get(row.id);
         if (!ship) { unknown.push(row.id); continue; }
         ship.seen = t;
         const fix = fixOf(row, t);
-        if (!ships.includes(ship)) {
+        const drawn = ships.includes(ship);
+        // Traffic far from her: named (so kept), not drawn; one drawn that has gone far is let go.
+        if (i >= people && near && !near(row, drawn)) {
+          if (drawn) { ships.splice(ships.indexOf(ship), 1); ship.blend = null; }
+          continue;
+        }
+        if (!drawn) {
           ship.fix = fix;
           place(ship, fix);
           ship.blend = null;

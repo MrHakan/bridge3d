@@ -14,10 +14,16 @@ import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
 import { createWireFrame, wireFrameFrom } from './frame.js';
 import { createRemoteTraffic } from './mirror.js';
+import { BUBBLE_GUIDE } from './bubbles.js';
 import { createClock, LEAD_S } from './clock.js';
 
 /** How often (Hz) the host sends the snapshot and a station its own ship: direct links, and the relays. */
 export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap: 2, own: 1 } });
+/**
+ * A snapshot's budget on the relays (its JSON's length) on a sea whose frame moves, where six bubbles of
+ * traffic could be hundreds of miles apart: 2 KiB at RATES.relays.snap is 4 KiB/s (js/net/world.js).
+ */
+export const RELAY_SNAP_BYTES = 2048;
 /** The fastest a station asks again for the traffic list or the set-up (s). */
 export const REQ_GAP_S = 2;
 /** How often a station without a seat says hello again (s). */
@@ -499,7 +505,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const delta = world.shipsDelta();
       if (delta?.cut) console.warn(`[net] ${delta.cut} ships left out of the list`);
       if (delta) link.send(MSG.ships, delta);
-      const snap = world.snapshot(hostK(), session.result ? 1 : warpCode(session.warpIndex), session.paused && !session.result);
+      const bytes = onRelays(link) && world.frame.moves ? RELAY_SNAP_BYTES : Infinity;
+      const snap = world.snapshot(hostK(), session.result ? 1 : warpCode(session.warpIndex), session.paused && !session.result, { bytes });
       if (snap.cut) console.warn(`[net] ${snap.cut} ships left out of the snapshot`);
       link.send(MSG.snap, snap);
     },
@@ -642,6 +649,16 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // The page's way to have the chart ready where she is about to be (attach), and the take waiting on it.
   let prepare = null, takeWait = null;
   /**
+   * Whether the traffic at `p` is hers to draw (her mirror's `near`): on a sea whose frame moves, within
+   * BUBBLE_GUIDE.interestM of her ship, and once drawn until interestOutM. The traffic of a bubble
+   * hundreds of miles off is named in the snapshots and never drawn here.
+   */
+  const interest = (p, drawn) => {
+    const own = session?.own;
+    if (!frame.moves || !own) return true;
+    return Math.hypot(p.e - own.e, p.n - own.n) < (drawn ? BUBBLE_GUIDE.interestOutM : BUBBLE_GUIDE.interestM);
+  };
+  /**
    * Her ship as the host has her now (a take). On a sea whose frame moves, only once the chart round
    * that place is here: adopted far off on the overview alone she would be aground in deep water. If it
    * never comes she stays as she is; the host sees her reports elsewhere and gives the take again.
@@ -725,7 +742,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       seat = mineNow;
     } else if (seat && !session && !starting) seat = null;   // no seat for her (any more): hello again
     // Her traffic is kept as seen from her own seat (made afresh if her seat changed before her run).
-    if (seat && (!mirror || (mirrorFor !== seat.id && !session && !starting))) { mirror = createRemoteTraffic({ selfId: seat.id }); mirrorFor = seat.id; }
+    if (seat && (!mirror || (mirrorFor !== seat.id && !session && !starting))) { mirror = createRemoteTraffic({ selfId: seat.id, near: interest }); mirrorFor = seat.id; }
     if (first) ev.emit('setup', m);
     ev.emit('seats', seatList);
     // The exercise is on and her ship has its start: the page makes her session (attach). Her run starts
