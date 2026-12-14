@@ -10,7 +10,7 @@
    ========================================================================== */
 
 import { MED_VOYAGES, MED_PORTS, findVoyage } from './areas/med.js';
-import { createVoyageLog, idbStore, pruneVoyages, voyageId, toGpx, toText } from './voyage.js';
+import { createVoyageLog, idbStore, pruneVoyages, voyageId } from './voyage.js';
 import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
@@ -2596,7 +2596,8 @@ function startVoyageLog(session, area, opts, net) {
     ship: net?.name ?? session.own.spec?.name ?? session.own.spec?.label ?? 'Own ship', voyage: { id: voyage.id, label: voyage.label },
     utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0), date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
     progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null,
-    arrived: voyage.route ? (s) => !!s.scenario?.done?.(s.own) : null,
+    // Her passage made: her run ended by it (js/sim.js), not her being near its end with a person in the water.
+    arrived: voyage.route ? (s) => s.result?.passage === true : null,
     // Her run over, the log reads her record on till the result's own frame's alerts are noted in it.
     closed: (s) => !!s.recordClosed,
     store: idbStore(voyageId(session.seed))
@@ -2610,10 +2611,12 @@ function showVoyageLog(s) {
   const sec = $('#voyage-sec'), log = app.voyage;
   sec.hidden = !(log && log.session === s);
   if (sec.hidden) return;
+  $('#voyage-export-msg').hidden = true;
   const m = log.summary(), h = Math.floor(m.duration / 3600), min = Math.floor((m.duration % 3600) / 60);
   $('#voyage-summary').textContent = `${m.voyage}: ${m.distanceNm.toFixed(1)} NM in ${h} h ${String(min).padStart(2, '0')} min, average ${m.avgKn.toFixed(1)} kn`
     + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
-    + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`;
+    + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`
+    + `${m.off.length ? ` Off ${m.off.map((p) => p.name).join(', ')} now.` : ''}`;
 }
 
 /** A voyage log export downloaded: her track (GPX) or her log (text). */
@@ -2621,12 +2624,15 @@ async function exportVoyage(kind) {
   const log = app.voyage;
   if (!log) return;
   let body;
+  const msg = $('#voyage-export-msg');
+  msg.hidden = true;
   try {
-    body = kind === 'gpx' ? toGpx(log, await log.track()) : toText(log, await log.allEntries());
+    body = kind === 'gpx' ? await log.gpxText() : await log.logText();
   } catch (err) {
-    // Part of a voyage is not given as the whole of it.
+    // Part of a voyage is not given as the whole of it; said beside the buttons (the debrief is over the page's status).
     console.warn('[voyage]', err);
-    status('The voyage log could not be read back from the browser\'s storage. Try the export again.', 'warning');
+    msg.textContent = 'The voyage log could not be read back from the browser\'s storage. Try the export again.';
+    msg.hidden = false;
     return;
   }
   const name = `${log.ship}-${log.voyage.id}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');

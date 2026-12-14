@@ -141,6 +141,19 @@ function emitter() {
  * @param {{ship:string, loading:string, name:string}} p.me the instructor's own ship
  * @param {() => number} [p.now] the page's clock in ms (the tests give their own)
  */
+/**
+ * A ship's passage made good for the instructor's card: `at`, she is (or has been, `before`) at its end
+ * with nobody overboard (not `held`),
+ * where she is reckoned or at the fix she last reported (a station ahead of the host's clock is carried
+ * back from where she reported it); `made`, 1 then, else her share along it, short of the whole.
+ */
+export function passageMade(scenario, ship, before = false, held = false) {
+  const fix = ship.net?.fix;
+  // (`held`: a person in the water; her passage's finish waits for it, js/sim.js.)
+  const at = before || (!held && (!!scenario.done?.(ship) || (!!fix && !!scenario.done?.({ ...ship, e: fix.e, n: fix.n }))));
+  return { at, made: at ? 1 : Math.min(scenario.progress(ship), 0.999) };
+}
+
 export function createNetHost(link, { area, areaId, seed, opts: given, me, now = () => globalThis.performance?.now?.() ?? Date.now() }) {
   const ev = emitter();
   // The conditions as they are now: the instructor's weather injects change them, and a station that
@@ -150,6 +163,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
+  /** The seats whose ship has been at her passage's end (the instructor's cards: complete from then on). */
+  const madeSeats = new Set();
+  /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
+  function madeOf(seat, ship) {
+    if (!area.voyage?.route || !area.scenario?.progress) return null;
+    const mob = seat === mine ? session?.mob?.state : ship.controls?.mob;
+    const p = passageMade(area.scenario, ship, madeSeats.has(seat.seat), !!mob && mob !== 'idle');
+    if (p.at) madeSeats.add(seat.seat);
+    return p.made;
+  }
   const lastCall = new Map();
   const soundBudget = new Map();
   let ended = false, soundCursor = 0;
@@ -835,8 +858,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
           sees: visSeen.get(seat.seat) ?? null,
           // Her passage made good (0–1) on a voyage with a plan (the Mediterranean's), else null: whole once
-          // she is at its end, and short of it till then.
-          made: area.voyage?.route && area.scenario?.progress ? (area.scenario.done?.(ship) ? 1 : Math.min(area.scenario.progress(ship), 0.999)) : null,
+          // she has been at its end (where she is reckoned, or the fix she last reported: a station ahead
+          // of the host's clock is carried back from it), and short of it till then.
+          made: madeOf(seat, ship),
           L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
         };
       });

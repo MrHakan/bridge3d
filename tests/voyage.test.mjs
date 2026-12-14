@@ -245,7 +245,86 @@ test('the least clearance her session kept between two looks; a port she is off 
   log.step(s);
   s.time = 60; s.ukc = { ukc: 14 }; s.stats.minUkc = 9.8; log.step(s);
   assert.equal(log.summary().minUkc.m, 9.8);
-  assert.deepEqual(log.summary().ports.map((p) => p.name), ['Nearport']);
+  // Off it now, not passed.
+  assert.deepEqual(log.summary().off.map((p) => p.name), ['Nearport']);
+  assert.deepEqual(log.summary().ports, []);
+});
+
+test('a run ended at the passage\'s end by a person lost: her share whole, her entry an incident, not an arrival', async () => {
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => true });
+  log.step(s);
+  s.time = 60;
+  s.result = { kind: 'mob-lost', text: 'The person was not recovered within 60 minutes.', time: 60 };
+  s.record.events.push({ t: 60, kind: 'result', text: s.result.text, level: 'alarm' });
+  log.step(s);
+  assert.deepEqual((await log.allEntries()).map((e) => e.kind), ['incident']);
+  // The run ended by the passage made (js/sim.js): an arrival.
+  const s2 = fakeSession(plane(36, 0)), log2 = createVoyageLog({ ship: 'B', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => true });
+  log2.step(s2);
+  s2.time = 60;
+  s2.result = { kind: 'success', text: 'X: transit complete.', time: 60, passage: true };
+  s2.record.events.push({ t: 60, kind: 'result', text: s2.result.text, level: 'info' });
+  log2.step(s2);
+  assert.deepEqual((await log2.allEntries()).map((e) => e.kind), ['arrival']);
+});
+
+test('a store that takes nothing and cannot be read: every chunk held here, the export whole without a read', async () => {
+  const store = { put: async () => { throw new DOMException('quota', 'QuotaExceededError'); }, all: async () => { throw new DOMException('gone', 'InvalidStateError'); }, clear: async () => {} };
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store, guide: { ...VOYAGE_GUIDE, chunkFixes: 2 } });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (let k = 0; k < 7; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+    assert.deepEqual((await log.track()).map((f) => f[0] / 60), [0, 1, 2, 3, 4, 5, 6]);
+    assert.match(await log.logText(), /Voyage log — A/);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('a database that opens but takes nothing (its transactions throw): the voyage in memory, its exports whole, before and after a chunk', async () => {
+  const idb = {
+    open() {
+      const req = {};
+      setTimeout(() => { req.result = { transaction() { throw new DOMException('closing', 'InvalidStateError'); }, close() {} }; req.onsuccess?.(); }, 0);
+      return req;
+    }
+  };
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store: idbStore('v', idb), guide: { ...VOYAGE_GUIDE, chunkFixes: 3 } });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    log.step(s);
+    assert.equal((await log.track()).length, 1, 'before the first chunk');
+    for (let k = 1; k < 8; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+    assert.equal((await log.track()).length, 8);
+    assert.match(await log.gpxText(), /<trkpt /);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('the text export: the summary and the entries of one moment; a port she is off now in its entries', async () => {
+  const P = plane(36, 0), s = fakeSession(P), base = memoryStore();
+  let gate = null;
+  const store = { ...base, all: async () => { const got = await base.all(); if (gate) await gate; return got; } };
+  const [plat, plon] = P.toLatLon(0, 2 * NM);
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, ports: [{ name: 'Nearport', lat: plat, lon: plon }], store, progress: (x) => Math.min(1, x.time / 600), arrived: (x) => x.time >= 600, guide: { ...VOYAGE_GUIDE, chunkFixes: 2 } });
+  for (let k = 0; k < 4; k++) { s.time = k * 60; log.step(s); }
+  let open;
+  gate = new Promise((r) => { open = r; });
+  const text = log.logText();
+  // The voyage runs on while the store is read: her passage made after the export was asked for.
+  for (let k = 4; k <= 10; k++) { s.time = k * 60; log.step(s); }
+  open();
+  const body = await text;
+  assert.match(body, /Passage made good 30%\./);
+  assert.doesNotMatch(body, /complete/i);
+  assert.match(body, /\[port\] Nearport: 2\.0 NM off at her closest so far \(she is off it now\)\./);
+  assert.doesNotMatch(body, /Nothing logged/);
 });
 
 test('IndexedDB that cannot even be asked for (a sandboxed frame): a store in memory; voyage ids of their own', async () => {
@@ -272,7 +351,10 @@ test('voyage log pieces: UTC across days, ISO times, the distances, what an even
   assert.equal(entryKind({ kind: 'note', text: 'Rudder 10 port.' }), null);
   assert.equal(entryKind({ kind: 'alert', level: 'alarm', text: 'Collision risk' }), 'incident');
   // Her run's end by its kind: an arrival only for a passage made.
-  assert.equal(entryKind({ kind: 'result', text: 'Passage complete.' }, { kind: 'success' }, true), 'arrival');
+  assert.equal(entryKind({ kind: 'result', text: 'Passage complete.' }, { kind: 'success', passage: true }), 'arrival');
+  // At the passage's end, a man overboard lost or recovered is not her arrival.
+  assert.equal(entryKind({ kind: 'result', text: 'Person recovered.' }, { kind: 'success' }), 'note');
+  assert.equal(entryKind({ kind: 'result', text: 'The person was not recovered within 60 minutes.' }, { kind: 'mob-lost', passage: true }), 'incident');
   assert.equal(entryKind({ kind: 'result', text: 'Aground.' }, { kind: 'grounding' }), 'incident');
   assert.equal(entryKind({ kind: 'result', text: 'The person was not recovered within 20 minutes.' }, { kind: 'mob-lost' }), 'incident');
   assert.equal(entryKind({ kind: 'result', text: 'Person recovered.' }, { kind: 'success' }), 'note');

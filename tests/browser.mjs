@@ -1725,6 +1725,36 @@ try {
     assert.match(gpxText, /<gpx version="1\.1"[^>]*>[\s\S]*<trkpt lat="3\d(\.\d+)?" lon="-?\d+(\.\d+)?"><time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ<\/time>/);
     const [txt] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="txt"]')]);
     assert.match(readFileSync(await txt.path(), 'utf8'), /^Voyage log — .+\nPassage: Gibraltar to Port Said\nBegan Day 1 \d{4} UTC/);
+    // An export the storage will not give back whole: said beside the buttons, nothing downloaded.
+    let more = 0;
+    const count = () => { more++; };
+    page.on('download', count);
+    await page.evaluate(() => { const v = bridge3d.voyage; v.realTrack = v.track; v.track = async () => { throw new Error('read refused'); }; });
+    await page.click('[data-voyage-export="gpx"]');
+    await page.waitForSelector('#voyage-export-msg:not([hidden])', { timeout: T(5000) });
+    assert.match(await page.textContent('#voyage-export-msg'), /could not be read back/);
+    assert.equal(await page.evaluate(() => { const r = document.querySelector('#voyage-export-msg').getBoundingClientRect(); return document.querySelector('#voyage-sec').contains(document.elementFromPoint(r.left + 2, r.top + r.height / 2)); }), true);
+    page.off('download', count);
+    assert.equal(more, 0);
+    // Her chunk stored, then the database wanted by a newer version: the voyage read into memory, the export whole.
+    const kept = await page.evaluate(async () => {
+      const v = bridge3d.voyage;
+      v.track = v.realTrack;
+      await v.end();
+      const fixes = v.fixes;
+      await new Promise((res, rej) => {
+        const r = indexedDB.open('bridge3d-voyage', 2);
+        r.onsuccess = () => { r.result.close(); res(); };
+        r.onerror = () => rej(r.error);
+      });
+      const again = await v.track();
+      await new Promise((res) => { const d = indexedDB.deleteDatabase('bridge3d-voyage'); d.onsuccess = d.onerror = d.onblocked = res; });
+      return { fixes, again: again.length };
+    });
+    assert.ok(kept.fixes >= 1 && kept.again === kept.fixes, JSON.stringify(kept));
+    const [gpx2] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="gpx"]')]);
+    assert.equal((readFileSync(await gpx2.path(), 'utf8').match(/<trkpt /g) ?? []).length, kept.fixes);
+    assert.equal(await page.isHidden('#voyage-export-msg'), true);
     await page.click('#result form[method="dialog"] button');
   });
 

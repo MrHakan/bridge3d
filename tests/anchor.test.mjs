@@ -200,6 +200,7 @@ test('anchors: the drill in the Istanbul inspection anchorage, brought up in the
   assert.ok(until(s, () => !!s.result, 3 * 3600), 'the drill ends');
   assert.equal(s.result.kind, 'success', s.result.text);
   assert.match(s.result.text, /Brought up at anchor/);
+  assert.equal(s.result.passage, undefined);
   const rows = Object.fromEntries(assess(s).map((r) => [r.id, r]));
   assert.equal(rows['anchor-scope'].pass, true, rows['anchor-scope'].value);
   assert.equal(rows['anchor-berth'].pass, true, rows['anchor-berth'].value);

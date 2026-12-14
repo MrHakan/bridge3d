@@ -281,6 +281,7 @@ test('man overboard: the rescue boat waits for 5 kn, goes for the person and bri
   assert.equal(s.mob.state, 'recovered');
   assert.equal(s.result.kind, 'success');
   assert.match(s.result.text, /person recovered/);
+  assert.equal(s.result.passage, undefined);
   const rows = Object.fromEntries(assess(s).map((r) => [r.id, r]));
   assert.equal(rows['mob-mark'].pass, true);
   assert.equal(rows['mob-rudder'].pass, true);

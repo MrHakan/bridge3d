@@ -54,12 +54,13 @@ export function isoOf(date0, utc0, t) {
 
 /**
  * What a record event is to the voyage log: 'incident', 'weather', 'report', 'arrival', 'note', or null
- * (not logged). Her run's end by its kind (`result`, the session's): an arrival only for a passage made
- * (`arrived`); a person recovered, an anchor brought up or the exercise ended a note; the rest incidents.
+ * (not logged). Her run's end by its kind (`result`, the session's): an arrival only for the run ended by
+ * the passage made (js/sim.js: `result.passage`); a person recovered, an anchor brought up or the
+ * exercise ended a note; the rest incidents, wherever she is when it comes.
  */
-export function entryKind(e, result = null, arrived = false) {
+export function entryKind(e, result = null) {
   if (e.kind === 'result') {
-    if (arrived) return 'arrival';
+    if (result?.kind === 'success' && result.passage === true) return 'arrival';
     return result?.kind === 'success' || result?.kind === 'ended' ? 'note' : 'incident';
   }
   if (e.kind === 'warning' || (e.kind === 'alert' && e.level === 'alarm')) return 'incident';
@@ -131,22 +132,34 @@ export function memoryStore() {
 export function idbStore(id, idb = indexedDbOf()) {
   if (!idb) return memoryStore();
   const mem = memoryStore();
-  let db = null, closed = false;
+  // How many chunks the database has taken: none, and there is nothing in it to read back. `gone`: the
+  // database given up to a newer page's version, the voyage's chunks read into memory first.
+  let db = null, closed = false, taken = 0, gone = false;
   const open = new Promise((resolve) => {
     let req;
     try { req = idb.open('bridge3d-voyage', 1); } catch { resolve(null); return; }
     req.onupgradeneeded = () => { req.result.createObjectStore('chunks', { keyPath: ['voyage', 'n'] }); };
     req.onsuccess = () => {
       db = req.result;
-      // A newer page's database (a version to come) is not held up by this one.
-      db.onversionchange = () => db.close();
+      // A newer page's database (a version to come) is not held up by this one: the voyage's chunks
+      // read into memory, then the connection let go; the voyage goes on in memory.
+      db.onversionchange = () => {
+        const done = () => { gone = true; db.close(); };
+        try {
+          const req = db.transaction('chunks', 'readonly').objectStore('chunks').getAll(range());
+          req.onsuccess = () => { for (const { voyage, ...c } of req.result ?? []) mem.put(c); done(); };
+          req.onerror = done;
+        } catch {
+          done();
+        }
+      };
       if (closed) { db.close(); resolve(null); } else resolve(db);
     };
     req.onerror = () => resolve(null);
   });
   const tx = async (mode, fn) => {
     const d = await open;
-    if (!d || closed) throw new Error('the voyage store is closed');
+    if (!d || closed || gone) throw new Error('the voyage store is closed');
     return new Promise((resolve, reject) => {
       let t, req;
       try {
@@ -164,9 +177,10 @@ export function idbStore(id, idb = indexedDbOf()) {
   const range = () => IDBKeyRange.bound([id, 0], [id, Infinity]);
   return {
     async put(c) {
-      if (!(await open)) return mem.put(c);
+      if (!(await open) || gone) return mem.put(c);
       try {
         await tx('readwrite', (os) => os.put({ ...c, voyage: id }));
+        taken++;
       } catch (err) {
         console.warn('[voyage] a chunk of the track kept in memory:', err?.message ?? err);
         await mem.put(c);
@@ -174,12 +188,12 @@ export function idbStore(id, idb = indexedDbOf()) {
     },
     /** Every chunk of the voyage; a read that fails rejects (an export of part of it is not given as the whole). */
     async all() {
-      const got = (await open) ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
+      const got = (await open) && taken && !gone ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
       return [...got.map(({ voyage, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
     },
     async clear() {
       await mem.clear();
-      if (!(await open)) return;
+      if (!(await open) || gone) return;
       try { await tx('readwrite', (os) => os.delete(range())); } catch { /* left for pruneVoyages */ }
     },
     /** Its connection to the database let go (the voyage discarded). */
@@ -296,9 +310,18 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     async allEntries() {
       return (await whole()).flatMap((c) => c.entries);
     },
-    /** The ports passed so far, the one she is off now with them. */
-    get portsNow() {
-      return [...log.ports, ...[...atPort].map(([name, at]) => ({ name, nm: at.nm, t: at.t }))].sort((a, b) => a.t - b.t);
+    /** Her track as GPX, the voyage as it is now (rejects as `track` does). */
+    async gpxText() {
+      return toGpx(log, await log.track());
+    },
+    /** Her log as text: her summary and her entries of one moment (rejects as `track` does). */
+    async logText() {
+      const m = log.summary(), parts = whole();
+      return toText(log, (await parts).flatMap((c) => c.entries), m);
+    },
+    /** The ports she is off now (within `portNm`, not yet passed). */
+    get portsOff() {
+      return [...atPort].map(([name, at]) => ({ name, nm: at.nm, t: at.t })).sort((a, b) => a.t - b.t);
     },
     /** The closest encounters so far, the ships near her now with them. */
     get closestNow() {
@@ -309,7 +332,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       return {
         ship, voyage: voyage?.label ?? '', began: utcOf(utc0, log.startT ?? 0).text, duration: t,
         distanceNm: log.distanceNm, avgKn: log.sailedS > 0 ? log.distanceNm / (log.sailedS / 3600) : 0,
-        ports: log.portsNow, closest: log.closestNow, minUkc: log.minUkc, share: log.share,
+        ports: log.ports.slice(), off: log.portsOff, closest: log.closestNow, minUkc: log.minUkc, share: log.share,
         arrivedAt: log.arrivedAt, fixes: fixN
       };
     }
@@ -320,14 +343,18 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
    * once if a read fails, and a rejection if it still cannot give every chunk back.
    */
   async function whole() {
-    const upto = chunkN, cur = { n: upto, fixes: chunk.fixes.slice(), entries: chunk.entries.slice() }, saved = saving;
+    // (The ports she is off now with the chunk being filled: logged as they stand.)
+    const upto = chunkN, cur = { n: upto, fixes: chunk.fixes.slice(), entries: [...chunk.entries, ...[...atPort].map(([name, at]) => portEntry(name, at, true))] }, saved = saving;
     await saved;
-    let got;
-    try {
-      got = await store.all();
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-      got = await store.all();
+    let got = [];
+    // Every chunk held here (none the store took): nothing to read back from it.
+    if (held.filter((c) => c.n < upto).length < upto) {
+      try {
+        got = await store.all();
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+        got = await store.all();
+      }
     }
     const byN = new Map();
     for (const c of [...got, ...held]) if (c.n < upto) byN.set(c.n, c);
@@ -337,7 +364,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   /** The record's events since the last look, those of the voyage logged. */
   function readRecord(s, t, lat, lon) {
     if (!s.record) return;
-    for (const e of s.record.since(cursor)) { const k = entryKind(e, s.result, log.arrivedAt !== null); if (k) entry(e.t, k, e.text, lat, lon); }
+    for (const e of s.record.since(cursor)) { const k = entryKind(e, s.result); if (k) entry(e.t, k, e.text, lat, lon); }
     cursor = s.record.total;
   }
   function entry(t, kind, text, lat, lon) {
@@ -408,9 +435,16 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     const at = atPort.get(name);
     atPort.delete(name);
     if (!at) return;
-    // Where she was at her closest.
     log.ports.push({ name, nm: at.nm, t: at.t });
-    entry(at.t, 'port', `${name}: ${at.nm < 1 ? 'reached' : `passed ${at.nm.toFixed(1)} NM off`}.`, at.lat, at.lon);
+    const e = portEntry(name, at, false);
+    entry(e.t, e.kind, e.text, at.lat, at.lon);
+  }
+  /** A port's entry, where she was at her closest; `now`, she is off it still. */
+  function portEntry(name, at, now) {
+    const text = now
+      ? `${name}: ${at.nm < 1 ? 'reached' : `${at.nm.toFixed(1)} NM off at her closest so far`} (she is off it now).`
+      : `${name}: ${at.nm < 1 ? 'reached' : `passed ${at.nm.toFixed(1)} NM off`}.`;
+    return { t: at.t, kind: 'port', text, lat: +at.lat.toFixed(5), lon: +at.lon.toFixed(5) };
   }
   return log;
 }
@@ -442,8 +476,9 @@ const hms = (s) => `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 6
 const pos = (lat, lon) => `${Math.abs(lat).toFixed(3)}°${lat < 0 ? 'S' : 'N'} ${Math.abs(lon).toFixed(3)}°${lon < 0 ? 'W' : 'E'}`;
 
 /** The log as text: its summary, then every entry in time order (UTC, the day, where she was). */
-export function toText(log, entries) {
-  const m = log.summary(), at = (t) => { const u = utcOf(log.utc0, t); return `Day ${u.day} ${u.text}`; };
+/** Her log as text; `m`, her summary taken with the entries (an export of the voyage at one moment). */
+export function toText(log, entries, m = log.summary()) {
+  const at = (t) => { const u = utcOf(log.utc0, t); return `Day ${u.day} ${u.text}`; };
   const lines = [
     `Voyage log — ${log.ship}`,
     m.voyage,
