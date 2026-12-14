@@ -2615,9 +2615,10 @@ function showVoyageLog(s) {
   if (sec.hidden) return;
   $('#voyage-export-msg').hidden = true;
   const m = log.summary(), h = Math.floor(m.duration / 3600), min = Math.floor((m.duration % 3600) / 60);
+  const passed = m.ports.filter((p) => !p.left);
   $('#voyage-summary').textContent = `${m.voyage}: ${m.distanceNm.toFixed(1)} NM in ${h} h ${String(min).padStart(2, '0')} min, average ${m.avgKn.toFixed(1)} kn`
     + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
-    + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`
+    + `${passed.length ? ` Ports passed: ${passed.map((p) => p.name).join(', ')}.` : ''}`
     + `${m.off.length ? ` Off ${m.off.map((p) => p.name).join(', ')} now.` : ''}`;
 }
 

@@ -496,7 +496,8 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     const at = atPort.get(name);
     atPort.delete(name);
     if (!at) return;
-    log.ports.push({ name, nm: at.nm, t: at.t });
+    // (`left`: she began off it and only drew away: not a port passed.)
+    log.ports.push({ name, nm: at.nm, t: at.t, ...(at.t === log.startT ? { left: true } : {}) });
     const e = portEntry(name, at, 'passed');
     entry(e.t, e.kind, e.text, at.lat, at.lon);
   }

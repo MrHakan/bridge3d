@@ -159,7 +159,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
-  // (`toldOut`: when a link whose ship went out while she was away may be told the roster again.)
+  // (`toldOut`: when a link whose ship went out while she was away may be told the roster again. Once the
+  // exercise is ended her end comes as the end itself, sent again to her: js/net/session.js endAgain.)
   const toldOut = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
@@ -904,7 +905,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
   // her own page (a sleeping laptop) is not his silence: the watch starts again after one.
-  let hostHeard = null, lastTickMs = null;
+  // (`snapHeard`: the host's last snapshot, her run over or not.)
+  let hostHeard = null, lastTickMs = null, snapHeard = -Infinity;
   /** Her ask for real time, sent again until the host says it is heard (one message may be lost). */
   let slow = null, warpSeq = 0;
   // The page's way to have the chart ready where she is about to be (attach), and the take waiting on it.
@@ -1116,12 +1118,15 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (m?.ack && slow?.seq === m.ack) slow = null;
   }));
   offs.push(link.on(MSG.snap, (data, from) => {
-    if (!fromHost(from) || closed) return;
+    if (!fromHost(from)) return;
+    // The host heard again after a silence, her result not his yet (her run ended by her or by him): sent
+    // again now, the gaps from the first.
+    if (debriefMsg && !seat?.debriefed && now() - snapHeard > DEBRIEF_GAP_S * 1000) { debriefGap = DEBRIEF_GAP_S; debriefClock = DEBRIEF_GAP_S; }
+    snapHeard = now();
+    if (closed) return;
     const m = decodeSnap(data);
     if (!m) return;
     downSince = null;
-    // The host heard again after a silence, her result not his yet: sent again now, the gaps from the first.
-    if (debriefMsg && !seat?.debriefed && now() - hostHeard > DEBRIEF_GAP_S * 1000) { debriefGap = DEBRIEF_GAP_S; debriefClock = DEBRIEF_GAP_S; }
     hostHeard = now();
     // Snapshots and no exercise here: the set-up that started it went missing.
     if (!session && !starting && seat) { ask('setup'); return; }

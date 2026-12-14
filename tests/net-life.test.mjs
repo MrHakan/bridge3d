@@ -633,7 +633,8 @@ for (const gone of [false, true]) {
     assert.equal(x.host.seats.get(seat.seat).state, 'out');
     assert.equal(a.session.result?.kind === 'ended', gone, a.session.result?.text);
     x.hub.drop = null;
-    x.run(30);
+    // (Her result at once on the host's first word after the silence, ended by her or by him.)
+    x.run(6);
     assert.ok(a.session.result, 'her run over');
     assert.equal(told.length, 1);
     assert.equal(a.st.seat.debriefed, true);
@@ -653,4 +654,30 @@ test('net life: a debrief the host never says it has is sent again less and less
   assert.ok(a.session.result);
   // 3, 6, 12, 24 s, then every 24 s: 7 in two minutes (every 3 s would be 40).
   assert.ok(sent >= 5 && sent <= 8, String(sent));
+});
+
+test('net life: the exercise ended while her link was down and her ship out: the roster lost, her end told her as the end, her debrief the host\'s', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(10);
+  const hits = x.host.world.collisions;
+  let once = true;
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+  x.run(2);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  assert.ok(x.host.end());
+  // Her link back; the first roster to her lost.
+  let lost = 0;
+  x.hub.drop = (m) => m.to === 'g0' && m.type === 'b3d:seats' && lost++ === 0;
+  x.run(10);
+  assert.ok(lost >= 1);
+  assert.equal(a.session.result?.text, 'The instructor has ended the exercise.');
+  assert.equal(told.length, 1);
 });

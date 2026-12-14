@@ -399,6 +399,8 @@ test('ports in range as she began: one she only drew away from left astern (depa
   for (let k = 0; k <= 160; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
   const texts = (await log.allEntries()).filter((e) => e.kind === 'port').map((e) => e.text);
   assert.deepEqual(texts.sort(), ['Eastport: passed 3.0 NM off.', 'Homeport: departed.', 'Northport: left astern (9.5 NM off as she began).']);
+  // Only the one she passed is a port passed (the debrief's "Ports passed").
+  assert.deepEqual(log.summary().ports.map((p) => `${p.name}${p.left ? ' (left)' : ''}`).sort(), ['Eastport', 'Homeport (left)', 'Northport (left)']);
 });
 
 test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago and sailing still is kept', async () => {
