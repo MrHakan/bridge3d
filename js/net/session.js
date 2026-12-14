@@ -367,6 +367,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   /** The set-up again for a seated station (and the take, if she has not had it by her reports). */
   function resend(seat, peer) {
+    wxTo(peer);
     link.send(MSG.setup, setupFor(seat), peer);
     if (phase === 'run' && world?.awaitingTake(seat)) retake(seat, true);
   }
@@ -844,10 +845,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const w = own && wxRegions.length ? weatherAt(wxBase, wxRegions, ...session.projection.toLatLon(own.e, own.n)) : wxBase;
     const patch = { visibility: w.visibility, sea: w.sea, precip: w.precip };
     if (!session) { wx = patch; visK = w.vk; return; }
-    // A weather she sails into (no news) closes in from then. The weather where she is as it began
-    // there: an inject heard (`told`), her start or a ship she takes over (`start`: no news to her). The
-    // same visibility on a new step starts again from it (a fog bank set again, its clearing missed too).
-    const key = regionKey(w), into = key !== wxKey && !start && !told;
+    // A weather she comes into closes in from then: one she sails into, or a region made elsewhere that
+    // now covers her while the weather she was in still stands. The weather where she is as it began
+    // there: the weather she was in set again (an inject heard, its region replaced), her start or a ship
+    // she takes over (`start`: no news to her). The same visibility on a new step starts again from it
+    // (a fog bank set again, its clearing missed too).
+    const stands = wxKey === 'base' || wxRegions.some((r) => regionKey(r) === wxKey);
+    const key = regionKey(w), into = key !== wxKey && !start && stands;
     const fresh = !into && w.vk !== visVk && w.visibility === session.options.visibility;
     wxKey = key; visVk = w.vk;
     if (sameWeather(session.options, patch) && !fresh) return;
