@@ -145,8 +145,9 @@ function wing(b, side, w, aft, beam, lite) {
 function consoleDesk(b, screens, w, drop, lite) {
   const tilt = -0.77;
   const z = 1.54, y = -0.67 - drop;
-  const plate = (x, width, height, depth, inset, colour) => {
-    b.box(width, height, depth, [x, y + inset * Math.sin(tilt), z + inset * Math.cos(tilt)], colour, { rot: [tilt, Math.PI, 0] });
+  // A slab on the tilted face: `inset` behind it (negative: standing out of it), `up` along it.
+  const plate = (x, width, height, depth, inset, colour, up = 0) => {
+    b.box(width, height, depth, [x, y + inset * Math.sin(tilt) + up * Math.cos(tilt), z + inset * Math.cos(tilt) - up * Math.sin(tilt)], colour, { rot: [tilt, Math.PI, 0] });
   };
   screens.position.set(0, y, z);
   screens.rotation.set(tilt, Math.PI, 0, 'YXZ');
@@ -155,9 +156,8 @@ function consoleDesk(b, screens, w, drop, lite) {
   for (const s of SIDES) {
     plate(s * FACE_X, FACE_W + 0.084, FACE_H + 0.06, 0.19, 0.108, CASE);
     plate(s * FACE_X, FACE_W + 0.03, FACE_H + 0.022, 0.013, 0.007, GASKET);
-    // A glare hood along the top of each display.
-    const up = DISPLAY.top + 0.03;
-    b.box(FACE_W + 0.098, 0.019, 0.113, [s * FACE_X, y + up * Math.cos(tilt) + 0.02, z - up * Math.sin(tilt) + 0.05], PANEL);
+    // A glare hood seated on the top of each casing, standing out over the face.
+    plate(s * FACE_X, FACE_W + 0.098, 0.019, 0.113, -0.0365, PANEL, DISPLAY.top + 0.0395);
     plate(s * 2, 0.83, 0.45, 0.18, 0.104, TRIM);
     plate(s * 2, 0.775, 0.406, 0.02, 0.01, GASKET);
     plate(s * 2, 0.73, 0.37, 0.01, -0.006, PANEL);
@@ -256,7 +256,8 @@ function compactCabin(b, screens, spec, w, aft, lite) {
   // Compact helm console kept strictly outside camera.near = 1 m (cz >= 1.24).
   const tilt = -0.76;
   const sc = pilot ? 0.68 : 0.86;
-  const cz = front(sillY) - 0.18, cy = sillY + 0.12;
+  // The displays' lower bezels just clear the desk top (sillY), their casings inside the glass.
+  const cz = front(sillY) - 0.20, cy = sillY + 0.012 + sc * (0.31 * Math.cos(tilt) - 0.02 * Math.sin(tilt));
   const deskW = width - 0.06;
   screens.scale.setScalar(sc);
   screens.position.set(0, cy, cz);
@@ -265,19 +266,19 @@ function compactCabin(b, screens, spec, w, aft, lite) {
   b.box(deskW + 0.02, 0.045, 0.50, [0, sillY - 0.02, cz + 0.04], GASKET);
   for (const s of SIDES) {
     const px = s * FACE_X * sc;
-    b.box((FACE_W + 0.084) * sc, (FACE_H + 0.06) * sc, 0.16 * sc, [px, cy + 0.10 * sc * Math.sin(tilt), cz + 0.10 * sc * Math.cos(tilt)], CASE, { rot: [tilt, Math.PI, 0] });
+    b.box((FACE_W + 0.084) * sc, (FACE_H + 0.06) * sc, 0.10 * sc, [px, cy + 0.07 * sc * Math.sin(tilt), cz + 0.07 * sc * Math.cos(tilt)], CASE, { rot: [tilt, Math.PI, 0] });
     b.box((FACE_W + 0.03) * sc, (FACE_H + 0.022) * sc, 0.012, [px, cy + 0.008 * Math.sin(tilt), cz + 0.008 * Math.cos(tilt)], GASKET, { rot: [tilt, Math.PI, 0] });
   }
-  // Compact helm wheel ahead of the helmsman, between the displays, and twin throttle levers beside it
-  // to starboard (z >= 1.12 > near).
+  // Compact helm wheel ahead of the helmsman, between the displays, and twin throttle levers outboard of
+  // the radar (z >= 1.12 > near).
   if (pilot) {
     const wheel = new b.THREE.TorusGeometry(0.17, 0.018, 6, 18);
     b.add(wheel, { at: [0, cy - 0.12, cz - 0.12], rot: [0.42, 0, 0], color: GASKET });
     wheel.dispose();
     b.cyl(0.06, 0.14, 0.06, [0, cy - 0.10, cz - 0.06], STEEL, { rot: [Math.PI / 2 + 0.42, 0, 0] });
     for (const dx of [-0.03, 0.03]) {
-      b.cyl(0.016, 0.16, 0.016, [-0.235 + dx, cy + 0.06, cz - 0.02], STEEL, { rot: [-0.25, 0, 0] });
-      b.cyl(0.036, 0.036, 0.036, [-0.235 + dx, cy + 0.14, cz - 0.05], GASKET);
+      b.cyl(0.016, 0.16, 0.016, [-1.12 + dx, sillY + 0.08, cz - 0.02], STEEL, { rot: [-0.25, 0, 0] });
+      b.cyl(0.036, 0.036, 0.036, [-1.12 + dx, sillY + 0.16, cz - 0.05], GASKET);
     }
   }
 }
@@ -327,8 +328,8 @@ function yachtHelm(b, screens, w, aft, lite) {
 
   // Compact yacht helm console, repeater binnacle, spoked stainless wheel and twin throttles (all > 1.15 m from eye).
   const tilt = -0.74;
-  const sc = 0.56;
-  const cz = 1.48, cy = -0.62;
+  const sc = 0.64;
+  const cz = 1.48, cy = -0.565;
   screens.scale.setScalar(sc);
   screens.position.set(0, cy, cz);
   screens.rotation.set(tilt, Math.PI, 0, 'YXZ');
@@ -351,7 +352,7 @@ function yachtHelm(b, screens, w, aft, lite) {
         CHROME, { rot: [0.46, 0, -a] });
     }
   }
-  const tx = -0.93;
+  const tx = -1.06;
   b.box(0.14, 0.06, 0.18, [tx, -0.70, 1.32], DARK_TRIM);
   for (const dx of [-0.032, 0.032]) {
     b.cyl(0.014, 0.16, 0.014, [tx + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });

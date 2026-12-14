@@ -12,11 +12,11 @@ const STRIP = 46, PAD = 10, BODY_Y = STRIP + 14, BODY_H = TH - BODY_Y - PAD;
 const PALETTE = {
   day: {
     chassis: '#151b23', box: '#1b232d', head: '#26313e', line: '#364352', label: '#8fb4d9',
-    value: '#f1f5f9', unit: '#95a3b3', glass: '#05080c', caution: '#f5d442', dim: 1
+    value: '#f1f5f9', unit: '#95a3b3', glass: '#05080c', caution: '#f5d442', chart: 1, ppi: 1
   },
   night: {
-    chassis: '#06080b', box: '#0b0f14', head: '#111821', line: '#1b2430', label: '#4d6a87',
-    value: '#9fb2c4', unit: '#5c6b7a', glass: '#020304', caution: '#a8922f', dim: 0.85
+    chassis: '#06080b', box: '#0b0f14', head: '#111821', line: '#161e28', label: '#3e566e',
+    value: '#6f8294', unit: '#4b5a68', glass: '#020304', caution: '#a8922f', chart: 0.7, ppi: 0.42
   }
 };
 
@@ -58,26 +58,29 @@ export function consoleDisplays(THREE, lite) {
   };
 
   // A data box: a title strip, then the value right-aligned with its unit smaller and dimmer.
-  function box(P, x, y, w, h, title, value, unit = '', big = 40) {
+  const HEAD = 38;
+  function box(P, x, y, w, h, title, value, unit = '', big = 48) {
     rect(x, y, w, h, P.box);
-    rect(x, y, w, 28, P.head);
+    rect(x, y, w, HEAD, P.head);
     frame(x, y, w, h, P.line);
-    text(x + 10, y + 21, title, 18, P.label);
-    const uw = unit ? unit.length * 13 + 8 : 0;
-    text(x + w - 10 - uw, y + 28 + (h - 28) / 2 + big * 0.36, value, big, P.value, 'right');
-    if (unit) text(x + w - 10, y + 28 + (h - 28) / 2 + big * 0.36, unit, 22, P.unit, 'right', 'normal');
+    text(x + 10, y + 28, title, 26, P.label);
+    const uw = unit ? unit.length * 17 + 10 : 0;
+    const base = y + HEAD + (h - HEAD) / 2 + big * 0.36;
+    text(x + w - 10 - uw, base, value, big, P.value, 'right');
+    if (unit) text(x + w - 10, base, unit, 28, P.unit, 'right', 'normal');
   }
 
   function strip(P, ox, title, right) {
     rect(ox + PAD, PAD, HALF - PAD * 2, STRIP, P.head);
     frame(ox + PAD, PAD, HALF - PAD * 2, STRIP, P.line);
     text(ox + PAD + 14, PAD + 33, title, 28, P.label);
-    text(ox + HALF - PAD - 14, PAD + 31, right, 20, P.unit, 'right');
+    text(ox + HALF - PAD - 14, PAD + 32, right, 24, P.unit, 'right');
   }
 
   // The station's picture cropped to fill the area (centred), or a blank glass. The stations draw in their
-  // night palettes at night (main.js): the copy is only dimmed a little more for the dark wheelhouse.
-  function picture(P, src, x, y, w, h, square) {
+  // night palettes at night (main.js): the copy is dimmed more for the dark wheelhouse, the PPI's bright
+  // echoes and vectors most.
+  function picture(P, src, x, y, w, h, square, alpha) {
     rect(x, y, w, h, P.glass);
     const sw = src?.width ?? 0, sh = src?.height ?? 0;
     if (sw > 2 && sh > 2) {
@@ -85,7 +88,7 @@ export function consoleDisplays(THREE, lite) {
       if (square) cw = ch = Math.min(sw, sh);
       else if (sw / sh > w / h) cw = sh * w / h;
       else ch = sw * h / w;
-      c.globalAlpha = P.dim;
+      c.globalAlpha = alpha;
       // A station in its own window (js/panes.js) draws in another document: a copy that fails leaves the glass.
       try { c.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, x, y, w, h); } catch { /* the glass stays */ }
       c.globalAlpha = 1;
@@ -101,7 +104,7 @@ export function consoleDisplays(THREE, lite) {
     // Port display: the ECDIS, chart on the left and the own-ship data column beside it.
     strip(P, 0, 'ECDIS', 'NOT FOR NAVIGATION');
     const colW = 300, chartW = HALF - PAD * 3 - colW;
-    picture(P, f?.ecdis, PAD, BODY_Y, chartW, BODY_H, false);
+    picture(P, f?.ecdis, PAD, BODY_Y, chartW, BODY_H, false, P.chart);
     const bx = PAD * 2 + chartW, bh = (BODY_H - 3 * 8) / 4;
     box(P, bx, BODY_Y, colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`);
     box(P, bx, BODY_Y + (bh + 8), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`);
@@ -112,13 +115,13 @@ export function consoleDisplays(THREE, lite) {
     strip(P, ox, 'RADAR', 'X-BAND');
     const lx = ox + PAD, px = lx + side + PAD, rx = px + BODY_H + PAD;
     const sh3 = (BODY_H - 2 * 8) / 3;
-    box(P, lx, BODY_Y, side, sh3, 'RANGE', f?.range ?? '—', 'NM', 34);
-    box(P, lx, BODY_Y + sh3 + 8, side, sh3, 'RINGS', f?.rings ?? '—', 'NM', 34);
-    box(P, lx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'MODE', f?.mode ?? '—', '', 30);
-    picture(P, f?.radar, px, BODY_Y, BODY_H, BODY_H, true);
-    box(P, rx, BODY_Y, side, sh3, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`, '', 34);
-    box(P, rx, BODY_Y + sh3 + 8, side, sh3, 'STW', fixed(f?.stw), 'kn', 34);
-    box(P, rx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'TRACKS', f ? String(f.tracks ?? 0) : '—', '', 34);
+    box(P, lx, BODY_Y, side, sh3, 'RANGE', f?.range ?? '—', 'NM', 44);
+    box(P, lx, BODY_Y + sh3 + 8, side, sh3, 'RINGS', f?.rings ?? '—', 'NM', 44);
+    box(P, lx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'MODE', f?.mode ?? '—', '', 38);
+    picture(P, f?.radar, px, BODY_Y, BODY_H, BODY_H, true, P.ppi);
+    box(P, rx, BODY_Y, side, sh3, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`, '', 44);
+    box(P, rx, BODY_Y + sh3 + 8, side, sh3, 'STW', fixed(f?.stw), 'kn', 44);
+    box(P, rx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'TRACKS', f ? String(f.tracks ?? 0) : '—', '', 44);
   }
 
   /**
