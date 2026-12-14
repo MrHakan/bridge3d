@@ -848,6 +848,21 @@ test('shared sea: a warp raised while a visibility closes still stops (what each
   assert.deepEqual(seen.filter((f) => f === 'A').length, 2, 'A asked twice, then heard');
   assert.equal(hostAsks.at(-1)?.want, 2, 'B\'s ask stands');
   assert.equal(warpOf(x.hs), 1);
+  // The same when her ask (none standing as she had it) is first heard after B's ask: its first send lost,
+  // B asks, then her ask comes again. B's stands.
+  assert.equal(b.st.askWarp(1), true);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null);
+  let first = 0;
+  x.hub.drop = ({ type, from, data }) => type === MSG.warp && from === 'A' && data.s === 1 && ++first === 1;
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.1);
+  assert.equal(b.st.askWarp(2), true);
+  await x.run(3);
+  x.hub.drop = null;
+  assert.ok(first >= 2, `${first} asks`);
+  assert.equal(hostAsks.at(-1)?.want, 2, 'B\'s ask stands after A\'s came');
+  assert.equal(warpOf(x.hs), 1);
   // Her says overtaken on the way are not taken again. B withdraws her ask and is heard; then the ask
   // she sent before it comes late (a relay's late batch): nothing asked, still ×1.
   const held = [];
@@ -910,6 +925,19 @@ test('shared sea: a warp raised while a visibility closes still stops (what each
   x.hub.drop = null;
   assert.equal(warpOf(x.hs), 2, 'her old ask for real time not taken again');
   assert.ok(acked.length >= 2 && acked.every((k) => k === repeat.data.q), `acknowledged again: ${acked}`);
+  // Her no to another ship's ask, said while her ask for real time is unheard (its first send lost): the ask
+  // goes again after her no, and is taken: ×1.
+  assert.equal(b.st.askWarp(4), true);
+  for (let i = 0; i < 20 && a.asks.at(-1)?.want !== 4; i++) await x.run(0.1);
+  assert.equal(a.asks.at(-1)?.want, 4);
+  let lost = 0;
+  x.hub.drop = ({ type, from, data }) => type === MSG.warp && from === 'A' && data.s === 1 && ++lost === 1;
+  assert.equal(a.st.askWarp(1), true);
+  assert.equal(a.st.answerWarp(a.asks.at(-1).id, false), true);
+  for (let i = 0; i < 40 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)} after ${lost} asks: ${x.hostNotes.join(' | ')}`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.asked);
   // On the wire: her ask for real time, its sequence and the ask she had; the host's word back.
   assert.deepEqual(decodeWarp(encodeWarp({ want: 4, seq: 9 })), { want: 4, seq: 9 });
   assert.deepEqual(decodeWarp(encodeWarp({ id: 2, yes: false, seq: 10 })), { id: 2, yes: false, seq: 10 });

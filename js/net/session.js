@@ -412,6 +412,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!onLink(peer)) { offLink.delete(peer); offLink.set(peer, h); if (offLink.size > OFF_LINK_MAX) offLink.delete(offLink.keys().next().value); return; }
     const seat = seats.claim(peer, { ship: h.ship, loading: h.loading, name: h.name, rejoinHash: h.rejoin });
     if (!seat) { say(peer, 'full', 'Every seat in this exercise is taken.'); return; }
+    // A station new to her seat counts her says from the first.
+    warpSeqs.delete(peer);
     if (phase === 'run') {
       if (world.shipOf(seat.seat)) handOver(seat);
       else if (!launch(seat)) { seats.leave(peer); say(peer, 'full', 'There is no clear water left for another ship in this exercise.'); return; }
@@ -433,6 +435,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (seats.barred(peer)) { say(peer, 'off', 'The host has taken your ship from you in this exercise.'); return; }
     if (!seat) { seatNew(peer, h); return; }
     if (seat.state === 'out') { say(peer, 'off', `The run of ${seat.name} in this exercise is over.`); return; }
+    warpSeqs.delete(peer);
     if (phase === 'run') handOver(seat);
     else link.send(MSG.setup, setupFor(seat), peer);
     tellSeats();
@@ -1267,8 +1270,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     answerWarp(id, yes) {
       if (!frame.moves || !seat || closed) return false;
       link.sendToHost(MSG.warp, encodeWarp({ id, yes, seq: ++warpSeq }));
-      // Her yes to more time warp is her word now: no ask for real time still to be sent.
+      // Her yes to more time warp is her word now: no ask for real time still to be sent. After her no, her
+      // ask for real time still unheard goes again as a later say (the host takes her says in order, and
+      // would have the earlier one as heard already).
       if (yes) slow = null;
+      else if (slow) { slow.seq = ++warpSeq; slow.next = 0; }
       return true;
     },
     /** Her VHF call on the exercise's channel (the host passes it on to every station). */
