@@ -247,6 +247,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
       if (still()) await chartAt(area, net);
     } catch (err) {
       console.error(err);
+      // A chart of her own that came only in part is let go (its tiles and its listener).
+      if (own && area && area !== given) area.close?.();
       if (!still()) return null;
       status(`Chart failed to load: ${err.message}`, 'error');
       $('#setup').showModal();
@@ -1889,7 +1891,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   // Her debrief's summary goes to the instructor's table once her run is over.
   // A ship she takes over under way far off: her chart ready round her first (a shared sea's).
   const area = app.area;
-  net.station.attach(s, { summary: () => debriefSummary(s), prepare: (lat, lon) => area.prepareAt?.(lat, lon) ?? true });
+  net.station.attach(s, { summary: () => debriefSummary(s), prepare: (lat, lon) => (area.basin?.readyLL?.(lat, lon) ? true : area.prepareAt?.(lat, lon) ?? true) });
   net.session = s;
   setPhase('run');
   if ($('#muster').open) $('#muster').close();

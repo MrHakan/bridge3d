@@ -78,7 +78,8 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
       x.ms += dt * 1000;
       x.hs.advance(dt);
       host.tick(dt);
-      for (const s of x.stations) { s.st.tick(dt, x.ms); if (s.session) s.session.advance(dt); else if (!s.error) await x.attach(s); }
+      // As the page does: a station's run waits while she takes over a ship whose chart is still coming.
+      for (const s of x.stations) { s.st.tick(dt, x.ms); if (s.session) { if (!s.st.taking) s.session.advance(dt); } else if (!s.error) await x.attach(s); }
       hub.flush();
     }
     await settle();
@@ -265,25 +266,56 @@ test('shared sea: a late joiner whose chart\'s tiles never come is told so, with
   assert.match(String(late.error?.message), /did not come/);
 });
 
-test('shared sea: a ship taken over far off is adopted once her chart is ready there', async () => {
+test('shared sea: her ship handed back far off waits for her chart there, then agrees with the host\'s', async () => {
   const x = await sea({ seed: 49 });
-  const a = x.join('g0', { fetchImpl: ownFetch({ delay: 80 }) });
+  const a = x.join('g0', { fetchImpl: ownFetch({ delay: 30 }) });
   x.hub.flush();
   await x.begin();
   for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(20); }
   assert.ok(a.session);
-  await x.run(2);
-  // The host gives her the con of a ship in the open Ionian (another tile): in the room's frame.
-  const room = a.start.net.frame.room, [e, n] = room.toEN(35.5, 16.5);
-  x.hostLink.send(MSG.cmd, encodeCmd({ kind: 'take', text: 'You have the con.', state: { k: 1, e, n, heading: 90, speed: 6, rot: 0, drift: [0, 0], telegraph: 3 } }), a.link.id);
-  await x.run(0.3);
-  const near = (s) => { const [la, lo] = s.session.projection.toLatLon(s.session.own.e, s.session.own.n); return Math.hypot(la - 35.5, lo - 16.5) < 0.02; };
-  assert.ok(!near(a), 'not yet: her chart there is still coming');
-  assert.equal(a.session.result, null);
-  for (let i = 0; i < 40 && !near(a); i++) { await x.run(0.2); await sleep(20); }
-  assert.ok(near(a), 'then hers');
+  a.session.setTelegraph(3);
+  await x.run(5);
+  const seat = a.st.seat.seat;
+  // Netplay takes her for gone, her link alive: the host steers her ship, and it is in the open Ionian
+  // now in the Gulf of Taranto (on another of the chart's tiles, one her chart has not got).
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  assert.equal(x.host.seats.get(seat).state, 'bot');
+  const [e, n] = x.hs.projection.toEN(39.6, 17.2);
+  Object.assign(x.host.world.shipOf(seat), { e, n });
+  assert.equal(a.area.basin.readyLL(39.6, 17.2), false, 'her chart has no tiles there yet');
+  // Her next report: hers again, handed over as the host has her.
+  for (let i = 0; i < 20 && !a.st.taking; i++) await x.run(0.1);
+  assert.ok(a.st.taking, 'her run waits on the chart there');
+  assert.equal(x.host.seats.get(seat).state, 'human');
+  const t0 = a.session.time;
+  a.st.tick(1, x.ms += 1000);
+  assert.equal(a.session.time, t0, 'no steps meanwhile');
+  for (let i = 0; i < 40 && a.st.taking; i++) { await x.run(0.1); await sleep(20); }
+  assert.ok(!a.st.taking);
+  await x.run(5);
+  assert.equal(a.session.result, null, 'her run goes on');
+  assert.equal(x.host.seats.get(seat).state, 'human', 'and the host has her as his trainee\'s');
+  const there = x.host.world.shipOf(seat), d = apart(a.session.projection, a.session.own, x.hs.projection, there);
+  assert.ok(d < 60, `where the host has her: ${d.toFixed(1)} m`);
+  assert.ok(a.area.depthAt(a.session.own.e, a.session.own.n) > 100, 'in the gulf\'s depth on her chart');
+});
+
+test('shared sea: her ship handed back where her chart never comes ends her run, saying so', async () => {
+  const x = await sea({ seed: 50 });
+  let cut = false;
+  const base = ownFetch({ delay: 0 });
+  const a = x.join('g0', { fetchImpl: async (url) => (cut && /\/t\//.test(String(url)) ? { ok: false, status: 503 } : base(url)) });
+  x.hub.flush();
+  await x.begin();
+  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(10); }
   await x.run(3);
-  assert.notEqual(a.session.result?.kind, 'grounding', 'not aground in deep water');
+  cut = true;
+  const seat = a.st.seat.seat;
+  x.hostLink.emit('player-leave', { id: 'g0' });
+  const [e, n] = x.hs.projection.toEN(39.6, 17.2);
+  Object.assign(x.host.world.shipOf(seat), { e, n });
+  for (let i = 0; i < 40 && !a.session.result; i++) { await x.run(0.1); await sleep(10); }
+  assert.match(String(a.session.result?.text), /could not be loaded/);
 });
 
 test('shared sea: a newcomer never starts off the chart, though the fleet is at its edge', async () => {

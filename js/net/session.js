@@ -649,11 +649,15 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   function adoptTake(state) {
     if (!session) { take = state; return; }
     if (!frame.moves || !prepare) { session.adopt(frame.in(state)); return; }
-    const [lat, lon] = frame.room.toLatLon(state.e, state.n), mine = takeWait = Promise.resolve(prepare(lat, lon)).catch(() => false);
+    const [lat, lon] = frame.room.toLatLon(state.e, state.n), ready = prepare(lat, lon);
+    if (ready === true) { takeWait = null; session.adopt(frame.in(state)); return; }
+    // Her run waits (no steps, no reports) until it is: then her ship as the host had her, run on to now.
+    const mine = takeWait = Promise.resolve(ready).catch(() => false);
     mine.then((ok) => {
       if (takeWait !== mine || !session || session.result || closed) return;
       takeWait = null;
       if (ok) session.adopt(frame.in(state));
+      else end('The chart where the host has your ship could not be loaded: the exercise is over for this station.');
     });
   }
   let soundCursor = 0;
@@ -735,7 +739,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       ev.emit('start', {
         setup: m, seat,
         // `at`: where her run begins in the wire's frame, the ship she takes over under way if the host said (js/net/frame.js chartAt).
-        net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat, t0, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
+        // `start`: the ship she takes over under way if the host has said so by the time her run is made.
+      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
       });
     }
   }));
@@ -840,6 +845,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     get clock() { return clock; },
     get mirror() { return mirror; },
     get closed() { return closed; },
+    /** Whether her run waits on the chart round a ship she takes over (adoptTake). */
+    get taking() { return !!takeWait; },
     /**
      * Her session is made: from now its clock is the host's. `summary()` gives her debrief's summary
      * for the instructor's table (encodeDebrief) once her run is over; `prepare(lat, lon)` has her chart
@@ -898,6 +905,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
         else resendDebrief(dt);
         return 0;
       }
+      // A ship she takes over far off, her chart there still coming: her run waits for it.
+      if (takeWait) return 0;
       if (!clock.synced) return 0;
       const steps = clock.drive(session, nowMs);
       // Her ship's sound signals, for every other bridge (the host passes them on).
