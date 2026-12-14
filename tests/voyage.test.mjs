@@ -3,7 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createVoyageLog, memoryStore, idbStore, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE } from '../js/voyage.js';
-import { MED_PORTS } from '../js/areas/med.js';
+import { readFileSync } from 'node:fs';
+import { MED_PORTS, loadMed } from '../js/areas/med.js';
+import { createSession, STEP } from '../js/sim.js';
 
 const NM = 1852, KN = NM / 3600, RAD = Math.PI / 180;
 
@@ -114,4 +116,54 @@ test('voyage log pieces: UTC across days, ISO times, the distances, what an even
   assert.deepEqual((await st.all()).map((c) => c.fixes.length), [1]);
   // Every port named is in the Mediterranean (or at its gates).
   for (const p of MED_PORTS) assert.ok(p.lat > 30 && p.lat < 46 && p.lon > -6 && p.lon < 36, p.name);
+});
+
+/** fetch from the repository, as the page would. */
+const root = new URL('../', import.meta.url);
+const diskFetch = async (url) => {
+  try {
+    const b = readFileSync(new URL(url, root));
+    return { ok: true, status: 200, json: async () => JSON.parse(b), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) };
+  } catch { return { ok: false, status: 404 }; }
+};
+
+test('a passage sailed on the Mediterranean through many moves of the frame: her log runs on in latitude and longitude, never a jump', async () => {
+  const area = await loadMed({ fetchImpl: diskFetch, voyage: 'gibraltar-portsaid' });
+  const s = createSession(area, { seed: 5, density: 'light' });
+  const route = area.voyage.route;
+  const log = createVoyageLog({ ship: 'SEA CAT', voyage: { id: area.voyage.id, label: area.voyage.label }, ports: MED_PORTS, progress: (x) => x.scenario.progress(x.own) });
+  s.steering.setMode('auto');
+  s.setTelegraph(4);
+  let wp = 1, rebases = 0, frame = s.projection;
+  const hours = 48;
+  log.step(s);
+  for (let k = 0; s.time < hours * 3600 && !s.result; k++) {
+    // The tiles round her come as she sails (an hour at a time).
+    if (k % 14400 === 0) await new Promise((done) => setImmediate(done));
+    // Her autopilot on the plan's next waypoint (a minute at a time); the traffic kept out of her way.
+    if (k % 240 === 0) {
+      for (const t of [...s.traffic.ships]) if (t.alive !== false) s.traffic.remove(t.id);
+      const [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+      if (wp < route.length - 1 && gcNm(lat, lon, ...route[wp]) < 3) wp++;
+      const [la, lo] = route[wp];
+      s.steering.setTo((Math.atan2((lo - lon) * Math.cos(lat * Math.PI / 180), la - lat) * 180 / Math.PI + 360) % 360);
+    }
+    s.step(STEP);
+    if (s.projection !== frame) { rebases++; frame = s.projection; }
+    log.step(s);
+  }
+  assert.equal(s.result, null, s.result?.text);
+  await log.end();
+  const m = log.summary(), track = await log.track();
+  assert.ok(rebases >= 4, `${rebases} moves of the frame`);
+  assert.equal(m.fixes, hours * 60 + 1);
+  // What she ran is what the session ran (its own distance, in the frame of the moment).
+  assert.ok(Math.abs(m.distanceNm - s.stats.distance / 1852) < 0.01 * m.distanceNm, `${m.distanceNm} against ${s.stats.distance / 1852}`);
+  assert.ok(m.distanceNm > 50, `${m.distanceNm} NM`);
+  assert.ok(!log.entries.some((e) => /not sailed/.test(e.text)), 'no position taken');
+  for (let i = 1; i < track.length; i++) assert.ok(gcNm(track[i - 1][1], track[i - 1][2], track[i][1], track[i][2]) < 0.4, `fix ${i}`);
+  const [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n), last = track.at(-1);
+  assert.ok(gcNm(lat, lon, last[1], last[2]) < 0.01);
+  assert.ok(m.share > 0.2 && m.share < 0.6, `${m.share} made good`);
+  assert.ok(m.ports.length >= 2, 'the ports she passed');
 });
