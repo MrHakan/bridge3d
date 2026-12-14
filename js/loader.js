@@ -1,7 +1,8 @@
 // The loading screen. As the site opens it asks for a new version first and, when there is one, loads it
 // and starts it before the app runs, so nobody works in an old copy (or half of one) of the site. Then it
 // starts the app (main.js), and takes the screen away once the app is ready. A new version that takes
-// over after the app's scripts are asked for is caught by main.js (oneVersion there).
+// over while the app's scripts load is caught by main.js before it starts (oneVersion there): its HTML
+// and its version differ, or this page saw the takeover (<html data-taken-over>).
 
 /** The most the screen waits for the server's answer to "is there a new version?" (offline: at once). */
 export const CHECK_MS = 6000;
@@ -19,8 +20,8 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Someone at the controls from the first touch: a version found later waits for the next open (main.js,
 // registerWorker, reads this).
-for (const type of ['pointerdown', 'keydown']) {
-  addEventListener(type, () => { document.documentElement.dataset.used = '1'; }, { capture: true, once: true });
+for (const type of ['pointerdown', 'keydown', 'wheel']) {
+  addEventListener(type, () => { document.documentElement.dataset.used = '1'; }, { capture: true, once: true, passive: true });
 }
 
 function say(what, share = null) {
@@ -55,7 +56,11 @@ async function update() {
   // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this
   // page reloads into it whatever else happened, never runs the old one under it.
   let changed = false;
-  const taken = new Promise((done) => sw.addEventListener('controllerchange', () => { changed = true; done(true); }, { once: true }));
+  const taken = new Promise((done) => sw.addEventListener('controllerchange', () => {
+    changed = true;
+    document.documentElement.dataset.takenOver = '1';
+    done(true);
+  }, { once: true }));
   const reload = () => { location.reload(); return true; };
   const left = () => (changed ? reload() : false);
   const reg = await Promise.race([sw.getRegistration().catch(() => null), sleep(CHECK_MS).then(() => null)]);

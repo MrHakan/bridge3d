@@ -1559,6 +1559,11 @@ function padRelease(s) {
  * down give nothing until they change. While a dialog is open (the controls being set, a
  * briefing, a debrief) it gives no orders and holds nothing.
  */
+/** Someone is at the controls (a touch, a key, the mouse wheel, a controller's order): a new version waits for the next open (registerWorker). */
+function markUsed() {
+  document.documentElement.dataset.used = '1';
+}
+
 function pollPad(s) {
   const p = app.input.pad;
   const pad = p.enabled ? firstPad() : null;
@@ -1577,13 +1582,13 @@ function pollPad(s) {
     if (padLast.helm === null) padLast.helm = h;
     else if (h !== padLast.helm && (s.steering.mode === 'hand' || Math.abs(v * RUDDER_MAX - padLast.helm) >= WHEEL_TAKEOVER)) {
       padLast.helm = h;
-      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; }
+      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; markUsed(); }
     }
   }
   if (p.engineAxis >= 0 && p.engineAxis < pad.axes.length) {
     const v = axisValue(pad.axes[p.engineAxis], p.deadZone, p.engineInvert);
     const e = steadyStep(telegraphFromAxis, v, padLast.engine, ENGINE_MARGIN);
-    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; }
+    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; markUsed(); }
     padLast.engine = e;
   }
   const n = pad.buttons.length;
@@ -1596,7 +1601,7 @@ function pollPad(s) {
       const action = live ? app.input.actionOfButton(i) : null;
       padLast.acts[i] = action;
       // An order that opens a dialog (help) holds the rest of this reading too.
-      if (action) { order(action); live = !document.querySelector('dialog[open]'); }
+      if (action) { markUsed(); order(action); live = !document.querySelector('dialog[open]'); }
     } else {
       const a = padLast.acts[i];
       padLast.acts[i] = null;
@@ -2913,9 +2918,8 @@ async function registerWorker() {
   new PerformanceObserver(() => { lastTraffic = performance.now(); }).observe({ type: 'resource' });
   // Someone at the controls (from the loading screen on, js/loader.js; and from now, since registering can
   // wait behind an update still coming in): see the update below.
-  let fresh = !document.documentElement.dataset.used;
-  const used = () => { fresh = false; };
-  for (const type of ['pointerdown', 'keydown']) addEventListener(type, used, { capture: true, once: true });
+  for (const type of ['pointerdown', 'keydown', 'wheel']) addEventListener(type, markUsed, { capture: true, once: true, passive: true });
+  const fresh = () => !document.documentElement.dataset.used;
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
@@ -2934,7 +2938,7 @@ async function registerWorker() {
     // has used yet loses nothing by reloading. Once someone is at the controls, or the page is on a
     // multiplayer session, the new worker waits and the next open applies it.
     let applying = false;
-    const ready = () => fresh && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
+    const ready = () => fresh() && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
     const apply = async () => {
       if (applying || !ready()) return;
       applying = true;
@@ -2943,7 +2947,7 @@ async function registerWorker() {
       while (ready() && (document.readyState !== 'complete' || performance.now() - lastTraffic < 1500)) await new Promise((r) => setTimeout(r, 300));
       if (!ready()) { applying = false; return; }
       // Touched since it was asked: she keeps this version until the next open.
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (fresh && !app.net) location.reload(); }, { once: true });
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (fresh() && !app.net) location.reload(); }, { once: true });
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
     };
     apply();
@@ -3034,21 +3038,23 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
 }
 
 /**
- * This page and this main.js are one version. Not (a new version taken over by another tab while the page
- * loaded, so its scripts came from the new one): the page reloads into the version that serves it now,
- * once for each such pair; then it starts as it is.
+ * This page and its scripts are one version. Not (a new version taken over by another tab while the page
+ * loaded, so some of its scripts came from the new one: its HTML and this main.js differ, or the loading
+ * screen saw the takeover): the page reloads into the version that serves it now, once for each such
+ * pair; then it starts as it is.
  */
 function oneVersion() {
   const page = document.querySelector('.brand .version')?.textContent.trim().replace(/^v/, '');
-  if (!page || page === APP_VERSION) return true;
+  const takenOver = !!document.documentElement.dataset.takenOver;
+  if (!page || (page === APP_VERSION && !takenOver)) return true;
   try {
-    const key = `bridge3d.versions.${page}.${APP_VERSION}`;
+    const key = `bridge3d.versions.${page}.${APP_VERSION}${takenOver ? '.taken-over' : ''}`;
     if (sessionStorage.getItem(key)) return true;
     sessionStorage.setItem(key, '1');
   } catch {
     return true;
   }
-  console.warn(`[boot] page v${page}, app v${APP_VERSION}: reloading`);
+  console.warn(`[boot] page v${page}, app v${APP_VERSION}${takenOver ? ', a new version took over' : ''}: reloading`);
   location.reload();
   return false;
 }

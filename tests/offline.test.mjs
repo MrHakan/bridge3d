@@ -104,7 +104,11 @@ test('one version everywhere', () => {
   const pkg = JSON.parse(read('package.json')).version;
   assert.equal(sw.match(/APP_VERSION = '([^']+)'/)[1], pkg);
   assert.equal(read('js/main.js').match(/APP_VERSION = '([^']+)'/)[1], pkg);
-  assert.match(read('index.html'), new RegExp(`v${pkg.replace(/\./g, '\\.')}<`));
+  // The header's version is the page's (main.js holds its scripts to it before it starts), and the
+  // loading screen's.
+  const v = pkg.replace(/\./g, '\\.');
+  assert.match(read('index.html'), new RegExp(`<h1 class="brand">Bridge 3D <span class="version">v${v}</span></h1>`));
+  assert.match(read('index.html'), new RegExp(`<div class="boot-head"><span>[^<]*</span><span>v${v}</span></div>`));
 });
 
 // Outbound links a reader may follow in a new tab (nothing the app loads itself).

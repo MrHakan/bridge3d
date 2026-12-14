@@ -998,13 +998,11 @@ try {
       const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       await ctx2.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
       const mixed = await ctx2.newPage();
-      let mixedLoads = 0;
-      mixed.on('load', () => { mixedLoads++; });
       mixed.on('pageerror', (e) => errs.push(`pageerror (mixed): ${e.message}`));
       try {
         await mixed.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
         await ready(mixed);
-        assert.equal(mixedLoads, 2, 'reloaded once, then started');
+        assert.equal(await mixed.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded once, then started');
         assert.equal(await mixed.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.versions.0.0.1.'))), true);
       } finally {
         srv.override('/index.html', null);
@@ -2479,8 +2477,14 @@ try {
     await page.evaluate(() => { bridge3d.session.own.helm = 10; });
     await page.keyboard.press('x');
     assert.equal((await st()).helm, 10, 'X is no longer midships');
-    await page.evaluate(() => { testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
+    // (A controller's order is someone at the controls too: a new version waits for the next open.)
+    await page.evaluate(() => { delete document.documentElement.dataset.used; testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
     await page.waitForFunction(() => bridge3d.session.own.helm === 18 && bridge3d.session.own.telegraph === 2, null, { timeout: T(3000) });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.used), '1', 'the controller\'s order marks the page in use');
+    await page.evaluate(() => { delete document.documentElement.dataset.used; });
+    await page.mouse.move(400, 300);
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction(() => document.documentElement.dataset.used === '1', null, { timeout: T(3000) });
     await page.evaluate(() => { testPad.axes[1] = 0; });
     await page.waitForFunction(() => bridge3d.session.own.telegraph === 0, null, { timeout: T(3000) });
     // The axes act only when they move: a key order stands while the wheel rests.
