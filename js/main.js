@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.21.0';
+export const APP_VERSION = '0.21.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1565,6 +1565,11 @@ function padRelease(s) {
   }
 }
 
+/** Someone is at the controls (a touch, a key, the mouse wheel, a controller's order): a new version waits for the next open (registerWorker). */
+function markUsed() {
+  document.documentElement.dataset.used = '1';
+}
+
 /**
  * Reads the controller: an axis gives its order when it moves (so the keys and the screen
  * still work while it rests), a button its order when pressed. A controller new to the page
@@ -1572,11 +1577,6 @@ function padRelease(s) {
  * down give nothing until they change. While a dialog is open (the controls being set, a
  * briefing, a debrief) it gives no orders and holds nothing.
  */
-/** Someone is at the controls (a touch, a key, the mouse wheel, a controller's order): a new version waits for the next open (registerWorker). */
-function markUsed() {
-  document.documentElement.dataset.used = '1';
-}
-
 function pollPad(s) {
   const p = app.input.pad;
   const pad = p.enabled ? firstPad() : null;
@@ -2114,7 +2114,9 @@ function paintInstructor(force = false, now = performance.now()) {
   $('#ov-end').textContent = ended ? 'Exercise ended' : 'End exercise';
 
   // The cards: made again when a seat comes, goes or changes; else their readouts are written in.
-  const key = cards.map((c) => `${c.seat}:${c.state}:${c.name}:${c.ship}`).join('|');
+  // (Her passage made: on a voyage's cards only; null for every card in free sailing.)
+  const voyaging = cards.some((c) => c.made !== null && c.made !== undefined);
+  const key = `${voyaging}|` + cards.map((c) => `${c.seat}:${c.state}:${c.name}:${c.ship}`).join('|');
   const list = $('#ov-cards');
   if (key !== instructor.cardsKey) {
     instructor.cardsKey = key;
@@ -2128,7 +2130,7 @@ function paintInstructor(force = false, now = performance.now()) {
         <dl class="ov-read mono">
           <dt>HDG</dt><dd data-k="hdg"></dd><dt>SOG</dt><dd data-k="sog"></dd><dt>COG</dt><dd data-k="cog"></dd>
           <dt>Rudder</dt><dd data-k="rudder"></dd><dt>Engine</dt><dd data-k="telegraph"></dd><dt>Steering</dt><dd data-k="steering"></dd>
-          <dt>UKC</dt><dd data-k="ukc"></dd><dt>Passage</dt><dd data-k="made"></dd>
+          <dt>UKC</dt><dd data-k="ukc"></dd>${voyaging ? '<dt>Passage</dt><dd data-k="made"></dd>' : ''}
         </dl>
         <div class="ov-mob">
           <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
@@ -2613,9 +2615,10 @@ function showVoyageLog(s) {
   if (sec.hidden) return;
   $('#voyage-export-msg').hidden = true;
   const m = log.summary(), h = Math.floor(m.duration / 3600), min = Math.floor((m.duration % 3600) / 60);
+  const passed = m.ports.filter((p) => !p.left);
   $('#voyage-summary').textContent = `${m.voyage}: ${m.distanceNm.toFixed(1)} NM in ${h} h ${String(min).padStart(2, '0')} min, average ${m.avgKn.toFixed(1)} kn`
     + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
-    + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`
+    + `${passed.length ? ` Ports passed: ${passed.map((p) => p.name).join(', ')}.` : ''}`
     + `${m.off.length ? ` Off ${m.off.map((p) => p.name).join(', ')} now.` : ''}`;
 }
 
@@ -2631,7 +2634,9 @@ async function exportVoyage(kind) {
   } catch (err) {
     // Part of a voyage is not given as the whole of it; said beside the buttons (the debrief is over the page's status).
     console.warn('[voyage]', err);
-    msg.textContent = 'The voyage log could not be read back from the browser\'s storage. Try the export again.';
+    msg.textContent = err?.lost
+      ? 'Part of the voyage log was lost from the browser\'s storage (a newer bridge3d page took it over): it cannot be exported whole.'
+      : 'The voyage log could not be read back from the browser\'s storage. Try the export again.';
     msg.hidden = false;
     return;
   }
@@ -3180,4 +3185,7 @@ function oneVersion() {
   return false;
 }
 
-if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
+// (A takeover the loading screen heard and is still marking, js/loader.js: its mark waited for, then read.)
+Promise.resolve(globalThis.bridge3dMarking).then(() => {
+  if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));
+});

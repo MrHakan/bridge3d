@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession, STEP, WARPS } from '../js/sim.js';
-import { MSG, MAX_SEATS, seatId, encodeHello, encodeSetup, decodeSetup, decodeHello, decodeCmd, encodeCmd, decodeSeats, encodeSeats, NET_VERSION } from '../js/net/codec.js';
+import { MSG, MAX_SEATS, seatId, encodeHello, encodeSetup, decodeSetup, decodeHello, decodeCmd, encodeCmd, decodeSeats, encodeSeats, encodeEnd, decodeEnd, NET_VERSION } from '../js/net/codec.js';
 import { createNetHost, createNetStation, RATES } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
 
@@ -86,6 +86,14 @@ test('net codec: the set-up, seats, hello and the host\'s word round trip and re
   assert.equal(decodeCmd(wire(encodeCmd({ kind: 'strike', with: -11, text: 'Collision with A.' }))).with, -11);
   const many = wire(encodeSeats(seats)).s[0];
   assert.equal(decodeSeats({ s: Array.from({ length: MAX_SEATS + 1 }, (_, i) => ({ ...many, seat: i, id: seatId(i) })) }), null, 'no more than the seats there are');
+  // The host's verdict on a ship out, with the roster and with the end; a word without it as before.
+  const out = { ...seats[0], state: 'out', hit: { with: -11, text: 'Collision with A.' } };
+  assert.deepEqual(decodeSeats(wire(encodeSeats([out])))[0].hit, { with: -11, text: 'Collision with A.' });
+  assert.equal(decodeSeats(wire(encodeSeats([{ ...out, hit: { with: 'x', text: 'y' } }])))[0].hit, undefined, 'none that is not a ship');
+  assert.equal(decodeSeats({ s: [{ ...wire(encodeSeats([out])).s[0], hit: { w: 0, t: 'x' } }] }), null);
+  assert.deepEqual(decodeEnd(wire(encodeEnd({ text: 'Over.', hits: [[2, 7, 'Collision with B.']] }))), { text: 'Over.', hits: [{ seat: 2, with: 7, text: 'Collision with B.' }] });
+  assert.deepEqual(decodeEnd({ text: 'Over.' }), { text: 'Over.', hits: [] });
+  for (const h of [[[MAX_SEATS, 7, 'x']], [[0, 0, 'x']], [[0, 7]], 'x']) assert.equal(decodeEnd({ text: 'Over.', h }), null, JSON.stringify(h));
 });
 
 test('net muster: stations get seats and identities; a station hears the set-up from the host only; a full exercise says so', () => {
