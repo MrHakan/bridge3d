@@ -9,7 +9,8 @@
    Layouts: the full bridge (all four) or one station filling the screen.
    ========================================================================== */
 
-import { MED_VOYAGES } from './areas/med.js';
+import { MED_VOYAGES, MED_PORTS, findVoyage } from './areas/med.js';
+import { createVoyageLog, idbStore, pruneVoyages, voyageId } from './voyage.js';
 import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
@@ -58,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.20.2';
+export const APP_VERSION = '0.21.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -269,6 +270,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
   });
   app.session = session;
+  startVoyageLog(session, area, opts, net);
   // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
   app.anchorOpen = false;
   const guideSh = session.anchorBerth ? Math.round(session.anchors.scopeGuide(session.anchorBerth.depth) / SHACKLE) : 6;
@@ -422,6 +424,7 @@ function bindExercise() {
     app.debriefPaused = null;
     if (paused && paused === app.session && !paused.result && !document.querySelector('dialog[open]')) pause(false);
   });
+  for (const b of document.querySelectorAll('[data-voyage-export]')) b.addEventListener('click', () => exportVoyage(b.dataset.voyageExport));
   $('#btn-again').addEventListener('click', async () => { if (app.net) return; app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   bindReplay();
 }
@@ -1664,6 +1667,7 @@ function frame() {
   if (net?.station && net.session === s) { net.station.tick(dt, now); showHostClock(s); }
   else s.advance(dt);
   if (net?.host && net.session === s) net.host.tick(dt);
+  if (app.voyage?.session === s) app.voyage.step(s);
   playFog(s);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
@@ -2124,7 +2128,7 @@ function paintInstructor(force = false, now = performance.now()) {
         <dl class="ov-read mono">
           <dt>HDG</dt><dd data-k="hdg"></dd><dt>SOG</dt><dd data-k="sog"></dd><dt>COG</dt><dd data-k="cog"></dd>
           <dt>Rudder</dt><dd data-k="rudder"></dd><dt>Engine</dt><dd data-k="telegraph"></dd><dt>Steering</dt><dd data-k="steering"></dd>
-          <dt>UKC</dt><dd data-k="ukc"></dd>
+          <dt>UKC</dt><dd data-k="ukc"></dd><dt>Passage</dt><dd data-k="made"></dd>
         </dl>
         <div class="ov-mob">
           <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
@@ -2573,6 +2577,74 @@ function debriefSummary(s) {
   return { time: s.result?.time ?? s.time, distance: s.stats.distance, closest: s.stats.closest, minUkc: s.stats.minUkc, rows: judge(s).rows };
 }
 
+/* ── Voyage log ───────────────────────────────────────────────────────── */
+
+/**
+ * Her voyage log on the Mediterranean (js/voyage.js): her own, whichever bridge she is, kept as she
+ * sails (a passage of days); the last voyage's let go as a new one begins.
+ */
+function startVoyageLog(session, area, opts, net) {
+  const was = app.voyage;
+  app.voyage = null;
+  if (was) { was.end(); was.discard(); }
+  if (area.id !== 'med' || session.familiarise) return;
+  if (!app.voyagePruned) { app.voyagePruned = true; pruneVoyages(); }
+  const voyage = findVoyage(opts.voyage);
+  // One clock for every bridge of an exercise: the host's day and hour (a station joining under way
+  // begins her run at the host's time net.t0, on the host's date).
+  const log = createVoyageLog({
+    ship: net?.name ?? session.own.spec?.name ?? session.own.spec?.label ?? 'Own ship', voyage: { id: voyage.id, label: voyage.label },
+    utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0), date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
+    progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null,
+    // Her passage made: her run ended by it (js/sim.js), not her being near its end with a person in the water.
+    arrived: voyage.route ? (s) => s.result?.passage === true : null,
+    // Her run over, the log reads her record on till the result's own frame's alerts are noted in it.
+    closed: (s) => !!s.recordClosed,
+    store: idbStore(voyageId(session.seed))
+  });
+  log.session = session;
+  app.voyage = log;
+}
+
+/** The voyage log's part of the debrief: what she has sailed, and its exports. */
+function showVoyageLog(s) {
+  const sec = $('#voyage-sec'), log = app.voyage;
+  sec.hidden = !(log && log.session === s);
+  if (sec.hidden) return;
+  $('#voyage-export-msg').hidden = true;
+  const m = log.summary(), h = Math.floor(m.duration / 3600), min = Math.floor((m.duration % 3600) / 60);
+  $('#voyage-summary').textContent = `${m.voyage}: ${m.distanceNm.toFixed(1)} NM in ${h} h ${String(min).padStart(2, '0')} min, average ${m.avgKn.toFixed(1)} kn`
+    + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
+    + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`
+    + `${m.off.length ? ` Off ${m.off.map((p) => p.name).join(', ')} now.` : ''}`;
+}
+
+/** A voyage log export downloaded: her track (GPX) or her log (text). */
+async function exportVoyage(kind) {
+  const log = app.voyage;
+  if (!log) return;
+  let body;
+  const msg = $('#voyage-export-msg');
+  msg.hidden = true;
+  try {
+    body = kind === 'gpx' ? await log.gpxText() : await log.logText();
+  } catch (err) {
+    // Part of a voyage is not given as the whole of it; said beside the buttons (the debrief is over the page's status).
+    console.warn('[voyage]', err);
+    msg.textContent = 'The voyage log could not be read back from the browser\'s storage. Try the export again.';
+    msg.hidden = false;
+    return;
+  }
+  const name = `${log.ship}-${log.voyage.id}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: kind === 'gpx' ? 'application/gpx+xml' : 'text/plain' }));
+  a.download = `${name}.${kind === 'gpx' ? 'gpx' : 'txt'}`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** The debrief: what happened, the criteria, the encounters, and the replay to go back over it. */
 function showDebrief() {
   const s = app.session;
@@ -2613,6 +2685,7 @@ function showDebrief() {
   const slider = $('#replay-time');
   slider.min = String(Math.floor(kept));
   slider.max = String(Math.ceil(s.record.duration));
+  showVoyageLog(s);
   if (!dlg.open) dlg.showModal();
   replay.view = null;
   setReplayTime(s.record.duration);

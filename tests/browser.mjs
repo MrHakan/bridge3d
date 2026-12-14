@@ -1,7 +1,7 @@
 // Browser flows: setup dialog, both areas, ECDIS/radar/3D rendering, controls, layouts and offline start.
 // Run with `npm run test:browser`; set BROWSER_EXECUTABLE_PATH to use a cached Chromium.
 import { chromium } from 'playwright';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
 
@@ -1712,6 +1712,50 @@ try {
     // The frame's origin is put on the rebase grid (js/rebase.js), within a tenth of a degree of where asked.
     assert.ok(Math.abs(moved.origin.lat - 37.2) < 0.1 && Math.abs(moved.origin.lon - 11.2) < 0.1 && moved.lights > 5 && moved.failed === false, JSON.stringify(moved));
     assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 8);
+    // Her voyage log (js/voyage.js), kept in latitude and longitude through the move; in the debrief, and exported.
+    const vlog = await page.evaluate(() => { const v = bridge3d.voyage; return { on: v?.session === bridge3d.session, fixes: v?.fixes, nm: v?.distanceNm, voyage: v?.voyage.id }; });
+    assert.ok(vlog.on && vlog.fixes >= 1 && vlog.nm < 5 && vlog.voyage === 'gibraltar-portsaid', JSON.stringify(vlog));
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]');
+    assert.equal(await page.isVisible('#voyage-sec'), true);
+    assert.match(await page.textContent('#voyage-summary'), /^Passage: Gibraltar to Port Said: \d+\.\d NM in \d+ h \d\d min, average [\d.]+ kn, \d+% of the passage made good\./);
+    const [gpx] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="gpx"]')]);
+    assert.match(gpx.suggestedFilename(), /\.gpx$/);
+    const gpxText = readFileSync(await gpx.path(), 'utf8');
+    assert.match(gpxText, /<gpx version="1\.1"[^>]*>[\s\S]*<trkpt lat="3\d(\.\d+)?" lon="-?\d+(\.\d+)?"><time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ<\/time>/);
+    const [txt] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="txt"]')]);
+    assert.match(readFileSync(await txt.path(), 'utf8'), /^Voyage log — .+\nPassage: Gibraltar to Port Said\nBegan Day 1 \d{4} UTC/);
+    // An export the storage will not give back whole: said beside the buttons, nothing downloaded.
+    let more = 0;
+    const count = () => { more++; };
+    page.on('download', count);
+    await page.evaluate(() => { const v = bridge3d.voyage; v.realTrack = v.track; v.track = async () => { throw new Error('read refused'); }; });
+    await page.click('[data-voyage-export="gpx"]');
+    await page.waitForSelector('#voyage-export-msg:not([hidden])', { timeout: T(5000) });
+    assert.match(await page.textContent('#voyage-export-msg'), /could not be read back/);
+    assert.equal(await page.evaluate(() => { const r = document.querySelector('#voyage-export-msg').getBoundingClientRect(); return document.querySelector('#voyage-sec').contains(document.elementFromPoint(r.left + 2, r.top + r.height / 2)); }), true);
+    page.off('download', count);
+    assert.equal(more, 0);
+    // Her chunk stored, then the database wanted by a newer version: the voyage read into memory, the export whole.
+    const kept = await page.evaluate(async () => {
+      const v = bridge3d.voyage;
+      v.track = v.realTrack;
+      await v.end();
+      const fixes = v.fixes;
+      await new Promise((res, rej) => {
+        const r = indexedDB.open('bridge3d-voyage', 2);
+        r.onsuccess = () => { r.result.close(); res(); };
+        r.onerror = () => rej(r.error);
+      });
+      const again = await v.track();
+      await new Promise((res) => { const d = indexedDB.deleteDatabase('bridge3d-voyage'); d.onsuccess = d.onerror = d.onblocked = res; });
+      return { fixes, again: again.length };
+    });
+    assert.ok(kept.fixes >= 1 && kept.again === kept.fixes, JSON.stringify(kept));
+    const [gpx2] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="gpx"]')]);
+    assert.equal((readFileSync(await gpx2.path(), 'utf8').match(/<trkpt /g) ?? []).length, kept.fixes);
+    assert.equal(await page.isHidden('#voyage-export-msg'), true);
+    await page.click('#result form[method="dialog"] button');
   });
 
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {

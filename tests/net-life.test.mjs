@@ -126,6 +126,8 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   const onHost = x.host.world.shipOf(seat.seat);
   assert.ok(gap(b.session.own, onHost) < 5, 'and her ship where the host had her');
   assert.ok(b.session.record.events.some((e) => /Taken over from the host/.test(e.text)), 'noted in her record');
+  // (Counted: her voyage log breaks her track there, however short the jump.)
+  assert.equal(b.session.adopted, 1);
   x.run(10);
   assert.ok(gap(b.session.own, onHost) < 30, 'her reports taken again (the referee started afresh)');
   assert.equal(onHost.net.strikes, 0);
@@ -527,4 +529,83 @@ test('net life: a peer the referee barred does not get round it with a reload', 
   assert.equal(seats.rejoin('a2', 'h1', 'h2'), null);
   assert.ok(seats.barred('a2'), 'her new link is barred too');
   assert.equal(seats.claim('a2'), null);
+});
+
+test('net life: a station quiet as her run ends, her seat released, then back with her result: her seat hers again and read out with it', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // Her link down across her arrival: her run ends by her passage made, the host takes her for gone.
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  a.session.scenario.done = (o) => o === a.session.own;
+  x.run(12);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+  assert.equal(told.length, 0);
+  // Her link back: her result again, and it is taken.
+  x.hub.drop = null;
+  x.run(8);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  assert.equal(x.host.seats.get(seat.seat).peer, 'g0');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].seat, seat.seat);
+  assert.equal(told[0].result.passage, true);
+});
+
+for (const away of [false, true]) {
+  test(`net life: her debrief lost${away ? ' across a link down, her ship released to the host' : ''}, then the host's own verdict puts her out: she sends it until the roster says the host has it`, () => {
+    const x = exercise();
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    // Her first debrief lost (or all she sends, her link down).
+    let lost = 0;
+    x.hub.drop = (m) => (away ? m.to === 'g0' || m.from === 'g0' : m.from === 'g0' && m.type === 'b3d:debrief' && lost++ === 0);
+    a.session.scenario.done = (o) => o === a.session.own;
+    x.run(away ? 12 : 0.5);
+    assert.equal(a.session.result?.passage, true, a.session.result?.text);
+    if (away) assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+    // The host's own verdict on her ship (a collision in its world): out, no debrief of hers yet.
+    const hits = x.host.world.collisions;
+    let once = true;
+    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+    x.run(1);
+    assert.equal(x.host.seats.get(seat.seat).state, 'out');
+    assert.equal(told.length, 0);
+    x.hub.drop = null;
+    x.run(8);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].result.passage, true);
+    assert.equal(a.st.seat.debriefed, true);
+    assert.equal(x.host.seats.get(seat.seat).peer, 'g0');
+  });
+}
+
+test('net life: a link down both ways till she takes the host for gone: her own end of it does not put her kept ship out', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(HOST_GONE_S + 5);
+  assert.equal(a.session.result?.kind, 'ended', a.session.result?.text);
+  assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+  x.hub.drop = null;
+  x.run(8);
+  assert.equal(told.length, 0);
+  assert.equal(x.host.seats.get(seat.seat).state, 'bot', 'kept for her to come back to');
 });

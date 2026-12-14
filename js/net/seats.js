@@ -123,6 +123,19 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     },
     /** The seat's run is over (a collision, grounding or the like): her ship stays where she is. */
     out(seat) { const s = seats[seat]; if (s) s.state = 'out'; return s ?? null; },
+    /**
+     * A link the host took for gone, back: the seat it kept for her (the host steering it, or out since),
+     * hers again (one steered by the host is hers to take; one out stays out). Null if none.
+     */
+    reclaim(peer) {
+      if (peer == null || barred.has(peer) || api.byPeer(peer)) return null;
+      const s = seats.find((x) => (x.state === 'bot' || x.state === 'out') && x.lastPeer === peer);
+      if (!s) return null;
+      if (s.state === 'bot') return take(s, peer, s.rejoinHash);
+      s.peer = peer;
+      s.lastPeer = null;
+      return s;
+    },
     /** What every station is told of the seats (no peers, no rejoin hashes). */
     public() {
       return seats.filter((s) => s.state !== 'free').map((s) => ({

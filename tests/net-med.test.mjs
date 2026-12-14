@@ -68,7 +68,8 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   };
   x.begin = async () => {
     hub.flush();
-    x.hs = createSession(hostArea, { seed, ...OPTS, net: host.prepare(), ...MOVES });
+    x.prep = host.prepare();
+    x.hs = createSession(hostArea, { seed, ...OPTS, net: x.prep, ...MOVES });
     host.begin(x.hs);
     hub.flush();
     for (const s of x.stations) await x.attach(s);
@@ -171,6 +172,8 @@ test('shared sea: every station moves its own frame, and each sees the other whe
   // The host's world has her where her station has her (a report's age at most).
   assert.ok(apart(x.hs.projection, onHost, a.session.projection, a.session.own) < 40, `host's world vs her station: ${apart(x.hs.projection, onHost, a.session.projection, a.session.own).toFixed(1)} m`);
   assert.equal(onHost.net.strikes, 0, 'her reports all taken');
+  // Free sailing: no passage to make good on the instructor's cards.
+  assert.deepEqual(x.host.cards().map((c) => c.made), [null, null]);
   // Her mirror has the instructor's ship where the instructor's session has her.
   const hostShip = a.session.traffic.byId(seatId(x.host.seats.list.find((s) => s.role === 'instructor').seat));
   assert.ok(hostShip, 'the instructor\'s ship in her traffic');
@@ -397,4 +400,37 @@ test('shared sea: the host\'s set-up message names the voyage; another area\'s n
   a.link.on(MSG.setup, (d) => seen.push(d));
   x.hub.flush();
   assert.ok(seen.length && seen[0].vy === VOYAGE && isRoomFrame(seen[0].fr));
+  // The exercise's date, every bridge's voyage log on the one calendar.
+  assert.match(seen[0].d0, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(decodeSetup(seen[0]).d0, seen[0].d0);
+  assert.equal(decodeSetup({ ...seen[0], d0: 'tomorrow' }), null);
+  // Only a real day of the calendar.
+  for (const d0 of ['2026-13-01', '2026-02-30', '2026-00-10']) assert.equal(decodeSetup({ ...seen[0], d0 }), null, d0);
+  assert.equal(decodeSetup({ ...seen[0], d0: '2028-02-29' }).d0, '2028-02-29');
+});
+
+test('shared sea: on a passage the instructor\'s cards show each ship\'s passage made good, as her own bridge reckons it', async () => {
+  const x = await sea({ voyage: 'gibraltar-portsaid' });
+  const a = x.join('g0');
+  x.hub.flush();
+  await x.begin();
+  x.hs.setTelegraph(4);
+  a.session.setTelegraph(4);
+  // Her voyage log's clock the host's: its date, and her run's start at the host's time.
+  assert.equal(a.start.net.date0, x.prep.date0);
+  assert.match(x.prep.date0, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(a.start.net.t0, a.start.setup.k * 0.25);
+  await x.run(60);
+  // (A station's start may be astern of the passage's first waypoint: nothing made good yet.)
+  for (const c of x.host.cards()) {
+    const own = c.mine ? x.hs : a.session, mine = own.scenario.progress(own.own);
+    assert.ok(c.made >= 0 && c.made < 0.01 && Math.abs(c.made - mine) < 1e-4 && (!c.mine || c.made > 0), `${c.name}: ${c.made} vs ${mine}`);
+  }
+  // Her run ended by her passage made (her bridge's word, in her debrief): her card whole, wherever the host reckons her.
+  const done = a.session.scenario.done;
+  a.session.scenario.done = (o) => o === a.session.own || done(o);
+  await x.run(2);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  const cards = x.host.cards();
+  assert.deepEqual(cards.map((c) => [c.mine, c.made === 1]), [[true, false], [false, true]], JSON.stringify(cards.map((c) => c.made)));
 });

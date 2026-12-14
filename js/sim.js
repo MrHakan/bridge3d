@@ -725,7 +725,8 @@ export function createSession(area, opts = {}) {
         return finish('success', `Brought up at anchor, ${Math.round(Math.hypot(up.e - s.anchorBerth.e, up.n - s.anchorBerth.n))} m from the centre of ${s.anchorBerth.name}; the anchor held ${ANCHOR_GUIDE.holdS / 60} minutes.`);
       }
     }
-    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`);
+    // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
+    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`).passage = true;
     return null;
   }
 
@@ -790,6 +791,8 @@ export function createSession(area, opts = {}) {
     s.steering.setMode('auto');
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'note', 'Taken over from the host, on the autopilot.');
+    // (How many times: her voyage log breaks her track at each, however short the jump.)
+    s.adopted = (s.adopted ?? 0) + 1;
     return true;
   };
 

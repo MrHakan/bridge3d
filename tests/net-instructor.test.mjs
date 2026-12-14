@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
-import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn } from '../js/net/codec.js';
-import { createNetHost, createNetStation } from '../js/net/session.js';
+import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn, NET_VERSION, decodeHello } from '../js/net/codec.js';
+import { createNetHost, createNetStation, passageMade } from '../js/net/session.js';
 import { fitView, holds, cardReadout, canMob, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
 
@@ -90,7 +90,24 @@ test('instructor overview: the view holds every ship with water round her, at th
 
 test('instructor cards: readouts as the panel shows them; a man overboard only on a bridge, in the run', () => {
   const r = cardReadout({ e: 0, n: 0, heading: 5.4, sog: 12 * KN, cog: 359.6, ukc: 4.26, state: 'human', controls: { rudder: -10, telegraph: 2, steerMode: 'auto', setHeading: 90 } });
-  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', state: 'On the bridge' });
+  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', made: '—', state: 'On the bridge' });
+  assert.equal(cardReadout({ e: 0, n: 0, made: 0.4271 }).made, '42%');
+  assert.equal(cardReadout({ e: 0, n: 0, made: 1 }).made, 'Complete');
+  // Short of the passage's end (projected to it, or her run over elsewhere): not complete.
+  assert.equal(cardReadout({ e: 0, n: 0, made: 0.999, over: true }).made, '99%');
+  // Her card whole only by her own bridge's word (her run ended by the passage made), never by where she is reckoned.
+  const sc = { done: (o) => o.e >= 1000, progress: (o) => Math.max(0, Math.min(1, o.e / 1000)) };
+  assert.equal(passageMade(sc, { e: 900, n: 0 }), 0.9);
+  assert.equal(passageMade(sc, { e: 1200, n: 0 }), 0.999);
+  assert.equal(passageMade(sc, { e: 999.9, n: 0 }, true), 1);
+  // Her debrief carries it.
+  assert.deepEqual(decodeDebrief(encodeDebrief({ kind: 'success', text: 'Med: transit complete.', passage: true })).result, { kind: 'success', text: 'Med: transit complete.', passage: true });
+  assert.deepEqual(decodeDebrief(encodeDebrief({ kind: 'success', text: 'Person recovered.' })).result, { kind: 'success', text: 'Person recovered.' });
+  assert.equal(decodeDebrief({ result: { kind: 'success', text: 'x', p: 2 } }), null);
+  assert.equal(decodeDebrief({ result: { kind: 'mob-lost', text: 'x', p: 1 } }).result.passage, undefined);
+  // A station of the protocol before it (whose debrief never says so) is told to reload, not seated.
+  assert.equal(NET_VERSION, 11);
+  assert.deepEqual(decodeHello({ v: 10, ship: 'ferry', loading: 'loaded', name: '' }), { mismatch: true });
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

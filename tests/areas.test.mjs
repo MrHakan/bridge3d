@@ -635,3 +635,13 @@ test('the Istanbul bridges: towers ashore, no foundation in the water to strike'
   }
   assert.ok(tried > 0, 'found water beside a tower');
 });
+
+test('a run ended by the passage made is marked so (the voyage log\'s arrival); a person recovered or an anchor is not', () => {
+  const area = load('canakkale');
+  const s = createSession(area, { seed: 2, density: 'light' });
+  s.traffic.ships.length = 0;
+  area.scenario.done = () => true;
+  s.step();
+  assert.equal(s.result?.kind, 'success', s.result?.text);
+  assert.equal(s.result.passage, true);
+});

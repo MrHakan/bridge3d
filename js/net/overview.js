@@ -82,6 +82,8 @@ export function cardReadout(c) {
     telegraph: k && Number.isFinite(k.telegraph) ? TELEGRAPH_LABEL.get(Math.round(k.telegraph)) ?? String(k.telegraph) : '—',
     steering: steer ? (k.steerMode === 'auto' && Number.isFinite(k.setHeading) ? `${steer} ${deg(k.setHeading)}` : steer) : '—',
     ukc: has && Number.isFinite(c.ukc) ? `${(Math.abs(c.ukc) < 0.05 ? 0 : c.ukc).toFixed(1)} m` : '—',
+    // Her passage made good (a voyage with a plan), whole per cent; complete once she is at its end (1).
+    made: has && Number.isFinite(c.made) ? (c.made >= 1 ? 'Complete' : `${Math.floor(c.made * 100)}%`) : '—',
     state: SEAT_WORDS[c?.state] ?? String(c?.state ?? '—')
   };
 }

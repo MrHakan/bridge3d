@@ -141,13 +141,30 @@ function emitter() {
  * @param {{ship:string, loading:string, name:string}} p.me the instructor's own ship
  * @param {() => number} [p.now] the page's clock in ms (the tests give their own)
  */
+/**
+ * A ship's passage made good for the instructor's card: whole (1) once her run has ended by it (`passage`:
+ * her own bridge's word, js/sim.js, in her debrief), never from where she is reckoned; else her share
+ * along it, short of the whole.
+ */
+export function passageMade(scenario, ship, passage = false) {
+  return passage ? 1 : Math.min(scenario.progress(ship), 0.999);
+}
+
 export function createNetHost(link, { area, areaId, seed, opts: given, me, now = () => globalThis.performance?.now?.() ?? Date.now() }) {
   const ev = emitter();
   // The conditions as they are now: the instructor's weather injects change them, and a station that
   // joins later starts in them.
   const opts = { ...given };
+  /** The exercise's date (UTC, YYYY-MM-DD), every bridge's on a shared sea: its voyage logs' one calendar. */
+  const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
+  /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
+  function madeOf(seat, ship) {
+    if (!area.voyage?.route || !area.scenario?.progress) return null;
+    const result = seat === mine ? session?.result : debriefs.get(seat.seat)?.result;
+    return passageMade(area.scenario, ship, result?.passage === true);
+  }
   const lastCall = new Map();
   const soundBudget = new Map();
   let ended = false, soundCursor = 0;
@@ -170,7 +187,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // On a sea whose frame moves with each ship (js/net/frame.js), the wire's is the frame the room opened in.
   const frame = createWireFrame(area.scenario?.rebases && area.projection ? area.projection : null);
   /** The seats as the stations are told of them: their starts in the wire's frame. */
-  const wireSeats = () => seats.public().map((s) => (s.start ? { ...s, start: frame.out(s.start) } : s));
+  // (`debriefed`: her debrief is the host's, the word her station stops sending it on.)
+  const wireSeats = () => seats.public().map((s) => ({ ...s, ...(s.start ? { start: frame.out(s.start) } : {}), ...(debriefs.has(s.seat) ? { debriefed: true } : {}) }));
   const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
   let sendClock = 0, acc = 0;
@@ -181,7 +199,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const setupFor = (seat) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
     w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
-    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {})
+    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr, d0: date0 } : {})
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -520,14 +538,22 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     else if (world) sendFull(from.id);
   }));
   offs.push(link.on(MSG.debrief, (data, from) => {
-    const seat = seatOf(from);
+    let seat = seatOf(from);
     const m = decodeDebrief(data);
+    // Her link back with her result, her seat still kept for her (released while she was quiet, steered
+    // by the host or out since): hers again, to read out (her debrief kept, her run's end with it).
+    // (Not on her own end of a run she took the host for gone in: her ship kept for her, she may come back
+    // for it, unless the host has ended the exercise.)
+    if (!seat && m && world && !closed && (m.result.kind !== 'ended' || ended)) seat = seats.reclaim(from?.id);
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
-    // Her result again: the roster that shows her out went missing.
-    if (debriefs.has(seat.seat)) { if (seat.state === 'out') link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
+    // Her result again: the roster that says the host has it went missing.
+    if (debriefs.has(seat.seat)) { link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
     debriefs.set(seat.seat, m);
-    if (seat.state === 'human') { world.out(seat); tellSeats(); }
+    // Out already or not (the host's own verdict on her, a collision, may have come first), the roster
+    // says the host has her debrief.
+    if (seat.state === 'human') world.out(seat);
+    tellSeats();
     if (!ended) ev.emit('note', `${seat.name}: ${m.result.text}`);
     ev.emit('debrief', { seat: seat.seat, ...m });
   }));
@@ -620,7 +646,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const pose = world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
       return {
-        traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0,
+        traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0, date0,
         // Her frame moves with her where the sea's does, and the world's every position with it (sim.js `rebase`).
         frame, rebaseRoots: world.rebaseRoots,
         // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
@@ -832,6 +858,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           over: seat === mine ? !!session?.result : !!ship.controls?.over,
           // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
           sees: visSeen.get(seat.seat) ?? null,
+          // Her passage made good (0–1) on a voyage with a plan (the Mediterranean's), else null: whole once
+          // her run has ended by it (her debrief's word), short of it till then.
+          made: madeOf(seat, ship),
           L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
         };
       });
@@ -995,9 +1024,12 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const flags = ownFlags({ mob: session.mob?.state, over: !!session.result });
     link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags, sees: session.vis?.nm }));
   };
-  /** Her result again until her seat reads out (the host's roster), her run over by her own or the host's end. */
+  /**
+   * Her result again until the host's roster says it has it (her seat out is not that: the host's own
+   * verdict on her may have put her out first), her run over by her own or the host's end.
+   */
   function resendDebrief(dt) {
-    if (!debriefMsg || seat?.state === 'out') return;
+    if (!debriefMsg || seat?.debriefed) return;
     debriefClock += dt;
     if (debriefClock >= DEBRIEF_GAP_S) { debriefClock = 0; link.sendToHost(MSG.debrief, debriefMsg); }
   }
@@ -1042,7 +1074,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
         setup: m, seat,
         // `at`: where her run begins in the wire's frame, the ship she takes over under way if the host said (js/net/frame.js chartAt).
         // `start`: the ship she takes over under way if the host has said so by the time her run is made.
-      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
+      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
       });
     }
   }

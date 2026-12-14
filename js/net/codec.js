@@ -22,7 +22,10 @@ import { REGION_GUIDE } from './regions.js';
 // 10: one clock on a shared sea (js/net/warp.js): a station asks for time warp and answers an ask
 //    (`b3d:warp`), the snapshots carry the ask; the weather may be the instructor's round one ship
 //    (js/net/regions.js), `b3d:wx` carrying those regions.
-export const NET_VERSION = 10;
+// 11: a station's debrief says her run ended by her passage made (`result.p`): the instructor's card
+//    complete from it alone (an older station never says so); the roster says whose debrief the host
+//    has (`db`), and a station sends hers until it does.
+export const NET_VERSION = 11;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -316,6 +319,13 @@ const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 const AREA_RE = /^[a-z][a-z0-9-]{0,23}$/;
 /** A voyage's id (js/areas/med.js MED_VOYAGES): which the station's chart opens on is the page's to check. */
 const VOYAGE_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const DATE_RE = /^\d{4}-\d\d-\d\d$/;
+/** A real day of the calendar, YYYY-MM-DD (not 2026-13-01, nor 2026-02-30). */
+function isDay(d) {
+  if (typeof d !== 'string' || !DATE_RE.test(d)) return false;
+  const ms = Date.parse(`${d}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === d;
+}
 /** The exercise's conditions, as the set-up dialog offers them. */
 export const SETUP_CHOICES = Object.freeze({
   density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
@@ -328,6 +338,8 @@ const SEAT_STATES = ['human', 'bot', 'out'];
 /** A seat as every station knows it (seats.public()), with its ship's start once the exercise is on. */
 function encodeSeat(s) {
   const out = { seat: s.seat, id: s.id, role: s.role, ship: s.ship, loading: s.loading, name: aisText(s.name ?? ''), mmsi: s.mmsi, call: s.call, state: s.state };
+  // Her debrief is the host's (`db`): her station stops sending it on this word alone.
+  if (s.debriefed) out.db = 1;
   if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
   return out;
 }
@@ -336,7 +348,9 @@ function decodeSeat(m) {
   if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || m.id !== seatId(m.seat)) return null;
   if (!ROLES.includes(m.role) || !own(OWN_SHIPS, m.ship) || !own(LOADINGS, m.loading) || !SEAT_STATES.includes(m.state)) return null;
   if (typeof m.name !== 'string' || !isInt(m.mmsi, 1e8, 999999999) || typeof m.call !== 'string' || !CALL_RE.test(m.call)) return null;
+  if (m.db !== undefined && m.db !== 1) return null;
   const seat = { seat: m.seat, id: m.id, role: m.role, ship: m.ship, loading: m.loading, name: aisText(m.name) || `TRAINEE ${m.seat + 1}`, mmsi: m.mmsi, call: m.call, state: m.state };
+  if (m.db === 1) seat.debriefed = true;
   if (m.start !== undefined) {
     const p = decodePose(m.start);
     if (!p) return null;
@@ -358,14 +372,16 @@ export function decodeSeats(m) {
  * The exercise as the host set it up: area, seed and conditions, whether it is under way (`on`, with
  * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
  * for none). On a sea whose frame moves with each ship, the voyage its chart opens on (`vy`) and the
- * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is.
+ * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is, and the
+ * exercise's date (`d0`, YYYY-MM-DD: every bridge's voyage log on the one calendar).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0 }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
   const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
   if (typeof vy === 'string') m.vy = vy;
   if (fr) m.fr = [fr[0], fr[1]];
+  if (isDay(d0)) m.d0 = d0;
   return m;
 }
 
@@ -388,9 +404,11 @@ export function decodeSetup(m) {
   if (!isInt(wk, 0, Math.max(1, m.k)) || !isInt(vk, 0, wk)) return null;
   if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
+  if (m.d0 !== undefined && !isDay(m.d0)) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
   if (m.vy !== undefined) out.vy = m.vy;
   if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];
+  if (m.d0 !== undefined) out.d0 = m.d0;
   return out;
 }
 
@@ -448,6 +466,8 @@ const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
  */
 export function encodeDebrief(result, sum = null) {
   const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
+  // Her run ended by her passage made (js/sim.js): the instructor's card complete from it.
+  if (result.passage === true) m.result.p = 1;
   if (sum) {
     const num = (v, lo, hi) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v * 10) / 10)) : null);
     m.sum = {
@@ -461,7 +481,8 @@ export function encodeDebrief(result, sum = null) {
 export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
-  const out = { result: { kind: r.kind, text: plain(r.text, 160) }, sum: null };
+  if (r.p !== undefined && r.p !== 1) return null;
+  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null };
   const s = m.sum;
   if (s !== undefined) {
     const num = (v, lo, hi) => v === null || isNum(v, lo, hi);
