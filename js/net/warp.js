@@ -18,8 +18,11 @@ const RAD = Math.PI / 180;
 export const WARP_GUIDE = Object.freeze({
   /** A developing risk of collision: a ship passing closer than this within this long (the bridge's dangerous target). */
   cpaNm: TARGET_GUIDE.cpaNm, tcpaMin: TARGET_GUIDE.tcpaMin,
-  /** Shoaling: under-keel clearance under this (m), where she is or this far ahead on her course (min). */
-  ukcM: 10, aheadMin: 6,
+  /**
+   * Shoaling: under-keel clearance under this (m), where she is or anywhere this far ahead on her course
+   * (min), looked at every trackS (s) of it (her hull's length or more apart at speed).
+   */
+  ukcM: 10, aheadMin: 6, trackS: 15,
   /** Ships farther apart than this (nm) are not checked against each other. */
   rangeNm: 15,
   /** An ask every station has not agreed to in this long (real s) lapses. */
@@ -105,7 +108,8 @@ export function warpStop({ people, others }) {
   for (const { ship, ukc } of people) {
     if (!ukc) continue;
     const m = motion(ship);
-    for (const t of [0, ahead]) {
+    // Along her track every WARP_GUIDE.trackS (a shoal between here and there is met on the way).
+    for (let t = 0; t <= ahead; t += WARP_GUIDE.trackS) {
       const u = ukc(m.e + m.ve * t, m.n + m.vn * t);
       if (Number.isFinite(u) && u < WARP_GUIDE.ukcM) return 'shallow';
     }

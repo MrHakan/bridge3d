@@ -328,14 +328,15 @@ export function createSession(area, opts = {}) {
     /**
      * A change of weather in the run (an instructor's inject): any of `visibility`, `sea` and `precip`, by
      * the set-up's ids. A new visibility starts now (a fog bank its approach); a change of sea or rain, or
-     * the same visibility named again, keeps a fog bank where it is. Returns false, changing nothing, for
-     * an unknown id or once the run has a result.
+     * the same visibility named again, keeps a fog bank where it is (`fresh`: it starts again from
+     * `visFrom`). `quiet`: not an inject (a run's weather as it began), so not in her record. Returns
+     * false, changing nothing, for an unknown id or once the run has a result.
      */
-    setWeather(patch = {}, { visFrom: from } = {}) {
+    setWeather(patch = {}, { visFrom: from, fresh = false, quiet = false } = {}) {
       if (s.result) return false;
       const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
       if (!WEATHER_IDS.every(([k, table]) => Object.hasOwn(table, next[k]))) return false;
-      const newVisibility = next.visibility !== o.visibility;
+      const newVisibility = next.visibility !== o.visibility || fresh;
       Object.assign(o, next);
       const p = PRECIP[next.precip];
       if (newVisibility) visFrom = Number.isFinite(from) ? from : s.time;
@@ -346,7 +347,7 @@ export function createSession(area, opts = {}) {
       own.env.windKn = s.sea.windKn;
       s.anchors?.setSea(next.sea);
       s.weather = { precip: next.precip, rain: p.rain, label: p.name, rev: s.weather.rev + 1 };
-      if (!s.familiarise) s.record.event(s.time, 'note', `Weather changed: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; ${p.rain > 0 ? p.name.toLowerCase() : 'no rain'}.`);
+      if (!s.familiarise && !quiet) s.record.event(s.time, 'note', `Weather changed: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; ${p.rain > 0 ? p.name.toLowerCase() : 'no rain'}.`);
       return true;
     },
     /** A helm order: in NFU or on the autopilot it takes over in hand steering, as a helm override does. */

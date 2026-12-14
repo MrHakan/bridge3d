@@ -125,6 +125,7 @@ test('warp stop: real time for a chart still coming, worse visibility, shoaling 
   const with_ = (ukc) => ({ ...calm, people: [{ ...calm.people[0], ukc }] });
   assert.equal(warpStop(with_(keel(ahead))), 'shallow');
   assert.equal(warpStop(with_(keel((e, n) => (n > 1.3 * NM ? 14 : 500)))), '', 'beyond what she makes in 6 minutes');
+  assert.equal(warpStop(with_(keel((e, n) => (n > 0.55 * NM && n < 0.65 * NM ? 14 : 500)))), 'shallow', 'a shoal on the way, deep water either side');
   assert.equal(warpStop(with_(() => null)), '', 'off the chart her clearance is not known');
   // Head on 4 nm off at 12 kn: CPA 0 in 10 minutes.
   const other = { e: 0, n: 4 * NM, heading: 180, speed: 12 * KN };
@@ -315,6 +316,14 @@ test('shared sea: real time as the rain closes in round a ship, her chart there 
   await stopped('visibility');
   assert.equal(reckons(x, a), true);
   assert.ok(x.host.weather({ precip: 'none' }));
+  // What A's bridge sees is hers to say: under 2 miles there (whatever the host would make of it).
+  await agree();
+  const vis = a.session.vis;
+  a.session.vis = { ...vis, nm: 1.9 };
+  await stopped('visibility');
+  assert.equal(x.host.cards().find((c) => c.seat === seatOf(x, a)).sees, 1.9);
+  a.session.vis = vis;
+  await x.run(2);
   // On the chart's coverage, its soundings round her not yet loaded.
   await agree();
   const basin = x.hostArea.basin, ready = basin.readyLL;
@@ -496,6 +505,15 @@ test('shared sea: the host has each ship\'s visibility as her bridge does: a lat
   await x.run(2);
   assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
   for (const s of [a, c]) assert.equal(reckons(x, s), true);
+  // D joins after it, her chart quick: from her first step she is in that bank as A has it, told nothing.
+  const d = x.join('D');
+  for (let i = 0; i < 100 && !d.session; i++) await x.run(0.1);
+  assert.ok(d.session, 'D sails');
+  assert.equal(d.session.options.sea, 'moderate');
+  assert.ok(Math.abs(d.session.vis.nm - a.session.vis.nm) < 0.01, `D ${d.session.vis.nm} nm, A ${a.session.vis.nm} nm`);
+  await x.run(8);
+  assert.deepEqual(d.notes.filter((t) => /weather/i.test(t)), []);
+  assert.deepEqual(d.session.record.since(0).filter((e) => /Weather changed/.test(e.text)).map((e) => e.text), [], 'no inject in her record');
   // Clear round A and the bank again within a look: she is in a new bank, and the host has it so.
   assert.ok(x.host.weather({ visibility: 'clear' }, { seat: seatOf(x, a) }));
   await x.run(0.3);
@@ -503,4 +521,30 @@ test('shared sea: the host has each ship\'s visibility as her bridge does: a lat
   await x.run(2);
   assert.equal(a.session.vis.nm, VISIBILITY.bank.nm);
   assert.equal(reckons(x, a), true);
+});
+
+test('shared sea: a ship that joins as a fog bank is set again begins in the new bank', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  // A fog bank for every ship, closed in.
+  assert.ok(x.host.weather({ visibility: 'bank' }));
+  await x.run(2);
+  for (let i = 0; i < 120 && !a.session.vis.closed; i++) await x.run(10);
+  assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  // C joins; while her chart loads the bank lifts and is set again.
+  const c = x.join('C');
+  c.loading = true;
+  await x.run(2);
+  assert.ok(x.host.weather({ visibility: 'clear' }));
+  await x.run(1);
+  assert.ok(x.host.weather({ visibility: 'bank' }));
+  await x.run(3);
+  c.loading = false;
+  await x.run(3);
+  assert.ok(c.session, 'C sails');
+  assert.equal(a.session.vis.nm, VISIBILITY.bank.nm);
+  assert.equal(c.session.vis.nm, VISIBILITY.bank.nm, 'the new bank, not the one she was set up in');
+  // (Each run's clock from its own start: the bank closes in at one moment for both.)
+  const until = (s) => s.session.vis.onset - s.session.time;
+  assert.ok(Math.abs(until(c) - until(a)) < 0.5, `${until(c)} s, ${until(a)} s`);
 });

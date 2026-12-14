@@ -294,9 +294,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const next = { visibility: here.visibility, sea: here.sea, precip: here.precip, ...patch };
     if (!['visibility', 'sea', 'precip'].every((k) => SETUP_CHOICES[k](next[k]))) return false;
     wk = Math.max(1, hostK());
-    // A fog bank in it closes from now: a ship already in that visibility keeps hers as it is (sim.js
-    // setWeather), and one that comes into it starts hers then.
-    regions = addRegion(regions, { lat, lon, nm: REGION_GUIDE.nm, ...next, k: wk, vk: wk });
+    // A new visibility in it starts from now; the same named again keeps a fog bank as it is there (as
+    // sim.js setWeather does on each bridge), so a ship that joins in it meets it as the others have it.
+    regions = addRegion(regions, { lat, lon, nm: REGION_GUIDE.nm, ...next, k: wk, vk: next.visibility !== here.visibility ? wk : here.vk });
     weatherOwn();
     wxClock = 0;
     link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk, regions }));
@@ -326,17 +326,26 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // Her weather is the exercise's from its step again (a new run).
     visSeen.delete(seat.seat);
     due.set(seat.peer, realT + FIRST_REPORT_S);
+    wxTo(seat.peer);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
     return true;
+  }
+  /** The weather as it is (its regions too) to one station, ahead of her set-up: her run begins in it. */
+  function wxTo(peer) {
+    if (wk > 0) link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk, regions }), peer);
   }
   /** A trainee takes a ship under way (her own again, or one the host steered): as the host has her now. */
   function handOver(seat) {
     const state = world.take(seat);
     if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
+    // What she sees is her new bridge's to say: the last one's report goes.
     visSeen.delete(seat.seat);
+    const proxy = world.shipOf(seat.seat);
+    if (proxy?.controls) proxy.controls = { ...proxy.controls, sees: null };
     due.set(seat.peer, realT + FIRST_REPORT_S);
     seat.retakeAt = realT;
+    wxTo(seat.peer);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     link.send(MSG.cmd, encodeCmd({ kind: 'take', text: `You have the con of ${seat.name}.`, state }), seat.peer);
     sendFull(seat.peer);
@@ -832,12 +841,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const w = own && wxRegions.length ? weatherAt(wxBase, wxRegions, ...session.projection.toLatLon(own.e, own.n)) : wxBase;
     const patch = { visibility: w.visibility, sea: w.sea, precip: w.precip };
     if (!session) { wx = patch; visK = w.vk; return; }
-    // `start`: her run begins where she is, in its weather as it began there (no news to her).
-    const key = regionKey(w), into = key !== wxKey && !start;
+    // `start`: her run begins where she is, in its weather as it began there (no news to her): a fog
+    // bank set again since her set-up starts again from then.
+    const key = regionKey(w), into = key !== wxKey && !start, fresh = start && w.vk !== startVk;
     wxKey = key;
-    if (sameWeather(session.options, patch)) return;
+    if (sameWeather(session.options, patch) && !fresh) return;
     const from = w.vk * STEP - startT0;
-    if (session.setWeather(patch, { visFrom: into && !told ? Math.max(from, session.time) : from }) && !start) {
+    if (session.setWeather(patch, { visFrom: into && !told ? Math.max(from, session.time) : from, fresh, quiet: start }) && !start) {
       ev.emit('note', told ? 'The instructor has changed the weather.' : 'The weather has changed where you are.');
     }
   }
@@ -888,7 +898,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   /** A host's rows (snapshot or list) into her frame. */
   const inFrame = (rows) => (frame.moves ? rows.map((r) => frame.in(r)) : rows);
   /** The latest weather inject she has (host step), and the host step its visibility began. */
-  let wxK = 0, visK = 0, wxHeard = '';
+  /** The fog bank's step her run was made with (the set-up's). */
+  let wxK = 0, visK = 0, wxHeard = '', startVk = 0;
   const offs = [];
   const fromHost = (from) => !!from && !!link.hostId && from.id === link.hostId;
   const ask = (what) => {
@@ -957,6 +968,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (m.on && seat?.start && !session && !starting) {
       starting = true;
       const t0 = startT0 = m.k * STEP;
+      startVk = m.vk;
       // Her run starts in the weather as it is now (the set-up's options); a fog bank closes in from
       // the host's step its visibility began, as for every other ship.
       wxK = m.wk; visK = m.vk;
