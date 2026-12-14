@@ -38,13 +38,13 @@ async function settleUntil(x, done, tries = 200) {
 const tabStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
 /** An exercise: the host and its stations, run frame by frame over the in-memory netplay. */
-function exercise({ kind = 'peer', seed = 21 } = {}) {
+function exercise({ kind = 'peer', seed = 21, rows = ['safe'] } = {}) {
   const hub = createHub({ kind });
   const hostLink = hub.host();
-  const host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
-  const notes = [];
+  const x = { hub, hostLink, seed, ms: 0, stations: [], notes: [] };
+  const host = x.host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' }, now: () => x.ms });
+  const notes = x.notes;
   host.on('note', (t) => notes.push(t));
-  const x = { hub, hostLink, host, seed, ms: 0, stations: [], notes };
   x.join = (id, me = {}) => {
     const link = hub.guest(id);
     const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id, ...me }, { now: () => x.ms });
@@ -59,8 +59,8 @@ function exercise({ kind = 'peer', seed = 21 } = {}) {
   x.attach = (s) => {
     if (s.session || !s.start) return;
     s.session = createSession(istanbul, { seed: s.start.setup.seed, ...s.start.setup.opts, net: s.start.net });
-    // (Her debrief's summary as the page gives it, its safety row hers.)
-    s.st.attach(s.session, { summary: () => ({ time: s.session.time, distance: 0, closest: null, minUkc: null, rows: assess(s.session).filter((r) => r.id === 'safe') }) });
+    // (Her debrief's summary as the page gives it: its safety row hers, or the rows asked for.)
+    s.st.attach(s.session, { summary: () => ({ time: s.session.time, distance: 0, closest: null, minUkc: null, rows: assess(s.session).filter((r) => rows.includes(r.id)) }) });
   };
   x.begin = () => {
     hub.flush();
@@ -914,4 +914,94 @@ test('net life: the host paused in her outage hears her end, then the ship he st
   assert.equal(told.length, 1);
   assert.equal(told[0].result.kind, 'ended', told[0].result.text);
   assert.notEqual(told[0].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
+});
+
+/** Strikes her ship on the host's world once, at the next step. */
+const strikeOnce = (x, seat) => {
+  const hits = x.host.world.collisions;
+  let once = true;
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+};
+
+for (const back of [6, 36]) {
+  test(`net life: the host paused as her link went down, resumed in her outage: his verdict on her ship then is hers (link back after ${back} s)`, () => {
+    const x = exercise();
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    x.hs.paused = true;
+    x.run(1);
+    x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+    x.run(2);
+    x.hs.paused = false;
+    x.run(2);
+    strikeOnce(x, seat.seat);
+    x.run(0.5);
+    assert.equal(x.host.seats.get(seat.seat).state, 'out');
+    x.run(back - 4.5);
+    x.hub.drop = null;
+    x.run(30);
+    // Back in time, the host's word reaches her; after she took him for gone, her debrief takes it.
+    if (back < HOST_GONE_S) assert.equal(a.session.result?.kind, 'collision');
+    else assert.equal(a.session.result?.kind, 'ended');
+    assert.equal(told.length, 1);
+    assert.equal(told[0].result.kind, 'collision');
+  });
+}
+
+test('net life: the host from x8 to x1 in her outage; a collision on her ship after she took him for gone is not hers', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.hs.warpIndex = WARPS.indexOf(8);
+  x.run(5);
+  assert.equal(WARPS[x.hs.warpIndex], 8);
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(1);
+  x.hs.warpIndex = 0;
+  x.run(HOST_GONE_S + 1);
+  assert.equal(a.session.result?.kind, 'ended', 'she took the host for gone');
+  x.run(5);
+  strikeOnce(x, seat.seat);
+  x.run(1);
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'ended', told[0].result.text);
+});
+
+test('net life: the host\'s verdict her debrief takes is in all her rows: the passage not made, her distress alert a real emergency\'s', () => {
+  const x = exercise({ rows: ['safe', 'done', 'satc-alert', 'satc-false-alert'] });
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  // Her Inmarsat-C distress alert, acknowledged by the LES.
+  a.session.satc.distress = { at: 3, ackAt: 4, les: 'LES' };
+  const seat = a.st.seat;
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  x.run(3);
+  strikeOnce(x, seat.seat);
+  x.run(HOST_GONE_S + 2);
+  assert.equal(a.session.result?.kind, 'ended');
+  x.hub.drop = null;
+  x.run(30);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
+  const rows = Object.fromEntries(told[0].sum.rows.map((r) => [r.id, r]));
+  assert.deepEqual(Object.keys(rows), ['safe', 'satc-alert', 'done']);
+  assert.equal(rows.safe.pass, false);
+  assert.equal(rows.safe.value, 'Collision.');
+  assert.equal(rows['satc-alert'].pass, true);
+  assert.deepEqual([rows.done.pass, rows.done.value], [false, 'No']);
 });

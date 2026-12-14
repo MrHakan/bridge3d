@@ -147,10 +147,18 @@ test('instructor wire: debrief summary, weather inject and VHF calls are checked
   assert.deepEqual(m.sum.rows.map((r) => [r.id, r.pass]), [['safe', true], ['ukc', null]], 'a bad id is left out');
   assert.equal(m.sum.rows[0].label.length, 60);
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).sum, null);
-  // The host's step her run ended on: carried whole, absent when she does not know it, a bad one refused.
-  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, null, 402.6))).k, 403);
-  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).k, null);
-  for (const k of [-1, 1.5, '4', 2e9]) assert.equal(decodeDebrief({ result: { kind: 'ended', text: 'Over.' }, k }), null, `k ${k}`);
+  // Her end on the host's clock: carried whole, absent when she does not know it, a bad one refused.
+  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, null, 402.6))).t, 403);
+  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).t, null);
+  for (const t of [-1, 1.5, '4', 2e9]) assert.equal(decodeDebrief({ result: { kind: 'ended', text: 'Over.' }, t }), null, `t ${t}`);
+  // Her rows had a collision ended her run: one as in her rows goes as its id, one that differs whole.
+  const alt = [{ id: 'safe', pass: false, label: 'x'.repeat(90), value: 'Collision.' }, { id: 'ukc', pass: null, label: 'UKC', value: '—' }];
+  const sent = wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, sum, null, alt));
+  assert.deepEqual(sent.sum.x, [['safe', 0, 'x'.repeat(60), 'Collision.'], 'ukc']);
+  assert.deepEqual(decodeDebrief(sent).alt.map((r) => [r.id, r.pass, r.value]), [['safe', false, 'Collision.'], ['ukc', null, '—']]);
+  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, sum))).alt, null);
+  assert.equal(decodeDebrief({ ...sent, sum: { ...sent.sum, x: ['nope'] } }), null, 'an id not in her rows');
+  assert.equal(decodeDebrief({ ...sent, sum: { ...sent.sum, x: [['safe', 2, 'l', 'v']] } }), null);
   const many = { ...sum, rows: Array.from({ length: MAX_CRITERIA + 5 }, (_, i) => ({ id: `c${i}`, pass: true, label: 'l', value: 'v' })) };
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: '' }, many))).sum.rows.length, MAX_CRITERIA);
   assert.equal(decodeDebrief({ result: { kind: 'ended', text: '' }, sum: { t: 1, d: 1, c: 1, u: 1, r: [['safe', 2, 'l', 'v']] } }), null, 'a pass that is not 0, 1 or null');

@@ -46,8 +46,6 @@ export function createClock({ t0 = null, lead = LEAD_S } = {}) {
       if (!anchor) return 0;
       return Math.min(predict(anchor, nowMs), latest + (anchor.p ? 0 : lead * Math.max(1, anchor.w))) - offset;
     },
-    /** The host time the clock predicts at local time `nowMs`, past the lead (where a host gone quiet would be), or null. */
-    hostAt(nowMs) { return anchor ? predict(anchor, nowMs) : null; },
     /** A host time in station time. */
     local(hostT) { return hostT - (offset ?? hostT); },
     /**

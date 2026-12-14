@@ -164,7 +164,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const toldOut = new Map();
   /** The host's verdict on each seat's ship (seat → {with, text}), for her station when it went missing. */
   const struck = new Map();
-  /** Peer → the host's step when he first heard her run's end (a debrief). */
+  /** Peer → the host's clock (wallT) when he first heard her run's end (a debrief). */
   const heardEnd = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
@@ -206,6 +206,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   let sendClock = 0, acc = 0;
   const lastFull = new Map();
   const hostK = () => (world ? Math.round(world.time / STEP) : 0);
+  // The host's own clock, in tenths of a second since it began (pause, time warp and a stalled frame
+  // aside): each snapshot carries it, and a station dates her run's end on it.
+  const born = now();
+  const wallT = () => Math.max(0, Math.round((now() - born) / 100));
   const offs = [];
 
   const setupFor = (seat) => encodeSetup({
@@ -575,28 +579,34 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // kept for her to come back to, unless the host has ended the exercise. One out is read out with it.)
     if (!seat && m && world && !closed) seat = seats.reclaim(from?.id, { steered: m.result.kind !== 'ended' || ended });
     // Her run was over by the time the host first heard its end, whether or not her seat came back with it.
-    if (m && world && from?.id && !heardEnd.has(from.id)) heardEnd.set(from.id, hostK());
+    if (m && world && from?.id && !heardEnd.has(from.id)) heardEnd.set(from.id, wallT());
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
     // Her result again: the roster that says the host has it went missing.
     if (debriefs.has(seat.seat)) { link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
     // The host's own verdict on her ship, a collision, that never reached her before her run ended, is her
-    // result: one by the step her run ended on (the step she sends; a station that sends none, a bare end)
-    // and before the host first heard that end. Her ship is hers until then, the host steering it or not;
-    // a collision after it, on the ship the host steers on, is not hers.
+    // result: one by the time her run ended, in real time on the host's clock (what she sends; a station
+    // that sends none, a bare end) and before the host first heard that end. Her ship is hers until then,
+    // the host steering it or not, paused or at any warp; a collision after it is not hers. Her rows are
+    // then as she gave them for it (the passage not made, a distress alert a real one's), the safety row
+    // the host's words.
+    const { alt, ...msg } = m;
     const hit = struck.get(seat.seat);
-    const by = Math.min(m.k ?? Infinity, heardEnd.get(from.id) ?? Infinity);
-    if (hit && hit.k <= by && (m.k !== null || m.result.kind === 'ended')) {
-      m.result = { kind: 'collision', text: hit.text };
-      if (m.sum) m.sum.rows = m.sum.rows.map((r) => (r.id === 'safe' ? { ...r, pass: false, value: hit.text } : r));
+    const by = Math.min(msg.t ?? Infinity, heardEnd.get(from.id) ?? Infinity);
+    if (hit && hit.t <= by && (msg.t !== null || msg.result.kind === 'ended')) {
+      msg.result = { kind: 'collision', text: hit.text };
+      if (msg.sum) {
+        msg.sum.rows = (alt ?? msg.sum.rows).map((r) => (r.id === 'safe' ? { ...r, pass: false, value: hit.text }
+          : r.id === 'done' && !alt ? { ...r, pass: false, value: 'No' } : r));
+      }
     }
-    debriefs.set(seat.seat, m);
+    debriefs.set(seat.seat, msg);
     // Out already or not (the host's own verdict on her, a collision, may have come first), the roster
     // says the host has her debrief.
     if (seat.state === 'human') world.out(seat);
     tellSeats();
-    if (!ended) ev.emit('note', `${seat.name}: ${m.result.text}`);
-    ev.emit('debrief', { seat: seat.seat, ...m });
+    if (!ended) ev.emit('note', `${seat.name}: ${msg.result.text}`);
+    ev.emit('debrief', { seat: seat.seat, ...msg });
   }));
   offs.push(link.on(MSG.say, (data, from) => {
     const seat = seatOf(from);
@@ -760,7 +770,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           // The host's verdict ends her run: her station hears it, and her ship lies stopped.
           if (seat.peer) link.send(MSG.cmd, encodeCmd({ kind: 'strike', with: hit.with, text: hit.text }), seat.peer);
           // (Her first: the one that ended her run.)
-          if (!struck.has(seat.seat)) struck.set(seat.seat, { with: hit.with, text: hit.text, k: hostK() });
+          if (!struck.has(seat.seat)) struck.set(seat.seat, { with: hit.with, text: hit.text, t: wallT() });
           world.out(seat);
           ev.emit('note', `${seat.name}: ${hit.text}`);
           outs++;
@@ -788,7 +798,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       // (`"v":`, within the relays' budget).
       const v = shared ? encodeWarpState({ id: vote.ask?.id, want: vote.ask?.want, by: vote.ask?.by, why: vote.why }) : null;
       const bytes = onRelays(link) && world.frame.moves ? RELAY_SNAP_BYTES - (v ? JSON.stringify(v).length + 5 : 0) : Infinity;
-      const snap = world.snapshot(hostK(), session.result ? 1 : warpCode(session.warpIndex), session.paused && !session.result, { bytes });
+      const snap = world.snapshot(hostK(), session.result ? 1 : warpCode(session.warpIndex), session.paused && !session.result, { bytes, t: wallT() });
       if (snap.cut) console.warn(`[net] ${snap.cut} ships left out of the snapshot`);
       if (v) snap.v = v;
       link.send(MSG.snap, snap);
@@ -935,8 +945,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
   let helloClock = HELLO_GAP_S, hellos = 0, relinkClock = RELINK_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
-  // goneK: the host's step she took him for gone at (her clock's prediction, past the lead it stops at).
-  let goneK = null;
+  // hostWall: the host's clock on the latest snapshot (its `t`) and when it came (local ms); endMs: when
+  // her run ended (local ms). Her end on the host's clock, in real time: whether a verdict of his on her
+  // ship that never reached her came first, the host paused, at a warp or stalled in between or not.
+  let hostWall = null, endMs = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
@@ -1048,7 +1060,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const bridged = (ship) => { const no = shipSeat(ship.id); return no !== null && seatList.some((x) => x.seat === no && x.state === 'human'); };
   /** Her run is over from outside (the host's end, or the host gone): the debrief, and no more reports. */
   function end(text) {
-    if (session && !session.result) session.end(text);
+    if (session && !session.result) { endMs ??= now(); session.end(text); }
     tellResult();
     closed = true;
     // Her say on the clock goes with her run.
@@ -1059,12 +1071,17 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   function tellResult() {
     if (told || !session?.result) return;
     told = true;
-    let sum = null;
+    let sum = null, alt = null;
     try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
-    // The step her run ended on, on the host's clock: whether a verdict of his came before it. Her session
-    // stops at the lead past the last snapshot; one she took the host for gone in ended where he would be.
-    const endT = session.result.time ?? session.time;
-    debriefMsg = encodeDebrief(session.result, sum, goneK ?? (clock && Number.isFinite(clock.offset) ? (endT + clock.offset) / STEP : null));
+    // Her rows as they would read had the host's verdict, a collision, ended her run (it may have, unheard).
+    const real = session.result;
+    if (sum && summary && real.kind !== 'collision') {
+      try { session.result = { ...real, kind: 'collision', text: 'Collision.' }; alt = summary()?.rows ?? null; }
+      catch (err) { console.warn('[net] debrief summary', err); }
+      finally { session.result = real; }
+    }
+    const t = hostWall ? hostWall.t + Math.max(0, (endMs ?? now()) - hostWall.at) / 100 : null;
+    debriefMsg = encodeDebrief(session.result, sum, t, alt);
     debriefClock = 0;
     debriefGap = DEBRIEF_GAP_S;
     link.sendToHost(MSG.debrief, debriefMsg);
@@ -1175,6 +1192,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!m) return;
     downSince = null;
     hostHeard = now();
+    if (m.t !== undefined && !(m.t < hostWall?.t)) hostWall = { t: m.t, at: hostHeard };
     // Snapshots and no exercise here: the set-up that started it went missing.
     if (!session && !starting && seat) { ask('setup'); return; }
     if (!mirror || !clock) return;
@@ -1309,7 +1327,6 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       const hostGone = session && !session.result && hostHeard !== null && nowMs - hostHeard >= HOST_GONE_S * 1000;
       if ((downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) || hostGone) {
         if (session) {
-          if (!session.result && clock?.synced) goneK = clock.hostAt(nowMs) / STEP;
           end('The instructor\'s station has gone: the exercise is over.');
         }
         else { closed = true; ev.emit('refused', 'The instructor\'s station has gone.'); }
@@ -1317,6 +1334,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       }
       if (!session || !clock) return 0;
       if (session.result) {
+        endMs ??= nowMs;
         // Her run is over: her last report, and the result, again until her seat reads out; no say on the clock.
         if (askShown) { askShown = false; ev.emit('warp-ask', null); }
         if (!told) { report(); tellResult(); }
@@ -1327,6 +1345,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (takeWait) return 0;
       if (!clock.synced) return 0;
       const steps = clock.drive(session, nowMs);
+      if (session.result) endMs ??= nowMs;
       // Her ship's sound signals, for every other bridge (the host passes them on).
       soundCursor = ownSounds(session.fog, soundCursor, (x) => link.sendToHost(MSG.sound, encodeSound({ pattern: x.pattern, k: Math.max(0, Math.round((x.at + clock.offset) / STEP)) })));
       // Pause and time warp are the host's: shown as they are.
