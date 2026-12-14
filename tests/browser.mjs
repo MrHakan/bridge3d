@@ -951,17 +951,24 @@ try {
       await told('Time warp ×2: every ship has agreed.');
       assert.equal(await host.isVisible('#warp-ask'), false);
 
-      // The instructor asks for more; her station refuses. Then she has real time at once ([, time warp down).
-      await host.click('#btn-warp');
+      // The instructor asks for more (], time warp up); her station refuses. Then she has real time at once
+      // (her time warp button, or [, time warp down: real time from any warp, no ask).
+      await host.evaluate(() => document.activeElement?.blur());
+      await host.keyboard.press(']');
       await guest.waitForSelector('#warp-ask:not([hidden])');
       assert.match(await guest.textContent('#warp-ask-text'), /^INSTRUCTOR asks for time warp ×\d\.$/i);
       await guest.click('#warp-ask [data-warp-answer="no"]');
       await told('A ship has refused the time warp.');
       assert.equal(await guest.isVisible('#warp-ask'), false);
-      // Her key asks the host for real time (the traffic may have taken the clock back already).
-      await guest.evaluate(() => { const st = bridge3d.net.station, ask = st.askWarp; window.asked = []; st.askWarp = (w) => (window.asked.push(w), ask(w)); document.activeElement?.blur(); });
+      // Her button and key ask the host for real time (the traffic may have taken the clock back already).
+      await guest.evaluate(() => { const st = bridge3d.net.station, ask = st.askWarp; window.asked = []; st.askWarp = (w) => (window.asked.push(w), ask(w)); });
+      const warped = await guest.evaluate(() => bridge3d.session.warpIndex > 0);
+      await guest.click('#btn-warp');
+      await guest.evaluate(() => document.activeElement?.blur());
       await guest.keyboard.press('[');
-      assert.deepEqual(await guest.evaluate(() => window.asked), [1]);
+      const asked = await guest.evaluate(() => window.asked);
+      assert.deepEqual(asked.slice(1), [1]);
+      assert.equal(asked[0], warped ? 1 : 2, 'real time from a warp; at ×1 the button asks ×2');
       await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
       await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
 

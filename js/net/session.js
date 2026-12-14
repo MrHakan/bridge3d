@@ -255,6 +255,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const want = vote.agreed(voters().map((s) => s.seat));
     if (!want) return;
     ev.emit('warp-ask', null);
+    // What each bridge sees as it comes on: a visibility that closes before the next look stops it.
+    seeRound();
     session.setWarp(WARPS.indexOf(want));
     ev.emit('note', `Time warp ×${want}: every ship has agreed.`);
   }
@@ -269,16 +271,27 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (sameWeather(session.options, w) && !fresh) return;
     session.setWeather({ visibility: w.visibility, sea: w.sea, precip: w.precip }, { visFrom: w.vk * STEP, fresh });
   }
+  /** How far the bridge of seat `s`'s ship sees now (nm). */
+  function seesNow(s, ship, w = weatherHere(ship)) {
+    return Math.min(seesNm(s, ship, w, hostK() * STEP), SEES_MAX_NM);
+  }
+  /** What each sailing ship's bridge sees now: the visibility a stop is measured from. */
+  function seeRound() {
+    for (const s of voters()) {
+      const ship = shipFor(s);
+      if (ship) visSeen.set(s.seat, seesNow(s, ship));
+    }
+  }
   /** Each second on a shared sea: what each sailing ship's visibility is, and whether the clock must go back to ×1. */
   function lookRound() {
     // A ship gone from the exercise has no say: an ask every one left has agreed to is on.
     if (vote.ask) settle();
-    const people = [], t = hostK() * STEP, looked = new Set();
+    const people = [], looked = new Set();
     for (const s of voters()) {
       const ship = shipFor(s);
       if (!ship) continue;
       looked.add(s.seat);
-      const w = weatherHere(ship), nm = Math.min(seesNm(s, ship, w, t), SEES_MAX_NM), was = visSeen.get(s.seat);
+      const w = weatherHere(ship), nm = seesNow(s, ship, w), was = visSeen.get(s.seat);
       visSeen.set(s.seat, nm);
       // Her chart there: the area's, and its soundings round her loaded (the Mediterranean's tiles).
       const ready = (area.covers?.(ship.e, ship.n) ?? true) && (area.basin?.readyLL?.(...latLonOf(ship)) ?? true);
@@ -296,7 +309,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function weatherRound(at, patch) {
     const s = seats.get(at), ship = s && shipFor(s);
     if (!shared || phase !== 'run' || ended || !ship) return false;
-    const [lat, lon] = latLonOf(ship), here = weatherHere(ship);
+    // Its centre as every station has it (to 1e-4°, codec.js encodeWx): one edge for every bridge.
+    const [lat, lon] = latLonOf(ship).map((v) => Math.round(v * 1e4) / 1e4), here = weatherHere(ship);
     const next = { visibility: here.visibility, sea: here.sea, precip: here.precip, ...patch };
     if (!['visibility', 'sea', 'precip'].every((k) => SETUP_CHOICES[k](next[k]))) return false;
     wk = Math.max(1, hostK());
@@ -637,7 +651,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         if (session.result && vote.ask) realTime('over');
         if (vote.lapse(realT)) { ev.emit('warp-ask', null); ev.emit('note', WARP_TEXT.lapsed); }
         lookClock += dt;
-        if (lookClock >= 1) { lookClock = 0; lookRound(); weatherOwn(); }
+        // Her own weather first: what her bridge sees is in the look.
+        if (lookClock >= 1) { lookClock = 0; weatherOwn(); lookRound(); }
       }
       if (session.result) {
         // Her run is over: her ship lies stopped in everyone's traffic, and the world runs on.

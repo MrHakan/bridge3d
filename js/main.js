@@ -746,7 +746,8 @@ function bindConning() {
     box.hidden = true;
   });
   $('#btn-warp').addEventListener('click', () => {
-    if (app.session && sharedClock()) { askWarp(WARPS[(app.session.warpIndex + 1) % (warpLimit() + 1)]); return; }
+    // A shared clock: any bridge has real time at once; more is asked of every ship (or with ]).
+    if (app.session && sharedClock()) { askWarp(app.session.warpIndex > 0 ? 1 : WARPS[Math.min(1, warpLimit())]); return; }
     if (!app.session || !ownClock()) return;
     app.session.setWarp((app.session.warpIndex + 1) % (warpLimit() + 1));
     $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
@@ -984,7 +985,8 @@ function order(action, { fine = false, all = false } = {}) {
       case 'pause':
       case 'warpDown':
       case 'warpUp':
-        if (action !== 'pause' && sharedClock()) { askWarp(WARPS[Math.max(0, Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1)))]); break; }
+        // A shared clock: time warp down is real time at once (any bridge's); up is asked of every ship.
+        if (action !== 'pause' && sharedClock()) { askWarp(action === 'warpUp' ? WARPS[Math.min(warpLimit(), s.warpIndex + 1)] : 1); break; }
         if (!ownClock()) { status('Pause and time warp are the instructor\'s in a multiplayer exercise.', 'warning'); break; }
         if (action === 'pause') { pause(!s.paused); break; }
         s.setWarp(Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1))); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;

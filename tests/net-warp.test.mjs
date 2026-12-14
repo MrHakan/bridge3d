@@ -26,7 +26,7 @@ const OPTS = { density: 'light', visibility: 'clear', sea: 'moderate', precip: '
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** A shared Mediterranean with two trainees' stations (as tests/net-med.test.mjs). */
-async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true } = {}) {
+async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true, lead = 3 } = {}) {
   const hub = createHub({ kind });
   const hostLink = hub.host();
   const hostArea = await loadMed({ fetchImpl: disk, voyage: 'free-malta' });
@@ -76,7 +76,7 @@ async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true } 
   };
   for (const id of ids) x.join(id);
   await x.begin();
-  await x.run(3);
+  if (lead) await x.run(lead);
   x.traffic = () => x.host.world.traffic.ships.filter((v) => v.seat === undefined && v.alive !== false);
   return x;
 }
@@ -738,4 +738,28 @@ test('shared sea: a fog bank is the place\'s: a ship that sails into one and is 
   await x.run(600, 0.5);
   assert.ok(Math.abs(a.session.vis.nm - x.hs.vis.nm) < 0.05, `A ${a.session.vis.nm} nm, the instructor ${x.hs.vis.nm} nm`);
   assert.equal(reckons(x, a), true);
+});
+
+test('shared sea: a warp agreed before the host\'s first look stops as the fog comes; a region\'s centre is the one every station has', async () => {
+  // The run just begun: no look yet at what any bridge sees.
+  const x = await sea({ lead: 0 });
+  const [a, b] = x.stations;
+  for (const s of [a, b]) assert.equal(x.host.cards().find((c) => c.seat === seatOf(x, s)).sees, null);
+  x.host.askWarp(2);
+  for (let i = 0; i < 9 && ![a, b].every((s) => s.asks.at(-1)); i++) await x.run(0.1);
+  for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+  await x.run(0.1);
+  assert.equal(warpOf(x.hs), 2, `${x.hostNotes.join(' | ')} at ${x.hs.time.toFixed(1)} s`);
+  for (const s of [a, b]) assert.equal(x.host.cards().find((c) => c.seat === seatOf(x, s)).sees, 15, 'seen as it came on');
+  assert.ok(x.host.weather({ visibility: 'fog' }));
+  for (let i = 0; i < 65 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  for (const s of [a, b]) assert.ok(s.session.vis.nm < 1, `${s.id} ${s.session.vis.nm} nm`);
+  assert.equal(warpOf(x.hs), 1);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.visibility);
+  // Fog round A: its centre to the 1e-4 degree the wire has.
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: seatOf(x, a) }));
+  const [r] = x.host.regions;
+  assert.deepEqual([r.lat, r.lon], [Math.round(r.lat * 1e4) / 1e4, Math.round(r.lon * 1e4) / 1e4]);
+  const [got] = decodeWx(wire(encodeWx({ visibility: 'clear', sea: 'moderate', precip: 'none', k: 9, vk: 0, regions: x.host.regions }))).regions;
+  assert.deepEqual([got.lat, got.lon], [r.lat, r.lon]);
 });
