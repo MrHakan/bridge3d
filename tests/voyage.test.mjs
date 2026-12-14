@@ -51,9 +51,8 @@ test('a voyage of three days: distance, fixes in chunks, a bounded memory, ports
   assert.ok(Math.abs(m.distanceNm - 1080) < 1080 * 0.005, `${m.distanceNm} NM`);
   assert.ok(Math.abs(m.avgKn - 15) < 0.1, `${m.avgKn} kn`);
   assert.equal(m.fixes, 72 * 60 + 1);
-  // The track in chunks of six hours: memory holds the chunk being filled and an overview.
+  // The track in chunks of six hours: memory holds the chunk being filled.
   assert.ok(store.size >= 12, `${store.size} chunks`);
-  assert.ok(log.overview.length <= Math.ceil(m.fixes / VOYAGE_GUIDE.overviewEvery));
   const track = await log.track();
   assert.equal(track.length, m.fixes);
   assert.ok(track.every((f, i) => i === 0 || f[0] > track[i - 1][0]), 'in time order');
@@ -343,13 +342,65 @@ test('a voyage open in a tab marks its life in the store as it opens (outside it
     }
   };
   const before = Date.now();
-  const st = idbStore('v-live', idb);
+  // Its Web Lock held while it is open, let go as it closes.
+  const held = new Set();
+  const locks = { request(name, fn) { held.add(name); return Promise.resolve(fn({ name })).then(() => held.delete(name)); } };
+  const st = idbStore('v-live', idb, locks);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(puts.length, 1);
   assert.equal(puts[0].voyage, 'v-live');
   assert.equal(puts[0].n, -1);
   assert.ok(puts[0].w >= before);
+  assert.deepEqual([...held], ['bridge3d-voyage:v-live']);
   st.close();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual([...held], []);
+});
+
+test('chunks the database had and could not read into memory as a newer page took it: an export says so, not \'try again\'', async () => {
+  let db;
+  const idb = {
+    open() {
+      const req = {};
+      setTimeout(() => {
+        db = req.result = {
+          transaction() {
+            const t = {};
+            return Object.assign(t, { objectStore: () => ({
+              put() { setTimeout(() => t.oncomplete?.(), 0); return {}; },
+              getAll() { const r = {}; setTimeout(() => r.onerror?.(), 0); return r; }
+            }) });
+          },
+          close() {}
+        };
+        req.onsuccess();
+      }, 0);
+      return req;
+    }
+  };
+  const had = globalThis.IDBKeyRange;
+  globalThis.IDBKeyRange = { bound: () => ({}) };
+  try {
+    const store = idbStore('v-lost', idb, null);
+    await store.put({ n: 0, fixes: [[0, 36, 0, 0, 0]], entries: [] });
+    db.onversionchange();
+    await assert.rejects(store.all(), (err) => err.lost === true);
+    store.close();
+  } finally {
+    globalThis.IDBKeyRange = had;
+  }
+});
+
+test('ports in range as she began: one she only drew away from left astern (departed, if she lay at it); one she drew nearer to passed', async () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  const at = (e, n) => { const [lat, lon] = P.toLatLon(e * NM, n * NM); return { lat, lon }; };
+  const ports = [{ name: 'Northport', ...at(0, 9.5) }, { name: 'Homeport', ...at(0, 0.5) }, { name: 'Eastport', ...at(15, 3) }];
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, ports });
+  for (let k = 0; k <= 160; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  const texts = (await log.allEntries()).filter((e) => e.kind === 'port').map((e) => e.text);
+  assert.deepEqual(texts.sort(), ['Eastport: passed 3.0 NM off.', 'Homeport: departed.', 'Northport: left astern (9.5 NM off as she began).']);
+  // Only the one she passed is a port passed (the debrief's "Ports passed").
+  assert.deepEqual(log.summary().ports.map((p) => `${p.name}${p.left ? ' (left)' : ''}`).sort(), ['Eastport', 'Homeport (left)', 'Northport (left)']);
 });
 
 test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago and sailing still is kept', async () => {
@@ -359,8 +410,11 @@ test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago 
     { voyage: `${now - 20 * day}-2-b`, n: 0, w: now - 20 * day }, { voyage: `${now - 20 * day}-2-b`, n: 1, w: now - 1 * day },
     { voyage: `${now - 1 * day}-3-c`, n: 0, w: now - 1 * day },
     // Begun long ago, nothing written for 9 days, but open in a tab still (its mark of life a day old).
-    { voyage: `${now - 30 * day}-4-d`, n: -1, w: now - 1 * day }, { voyage: `${now - 30 * day}-4-d`, n: 0, w: now - 9 * day }
+    { voyage: `${now - 30 * day}-4-d`, n: -1, w: now - 1 * day }, { voyage: `${now - 30 * day}-4-d`, n: 0, w: now - 9 * day },
+    // Nothing written for 20 days, its tab frozen all that time: its lock held still.
+    { voyage: `${now - 30 * day}-5-e`, n: -1, w: now - 20 * day }, { voyage: `${now - 30 * day}-5-e`, n: 0, w: now - 20 * day }
   ];
+  const locks = { query: async () => ({ held: [{ name: `bridge3d-voyage:${now - 30 * day}-5-e` }, { name: 'something else' }] }) };
   const idb = {
     open() {
       const req = {};
@@ -395,11 +449,11 @@ test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago 
   const had = globalThis.IDBKeyRange;
   globalThis.IDBKeyRange = { bound: (lo) => ({ v: lo[0] }) };
   try {
-    await pruneVoyages(7 * day, idb, now);
+    await pruneVoyages(7 * day, idb, now, locks);
   } finally {
     globalThis.IDBKeyRange = had;
   }
-  assert.deepEqual([...new Set(rows.map((r) => r.voyage.split('-')[1]))], ['2', '3', '4']);
+  assert.deepEqual([...new Set(rows.map((r) => r.voyage.split('-')[1]))], ['2', '3', '4', '5']);
 });
 
 test('a run ended at the passage\'s end by a person lost: her share whole, her entry an incident, not an arrival', async () => {
@@ -567,4 +621,31 @@ test('a passage sailed on the Mediterranean through many moves of the frame: her
   assert.ok(gcNm(lat, lon, last[1], last[2]) < 0.01);
   assert.ok(m.share > 0.2 && m.share < 0.6, `${m.share} made good`);
   assert.ok(m.ports.length >= 2, 'the ports she passed');
+});
+
+test('the host\'s verdict, a collision before her run\'s end, heard after it: the collision logged, her arrival not hers', async () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  let at = false;
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => at });
+  log.step(s);
+  at = true; s.time = 120; s.own.e += 900; log.step(s);
+  s.result = { kind: 'success', passage: true, text: 'Passage completed.', time: 120 };
+  s.record.events.push({ t: 120, kind: 'result', text: 'Passage completed.' });
+  s.time = 121; log.step(s);
+  assert.equal(log.arrivedAt, 120);
+  assert.match(toText(log, await log.allEntries()), /Passage made good 100%, complete at/);
+  // Her run graded again on it (js/sim.js strike, late): a new result, its record event.
+  s.result = { kind: 'collision', text: 'Collision with FERRY.', time: 121 };
+  s.record.events.push({ t: 121, kind: 'result', text: 'Collision with FERRY.' });
+  s.time = 122; log.step(s);
+  assert.equal(log.arrivedAt, null);
+  assert.equal(log.share, 0.999);
+  const text = toText(log, await log.allEntries());
+  assert.doesNotMatch(text, /complete at/);
+  assert.match(text, /Collision with FERRY\./);
+  assert.match(text, /reached her after it: the passage not made\./);
+  // Once only: the world running on round her is still not hers.
+  const n = (await log.allEntries()).length;
+  s.time = 200; s.own.e += 900; log.step(s);
+  assert.equal((await log.allEntries()).length, n);
 });

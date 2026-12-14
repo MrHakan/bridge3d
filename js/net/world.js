@@ -589,16 +589,16 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
      * The snapshot at host step `k`. With a budget (`bytes`, its JSON's length: the relays'), the traffic
      * within BUBBLE_GUIDE.coreM of a person's ship always, nearest first, and the rest as the budget
      * allows, the one longest unsent first: each is named every few snapshots, and none in an encounter
-     * is ever left out.
+     * is ever left out. `t`: the host's own clock it was sent at (js/net/session.js).
      */
-    snapshot(k, w, p, { bytes = Infinity } = {}) {
+    snapshot(k, w, p, { bytes = Infinity, t } = {}) {
       const rows = [];
       for (const ship of helmed.values()) rows.push(wire(ship));
       if (host) rows.push(wire(host.own));
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
       let ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
-      if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, humans: rows, ai: [] })).length);
-      return encodeSnap({ k, w, p, r: rev, humans: rows, ai: ai.map(frame.out) });
+      if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: [] })).length);
+      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out) });
     },
     /** The bubbles of the people's ships as the traffic was last topped up (null where there are none). */
     get bubbles() { return bubbles; },

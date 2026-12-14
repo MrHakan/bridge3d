@@ -874,6 +874,9 @@ try {
       await host.waitForFunction(() => document.querySelectorAll('#ov-cards .ov-card').length === 2 && bridge3d.overview?.drawn > 3, null, { timeout: T(20000) });
       assert.match(await host.textContent(card), /SEA CAT/);
       await host.waitForFunction((sel) => /\d{3}°/.test(document.querySelector(`${sel} [data-k="hdg"]`).textContent), card, { timeout: T(20000) });
+      // No voyage here: no line for her passage made.
+      assert.equal(await host.$$eval(`${card} [data-k="made"]`, (e) => e.length), 0);
+      assert.doesNotMatch(await host.textContent(card), /Passage/);
       const map = await canvasStats(host, '#overview');
       assert.ok(map.colours > 4, `overview colours ${map.colours}`);
 
@@ -1143,6 +1146,38 @@ try {
         assert.equal((await gone(p))?.app, false, 'neither tab started the old version');
       }
       await other.close();
+      // A hard reload (past the worker, active already): a newer worker that claims the page as it loads
+      // (another tab's update) marks it taken over, as it does a page the worker serves; a claim that comes
+      // before the page knows a worker was active too (its registration slow to answer).
+      await tab.addInitScript(() => {
+        if (!sessionStorage.getItem('test-slow-registration')) return;
+        sessionStorage.removeItem('test-slow-registration');
+        const get = ServiceWorkerContainer.prototype.getRegistration;
+        ServiceWorkerContainer.prototype.getRegistration = function (...a) { return new Promise((r) => setTimeout(r, 500)).then(() => get.apply(this, a)); };
+        document.addEventListener('DOMContentLoaded', () => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
+      });
+      // The app waits for that mark before it starts: it reloads into the new version once (main.js oneVersion).
+      await tab.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('bridge3d.versions.')) sessionStorage.removeItem(k); });
+      await tab.evaluate(() => sessionStorage.setItem('test-slow-registration', '1'));
+      const cdp = await ctx.newCDPSession(tab);
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await ready(tab);
+      const seen = await tab.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('bridge3d.versions.')));
+      assert.equal(seen.length, 1, seen.join(' '));
+      assert.match(seen[0], /^bridge3d\.versions\.(\d+\.\d+\.\d+)\.\1\.taken-over$/);
+      // So too when its scripts would not load meanwhile: the page waits for that answer, then reloads into
+      // the new version once, and starts.
+      const retriedKey = () => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.boot.retried.'));
+      await tab.evaluate(() => { for (const k of Object.keys(sessionStorage)) if (k.startsWith('bridge3d.boot.retried.')) sessionStorage.removeItem(k); });
+      await tab.evaluate(() => sessionStorage.setItem('test-slow-registration', '1'));
+      let broke = 0;
+      srv.override('/js/main.js', (text) => (broke++ ? text : "throw new SyntaxError(\"The requested module './session.js' does not provide an export named 'gone'\");"));
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await ready(tab);
+      srv.override('/js/main.js', null);
+      assert.ok(broke >= 1);
+      assert.equal(await tab.evaluate(retriedKey), true, 'reloaded into the new version');
+      await cdp.detach();
       // A page whose scripts are of another version than it (a new version taken over by another tab
       // while it loaded) reloads into the one serving it, once; then it starts as it is.
       srv.override('/index.html', (text) => text.replace(/(<span class="version">)v[\d.]+</, '$1v0.0.1<'));
@@ -1167,6 +1202,20 @@ try {
         await ready(torn);
         assert.equal(await torn.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded into the new version');
         assert.deepEqual([pages, apps], [2, 2]);
+        // Its scripts that never load: one reload when a new version took over, none when none did; then
+        // the screen says it could not start.
+        for (const [marked, reloads] of [[true, 1], [false, 0]]) {
+          pages = 0; apps = 0;
+          srv.override('/index.html', (text) => { pages++; return marked ? text.replace('<html lang="en"', '<html lang="en" data-taken-over="1"') : text; });
+          srv.override('/js/main.js', () => { apps++; return "throw new SyntaxError(\"The requested module './session.js' does not provide an export named 'gone'\");"; });
+          const broken = await ctx2.newPage();
+          await broken.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
+          await broken.waitForSelector('#boot[data-failed="1"]', { timeout: T(20000) });
+          await broken.waitForTimeout(1000);
+          assert.deepEqual([pages, apps], [1 + reloads, 1 + reloads], `marked ${marked}`);
+          assert.match(await broken.textContent('#boot'), /could not start/);
+          await broken.close();
+        }
       } finally {
         srv.override('/index.html', null);
         srv.override('/js/main.js', null);
@@ -1777,6 +1826,11 @@ try {
     await page.waitForSelector('#voyage-export-msg:not([hidden])', { timeout: T(5000) });
     assert.match(await page.textContent('#voyage-export-msg'), /could not be read back/);
     assert.equal(await page.evaluate(() => { const r = document.querySelector('#voyage-export-msg').getBoundingClientRect(); return document.querySelector('#voyage-sec').contains(document.elementFromPoint(r.left + 2, r.top + r.height / 2)); }), true);
+    // Part of it lost from the storage (a newer page took it): not 'try again'.
+    await page.evaluate(() => { bridge3d.voyage.track = async () => { throw Object.assign(new Error('lost'), { lost: true }); }; });
+    await page.click('[data-voyage-export="gpx"]');
+    await page.waitForFunction(() => /cannot be exported whole/.test(document.querySelector('#voyage-export-msg').textContent), null, { timeout: T(5000) });
+    assert.doesNotMatch(await page.textContent('#voyage-export-msg'), /Try the export again/);
     page.off('download', count);
     assert.equal(more, 0);
     // Her chunk stored, then the database wanted by a newer version: the voyage read into memory, the export whole.

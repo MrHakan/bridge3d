@@ -299,3 +299,19 @@ test('the Singapore Strait: Singapore (C) first, its own warnings, MRCC Singapor
   const m = nav.messages.find((x) => x.kind === 'unlit');
   assert.match(nav.frame(m), /^ZCZC CA\d\d\n13\d{4} UTC DEC 26\nSINGAPORE RADIO\n/);
 });
+
+test('a date-time group past midnight on 31 December is in the new year', () => {
+  let t = 0;
+  const nav = createNavtex({ seed: 5, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, unlit: { name: 'Kuruçeşme', chart: 'Fl G 3s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 31)), utc0: 23.5 * 3600, clock: () => t });
+  assert.match(nav.dtg(), /^312330 UTC DEC 26$/);
+  t = 3600;
+  assert.match(nav.dtg(), /^010030 UTC JAN 27$/);
+});
+
+test('a warning issued past midnight on 31 December is numbered in the new year', () => {
+  // Istanbul's slot D at 0030 UTC: its coastal warnings carry the year they are issued in.
+  const nav = createNavtex({ seed: 5, mode: 'warning', at: MARMARA, areaId: 'istanbul', hazard: { e: 0, n: 0 }, unlit: { name: 'Kuruçeşme', chart: 'Fl G 3s', e: 100, n: 100 }, date: new Date(Date.UTC(2026, 11, 31)), utc0: 24 * 3600 + 40 * 60, clock: () => 0 });
+  const numbers = nav.plan.filter((p) => p.subject === 'A').map((p) => /TURNHOS N\/W : \d+\/(\d\d)/.exec(p.text)?.[1]);
+  assert.ok(numbers.length >= 2, `${numbers.length} coastal warnings`);
+  assert.deepEqual(new Set(numbers), new Set(['27']));
+});
