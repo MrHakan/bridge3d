@@ -1,0 +1,117 @@
+// The voyage log (M6): each ship's own record of a passage of days, kept in latitude and longitude, its
+// track stored in chunks (a bounded memory), exported as GPX and as text.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createVoyageLog, memoryStore, idbStore, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE } from '../js/voyage.js';
+import { MED_PORTS } from '../js/areas/med.js';
+
+const NM = 1852, KN = NM / 3600, RAD = Math.PI / 180;
+
+/** A local plane round (lat0, lon0) (east, north in metres), as an area's projection. */
+function plane(lat0, lon0) {
+  const k = Math.cos(lat0 * RAD) * 60 * NM;
+  return { toLatLon: (e, n) => [lat0 + n / (60 * NM), lon0 + e / k], toEN: (lat, lon) => [(lon - lon0) * k, (lat - lat0) * 60 * NM] };
+}
+
+/** A session as the log reads it: her ship, the time, its record, the ships round her, her clearance. */
+function fakeSession(P) {
+  const events = [];
+  return {
+    projection: P, time: 0, result: null, ukc: { ukc: 30 },
+    own: { e: 0, n: 0, heading: 90, speed: 15 * KN },
+    traffic: { ships: [] },
+    record: { events, get total() { return events.length; }, since: (from) => events.slice(from) },
+    note(text) { events.push({ t: this.time, kind: 'note', text }); }
+  };
+}
+
+test('a voyage of three days: distance, fixes in chunks, a bounded memory, ports and ships passed, the log', async () => {
+  const P = plane(36, 0), s = fakeSession(P), store = memoryStore();
+  // A port 5 NM north of her track a day on; a ship that passes 1 NM off on the second day.
+  const [plat, plon] = P.toLatLon(15 * NM * 24, 5 * NM);
+  const log = createVoyageLog({ ship: 'SEA CAT', voyage: { id: 'x', label: 'Gibraltar to Piraeus' }, utc0: 6 * 3600, date0: '2026-03-01', ports: [{ name: 'Testport', lat: plat, lon: plon }], store, progress: (x) => Math.min(1, x.time / (72 * 3600)) });
+  const other = { id: 7, e: 0, n: 0, alive: true, spec: { name: 'NORD STAR' } };
+  const dt = 10;
+  for (let t = 0; t <= 72 * 3600; t += dt) {
+    s.time = t;
+    s.own.e = 15 * KN * t;
+    // The other ship on the reciprocal course a mile north of her track, abeam on day 2 at 1200 (her 30th hour).
+    const tc = 30 * 3600;
+    other.e = 15 * KN * tc - 15 * KN * (t - tc); other.n = NM;
+    s.traffic.ships = Math.abs(t - tc) < 3600 ? [other] : [];
+    if (t === 40 * 3600) { s.ukc = { ukc: 4.2 }; s.note('Weather changed: Fog — about 0.3 nm; sea moderate; no rain.'); }
+    else if (t === 40 * 3600 + dt) s.ukc = { ukc: 30 };
+    if (t === 72 * 3600) s.result = { kind: 'success', time: t };
+    log.step(s);
+  }
+  await log.end();
+  const m = log.summary();
+  assert.ok(Math.abs(m.distanceNm - 1080) < 1080 * 0.005, `${m.distanceNm} NM`);
+  assert.ok(Math.abs(m.avgKn - 15) < 0.1, `${m.avgKn} kn`);
+  assert.equal(m.fixes, 72 * 60 + 1);
+  // The track in chunks of six hours: memory holds the chunk being filled and an overview.
+  assert.ok(store.size >= 12, `${store.size} chunks`);
+  assert.ok(log.overview.length <= Math.ceil(m.fixes / VOYAGE_GUIDE.overviewEvery));
+  const track = await log.track();
+  assert.equal(track.length, m.fixes);
+  assert.ok(track.every((f, i) => i === 0 || f[0] > track[i - 1][0]), 'in time order');
+  assert.ok(track.slice(1).every((f) => Math.abs(f[4] - 15) < 0.2 && Math.abs(f[3] - 90) <= 1), 'course and speed made good');
+  // The port passed, the ship that crossed, her least clearance, the weather, the arrival.
+  assert.equal(m.ports.length, 1);
+  assert.ok(Math.abs(m.ports[0].nm - 5) < 0.1, `${m.ports[0].nm} NM off`);
+  assert.equal(m.closest[0].name, 'NORD STAR');
+  assert.ok(Math.abs(m.closest[0].nm - 1) < 0.05, `${m.closest[0].nm} NM`);
+  assert.equal(utcOf(log.utc0, m.closest[0].t).text, '1200 UTC');
+  assert.equal(utcOf(log.utc0, m.closest[0].t).day, 2);
+  assert.equal(m.minUkc.m, 4.2);
+  assert.equal(m.arrivedAt, 72 * 3600);
+  assert.equal(m.share, 1);
+  const entries = await log.allEntries();
+  assert.deepEqual(entries.map((e) => e.kind), ['port', 'weather']);
+  // Its exports: GPX, a point a fix in UTC; the text log.
+  const gpx = toGpx(log, track);
+  assert.equal((gpx.match(/<trkpt /g) ?? []).length, m.fixes);
+  assert.match(gpx, /<trkpt lat="36" lon="0"><time>2026-03-01T06:00:00Z<\/time>/);
+  assert.match(gpx, /<time>2026-03-04T06:00:00Z<\/time><extensions><sog>15<\/sog><\/extensions><\/trkpt>\s*<\/trkseg>/);
+  assert.match(gpx, /Not for navigation/);
+  const text = toText(log, entries);
+  assert.match(text, /^Voyage log — SEA CAT\nGibraltar to Piraeus\nBegan Day 1 0600 UTC; 72 h 00 min on passage\./);
+  assert.match(text, /Distance run 108\d\.\d NM, average 15\.0 kn\./);
+  assert.match(text, /Passage made good 100%, complete at Day 4 0600 UTC\./);
+  assert.match(text, /Least UKC 4\.2 m at Day 2 2200 UTC/);
+  assert.match(text, /NORD STAR: 1\.00 NM at Day 2 1200 UTC/);
+  assert.match(text, /Day 2 0600 UTC .*\[port\] Testport: passed 5\.0 NM off\./);
+  assert.match(text, /Day 2 2200 UTC .*\[weather\] Weather changed: Fog/);
+});
+
+test('a position taken, not sailed (a hand-over, a reset) is logged and not run; the log keeps its entries bounded', async () => {
+  const P = plane(40, 10), s = fakeSession(P);
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, guide: { ...VOYAGE_GUIDE, entries: 5 } });
+  log.step(s);
+  s.time = 60; s.own.e = 15 * KN * 60; log.step(s);
+  s.time = 120; s.own.e += 10 * NM; log.step(s);
+  s.time = 180; s.own.e += 15 * KN * 60; log.step(s);
+  assert.ok(Math.abs(log.distanceNm - 0.5) < 0.01, `${log.distanceNm} NM`);
+  assert.match(log.entries.at(-1).text, /^Position taken over 10\.0 NM from the last fix \(not sailed\)\.$/);
+  for (let i = 0; i < 9; i++) { s.time += 60; s.note(`VTS: report ${i}.`); log.step(s); }
+  assert.equal(log.entries.length, 5);
+  assert.equal(log.entries.at(-1).text, 'VTS: report 8.');
+  assert.equal((await log.allEntries()).length, 10);
+  assert.match(toText(log, await log.allEntries()), /Free sailing: no passage to complete\./);
+});
+
+test('voyage log pieces: UTC across days, ISO times, the distances, what an event is to the log, a store without IndexedDB', async () => {
+  assert.deepEqual(utcOf(22 * 3600, 3 * 3600 + 59), { day: 2, text: '0100 UTC' });
+  assert.equal(isoOf('2026-03-01', 23 * 3600, 3600.4), '2026-03-02T00:00:00Z');
+  assert.ok(Math.abs(gcNm(36, 15, 37, 15) - 60) < 0.1);
+  assert.equal(entryKind({ kind: 'note', text: 'VHF: Valencia Traffic, SEA CAT.' }), 'report');
+  assert.equal(entryKind({ kind: 'note', text: 'Rudder 10 port.' }), null);
+  assert.equal(entryKind({ kind: 'alert', level: 'alarm', text: 'Collision risk' }), 'incident');
+  assert.equal(entryKind({ kind: 'result', text: 'Passage complete.' }), 'arrival');
+  assert.equal(entryKind({ kind: 'result', text: 'Aground.' }), 'incident');
+  const st = idbStore('v1', undefined);
+  await st.put({ n: 0, fixes: [[0, 1, 2, 3, 4]], entries: [] });
+  assert.deepEqual((await st.all()).map((c) => c.fixes.length), [1]);
+  // Every port named is in the Mediterranean (or at its gates).
+  for (const p of MED_PORTS) assert.ok(p.lat > 30 && p.lat < 46 && p.lon > -6 && p.lon < 36, p.name);
+});

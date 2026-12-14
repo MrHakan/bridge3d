@@ -78,6 +78,7 @@ const APP_SHELL = [
   './js/fleet-agents.js',
   './js/fishing3d.js',
   './js/replay.js',
+  './js/voyage.js',
   './js/panes.js',
   './js/screens.js',
   './js/input.js',

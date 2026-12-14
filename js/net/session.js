@@ -809,6 +809,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           over: seat === mine ? !!session?.result : !!ship.controls?.over,
           // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
           sees: visSeen.get(seat.seat) ?? null,
+          // Her passage made good (0–1) on a voyage with a plan (the Mediterranean's), else null.
+          made: area.voyage?.route && area.scenario?.progress ? area.scenario.progress(ship) : null,
           L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
         };
       });

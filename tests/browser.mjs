@@ -1,7 +1,7 @@
 // Browser flows: setup dialog, both areas, ECDIS/radar/3D rendering, controls, layouts and offline start.
 // Run with `npm run test:browser`; set BROWSER_EXECUTABLE_PATH to use a cached Chromium.
 import { chromium } from 'playwright';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
 
@@ -1625,6 +1625,20 @@ try {
     // The frame's origin is put on the rebase grid (js/rebase.js), within a tenth of a degree of where asked.
     assert.ok(Math.abs(moved.origin.lat - 37.2) < 0.1 && Math.abs(moved.origin.lon - 11.2) < 0.1 && moved.lights > 5 && moved.failed === false, JSON.stringify(moved));
     assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 8);
+    // Her voyage log (js/voyage.js), kept in latitude and longitude through the move; in the debrief, and exported.
+    const vlog = await page.evaluate(() => { const v = bridge3d.voyage; return { on: v?.session === bridge3d.session, fixes: v?.fixes, nm: v?.distanceNm, voyage: v?.voyage.id }; });
+    assert.ok(vlog.on && vlog.fixes >= 1 && vlog.nm < 5 && vlog.voyage === 'gibraltar-portsaid', JSON.stringify(vlog));
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]');
+    assert.equal(await page.isVisible('#voyage-sec'), true);
+    assert.match(await page.textContent('#voyage-summary'), /^Passage: Gibraltar to Port Said: \d+\.\d NM in \d+ h \d\d min, average [\d.]+ kn, \d+% of the passage made good\./);
+    const [gpx] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="gpx"]')]);
+    assert.match(gpx.suggestedFilename(), /\.gpx$/);
+    const gpxText = readFileSync(await gpx.path(), 'utf8');
+    assert.match(gpxText, /<gpx version="1\.1"[^>]*>[\s\S]*<trkpt lat="3\d(\.\d+)?" lon="-?\d+(\.\d+)?"><time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ<\/time>/);
+    const [txt] = await Promise.all([page.waitForEvent('download'), page.click('[data-voyage-export="txt"]')]);
+    assert.match(readFileSync(await txt.path(), 'utf8'), /^Voyage log — .+\nPassage: Gibraltar to Port Said\nBegan Day 1 \d{4} UTC/);
+    await page.click('#result form[method="dialog"] button');
   });
 
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {

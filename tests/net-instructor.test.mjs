@@ -90,7 +90,9 @@ test('instructor overview: the view holds every ship with water round her, at th
 
 test('instructor cards: readouts as the panel shows them; a man overboard only on a bridge, in the run', () => {
   const r = cardReadout({ e: 0, n: 0, heading: 5.4, sog: 12 * KN, cog: 359.6, ukc: 4.26, state: 'human', controls: { rudder: -10, telegraph: 2, steerMode: 'auto', setHeading: 90 } });
-  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', state: 'On the bridge' });
+  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', made: '—', state: 'On the bridge' });
+  assert.equal(cardReadout({ e: 0, n: 0, made: 0.4271 }).made, '42%');
+  assert.equal(cardReadout({ e: 0, n: 0, made: 1 }).made, 'Complete');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

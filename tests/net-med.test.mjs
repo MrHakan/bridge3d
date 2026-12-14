@@ -171,6 +171,8 @@ test('shared sea: every station moves its own frame, and each sees the other whe
   // The host's world has her where her station has her (a report's age at most).
   assert.ok(apart(x.hs.projection, onHost, a.session.projection, a.session.own) < 40, `host's world vs her station: ${apart(x.hs.projection, onHost, a.session.projection, a.session.own).toFixed(1)} m`);
   assert.equal(onHost.net.strikes, 0, 'her reports all taken');
+  // Free sailing: no passage to make good on the instructor's cards.
+  assert.deepEqual(x.host.cards().map((c) => c.made), [null, null]);
   // Her mirror has the instructor's ship where the instructor's session has her.
   const hostShip = a.session.traffic.byId(seatId(x.host.seats.list.find((s) => s.role === 'instructor').seat));
   assert.ok(hostShip, 'the instructor\'s ship in her traffic');
@@ -397,4 +399,19 @@ test('shared sea: the host\'s set-up message names the voyage; another area\'s n
   a.link.on(MSG.setup, (d) => seen.push(d));
   x.hub.flush();
   assert.ok(seen.length && seen[0].vy === VOYAGE && isRoomFrame(seen[0].fr));
+});
+
+test('shared sea: on a passage the instructor\'s cards show each ship\'s passage made good, as her own bridge reckons it', async () => {
+  const x = await sea({ voyage: 'gibraltar-portsaid' });
+  const a = x.join('g0');
+  x.hub.flush();
+  await x.begin();
+  x.hs.setTelegraph(4);
+  a.session.setTelegraph(4);
+  await x.run(60);
+  // (A station's start may be astern of the passage's first waypoint: nothing made good yet.)
+  for (const c of x.host.cards()) {
+    const own = c.mine ? x.hs : a.session, mine = own.scenario.progress(own.own);
+    assert.ok(c.made >= 0 && c.made < 0.01 && Math.abs(c.made - mine) < 1e-4 && (!c.mine || c.made > 0), `${c.name}: ${c.made} vs ${mine}`);
+  }
 });

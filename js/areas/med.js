@@ -79,6 +79,15 @@ export const MED_VOYAGES = Object.freeze([
 
 export const findVoyage = (id) => MED_VOYAGES.find((v) => v.id === id) ?? MED_VOYAGES[0];
 
+/** The ports a voyage log names as she passes them (js/voyage.js): their harbour entrances, roughly. */
+export const MED_PORTS = Object.freeze([
+  ['Gibraltar', 36.13, -5.36], ['Tanger Med', 35.89, -5.5], ['Ceuta', 35.9, -5.31], ['Valencia', 39.44, -0.31],
+  ['Barcelona', 41.34, 2.17], ['Marseille', 43.31, 5.35], ['Genoa', 44.4, 8.91], ['Algiers', 36.78, 3.07],
+  ['Tunis (La Goulette)', 36.81, 10.31], ['Naples', 40.83, 14.26], ['Messina', 38.19, 15.57], ['Valletta', 35.9, 14.52],
+  ['Piraeus', 37.94, 23.62], ['Heraklion', 35.35, 25.14], ['Çanakkale', 40.15, 26.4], ['Limassol', 34.64, 33.02],
+  ['Haifa', 32.83, 35.0], ['Alexandria', 31.2, 29.87], ['Port Said', 31.27, 32.31]
+].map(([name, lat, lon]) => Object.freeze({ name, lat, lon })));
+
 /* ── Packed heights ─────────────────────────────────────────────────── */
 
 /** Heights (Int16, `w` × `rows`, row 0 south) as residuals from their west, south and south-west neighbours: little-endian Int16. */
