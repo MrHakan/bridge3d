@@ -14,6 +14,7 @@ import { loadingCondition, LOADINGS, RHO_SW } from '../keel.js';
 import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
 import { encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
+import { createWireFrame } from './frame.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
 
 /** The seed of a seat's ship (her build and look): the same on the host and on her station. */
@@ -32,6 +33,8 @@ export const REFEREE_GUIDE = Object.freeze({
 });
 /** Trainees' ships start this far apart, and this far from any other vessel. */
 export const START_SPACING_M = 0.5 * NM;
+/** On a sea whose frame moves (the Mediterranean) a ship starts offshore: no land this near her (m). */
+export const OFFSHORE_M = NM;
 /**
  * Target ships the instructor puts in the traffic (M15f): at most MAX_TARGETS at once, of these types,
  * placed at least TARGET_SPACING_M from every other vessel (START_SPACING_M from the people's ships, which
@@ -98,8 +101,10 @@ function keepAfloat(ship) {
  * @param {string} [p.density] traffic density
  * @param {number} [p.drill] Imazu case
  * @param {object} [p.seats] js/net/seats.js
+ * @param {object} [p.frame] the wire's frame (js/net/frame.js): every position the stations are sent is
+ *   in it, and every one they send; the world's own are in the host's frame
  */
-export function createWorld({ area, seed, density = 'moderate', drill = 1, seats }) {
+export function createWorld({ area, seed, density = 'moderate', drill = 1, seats, frame = createWireFrame() }) {
   const scenario = area.scenario;
   const rho = area.waterDensity ?? scenario.waterDensity ?? RHO_SW;
   // The traffic is placed for a ship at the area's start, as a single-ship exercise places it.
@@ -141,8 +146,8 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
 
   const humans = () => [...helmed.values(), ...(host ? [host.own] : [])];
   const still = (s) => s.mode === 'anchored' || s.mode === 'moored';
-  /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed. */
-  const wire = (s) => (s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
+  /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed; in the wire's frame. */
+  const wire = (s) => frame.out(s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
 
   /** Afloat with water under her keel. */
   function afloatAt(spec, pose) {
@@ -155,8 +160,26 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     const off = (o, d) => o === self || o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= d;
     return inner.ships.every((o) => off(o, spacing)) && humans().every((o) => off(o, seats));
   };
-  /** Afloat with water under her keel, and clear of every other vessel. */
-  const clearAt = (spec, pose) => afloatAt(spec, pose) && clearOf(pose, START_SPACING_M);
+  /** No land within OFFSHORE_M of her: on her ring at that distance and half of it, every 45°. */
+  const offshore = (pose) => {
+    for (const r of [OFFSHORE_M / 2, OFFSHORE_M]) {
+      for (let b = 0; b < 360; b += 45) if (scenario.isLand(pose.e + Math.sin(b * RAD) * r, pose.n + Math.cos(b * RAD) * r)) return false;
+    }
+    return true;
+  };
+  /** Afloat with water under her keel, clear of every other vessel, and on a sea whose frame moves offshore too. */
+  const clearAt = (spec, pose) => afloatAt(spec, pose) && clearOf(pose, START_SPACING_M) && (!scenario.rebases || offshore(pose));
+  /**
+   * On a sea whose frame moves, the ship a newcomer starts near once the fleet is under way (the
+   * instructor's, or else the first trainee's still on her run): she joins her friends, not the voyage's
+   * start, which they may have left hundreds of miles astern. Null elsewhere, or with no such ship.
+   */
+  function fleetLead() {
+    if (!scenario.rebases) return null;
+    if (host && seats.get(host.seat.seat)?.state !== 'out') return host.own;
+    for (const [no, ship] of helmed) if (seats.get(no)?.state === 'human') return ship;
+    return null;
+  }
   /** A target's track from where she is, on `course` at `kn`. */
   function setTrack(s, course, kn) {
     const h = course * RAD;
@@ -181,7 +204,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
    * is full.
    */
   function startFor(spec) {
-    const base = scenario.start(spec);
+    const lead = fleetLead();
+    // Beside her and astern, stopped: she sails on clear ahead of the newcomer. Where there is no room
+    // there (she is in a narrow passage), the voyage's start.
+    if (lead) return startNear(spec, { e: lead.e, n: lead.n, heading: lead.heading, speed: 0, telegraph: 0 }) ?? startNear(spec, scenario.start(spec));
+    return startNear(spec, scenario.start(spec));
+  }
+
+  /** The first clear start astern of `base` and either side, a START_SPACING_M step at a time; or null. */
+  function startNear(spec, base) {
     const h = base.heading * RAD;
     for (let k = 0; k <= 40; k++) {
       for (const side of k ? [0, 1, -1] : [0]) {
@@ -268,8 +299,8 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   };
   for (const s of inner.ships) s.ais = aisFor(s);
 
-  /** A helmed ship's state as a take carries it (codec encodeCmd). */
-  const stateOf = (ship) => ({
+  /** A helmed ship's state as a take carries it (codec encodeCmd), in the wire's frame. */
+  const stateOf = (ship) => frame.out({
     k: Math.round(inner.time / STEP), e: ship.e, n: ship.n, heading: ship.heading, speed: ship.speed, rot: ship.rot ?? 0,
     drift: [...(ship.drift ?? [0, 0])], telegraph: ship.controls?.telegraph ?? null
   });
@@ -281,7 +312,13 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     agents,
     get time() { return inner.time; },
     get rev() { return rev; },
-    /** The instructor's own ship (her session's `own`), in seat `seat`. */
+    /** The wire's frame (js/net/frame.js). */
+    frame,
+    /**
+     * What the host's session carries into its new frame besides her own ship and the traffic's (sim.js
+     * `rebase`): the seats' starts, the seats' and targets' ships wherever they are, and the reference ship.
+     */
+    rebaseRoots: () => [ref, seats.list, [...helmed.values()], [...targets.values()], seatShips],
     setHostShip(seat, own) {
       host = { seat, own };
       own.seat = seat.seat;
@@ -369,7 +406,8 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       if (!ship || seat.state !== 'human' || ship.mode !== 'helmed') return 'stale';
       if (msg.n <= ship.net.n) return 'stale';
       const t = msg.k * STEP;
-      const p = msg.pose, g = REFEREE_GUIDE;
+      // Her report is in the wire's frame: the referee judges it in the host's.
+      const p = frame.in(msg.pose), g = REFEREE_GUIDE;
       const vmax = ship.spec.maxSpeedKn * KN * g.speedMargin;
       // Her station's time is her word: the host bounds it by its own (no report from far ahead of the
       // host, none older than the last taken) and by the host time gone since the last one.
@@ -446,7 +484,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       for (const ship of helmed.values()) rows.push(wire(ship));
       if (host) rows.push(wire(host.own));
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
-      const ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
+      const ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored').map(frame.out);
       return encodeSnap({ k, w, p, r: rev, humans: rows, ai });
     },
     /** Every vessel the stations should know, as ships (the host's own ship under her seat id). */

@@ -10,8 +10,9 @@ import {
   encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat
 } from './codec.js';
-import { createSeats } from './seats.js';
+import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
+import { createWireFrame, wireFrameFrom } from './frame.js';
 import { createRemoteTraffic } from './mirror.js';
 import { createClock, LEAD_S } from './clock.js';
 
@@ -147,7 +148,12 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const due = new Map();
   /** A message from a seated peer: she is there. */
   const heard = (peer, s = QUIET_S) => { if (due.has(peer)) due.set(peer, Math.max(due.get(peer), realT + s)); };
-  const seats = createSeats({ seed, mid: area.chart?.mid ?? 271 });
+  // A dropped trainee's ship waits SEAT_RESERVE_S of the host's real time for her before a newcomer may take it.
+  const seats = createSeats({ seed, mid: area.chart?.mid ?? 271, now: () => realT, reserveS: SEAT_RESERVE_S });
+  // On a sea whose frame moves with each ship (js/net/frame.js), the wire's is the frame the room opened in.
+  const frame = createWireFrame(area.scenario?.rebases && area.projection ? area.projection : null);
+  /** The seats as the stations are told of them: their starts in the wire's frame. */
+  const wireSeats = () => seats.public().map((s) => (s.start ? { ...s, start: frame.out(s.start) } : s));
   const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
   let sendClock = 0, acc = 0;
@@ -157,7 +163,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
 
   const setupFor = (seat) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
-    w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: seats.public(), you: seat ? seat.seat : -1
+    w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
+    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {})
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -166,7 +173,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const offLink = new Map();
   const weatherNow = () => ({ visibility: opts.visibility, sea: opts.sea, precip: opts.precip });
   function tellSeats() {
-    link.send(MSG.seats, encodeSeats(seats.public()));
+    link.send(MSG.seats, encodeSeats(wireSeats()));
     ev.emit('seats', seats.public());
   }
   function sendFull(peer) {
@@ -319,7 +326,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
     // Her result again: the roster that shows her out went missing.
-    if (debriefs.has(seat.seat)) { if (seat.state === 'out') link.send(MSG.seats, encodeSeats(seats.public()), from.id); return; }
+    if (debriefs.has(seat.seat)) { if (seat.state === 'out') link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
     debriefs.set(seat.seat, m);
     if (seat.state === 'human') { world.out(seat); tellSeats(); }
     if (!ended) ev.emit('note', `${seat.name}: ${m.result.text}`);
@@ -395,11 +402,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     maxWarp: () => maxWarpIndex(link),
     /** The instructor's ship's session options (`net`), from the world; call `begin` with her session. */
     prepare() {
-      world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats });
+      world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats, frame });
       const pose = world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
       return {
         traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0,
+        // Her frame moves with her where the sea's does, and the world's every position with it (sim.js `rebase`).
+        frame, rebaseRoots: world.rebaseRoots,
         // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
         bridged: (ship) => ship.seat !== undefined && seats.get(ship.seat)?.state === 'human'
       };
@@ -618,6 +627,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   let helloClock = HELLO_GAP_S, hellos = 0, relinkClock = RELINK_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null;
   let soundCursor = 0;
+  /** The wire's frame (js/net/frame.js), from the first set-up: her session follows her own frame with it. */
+  let frame = createWireFrame();
+  /** A host's rows (snapshot or list) into her frame. */
+  const inFrame = (rows) => (frame.moves ? rows.map((r) => frame.in(r)) : rows);
   /** The latest weather inject she has (host step), and the host step its visibility began. */
   let wxK = 0, visK = 0;
   const offs = [];
@@ -653,7 +666,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const report = () => {
     const k = Math.round((session.time + clock.offset) / STEP);
     const flags = ownFlags({ mob: session.mob?.state, over: !!session.result });
-    link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: session.own, steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags }));
+    link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags }));
   };
   /** Her result again until her seat reads out (the host's roster), her run over by her own or the host's end. */
   function resendDebrief(dt) {
@@ -669,6 +682,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     seatList = m.seats;
     const mineNow = m.you >= 0 ? m.seats.find((x) => x.seat === m.you) : null;
     const first = !setup;
+    if (first) frame = wireFrameFrom(m.fr);
     setup = m;
     if (mineNow) {
       if (!seat) me.keep?.();
@@ -686,7 +700,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       // Her run starts in the weather as it is now (the set-up's options); a fog bank closes in from
       // the host's step its visibility began, as for every other ship.
       wxK = m.wk; visK = m.vk;
-      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat, t0, bridged, visFrom: m.vk * STEP - t0 } });
+      ev.emit('start', { setup: m, seat, net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, start: seat.start, seat, t0, bridged, visFrom: m.vk * STEP - t0, frame } });
     }
   }));
   offs.push(link.on(MSG.seats, (data, from) => {
@@ -708,7 +722,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   offs.push(link.on(MSG.ships, (data, from) => {
     if (!fromHost(from) || !mirror) return;
     const m = decodeShips(data);
-    if (m && !mirror.applyShips(m)) ask('ships');
+    if (m && !mirror.applyShips({ ...m, add: inFrame(m.add) })) ask('ships');
   }));
   offs.push(link.on(MSG.snap, (data, from) => {
     if (!fromHost(from) || closed) return;
@@ -720,7 +734,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!m) return;
     const hostT = clock.onSnap(m.k, m.w, m.p, now());
     if (hostT === null) return;
-    if (mirror.applySnap(m, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
+    if (mirror.applySnap({ ...m, humans: inFrame(m.humans), ai: inFrame(m.ai) }, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
   }));
   offs.push(link.on(MSG.cmd, (data, from) => {
     if (!fromHost(from) || closed) return;
@@ -731,7 +745,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (session && !session.result && session.mob.state === 'idle') { session.mob.start({ side: c.side }); ev.emit('note', c.text); }
     } else if (c.kind === 'take') {
       // Her ship as the host has her now: at once, or once her session is made.
-      if (session) session.adopt(c.state);
+      if (session) session.adopt(frame.in(c.state));
       else take = c.state;
       ev.emit('note', c.text);
     } else if (session) end(c.text);
@@ -803,7 +817,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       starting = false;
       clock = createClock({ t0: startT0, lead: onRelays(link) ? 2 * LEAD_S : LEAD_S });
       s.paused = true;
-      if (take) { s.adopt(take); take = null; }
+      if (take) { s.adopt(frame.in(take)); take = null; }
     },
     /**
      * One frame (real seconds `dt`, page time `nowMs`): hello until seated, the session to the host's

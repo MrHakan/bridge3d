@@ -772,7 +772,13 @@ depths in one-degree tiles fetched for the waters near her (`data/med/`, some
 9 MB in all, cached as they come), a 1′ overview of the basin for the longer
 ranges, and the coast's major lights from OpenStreetMap. Her frame moves with
 her, as in the open sea, so a passage of days keeps its precision. It is a
-single ship's area for now.
+shared sea too: a multiplayer exercise there runs on the host's voyage, each
+station moving its own frame with its own ship while every position on the wire
+is in the frame the exercise opened in (`js/net/frame.js`), so the ships see one
+another where they are on the Earth however far they sail. Its lobby stays on
+the site's open list while it runs (*Full* when every seat is taken): a ship
+joining under way starts beside the fleet, a mile clear of land, and a trainee
+who drops keeps her seat two minutes before a newcomer may take her ship.
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul and Çanakkale charts framed where they lie, the Straits of

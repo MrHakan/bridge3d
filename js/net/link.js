@@ -63,17 +63,20 @@ export async function joinRoom(code, { mode = 'auto', onStatus = () => {} } = {}
  * Puts the host's room on the site's open lobby list (mrhakan.github.io games/lobbies.js, which netplay
  * loads), under `name` and with the chart `area` (an option of netplay's bridge3d entry), while the
  * exercise musters. Netplay never sees this exercise start, so the caller takes the listing off with
- * `listing.stop(why)` when it does; leaving the room takes it off by itself. Resolves with the listing,
- * or null when the room is no longer open (left while the list's code loaded).
+ * `listing.stop(why)` when it does; leaving the room takes it off by itself. A shared sea's listing
+ * stays on while it runs: `keepFull` keeps it on the list when every seat is taken (shown full), and
+ * `running` (or `listing.set({running})` later) shows it under way. A site whose list knows neither
+ * takes a full room off and shows no more. Resolves with the listing, or null when the room is no
+ * longer open (left while the list's code loaded).
  */
-export async function listRoom(link, { area, name } = {}) {
+export async function listRoom(link, { area, name, keepFull = false, running = false } = {}) {
   const NP = await loadNetplay();
   let L;
   try { L = await NP.loadLobbies(); }
   catch (err) { throw new Error(`The open lobby list could not be reached: ${sentence(err)}`); }
   if (!link?.isHost || !link.alive || link.state !== 'lobby') return null;
   if (area) link.gameOptions = { ...link.gameOptions, area };
-  return L.announce(link, { name }) ?? null;
+  return L.announce(link, { name, keepFull, running }) ?? null;
 }
 
 /** The link that opens this page on the join form for room `code`. */

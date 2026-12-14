@@ -7,6 +7,7 @@ import { IMAZU_CASE_NUMBERS } from '../colreg/imazu.js';
 import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
+import { isRoomFrame } from './frame.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
@@ -14,7 +15,9 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 //    agent's id, so every station leaves that craft out of the fleet it draws; stow nets as a gear.
 // 7: a stow-net string carries how many nets it has, so every station draws the host's.
 // 8: the fictional strait is gone; an older host's exercise there would ask for a chart this station lacks.
-export const NET_VERSION = 8;
+// 9: the Mediterranean as a shared sea: the set-up carries its voyage and the room's frame, and positions
+//    on the wire are in that frame, not the station's own (js/net/frame.js).
+export const NET_VERSION = 9;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -261,6 +264,8 @@ export function decodeShips(m) {
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 /** Area ids are the setup's (js/areas/areas.js); the station checks it knows the one it is sent. */
 const AREA_RE = /^[a-z][a-z0-9-]{0,23}$/;
+/** A voyage's id (js/areas/med.js MED_VOYAGES): which the station's chart opens on is the page's to check. */
+const VOYAGE_RE = /^[a-z][a-z0-9-]{0,31}$/;
 /** The exercise's conditions, as the set-up dialog offers them. */
 export const SETUP_CHOICES = Object.freeze({
   density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
@@ -302,12 +307,16 @@ export function decodeSeats(m) {
 /**
  * The exercise as the host set it up: area, seed and conditions, whether it is under way (`on`, with
  * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
- * for none).
+ * for none). On a sea whose frame moves with each ship, the voyage its chart opens on (`vy`) and the
+ * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is.
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0 }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
-  return { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
+  const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
+  if (typeof vy === 'string') m.vy = vy;
+  if (fr) m.fr = [fr[0], fr[1]];
+  return m;
 }
 
 export function decodeSetup(m) {
@@ -326,7 +335,12 @@ export function decodeSetup(m) {
   // The last weather inject's step, and the step its visibility began (setup's weather: 0).
   const wk = m.wk ?? 0, vk = m.vk ?? 0;
   if (!isInt(wk, 0, m.k) || !isInt(vk, 0, wk)) return null;
-  return { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
+  if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
+  if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
+  const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
+  if (m.vy !== undefined) out.vy = m.vy;
+  if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];
+  return out;
 }
 
 /** A station asks again for what it missed: the set-up or the whole traffic list. */
