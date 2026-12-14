@@ -19,7 +19,7 @@ import { createRemoteTraffic } from './mirror.js';
 import { BUBBLE_GUIDE } from './bubbles.js';
 import { createClock, LEAD_S } from './clock.js';
 import { createWarpVote, warpStop, WARP_TEXT } from './warp.js';
-import { weatherAt, addRegion, regionKey, REGION_GUIDE } from './regions.js';
+import { weatherAt, addRegion, REGION_GUIDE } from './regions.js';
 
 /** How often (Hz) the host sends the snapshot and a station its own ship: direct links, and the relays. */
 export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap: 2, own: 1 } });
@@ -191,7 +191,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // one ship (js/net/regions.js): elsewhere the clock and the weather are the instructor's alone.
   const shared = !!frame.moves;
   const vote = createWarpVote();
-  let regions = [], lookClock = 0, ownWx = 'base';
+  let regions = [], lookClock = 0, ownVk = 0;
   /** The visibility (nm) where each sailing ship was at the last look (seat → nm). */
   const visSeen = new Map();
   /** A trainee's ship's loading condition (her keel), by her ship's spec. */
@@ -258,13 +258,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     session.setWarp(WARPS.indexOf(want));
     ev.emit('note', `Time warp ×${want}: every ship has agreed.`);
   }
-  /** The instructor's ship's weather, where she is (on a shared sea she may sail into another's). */
+  /**
+   * The instructor's ship's weather, where she is (on a shared sea she may sail into another's). A fog
+   * bank is the place's: as it began there (its step), for every bridge in it, whenever she is there.
+   */
   function weatherOwn() {
     if (!session || session.result) return;
-    const w = weatherHere(session.own), key = regionKey(w), into = key !== ownWx;
-    ownWx = key;
-    if (sameWeather(session.options, w)) return;
-    session.setWeather({ visibility: w.visibility, sea: w.sea, precip: w.precip }, { visFrom: into ? Math.max(w.vk * STEP, session.time) : w.vk * STEP });
+    const w = weatherHere(session.own), fresh = w.vk !== ownVk;
+    ownVk = w.vk;
+    if (sameWeather(session.options, w) && !fresh) return;
+    session.setWeather({ visibility: w.visibility, sea: w.sea, precip: w.precip }, { visFrom: w.vk * STEP, fresh });
   }
   /** Each second on a shared sea: what each sailing ship's visibility is, and whether the clock must go back to ×1. */
   function lookRound() {
@@ -705,7 +708,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         if (next.visibility !== opts.visibility) vk = wk;
       }
       Object.assign(opts, { visibility: next.visibility, sea: next.sea, precip: next.precip });
-      if (session && !session.result) session.setWeather(weatherNow(), { visFrom: vk * STEP });
+      weatherOwn();
       if (phase === 'run' && !ended) { wxClock = 0; link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk })); }
       return true;
     },
@@ -831,32 +834,30 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   let prepare = null, takeWait = null;
   // The weather as the host last told it (the exercise's, and round single ships on a shared sea), the
   // one she is in, and when she last looked where she is.
-  let wxBase = null, wxRegions = [], wxKey = 'base', lookClock = 0;
+  let wxBase = null, wxRegions = [], lookClock = 0;
   // The shared clock's last ask she was asked about (and whether her page shows it), and why it last
   // went back to ×1 (null: not yet heard).
   let warpAsked = 0, askShown = false, warpWhy = null, warpK = -1;
+  /** The weather where her ship is now, in the exercise's `base` and the `regions` round single ships. */
+  function wxAt(base, list) {
+    const own = session?.own;
+    return own && list.length ? weatherAt(base, list, ...session.projection.toLatLon(own.e, own.n)) : base;
+  }
   /**
-   * Her weather where her ship is now. `told`: the host has just said it; else she has sailed on, and
-   * a fog she sails into closes in from now.
+   * Her weather where her ship is now. A fog bank is the place's: as it began there (its step), for
+   * every bridge in it, whenever she is there (her start, a ship she takes over, one she sails into: a
+   * fog bank has an edge). `told`: the instructor has just changed it where she is. `start`: her run
+   * begins in it, or she has a ship taken over in it (no news to her).
    */
   function weatherHere(told, start = false) {
     if (!wxBase) return;
-    const own = session?.own;
-    const w = own && wxRegions.length ? weatherAt(wxBase, wxRegions, ...session.projection.toLatLon(own.e, own.n)) : wxBase;
+    const w = wxAt(wxBase, wxRegions);
     const patch = { visibility: w.visibility, sea: w.sea, precip: w.precip };
     if (!session) { wx = patch; visK = w.vk; return; }
-    // A weather she comes into closes in from then: one she sails into, or a region made elsewhere that
-    // now covers her while the weather she was in still stands. The weather where she is as it began
-    // there: the weather she was in set again (an inject heard, its region replaced), her start or a ship
-    // she takes over (`start`: no news to her). The same visibility on a new step starts again from it
-    // (a fog bank set again, its clearing missed too).
-    const stands = wxKey === 'base' || wxRegions.some((r) => regionKey(r) === wxKey);
-    const key = regionKey(w), into = key !== wxKey && !start && stands;
-    const fresh = !into && w.vk !== visVk && w.visibility === session.options.visibility;
-    wxKey = key; visVk = w.vk;
+    const fresh = w.vk !== visVk;
+    visVk = w.vk;
     if (sameWeather(session.options, patch) && !fresh) return;
-    const from = w.vk * STEP - startT0;
-    if (session.setWeather(patch, { visFrom: into ? Math.max(from, session.time) : from, fresh, quiet: start }) && !start) {
+    if (session.setWeather(patch, { visFrom: w.vk * STEP - startT0, fresh, quiet: start }) && !start) {
       ev.emit('note', told ? 'The instructor has changed the weather.' : 'The weather has changed where you are.');
     }
   }
@@ -916,7 +917,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
    * The latest weather inject she has (host step), and the host step its visibility began; the newest
    * inject's step she has heard a `b3d:wx` of; the step the visibility she has began (her fog bank's).
    */
-  let wxK = 0, visK = 0, wxHeard = '', heardK = 0, visVk = 0;
+  let wxK = 0, visK = 0, heardK = 0, visVk = 0;
   const offs = [];
   const fromHost = (from) => !!from && !!link.hostId && from.id === link.hostId;
   const ask = (what) => {
@@ -1069,13 +1070,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // Older than what she has; two injects in one host step (a pause) share a k, and the later counts.
     if (!m || m.k < wxK) return;
     wxK = m.k; visK = m.vk; heardK = Math.max(heardK, m.k);
-    // The host sends the weather again every few seconds: the same weather again is no inject (a fog
-    // bank she sails into then closes from that moment, as between them).
-    const key = JSON.stringify([m.visibility, m.sea, m.precip, m.vk, m.regions ?? []]), told = key !== wxHeard;
-    wxHeard = key;
+    // The host sends the weather again every few seconds: the instructor's change is one where she is
+    // (the weather there not what it was), not one elsewhere, nor the same again.
+    const was = wxBase && wxAt(wxBase, wxRegions);
     wxBase = { visibility: m.visibility, sea: m.sea, precip: m.precip, vk: m.vk };
     wxRegions = m.regions ?? [];
-    weatherHere(told);
+    const now = wxAt(wxBase, wxRegions);
+    weatherHere(!was || ['visibility', 'sea', 'precip', 'vk'].some((k) => was[k] !== now[k]));
     begin();
   }));
   offs.push(link.on(MSG.vhf, (data, from) => {

@@ -271,28 +271,32 @@ test('shared sea: the weather round one ship is hers and her neighbours\', and m
   await x.run(1);
   assert.deepEqual(x.host.regions, []);
   for (const s of [a, b]) assert.deepEqual([s.session.options.visibility, s.session.options.sea], ['clear', 'rough'], s.id);
-  // A fog bank round a place just ahead of A, its edge a cable off, set at the start: she sails into it,
-  // is told so, and it closes in from then (the host's repeats of the same weather are no inject).
+  // A fog bank round a place just ahead of A, its edge a cable off, set at the start: she sails into it
+  // and is told so; it is as it is there, closed in from its own start (a fog bank has an edge).
   a.session.setTelegraph?.(4);
   const [lat, lon] = a.session.projection.toLatLon(a.session.own.e, a.session.own.n), h = a.session.own.heading * Math.PI / 180;
   const off = (REGION_GUIDE.nm + 0.1) / 60;
   const region = { lat: lat + Math.cos(h) * off, lon: lon + Math.sin(h) * off / Math.cos(lat * Math.PI / 180), nm: REGION_GUIDE.nm, visibility: 'bank', sea: 'rough', precip: 'none', k: 1e6, vk: 1 };
   const wx = encodeWx({ visibility: 'clear', sea: 'rough', precip: 'none', k: 1e6, vk: 0, regions: [region] });
+  const before = a.notes.length;
   x.hostLink.send(MSG.wx, wx);
   x.hub.flush();
   await x.run(1);
   assert.equal(a.session.options.visibility, 'clear', 'not yet in it');
+  // The instructor changes the weather far away meanwhile, again and again: nothing where she is.
   let since = 0;
   for (let i = 0; i < 240 && a.session.options.visibility === 'clear'; i++) {
     since = a.session.time;
-    x.hostLink.send(MSG.wx, wx);
+    const far = { ...region, lat: region.lat + 1, sea: i % 2 ? 'high' : 'smooth', visibility: 'clear', k: 1e6 + i + 1 };
+    x.hostLink.send(MSG.wx, encodeWx({ visibility: 'clear', sea: 'rough', precip: 'none', k: 1e6 + i + 1, vk: 0, regions: [region, far] }));
     x.hub.flush();
     await x.run(0.5, 0.5);
   }
   assert.equal(a.session.options.visibility, 'bank', `${(distNm(lat, lon, ...a.session.projection.toLatLon(a.session.own.e, a.session.own.n)) * 1852).toFixed(0)} m made good`);
-  assert.ok(a.notes.includes('The weather has changed where you are.'), a.notes.join(' | '));
+  // Told once, as she comes into it (the instructor changed nothing where she was).
+  assert.deepEqual(a.notes.slice(before), ['The weather has changed where you are.']);
   const onset = createVisibility(VISIBILITY.bank, VISIBILITY.fog, a.session.seed, 0).onset;
-  assert.ok(a.session.vis.onset >= since + onset, `the bank closes in from ${(a.session.vis.onset - onset).toFixed(0)} s; she came into it after ${since.toFixed(0)} s`);
+  assert.ok(a.session.vis.onset - onset < since, `the bank closes in from ${(a.session.vis.onset - onset).toFixed(0)} s, before she came into it after ${since.toFixed(0)} s`);
 });
 
 test('shared sea: real time as the rain closes in round a ship, her chart there is still coming, or her keel nears the ground', async () => {
@@ -647,7 +651,7 @@ test('codec: a set-up after a weather inject at step 0 (paused) is taken', async
   assert.equal(decodeSetup({ ...got, k: 5, wk: 6, vk: 1 }), null);
 });
 
-test('shared sea: a region made elsewhere that comes to cover a ship in clear weather closes in on her from then', async () => {
+test('shared sea: a region made elsewhere that comes to cover a ship brings her the weather as it is there, the bridges and the host as one', async () => {
   const x = await sea();
   const [a, b] = x.stations;
   const R = REGION_GUIDE.nm * 1852, hb = x.host.world.shipOf(seatOf(x, b));
@@ -664,19 +668,74 @@ test('shared sea: a region made elsewhere that comes to cover a ship in clear we
   await x.run(800, 0.5);
   for (const s of [a, b]) assert.equal(s.session.options.visibility, 'clear', s.id);
   // A rougher sea round a place in it 20 miles east of B: that region is the bank's (closed there), and
-  // covers B (and A): the bank comes to them, closing in from now.
+  // covers B (and A): the instructor's change brings them the bank as it is, closed.
+  const notes = [a, b].map((s) => s.notes.length);
   assert.ok(round(20 * 1852, { sea: 'rough' }));
   assert.ok(R > 20 * 1852);
   await x.run(2);
-  for (const s of [a, b]) {
+  for (const [i, s] of [a, b].entries()) {
     assert.equal(s.session.options.visibility, 'bank', s.id);
     assert.equal(s.session.options.sea, 'rough', s.id);
-    assert.equal(s.session.vis.nm, VISIBILITY.bank.nm, `${s.id} ${s.session.vis.nm} nm`);
+    assert.ok(s.session.vis.nm < 1, `${s.id} ${s.session.vis.nm} nm`);
+    assert.deepEqual(s.notes.slice(notes[i]), ['The instructor has changed the weather.'], s.id);
     assert.equal(reckons(x, s), true);
   }
-  // The instructor's own ship there has it so too.
+  // The instructor's own ship there has it so too, and a repeat of the same weather changes nothing.
   [x.hs.own.e, x.hs.own.n] = [hb.e + 200, hb.n + 200];
-  await x.run(2);
+  await x.run(8);
   assert.equal(x.hs.options.visibility, 'bank');
-  assert.equal(x.hs.vis.nm, VISIBILITY.bank.nm);
+  assert.ok(Math.abs(x.hs.vis.nm - b.session.vis.nm) < 0.05, `${x.hs.vis.nm} nm, B ${b.session.vis.nm} nm`);
+  assert.equal(b.notes.length, notes[1] + 1);
+});
+
+test('shared sea: a fog bank is the place\'s: a ship that sails into one and is taken over in it, and the instructor\'s ship, have it alike', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  const seat = seatOf(x, a), R = REGION_GUIDE.nm * 1852;
+  const at = { e: x.host.world.shipOf(seat).e, n: x.host.world.shipOf(seat).n };
+  // A fog bank round a place east of A, its edge 1 km off her, closed in there by now.
+  const keep = [x.hs.own.e, x.hs.own.n];
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: x.host.mine.seat }));
+  await x.run(800, 0.5);
+  assert.ok(x.hs.vis.nm < 1, `the instructor's ship in it: ${x.hs.vis.nm} nm`);
+  assert.equal(a.session.options.visibility, 'clear');
+  // A taken into it (her ship set 2 km on, a sail in between looks) as the instructor changes the sea
+  // far away: the bank there as it is, met as she sails, no change of the instructor's where she is.
+  const notes = a.notes.length;
+  Object.assign(a.session.own, { e: a.session.own.e + 2000 });
+  [x.hs.own.e, x.hs.own.n] = [at.e - 4 * R, at.n];
+  assert.ok(x.host.weather({ sea: 'rough' }, { seat: x.host.mine.seat }));
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  x.hub.flush();
+  await x.run(2);
+  assert.deepEqual(a.notes.slice(notes), ['The weather has changed where you are.']);
+  assert.equal(a.session.options.visibility, 'bank');
+  assert.ok(Math.abs(a.session.vis.nm - x.hs.vis.nm) < 0.05, `A ${a.session.vis.nm} nm, the instructor ${x.hs.vis.nm} nm`);
+  const onset = a.session.vis.onset;
+  // Her station quiet, the host steers her a kilometre farther in: back, she has it so still.
+  const tick = a.st.tick;
+  a.st.tick = () => 0;
+  for (let i = 0; i < 60 && x.host.seats.get(seat).state !== 'bot'; i++) await x.run(1);
+  assert.equal(x.host.seats.get(seat).state, 'bot');
+  const ship = x.host.world.shipOf(seat);
+  Object.assign(ship, { e: ship.e + 1000 });
+  a.st.tick = tick;
+  for (let i = 0; i < 100 && x.host.seats.get(seat).state !== 'human'; i++) await x.run(0.2);
+  await x.run(3);
+  assert.equal(a.session.options.visibility, 'bank');
+  assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  assert.ok(Math.abs(a.session.vis.onset - onset) < 0.5, `the bank's own onset: ${a.session.vis.onset} s, ${onset} s`);
+  [x.hs.own.e, x.hs.own.n] = keep;
+  // A fog bank for every ship then: one set new, alike for her and the instructor (both in a bank before).
+  [x.hs.own.e, x.hs.own.n] = [a.session.own.e, a.session.own.n];
+  await x.run(2);
+  assert.ok(x.host.weather({ visibility: 'bank' }));
+  assert.equal(x.hs.vis.nm, VISIBILITY.bank.nm, 'her own ship at once');
+  await x.run(2);
+  assert.ok(Math.abs(a.session.vis.nm - x.hs.vis.nm) < 0.05, `A ${a.session.vis.nm} nm, the instructor ${x.hs.vis.nm} nm`);
+  assert.equal(a.session.vis.nm, VISIBILITY.bank.nm, 'set new, not yet closed');
+  await x.run(600, 0.5);
+  assert.ok(Math.abs(a.session.vis.nm - x.hs.vis.nm) < 0.05, `A ${a.session.vis.nm} nm, the instructor ${x.hs.vis.nm} nm`);
+  assert.equal(reckons(x, a), true);
 });
