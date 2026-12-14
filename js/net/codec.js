@@ -488,8 +488,10 @@ const CRIT_ID = /^[a-z][a-z0-9-]{0,23}$/;
  * ship (m), least under-keel clearance (m), and the criteria as judged ([id, pass, label, value], pass
  * true, false or null for not judged).
  */
-export function encodeDebrief(result, sum = null) {
+/** Her result, her run's summary, and `k`: the host's step her run ended on (her clock), when she knows it. */
+export function encodeDebrief(result, sum = null, k = null) {
   const m = { result: { kind: String(result.kind).slice(0, 16), text: plain(result.text, 160) } };
+  if (Number.isFinite(k) && k >= 0) m.k = Math.min(1e9, Math.round(k));
   // Her run ended by her passage made (js/sim.js): the instructor's card complete from it.
   if (result.passage === true) m.result.p = 1;
   if (sum) {
@@ -506,7 +508,8 @@ export function decodeDebrief(m) {
   const r = m && typeof m === 'object' ? m.result : null;
   if (!r || typeof r !== 'object' || typeof r.kind !== 'string' || !/^[a-z-]{1,16}$/.test(r.kind) || typeof r.text !== 'string') return null;
   if (r.p !== undefined && r.p !== 1) return null;
-  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null };
+  if (m.k !== undefined && !(Number.isInteger(m.k) && m.k >= 0 && m.k <= 1e9)) return null;
+  const out = { result: { kind: r.kind, text: plain(r.text, 160), ...(r.p === 1 && r.kind === 'success' ? { passage: true } : {}) }, sum: null, k: m.k ?? null };
   const s = m.sum;
   if (s !== undefined) {
     const num = (v, lo, hi) => v === null || isNum(v, lo, hi);

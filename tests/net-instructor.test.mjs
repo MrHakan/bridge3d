@@ -147,6 +147,10 @@ test('instructor wire: debrief summary, weather inject and VHF calls are checked
   assert.deepEqual(m.sum.rows.map((r) => [r.id, r.pass]), [['safe', true], ['ukc', null]], 'a bad id is left out');
   assert.equal(m.sum.rows[0].label.length, 60);
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).sum, null);
+  // The host's step her run ended on: carried whole, absent when she does not know it, a bad one refused.
+  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }, null, 402.6))).k, 403);
+  assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: 'Over.' }))).k, null);
+  for (const k of [-1, 1.5, '4', 2e9]) assert.equal(decodeDebrief({ result: { kind: 'ended', text: 'Over.' }, k }), null, `k ${k}`);
   const many = { ...sum, rows: Array.from({ length: MAX_CRITERIA + 5 }, (_, i) => ({ id: `c${i}`, pass: true, label: 'l', value: 'v' })) };
   assert.equal(decodeDebrief(wire(encodeDebrief({ kind: 'ended', text: '' }, many))).sum.rows.length, MAX_CRITERIA);
   assert.equal(decodeDebrief({ result: { kind: 'ended', text: '' }, sum: { t: 1, d: 1, c: 1, u: 1, r: [['safe', 2, 'l', 'v']] } }), null, 'a pass that is not 0, 1 or null');

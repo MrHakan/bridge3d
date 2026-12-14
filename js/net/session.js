@@ -576,10 +576,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!seat || !m || !world) return;
     // Her result again: the roster that says the host has it went missing.
     if (debriefs.has(seat.seat)) { link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
-    // Her run ended on a bare end (the host gone, the exercise's end, her ship out) after the host's own
-    // verdict on her, a collision, that never reached her: the verdict is her result.
+    // The host's own verdict on her, a collision, that never reached her before her run ended (her end on
+    // the host's clock, the step she sends; a station that sends none, on a bare end): the verdict is her
+    // result. One on her ship after her run was over (the host steering it since) is not hers.
     const hit = struck.get(seat.seat);
-    if (hit && m.result.kind === 'ended') {
+    if (hit && (m.k === null ? m.result.kind === 'ended' : hit.k <= m.k)) {
       m.result = { kind: 'collision', text: hit.text };
       if (m.sum) m.sum.rows = m.sum.rows.map((r) => (r.id === 'safe' ? { ...r, pass: false, value: hit.text } : r));
     }
@@ -752,7 +753,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         else if (seat) {
           // The host's verdict ends her run: her station hears it, and her ship lies stopped.
           if (seat.peer) link.send(MSG.cmd, encodeCmd({ kind: 'strike', with: hit.with, text: hit.text }), seat.peer);
-          struck.set(seat.seat, { with: hit.with, text: hit.text });
+          // (Her first: the one that ended her run.)
+          if (!struck.has(seat.seat)) struck.set(seat.seat, { with: hit.with, text: hit.text, k: hostK() });
           world.out(seat);
           ev.emit('note', `${seat.name}: ${hit.text}`);
           outs++;
@@ -1051,7 +1053,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     told = true;
     let sum = null;
     try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
-    debriefMsg = encodeDebrief(session.result, sum);
+    // The step her run ended on, on the host's clock: whether a verdict of his came before it.
+    const endT = session.result.time ?? session.time;
+    debriefMsg = encodeDebrief(session.result, sum, clock && Number.isFinite(clock.offset) ? (endT + clock.offset) / STEP : null);
     debriefClock = 0;
     debriefGap = DEBRIEF_GAP_S;
     link.sendToHost(MSG.debrief, debriefMsg);

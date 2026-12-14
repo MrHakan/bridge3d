@@ -805,3 +805,57 @@ test('net life: the host\'s verdict on her ship as her link went down, she takes
   const safe = told[0].sum?.rows.find((r) => r.id === 'safe');
   assert.equal(safe?.pass, false);
 });
+
+for (const link of ['her link still down', 'her link back before it']) {
+  test(`net life: a collision on her ship after her run was over (the host gone for her, it steers her ship; ${link}) is not hers`, () => {
+    const x = exercise();
+    const a = x.join('g0');
+    const told = [];
+    x.host.on('debrief', (d) => told.push(d));
+    x.begin();
+    a.session.setTelegraph(3);
+    x.run(5);
+    const seat = a.st.seat;
+    x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+    x.run(HOST_GONE_S + 5);
+    assert.equal(a.session.result?.kind, 'ended', 'she took the host for gone');
+    assert.equal(x.host.seats.get(seat.seat).state, 'bot', 'the host steers her ship');
+    if (link === 'her link back before it') { x.hub.drop = null; x.run(20); }
+    const hits = x.host.world.collisions;
+    let once = true;
+    x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+    x.run(2);
+    assert.equal(x.host.seats.get(seat.seat).state, 'out');
+    x.hub.drop = null;
+    x.run(40);
+    assert.equal(told.length, 1);
+    assert.equal(told[0].result.kind, 'ended', told[0].result.text);
+    assert.notEqual(told[0].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
+  });
+}
+
+test('net life: the host\'s verdict on her ship, then her passage made before its strike reached her: her debrief is the collision', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // What the host says lost a moment: his verdict among it.
+  x.hub.drop = (m) => m.to === 'g0';
+  const hits = x.host.world.collisions;
+  let once = true;
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 1, text: 'Collision.' }]) : hits.call(x.host.world));
+  x.run(0.5);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  // Her passage made on her own screen just after (js/sim.js finishes it so).
+  a.session.result = { kind: 'success', text: 'Transit complete.', time: a.session.time, passage: true };
+  x.hub.drop = null;
+  x.run(10);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].result.kind, 'collision');
+  assert.equal(told[0].result.text, 'Collision.');
+  assert.equal(told[0].sum?.rows.find((r) => r.id === 'safe')?.pass, false);
+});

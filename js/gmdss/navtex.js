@@ -271,16 +271,16 @@ export function createNavtex({
   const home = local ?? stations.find((s) => s.id === region.home) ?? null;
   const mrcc = region.mrcc;
   const day0 = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-  const yy = String(date.getUTCFullYear()).slice(-2);
-  /** The date-time group of a message sent at `utc` (s from the run's day, 00 UTC). */
+  /** The date of a message sent at `utc` (s from the run's day, 00 UTC): its own year, a run past midnight on 31 December in the new one. */
+  const dayOf = (utc) => new Date(day0 + Math.floor(utc / 60) * 60000);
+  const yyOf = (utc) => String(dayOf(utc).getUTCFullYear()).slice(-2);
   const dtg = (utc) => {
-    const d = new Date(day0 + Math.floor(utc / 60) * 60000);
-    // (Its own year: a run past midnight on 31 December dates in the new one.)
-    return `${String(d.getUTCDate()).padStart(2, '0')}${hhmm(utc)} UTC ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(-2)}`;
+    const d = dayOf(utc);
+    return `${String(d.getUTCDate()).padStart(2, '0')}${hhmm(utc)} UTC ${MONTHS[d.getUTCMonth()]} ${yyOf(utc)}`;
   };
-  // One series of warning numbers, counting up in the order they were issued.
+  // One series of warning numbers, counting up in the order they were issued; each in its message's year.
   const nwNo = (() => { let k = 1000 + Math.floor(rng() * 7000); return () => ++k; })();
-  const issuer = () => region.issuer(nwNo(), yy);
+  const issuer = (utc) => region.issuer(nwNo(), yyOf(utc));
   const serial = (() => { let k = 10 + Math.floor(rng() * 60); return () => (k = k >= 99 ? 1 : k + 1); })();
   const plan = [];
   const posOf = (e, n) => ntxPos(...toLatLon(e, n));
@@ -311,10 +311,10 @@ export function createNavtex({
     }
     if (nav.unlit) {
       const l = nav.unlit;
-      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'unlit', text: `${issuer()}\n${waters}.\n${ntxText(l.name)} LIGHT IN POSITION ${posOf(l.e, l.n)} (${ntxText(l.chart)}) TEMPORARILY UNLIT.\nCAUTION ADVISED.` });
+      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'unlit', text: `${issuer(slot + 90)}\n${waters}.\n${ntxText(l.name)} LIGHT IN POSITION ${posOf(l.e, l.n)} (${ntxText(l.chart)}) TEMPORARILY UNLIT.\nCAUTION ADVISED.` });
     } else {
       const [farWaters, a, b] = region.far;
-      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer()}\n${farWaters}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA BOUNDED BY ${ntxPos(...a)} AND ${ntxPos(...b)}.\nWIDE BERTH REQUESTED.` });
+      plan.push({ at: slot - utc0 + 90, station: home.id, subject: 'A', kind: 'far', text: `${issuer(slot + 90)}\n${farWaters}.\nHYDROGRAPHIC SURVEY IN PROGRESS UNTIL FURTHER NOTICE IN AREA BOUNDED BY ${ntxPos(...a)} AND ${ntxPos(...b)}.\nWIDE BERTH REQUESTED.` });
     }
     if (mode === 'warning' && hazard) {
       // Reported a quarter of an hour before the run: where it was then, the current having carried
@@ -327,9 +327,10 @@ export function createNavtex({
         rep.e = e; rep.n = n;
       }
       nav.hazard = { e: hazard.e, n: hazard.n, rep, minClear: Infinity, contactAt: null, nearAt: null, passedAt: null, ahead: false, closestAt: null };
+      const at = 60 + Math.floor(rng() * 60);
       plan.push({
-        at: 60 + Math.floor(rng() * 60), station: home.id, subject: 'A', kind: 'container', vital: true,
-        text: `${issuer()}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN POSITION ${posOf(rep.e, rep.n)}.\nNOT LIT. CAUTION ADVISED. MARINERS ARE REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS TO ${region.report}.`
+        at, station: home.id, subject: 'A', kind: 'container', vital: true,
+        text: `${issuer(utc0 + at)}\n${waters}.\nDRIFTING CONTAINER, PARTLY SUBMERGED, REPORTED AT ${hhmm(utc0 - 900)} UTC IN POSITION ${posOf(rep.e, rep.n)}.\nNOT LIT. CAUTION ADVISED. MARINERS ARE REQUESTED TO KEEP A SHARP LOOKOUT AND REPORT SIGHTINGS TO ${region.report}.`
       });
     }
     if (mode === 'warning') {
