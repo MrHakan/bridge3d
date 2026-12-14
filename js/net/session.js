@@ -146,6 +146,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // The conditions as they are now: the instructor's weather injects change them, and a station that
   // joins later starts in them.
   const opts = { ...given };
+  /** The exercise's date (UTC, YYYY-MM-DD), every bridge's on a shared sea: its voyage logs' one calendar. */
+  const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
   const lastCall = new Map();
@@ -181,7 +183,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const setupFor = (seat) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
     w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
-    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {})
+    ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr, d0: date0 } : {})
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -620,7 +622,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const pose = world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
       return {
-        traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0,
+        traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0, date0,
         // Her frame moves with her where the sea's does, and the world's every position with it (sim.js `rebase`).
         frame, rebaseRoots: world.rebaseRoots,
         // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
@@ -832,8 +834,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           over: seat === mine ? !!session?.result : !!ship.controls?.over,
           // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
           sees: visSeen.get(seat.seat) ?? null,
-          // Her passage made good (0–1) on a voyage with a plan (the Mediterranean's), else null.
-          made: area.voyage?.route && area.scenario?.progress ? area.scenario.progress(ship) : null,
+          // Her passage made good (0–1) on a voyage with a plan (the Mediterranean's), else null: whole once
+          // she is at its end, and short of it till then.
+          made: area.voyage?.route && area.scenario?.progress ? (area.scenario.done?.(ship) ? 1 : Math.min(area.scenario.progress(ship), 0.999)) : null,
           L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
         };
       });
@@ -1044,7 +1047,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
         setup: m, seat,
         // `at`: where her run begins in the wire's frame, the ship she takes over under way if the host said (js/net/frame.js chartAt).
         // `start`: the ship she takes over under way if the host has said so by the time her run is made.
-      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
+      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
       });
     }
   }

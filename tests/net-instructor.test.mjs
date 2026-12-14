@@ -93,6 +93,8 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', made: '—', state: 'On the bridge' });
   assert.equal(cardReadout({ e: 0, n: 0, made: 0.4271 }).made, '42%');
   assert.equal(cardReadout({ e: 0, n: 0, made: 1 }).made, 'Complete');
+  // Short of the passage's end (projected to it, or her run over elsewhere): not complete.
+  assert.equal(cardReadout({ e: 0, n: 0, made: 0.999, over: true }).made, '99%');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

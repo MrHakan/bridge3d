@@ -2,7 +2,7 @@
 // track stored in chunks (a bounded memory), exported as GPX and as text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVoyageLog, memoryStore, idbStore, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE } from '../js/voyage.js';
+import { createVoyageLog, memoryStore, idbStore, indexedDbOf, voyageId, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE, GPX_EXT_NS } from '../js/voyage.js';
 import { readFileSync } from 'node:fs';
 import { MED_PORTS, loadMed } from '../js/areas/med.js';
 import { createSession, STEP } from '../js/sim.js';
@@ -31,7 +31,7 @@ test('a voyage of three days: distance, fixes in chunks, a bounded memory, ports
   const P = plane(36, 0), s = fakeSession(P), store = memoryStore();
   // A port 5 NM north of her track a day on; a ship that passes 1 NM off on the second day.
   const [plat, plon] = P.toLatLon(15 * NM * 24, 5 * NM);
-  const log = createVoyageLog({ ship: 'SEA CAT', voyage: { id: 'x', label: 'Gibraltar to Piraeus' }, utc0: 6 * 3600, date0: '2026-03-01', ports: [{ name: 'Testport', lat: plat, lon: plon }], store, progress: (x) => Math.min(1, x.time / (72 * 3600)) });
+  const log = createVoyageLog({ ship: 'SEA CAT', voyage: { id: 'x', label: 'Gibraltar to Piraeus' }, utc0: 6 * 3600, date0: '2026-03-01', ports: [{ name: 'Testport', lat: plat, lon: plon }], store, progress: (x) => Math.min(1, x.time / (72 * 3600)), arrived: (x) => x.time >= 72 * 3600 });
   const other = { id: 7, e: 0, n: 0, alive: true, spec: { name: 'NORD STAR' } };
   const dt = 10;
   for (let t = 0; t <= 72 * 3600; t += dt) {
@@ -74,7 +74,9 @@ test('a voyage of three days: distance, fixes in chunks, a bounded memory, ports
   const gpx = toGpx(log, track);
   assert.equal((gpx.match(/<trkpt /g) ?? []).length, m.fixes);
   assert.match(gpx, /<trkpt lat="36" lon="0"><time>2026-03-01T06:00:00Z<\/time>/);
-  assert.match(gpx, /<time>2026-03-04T06:00:00Z<\/time><extensions><sog>15<\/sog><\/extensions><\/trkpt>\s*<\/trkseg>/);
+  assert.match(gpx, /<time>2026-03-04T06:00:00Z<\/time><extensions><b3d:sog>15<\/b3d:sog><\/extensions><\/trkpt>\s*<\/trkseg>/);
+  assert.match(gpx, new RegExp(`<gpx version="1\\.1" creator="bridge3d" xmlns="http://www\\.topografix\\.com/GPX/1/1" xmlns:b3d="${GPX_EXT_NS}">`));
+  assert.equal((gpx.match(/<trkseg>/g) ?? []).length, 1);
   assert.match(gpx, /Not for navigation/);
   const text = toText(log, entries);
   assert.match(text, /^Voyage log — SEA CAT\nGibraltar to Piraeus\nBegan Day 1 0600 UTC; 72 h 00 min on passage\./);
@@ -83,6 +85,9 @@ test('a voyage of three days: distance, fixes in chunks, a bounded memory, ports
   assert.match(text, /Least UKC 4\.2 m at Day 2 2200 UTC/);
   assert.match(text, /NORD STAR: 1\.00 NM at Day 2 1200 UTC/);
   assert.match(text, /Day 2 0600 UTC .*\[port\] Testport: passed 5\.0 NM off\./);
+  // (Where she was at her closest, not the harbour.)
+  const port = entries.find((e) => e.kind === 'port');
+  assert.ok(gcNm(port.lat, port.lon, ...P.toLatLon(15 * NM * 24, 0)) < 0.05, JSON.stringify(port));
   assert.match(text, /Day 2 2200 UTC .*\[weather\] Weather changed: Fog/);
 });
 
@@ -100,6 +105,90 @@ test('a position taken, not sailed (a hand-over, a reset) is logged and not run;
   assert.equal(log.entries.at(-1).text, 'VTS: report 8.');
   assert.equal((await log.allEntries()).length, 10);
   assert.match(toText(log, await log.allEntries()), /Free sailing: no passage to complete\./);
+  // Her track a new segment from the position taken: the jump neither drawn nor measured.
+  const track = await log.track();
+  assert.deepEqual(track.map((f) => f[5] ?? 0), [0, 0, 1, ...track.slice(3).map(() => 0)]);
+  const gpx = toGpx(log, track);
+  assert.equal((gpx.match(/<trkseg>/g) ?? []).length, 2);
+  assert.equal((gpx.match(/<trkpt /g) ?? []).length, track.length);
+});
+
+test('a fix every minute on its schedule, whatever the frames: an hour at ×16 and 10 frames a second is 61', () => {
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' } });
+  for (let k = 0; k <= 2250; k++) { s.time = k * 1.6; s.own.e = 15 * KN * s.time; log.step(s); }
+  assert.equal(log.fixes, 61);
+});
+
+test('a passage made only at its end; the ships near her now in the summary; nothing logged once her run is over', async () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  let at = false;
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 1, arrived: () => at });
+  const other = { id: 3, e: NM, n: 0, alive: true, spec: { name: 'NEAR ONE' } };
+  s.traffic.ships = [other];
+  log.step(s);
+  // On the route's last leg, projected to its end but not there.
+  s.time = 60; log.step(s);
+  assert.equal(log.share, 0.999);
+  assert.equal(log.arrivedAt, null);
+  assert.match(toText(log, await log.allEntries()), /Passage made good 99%\./);
+  // Mid-run, the ship a mile off is among her closest.
+  assert.deepEqual(log.summary().closest.map((c) => c.name), ['NEAR ONE']);
+  at = true; s.time = 120; log.step(s);
+  assert.equal(log.arrivedAt, 120);
+  assert.equal(log.share, 1);
+  s.result = { kind: 'success', time: 120 }; s.time = 180; log.step(s);
+  const done = log.summary();
+  // The world runs on round her: another ship, another fix, none of it hers.
+  s.traffic.ships = [other, { id: 4, e: 0.5 * NM, n: 0, alive: true, spec: { name: 'LATE ONE' } }];
+  for (let t = 240; t < 1200; t += 60) { s.time = t; s.own.e += 900; log.step(s); }
+  assert.deepEqual(log.summary(), done);
+  assert.deepEqual(log.summary().closest.map((c) => c.name), ['NEAR ONE']);
+  // A run ended in success elsewhere (a man overboard recovered) is not her passage made.
+  const s2 = fakeSession(P), log2 = createVoyageLog({ ship: 'B', voyage: { id: 'x', label: 'X' }, progress: () => 0.4, arrived: () => false });
+  log2.step(s2);
+  s2.time = 60; s2.result = { kind: 'success', text: 'Person recovered.', time: 60 }; log2.step(s2);
+  assert.equal(log2.arrivedAt, null);
+  assert.equal(log2.share, 0.4);
+});
+
+test('a store that will not take a chunk (its quota full): the chunk kept, the voyage whole, the next one stored, the exports and the discard work', async () => {
+  const base = memoryStore();
+  let refuse = 1;
+  const store = { ...base, put: async (c) => { if (refuse-- > 0) throw new DOMException('quota', 'QuotaExceededError'); return base.put(c); }, all: base.all, clear: base.clear };
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store, guide: { ...VOYAGE_GUIDE, chunkFixes: 10 } });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (let t = 0; t <= 3600; t += 10) { s.time = t; s.own.e = 15 * KN * t; log.step(s); }
+    await log.end();
+    const track = await log.track();
+    assert.equal(track.length, 61);
+    assert.ok(track.every((f, i) => i === 0 || f[0] > track[i - 1][0]), 'in time order');
+    assert.ok(base.size >= 5, `${base.size} chunks stored after the one refused`);
+    assert.ok(toGpx(log, track).includes('<trkpt '));
+    await log.discard();
+    assert.equal(base.size, 0);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('IndexedDB that cannot even be asked for (a sandboxed frame): a store in memory; voyage ids of their own', async () => {
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get() { throw new DOMException('denied', 'SecurityError'); } });
+  try {
+    assert.equal(indexedDbOf(), null);
+    const st = idbStore('v');
+    await st.put({ n: 0, fixes: [[0, 1, 2, 3, 4]], entries: [] });
+    assert.equal((await st.all()).length, 1);
+  } finally {
+    if (desc) Object.defineProperty(globalThis, 'indexedDB', desc);
+    else delete globalThis.indexedDB;
+  }
+  assert.notEqual(voyageId(5, 1000), voyageId(5, 1000));
+  assert.match(voyageId(5, 1000), /^1000-5-[a-z0-9]+$/);
 });
 
 test('voyage log pieces: UTC across days, ISO times, the distances, what an event is to the log, a store without IndexedDB', async () => {

@@ -316,6 +316,7 @@ const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 const AREA_RE = /^[a-z][a-z0-9-]{0,23}$/;
 /** A voyage's id (js/areas/med.js MED_VOYAGES): which the station's chart opens on is the page's to check. */
 const VOYAGE_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const DATE_RE = /^\d{4}-\d\d-\d\d$/;
 /** The exercise's conditions, as the set-up dialog offers them. */
 export const SETUP_CHOICES = Object.freeze({
   density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
@@ -358,14 +359,16 @@ export function decodeSeats(m) {
  * The exercise as the host set it up: area, seed and conditions, whether it is under way (`on`, with
  * the host's step, warp and pause), the seats, and which of them is the receiving station's (`you`, −1
  * for none). On a sea whose frame moves with each ship, the voyage its chart opens on (`vy`) and the
- * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is.
+ * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is, and the
+ * exercise's date (`d0`, YYYY-MM-DD: every bridge's voyage log on the one calendar).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0 }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
   const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
   if (typeof vy === 'string') m.vy = vy;
   if (fr) m.fr = [fr[0], fr[1]];
+  if (typeof d0 === 'string' && DATE_RE.test(d0)) m.d0 = d0;
   return m;
 }
 
@@ -388,9 +391,11 @@ export function decodeSetup(m) {
   if (!isInt(wk, 0, Math.max(1, m.k)) || !isInt(vk, 0, wk)) return null;
   if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
+  if (m.d0 !== undefined && (typeof m.d0 !== 'string' || !DATE_RE.test(m.d0))) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
   if (m.vy !== undefined) out.vy = m.vy;
   if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];
+  if (m.d0 !== undefined) out.d0 = m.d0;
   return out;
 }
 

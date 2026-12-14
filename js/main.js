@@ -2590,10 +2590,14 @@ function startVoyageLog(session, area, opts, net) {
   if (area.id !== 'med' || session.familiarise) return;
   if (!app.voyagePruned) { app.voyagePruned = true; pruneVoyages(); }
   const voyage = findVoyage(opts.voyage);
+  // One clock for every bridge of an exercise: the host's day and hour (a station joining under way
+  // begins her run at the host's time net.t0, on the host's date).
   const log = createVoyageLog({
     ship: net?.name ?? session.own.spec?.name ?? session.own.spec?.label ?? 'Own ship', voyage: { id: voyage.id, label: voyage.label },
-    utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600, date0: new Date().toISOString().slice(0, 10), ports: MED_PORTS,
-    progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null, store: idbStore(voyageId(session.seed))
+    utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0), date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
+    progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null,
+    arrived: voyage.route ? (s) => !!s.scenario?.done?.(s.own) : null,
+    store: idbStore(voyageId(session.seed))
   });
   log.session = session;
   app.voyage = log;
@@ -2606,7 +2610,7 @@ function showVoyageLog(s) {
   if (sec.hidden) return;
   const m = log.summary(), h = Math.floor(m.duration / 3600), min = Math.floor((m.duration % 3600) / 60);
   $('#voyage-summary').textContent = `${m.voyage}: ${m.distanceNm.toFixed(1)} NM in ${h} h ${String(min).padStart(2, '0')} min, average ${m.avgKn.toFixed(1)} kn`
-    + `${m.share !== null ? `, ${Math.round(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
+    + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
     + `${m.ports.length ? ` Ports passed: ${m.ports.map((p) => p.name).join(', ')}.` : ''}`;
 }
 

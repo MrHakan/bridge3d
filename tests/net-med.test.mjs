@@ -68,7 +68,8 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   };
   x.begin = async () => {
     hub.flush();
-    x.hs = createSession(hostArea, { seed, ...OPTS, net: host.prepare(), ...MOVES });
+    x.prep = host.prepare();
+    x.hs = createSession(hostArea, { seed, ...OPTS, net: x.prep, ...MOVES });
     host.begin(x.hs);
     hub.flush();
     for (const s of x.stations) await x.attach(s);
@@ -399,6 +400,10 @@ test('shared sea: the host\'s set-up message names the voyage; another area\'s n
   a.link.on(MSG.setup, (d) => seen.push(d));
   x.hub.flush();
   assert.ok(seen.length && seen[0].vy === VOYAGE && isRoomFrame(seen[0].fr));
+  // The exercise's date, every bridge's voyage log on the one calendar.
+  assert.match(seen[0].d0, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(decodeSetup(seen[0]).d0, seen[0].d0);
+  assert.equal(decodeSetup({ ...seen[0], d0: 'tomorrow' }), null);
 });
 
 test('shared sea: on a passage the instructor\'s cards show each ship\'s passage made good, as her own bridge reckons it', async () => {
@@ -408,6 +413,10 @@ test('shared sea: on a passage the instructor\'s cards show each ship\'s passage
   await x.begin();
   x.hs.setTelegraph(4);
   a.session.setTelegraph(4);
+  // Her voyage log's clock the host's: its date, and her run's start at the host's time.
+  assert.equal(a.start.net.date0, x.prep.date0);
+  assert.match(x.prep.date0, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(a.start.net.t0, a.start.setup.k * 0.25);
   await x.run(60);
   // (A station's start may be astern of the passage's first waypoint: nothing made good yet.)
   for (const c of x.host.cards()) {
