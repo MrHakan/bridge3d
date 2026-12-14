@@ -10,7 +10,7 @@ import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
-  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat
+  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM
 } from './codec.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -194,11 +194,6 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   let regions = [], lookClock = 0, ownWx = 'base';
   /** The visibility (nm) where each sailing ship was at the last look (seat → nm). */
   const visSeen = new Map();
-  /**
-   * A trainee's ship's visibility as her session has it (seat → {visibility, key, wk, from}): a fog bank
-   * closes from when its visibility began there (sim.js setWeather keeps it while the one named stays).
-   */
-  const sight = new Map();
   /** A trainee's ship's loading condition (her keel), by her ship's spec. */
   const keels = new WeakMap();
   const rho = area.waterDensity ?? area.scenario?.waterDensity ?? RHO_SW;
@@ -212,23 +207,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const weatherHere = (ship) => (regions.length ? weatherAt({ ...weatherNow(), vk }, regions, ...latLonOf(ship)) : { ...weatherNow(), vk });
   /**
    * How far the ship of seat `s` sees (nm) at host time `t`: the instructor's as her session has it; a
-   * trainee's as her station works it out (createNetStation weatherHere) in weather `w` where she is, a
-   * fog bank as far closed as it is there (on the exercise's seed), the rain where it is the thicker.
+   * trainee's as her bridge reports it (encodeOwn `sees`). Before her first report, the weather `w`
+   * where she is from its step (a fog bank as far closed as it is then, the rain where it is the thicker).
    */
-  function seesNm(s, w, t) {
+  function seesNm(s, ship, w, t) {
     if (s === mine) return session?.vis?.nm ?? Infinity;
-    const key = regionKey(w), was = sight.get(s.seat);
-    let v = was;
-    if (!was || was.visibility !== w.visibility) {
-      // An inject (told) starts it from its step; one she sails into, from when she does.
-      const into = !!was && key !== was.key && was.wk === wk;
-      v = { visibility: w.visibility, from: into ? Math.max(w.vk * STEP, t) : w.vk * STEP };
-    }
-    sight.set(s.seat, { ...v, key, wk });
+    if (Number.isFinite(ship.controls?.sees)) return ship.controls.sees;
     const def = VISIBILITY[w.visibility] ?? VISIBILITY.clear;
-    const vis = createVisibility(def, VISIBILITY[def.bank] ?? null, session?.seed ?? seed, v.from);
+    const vis = createVisibility(def, VISIBILITY[def.bank] ?? null, session?.seed ?? seed, w.vk * STEP);
     vis.step(t);
-    return Math.min(vis.nm, PRECIP[w.precip]?.nm || Infinity);
+    return Math.min(vis.nm, PRECIP[w.precip]?.nm || Infinity, SEES_MAX_NM);
   }
   /**
    * Her under-keel clearance (m) were she at (e, n): the simulator's keel (squat, trim, heel, her
@@ -286,7 +274,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     for (const s of voters()) {
       const ship = shipFor(s);
       if (!ship) continue;
-      const w = weatherHere(ship), nm = seesNm(s, w, t), was = visSeen.get(s.seat);
+      const w = weatherHere(ship), nm = Math.min(seesNm(s, ship, w, t), SEES_MAX_NM), was = visSeen.get(s.seat);
       visSeen.set(s.seat, nm);
       // Her chart there: the area's, and its soundings round her loaded (the Mediterranean's tiles).
       const ready = (area.covers?.(ship.e, ship.n) ?? true) && (area.basin?.readyLL?.(...latLonOf(ship)) ?? true);
@@ -336,7 +324,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // A ship joining (or back) takes the clock to real time, and any ask with it: hers is a new say.
     if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
     // Her weather is the exercise's from its step again (a new run).
-    sight.delete(seat.seat); visSeen.delete(seat.seat);
+    visSeen.delete(seat.seat);
     due.set(seat.peer, realT + FIRST_REPORT_S);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
@@ -346,7 +334,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function handOver(seat) {
     const state = world.take(seat);
     if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
-    sight.delete(seat.seat); visSeen.delete(seat.seat);
+    visSeen.delete(seat.seat);
     due.set(seat.peer, realT + FIRST_REPORT_S);
     seat.retakeAt = realT;
     link.send(MSG.setup, setupFor(seat), seat.peer);
@@ -838,17 +826,18 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
    * Her weather where her ship is now. `told`: the host has just said it; else she has sailed on, and
    * a fog she sails into closes in from now.
    */
-  function weatherHere(told) {
+  function weatherHere(told, start = false) {
     if (!wxBase) return;
     const own = session?.own;
     const w = own && wxRegions.length ? weatherAt(wxBase, wxRegions, ...session.projection.toLatLon(own.e, own.n)) : wxBase;
     const patch = { visibility: w.visibility, sea: w.sea, precip: w.precip };
     if (!session) { wx = patch; visK = w.vk; return; }
-    const key = regionKey(w), into = key !== wxKey;
+    // `start`: her run begins where she is, in its weather as it began there (no news to her).
+    const key = regionKey(w), into = key !== wxKey && !start;
     wxKey = key;
     if (sameWeather(session.options, patch)) return;
     const from = w.vk * STEP - startT0;
-    if (session.setWeather(patch, { visFrom: into && !told ? Math.max(from, session.time) : from })) {
+    if (session.setWeather(patch, { visFrom: into && !told ? Math.max(from, session.time) : from }) && !start) {
       ev.emit('note', told ? 'The instructor has changed the weather.' : 'The weather has changed where you are.');
     }
   }
@@ -935,7 +924,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const report = () => {
     const k = Math.round((session.time + clock.offset) / STEP);
     const flags = ownFlags({ mob: session.mob?.state, over: !!session.result });
-    link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags }));
+    link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags, sees: session.vis?.nm }));
   };
   /** Her result again until her seat reads out (the host's roster), her run over by her own or the host's end. */
   function resendDebrief(dt) {
@@ -1096,7 +1085,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       summary = sum;
       prepare = ready;
       soundCursor = s.fog.soundsTotal;
-      if (wx && !sameWeather(s.options, wx)) s.setWeather(wx, { visFrom: visK * STEP - startT0 });
+      // The weather where her ship begins (a region round her as it was set, not one she sails into).
+      if (wxBase) weatherHere(false, true);
+      else if (wx && !sameWeather(s.options, wx)) s.setWeather(wx, { visFrom: visK * STEP - startT0 });
       wx = null;
       starting = false;
       clock = createClock({ t0: startT0, lead: onRelays(link) ? 2 * LEAD_S : LEAD_S });

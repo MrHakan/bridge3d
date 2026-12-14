@@ -151,8 +151,12 @@ export function decodeWarp(m) {
 export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
 /** `b3d:own` flags: her man overboard's state (MOB_CODES), and her run over. */
 export const ownFlags = ({ mob = 'idle', over = false } = {}) => Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
-export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0 }) {
+/** The most a station's report says she sees (nm): any more is as clear as the simulator's clearest. */
+export const SEES_MAX_NM = 30;
+/** `sees`: how far her bridge sees (nm), for the shared clock's stop as her visibility closes in. */
+export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0, sees }) {
   return {
+    ...(Number.isFinite(sees) ? { v: clampInt(Math.min(sees, SEES_MAX_NM) * 100, 0, SEES_MAX_NM * 100) } : {}),
     n, k, s: encodePose(own, true),
     c: [
       clampInt(own.rudder ?? 0, -45, 45), clampInt(own.helm ?? 0, -45, 45), clampInt(own.telegraph ?? 0, -5, 5),
@@ -164,6 +168,7 @@ export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags
 
 export function decodeOwn(m) {
   if (!m || typeof m !== 'object' || !isInt(m.n, 0, 2 ** 31) || !isInt(m.k, 0, 1e9) || !isInt(m.f, 0, 0xffff)) return null;
+  if (m.v !== undefined && !isInt(m.v, 0, SEES_MAX_NM * 100)) return null;
   const pose = decodePose(m.s, true);
   const c = m.c;
   if (!pose || !Array.isArray(c) || c.length !== 6) return null;
@@ -172,7 +177,7 @@ export function decodeOwn(m) {
     n: m.n, k: m.k, pose, flags: m.f,
     controls: {
       rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10,
-      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0
+      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0, sees: m.v === undefined ? null : m.v / 100
     }
   };
 }

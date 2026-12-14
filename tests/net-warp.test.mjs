@@ -7,7 +7,7 @@ import { loadMed } from '../js/areas/med.js';
 import { loadArea } from '../js/areas/areas.js';
 import { createSession, WARPS, VISIBILITY } from '../js/sim.js';
 import { createVisibility } from '../js/fog.js';
-import { MSG, encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSnap, decodeSnap } from '../js/net/codec.js';
+import { MSG, encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSnap, decodeSnap, encodeOwn, decodeOwn, SEES_MAX_NM } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createWarpVote, warpStop, WARP_GUIDE, WARP_TEXT } from '../js/net/warp.js';
 import { weatherAt, addRegion, distNm, REGION_GUIDE } from '../js/net/regions.js';
@@ -82,6 +82,7 @@ async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true } 
 }
 const warpOf = (session) => WARPS[session.warpIndex];
 const seatOf = (x, s) => x.host.seats.byPeer(s.id).seat;
+const wire = (m) => JSON.parse(JSON.stringify(m));
 /** How far the host reckons station `s`'s ship sees, against what her bridge has (nm, within `tol` of it). */
 const reckons = (x, s, tol = 0.03) => {
   const sees = x.host.cards().find((c) => c.seat === seatOf(x, s)).sees, nm = s.session.vis.nm;
@@ -394,7 +395,8 @@ test('shared sea: a fog bank round one ship stops the warp as it closes, the sea
   assert.ok(x.host.weather({ sea: 'rough' }, { seat: seatOf(x, a) }));
   await x.run(1);
   assert.equal(a.session.options.sea, 'rough');
-  while (x.hs.time < onset + 120 && warpOf(x.hs) > 1) { await x.run(1); assert.equal(reckons(x, a), true); }
+  // (Within what the bank closes in a look and a report at ×4.)
+  while (x.hs.time < onset + 120 && warpOf(x.hs) > 1) { await x.run(1); assert.equal(reckons(x, a, 0.08), true); }
   assert.equal(warpOf(x.hs), 1, `${a.session.vis.nm.toFixed(2)} nm at ${x.hs.time.toFixed(0)} s`);
   for (let i = 0; i < 20; i++) { await x.run(10); assert.equal(reckons(x, a), true); }
   assert.equal(x.hostNotes.at(-1), WARP_TEXT.visibility);
@@ -458,4 +460,47 @@ test('shared sea: a trainee\'s keel in her wind; the exercise ended takes the in
   await x.run(1);
   assert.equal(x.host.warpAsk, null);
   assert.equal(x.hostAsks.at(-1), null);
+});
+
+test('codec: a station\'s report says how far she sees, to the hundredth of a mile up to SEES_MAX_NM', () => {
+  const own = { e: 0, n: 0, heading: 90, speed: 5, rudder: 0, helm: 0, telegraph: 2, engine: 0.4 };
+  assert.equal(decodeOwn(wire(encodeOwn({ n: 1, k: 2, own, sees: 0.304 }))).controls.sees, 0.3);
+  assert.equal(decodeOwn(wire(encodeOwn({ n: 1, k: 2, own, sees: Infinity }))).controls.sees, null);
+  assert.equal(decodeOwn(wire(encodeOwn({ n: 1, k: 2, own, sees: 99 }))).controls.sees, SEES_MAX_NM);
+  assert.equal(decodeOwn(wire(encodeOwn({ n: 1, k: 2, own }))).controls.sees, null);
+  for (const v of [-1, SEES_MAX_NM * 100 + 1, 1.5, '3']) assert.equal(decodeOwn({ ...wire(encodeOwn({ n: 1, k: 2, own })), v }), null, String(v));
+});
+
+test('shared sea: the host has each ship\'s visibility as her bridge does: a late joiner in a region, a bank set again between looks', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  // A fog bank round A, closed in.
+  assert.ok(x.host.weather({ visibility: 'bank', sea: 'rough' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  assert.equal(a.session.options.visibility, 'bank');
+  for (let i = 0; i < 120 && !a.session.vis.closed; i++) await x.run(10);
+  assert.ok(a.session.vis.closed && a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  // C joins, her chart a while loading (the weather heard meanwhile): she begins in that region's
+  // weather as it was set, the bank as closed as A's.
+  const c = x.join('C');
+  c.loading = true;
+  await x.run(6);
+  c.loading = false;
+  await x.run(4);
+  assert.ok(c.session, 'C sails');
+  assert.equal(c.session.options.sea, 'rough');
+  assert.ok(Math.abs(c.session.vis.nm - a.session.vis.nm) < 0.01, `C ${c.session.vis.nm} nm, A ${a.session.vis.nm} nm`);
+  assert.ok(!c.notes.includes('The weather has changed where you are.'), c.notes.join(' | '));
+  // A calmer sea round A: her bank stays as it is; the host has hers and C's as their bridges do.
+  assert.ok(x.host.weather({ sea: 'moderate' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  assert.ok(a.session.vis.nm < 1, `${a.session.vis.nm} nm`);
+  for (const s of [a, c]) assert.equal(reckons(x, s), true);
+  // Clear round A and the bank again within a look: she is in a new bank, and the host has it so.
+  assert.ok(x.host.weather({ visibility: 'clear' }, { seat: seatOf(x, a) }));
+  await x.run(0.3);
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  assert.equal(a.session.vis.nm, VISIBILITY.bank.nm);
+  assert.equal(reckons(x, a), true);
 });
