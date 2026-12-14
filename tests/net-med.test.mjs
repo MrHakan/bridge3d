@@ -434,3 +434,14 @@ test('shared sea: on a passage the instructor\'s cards show each ship\'s passage
   const cards = x.host.cards();
   assert.deepEqual(cards.map((c) => [c.mine, c.made === 1]), [[true, false], [false, true]], JSON.stringify(cards.map((c) => c.made)));
 });
+
+test('shared sea: a station\'s NAVTEX dates its messages on the exercise\'s day, the host\'s, not her page\'s', async () => {
+  const x = await sea();
+  const a = x.join('g0');
+  // (The host's day another than hers.)
+  x.hub.drop = (m) => { if (m.type === MSG.setup && m.data?.d0) m.data.d0 = '2028-02-29'; return false; };
+  x.hub.flush();
+  await x.begin();
+  assert.equal(a.start.net.date0, '2028-02-29');
+  assert.match(a.session.navtex.dtg(), /^29\d{4} UTC FEB 28$/);
+});

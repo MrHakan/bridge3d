@@ -656,7 +656,7 @@ test('net life: a debrief the host never says it has is sent again less and less
   assert.ok(sent >= 5 && sent <= 8, String(sent));
 });
 
-test('net life: the exercise ended while her link was down and her ship out: the roster lost, her end told her as the end, her debrief the host\'s', () => {
+test('net life: the exercise ended while her link was down and her ship out: its end and the roster lost, the end told her again, her debrief the host\'s', () => {
   const x = exercise();
   const a = x.join('g0');
   const told = [];
@@ -673,11 +673,59 @@ test('net life: the exercise ended while her link was down and her ship out: the
   x.run(2);
   assert.equal(x.host.seats.get(seat.seat).state, 'out');
   assert.ok(x.host.end());
-  // Her link back; the first roster to her lost.
+  // The end lost too, and her link back; the first roster to her lost.
+  x.hub.flush();
   let lost = 0;
   x.hub.drop = (m) => m.to === 'g0' && m.type === 'b3d:seats' && lost++ === 0;
   x.run(10);
   assert.ok(lost >= 1);
   assert.equal(a.session.result?.text, 'The instructor has ended the exercise.');
   assert.equal(told.length, 1);
+});
+
+test('net life: her ship out by the host\'s verdict in a short outage, the roster that said so lost: told her again, her run ends and her debrief is the host\'s', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // A few seconds with nothing from the host reaching her (her reports reach him: her seat stays hers).
+  x.hub.drop = (m) => m.to === 'g0';
+  const hits = x.host.world.collisions;
+  let once = true;
+  x.host.world.collisions = () => (once ? ((once = false), [{ seat: seat.seat, with: 'x', text: 'Collision.' }]) : hits.call(x.host.world));
+  x.run(3);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  assert.equal(x.host.seats.get(seat.seat).peer, 'g0', 'her seat still hers');
+  assert.equal(a.session.result, null);
+  x.hub.drop = null;
+  x.run(10);
+  assert.ok(a.session.result, 'her run over');
+  assert.equal(told.length, 1);
+});
+
+test('net life: her debrief sent again as the host is heard after a silence, then the gaps from the first', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  x.begin();
+  x.run(5);
+  // Her run over while her link is down: her result lost.
+  const sent = [];
+  x.hub.drop = (m) => { if (m.from === 'g0' && m.type === 'b3d:debrief') sent.push(x.ms); return m.to === 'g0' || m.from === 'g0'; };
+  a.session.end('Test: her run is over.');
+  x.run(12);
+  // The host heard again; his roster to her lost, her first result again lost too.
+  sent.length = 0;
+  let first = true;
+  x.hub.drop = (m) => {
+    if (m.from === 'g0' && m.type === 'b3d:debrief') { sent.push(x.ms); if (first) { first = false; return true; } }
+    return m.to === 'g0' && m.type === 'b3d:seats';
+  };
+  x.run(5);
+  assert.ok(sent.length >= 2, `${sent}`);
+  const gap = (sent[1] - sent[0]) / 1000;
+  assert.ok(gap >= 2.5 && gap <= 3.5, `the first gap again: ${gap} s`);
 });

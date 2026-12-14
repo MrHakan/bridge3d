@@ -57,7 +57,10 @@ async function update() {
   // (a hard reload, a worker active already) is taken over by a newer one that claims it as it loads
   // (another tab's update): marked so, for main.js and retried() (a first visit's claim is its own version).
   if (!sw.controller) {
-    sw.getRegistration().then((reg) => { if (reg?.active) sw.addEventListener('controllerchange', mark, { once: true }); }).catch(() => {});
+    // (Whether a worker was active as it loaded: asked now, heard at once, a claim that comes before the
+    // answer not missed.)
+    const had = sw.getRegistration().then((reg) => !!reg?.active, () => false);
+    sw.addEventListener('controllerchange', () => { had.then((h) => { if (h) mark(); }); }, { once: true });
     return false;
   }
   // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this

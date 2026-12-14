@@ -532,6 +532,8 @@ export function createSession(area, opts = {}) {
     current: own.env.current, water: (e, n) => !scenario.isLand(e, n),
     toLatLon: (e, n) => s.projection.toLatLon(e, n),
     weather: { windFrom: own.env.windFrom, windKn: s.sea.windKn, sea: o.sea, visibility: o.visibility },
+    // Its date-time groups on the exercise's day (the host's, on a shared sea), not this page's.
+    date: net?.date0 ? new Date(`${net.date0}T00:00:00Z`) : new Date(),
     utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time
   });

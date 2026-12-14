@@ -159,8 +159,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const date0 = new Date().toISOString().slice(0, 10);
   /** Each station's debrief once her run is over (seat → {result, sum}). */
   const debriefs = new Map();
-  // (`toldOut`: when a link whose ship went out while she was away may be told the roster again. Once the
-  // exercise is ended her end comes as the end itself, sent again to her: js/net/session.js endAgain.)
+  // (`toldOut`: when a link whose ship is out and whose run goes on may be told the roster again, in the
+  // exercise's real time. Once the exercise is ended her end comes as the end itself, again: endAgain.)
   const toldOut = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
@@ -416,6 +416,12 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (phase === 'run' && world?.awaitingTake(seat)) retake(seat, true);
   }
   /** The end again, to a station whose run went on after it (her `b3d:end` went missing). */
+  /** The roster to a link whose ship is out and whose run goes on: her run ends with it (at most once a report gap). */
+  function tellOut(peer) {
+    if (realT < (toldOut.get(peer) ?? -Infinity)) return;
+    toldOut.set(peer, realT + DEBRIEF_GAP_S);
+    link.send(MSG.seats, encodeSeats(wireSeats()), peer);
+  }
   function endAgain(peer) {
     const t = now();
     if (t - (lastEnd.get(peer) ?? -Infinity) < END_GAP_MS) return;
@@ -487,13 +493,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!seat) {
       // Her link went quiet long enough for netplay to take her for gone, and lives on: hers again.
       const back = seats.list.find((x) => (x.state === 'bot' || x.state === 'out') && x.lastPeer === from.id);
-      if (back?.state === 'bot' && phase === 'run' && seats.claim(from.id) === back) { handOver(back); tellSeats(); }
-      // Her ship out while her link was away (the roster that said so went missing): the roster to her,
-      // her run ends with it (at most once a report gap).
-      else if (back?.state === 'out' && !(realT < (toldOut.get(from.id) ?? -Infinity))) {
-        toldOut.set(from.id, realT + DEBRIEF_GAP_S);
-        link.send(MSG.seats, encodeSeats(wireSeats()), from.id);
-      }
+      // Her run goes on after the end (the end went missing while she was away): the end again.
+      if (ended) { if (back && !debriefs.has(back.seat)) endAgain(from.id); }
+      else if (back?.state === 'bot' && phase === 'run' && seats.claim(from.id) === back) { handOver(back); tellSeats(); }
+      // Her ship out while her link was away (the roster that said so went missing): the roster to her.
+      else if (back?.state === 'out') tellOut(from.id);
       return;
     }
     const msg = decodeOwn(data);
@@ -502,6 +506,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     heard(peer);
     // Her run goes on after the end: her end went missing.
     if (ended) { if (!debriefs.has(seat.seat)) endAgain(peer); return; }
+    // Her ship out, her run going on (the roster that said so went missing in a short outage): the roster to her.
+    if (seat.state === 'out') { tellOut(peer); return; }
     const v = world.report(seat, msg);
     if (v === 'ok' && due.has(peer)) due.set(peer, realT + QUIET_S);
     else if (v === 'retake') retake(seat);
@@ -1121,7 +1127,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!fromHost(from)) return;
     // The host heard again after a silence, her result not his yet (her run ended by her or by him): sent
     // again now, the gaps from the first.
-    if (debriefMsg && !seat?.debriefed && now() - snapHeard > DEBRIEF_GAP_S * 1000) { debriefGap = DEBRIEF_GAP_S; debriefClock = DEBRIEF_GAP_S; }
+    if (debriefMsg && !seat?.debriefed && now() - snapHeard > DEBRIEF_GAP_S * 1000) {
+      debriefGap = DEBRIEF_GAP_S;
+      debriefClock = 0;
+      link.sendToHost(MSG.debrief, debriefMsg);
+    }
     snapHeard = now();
     if (closed) return;
     const m = decodeSnap(data);

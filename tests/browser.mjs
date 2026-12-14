@@ -1104,14 +1104,21 @@ try {
       }
       await other.close();
       // A hard reload (past the worker, active already): a newer worker that claims the page as it loads
-      // (another tab's update) marks it taken over, as it does a page the worker serves.
+      // (another tab's update) marks it taken over, as it does a page the worker serves; a claim that comes
+      // before the page knows a worker was active too (its registration slow to answer).
+      await tab.addInitScript(() => {
+        if (!sessionStorage.getItem('test-slow-registration')) return;
+        sessionStorage.removeItem('test-slow-registration');
+        const get = ServiceWorkerContainer.prototype.getRegistration;
+        ServiceWorkerContainer.prototype.getRegistration = function (...a) { return new Promise((r) => setTimeout(r, 500)).then(() => get.apply(this, a)); };
+        document.addEventListener('DOMContentLoaded', () => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
+      });
+      await tab.evaluate(() => sessionStorage.setItem('test-slow-registration', '1'));
       const cdp = await ctx.newCDPSession(tab);
       await cdp.send('Page.reload', { ignoreCache: true });
       await ready(tab);
       assert.equal(await tab.evaluate(() => !!navigator.serviceWorker.controller), false, 'loaded past the worker');
-      await tab.waitForFunction(async () => !!(await navigator.serviceWorker.getRegistration())?.active, null, { timeout: T(5000) });
-      await tab.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
-      assert.equal(await tab.evaluate(() => document.documentElement.dataset.takenOver), '1');
+      await tab.waitForFunction(() => document.documentElement.dataset.takenOver === '1', null, { timeout: T(5000) });
       await cdp.detach();
       // A page whose scripts are of another version than it (a new version taken over by another tab
       // while it loaded) reloads into the one serving it, once; then it starts as it is.
