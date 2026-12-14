@@ -164,6 +164,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const toldOut = new Map();
   /** The host's verdict on each seat's ship (seat → {with, text}), for her station when it went missing. */
   const struck = new Map();
+  /** Peer → the host's step when he first heard her run's end (a debrief). */
+  const heardEnd = new Map();
   /** A seat's passage made good (0–1) for her card, or null off a voyage with a plan. */
   function madeOf(seat, ship) {
     if (!area.voyage?.route || !area.scenario?.progress) return null;
@@ -572,15 +574,19 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // (A ship the host steers is not taken back on her own end of a run she took the host for gone in:
     // kept for her to come back to, unless the host has ended the exercise. One out is read out with it.)
     if (!seat && m && world && !closed) seat = seats.reclaim(from?.id, { steered: m.result.kind !== 'ended' || ended });
+    // Her run was over by the time the host first heard its end, whether or not her seat came back with it.
+    if (m && world && from?.id && !heardEnd.has(from.id)) heardEnd.set(from.id, hostK());
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
     // Her result again: the roster that says the host has it went missing.
     if (debriefs.has(seat.seat)) { link.send(MSG.seats, encodeSeats(wireSeats()), from.id); return; }
-    // The host's own verdict on her, a collision, that never reached her before her run ended (her end on
-    // the host's clock, the step she sends; a station that sends none, on a bare end): the verdict is her
-    // result. One on her ship after her run was over (the host steering it since) is not hers.
+    // The host's own verdict on her ship, a collision, that never reached her before her run ended, is her
+    // result: one by the step her run ended on (the step she sends; a station that sends none, a bare end)
+    // and before the host first heard that end. Her ship is hers until then, the host steering it or not;
+    // a collision after it, on the ship the host steers on, is not hers.
     const hit = struck.get(seat.seat);
-    if (hit && (m.k === null ? m.result.kind === 'ended' : hit.k <= m.k)) {
+    const by = Math.min(m.k ?? Infinity, heardEnd.get(from.id) ?? Infinity);
+    if (hit && hit.k <= by && (m.k !== null || m.result.kind === 'ended')) {
       m.result = { kind: 'collision', text: hit.text };
       if (m.sum) m.sum.rows = m.sum.rows.map((r) => (r.id === 'safe' ? { ...r, pass: false, value: hit.text } : r));
     }
@@ -929,6 +935,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   const ev = emitter();
   let setup = null, mirror = null, clock = null, session = null, seat = null, seatList = [];
   let helloClock = HELLO_GAP_S, hellos = 0, relinkClock = RELINK_S, reqClock = 0, ownClock = 0, n = 0, wanted = null, closed = false, starting = false, mirrorFor = null;
+  // goneK: the host's step she took him for gone at (her clock's prediction, past the lead it stops at).
+  let goneK = null;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
@@ -1053,9 +1061,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     told = true;
     let sum = null;
     try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
-    // The step her run ended on, on the host's clock: whether a verdict of his came before it.
+    // The step her run ended on, on the host's clock: whether a verdict of his came before it. Her session
+    // stops at the lead past the last snapshot; one she took the host for gone in ended where he would be.
     const endT = session.result.time ?? session.time;
-    debriefMsg = encodeDebrief(session.result, sum, clock && Number.isFinite(clock.offset) ? (endT + clock.offset) / STEP : null);
+    debriefMsg = encodeDebrief(session.result, sum, goneK ?? (clock && Number.isFinite(clock.offset) ? (endT + clock.offset) / STEP : null));
     debriefClock = 0;
     debriefGap = DEBRIEF_GAP_S;
     link.sendToHost(MSG.debrief, debriefMsg);
@@ -1299,7 +1308,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       lastTickMs = nowMs;
       const hostGone = session && !session.result && hostHeard !== null && nowMs - hostHeard >= HOST_GONE_S * 1000;
       if ((downSince !== null && nowMs - downSince >= HOST_GONE_S * 1000) || hostGone) {
-        if (session) end('The instructor\'s station has gone: the exercise is over.');
+        if (session) {
+          if (!session.result && clock?.synced) goneK = clock.hostAt(nowMs) / STEP;
+          end('The instructor\'s station has gone: the exercise is over.');
+        }
         else { closed = true; ev.emit('refused', 'The instructor\'s station has gone.'); }
         return 0;
       }
