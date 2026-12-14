@@ -404,7 +404,8 @@ test('a tile that hangs holds back none of its batch: the rest published at the 
   assert.equal(data.tiles.size, keys.length - 2, 'the rest published at the wait');
   const rev = data.rev;
   gates.get(late)();
-  await new Promise((done) => setTimeout(done, 20));
+  // Its read from disk takes what it takes on a busy runner: wait for it, up to 2 s.
+  for (const t0 = Date.now(); !told.includes(key(late)) && Date.now() - t0 < 2000;) await new Promise((done) => setTimeout(done, 5));
   assert.ok(data.tiles.has(key(late)) && told.includes(key(late)), 'the late one published by itself');
   assert.ok(data.rev > rev);
   assert.ok(!data.tiles.has(key(hung)));
