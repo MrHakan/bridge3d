@@ -2,10 +2,10 @@
 // referee and what it sends) and a ship's station's side (its seat, the mirror of the traffic, the
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
-import { STEP, WARPS, VISIBILITY, PRECIP } from '../sim.js';
+import { STEP, WARPS, VISIBILITY, PRECIP, SEA_STATES } from '../sim.js';
 import { createVisibility } from '../fog.js';
 import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
-import { KN } from '../colreg/sim-core.js';
+import { KN, mulberry32 } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
@@ -194,6 +194,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   let regions = [], lookClock = 0, ownWx = 'base';
   /** The visibility (nm) where each sailing ship was at the last look (seat → nm). */
   const visSeen = new Map();
+  /**
+   * A trainee's ship's visibility as her session has it (seat → {visibility, key, wk, from}): a fog bank
+   * closes from when its visibility began there (sim.js setWeather keeps it while the one named stays).
+   */
+  const sight = new Map();
   /** A trainee's ship's loading condition (her keel), by her ship's spec. */
   const keels = new WeakMap();
   const rho = area.waterDensity ?? area.scenario?.waterDensity ?? RHO_SW;
@@ -206,21 +211,35 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   /** The weather where a ship of the host's frame is: a region round her, else the exercise's. */
   const weatherHere = (ship) => (regions.length ? weatherAt({ ...weatherNow(), vk }, regions, ...latLonOf(ship)) : { ...weatherNow(), vk });
   /**
-   * How far she sees (nm) in weather `w` at host time `t`: a fog bank as far closed as it is on the
-   * exercise's clock (the same for every ship: js/sim.js), the rain where it is the thicker.
+   * How far the ship of seat `s` sees (nm) at host time `t`: the instructor's as her session has it; a
+   * trainee's as her station works it out (createNetStation weatherHere) in weather `w` where she is, a
+   * fog bank as far closed as it is there (on the exercise's seed), the rain where it is the thicker.
    */
-  function seesNm(w, t) {
+  function seesNm(s, w, t) {
+    if (s === mine) return session?.vis?.nm ?? Infinity;
+    const key = regionKey(w), was = sight.get(s.seat);
+    let v = was;
+    if (!was || was.visibility !== w.visibility) {
+      // An inject (told) starts it from its step; one she sails into, from when she does.
+      const into = !!was && key !== was.key && was.wk === wk;
+      v = { visibility: w.visibility, from: into ? Math.max(w.vk * STEP, t) : w.vk * STEP };
+    }
+    sight.set(s.seat, { ...v, key, wk });
     const def = VISIBILITY[w.visibility] ?? VISIBILITY.clear;
-    const v = createVisibility(def, VISIBILITY[def.bank] ?? null, session?.seed ?? seed, w.vk * STEP);
-    v.step(t);
-    return Math.min(v.nm, PRECIP[w.precip]?.nm || Infinity);
+    const vis = createVisibility(def, VISIBILITY[def.bank] ?? null, session?.seed ?? seed, v.from);
+    vis.step(t);
+    return Math.min(vis.nm, PRECIP[w.precip]?.nm || Infinity);
   }
-  /** Her under-keel clearance (m) were she at (e, n): the simulator's keel (squat, trim, heel, her footprint) over the chart. */
-  function ukcFor(s, ship) {
+  /**
+   * Her under-keel clearance (m) were she at (e, n): the simulator's keel (squat, trim, heel, her
+   * footprint) over the chart, in the wind where she is (`w`: from the exercise's seed, as sim.js has it).
+   */
+  function ukcFor(s, ship, w) {
     let c = s === mine ? session?.keel : keels.get(ship.spec);
     if (!c) { c = loadingCondition({ ...ship.spec, T: ship.spec.designT ?? ship.spec.T }, s.loading, rho); keels.set(ship.spec, c); }
     const seabed = (e, n) => -(area.depthAt?.(e, n) ?? Infinity), covers = (e, n) => area.covers?.(e, n) !== false;
-    const env = { windFrom: ship.env?.windFrom ?? 0, windKn: ship.env?.windKn ?? 0, covers };
+    const windFrom = Math.round(mulberry32((session?.seed ?? seed) ^ 0x3d1)() * 36) * 10 % 360;
+    const env = s === mine && session ? { windFrom: session.own.env.windFrom, windKn: session.own.env.windKn, covers } : { windFrom, windKn: (SEA_STATES[w.sea] ?? SEA_STATES.moderate).windKn, covers };
     return (e, n) => keelClearance({ ...ship, e, n }, c, seabed, env).ukc;
   }
   /** Back to real time, and any ask with it, for `why` (WARP_WHY): every bridge is told. */
@@ -236,7 +255,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   /** Time warp ×`want` once every ship's station has agreed: at once if hers is the only one. */
   function askWarp(seat, want) {
     // Once the instructor's run is over the world runs on in real time (tick).
-    if (!session || session.result) { realTime('over'); return; }
+    if (!session || session.result) { realTime('over'); return false; }
     const w = Math.min(want, WARPS[maxWarpIndex(link)]);
     if (w <= 1) { realTime('asked'); return; }
     const ask = vote.propose(seat.seat, w, realT);
@@ -267,11 +286,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     for (const s of voters()) {
       const ship = shipFor(s);
       if (!ship) continue;
-      const nm = seesNm(weatherHere(ship), t), was = visSeen.get(s.seat);
+      const w = weatherHere(ship), nm = seesNm(s, w, t), was = visSeen.get(s.seat);
       visSeen.set(s.seat, nm);
       // Her chart there: the area's, and its soundings round her loaded (the Mediterranean's tiles).
       const ready = (area.covers?.(ship.e, ship.n) ?? true) && (area.basin?.readyLL?.(...latLonOf(ship)) ?? true);
-      people.push({ ship, ready, worse: was !== undefined && nm < was, ukc: ukcFor(s, ship) });
+      people.push({ ship, ready, worse: was !== undefined && nm < was, ukc: ukcFor(s, ship, w) });
     }
     if (warpNow() <= 1) return;
     const others = world.traffic.ships.filter((x) => x.alive !== false);
@@ -316,6 +335,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     world.addSeat(seat, seat.start);
     // A ship joining (or back) takes the clock to real time, and any ask with it: hers is a new say.
     if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
+    // Her weather is the exercise's from its step again (a new run).
+    sight.delete(seat.seat); visSeen.delete(seat.seat);
     due.set(seat.peer, realT + FIRST_REPORT_S);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
@@ -325,6 +346,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function handOver(seat) {
     const state = world.take(seat);
     if (shared && (warpNow() > 1 || vote.ask)) realTime('join');
+    sight.delete(seat.seat); visSeen.delete(seat.seat);
     due.set(seat.peer, realT + FIRST_REPORT_S);
     seat.retakeAt = realT;
     link.send(MSG.setup, setupFor(seat), seat.peer);
@@ -543,7 +565,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     /** The weather round single ships, newest last (a shared sea's). */
     get regions() { return regions; },
     /** The instructor asks for time warp ×`want` (×1: real time now). */
-    askWarp(want) { if (shared && phase === 'run' && !ended) askWarp(mine, want); },
+    /** Her ask for time warp ×`want` (×1: real time); false when none is taken (no shared clock, the run over). */
+    askWarp(want) { return shared && phase === 'run' && !ended ? askWarp(mine, want) !== false : false; },
     /** The instructor's yes or no to ask `id`. */
     answerWarp(id, yes) {
       if (!vote.vote(mine.seat, id, yes)) return false;
@@ -739,6 +762,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase !== 'run' || ended) return false;
       ended = true;
       mobs.clear();
+      // The clock goes with the exercise: no ask stands.
+      if (vote.ask) { vote.stop('over'); ev.emit('warp-ask', null); }
       link.send(MSG.end, encodeEnd({ text: END_TEXT }));
       if (session && !session.result) session.end('You ended the exercise.');
       return true;
@@ -764,6 +789,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           controls, ukc: Number.isFinite(depth) && Number.isFinite(draught) ? depth - draught : null,
           mob: seat === mine ? session?.mob?.state ?? null : ship.controls?.mob ?? null,
           over: seat === mine ? !!session?.result : !!ship.controls?.over,
+          // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
+          sees: visSeen.get(seat.seat) ?? null,
           L: ship.spec?.L ?? null, B: ship.spec?.B ?? null
         };
       });
@@ -1112,7 +1139,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       }
       if (!session || !clock) return 0;
       if (session.result) {
-        // Her run is over: her last report, and the result, again until her seat reads out.
+        // Her run is over: her last report, and the result, again until her seat reads out; no say on the clock.
+        if (warpAsked) { warpAsked = 0; ev.emit('warp-ask', null); }
         if (!told) { report(); tellResult(); }
         else resendDebrief(dt);
         return 0;
@@ -1149,6 +1177,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     /** She asks for time warp ×`want` (×1: real time now), on a shared sea. */
     askWarp(want) {
       if (!frame.moves || !seat || closed || !session || session.result) return false;
+      // The instructor's run is over: the clock stays real, and she is told so again.
+      if (want > 1 && warpWhy === 'over') { ev.emit('note', WARP_TEXT.over); return false; }
       link.sendToHost(MSG.warp, encodeWarp(want > 1 ? { want } : { slow: true }));
       return true;
     },

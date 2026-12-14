@@ -82,6 +82,11 @@ async function sea({ seed = 31, kind = 'peer', ids = ['A', 'B'], quiet = true } 
 }
 const warpOf = (session) => WARPS[session.warpIndex];
 const seatOf = (x, s) => x.host.seats.byPeer(s.id).seat;
+/** How far the host reckons station `s`'s ship sees, against what her bridge has (nm, within `tol` of it). */
+const reckons = (x, s, tol = 0.03) => {
+  const sees = x.host.cards().find((c) => c.seat === seatOf(x, s)).sees, nm = s.session.vis.nm;
+  return Math.abs(sees - nm) <= tol * Math.max(1, nm) || `host ${sees?.toFixed(3)} nm, her bridge ${nm.toFixed(3)} nm at ${s.session.time.toFixed(0)} s`;
+};
 
 test('warp vote: warp only once every station has agreed; a no ends the ask; an ask unanswered lapses', () => {
   const v = createWarpVote();
@@ -307,6 +312,7 @@ test('shared sea: real time as the rain closes in round a ship, her chart there 
   await agree();
   assert.ok(x.host.weather({ precip: 'heavy' }));
   await stopped('visibility');
+  assert.equal(reckons(x, a), true);
   assert.ok(x.host.weather({ precip: 'none' }));
   // On the chart's coverage, its soundings round her not yet loaded.
   await agree();
@@ -351,6 +357,11 @@ test('shared sea: an ask reaches a paused sea; a ship gone has no say; with the 
   assert.equal(warpOf(a.session), 1);
   assert.ok(a.notes.includes(WARP_TEXT.over), a.notes.join(' | '));
   assert.ok(x.hostNotes.includes(WARP_TEXT.over));
+  // Asked again, she is told again (no ask goes); the instructor's own ask is none.
+  const said = a.notes.filter((t) => t === WARP_TEXT.over).length;
+  assert.equal(a.st.askWarp(4), false);
+  assert.equal(a.notes.filter((t) => t === WARP_TEXT.over).length, said + 1);
+  assert.equal(x.host.askWarp(4), false);
 });
 
 test('open ocean: the weather round one ship, where the frame is the ocean\'s projection', async () => {
@@ -364,4 +375,87 @@ test('open ocean: the weather round one ship, where the frame is the ocean\'s pr
   assert.ok(host.weather({ visibility: 'fog' }, { seat: host.mine.seat }));
   assert.equal(host.regions.length, 1);
   assert.equal(hs.options.visibility, 'fog');
+});
+
+test('shared sea: a fog bank round one ship stops the warp as it closes, the sea changed round her since', async () => {
+  const x = await sea();
+  const [a, b] = x.stations;
+  // A fog bank round A; the warp agreed before it closes.
+  assert.ok(x.host.weather({ visibility: 'bank' }, { seat: seatOf(x, a) }));
+  await x.run(2);
+  const onset = x.hs.time + createVisibility(VISIBILITY.bank, VISIBILITY.fog, x.hs.seed, 0).onset;
+  x.host.askWarp(4);
+  await x.run(1);
+  for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  while (x.hs.time < onset - 30) await x.run(1);
+  // Then a rougher sea round her: her bank is the same bank (sim.js setWeather), closing as it was.
+  assert.ok(x.host.weather({ sea: 'rough' }, { seat: seatOf(x, a) }));
+  await x.run(1);
+  assert.equal(a.session.options.sea, 'rough');
+  while (x.hs.time < onset + 120 && warpOf(x.hs) > 1) { await x.run(1); assert.equal(reckons(x, a), true); }
+  assert.equal(warpOf(x.hs), 1, `${a.session.vis.nm.toFixed(2)} nm at ${x.hs.time.toFixed(0)} s`);
+  for (let i = 0; i < 20; i++) { await x.run(10); assert.equal(reckons(x, a), true); }
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.visibility);
+});
+
+test('shared sea: a trainee\'s keel in her wind; the exercise ended takes the instructor\'s ask, and a run over a station\'s', async () => {
+  // The exercise's wind from the north: on the beam of the ships, which head east.
+  const x = await sea({ seed: 1 });
+  const [a, b] = x.stations;
+  assert.ok(x.host.weather({ sea: 'rough' }));
+  await x.run(2);
+  // The depth round A where her bridge's clearance (heeled in the wind) is 9.95 m.
+  const bed = a.area.scenario, had = Object.hasOwn(bed, 'seabedAt'), was = bed.seabedAt;
+  bed.seabedAt = () => -40;
+  await x.run(2);
+  const windy = a.session.ukc.ukc, kn = a.session.own.env.windKn;
+  a.session.own.env.windKn = 0;
+  await x.run(2);
+  const still = a.session.ukc.ukc;
+  a.session.own.env.windKn = kn;
+  await x.run(2);
+  // Her heel in the wind takes this much off her clearance: half of it under the 10 m.
+  const heel = still - windy;
+  assert.ok(heel > 0.04 && Math.abs(a.session.ukc.ukc - windy) < 0.005, `${heel} m`);
+  const D = 40 - windy + WARP_GUIDE.ukcM - heel / 2;
+  bed.seabedAt = () => -D;
+  await x.run(1);
+  assert.ok(a.session.ukc.ukc < WARP_GUIDE.ukcM, `${a.session.ukc.ukc} m`);
+  x.host.askWarp(4);
+  await x.run(1);
+  for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  const pa = x.host.world.shipOf(seatOf(x, a)), depthAt = x.hostArea.depthAt;
+  // Shoal water round A only (stopped, she stays in it; the others are well off and not closing it).
+  assert.ok(pa.speed < 0.5, `A makes ${pa.speed} m/s`);
+  const patch = (e, n) => Math.hypot(e - pa.e, n - pa.n) < 300;
+  for (const p of [x.hs.own, x.host.world.shipOf(seatOf(x, b))]) {
+    const toward = ((pa.e - p.e) * Math.sin(p.heading * Math.PI / 180) + (pa.n - p.n) * Math.cos(p.heading * Math.PI / 180)) * p.speed;
+    assert.ok(Math.hypot(p.e - pa.e, p.n - pa.n) > 700 && toward <= 0.1, 'another ship near A');
+  }
+  x.hostArea.depthAt = (e, n) => (patch(e, n) ? D : depthAt(e, n));
+  try {
+    await x.run(2);
+    assert.equal(warpOf(x.hs), 1, x.hostNotes.join(' | '));
+    assert.equal(x.hostNotes.at(-1), WARP_TEXT.shallow);
+  } finally { x.hostArea.depthAt = depthAt; if (had) bed.seabedAt = was; else delete bed.seabedAt; }
+  // B's run over by her own hand: an ask to her goes; A asks, and the instructor ends the exercise.
+  x.host.askWarp(4);
+  await x.run(1);
+  assert.ok(b.asks.at(-1));
+  b.session.end('Done.');
+  await x.run(1);
+  assert.equal(b.asks.at(-1), null);
+  a.st.answerWarp(a.asks.at(-1).id, false);
+  await x.run(1);
+  a.st.askWarp(4);
+  await x.run(1);
+  assert.ok(x.host.warpAsk);
+  assert.ok(x.host.end());
+  await x.run(1);
+  assert.equal(x.host.warpAsk, null);
+  assert.equal(x.hostAsks.at(-1), null);
 });

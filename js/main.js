@@ -1773,8 +1773,7 @@ function sharedClock() {
 /** Asks every ship for time warp ×`want` (×1: real time, at once). */
 function askWarp(want) {
   const n = app.net, link = n?.host ?? n?.station;
-  if (!link) return;
-  link.askWarp(want);
+  if (!link || link.askWarp(want) === false) return;
   status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : 'Real time: every ship is told.');
 }
 /** Another ship's ask for time warp, for her yes or no (null: none standing). */
