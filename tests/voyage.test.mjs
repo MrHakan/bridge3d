@@ -99,7 +99,7 @@ test('a position taken, not sailed (a hand-over, a reset) is logged and not run;
   s.time = 120; s.own.e += 10 * NM; log.step(s);
   s.time = 180; s.own.e += 15 * KN * 60; log.step(s);
   assert.ok(Math.abs(log.distanceNm - 0.5) < 0.01, `${log.distanceNm} NM`);
-  assert.match(log.entries.at(-1).text, /^Position taken over 10\.0 NM from the last fix \(not sailed\)\.$/);
+  assert.match(log.entries.at(-1).text, /^Position taken over 10\.0 NM from where she was last \(not sailed\)\.$/);
   for (let i = 0; i < 9; i++) { s.time += 60; s.note(`VTS: report ${i}.`); log.step(s); }
   assert.equal(log.entries.length, 5);
   assert.equal(log.entries.at(-1).text, 'VTS: report 8.');
@@ -284,12 +284,77 @@ test('taken back from the host, however short the jump: a new segment, nothing m
   assert.ok((await log.allEntries()).some((e) => /^Position taken over 0\.\d NM/.test(e.text)));
 });
 
+test('her first fix after a position taken: her course and speed over the ground, sternway and drift with it', async () => {
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' } });
+  // Heading 090°, making sternway at 10 kn (west over the ground), a 1 kn set to the north.
+  Object.assign(s.own, { heading: 90, speed: -10 * KN, drift: [0, 1 * KN] });
+  log.step(s);
+  const [f] = await log.track();
+  assert.equal(f[4], +Math.hypot(10, 1).toFixed(1));
+  assert.equal(f[3], Math.round((Math.atan2(-10, 1) / (Math.PI / 180) + 360) % 360));
+  assert.ok(f[3] > 270 && f[3] < 280, String(f[3]));
+});
+
+test('her weather as she began logged, and a change her record does not tell; one it tells logged once', async () => {
+  const s = fakeSession(plane(36, 0));
+  Object.assign(s, { weather: { rain: 1, label: 'Heavy rain', rev: 0 }, vis: { label: 'Fog' }, sea: { label: 'Rough' } });
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' } });
+  log.step(s);
+  // A station's weather as her run began, after her first frame (not in her record).
+  s.time = 30;
+  Object.assign(s, { weather: { rain: 0, label: 'None', rev: 1 }, vis: { label: 'Good' }, sea: { label: 'Slight' } });
+  log.step(s);
+  // An inject her record tells.
+  s.time = 60;
+  Object.assign(s, { weather: { rain: 0, label: 'None', rev: 2 }, vis: { label: 'Moderate' }, sea: { label: 'Moderate' } });
+  s.record.events.push({ t: 60, kind: 'note', text: 'Weather changed: Moderate; sea moderate; no rain.' });
+  log.step(s);
+  s.time = 90;
+  log.step(s);
+  assert.deepEqual((await log.allEntries()).filter((e) => e.kind === 'weather').map((e) => e.text), [
+    'Weather as she began: Fog; sea rough; heavy rain.',
+    'Weather: Good; sea slight; no rain.',
+    'Weather changed: Moderate; sea moderate; no rain.'
+  ]);
+});
+
+test('a voyage open in a tab marks its life in the store as it opens (outside its chunks); none once it is closed', async () => {
+  const puts = [];
+  const idb = {
+    open() {
+      const req = {};
+      setTimeout(() => {
+        req.result = {
+          transaction() {
+            const t = {};
+            return Object.assign(t, { objectStore: () => ({ put(v) { puts.push(v); setTimeout(() => t.oncomplete?.(), 0); return {}; } }) });
+          },
+          close() {}
+        };
+        req.onsuccess();
+      }, 0);
+      return req;
+    }
+  };
+  const before = Date.now();
+  const st = idbStore('v-live', idb);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].voyage, 'v-live');
+  assert.equal(puts[0].n, -1);
+  assert.ok(puts[0].w >= before);
+  st.close();
+});
+
 test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago and sailing still is kept', async () => {
   const day = 86400e3, now = 100 * day;
   const rows = [
     { voyage: `${now - 30 * day}-1-a`, n: 0 }, { voyage: `${now - 30 * day}-1-a`, n: 1, w: now - 9 * day },
     { voyage: `${now - 20 * day}-2-b`, n: 0, w: now - 20 * day }, { voyage: `${now - 20 * day}-2-b`, n: 1, w: now - 1 * day },
-    { voyage: `${now - 1 * day}-3-c`, n: 0, w: now - 1 * day }
+    { voyage: `${now - 1 * day}-3-c`, n: 0, w: now - 1 * day },
+    // Begun long ago, nothing written for 9 days, but open in a tab still (its mark of life a day old).
+    { voyage: `${now - 30 * day}-4-d`, n: -1, w: now - 1 * day }, { voyage: `${now - 30 * day}-4-d`, n: 0, w: now - 9 * day }
   ];
   const idb = {
     open() {
@@ -329,7 +394,7 @@ test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago 
   } finally {
     globalThis.IDBKeyRange = had;
   }
-  assert.deepEqual([...new Set(rows.map((r) => r.voyage.split('-')[1]))], ['2', '3']);
+  assert.deepEqual([...new Set(rows.map((r) => r.voyage.split('-')[1]))], ['2', '3', '4']);
 });
 
 test('a run ended at the passage\'s end by a person lost: her share whole, her entry an incident, not an arrival', async () => {

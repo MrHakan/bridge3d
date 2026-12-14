@@ -13,6 +13,8 @@
 
 const NM = 1852;
 const RAD = Math.PI / 180;
+/** How often a voyage open in a tab writes its mark of life (pruneVoyages keeps one marked within its age). */
+const LIFE_MS = 86400e3;
 
 export const VOYAGE_GUIDE = Object.freeze({
   /** A fix of her position every this many simulated seconds. */
@@ -88,8 +90,9 @@ export function indexedDbOf() {
 
 /**
  * Voyages not written to for more than `maxAgeMs` (a page closed on its voyage) deleted from IndexedDB:
- * by each voyage's last chunk written (`w`), so a voyage still sailing in another tab is kept however long
- * ago it began. Resolves when done (or when there is nothing to do).
+ * by each voyage's last chunk or mark of life written (`w`; idbStore marks a voyage open in a tab each
+ * day), so one still open in another tab is kept however long ago it began or lay paused. Resolves when
+ * done (or when there is nothing to do).
  */
 export function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs = Date.now()) {
   return new Promise((resolve) => {
@@ -110,7 +113,7 @@ export function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs 
               c.continue();
               return;
             }
-            for (const [v, w] of last) if (!(nowMs - w <= maxAgeMs)) os.delete(IDBKeyRange.bound([v, 0], [v, Infinity]));
+            for (const [v, w] of last) if (!(nowMs - w <= maxAgeMs)) os.delete(IDBKeyRange.bound([v, -1], [v, Infinity]));
           };
           tx.oncomplete = tx.onabort = tx.onerror = done;
         } catch {
@@ -144,8 +147,9 @@ export function idbStore(id, idb = indexedDbOf()) {
   const mem = memoryStore();
   // How many chunks the database has taken: none, and there is nothing in it to read back. `gone`: the
   // database given up to a newer page's version, the voyage's chunks read into memory first.
-  // (`moving`: the chunks being read into memory; a read of the voyage waits for it.)
-  let db = null, closed = false, taken = 0, gone = false, moving = null;
+  // (`moving`: the chunks being read into memory; a read of the voyage waits for it. `life`: its mark's timer.)
+  let db = null, closed = false, taken = 0, gone = false, moving = null, life = null;
+  const touch = () => { if (!closed && !gone) tx('readwrite', (os) => os.put({ voyage: id, n: -1, w: Date.now() })).catch(() => {}); };
   const open = new Promise((resolve) => {
     let req;
     try { req = idb.open('bridge3d-voyage', 1); } catch { resolve(null); return; }
@@ -157,6 +161,7 @@ export function idbStore(id, idb = indexedDbOf()) {
       db.onversionchange = () => {
         // Every write from now on to memory: none can come after the read.
         gone = true;
+        clearInterval(life);
         moving = new Promise((res) => {
           const done = () => { db.close(); res(); };
           try {
@@ -168,7 +173,13 @@ export function idbStore(id, idb = indexedDbOf()) {
           }
         });
       };
-      if (closed) { db.close(); resolve(null); } else resolve(db);
+      if (closed) { db.close(); resolve(null); return; }
+      resolve(db);
+      // Her voyage's mark of life (`n` -1, outside its chunks): written as it opens and each day it is open,
+      // so pruneVoyages in another tab leaves it however long it lies paused here.
+      touch();
+      life = setInterval(touch, LIFE_MS);
+      life.unref?.();
     };
     req.onerror = () => resolve(null);
   });
@@ -211,11 +222,12 @@ export function idbStore(id, idb = indexedDbOf()) {
     async clear() {
       await mem.clear();
       if (!(await open) || gone) return;
-      try { await tx('readwrite', (os) => os.delete(range())); } catch { /* left for pruneVoyages */ }
+      try { await tx('readwrite', (os) => os.delete(IDBKeyRange.bound([id, -1], [id, Infinity]))); } catch { /* left for pruneVoyages */ }
     },
     /** Its connection to the database let go (the voyage discarded). */
     close() {
       closed = true;
+      clearInterval(life);
       db?.close();
     }
   };
@@ -238,6 +250,8 @@ export function idbStore(id, idb = indexedDbOf()) {
  * @param {object} [o.store] where the chunks of track go (memoryStore, idbStore)
  */
 export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', ports = [], progress = null, arrived = null, closed = () => true, store = memoryStore(), guide = VOYAGE_GUIDE } = {}) {
+  // (`wxRev`: the weather's revision last seen; `wxTold`: her record told its change.)
+  let wxRev = null, wxTold = false;
   let ended = false, over = false, next = 0, last = null, prev = null, cursor = 0, adopted = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
   const chunk = { fixes: [], entries: [] };
   // Chunks a store would not take: still the voyage's.
@@ -276,7 +290,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       adopted = s.adopted ?? 0;
       if (last) {
         const d = gcNm(last.lat, last.lon, lat, lon);
-        if (handed || d > guide.jumpNm) { entry(t, 'note', `Position taken over ${d.toFixed(1)} NM from the last fix (not sailed).`, lat, lon); prev = null; taken = true; }
+        if (handed || d > guide.jumpNm) { entry(t, 'note', `Position taken over ${d.toFixed(1)} NM from where she was last (not sailed).`, lat, lon); prev = null; taken = true; }
         else if (t > last.t) { log.distanceNm += d; log.sailedS += t - last.t; }
       }
       last = { t, lat, lon };
@@ -290,6 +304,7 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       // The passage made: at its end (not a projection on the route near it, nor another run's success).
       if (log.arrivedAt === null && arrived?.(s)) log.arrivedAt = t;
       readRecord(s, t, lat, lon);
+      weatherSeen(s, t, lat, lon);
       if (progress) {
         const p = progress(s);
         if (p !== null && p !== undefined) log.share = log.arrivedAt !== null ? 1 : Math.min(p, 0.999);
@@ -391,7 +406,11 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   /** The record's events since the last look, those of the voyage logged. */
   function readRecord(s, t, lat, lon) {
     if (!s.record) return;
-    for (const e of s.record.since(cursor)) { const k = entryKind(e, s.result); if (k) entry(e.t, k, e.text, lat, lon); }
+    for (const e of s.record.since(cursor)) {
+      const k = entryKind(e, s.result);
+      if (k) entry(e.t, k, e.text, lat, lon);
+      if (k === 'weather' && /^Weather changed/.test(e.text)) wxTold = true;
+    }
     cursor = s.record.total;
   }
   function entry(t, kind, text, lat, lon) {
@@ -402,7 +421,10 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
   }
   /** A fix: [t, lat, lon, course and speed made good since the last fix (°, kn)]. */
   function fix(t, lat, lon, own) {
-    let cog = own.heading ?? 0, sog = (own.speed ?? 0) * 3600 / NM;
+    // No fix before (her first, or the first after a position taken): her course and speed over the
+    // ground as her bridge has them (way through the water, astern too, and the drift).
+    const h = (own.heading ?? 0) * RAD, ve = Math.sin(h) * (own.speed ?? 0) + (own.drift?.[0] ?? 0), vn = Math.cos(h) * (own.speed ?? 0) + (own.drift?.[1] ?? 0);
+    let cog = ((Math.atan2(ve, vn) / RAD) + 360) % 360, sog = Math.hypot(ve, vn) * 3600 / NM;
     if (prev && t > prev.t) {
       const d = gcNm(prev.lat, prev.lon, lat, lon);
       sog = d / ((t - prev.t) / 3600);
@@ -465,6 +487,19 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
     log.ports.push({ name, nm: at.nm, t: at.t });
     const e = portEntry(name, at, 'passed');
     entry(e.t, e.kind, e.text, at.lat, at.lon);
+  }
+  /**
+   * Her weather as she began, and each change of it her record does not tell (a station's weather as her
+   * run began comes after her first frame, not in her record: js/net/session.js, js/sim.js `quiet`).
+   */
+  function weatherSeen(s, t, lat, lon) {
+    const w = s.weather;
+    if (!w || !s.vis?.label || !s.sea?.label || w.rev === wxRev) return;
+    const first = wxRev === null, told = wxTold;
+    wxRev = w.rev;
+    wxTold = false;
+    if (told && !first) return;
+    entry(t, 'weather', `${first ? 'Weather as she began' : 'Weather'}: ${s.vis.label}; sea ${s.sea.label.toLowerCase()}; ${w.rain > 0 ? String(w.label).toLowerCase() : 'no rain'}.`, lat, lon);
   }
   /** A port's entry, where she was at her closest: 'passed', or she is off it 'now', or was as the voyage ended ('end'). */
   function portEntry(name, at, state) {

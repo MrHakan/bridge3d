@@ -530,3 +530,30 @@ test('net life: a peer the referee barred does not get round it with a reload', 
   assert.ok(seats.barred('a2'), 'her new link is barred too');
   assert.equal(seats.claim('a2'), null);
 });
+
+test('net life: a station quiet as her run ends, her seat released, then back with her result: her seat hers again and read out with it', () => {
+  const x = exercise();
+  const a = x.join('g0');
+  const told = [];
+  x.host.on('debrief', (d) => told.push(d));
+  x.begin();
+  a.session.setTelegraph(3);
+  x.run(5);
+  const seat = a.st.seat;
+  // Her link down across her arrival: her run ends by her passage made, the host takes her for gone.
+  x.hub.drop = (m) => m.to === 'g0' || m.from === 'g0';
+  a.session.scenario.done = (o) => o === a.session.own;
+  x.run(12);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  assert.equal(x.host.seats.get(seat.seat).state, 'bot');
+  assert.equal(told.length, 0);
+  // Her link back: her result again, and it is taken.
+  x.hub.drop = null;
+  x.run(8);
+  assert.equal(a.session.result?.passage, true, a.session.result?.text);
+  assert.equal(x.host.seats.get(seat.seat).state, 'out');
+  assert.equal(x.host.seats.get(seat.seat).peer, 'g0');
+  assert.equal(told.length, 1);
+  assert.equal(told[0].seat, seat.seat);
+  assert.equal(told[0].result.passage, true);
+});

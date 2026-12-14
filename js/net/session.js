@@ -537,8 +537,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     else if (world) sendFull(from.id);
   }));
   offs.push(link.on(MSG.debrief, (data, from) => {
-    const seat = seatOf(from);
+    let seat = seatOf(from);
     const m = decodeDebrief(data);
+    // Her link back with her result, her seat still kept for her (released while she was quiet): hers
+    // again, to read out (her debrief kept, her run's end by the passage made with it).
+    if (!seat && m && world && !closed && seats.list.some((x) => x.state === 'bot' && x.lastPeer === from?.id)) seat = seats.claim(from.id);
     if (seat) heard(from.id);
     if (!seat || !m || !world) return;
     // Her result again: the roster that shows her out went missing.
