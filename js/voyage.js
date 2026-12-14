@@ -86,29 +86,39 @@ export function indexedDbOf() {
   }
 }
 
-/** Chunks of voyages begun more than `maxAgeMs` ago (a page closed on its voyage) deleted from IndexedDB. */
+/**
+ * Voyages not written to for more than `maxAgeMs` (a page closed on its voyage) deleted from IndexedDB:
+ * by each voyage's last chunk written (`w`), so a voyage still sailing in another tab is kept however long
+ * ago it began. Resolves when done (or when there is nothing to do).
+ */
 export function pruneVoyages(maxAgeMs = 7 * 86400e3, idb = indexedDbOf(), nowMs = Date.now()) {
-  if (!idb) return;
-  try {
-    const req = idb.open('bridge3d-voyage', 1);
-    req.onupgradeneeded = () => { req.result.createObjectStore('chunks', { keyPath: ['voyage', 'n'] }); };
-    req.onerror = () => {};
-    req.onsuccess = () => {
-      const db = req.result;
-      try {
-        const tx = db.transaction('chunks', 'readwrite'), cur = tx.objectStore('chunks').openCursor();
-        cur.onsuccess = () => {
-          const c = cur.result;
-          if (!c) return;
-          if (nowMs - parseInt(c.value.voyage, 10) > maxAgeMs) c.delete();
-          c.continue();
-        };
-        tx.oncomplete = tx.onabort = () => db.close();
-      } catch {
-        db.close();
-      }
-    };
-  } catch { /* no store: nothing kept to prune */ }
+  return new Promise((resolve) => {
+    if (!idb) { resolve(); return; }
+    try {
+      const req = idb.open('bridge3d-voyage', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('chunks', { keyPath: ['voyage', 'n'] }); };
+      req.onerror = () => resolve();
+      req.onsuccess = () => {
+        const db = req.result, done = () => { db.close(); resolve(); };
+        try {
+          const tx = db.transaction('chunks', 'readwrite'), os = tx.objectStore('chunks'), cur = os.openCursor(), last = new Map();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) {
+              const v = c.value.voyage, w = Number.isFinite(c.value.w) ? c.value.w : parseInt(v, 10);
+              last.set(v, Math.max(last.get(v) ?? -Infinity, w));
+              c.continue();
+              return;
+            }
+            for (const [v, w] of last) if (!(nowMs - w <= maxAgeMs)) os.delete(IDBKeyRange.bound([v, 0], [v, Infinity]));
+          };
+          tx.oncomplete = tx.onabort = tx.onerror = done;
+        } catch {
+          done();
+        }
+      };
+    } catch { resolve(); /* no store: nothing kept to prune */ }
+  });
 }
 
 /** A store of chunks in memory (the tests', and a browser's without IndexedDB). */
@@ -151,7 +161,7 @@ export function idbStore(id, idb = indexedDbOf()) {
           const done = () => { db.close(); res(); };
           try {
             const req = db.transaction('chunks', 'readonly').objectStore('chunks').getAll(range());
-            req.onsuccess = () => { for (const { voyage, ...c } of req.result ?? []) mem.put(c); done(); };
+            req.onsuccess = () => { for (const { voyage, w, ...c } of req.result ?? []) mem.put(c); done(); };
             req.onerror = done;
           } catch {
             done();
@@ -184,7 +194,8 @@ export function idbStore(id, idb = indexedDbOf()) {
     async put(c) {
       if (!(await open) || gone) return mem.put(c);
       try {
-        await tx('readwrite', (os) => os.put({ ...c, voyage: id }));
+        // (`w`: when it was written; a voyage's last chunk keeps it from pruneVoyages.)
+        await tx('readwrite', (os) => os.put({ ...c, voyage: id, w: Date.now() }));
         taken++;
       } catch (err) {
         console.warn('[voyage] a chunk of the track kept in memory:', err?.message ?? err);
@@ -195,7 +206,7 @@ export function idbStore(id, idb = indexedDbOf()) {
     async all() {
       if (moving) await moving;
       const got = (await open) && taken && !gone ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
-      return [...got.map(({ voyage, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
+      return [...got.map(({ voyage, w, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
     },
     async clear() {
       await mem.clear();
@@ -227,7 +238,7 @@ export function idbStore(id, idb = indexedDbOf()) {
  * @param {object} [o.store] where the chunks of track go (memoryStore, idbStore)
  */
 export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', ports = [], progress = null, arrived = null, closed = () => true, store = memoryStore(), guide = VOYAGE_GUIDE } = {}) {
-  let ended = false, over = false, next = 0, last = null, prev = null, cursor = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
+  let ended = false, over = false, next = 0, last = null, prev = null, cursor = 0, adopted = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
   const chunk = { fixes: [], entries: [] };
   // Chunks a store would not take: still the voyage's.
   const held = [];
@@ -258,11 +269,14 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       }
       const [lat, lon] = s.projection.toLatLon(own.e, own.n), t = s.time;
       // (Her record read from its start: what came before her first frame, an instructor's call, is hers.)
-      if (log.startT === null) { log.startT = t; next = t; }
+      if (log.startT === null) { log.startT = t; next = t; adopted = s.adopted ?? 0; }
+      // Taken back from the host (js/sim.js `adopt`), however short the jump, or a jump too long to have
+      // been sailed between two frames: her track takes it as a new segment, nothing drawn or measured across it.
+      const handed = (s.adopted ?? 0) !== adopted;
+      adopted = s.adopted ?? 0;
       if (last) {
         const d = gcNm(last.lat, last.lon, lat, lon);
-        // (Her track takes it as a new segment: nothing drawn or measured across it.)
-        if (d > guide.jumpNm) { entry(t, 'note', `Position taken over ${d.toFixed(1)} NM from the last fix (not sailed).`, lat, lon); prev = null; taken = true; }
+        if (handed || d > guide.jumpNm) { entry(t, 'note', `Position taken over ${d.toFixed(1)} NM from the last fix (not sailed).`, lat, lon); prev = null; taken = true; }
         else if (t > last.t) { log.distanceNm += d; log.sailedS += t - last.t; }
       }
       last = { t, lat, lon };

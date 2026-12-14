@@ -126,6 +126,8 @@ test('net life: back after a reload, a trainee proves her rejoin key and has her
   const onHost = x.host.world.shipOf(seat.seat);
   assert.ok(gap(b.session.own, onHost) < 5, 'and her ship where the host had her');
   assert.ok(b.session.record.events.some((e) => /Taken over from the host/.test(e.text)), 'noted in her record');
+  // (Counted: her voyage log breaks her track there, however short the jump.)
+  assert.equal(b.session.adopted, 1);
   x.run(10);
   assert.ok(gap(b.session.own, onHost) < 30, 'her reports taken again (the referee started afresh)');
   assert.equal(onHost.net.strikes, 0);

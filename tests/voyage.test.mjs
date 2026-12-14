@@ -2,7 +2,7 @@
 // track stored in chunks (a bounded memory), exported as GPX and as text.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVoyageLog, memoryStore, idbStore, indexedDbOf, voyageId, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE, GPX_EXT_NS } from '../js/voyage.js';
+import { createVoyageLog, memoryStore, idbStore, indexedDbOf, pruneVoyages, voyageId, toGpx, toText, utcOf, isoOf, gcNm, entryKind, VOYAGE_GUIDE, GPX_EXT_NS } from '../js/voyage.js';
 import { readFileSync } from 'node:fs';
 import { MED_PORTS, loadMed } from '../js/areas/med.js';
 import { createSession, STEP } from '../js/sim.js';
@@ -264,6 +264,72 @@ test('her record read from its start: what came before her first frame logged; a
   assert.deepEqual(log.summary().ports, []);
   assert.deepEqual(log.summary().off.map((p) => p.name), ['Nearport']);
   assert.match(es.find((e) => e.kind === 'port').text, /^Nearport: reached \(she was off it as the voyage ended\)\.$/);
+});
+
+test('taken back from the host, however short the jump: a new segment, nothing measured across it', async () => {
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' } });
+  for (let k = 0; k <= 3; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  const before = log.distanceNm;
+  // The host steered her while her station was away: 0.6 NM on from where her station last had her.
+  s.time = 240; s.own.e += 0.6 * NM + 15 * KN * 60;
+  s.adopted = 1;
+  log.step(s);
+  assert.equal(log.distanceNm, before);
+  for (let k = 5; k <= 6; k++) { s.time = k * 60; s.own.e += 15 * KN * 60; log.step(s); }
+  const tr = await log.track();
+  assert.equal(tr.filter((f) => f[5] === 1).length, 1);
+  assert.ok(tr.every((f) => f[4] < 16), JSON.stringify(tr.map((f) => f[4])));
+  assert.equal((await log.gpxText()).match(/<trkseg>/g).length, 2);
+  assert.ok((await log.allEntries()).some((e) => /^Position taken over 0\.\d NM/.test(e.text)));
+});
+
+test('pruneVoyages: by each voyage\'s last chunk written, so one begun long ago and sailing still is kept', async () => {
+  const day = 86400e3, now = 100 * day;
+  const rows = [
+    { voyage: `${now - 30 * day}-1-a`, n: 0 }, { voyage: `${now - 30 * day}-1-a`, n: 1, w: now - 9 * day },
+    { voyage: `${now - 20 * day}-2-b`, n: 0, w: now - 20 * day }, { voyage: `${now - 20 * day}-2-b`, n: 1, w: now - 1 * day },
+    { voyage: `${now - 1 * day}-3-c`, n: 0, w: now - 1 * day }
+  ];
+  const idb = {
+    open() {
+      const req = {};
+      setTimeout(() => {
+        req.result = {
+          transaction() {
+            const tx = {};
+            const os = {
+              openCursor() {
+                const r = {}, list = rows.slice();
+                let i = 0;
+                const step = () => setTimeout(() => {
+                  r.result = i < list.length ? { value: list[i++], continue: step } : null;
+                  r.onsuccess();
+                  if (!r.result) setTimeout(() => tx.oncomplete?.(), 0);
+                }, 0);
+                step();
+                return r;
+              },
+              delete(range) { for (let k = rows.length - 1; k >= 0; k--) if (rows[k].voyage === range.v) rows.splice(k, 1); }
+            };
+            tx.objectStore = () => os;
+            return tx;
+          },
+          close() {}
+        };
+        req.onsuccess();
+      }, 0);
+      return req;
+    }
+  };
+  const had = globalThis.IDBKeyRange;
+  globalThis.IDBKeyRange = { bound: (lo) => ({ v: lo[0] }) };
+  try {
+    await pruneVoyages(7 * day, idb, now);
+  } finally {
+    globalThis.IDBKeyRange = had;
+  }
+  assert.deepEqual([...new Set(rows.map((r) => r.voyage.split('-')[1]))], ['2', '3']);
 });
 
 test('a run ended at the passage\'s end by a person lost: her share whole, her entry an incident, not an arrival', async () => {

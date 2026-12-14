@@ -791,6 +791,8 @@ export function createSession(area, opts = {}) {
     s.steering.setMode('auto');
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'note', 'Taken over from the host, on the autopilot.');
+    // (How many times: her voyage log breaks her track at each, however short the jump.)
+    s.adopted = (s.adopted ?? 0) + 1;
     return true;
   };
 

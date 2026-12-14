@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
-import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn } from '../js/net/codec.js';
+import { encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn, NET_VERSION, decodeHello } from '../js/net/codec.js';
 import { createNetHost, createNetStation, passageMade } from '../js/net/session.js';
 import { fitView, holds, cardReadout, canMob, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -105,6 +105,9 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.deepEqual(decodeDebrief(encodeDebrief({ kind: 'success', text: 'Person recovered.' })).result, { kind: 'success', text: 'Person recovered.' });
   assert.equal(decodeDebrief({ result: { kind: 'success', text: 'x', p: 2 } }), null);
   assert.equal(decodeDebrief({ result: { kind: 'mob-lost', text: 'x', p: 1 } }).result.passage, undefined);
+  // A station of the protocol before it (whose debrief never says so) is told to reload, not seated.
+  assert.equal(NET_VERSION, 11);
+  assert.deepEqual(decodeHello({ v: 10, ship: 'ferry', loading: 'loaded', name: '' }), { mismatch: true });
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

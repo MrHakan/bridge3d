@@ -22,7 +22,9 @@ import { REGION_GUIDE } from './regions.js';
 // 10: one clock on a shared sea (js/net/warp.js): a station asks for time warp and answers an ask
 //    (`b3d:warp`), the snapshots carry the ask; the weather may be the instructor's round one ship
 //    (js/net/regions.js), `b3d:wx` carrying those regions.
-export const NET_VERSION = 10;
+// 11: a station's debrief says her run ended by her passage made (`result.p`): the instructor's card
+//    complete from it alone (an older station never says so).
+export const NET_VERSION = 11;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
