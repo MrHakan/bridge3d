@@ -1,5 +1,6 @@
-/* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.20.0';
+/* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
+   its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
+const APP_VERSION = '0.20.2';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -24,6 +25,7 @@ const APP_SHELL = [
   './css/radar-console.css',
   './manifest.json',
   './assets/icon.svg',
+  './js/loader.js',
   './js/main.js',
   './js/sim.js',
   './js/ecdis.js',
@@ -147,11 +149,38 @@ const ENTRY_URLS = new Set([absolute('./'), absolute('./index.html')]);
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const shell = await caches.open(SHELL_CACHE);
-    await shell.addAll(APP_SHELL);
     const vendor = await caches.open(VENDOR_CACHE);
     const missing = [];
     for (const path of VENDOR_ASSETS) if (!await vendor.match(absolute(path))) missing.push(path);
-    if (missing.length) await vendor.addAll(missing);
+    // Every file asked of the server itself (not the browser's HTTP cache, which may still hold the
+    // last version's copy for a few minutes): one version, whole. The loading screen shows the count.
+    // Each goes into this version's own cache as it comes (its body read, so the browser's few
+    // connections to the server free up); a failed install leaves this version unused, and the next
+    // activation clears its cache.
+    const files = [...APP_SHELL.map((p) => [shell, p]), ...missing.map((p) => [vendor, p])];
+    let next = 0, done = 0, told = 0;
+    // Progress for the loading screen: a word that cannot be said is no reason to fail the install.
+    const tell = async () => {
+      told = done;
+      try {
+        for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
+          c.postMessage({ type: 'INSTALL_PROGRESS', version: APP_VERSION, done, total: files.length });
+        }
+      } catch {}
+    };
+    await tell();
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        const [cache, path] = files[i];
+        const response = await fetch(new Request(absolute(path), { cache: 'no-cache' }));
+        if (!response.ok) throw new Error(`${path}: ${response.status}`);
+        await cache.put(absolute(path), response);
+        done++;
+        if (done === files.length || done - told >= 3) await tell();
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
   })());
   // No skipWaiting here: an active page keeps its own matching module snapshot.
 });

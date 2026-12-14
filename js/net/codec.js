@@ -36,7 +36,10 @@ export const MSG = Object.freeze({
 });
 /** Sent by the host only: a station drops them from anyone else. */
 export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig]);
-/** Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat. */
+/**
+ * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
+ * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
+ */
 export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
@@ -131,19 +134,23 @@ function decodeWarpState(v) {
 }
 
 /**
- * A station's say on the clock of a shared sea: an ask for warp factor `want`, a yes or no to ask `id`,
- * or real time now (`slow`).
+ * `b3d:warp`, a station's say on the clock of a shared sea: an ask for warp factor `want`, a yes or no to
+ * ask `id`, or real time now (`slow`, with the ask `ask` standing as she had it, 0 for none); each with
+ * her sequence `seq` (her order of them). From the host, `ack`: her ask for real time `seq` heard.
  */
-export function encodeWarp({ want, id, yes, slow } = {}) {
-  if (slow) return { s: 1 };
-  if (id !== undefined) return { a: id, y: yes ? 1 : 0 };
-  return { w: want };
+export function encodeWarp({ want, id, yes, slow, seq, ask = 0, ack } = {}) {
+  if (ack !== undefined) return { k: ack };
+  if (slow) return { s: 1, q: seq, x: ask };
+  if (id !== undefined) return { a: id, y: yes ? 1 : 0, q: seq };
+  return { w: want, q: seq };
 }
 export function decodeWarp(m) {
   if (!m || typeof m !== 'object') return null;
-  if (m.s === 1) return { slow: true };
-  if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1 } : null;
-  return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w } : null;
+  if (m.k !== undefined) return isInt(m.k, 1, 1e9) ? { ack: m.k } : null;
+  if (!isInt(m.q, 1, 1e9)) return null;
+  if (m.s === 1) return isInt(m.x, 0, 1e9) ? { slow: true, seq: m.q, ask: m.x } : null;
+  if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1, seq: m.q } : null;
+  return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w, seq: m.q } : null;
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */

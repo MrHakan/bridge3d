@@ -13,6 +13,30 @@
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./css/ecdis-console.css">
   <link rel="stylesheet" href="./css/radar-console.css">
+  <!-- The loading screen's own look, inline: it shows before (and without) the stylesheets. -->
+  <noscript><style>#boot { display: none !important; }</style></noscript>
+  <style>
+    #boot { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: #0b0c0e; color: #dbe4ee;
+      font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; transition: opacity 0.2s ease; }
+    #boot[data-gone] { opacity: 0; pointer-events: none; }
+    #boot .boot-box { width: min(380px, calc(100vw - 48px)); border: 1px solid #364352; background: #151b23; }
+    #boot .boot-head { display: flex; justify-content: space-between; align-items: baseline; padding: 5px 10px; background: #26313e; border-bottom: 1px solid #364352;
+      color: #8fb4d9; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+    #boot .boot-body { padding: 16px 14px 12px; }
+    #boot .boot-name { margin: 0 0 12px; font-size: 20px; font-weight: 600; color: #f1f5f9; letter-spacing: 0.02em; }
+    #boot .boot-bar { position: relative; height: 6px; border: 1px solid #3f4c5c; background: #1b232d; overflow: hidden; }
+    #boot .boot-bar::before { content: ""; position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--share, 0)); background: #5fb4ec; transition: transform 0.15s linear; }
+    #boot .boot-bar[data-busy="1"]::before { width: 30%; transform: none; animation: boot-busy 1.2s ease-in-out infinite; }
+    #boot .boot-text { margin: 9px 0 0; min-height: 2.8em; color: #95a3b3; font-size: 12px; }
+    #boot .boot-foot { padding: 5px 10px; border-top: 1px solid #364352; color: #95a3b3; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+    #boot[data-failed] .boot-text { color: #ffa23a; }
+    #boot[data-failed] .boot-bar::before { animation: none; width: 0; }
+    @keyframes boot-busy { from { left: -30%; } to { left: 100%; } }
+    @media (prefers-reduced-motion: reduce) {
+      #boot, #boot .boot-bar::before { transition: none; }
+      #boot .boot-bar[data-busy="1"]::before { animation: none; left: 0; width: 100%; opacity: 0.35; }
+    }
+  </style>
   <!-- Three.js r185 (three@0.185.1), vendored: no CDN request, ever. -->
   <script type="importmap">
   {
@@ -24,11 +48,23 @@
   </script>
 </head>
 <body>
+  <div id="boot" role="status" aria-live="polite">
+    <div class="boot-box">
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.20.2</span></div>
+      <div class="boot-body">
+        <p class="boot-name">Bridge 3D</p>
+        <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
+        <p class="boot-text" id="boot-text">Loading</p>
+      </div>
+      <div class="boot-foot">Not for navigation</div>
+    </div>
+  </div>
   <noscript><p class="file-note">Bridge 3D needs JavaScript.</p></noscript>
   <script>
     // ES modules do not load from file://: say how to serve the folder instead of showing dead controls.
     if (location.protocol === 'file:') {
       document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('boot')?.remove();
         const p = document.createElement('p');
         p.className = 'file-note';
         p.textContent = 'Bridge 3D must be served over http(s), not opened as a file. In this folder run "npx serve ." (or "python3 -m http.server") and open the address it prints.';
@@ -37,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.20.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.20.2</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -782,6 +818,6 @@
     </footer>
   </dialog>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/loader.js"></script>
 </body>
 </html>

@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.20.0';
+export const APP_VERSION = '0.20.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1572,6 +1572,11 @@ function padRelease(s) {
  * down give nothing until they change. While a dialog is open (the controls being set, a
  * briefing, a debrief) it gives no orders and holds nothing.
  */
+/** Someone is at the controls (a touch, a key, the mouse wheel, a controller's order): a new version waits for the next open (registerWorker). */
+function markUsed() {
+  document.documentElement.dataset.used = '1';
+}
+
 function pollPad(s) {
   const p = app.input.pad;
   const pad = p.enabled ? firstPad() : null;
@@ -1590,13 +1595,13 @@ function pollPad(s) {
     if (padLast.helm === null) padLast.helm = h;
     else if (h !== padLast.helm && (s.steering.mode === 'hand' || Math.abs(v * RUDDER_MAX - padLast.helm) >= WHEEL_TAKEOVER)) {
       padLast.helm = h;
-      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; }
+      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; markUsed(); }
     }
   }
   if (p.engineAxis >= 0 && p.engineAxis < pad.axes.length) {
     const v = axisValue(pad.axes[p.engineAxis], p.deadZone, p.engineInvert);
     const e = steadyStep(telegraphFromAxis, v, padLast.engine, ENGINE_MARGIN);
-    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; }
+    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; markUsed(); }
     padLast.engine = e;
   }
   const n = pad.buttons.length;
@@ -1609,7 +1614,7 @@ function pollPad(s) {
       const action = live ? app.input.actionOfButton(i) : null;
       padLast.acts[i] = action;
       // An order that opens a dialog (help) holds the rest of this reading too.
-      if (action) { order(action); live = !document.querySelector('dialog[open]'); }
+      if (action) { markUsed(); order(action); live = !document.querySelector('dialog[open]'); }
     } else {
       const a = padLast.acts[i];
       padLast.acts[i] = null;
@@ -1778,9 +1783,9 @@ function sharedClock() {
 }
 /** Asks every ship for time warp ×`want` (×1: real time, at once). */
 function askWarp(want) {
-  const n = app.net, link = n?.host ?? n?.station;
+  const n = app.net, link = n?.host ?? n?.station, warped = app.session?.warpIndex > 0;
   if (!link || link.askWarp(want) === false) return;
-  status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : 'Real time: every ship is told.');
+  status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : warped ? 'Real time: every ship is told.' : 'Real time already: your ask for time warp, or the one you were shown, is withdrawn.');
 }
 /** Another ship's ask for time warp, for her yes or no (null: none standing). */
 function showWarpAsk(a) {
@@ -3012,6 +3017,10 @@ async function registerWorker() {
   // When the page last finished loading a file (see the update below).
   let lastTraffic = performance.now();
   new PerformanceObserver(() => { lastTraffic = performance.now(); }).observe({ type: 'resource' });
+  // Someone at the controls (from the loading screen on, js/loader.js; and from now, since registering can
+  // wait behind an update still coming in): see the update below.
+  for (const type of ['pointerdown', 'keydown', 'wheel']) addEventListener(type, markUsed, { capture: true, once: true, passive: true });
+  const fresh = () => !document.documentElement.dataset.used;
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
@@ -3029,11 +3038,8 @@ async function registerWorker() {
     // A new version applies itself as the site opens: the update check runs on load, and a page nobody
     // has used yet loses nothing by reloading. Once someone is at the controls, or the page is on a
     // multiplayer session, the new worker waits and the next open applies it.
-    let fresh = true;
-    const used = () => { fresh = false; };
-    for (const type of ['pointerdown', 'keydown']) addEventListener(type, used, { capture: true, once: true });
     let applying = false;
-    const ready = () => fresh && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
+    const ready = () => fresh() && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
     const apply = async () => {
       if (applying || !ready()) return;
       applying = true;
@@ -3041,7 +3047,8 @@ async function registerWorker() {
       // still serving the page's files, Chrome left the new one waiting until every tab had closed.
       while (ready() && (document.readyState !== 'complete' || performance.now() - lastTraffic < 1500)) await new Promise((r) => setTimeout(r, 300));
       if (!ready()) { applying = false; return; }
-      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+      // Touched since it was asked: she keeps this version until the next open.
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (fresh() && !app.net) location.reload(); }, { once: true });
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
     };
     apply();
@@ -3127,7 +3134,30 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     await startSession(opts, { brief: params.get('brief') === '1' });
     if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');
   } else $('#setup').showModal();
+  // The loading screen (js/loader.js) goes now.
   app.ready = true;
 }
 
-boot();
+/**
+ * This page and its scripts are one version. Not (a new version taken over by another tab while the page
+ * loaded, so some of its scripts came from the new one: its HTML and this main.js differ, or the loading
+ * screen saw the takeover): the page reloads into the version that serves it now, once for each such
+ * pair; then it starts as it is.
+ */
+function oneVersion() {
+  const page = document.querySelector('.brand .version')?.textContent.trim().replace(/^v/, '');
+  const takenOver = !!document.documentElement.dataset.takenOver;
+  if (!page || (page === APP_VERSION && !takenOver)) return true;
+  try {
+    const key = `bridge3d.versions.${page}.${APP_VERSION}${takenOver ? '.taken-over' : ''}`;
+    if (sessionStorage.getItem(key)) return true;
+    sessionStorage.setItem(key, '1');
+  } catch {
+    return true;
+  }
+  console.warn(`[boot] page v${page}, app v${APP_VERSION}${takenOver ? ', a new version took over' : ''}: reloading`);
+  location.reload();
+  return false;
+}
+
+if (oneVersion()) boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));

@@ -164,8 +164,9 @@ test('codec: the weather round single ships, a station\'s say on the clock, and 
   assert.equal(decodeWx(encodeWx({ visibility: 'clear', sea: 'calm', precip: 'none', k: 4 })).regions, undefined, 'none: as before');
   const bad = (x) => decodeWx({ ...encodeWx({ visibility: 'clear', sea: 'calm', precip: 'none', k: 40 }), r: x });
   for (const x of [[[0, 0, 30, 'smog', 'rough', 'none', 1, 0]], [[0, 0, 0, 'fog', 'rough', 'none', 1, 0]], [[0, 0, 30, 'fog', 'rough', 'none', 1, 2]], 'x', Array(REGION_GUIDE.max + 1).fill([0, 0, 30, 'fog', 'rough', 'none', 1, 0])]) assert.equal(bad(x), null, JSON.stringify(x).slice(0, 40));
-  for (const w of [{ want: 4 }, { id: 3, yes: true }, { id: 3, yes: false }, { slow: true }]) assert.deepEqual(decodeWarp(JSON.parse(JSON.stringify(encodeWarp(w)))), w);
-  for (const w of [{ w: 1 }, { w: 3 }, { w: 32 }, { a: 0, y: 1 }, { a: 2, y: 2 }, null, 'x']) assert.equal(decodeWarp(w), null, JSON.stringify(w));
+  for (const w of [{ want: 4, seq: 1 }, { id: 3, yes: true, seq: 2 }, { id: 3, yes: false, seq: 3 }, { slow: true, seq: 4, ask: 0 }]) assert.deepEqual(decodeWarp(JSON.parse(JSON.stringify(encodeWarp(w)))), w);
+  // Every say of a station has her sequence.
+  for (const w of [{ w: 1, q: 1 }, { w: 3, q: 1 }, { w: 32, q: 1 }, { a: 0, y: 1, q: 1 }, { a: 2, y: 2, q: 1 }, { w: 2 }, { a: 2, y: 1 }, { s: 1 }, { s: 1, q: 1 }, null, 'x']) assert.equal(decodeWarp(w), null, JSON.stringify(w));
   const snap = (v) => decodeSnap(JSON.parse(JSON.stringify({ ...encodeSnap({ k: 5, w: 1, p: false, r: 0, humans: [], ai: [] }), v })));
   assert.deepEqual(snap(encodeWarpState({ id: 2, want: 8, by: 0, why: '' })).v, { id: 2, want: 8, by: 0, why: '' });
   assert.deepEqual(snap(encodeWarpState({ why: 'risk' })).v, { id: 0, want: 1, by: -1, why: 'risk' });
@@ -762,4 +763,242 @@ test('shared sea: a warp agreed before the host\'s first look stops as the fog c
   assert.deepEqual([r.lat, r.lon], [Math.round(r.lat * 1e4) / 1e4, Math.round(r.lon * 1e4) / 1e4]);
   const [got] = decodeWx(wire(encodeWx({ visibility: 'clear', sea: 'moderate', precip: 'none', k: 9, vk: 0, regions: x.host.regions }))).regions;
   assert.deepEqual([got.lat, got.lon], [r.lat, r.lon]);
+});
+
+test('shared sea: a warp raised while a visibility closes still stops (what each bridge saw is kept); a station\'s ask for real time is sent again until the host is at ×1', async () => {
+  const x = await sea({ lead: 0 });
+  const [a, b] = x.stations, ms0 = x.ms;
+  // The host looks round every eleventh tick of 0.1 s (lookClock): the ticks are counted from her start.
+  const ticks = () => Math.round((x.ms - ms0) / 100);
+  const agree = async (want, who = [a, b]) => {
+    x.host.askWarp(want);
+    for (let i = 0; i < 9 && !who.every((s) => s.asks.at(-1)?.want === want); i++) await x.run(0.1);
+    return who.map((s) => s.asks.at(-1).id);
+  };
+  const [ia, ib] = await agree(2);
+  a.st.answerWarp(ia, true); b.st.answerWarp(ib, true);
+  await x.run(0.1);
+  assert.equal(warpOf(x.hs), 2, x.hostNotes.join(' | '));
+  // ×4 asked: A agrees; B's yes comes as a fog has reached every bridge, before the next look.
+  const [ja, jb] = await agree(4);
+  a.st.answerWarp(ja, true);
+  while (ticks() % 11 !== 0) await x.run(0.1);
+  assert.equal(warpOf(x.hs), 2);
+  assert.ok(x.host.weather({ visibility: 'fog' }));
+  await x.run(0.8);
+  b.st.answerWarp(jb, true);
+  await x.run(0.1);
+  for (let i = 0; i < 40 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)}: ${x.hostNotes.join(' | ')}`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.visibility);
+  // Clear again, ×4 agreed; A's ask for real time is lost on her link: she sends it again.
+  assert.ok(x.host.weather({ visibility: 'clear' }));
+  await x.run(1.2);
+  const [ka, kb] = await agree(4);
+  a.st.answerWarp(ka, true); b.st.answerWarp(kb, true);
+  await x.run(0.2);
+  assert.equal(warpOf(x.hs), 4, x.hostNotes.join(' | '));
+  let tries = 0;
+  x.hub.drop = ({ type }) => type === MSG.warp && ++tries === 1;
+  assert.equal(a.st.askWarp(1), true);
+  for (let i = 0; i < 30 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)}`);
+  assert.ok(tries >= 2, `${tries} asks`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.asked);
+  // Heard at ×1: no more asks for real time from her (a later warp is not taken back by an old one).
+  const sent = [];
+  x.hub.drop = ({ type, from }) => (type === MSG.warp && sent.push(from), false);
+  await x.run(2);
+  x.hub.drop = null;
+  assert.deepEqual(sent, []);
+  // At ×1 A asks for ×2, then withdraws it, the withdrawal lost: sent again until her ask is gone at the host.
+  const hostAsks = [];
+  x.host.on('warp-ask', (q) => hostAsks.push(q));
+  assert.equal(a.st.askWarp(2), true);
+  for (let i = 0; i < 9 && !hostAsks.at(-1); i++) await x.run(0.1);
+  const mine = hostAsks.at(-1);
+  assert.equal(mine?.want, 2);
+  tries = 0;
+  x.hub.drop = ({ type }) => type === MSG.warp && ++tries === 1;
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(3);
+  x.hub.drop = null;
+  assert.ok(tries >= 2, `${tries} withdrawals`);
+  assert.equal(hostAsks.at(-1), null, 'her ask withdrawn at the host');
+  assert.equal(x.host.answerWarp(mine.id, true), false);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 1);
+  // Another ship's later ask is not hers to take back: A's ask for real time heard, its word back to her
+  // lost, B asks at once; A's ask again (the same, as she had it: none standing) leaves B's standing.
+  let acks = 0;
+  const seen = [];
+  x.hub.drop = ({ type, from, to }) => {
+    if (type !== MSG.warp) return false;
+    if (to === 'A') return ++acks === 1;
+    seen.push(from);
+    return false;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.1);
+  assert.equal(b.st.askWarp(2), true);
+  await x.run(3);
+  x.hub.drop = null;
+  assert.ok(acks >= 2, `${acks} words back to A`);
+  assert.deepEqual(seen.filter((f) => f === 'A').length, 2, 'A asked twice, then heard');
+  assert.equal(hostAsks.at(-1)?.want, 2, 'B\'s ask stands');
+  assert.equal(warpOf(x.hs), 1);
+  // The same when her ask (none standing as she had it) is first heard after B's ask: its first send lost,
+  // B asks, then her ask comes again. B's stands.
+  assert.equal(b.st.askWarp(1), true);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null);
+  let first = 0;
+  x.hub.drop = ({ type, from, data }) => type === MSG.warp && from === 'A' && data.s === 1 && ++first === 1;
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.1);
+  assert.equal(b.st.askWarp(2), true);
+  await x.run(3);
+  x.hub.drop = null;
+  assert.ok(first >= 2, `${first} asks`);
+  assert.equal(hostAsks.at(-1)?.want, 2, 'B\'s ask stands after A\'s came');
+  assert.equal(warpOf(x.hs), 1);
+  // Her says overtaken on the way are not taken again. B withdraws her ask and is heard; then the ask
+  // she sent before it comes late (a relay's late batch): nothing asked, still ×1.
+  const held = [];
+  x.hub.drop = ({ type, from, to, data }) => type === MSG.warp && from === 'B' && data.w !== undefined && held.push({ from, to, type, data }) > 0;
+  assert.equal(b.st.askWarp(4), true);
+  await x.run(0.5);
+  x.hub.drop = null;
+  assert.equal(held.length, 1);
+  assert.equal(b.st.askWarp(1), true);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null, 'B\'s ask taken back');
+  for (const h of held) x.hub.forge(h.from, h.to, h.type, h.data);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null, 'her late ask not taken');
+  assert.equal(warpOf(x.hs), 1);
+  // Her real time takes back another ship's ask she was shown.
+  assert.equal(b.st.askWarp(2), true);
+  for (let i = 0; i < 20 && !a.asks.at(-1); i++) await x.run(0.1);
+  assert.equal(a.asks.at(-1)?.want, 2);
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(1);
+  assert.equal(hostAsks.at(-1), null, 'the ask she was shown taken back');
+  // A word back for another of her asks is not this one's: she asks again.
+  const again = [];
+  let lose = true;
+  x.hub.drop = ({ type, from, to, data }) => {
+    if (type !== MSG.warp) return false;
+    if (from === 'A' && data.s === 1) { again.push(data.q); return false; }
+    return lose && to === 'A' && data.k !== undefined && data.k !== 999;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  x.hub.forge('host', 'A', MSG.warp, encodeWarp({ ack: 999 }));
+  await x.run(2.5);
+  assert.ok(again.length >= 3 && new Set(again).size === 1, `${again}`);
+  lose = false;
+  await x.run(1.5);
+  const after = again.length;
+  await x.run(2);
+  x.hub.drop = null;
+  assert.equal(again.length, after, 'heard at last: no more');
+  // A repeat of an ask for real time already heard (its word back lost) is acknowledged, not taken again:
+  // a warp agreed since stands.
+  const acked = [];
+  let repeat = null;
+  x.hub.drop = ({ type, from, to, data }) => {
+    if (type !== MSG.warp) return false;
+    if (from === 'A' && data.s === 1 && !repeat) { repeat = { from, to, type, data }; return false; }
+    if (to === 'A' && data.k !== undefined) { acked.push(data.k); return acked.length === 1; }
+    return false;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.3);
+  assert.equal(x.host.askWarp(2), true);
+  await x.run(0.5);
+  for (const s of [a, b]) s.st.answerWarp(s.asks.at(-1).id, true);
+  await x.run(1);
+  assert.equal(warpOf(x.hs), 2, 'a warp agreed since');
+  x.hub.forge(repeat.from, repeat.to, repeat.type, repeat.data);
+  await x.run(0.5);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 2, 'her old ask for real time not taken again');
+  assert.ok(acked.length >= 2 && acked.every((k) => k === repeat.data.q), `acknowledged again: ${acked}`);
+  // Her no to another ship's ask, said while her ask for real time is unheard (its first send lost): the ask
+  // goes again after her no, and is taken: ×1.
+  assert.equal(b.st.askWarp(4), true);
+  for (let i = 0; i < 20 && a.asks.at(-1)?.want !== 4; i++) await x.run(0.1);
+  assert.equal(a.asks.at(-1)?.want, 4);
+  let lost = 0;
+  x.hub.drop = ({ type, from, data }) => type === MSG.warp && from === 'A' && data.s === 1 && ++lost === 1;
+  assert.equal(a.st.askWarp(1), true);
+  assert.equal(a.st.answerWarp(a.asks.at(-1).id, false), true);
+  for (let i = 0; i < 40 && warpOf(x.hs) > 1; i++) await x.run(0.1);
+  x.hub.drop = null;
+  assert.equal(warpOf(x.hs), 1, `still ×${warpOf(x.hs)} after ${lost} asks: ${x.hostNotes.join(' | ')}`);
+  assert.equal(x.hostNotes.at(-1), WARP_TEXT.asked);
+  // At ×1, her ask for real time unheard as yet (its words back held up); B asks ×2, the host agrees, A
+  // says no. Her no and her ask sent again after it come the other way round: her ask takes back the one
+  // she refused (her no, overtaken, is not taken), and B's ask does not stand.
+  await x.run(2);
+  assert.equal(hostAsks.at(-1), null);
+  let no = null;
+  x.hub.drop = ({ type, from, to, data }) => {
+    if (type !== MSG.warp) return false;
+    if (to === 'A' && data.k !== undefined) return true;
+    if (from === 'A' && data.a !== undefined && data.y === 0 && !no) { no = { from, to, type, data }; return true; }
+    return false;
+  };
+  assert.equal(a.st.askWarp(1), true);
+  await x.run(0.3);
+  const shownBefore = a.asks.at(-1)?.id;
+  assert.equal(b.st.askWarp(2), true);
+  for (let i = 0; i < 20 && !(a.asks.at(-1)?.want === 2 && a.asks.at(-1).id !== shownBefore); i++) await x.run(0.1);
+  assert.equal(hostAsks.at(-1)?.want, 2);
+  assert.equal(x.host.answerWarp(hostAsks.at(-1).id, true), true);
+  assert.equal(a.st.answerWarp(a.asks.at(-1).id, false), true);
+  await x.run(0.5);
+  assert.ok(no, 'her no held');
+  x.hub.forge(no.from, no.to, no.type, no.data);
+  await x.run(1);
+  x.hub.drop = null;
+  await x.run(1.5);
+  assert.equal(hostAsks.at(-1), null, 'the ask she refused taken back');
+  assert.equal(warpOf(x.hs), 1);
+  // On the wire: her ask for real time, its sequence and the ask she had; the host's word back.
+  assert.deepEqual(decodeWarp(encodeWarp({ want: 4, seq: 9 })), { want: 4, seq: 9 });
+  assert.deepEqual(decodeWarp(encodeWarp({ id: 2, yes: false, seq: 10 })), { id: 2, yes: false, seq: 10 });
+  assert.equal(decodeWarp({ w: 2, q: 1.5 }), null);
+  assert.deepEqual(decodeWarp(encodeWarp({ slow: true, seq: 7, ask: 3 })), { slow: true, seq: 7, ask: 3 });
+  assert.deepEqual(decodeWarp(encodeWarp({ ack: 7 })), { ack: 7 });
+  assert.equal(decodeWarp({ s: 1, q: 0, x: 0 }), null);
+  assert.equal(decodeWarp({ k: -1 }), null);
+});
+
+test('shared sea: clear weather has no edge: a fog cleared again where it was is no news to a ship that crosses into it', async () => {
+  const x = await sea();
+  const [a] = x.stations;
+  const seat = seatOf(x, a), R = REGION_GUIDE.nm * 1852;
+  const at = { e: x.host.world.shipOf(seat).e, n: x.host.world.shipOf(seat).n };
+  // Fog round the instructor's ship east of A, its edge 1 km off her; then clear there again.
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  assert.ok(x.host.weather({ visibility: 'fog' }, { seat: x.host.mine.seat }));
+  await x.run(2);
+  assert.ok(x.host.weather({ visibility: 'clear' }, { seat: x.host.mine.seat }));
+  await x.run(2);
+  assert.equal(x.hs.options.visibility, 'clear');
+  const wxNews = (s, from) => s.record.since(from).filter((e) => /weather/i.test(e.text)).map((e) => e.text);
+  const notes = a.notes.length, mine = a.session.record.total, hers = x.hs.record.total;
+  // The instructor's ship out of it and back; A sails into it.
+  [x.hs.own.e, x.hs.own.n] = [at.e - 4 * R, at.n];
+  await x.run(1.2);
+  [x.hs.own.e, x.hs.own.n] = [at.e + R + 1000, at.n];
+  await x.run(1.2);
+  Object.assign(a.session.own, { e: a.session.own.e + 2000 });
+  await x.run(2.4);
+  assert.deepEqual(a.notes.slice(notes).filter((n) => /weather/i.test(n)), []);
+  assert.deepEqual(wxNews(a.session, mine), []);
+  assert.deepEqual(wxNews(x.hs, hers), []);
+  assert.equal(a.session.options.visibility, 'clear');
 });
