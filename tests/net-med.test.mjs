@@ -44,10 +44,10 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   const host = createNetHost(hostLink, { area: hostArea, areaId: 'med', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
   const x = { hub, hostLink, host, hostArea, ms: 0, stations: [] };
   // `fetchImpl`: a station's own (her own tile cache, as each browser has), else the shared disk's.
-  x.join = (id, { fetchImpl = disk } = {}) => {
+  x.join = (id, { fetchImpl = disk, waitMs } = {}) => {
     const link = hub.guest(id);
     const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id }, { now: () => x.ms });
-    const s = { id, link, st, start: null, session: null, area: null, loading: false, fetchImpl, error: null };
+    const s = { id, link, st, start: null, session: null, area: null, loading: false, fetchImpl, waitMs, error: null };
     st.on('start', (v) => { s.start = v; });
     x.stations.push(s);
     st.tick(0.1, x.ms);
@@ -57,7 +57,7 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   x.attach = async (s) => {
     if (s.session || !s.start || s.loading) return;
     s.loading = true;
-    s.area = await loadMed({ fetchImpl: s.fetchImpl, voyage: s.start.setup.vy, waitMs: 20 });
+    s.area = await loadMed({ fetchImpl: s.fetchImpl, voyage: s.start.setup.vy, waitMs: s.waitMs });
     // Her chart where her run begins (js/main.js startSession); none made when it does not come.
     try { await chartAt(s.area, s.start.net); } catch (err) { s.error = err; return; }
     s.firstProj = s.area.projection;
@@ -232,14 +232,27 @@ test('shared sea: a newcomer never starts within OFFSHORE_M of land, though the 
   assert.ok(!landNear(late.area, own.e, own.n, OFFSHORE_M), 'nor on her own chart');
 });
 
-/** A browser's own fetch: tiles `delay` ms late, or (`fail`) never. */
-const ownFetch = ({ delay = 0, fail = false } = {}) => async (url) => {
-  if (/\/t\/\d+-\d+\.bin$/.test(String(url))) {
-    if (fail) return { ok: false, status: 503 };
-    await new Promise((r) => setTimeout(r, delay));
-  }
-  return disk(url);
-};
+/**
+ * A browser's own fetch (her own tile cache): each tile refused its first `failFirst` times, or
+ * (`fail`) always; a tile in `held` (its file, e.g. 't/9-23.bin') waits until `release()`.
+ */
+function ownFetch({ failFirst = 0, fail = false, held = [] } = {}) {
+  const tries = new Map();
+  let open;
+  const gate = new Promise((r) => { open = r; });
+  const f = async (url) => {
+    const u = String(url), m = /\/(t\/\d+-\d+\.bin)$/.exec(u);
+    if (m) {
+      const n = (tries.get(u) ?? 0) + 1;
+      tries.set(u, n);
+      if (fail || n <= failFirst) return { ok: false, status: 503 };
+      if (held.includes(m[1])) await gate;
+    }
+    return disk(url);
+  };
+  f.release = () => open();
+  return f;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('shared sea: a late joiner on a cache of her own starts with her chart\'s tiles there, never on the overview alone', async () => {
@@ -247,9 +260,9 @@ test('shared sea: a late joiner on a cache of her own starts with her chart\'s t
   await x.begin();
   x.hs.setTelegraph(4);
   await x.run(600);
-  // Tiles slower than the wait: asked for again until they come.
-  const late = x.join('slow', { fetchImpl: ownFetch({ delay: 60 }) });
-  for (let i = 0; i < 40 && !late.session && !late.error; i++) { await x.run(0.2); await sleep(20); }
+  // Every tile refused the first time: asked for again until it comes.
+  const late = x.join('slow', { fetchImpl: ownFetch({ failFirst: 1 }) });
+  for (let i = 0; i < 40 && !late.session && !late.error; i++) { await x.run(0.2); await sleep(5); }
   assert.equal(late.error, null);
   assert.ok(late.session && late.readyAtStart, 'her run made once the tiles round her start were here');
   await x.run(5);
@@ -268,11 +281,15 @@ test('shared sea: a late joiner whose chart\'s tiles never come is told so, with
 
 test('shared sea: her ship handed back far off waits for her chart there, then agrees with the host\'s', async () => {
   const x = await sea({ seed: 49 });
-  const a = x.join('g0', { fetchImpl: ownFetch({ delay: 30 }) });
+  // The gulf's tile (39.6°N 17.2°E: row 9, column 23) comes only when the test lets it.
+  const fetchImpl = ownFetch({ held: ['t/9-23.bin'] });
+  const a = x.join('g0', { fetchImpl });
   x.hub.flush();
   await x.begin();
-  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(20); }
+  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(5); }
   assert.ok(a.session);
+  // The host's chart there, as the host's own page has it: to compare depths with hers.
+  assert.ok(await x.hostArea.prepareAt(39.6, 17.2));
   a.session.setTelegraph(3);
   await x.run(5);
   const seat = a.st.seat.seat;
@@ -290,31 +307,37 @@ test('shared sea: her ship handed back far off waits for her chart there, then a
   const t0 = a.session.time;
   a.st.tick(1, x.ms += 1000);
   assert.equal(a.session.time, t0, 'no steps meanwhile');
-  for (let i = 0; i < 40 && a.st.taking; i++) { await x.run(0.1); await sleep(20); }
+  await x.run(1);
+  assert.ok(a.st.taking, 'still waiting while the tile is held');
+  assert.equal(a.session.result, null);
+  fetchImpl.release();
+  for (let i = 0; i < 40 && a.st.taking; i++) { await x.run(0.1); await sleep(5); }
   assert.ok(!a.st.taking);
   await x.run(5);
   assert.equal(a.session.result, null, 'her run goes on');
   assert.equal(x.host.seats.get(seat).state, 'human', 'and the host has her as his trainee\'s');
   const there = x.host.world.shipOf(seat), d = apart(a.session.projection, a.session.own, x.hs.projection, there);
   assert.ok(d < 60, `where the host has her: ${d.toFixed(1)} m`);
-  assert.ok(a.area.depthAt(a.session.own.e, a.session.own.n) > 100, 'in the gulf\'s depth on her chart');
+  // The same water under her on both charts: hers where she is, the host's where he has her.
+  const mine = a.area.depthAt(a.session.own.e, a.session.own.n), his = x.hostArea.depthAt(there.e, there.n);
+  assert.ok(mine > 100 && Math.abs(mine - his) < 5, `depth: hers ${mine.toFixed(1)} m, the host's ${his.toFixed(1)} m`);
 });
 
 test('shared sea: her ship handed back where her chart never comes ends her run, saying so', async () => {
   const x = await sea({ seed: 50 });
   let cut = false;
-  const base = ownFetch({ delay: 0 });
+  const base = ownFetch();
   const a = x.join('g0', { fetchImpl: async (url) => (cut && /\/t\//.test(String(url)) ? { ok: false, status: 503 } : base(url)) });
   x.hub.flush();
   await x.begin();
-  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(10); }
+  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(5); }
   await x.run(3);
   cut = true;
   const seat = a.st.seat.seat;
   x.hostLink.emit('player-leave', { id: 'g0' });
   const [e, n] = x.hs.projection.toEN(39.6, 17.2);
   Object.assign(x.host.world.shipOf(seat), { e, n });
-  for (let i = 0; i < 40 && !a.session.result; i++) { await x.run(0.1); await sleep(10); }
+  for (let i = 0; i < 40 && !a.session.result; i++) { await x.run(0.1); await sleep(5); }
   assert.match(String(a.session.result?.text), /could not be loaded/);
 });
 
