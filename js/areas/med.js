@@ -794,6 +794,20 @@ export function createMedArea(data) {
       refresh();
       return area;
     },
+    /**
+     * Her frame and window moved to (lat, lon) before her run begins there, the tiles round it fetched
+     * first: a shared sea's station that joins under way, far from the voyage's start (js/net/frame.js).
+     */
+    async moveTo(lat, lon) {
+      const to = rebaseFrame(lat, lon);
+      if (!to) return area;
+      setFrame(to);
+      area.projection = to;
+      if (voyage?.route) area.plannedTrack = trackIn(to);
+      await data.want(lat, lon, MED_GUIDE.near, area);
+      refresh();
+      return area;
+    },
     /** Her session is over: no more tiles for her, nor drawing. */
     close() {
       unlisten?.();

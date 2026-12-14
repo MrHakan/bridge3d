@@ -51,5 +51,18 @@ export function createWireFrame(room = null) {
   };
 }
 
+/**
+ * A shared sea's station: her chart moved to where her run begins (her seat's start, or the ship she
+ * takes over under way), its tiles fetched, before her session is made. Without it the chart is the
+ * voyage start's, perhaps hundreds of miles off, and the physics would have only the overview round her
+ * until her first frame's tiles came. `net`: the station's start (js/net/session.js); nothing elsewhere.
+ */
+export async function chartAt(area, net) {
+  const at = net?.frame?.moves && typeof area?.moveTo === 'function' ? net.at?.() : null;
+  if (!at || !Number.isFinite(at.e) || !Number.isFinite(at.n)) return;
+  const [lat, lon] = net.frame.room.toLatLon(at.e, at.n);
+  await area.moveTo(lat, lon);
+}
+
 /** The station's wire frame from a set-up's `fr` (none for a sea whose frame never moves). */
 export const wireFrameFrom = (fr) => createWireFrame(isRoomFrame(fr) ? createProjection(fr[0], fr[1]) : null);

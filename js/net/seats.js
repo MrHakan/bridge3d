@@ -76,6 +76,14 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
       seats[seat] = s;
       return s;
     },
+    /**
+     * The seats a newcomer could not have now, of `max`: the people's, and the ships kept for a trainee
+     * who may come back or out of the exercise. What the open lobby list shows taken.
+     */
+    taken() {
+      const open = (max - seats.length) + seats.filter((x) => x.state === 'free' || takeable(x)).length;
+      return Math.max(0, max - open);
+    },
     /** A trainee leaves the muster, before the exercise: her seat is free for the next. */
     leave(peer) {
       const s = api.byPeer(peer);

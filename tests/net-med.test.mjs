@@ -7,10 +7,11 @@ import { loadMed } from '../js/areas/med.js';
 import { createSession } from '../js/sim.js';
 import { createProjection, frameShift } from '../js/chart/geo.js';
 import { MSG, decodeSetup, encodeSetup, seatId } from '../js/net/codec.js';
-import { createNetHost, createNetStation } from '../js/net/session.js';
+import { createNetHost, createNetStation, HOST_GONE_S } from '../js/net/session.js';
+import { rebaseFrame } from '../js/rebase.js';
 import { createSeats, SEAT_RESERVE_S } from '../js/net/seats.js';
 import { START_SPACING_M, OFFSHORE_M } from '../js/net/world.js';
-import { createWireFrame, wireFrameFrom, isRoomFrame } from '../js/net/frame.js';
+import { createWireFrame, wireFrameFrom, isRoomFrame, chartAt } from '../js/net/frame.js';
 import { createHub } from './helpers/fake-net.mjs';
 
 const root = new URL('../', import.meta.url);
@@ -36,10 +37,10 @@ function apart(pa, a, pb, b) {
 }
 
 /** A shared Mediterranean: the host's area is its world's and its run's; each station has its own. */
-async function sea({ seed = 31 } = {}) {
+async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   const hub = createHub({ kind: 'peer' });
   const hostLink = hub.host();
-  const hostArea = await loadMed({ fetchImpl: disk, voyage: VOYAGE });
+  const hostArea = await loadMed({ fetchImpl: disk, voyage });
   const host = createNetHost(hostLink, { area: hostArea, areaId: 'med', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
   const x = { hub, hostLink, host, hostArea, ms: 0, stations: [] };
   x.join = (id) => {
@@ -56,6 +57,9 @@ async function sea({ seed = 31 } = {}) {
     if (s.session || !s.start || s.loading) return;
     s.loading = true;
     s.area = await loadMed({ fetchImpl: disk, voyage: s.start.setup.vy });
+    // Her chart where her run begins (js/main.js startSession).
+    await chartAt(s.area, s.start.net);
+    s.firstProj = s.area.projection;
     s.session = createSession(s.area, { seed: s.start.setup.seed, ...s.start.setup.opts, ship: 'ferry', net: s.start.net, ...MOVES });
     s.st.attach(s.session);
   };
@@ -122,13 +126,20 @@ test('seats: a dropped trainee\'s ship waits SEAT_RESERVE_S for her before a new
   seats.claim('host', { name: 'Instructor' }, 'instructor');
   const a = seats.claim('a', { rejoinHash: 'h'.repeat(32) }), b = seats.claim('b');
   seats.release('a');
+  assert.equal(seats.taken(), 3, 'the list shows hers taken while it is kept for her');
   t = SEAT_RESERVE_S - 1;
   assert.equal(seats.claim('c'), null, 'hers still');
   t = SEAT_RESERVE_S;
+  assert.equal(seats.taken(), 2, 'then free');
   assert.equal(seats.claim('c'), a, 'then the newcomer\'s');
+  assert.equal(seats.taken(), 3);
   // A ship the referee took is nobody's to come back for: at once.
   seats.release('b', { refused: true });
+  assert.equal(seats.taken(), 2);
   assert.equal(seats.claim('d'), b);
+  const open = createSeats({ seed: 4, max: 6 });
+  open.claim('host', {}, 'instructor');
+  assert.equal(open.taken(), 1, 'seats never claimed are free');
 });
 
 test('shared sea: every station moves its own frame, and each sees the other where she is on the Earth', async () => {
@@ -184,6 +195,9 @@ test('shared sea: a station joining under way starts beside the fleet, not at th
   const late = x.join('late');
   await x.run(2);
   assert.ok(late.session, 'her run under way');
+  // Her chart was moved to her start, its tiles fetched, before her run was made there.
+  const [sla, slo] = late.start.net.frame.room.toLatLon(late.start.net.at().e, late.start.net.at().n), want = rebaseFrame(sla, slo);
+  assert.ok(late.firstProj.lat0 === want.lat0 && late.firstProj.lon0 === want.lon0, `her chart at her start (${late.firstProj.lat0}, ${late.firstProj.lon0})`);
   const d = apart(late.session.projection, late.session.own, x.hs.projection, x.hs.own);
   assert.ok(d >= START_SPACING_M - 1 && d < 1.2 * NM, `beside the instructor: ${(d / NM).toFixed(2)} nm`);
   assert.ok(!landNear(late.area, late.session.own.e, late.session.own.n, OFFSHORE_M), 'offshore');
@@ -212,6 +226,38 @@ test('shared sea: a newcomer never starts within OFFSHORE_M of land, though the 
   const [lat, lon] = late.session.projection.toLatLon(own.e, own.n), [he, hn] = area.projection.toEN(lat, lon);
   assert.ok(!landNear(area, he, hn, OFFSHORE_M), 'no land within a mile of her');
   assert.ok(!landNear(late.area, own.e, own.n, OFFSHORE_M), 'nor on her own chart');
+});
+
+test('shared sea: a newcomer never starts off the chart, though the fleet is at its edge', async () => {
+  const x = await sea({ seed: 46, voyage: 'free-gibraltar' });
+  await x.begin();
+  const P = x.hostArea.projection;
+  // The instructor eastbound just inside the meridian of 6°W, where the chart ends: astern is off it.
+  const [e, n] = P.toEN(35.85, -5.995);
+  Object.assign(x.hs.own, { e, n, heading: 90 });
+  const late = x.join('late');
+  await x.run(1);
+  assert.ok(late.session, 'her run under way');
+  const st = x.host.seats.get(late.st.seat.seat).start, A = x.hostArea.projection;
+  const [lat, lon] = A.toLatLon(st.e, st.n);
+  assert.ok(lon > -6 && x.hostArea.covers(st.e, st.n), `on the chart: ${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+});
+
+test('shared sea: a station whose host has gone quiet ends her run, though her link stays up', async () => {
+  const x = await sea();
+  const a = x.join('g0');
+  x.hub.flush();
+  const shown = [];
+  x.hostLink.listing = { set: (o) => shown.push(o) };
+  await x.begin();
+  await x.run(3);
+  assert.equal(a.session.result, null);
+  assert.deepEqual(shown.at(-1), { taken: 2 }, 'the list told what is taken');
+  // The host says nothing more; the other stations' reports keep netplay's link up (no net:down).
+  for (let t = 0; t < HOST_GONE_S - 1; t += 0.5) { x.ms += 500; a.st.tick(0.5, x.ms); a.session.advance(0.5); }
+  assert.equal(a.session.result, null, 'not yet');
+  for (let t = 0; t < 2; t += 0.5) { x.ms += 500; a.st.tick(0.5, x.ms); a.session.advance(0.5); }
+  assert.equal(a.session.result?.kind, 'ended');
 });
 
 test('shared sea: the host\'s set-up message names the voyage; another area\'s names none', async () => {

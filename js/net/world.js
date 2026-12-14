@@ -149,9 +149,16 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
   /** A ship as the stations know her: a trainee's under her seat's id, the instructor's as helmed; in the wire's frame. */
   const wire = (s) => frame.out(s.seat === undefined ? s : { ...s, id: seatId(s.seat), mode: 'helmed' });
 
-  /** Afloat with water under her keel. */
+  /**
+   * Land, or (on a sea whose frame moves) off the chart: the chart's heights are clamped at its edge, so
+   * a start there would be sampled as the edge's water.
+   */
+  const offChart = scenario.rebases && typeof area.covers === 'function' ? (e, n) => !area.covers(e, n) : () => false;
+  const landAt = (e, n) => scenario.isLand(e, n) || offChart(e, n);
+  /** Afloat with water under her keel, on the chart. */
   function afloatAt(spec, pose) {
-    if (groundingPoints({ ...pose, spec }, (e, n) => scenario.isLand(e, n)).length) return false;
+    if (offChart(pose.e, pose.n)) return false;
+    if (groundingPoints({ ...pose, spec }, landAt).length) return false;
     const depthAt = scenario.seabedAt ?? scenario.heightAt;
     return !(depthAt && -depthAt.call(scenario, pose.e, pose.n) < spec.T + 2);
   }
@@ -160,10 +167,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     const off = (o, d) => o === self || o.alive === false || Math.hypot(o.e - pose.e, o.n - pose.n) >= d;
     return inner.ships.every((o) => off(o, spacing)) && humans().every((o) => off(o, seats));
   };
-  /** No land within OFFSHORE_M of her: on her ring at that distance and half of it, every 45°. */
+  /**
+   * No land (nor the chart's edge) found within OFFSHORE_M of her: sampled on four rings out to that
+   * distance, every 10° (some 320 m apart on the outer ring). A sample, not a proof: a rock smaller than
+   * that between the samples may slip through.
+   */
   const offshore = (pose) => {
-    for (const r of [OFFSHORE_M / 2, OFFSHORE_M]) {
-      for (let b = 0; b < 360; b += 45) if (scenario.isLand(pose.e + Math.sin(b * RAD) * r, pose.n + Math.cos(b * RAD) * r)) return false;
+    for (const k of [0.25, 0.5, 0.75, 1]) {
+      const r = OFFSHORE_M * k;
+      for (let b = 0; b < 360; b += 10) if (landAt(pose.e + Math.sin(b * RAD) * r, pose.n + Math.cos(b * RAD) * r)) return false;
     }
     return true;
   };
