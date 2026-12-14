@@ -1,6 +1,6 @@
 // The loading screen. As the site opens it asks for a new version first and, when there is one, loads it
 // and starts it before the app runs, so nobody works in an old copy (or half of one) of the site. Then it
-// starts the app (main.js), which takes the screen away once it is ready (bootScreen there).
+// starts the app (main.js), and takes the screen away once the app is ready.
 
 /** The most the screen waits for the server's answer to "is there a new version?" (offline: at once). */
 export const CHECK_MS = 6000;
@@ -8,11 +8,19 @@ export const CHECK_MS = 6000;
 export const STALL_MS = 12000;
 /** And the most it waits for a new version in all. */
 export const UPDATE_MS = 90000;
+/** The most it waits for the page's start-up traffic to settle before the new version takes over. */
+export const SETTLE_MS = 5000;
 
 const screen = document.getElementById('boot');
 const text = document.getElementById('boot-text');
 const bar = document.getElementById('boot-bar');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Someone at the controls from the first touch: a version found later waits for the next open (main.js,
+// registerWorker, reads this).
+for (const type of ['pointerdown', 'keydown']) {
+  addEventListener(type, () => { document.documentElement.dataset.used = '1'; }, { capture: true, once: true });
+}
 
 function say(what, share = null) {
   if (text) text.textContent = what;
@@ -21,13 +29,17 @@ function say(what, share = null) {
   bar.style.setProperty('--share', share === null ? '0' : String(Math.max(0, Math.min(1, share))));
 }
 
-/** The page's start-up traffic settled: the worker taking over now is not held up behind it. */
-async function settled() {
+/** The page's start-up traffic settled (SETTLE_MS at most), or `stop()`: the worker taking over now is not held up behind it. */
+async function settled(stop) {
   let last = performance.now();
+  const end = last + SETTLE_MS;
   const seen = new PerformanceObserver(() => { last = performance.now(); });
   seen.observe({ type: 'resource' });
-  while (document.readyState !== 'complete' || performance.now() - last < 400) await sleep(100);
-  seen.disconnect();
+  try {
+    while (!stop() && performance.now() < end && (document.readyState !== 'complete' || performance.now() - last < 400)) await sleep(100);
+  } finally {
+    seen.disconnect();
+  }
 }
 
 /**
@@ -39,8 +51,14 @@ async function update() {
   const sw = navigator.serviceWorker;
   // A first visit (no worker yet) came from the network, the newest there is.
   if (!sw.controller) return false;
+  // A new version that takes over meanwhile (this page's ask, or another tab's) is the one to start: this
+  // page reloads into it whatever else happened, never runs the old one under it.
+  let changed = false;
+  const taken = new Promise((done) => sw.addEventListener('controllerchange', () => { changed = true; done(true); }, { once: true }));
+  const reload = () => { location.reload(); return true; };
+  const left = () => (changed ? reload() : false);
   const reg = await sw.getRegistration().catch(() => null);
-  if (!reg) return false;
+  if (!reg) return left();
   let progress = performance.now(), version = '';
   sw.addEventListener('message', (e) => {
     const m = e.data;
@@ -52,32 +70,39 @@ async function update() {
   sw.startMessages();
   if (!reg.waiting) {
     say('Checking for a new version');
-    await Promise.race([reg.update().catch(() => null), sleep(CHECK_MS)]);
+    await Promise.race([reg.update().catch(() => null), sleep(CHECK_MS), taken]);
   }
-  const next = () => reg.waiting ?? reg.installing;
-  if (!next()) return false;
+  if (!reg.waiting && !reg.installing) return left();
   if (!reg.waiting) say('Loading the new version');
   // Wait for it to be in, as long as it keeps coming.
   const t0 = performance.now();
   progress = t0;
-  while (!reg.waiting) {
+  while (!reg.waiting && !changed) {
     const w = reg.installing;
-    if (!w || w.state === 'redundant') return false;
-    if (performance.now() - progress > STALL_MS || performance.now() - t0 > UPDATE_MS) return false;
+    if (!w || w.state === 'redundant') return left();
+    if (performance.now() - progress > STALL_MS || performance.now() - t0 > UPDATE_MS) return left();
     await sleep(100);
   }
+  if (changed) return reload();
   say(`Starting the new version${version ? ` v${version}` : ''}`, 1);
-  await settled();
-  const taken = new Promise((done) => sw.addEventListener('controllerchange', () => done(true), { once: true }));
+  await settled(() => changed);
   // Asked once more if the first ask is not taken up (see main.js, registerWorker).
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 2 && !changed; i++) {
     reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
-    if (await Promise.race([taken, sleep(4000).then(() => false)])) {
-      location.reload();
-      return true;
-    }
+    await Promise.race([taken, sleep(4000)]);
   }
-  return false;
+  return left();
+}
+
+/** The app is ready (any version of main.js has bridge3d.ready): the screen goes. */
+async function shown() {
+  while (!globalThis.bridge3d?.ready) {
+    if (screen?.dataset.failed) return;
+    await sleep(50);
+  }
+  if (!screen?.isConnected) return;
+  screen.dataset.gone = '1';
+  setTimeout(() => screen.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
 }
 
 function failed(err) {
@@ -93,6 +118,6 @@ update()
   .then((reloading) => {
     if (reloading) return;
     say('Loading the bridge');
-    return import('./main.js');
+    return import('./main.js').then(shown);
   })
   .catch(failed);

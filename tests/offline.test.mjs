@@ -8,7 +8,9 @@ import { dirname, join, normalize } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const sw = read('sw.js');
-const shell = [...sw.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]);
+// The worker's precache lists (APP_SHELL and the vendor files), not every path in sw.js.
+const lists = [...sw.matchAll(/^const (?:APP_SHELL|VENDOR_ASSETS) = \[\n([\s\S]*?)^\];/gm)].map((m) => m[1]);
+const shell = lists.flatMap((list) => [...list.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]));
 
 function reachable(entry) {
   const seen = new Set();
@@ -32,7 +34,12 @@ test('the service worker precaches every reachable module, and the areas are cac
   for (const file of modules) assert.ok(shell.includes(file), `${file} missing from sw.js APP_SHELL`);
   for (const f of shell.filter(Boolean)) assert.ok(existsSync(join(root, f)), `precached ${f} does not exist`);
   // Every stylesheet the page links is precached.
-  for (const [, f] of read('index.html').matchAll(/<link rel="stylesheet" href="\.\/([^"]+)">/g)) assert.ok(shell.includes(f), `${f} missing from sw.js APP_SHELL`);
+  const sheets = [...read('index.html').matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => /\brel=["']?stylesheet\b/.test(l));
+  assert.ok(sheets.length >= 3, `${sheets.length} stylesheets`);
+  for (const l of sheets) {
+    const f = l.match(/\bhref=["']\.\/([^"']+)["']/)?.[1];
+    assert.ok(f && shell.includes(f), `${l} missing from sw.js APP_SHELL`);
+  }
 });
 
 test('the site is built with every file the service worker precaches (one missing fails its install: no update ever)', () => {

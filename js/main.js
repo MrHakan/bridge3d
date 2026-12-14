@@ -2911,6 +2911,11 @@ async function registerWorker() {
   // When the page last finished loading a file (see the update below).
   let lastTraffic = performance.now();
   new PerformanceObserver(() => { lastTraffic = performance.now(); }).observe({ type: 'resource' });
+  // Someone at the controls (from the loading screen on, js/loader.js; and from now, since registering can
+  // wait behind an update still coming in): see the update below.
+  let fresh = !document.documentElement.dataset.used;
+  const used = () => { fresh = false; };
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, used, { capture: true, once: true });
   try {
     const reg = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     // A first visit loads the terrain atlases and the textured models (cached on first use, not at
@@ -2928,9 +2933,6 @@ async function registerWorker() {
     // A new version applies itself as the site opens: the update check runs on load, and a page nobody
     // has used yet loses nothing by reloading. Once someone is at the controls, or the page is on a
     // multiplayer session, the new worker waits and the next open applies it.
-    let fresh = true;
-    const used = () => { fresh = false; };
-    for (const type of ['pointerdown', 'keydown']) addEventListener(type, used, { capture: true, once: true });
     let applying = false;
     const ready = () => fresh && !app.net && !!reg.waiting && !!navigator.serviceWorker.controller;
     const apply = async () => {
@@ -2940,7 +2942,8 @@ async function registerWorker() {
       // still serving the page's files, Chrome left the new one waiting until every tab had closed.
       while (ready() && (document.readyState !== 'complete' || performance.now() - lastTraffic < 1500)) await new Promise((r) => setTimeout(r, 300));
       if (!ready()) { applying = false; return; }
-      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+      // Touched since it was asked: she keeps this version until the next open.
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (fresh && !app.net) location.reload(); }, { once: true });
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
     };
     apply();
@@ -3026,16 +3029,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     await startSession(opts, { brief: params.get('brief') === '1' });
     if (ignored.length) status(`Ignored in the link: ${ignored.join(', ')} (not one of the setup choices); the defaults are used.`, 'warning');
   } else $('#setup').showModal();
-  bootScreen();
+  // The loading screen (js/loader.js) goes now.
   app.ready = true;
-}
-
-/** The loading screen (index.html, js/loader.js) goes once the app is ready. */
-function bootScreen() {
-  const el = document.getElementById('boot');
-  if (!el) return;
-  el.dataset.gone = '1';
-  setTimeout(() => el.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
 }
 
 boot().catch((err) => dispatchEvent(new CustomEvent('bridge3d:boot-failed', { detail: err })));

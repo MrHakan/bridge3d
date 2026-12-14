@@ -915,7 +915,7 @@ try {
       if (location.protocol !== 'http:') return;
       sessionStorage.setItem('b3d.gone', JSON.stringify({ app: !!globalThis.bridge3d?.ready, boot: document.getElementById('boot-text')?.textContent ?? null }));
     }));
-    const gone = () => tab.evaluate(() => JSON.parse(sessionStorage.getItem('b3d.gone') ?? 'null'));
+    const gone = (p = tab) => p.evaluate(() => JSON.parse(sessionStorage.getItem('b3d.gone') ?? 'null'));
     const tab = await ctx.newPage();
     const errs = [];
     tab.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
@@ -969,6 +969,28 @@ try {
       // ... and the next open applies it.
       await tab.reload();
       await reloaded(n, 'the next open reloaded into the waiting build');
+      // Two tabs opening at once on a waiting build: whichever starts it, both reload into it (neither runs
+      // the old version under the new worker).
+      await tab.dispatchEvent('#stations', 'pointerdown');
+      srv.override('/sw.js', (text) => `${text}\n// test build 4\n`);
+      await tab.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+      await until(waiting, T(20000), 'build 4 is installed and waiting');
+      const other = await ctx.newPage();
+      other.on('pageerror', (e) => errs.push(`pageerror (2nd tab): ${e.message}`));
+      let otherLoads = 0;
+      other.on('load', () => { otherLoads++; });
+      n = loads;
+      await Promise.all([tab.reload(), other.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`)]);
+      for (const t0 = Date.now(); loads < n + 2 || otherLoads < 2;) {
+        if (Date.now() - t0 > T(20000)) assert.fail(`both tabs reload into build 4 (${loads - n} and ${otherLoads} loads)`);
+        await tab.waitForTimeout(250);
+      }
+      for (const p of [tab, other]) {
+        await ready(p);
+        assert.equal(await p.evaluate(waiting), false);
+        assert.equal((await gone(p))?.app, false, 'neither tab started the old version');
+      }
+      await other.close();
       assert.deepEqual(errs, []);
     } finally {
       srv.override('/sw.js', null);
