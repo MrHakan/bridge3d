@@ -79,6 +79,7 @@ function glazing(b, w, aft, lite) {
       b.box(1.1, 0.018, 0.26, [s * (w - 1.1), 0.927, -0.5], EDGE);
     }
   }
+  return { z: 2.06, rake, bottom: -0.855 + 0.0365, top: 0.794 - 0.0365, halfW: w, bay: 1.72 };
 }
 
 function wing(b, side, w, aft, beam, lite) {
@@ -281,6 +282,7 @@ function compactCabin(b, screens, spec, w, aft, lite) {
       b.cyl(0.036, 0.036, 0.036, [-1.12 + dx, sillY + 0.16, cz - 0.05], GASKET);
     }
   }
+  return { z: frontZ, rake, bottom: sillY + 0.0325, top: topY - 0.0325, halfW: w, bay: mullionStep };
 }
 
 // 12 m motor yacht helm station: swept-back raked windscreen frame, compact helm dash with spoked
@@ -358,6 +360,7 @@ function yachtHelm(b, screens, w, aft, lite) {
     b.cyl(0.014, 0.16, 0.014, [tx + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });
     b.cyl(0.032, 0.034, 0.032, [tx + dx, -0.54, 1.27], DARK_TRIM);
   }
+  return { z: frontZ, rake, bottom: sillY + 0.0275, top: topY - 0.0325, halfW: w, bay: w * 1.12 };
 }
 
 /** Ship-fixed interior. Only the console displays' texture changes with the instruments. */
@@ -371,13 +374,15 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
   const aft = yacht ? 1.95 : pilot ? 2.25 : trawler ? 2.55 : type === 'tug' ? 2.72 : 3.68;
   const instruments = consoleDisplays(THREE, lite);
+  // The forward windows' pane (metres in the cabin; +z ahead): where rain and wipers show (js/weather3d.js).
+  let glass;
   if (yacht) {
-    yachtHelm(b, instruments.mesh, w, aft, lite);
+    glass = yachtHelm(b, instruments.mesh, w, aft, lite);
   } else if (pilot || trawler) {
-    compactCabin(b, instruments.mesh, spec, w, aft, lite);
+    glass = compactCabin(b, instruments.mesh, spec, w, aft, lite);
   } else {
     const wingBeam = type === 'cruise' ? spec.B + 4.4 : spec.B;
-    glazing(b, w, aft, lite);
+    glass = glazing(b, w, aft, lite);
     for (const side of SIDES) wing(b, side, w, aft, wingBeam, lite);
     consoleDesk(b, instruments.mesh, w, type === 'ferry' ? 0.008 : -0.026, lite);
   }
@@ -397,6 +402,7 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const props = [];
   return {
     group,
+    glass: Object.freeze(glass),
     get props() { return props.length; },
     /**
      * Textured furniture from the model library (models3d.js), unlit like the cabin and

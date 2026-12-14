@@ -207,9 +207,20 @@ try {
 
   await step('3D window: the console shows the ECDIS to port and the radar to starboard', async () => {
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&precip=rain${lite ? '&fx=lite' : ''}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
+      // The rain and the wipers are on the forward windows, not over the screen: on the wheelhouse, depth-tested,
+      // ahead of the eye and above the console.
+      const wet = await page.evaluate(() => {
+        const g = bridge3d.view3d.scene.scene.getObjectByName('weather-glass');
+        const c = bridge3d.view3d.scene.scene.getObjectByName('console-displays');
+        const at = g.getWorldPosition(c.position.clone()), eye = g.parent.getWorldPosition(c.position.clone());
+        const dc = c.getWorldPosition(c.position.clone());
+        return { parent: g.parent.name, visible: g.visible, depthTest: g.material.depthTest, ahead: at.distanceTo(eye), above: at.y - dc.y };
+      });
+      assert.deepEqual({ parent: wet.parent, visible: wet.visible, depthTest: wet.depthTest }, { parent: 'wheelhouse', visible: true, depthTest: true });
+      assert.ok(wet.ahead > 1.5 && wet.ahead < 3 && wet.above > 0.4, JSON.stringify(wet));
       await page.click('#look-bar [data-look="console"]');
       assert.deepEqual(await page.evaluate(() => ({ yaw: bridge3d.view3d.look.yaw, pitch: bridge3d.view3d.look.pitch, fov: bridge3d.view3d.look.fov })),
         { yaw: 0, pitch: -22, fov: 48 });
