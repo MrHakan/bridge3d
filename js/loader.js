@@ -2,7 +2,8 @@
 // and starts it before the app runs, so nobody works in an old copy (or half of one) of the site. Then it
 // starts the app (main.js), and takes the screen away once the app is ready. A new version that takes
 // over while the app's scripts load is caught by main.js before it starts (oneVersion there): its HTML
-// and its version differ, or this page saw the takeover (<html data-taken-over>).
+// and its version differ, or this page saw the takeover (<html data-taken-over>); and here, should the
+// scripts not load at all for it (retried).
 
 /** The most the screen waits for the server's answer to "is there a new version?" (offline: at once). */
 export const CHECK_MS = 6000;
@@ -119,11 +120,30 @@ function failed(err) {
 // main.js says so if its start fails after it loaded.
 addEventListener('bridge3d:boot-failed', (e) => failed(e.detail));
 
+/**
+ * The app's scripts would not load while a new version took over (some of them came from each, and one
+ * asked another for what it no longer has): the page reloads into the new version, once in this tab for
+ * this page's version.
+ */
+function retried() {
+  if (!document.documentElement.dataset.takenOver) return false;
+  try {
+    const key = `bridge3d.boot.retried.${document.querySelector('.brand .version')?.textContent.trim() ?? ''}`;
+    if (sessionStorage.getItem(key)) return false;
+    sessionStorage.setItem(key, '1');
+  } catch {
+    return false;
+  }
+  console.warn('[boot] the app would not load as a new version took over: reloading');
+  location.reload();
+  return true;
+}
+
 update()
   .catch((err) => { console.warn('[boot] update check', err); return false; })
   .then((reloading) => {
     if (reloading) return;
     say('Loading the bridge');
-    return import('./main.js').then(shown);
+    return import('./main.js').then(shown, (err) => { if (!retried()) throw err; });
   })
   .catch(failed);

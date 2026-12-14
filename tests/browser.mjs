@@ -1113,8 +1113,20 @@ try {
         await ready(mixed);
         assert.equal(await mixed.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded once, then started');
         assert.equal(await mixed.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.versions.0.0.1.'))), true);
+        // The app's scripts would not load as a new version took over (the loading screen saw it): the
+        // page reloads into it, once, instead of saying it could not start.
+        let pages = 0, apps = 0;
+        srv.override('/index.html', (text) => (pages++ ? text : text.replace('<html lang="en"', '<html lang="en" data-taken-over="1"')));
+        srv.override('/js/main.js', (text) => (apps++ ? text : "throw new SyntaxError(\"The requested module './session.js' does not provide an export named 'gone'\");"));
+        const torn = await ctx2.newPage();
+        torn.on('pageerror', (e) => errs.push(`pageerror (torn): ${e.message}`));
+        await torn.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
+        await ready(torn);
+        assert.equal(await torn.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded into the new version');
+        assert.deepEqual([pages, apps], [2, 2]);
       } finally {
         srv.override('/index.html', null);
+        srv.override('/js/main.js', null);
         await ctx2.close();
       }
       assert.deepEqual(errs, []);
