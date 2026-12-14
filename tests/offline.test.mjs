@@ -8,7 +8,9 @@ import { dirname, join, normalize } from 'node:path';
 const root = new URL('..', import.meta.url).pathname;
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const sw = read('sw.js');
-const shell = [...sw.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]);
+// The worker's precache lists (APP_SHELL and the vendor files), not every path in sw.js.
+const lists = [...sw.matchAll(/^const (?:APP_SHELL|VENDOR_ASSETS) = \[\n([\s\S]*?)^\];/gm)].map((m) => m[1]);
+const shell = lists.flatMap((list) => [...list.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]));
 
 function reachable(entry) {
   const seen = new Set();
@@ -25,8 +27,29 @@ function reachable(entry) {
 }
 
 test('the service worker precaches every reachable module, and the areas are cached on first use', () => {
-  for (const file of reachable('js/main.js')) assert.ok(shell.includes(file), `${file} missing from sw.js APP_SHELL`);
+  // The page starts at the loading screen's module, which starts the app.
+  assert.match(read('index.html'), /<script type="module" src="\.\/js\/loader\.js"><\/script>/);
+  const modules = reachable('js/loader.js');
+  assert.ok(modules.includes('js/main.js'));
+  for (const file of modules) assert.ok(shell.includes(file), `${file} missing from sw.js APP_SHELL`);
   for (const f of shell.filter(Boolean)) assert.ok(existsSync(join(root, f)), `precached ${f} does not exist`);
+  // Every stylesheet the page links is precached.
+  const sheets = [...read('index.html').matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => /\brel=["']?stylesheet\b/.test(l));
+  assert.ok(sheets.length >= 3, `${sheets.length} stylesheets`);
+  for (const l of sheets) {
+    const f = l.match(/\bhref=["']\.\/([^"']+)["']/)?.[1];
+    assert.ok(f && shell.includes(f), `${l} missing from sw.js APP_SHELL`);
+  }
+});
+
+test('the site is built with every file the service worker precaches (one missing fails its install: no update ever)', () => {
+  const cp = read('.github/workflows/deploy.yml').match(/cp -R ([^\n]*) _site\//)?.[1].split(/\s+/);
+  assert.ok(cp?.length, 'the site build copies its files');
+  for (const f of shell.filter(Boolean)) assert.ok(cp.includes(f.split('/')[0]), `${f}: ${f.split('/')[0]} is not copied into the site (deploy.yml)`);
+});
+
+test('the areas are cached on first use, kept until their data changes', () => {
+  const shell = [...sw.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]);
   // The start chart is in the shell; each area's chart and grid are not (they grow with every area).
   assert.ok(shell.includes('data/areas/previews.json'), 'the start chart is precached');
   const files = readdirSync(join(root, 'data/areas')).filter((f) => f !== 'previews.json').sort();
@@ -81,7 +104,11 @@ test('one version everywhere', () => {
   const pkg = JSON.parse(read('package.json')).version;
   assert.equal(sw.match(/APP_VERSION = '([^']+)'/)[1], pkg);
   assert.equal(read('js/main.js').match(/APP_VERSION = '([^']+)'/)[1], pkg);
-  assert.match(read('index.html'), new RegExp(`v${pkg.replace(/\./g, '\\.')}<`));
+  // The header's version is the page's (main.js holds its scripts to it before it starts), and the
+  // loading screen's.
+  const v = pkg.replace(/\./g, '\\.');
+  assert.match(read('index.html'), new RegExp(`<h1 class="brand">Bridge 3D <span class="version">v${v}</span></h1>`));
+  assert.match(read('index.html'), new RegExp(`<div class="boot-head"><span>[^<]*</span><span>v${v}</span></div>`));
 });
 
 // Outbound links a reader may follow in a new tab (nothing the app loads itself).

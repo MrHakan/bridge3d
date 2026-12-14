@@ -1015,10 +1015,16 @@ try {
     }
   });
 
-  await step('updates: a new version applies itself as the site opens; a page in use waits for the next open', async () => {
+  await step('updates: a new version loads behind the loading screen as the site opens, before the app starts; a page in use waits for the next open', async () => {
     await page.goto('about:blank');
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     ctx.setDefaultTimeout(T(30000));
+    // What each page had when it went: had the app started, and what did the loading screen say.
+    await ctx.addInitScript(() => addEventListener('pagehide', () => {
+      if (location.protocol !== 'http:') return;
+      sessionStorage.setItem('b3d.gone', JSON.stringify({ app: !!globalThis.bridge3d?.ready, boot: document.getElementById('boot-text')?.textContent ?? null }));
+    }));
+    const gone = (p = tab) => p.evaluate(() => JSON.parse(sessionStorage.getItem('b3d.gone') ?? 'null'));
     const tab = await ctx.newPage();
     const errs = [];
     tab.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
@@ -1042,10 +1048,16 @@ try {
       }
       await ready(tab);
       assert.equal(await tab.evaluate(waiting), false, 'nothing left waiting');
+      // The old version never started: the loading screen loaded the new one and reloaded into it.
+      const g = await gone();
+      assert.equal(g?.app, false, `the old version started: ${JSON.stringify(g)}`);
+      assert.match(g?.boot ?? '', /new version/, JSON.stringify(g));
+      await tab.waitForSelector('#boot', { state: 'detached', timeout: T(5000) });
     };
     try {
       await open(tab, `${srv.url}?area=istanbul&seed=4&no3d=1`);
       await ready(tab);
+      await tab.waitForSelector('#boot', { state: 'detached', timeout: T(5000) });
       await until(async () => !!(await navigator.serviceWorker.getRegistration())?.active && !!navigator.serviceWorker.controller,
         60000, 'the service worker controls the page');
       assert.equal(await tab.$('#update'), null, 'no Reload notice');
@@ -1066,6 +1078,45 @@ try {
       // ... and the next open applies it.
       await tab.reload();
       await reloaded(n, 'the next open reloaded into the waiting build');
+      // Two tabs opening at once on a waiting build: whichever starts it, both reload into it (neither runs
+      // the old version under the new worker).
+      await tab.dispatchEvent('#stations', 'pointerdown');
+      srv.override('/sw.js', (text) => `${text}\n// test build 4\n`);
+      await tab.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+      await until(waiting, T(20000), 'build 4 is installed and waiting');
+      const other = await ctx.newPage();
+      other.on('pageerror', (e) => errs.push(`pageerror (2nd tab): ${e.message}`));
+      let otherLoads = 0;
+      other.on('load', () => { otherLoads++; });
+      n = loads;
+      await Promise.all([tab.reload(), other.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`)]);
+      for (const t0 = Date.now(); loads < n + 2 || otherLoads < 2;) {
+        if (Date.now() - t0 > T(20000)) assert.fail(`both tabs reload into build 4 (${loads - n} and ${otherLoads} loads)`);
+        await tab.waitForTimeout(250);
+      }
+      for (const p of [tab, other]) {
+        await ready(p);
+        assert.equal(await p.evaluate(waiting), false);
+        assert.equal((await gone(p))?.app, false, 'neither tab started the old version');
+      }
+      await other.close();
+      // A page whose scripts are of another version than it (a new version taken over by another tab
+      // while it loaded) reloads into the one serving it, once; then it starts as it is.
+      srv.override('/index.html', (text) => text.replace(/(<span class="version">)v[\d.]+</, '$1v0.0.1<'));
+      // (No worker there: the page and its scripts come from the server as they are.)
+      const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await ctx2.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+      const mixed = await ctx2.newPage();
+      mixed.on('pageerror', (e) => errs.push(`pageerror (mixed): ${e.message}`));
+      try {
+        await mixed.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
+        await ready(mixed);
+        assert.equal(await mixed.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded once, then started');
+        assert.equal(await mixed.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('bridge3d.versions.0.0.1.'))), true);
+      } finally {
+        srv.override('/index.html', null);
+        await ctx2.close();
+      }
       assert.deepEqual(errs, []);
     } finally {
       srv.override('/sw.js', null);
@@ -2535,8 +2586,14 @@ try {
     await page.evaluate(() => { bridge3d.session.own.helm = 10; });
     await page.keyboard.press('x');
     assert.equal((await st()).helm, 10, 'X is no longer midships');
-    await page.evaluate(() => { testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
+    // (A controller's order is someone at the controls too: a new version waits for the next open.)
+    await page.evaluate(() => { delete document.documentElement.dataset.used; testPad.axes[0] = 0.55; testPad.axes[1] = -0.55; });
     await page.waitForFunction(() => bridge3d.session.own.helm === 18 && bridge3d.session.own.telegraph === 2, null, { timeout: T(3000) });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.used), '1', 'the controller\'s order marks the page in use');
+    await page.evaluate(() => { delete document.documentElement.dataset.used; });
+    await page.mouse.move(400, 300);
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction(() => document.documentElement.dataset.used === '1', null, { timeout: T(3000) });
     await page.evaluate(() => { testPad.axes[1] = 0; });
     await page.waitForFunction(() => bridge3d.session.own.telegraph === 0, null, { timeout: T(3000) });
     // The axes act only when they move: a key order stands while the wheel rests.
