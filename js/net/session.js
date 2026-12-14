@@ -622,6 +622,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase === 'run' && !ended) link.send(MSG.end, encodeEnd({ text: END_TEXT }));
       else if (phase !== 'run') link.send(MSG.end, encodeEnd({ text: 'The instructor has closed the exercise.' }));
       for (const off of offs.splice(0)) off();
+      world?.close();
     }
   };
 }
