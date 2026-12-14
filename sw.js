@@ -1,5 +1,5 @@
 /* Versioned, immutable offline snapshots. An update activates only after Reload. */
-const APP_VERSION = '0.19.0';
+const APP_VERSION = '0.20.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -95,6 +95,8 @@ const APP_SHELL = [
   './js/net/seats.js',
   './js/net/world.js',
   './js/net/bubbles.js',
+  './js/net/warp.js',
+  './js/net/regions.js',
   './js/net/session.js',
   './js/net/overview.js',
   './js/net/link.js',

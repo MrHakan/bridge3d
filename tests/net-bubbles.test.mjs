@@ -344,12 +344,14 @@ async function sharedSea(kind, seed = 45) {
 }
 
 test('shared sea: the snapshots keep to the relays\' budget on the relays only', async () => {
-  for (const [kind, want] of [['relay', RELAY_SNAP_BYTES], ['peer', Infinity]]) {
+  for (const [kind, relays] of [['relay', true], ['peer', false]]) {
     const { host, run } = await sharedSea(kind);
     const seen = new Set(), snapshot = host.world.snapshot;
     host.world.snapshot = (k, w, p, o) => { seen.add(o?.bytes); return snapshot(k, w, p, o); };
     run(2);
-    assert.deepEqual([...seen], [want], kind);
+    assert.ok(seen.size > 0, kind);
+    // On the relays the budget less the clock's ask the snapshot carries on a shared sea (js/net/warp.js).
+    for (const b of seen) assert.ok(relays ? b < RELAY_SNAP_BYTES && b >= RELAY_SNAP_BYTES - 32 : b === Infinity, `${kind}: ${b}`);
   }
 });
 
