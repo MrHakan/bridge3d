@@ -1095,6 +1095,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     },
     /** Whether the clock is every ship's (a sea whose frame moves): warp only by their leave. */
     get sharedClock() { return frame.moves; },
+    /** The highest time warp (an index of WARPS) on her link: what she may ask for. */
+    maxWarp: () => maxWarpIndex(link),
     /** She asks for time warp ×`want` (×1: real time now), on a shared sea. */
     askWarp(want) {
       if (!frame.moves || !seat || closed || !session || session.result) return false;

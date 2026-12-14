@@ -906,6 +906,81 @@ try {
     }
   });
 
+  await step('multiplayer: on a sea whose frame moves, time warp by every ship\'s leave, and the weather round one ship', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="ocean"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const guest = watch(await ctx.newPage());
+      await open(guest, `${srv.url}?play=join&room=${code}&net=local&name=Sea%20Cat&no3d=1&fx=lite`);
+      await guest.waitForSelector('#setup[open]');
+      await guest.click('#setup-submit');
+      await guest.waitForSelector('#muster[open]');
+      await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      assert.deepEqual(await host.evaluate(() => [bridge3d.net.host.sharedClock, bridge3d.net.host.world.bubbles !== null]), [true, true]);
+      assert.equal(await guest.evaluate(() => bridge3d.net.station.sharedClock), true);
+      // What the instructor's bridge is told (a risk of collision with the traffic may take the clock back soon after).
+      await host.evaluate(() => { window.notes = []; bridge3d.net.host.on('note', (t) => window.notes.push(t)); });
+      const told = (text) => host.waitForFunction((t) => window.notes.some((n) => n.endsWith(t)), text, { timeout: T(15000) });
+
+      // Her station asks; the instructor's bridge sees her ask and agrees: on, for every ship.
+      assert.equal(await guest.isDisabled('#btn-warp'), false, 'a station may ask for time warp here');
+      await guest.click('#btn-warp');
+      assert.match(await guest.textContent('#status'), /Time warp ×2 asked for/);
+      assert.equal(await guest.isVisible('#warp-ask'), false, 'not her own ask to answer');
+      await host.waitForSelector('#warp-ask:not([hidden])');
+      assert.equal(await host.textContent('#warp-ask-text'), 'SEA CAT asks for time warp ×2.');
+      await host.click('#warp-ask [data-warp-answer="yes"]');
+      await told('Time warp ×2: every ship has agreed.');
+      assert.equal(await host.isVisible('#warp-ask'), false);
+
+      // The instructor asks for more; her station refuses. Then she has real time at once ([, time warp down).
+      await host.click('#btn-warp');
+      await guest.waitForSelector('#warp-ask:not([hidden])');
+      assert.match(await guest.textContent('#warp-ask-text'), /^INSTRUCTOR asks for time warp ×\d\.$/i);
+      await guest.click('#warp-ask [data-warp-answer="no"]');
+      await told('A ship has refused the time warp.');
+      assert.equal(await guest.isVisible('#warp-ask'), false);
+      await guest.evaluate(() => document.activeElement?.blur());
+      await guest.keyboard.press('[');
+      await guest.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
+      await host.waitForFunction(() => bridge3d.session.warpIndex === 0, null, { timeout: T(15000) });
+
+      // Fog round her ship (30 nm: the instructor's too, should she be within it).
+      await host.evaluate(() => document.activeElement?.blur());
+      await host.keyboard.press('5');
+      await host.waitForSelector('#instructor-panel:not([hidden])');
+      const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
+      assert.equal(await host.isVisible('#ov-weather select[name="at"]'), true);
+      await host.selectOption('#ov-weather select[name="at"]', String(seat));
+      await host.selectOption('#ov-weather select[name="visibility"]', 'fog');
+      await host.click('#ov-weather button[type="submit"]');
+      assert.match(await host.textContent('#status'), /Weather changed round SEA CAT \(30 nm\)/);
+      await guest.waitForFunction(() => bridge3d.session.options.visibility === 'fog', null, { timeout: T(15000) });
+      const far = await host.evaluate((s) => { const o = bridge3d.session.own, t = bridge3d.net.host.world.shipOf(s); return Math.hypot(o.e - t.e, o.n - t.n) / 1852; }, seat);
+      if (far > 30) assert.notEqual(await host.evaluate(() => bridge3d.session.options.visibility), 'fog', 'the instructor\'s ship is out of it');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('updates: a new version applies itself as the site opens; a page in use waits for the next open', async () => {
     await page.goto('about:blank');
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

@@ -58,7 +58,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.19.0';
+export const APP_VERSION = '0.20.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1764,8 +1764,8 @@ function linkOptions(params, area) {
 /* ── Multiplayer (M15): the muster, and an exercise over the site's netplay ───────────── */
 
 /** Whether this page's clock is its own: not at a station of a multiplayer exercise once it runs. */
-const ownClock = () => !(app.net?.station && app.net.session && app.net.session === app.session) && !sharedClock();
-/** On a shared sea (the Mediterranean's) the clock is every ship's: time warp by their leave (js/net/warp.js). */
+const ownClock = () => !(app.net?.station && app.net.session && app.net.session === app.session);
+/** On a sea whose frame moves (the Mediterranean, the open ocean) the clock is every ship's: time warp by their leave (js/net/warp.js). */
 function sharedClock() {
   const n = app.net, link = n?.host ?? n?.station;
   return !!(link?.sharedClock && n.session && n.session === app.session);
@@ -1787,7 +1787,10 @@ function showWarpAsk(a) {
   $('#warp-ask-text').textContent = `${a.by} asks for time warp ×${a.want}.`;
 }
 /** The fastest time warp (an index of WARPS): the link's, for the host of a multiplayer exercise. */
-const warpLimit = () => (app.net?.host && app.net.session === app.session ? app.net.host.maxWarp() : WARPS.length - 1);
+const warpLimit = () => {
+  const link = app.net?.host ?? app.net?.station;
+  return link?.maxWarp && app.net.session === app.session ? link.maxWarp() : WARPS.length - 1;
+};
 
 /** The conditions the host sends its stations (codec SETUP_CHOICES), from the setup form. */
 function netConditions(data) {

@@ -1,6 +1,6 @@
 /* ==========================================================================
    Bridge 3D — One clock on a shared sea: time warp by every ship's leave
-   On a sea whose frame moves (the Mediterranean) the people's ships may be
+   On a sea whose frame moves (the Mediterranean, the open ocean) the ships may be
    hundreds of miles apart, on one clock: AIS, CPA, daylight and the
    meetings all hang on it. Time warp is asked for, and comes on only once
    every sailing ship's station has agreed; any of them may have real time
