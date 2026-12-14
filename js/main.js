@@ -2597,6 +2597,8 @@ function startVoyageLog(session, area, opts, net) {
     utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0), date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
     progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null,
     arrived: voyage.route ? (s) => !!s.scenario?.done?.(s.own) : null,
+    // Her run over, the log reads her record on till the result's own frame's alerts are noted in it.
+    closed: (s) => !!s.recordClosed,
     store: idbStore(voyageId(session.seed))
   });
   log.session = session;
@@ -2618,7 +2620,15 @@ function showVoyageLog(s) {
 async function exportVoyage(kind) {
   const log = app.voyage;
   if (!log) return;
-  const body = kind === 'gpx' ? toGpx(log, await log.track()) : toText(log, await log.allEntries());
+  let body;
+  try {
+    body = kind === 'gpx' ? toGpx(log, await log.track()) : toText(log, await log.allEntries());
+  } catch (err) {
+    // Part of a voyage is not given as the whole of it.
+    console.warn('[voyage]', err);
+    status('The voyage log could not be read back from the browser\'s storage. Try the export again.', 'warning');
+    return;
+  }
   const name = `${log.ship}-${log.voyage.id}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([body], { type: kind === 'gpx' ? 'application/gpx+xml' : 'text/plain' }));

@@ -317,6 +317,12 @@ const AREA_RE = /^[a-z][a-z0-9-]{0,23}$/;
 /** A voyage's id (js/areas/med.js MED_VOYAGES): which the station's chart opens on is the page's to check. */
 const VOYAGE_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const DATE_RE = /^\d{4}-\d\d-\d\d$/;
+/** A real day of the calendar, YYYY-MM-DD (not 2026-13-01, nor 2026-02-30). */
+function isDay(d) {
+  if (typeof d !== 'string' || !DATE_RE.test(d)) return false;
+  const ms = Date.parse(`${d}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === d;
+}
 /** The exercise's conditions, as the set-up dialog offers them. */
 export const SETUP_CHOICES = Object.freeze({
   density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
@@ -368,7 +374,7 @@ export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = fa
   const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
   if (typeof vy === 'string') m.vy = vy;
   if (fr) m.fr = [fr[0], fr[1]];
-  if (typeof d0 === 'string' && DATE_RE.test(d0)) m.d0 = d0;
+  if (isDay(d0)) m.d0 = d0;
   return m;
 }
 
@@ -391,7 +397,7 @@ export function decodeSetup(m) {
   if (!isInt(wk, 0, Math.max(1, m.k)) || !isInt(vk, 0, wk)) return null;
   if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
-  if (m.d0 !== undefined && (typeof m.d0 !== 'string' || !DATE_RE.test(m.d0))) return null;
+  if (m.d0 !== undefined && !isDay(m.d0)) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
   if (m.vy !== undefined) out.vy = m.vy;
   if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];

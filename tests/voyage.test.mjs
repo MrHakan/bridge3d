@@ -175,6 +175,79 @@ test('a store that will not take a chunk (its quota full): the chunk kept, the v
   }
 });
 
+test('an export while a chunk is stored (a station runs on in her debrief): every fix once, none lost', async () => {
+  const base = memoryStore();
+  let gate = null;
+  // The store's read held up while the 10th fix rolls the chunk over and stores it.
+  const store = { ...base, all: async () => { const got = await base.all(); if (gate) await gate; return got; } };
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store, guide: { ...VOYAGE_GUIDE, chunkFixes: 10 } });
+  for (let k = 0; k < 9; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  let open;
+  gate = new Promise((r) => { open = r; });
+  const reading = log.track();
+  await new Promise((r) => setTimeout(r, 0));
+  for (let k = 9; k < 12; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(base.size, 1, 'the chunk stored while the read was out');
+  open();
+  const got = await reading;
+  assert.deepEqual(got.map((f) => f[0]), [0, 60, 120, 180, 240, 300, 360, 420, 480]);
+  gate = null;
+  assert.deepEqual((await log.track()).map((f) => f[0] / 60), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+});
+
+test('a read of the store that fails: tried again once, else the export refused (never part of the voyage as the whole)', async () => {
+  const base = memoryStore();
+  let fail = 0;
+  const store = { ...base, all: async () => { if (fail-- > 0) throw new DOMException('aborted', 'AbortError'); return base.all(); } };
+  const s = fakeSession(plane(36, 0));
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store, guide: { ...VOYAGE_GUIDE, chunkFixes: 2 } });
+  for (let k = 0; k < 5; k++) { s.time = k * 60; s.own.e = 15 * KN * s.time; log.step(s); }
+  fail = 1;
+  assert.equal((await log.track()).length, 5);
+  fail = 2;
+  await assert.rejects(log.allEntries(), /aborted/);
+  // A store that gives back less than it took: refused too.
+  const base2 = memoryStore(), lossy = { ...base2, all: async () => (await base2.all()).slice(1) };
+  const log2 = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, store: lossy, guide: { ...VOYAGE_GUIDE, chunkFixes: 2 } });
+  for (let k = 0; k < 5; k++) { s.time = k * 60; log2.step(s); }
+  await assert.rejects(log2.track(), /could not be read whole/);
+});
+
+test('her run over: the result frame\'s alarms noted after the log\'s look are logged, then nothing; a man overboard lost is no arrival', async () => {
+  const s = fakeSession(plane(36, 0));
+  s.recordClosed = false;
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'x', label: 'X' }, progress: () => 0.5, arrived: () => false, closed: (x) => !!x.recordClosed });
+  log.step(s);
+  s.time = 30;
+  s.result = { kind: 'mob-lost', text: 'The person was not recovered within 20 minutes.', time: 30 };
+  s.record.events.push({ t: 30, kind: 'result', text: s.result.text, level: 'alarm' });
+  log.step(s);
+  // (js/main.js: the result frame's alerts noted after the log's step, the record then closed.)
+  s.record.events.push({ t: 30, kind: 'alert', level: 'alarm', text: 'Anchor watch: dragging' });
+  s.recordClosed = true;
+  s.own.e += 5000; s.time = 31;
+  log.step(s);
+  s.record.events.push({ t: 40, kind: 'alert', level: 'alarm', text: 'Too late' });
+  s.time = 40; log.step(s);
+  const kinds = (await log.allEntries()).map((e) => `${e.kind}: ${e.text}`);
+  assert.deepEqual(kinds, ['incident: The person was not recovered within 20 minutes.', 'incident: Anchor watch: dragging']);
+  assert.equal(log.arrivedAt, null);
+  assert.equal(log.summary().distanceNm, 0, 'nothing sailed once her run is over');
+});
+
+test('the least clearance her session kept between two looks; a port she is off now in the summary', () => {
+  const P = plane(36, 0), s = fakeSession(P);
+  const [plat, plon] = P.toLatLon(0, 2 * NM);
+  const log = createVoyageLog({ ship: 'A', voyage: { id: 'free', label: 'Free sailing' }, ports: [{ name: 'Nearport', lat: plat, lon: plon }] });
+  s.stats = { minUkc: 12.3 };
+  log.step(s);
+  s.time = 60; s.ukc = { ukc: 14 }; s.stats.minUkc = 9.8; log.step(s);
+  assert.equal(log.summary().minUkc.m, 9.8);
+  assert.deepEqual(log.summary().ports.map((p) => p.name), ['Nearport']);
+});
+
 test('IndexedDB that cannot even be asked for (a sandboxed frame): a store in memory; voyage ids of their own', async () => {
   const desc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get() { throw new DOMException('denied', 'SecurityError'); } });
@@ -198,8 +271,13 @@ test('voyage log pieces: UTC across days, ISO times, the distances, what an even
   assert.equal(entryKind({ kind: 'note', text: 'VHF: Valencia Traffic, SEA CAT.' }), 'report');
   assert.equal(entryKind({ kind: 'note', text: 'Rudder 10 port.' }), null);
   assert.equal(entryKind({ kind: 'alert', level: 'alarm', text: 'Collision risk' }), 'incident');
-  assert.equal(entryKind({ kind: 'result', text: 'Passage complete.' }), 'arrival');
-  assert.equal(entryKind({ kind: 'result', text: 'Aground.' }), 'incident');
+  // Her run's end by its kind: an arrival only for a passage made.
+  assert.equal(entryKind({ kind: 'result', text: 'Passage complete.' }, { kind: 'success' }, true), 'arrival');
+  assert.equal(entryKind({ kind: 'result', text: 'Aground.' }, { kind: 'grounding' }), 'incident');
+  assert.equal(entryKind({ kind: 'result', text: 'The person was not recovered within 20 minutes.' }, { kind: 'mob-lost' }), 'incident');
+  assert.equal(entryKind({ kind: 'result', text: 'Person recovered.' }, { kind: 'success' }), 'note');
+  assert.equal(entryKind({ kind: 'result', text: 'Exercise over.' }, { kind: 'ended' }), 'note');
+  assert.equal(entryKind({ kind: 'note', text: 'Visibility clear again.' }), 'weather');
   const st = idbStore('v1', undefined);
   await st.put({ n: 0, fixes: [[0, 1, 2, 3, 4]], entries: [] });
   assert.deepEqual((await st.all()).map((c) => c.fixes.length), [1]);

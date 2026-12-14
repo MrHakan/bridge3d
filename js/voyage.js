@@ -52,12 +52,19 @@ export function isoOf(date0, utc0, t) {
   return new Date(Date.parse(`${date0}T00:00:00Z`) + Math.round(utc0 + t) * 1000).toISOString().replace('.000Z', 'Z');
 }
 
-/** What a record event is to the voyage log: 'incident', 'weather', 'report', 'arrival', or null (not logged). */
-export function entryKind(e) {
-  if (e.kind === 'result') return /complete|recovered|brought up/i.test(e.text) ? 'arrival' : 'incident';
+/**
+ * What a record event is to the voyage log: 'incident', 'weather', 'report', 'arrival', 'note', or null
+ * (not logged). Her run's end by its kind (`result`, the session's): an arrival only for a passage made
+ * (`arrived`); a person recovered, an anchor brought up or the exercise ended a note; the rest incidents.
+ */
+export function entryKind(e, result = null, arrived = false) {
+  if (e.kind === 'result') {
+    if (arrived) return 'arrival';
+    return result?.kind === 'success' || result?.kind === 'ended' ? 'note' : 'incident';
+  }
   if (e.kind === 'warning' || (e.kind === 'alert' && e.level === 'alarm')) return 'incident';
   if (e.kind !== 'note') return null;
-  if (/^(Weather changed|Visibility closing)/.test(e.text)) return 'weather';
+  if (/^(Weather changed|Visibility closing|Visibility clear)/.test(e.text)) return 'weather';
   if (/^(VTS|VHF|NAVTEX|Inmarsat-C)\b/.test(e.text)) return 'report';
   if (/^(Man overboard|Person recovered)/.test(e.text)) return 'incident';
   return null;
@@ -131,6 +138,8 @@ export function idbStore(id, idb = indexedDbOf()) {
     req.onupgradeneeded = () => { req.result.createObjectStore('chunks', { keyPath: ['voyage', 'n'] }); };
     req.onsuccess = () => {
       db = req.result;
+      // A newer page's database (a version to come) is not held up by this one.
+      db.onversionchange = () => db.close();
       if (closed) { db.close(); resolve(null); } else resolve(db);
     };
     req.onerror = () => resolve(null);
@@ -163,11 +172,9 @@ export function idbStore(id, idb = indexedDbOf()) {
         await mem.put(c);
       }
     },
+    /** Every chunk of the voyage; a read that fails rejects (an export of part of it is not given as the whole). */
     async all() {
-      let got = [];
-      if (await open) {
-        try { got = (await tx('readonly', (os) => os.getAll(range()))) ?? []; } catch (err) { console.warn('[voyage] the stored track not read:', err?.message ?? err); }
-      }
+      const got = (await open) ? ((await tx('readonly', (os) => os.getAll(range()))) ?? []) : [];
       return [...got.map(({ voyage, ...c }) => c), ...(await mem.all())].sort((a, b) => a.n - b.n);
     },
     async clear() {
@@ -195,10 +202,12 @@ export function idbStore(id, idb = indexedDbOf()) {
  * @param {{name:string, lat:number, lon:number}[]} [o.ports] the ports she may pass
  * @param {(s:object) => number|null} [o.progress] a passage's share made good (0–1), or null for none
  * @param {(s:object) => boolean} [o.arrived] whether she has made the passage (at its end), for a passage
+ * @param {(s:object) => boolean} [o.closed] whether her record is closed once her run is over (js/main.js:
+ *   the result's own frame's alerts noted); till then the log reads the record on and nothing else
  * @param {object} [o.store] where the chunks of track go (memoryStore, idbStore)
  */
-export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', ports = [], progress = null, arrived = null, store = memoryStore(), guide = VOYAGE_GUIDE } = {}) {
-  let ended = false, next = 0, last = null, prev = null, cursor = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
+export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', ports = [], progress = null, arrived = null, closed = () => true, store = memoryStore(), guide = VOYAGE_GUIDE } = {}) {
+  let ended = false, over = false, next = 0, last = null, prev = null, cursor = 0, chunkN = 0, fixN = 0, saving = Promise.resolve(), taken = false;
   const chunk = { fixes: [], entries: [] };
   // Chunks a store would not take: still the voyage's.
   const held = [];
@@ -221,6 +230,12 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       const own = s.own;
       // Her run over, her log is: the world running on round her is not her voyage.
       if (ended || !own || !s.projection) return;
+      // Over at an earlier step: the record's last (the alerts of the result's frame), then closed.
+      if (over) {
+        readRecord(s, last.t, last.lat, last.lon);
+        if (closed(s)) log.end();
+        return;
+      }
       const [lat, lon] = s.projection.toLatLon(own.e, own.n), t = s.time;
       if (log.startT === null) { log.startT = t; next = t; cursor = s.record?.total ?? 0; }
       if (last) {
@@ -231,15 +246,15 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       }
       last = { t, lat, lon };
       log.lastT = t;
-      if (s.ukc && Number.isFinite(s.ukc.ukc) && (!log.minUkc || s.ukc.ukc < log.minUkc.m)) log.minUkc = { m: s.ukc.ukc, t, lat, lon };
+      // The least clearance: her session's, kept every step of the simulation (a frame's look misses
+      // the least between two at a time warp), where she is when it is found.
+      const ukc = Math.min(s.ukc && Number.isFinite(s.ukc.ukc) ? s.ukc.ukc : Infinity, s.stats?.minUkc ?? Infinity);
+      if (Number.isFinite(ukc) && (!log.minUkc || ukc < log.minUkc.m)) log.minUkc = { m: ukc, t, lat, lon };
       ships(s, t, lat, lon);
       passPorts(t, lat, lon);
-      if (s.record) {
-        for (const e of s.record.since(cursor)) { const k = entryKind(e); if (k) entry(e.t, k, e.text, lat, lon); }
-        cursor = s.record.total;
-      }
       // The passage made: at its end (not a projection on the route near it, nor another run's success).
       if (log.arrivedAt === null && arrived?.(s)) log.arrivedAt = t;
+      readRecord(s, t, lat, lon);
       if (progress) {
         const p = progress(s);
         if (p !== null && p !== undefined) log.share = log.arrivedAt !== null ? 1 : Math.min(p, 0.999);
@@ -249,8 +264,12 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
         // On the fix's schedule (every `fixS` from her start), whatever the frames' steps: none lost to drift.
         next += guide.fixS * Math.max(1, Math.floor((t - next) / guide.fixS) + 1);
       }
-      // Her run over: the ports and ships round her logged as they are, and her log closed.
-      if (s.result) log.end();
+      // Her run over: the ports and ships round her logged as they are, and her log closed once her
+      // record is (the result's own frame's alerts in).
+      if (s.result) {
+        over = true;
+        if (closed(s)) log.end();
+      }
     },
     /** Her chunks let go (a new voyage of hers begins): nothing of this one kept in the store. */
     async discard() {
@@ -266,13 +285,20 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       for (const name of [...atPort.keys()]) leavePort(name);
       return flush();
     },
-    /** Every fix of the voyage, [t, lat, lon, cog, sog, (1: a segment begins, after a position taken)], from the store and the chunk being filled. */
+    /**
+     * Every fix of the voyage, [t, lat, lon, cog, sog, (1: a segment begins, after a position taken)], from
+     * the store and the chunk being filled. Rejects if the store cannot give back every chunk.
+     */
     async track() {
-      return [...(await kept()).flatMap((c) => c.fixes), ...chunk.fixes];
+      return (await whole()).flatMap((c) => c.fixes);
     },
-    /** Every entry of the voyage, from the store and the chunk being filled. */
+    /** Every entry of the voyage, from the store and the chunk being filled. Rejects as `track` does. */
     async allEntries() {
-      return [...(await kept()).flatMap((c) => c.entries), ...chunk.entries];
+      return (await whole()).flatMap((c) => c.entries);
+    },
+    /** The ports passed so far, the one she is off now with them. */
+    get portsNow() {
+      return [...log.ports, ...[...atPort].map(([name, at]) => ({ name, nm: at.nm, t: at.t }))].sort((a, b) => a.t - b.t);
     },
     /** The closest encounters so far, the ships near her now with them. */
     get closestNow() {
@@ -283,17 +309,36 @@ export function createVoyageLog({ ship, voyage, utc0 = 0, date0 = '2026-01-01', 
       return {
         ship, voyage: voyage?.label ?? '', began: utcOf(utc0, log.startT ?? 0).text, duration: t,
         distanceNm: log.distanceNm, avgKn: log.sailedS > 0 ? log.distanceNm / (log.sailedS / 3600) : 0,
-        ports: log.ports.slice(), closest: log.closestNow, minUkc: log.minUkc, share: log.share,
+        ports: log.portsNow, closest: log.closestNow, minUkc: log.minUkc, share: log.share,
         arrivedAt: log.arrivedAt, fixes: fixN
       };
     }
   };
-  /** The chunks stored, and any a store would not take, in order. */
-  async function kept() {
-    await saving;
-    let got = [];
-    try { got = await store.all(); } catch (err) { console.warn('[voyage] the stored track not read:', err?.message ?? err); }
-    return [...got, ...held].sort((a, b) => a.n - b.n);
+  /**
+   * The voyage as it is now, every chunk in order and the one being filled last: taken at once (a chunk
+   * stored while the store is read is in it once, from the chunk being filled), the store read again
+   * once if a read fails, and a rejection if it still cannot give every chunk back.
+   */
+  async function whole() {
+    const upto = chunkN, cur = { n: upto, fixes: chunk.fixes.slice(), entries: chunk.entries.slice() }, saved = saving;
+    await saved;
+    let got;
+    try {
+      got = await store.all();
+    } catch {
+      await new Promise((r) => setTimeout(r, 100));
+      got = await store.all();
+    }
+    const byN = new Map();
+    for (const c of [...got, ...held]) if (c.n < upto) byN.set(c.n, c);
+    if (byN.size !== upto) throw new Error(`the voyage log could not be read whole (${byN.size} of ${upto} parts)`);
+    return [...[...byN.values()].sort((a, b) => a.n - b.n), cur];
+  }
+  /** The record's events since the last look, those of the voyage logged. */
+  function readRecord(s, t, lat, lon) {
+    if (!s.record) return;
+    for (const e of s.record.since(cursor)) { const k = entryKind(e, s.result, log.arrivedAt !== null); if (k) entry(e.t, k, e.text, lat, lon); }
+    cursor = s.record.total;
   }
   function entry(t, kind, text, lat, lon) {
     const e = { t, kind, text, lat: +lat.toFixed(5), lon: +lon.toFixed(5) };

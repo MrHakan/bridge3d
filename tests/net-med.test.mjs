@@ -404,6 +404,9 @@ test('shared sea: the host\'s set-up message names the voyage; another area\'s n
   assert.match(seen[0].d0, /^\d{4}-\d\d-\d\d$/);
   assert.equal(decodeSetup(seen[0]).d0, seen[0].d0);
   assert.equal(decodeSetup({ ...seen[0], d0: 'tomorrow' }), null);
+  // Only a real day of the calendar.
+  for (const d0 of ['2026-13-01', '2026-02-30', '2026-00-10']) assert.equal(decodeSetup({ ...seen[0], d0 }), null, d0);
+  assert.equal(decodeSetup({ ...seen[0], d0: '2028-02-29' }).d0, '2028-02-29');
 });
 
 test('shared sea: on a passage the instructor\'s cards show each ship\'s passage made good, as her own bridge reckons it', async () => {
