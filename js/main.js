@@ -44,6 +44,7 @@ import { createOverview, cardReadout, canMob, debriefTable } from './net/overvie
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { chartAt } from './net/frame.js';
+import { REGION_GUIDE } from './net/regions.js';
 import { SETUP_CHOICES } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
@@ -57,7 +58,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.19.1';
+export const APP_VERSION = '0.20.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -352,7 +353,7 @@ function setPhase(phase) {
   $('#btn-begin').hidden = phase === 'run' || phase === 'ended';
   // Once the run is over the clock stops for good: nothing to pause or speed up.
   $('#btn-pause').disabled = phase === 'ended' || !ownClock();
-  $('#btn-warp').disabled = phase === 'ended' || !ownClock();
+  $('#btn-warp').disabled = phase === 'ended' || !(ownClock() || sharedClock());
   // The conning's own controls too: refused orders would otherwise move the slider or say nothing.
   for (const el of $$('#helm, #helm-steps button, #telegraph button, #steer-mode button, #autopilot button, #fog-prog button')) el.disabled = phase === 'ended';
   if (phase === 'ended') $('#coach').hidden = true;
@@ -739,7 +740,14 @@ function bindConning() {
     if (b) app.session?.setTelegraph(Number(b.dataset.order));
   });
   $('#btn-pause').addEventListener('click', () => pause(!app.session?.paused));
+  for (const b of document.querySelectorAll('[data-warp-answer]')) b.addEventListener('click', () => {
+    const box = $('#warp-ask'), link = app.net?.host ?? app.net?.station;
+    if (link && box.dataset.id) link.answerWarp(Number(box.dataset.id), b.dataset.warpAnswer === 'yes');
+    box.hidden = true;
+  });
   $('#btn-warp').addEventListener('click', () => {
+    // A shared clock: any bridge has real time at once; more is asked of every ship (or with ]).
+    if (app.session && sharedClock()) { askWarp(app.session.warpIndex > 0 ? 1 : WARPS[Math.min(1, warpLimit())]); return; }
     if (!app.session || !ownClock()) return;
     app.session.setWarp((app.session.warpIndex + 1) % (warpLimit() + 1));
     $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
@@ -977,6 +985,8 @@ function order(action, { fine = false, all = false } = {}) {
       case 'pause':
       case 'warpDown':
       case 'warpUp':
+        // A shared clock: time warp down is real time at once (any bridge's); up is asked of every ship.
+        if (action !== 'pause' && sharedClock()) { askWarp(action === 'warpUp' ? WARPS[Math.min(warpLimit(), s.warpIndex + 1)] : 1); break; }
         if (!ownClock()) { status('Pause and time warp are the instructor\'s in a multiplayer exercise.', 'warning'); break; }
         if (action === 'pause') { pause(!s.paused); break; }
         s.setWarp(Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1))); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
@@ -1762,8 +1772,31 @@ function linkOptions(params, area) {
 
 /** Whether this page's clock is its own: not at a station of a multiplayer exercise once it runs. */
 const ownClock = () => !(app.net?.station && app.net.session && app.net.session === app.session);
+/** On a sea whose frame moves (the Mediterranean, the open ocean) the clock is every ship's: time warp by their leave (js/net/warp.js). */
+function sharedClock() {
+  const n = app.net, link = n?.host ?? n?.station;
+  return !!(link?.sharedClock && n.session && n.session === app.session);
+}
+/** Asks every ship for time warp ×`want` (×1: real time, at once). */
+function askWarp(want) {
+  const n = app.net, link = n?.host ?? n?.station, warped = app.session?.warpIndex > 0;
+  if (!link || link.askWarp(want) === false) return;
+  status(want > 1 ? `Time warp ×${want} asked for: it comes on once every ship has agreed.` : warped ? 'Real time: every ship is told.' : 'Real time already: your ask for time warp, or the one you were shown, is withdrawn.');
+}
+/** Another ship's ask for time warp, for her yes or no (null: none standing). */
+function showWarpAsk(a) {
+  const box = $('#warp-ask');
+  if (!box) return;
+  box.hidden = !a || !!a.mine;
+  if (box.hidden) return;
+  box.dataset.id = String(a.id);
+  $('#warp-ask-text').textContent = `${a.by} asks for time warp ×${a.want}.`;
+}
 /** The fastest time warp (an index of WARPS): the link's, for the host of a multiplayer exercise. */
-const warpLimit = () => (app.net?.host && app.net.session === app.session ? app.net.host.maxWarp() : WARPS.length - 1);
+const warpLimit = () => {
+  const link = app.net?.host ?? app.net?.station;
+  return link?.maxWarp && app.net.session === app.session ? link.maxWarp() : WARPS.length - 1;
+};
 
 /** The conditions the host sends its stations (codec SETUP_CHOICES), from the setup form. */
 function netConditions(data) {
@@ -1818,8 +1851,9 @@ async function hostExercise(data, turn = app.netTurn) {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
   };
-  net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); }));
+  net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
+  net.offs.push(host.on('warp-ask', showWarpAsk));
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
   net.offs.push(host.on('vhf', (m) => hearVhf(m)));
   watchLink(net);
@@ -1865,6 +1899,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
+  net.offs.push(station.on('warp-ask', showWarpAsk));
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
   net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
@@ -2176,6 +2211,17 @@ function fillWeather() {
   if (!host || !f) return;
   const c = host.conditions;
   for (const name of ['visibility', 'sea', 'precip']) if (c[name]) f.elements[name].value = c[name];
+  fillWeatherWhere();
+}
+
+/** On a shared sea the weather may be round one ship: hers, and whoever sails into it. */
+function fillWeatherWhere() {
+  const host = app.net?.host, f = $('#ov-weather');
+  if (!host || !f) return;
+  const at = f.elements.at, was = at.value;
+  at.closest('label').hidden = !host.sharedClock;
+  at.innerHTML = `<option value="">Every ship</option>${(app.net.seats ?? []).filter((x) => x.state === 'human').map((x) => `<option value="${x.seat}">Round ${esc(x.name)}</option>`).join('')}`;
+  if ([...at.options].some((o) => o.value === was)) at.value = was;
 }
 
 function bindInstructor() {
@@ -2188,8 +2234,10 @@ function bindInstructor() {
     const host = app.net?.host;
     if (!host) return;
     const patch = { visibility: f.elements.visibility.value, sea: f.elements.sea.value, precip: f.elements.precip.value };
-    if (host.weather(patch)) {
-      status(`Weather changed for every ship: ${VISIBILITY[patch.visibility].label}; sea ${SEA_STATES[patch.sea].label.toLowerCase()}; ${PRECIP[patch.precip].name.toLowerCase()}.`);
+    const at = host.sharedClock && f.elements.at.value !== '' ? Number(f.elements.at.value) : null;
+    const where = at === null ? 'for every ship' : `round ${f.elements.at.selectedOptions[0]?.textContent.replace(/^Round /, '') ?? 'her'} (${REGION_GUIDE.nm} nm)`;
+    if (host.weather(patch, at === null ? {} : { seat: at })) {
+      status(`Weather changed ${where}: ${VISIBILITY[patch.visibility].label}; sea ${SEA_STATES[patch.sea].label.toLowerCase()}; ${PRECIP[patch.precip].name.toLowerCase()}.`);
     } else status('That weather could not be set.', 'warning');
   });
   const tf = $('#ov-target');

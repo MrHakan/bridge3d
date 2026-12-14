@@ -8,6 +8,8 @@ import { aisText } from '../ais.js';
 import { LOADINGS } from '../keel.js';
 import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 import { isRoomFrame } from './frame.js';
+import { WARP_WHY } from './warp.js';
+import { REGION_GUIDE } from './regions.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
@@ -17,7 +19,10 @@ import { isRoomFrame } from './frame.js';
 // 8: the fictional strait is gone; an older host's exercise there would ask for a chart this station lacks.
 // 9: the Mediterranean as a shared sea: the set-up carries its voyage and the room's frame, and positions
 //    on the wire are in that frame, not the station's own (js/net/frame.js).
-export const NET_VERSION = 9;
+// 10: one clock on a shared sea (js/net/warp.js): a station asks for time warp and answers an ask
+//    (`b3d:warp`), the snapshots carry the ask; the weather may be the instructor's round one ship
+//    (js/net/regions.js), `b3d:wx` carrying those regions.
+export const NET_VERSION = 10;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -27,12 +32,15 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
-  sound: 'b3d:sound', sig: 'b3d:sig'
+  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp'
 });
 /** Sent by the host only: a station drops them from anyone else. */
 export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig]);
-/** Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat. */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound]);
+/**
+ * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
+ * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
+ */
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -105,7 +113,44 @@ export function decodeSnap(m) {
   const humans = m.h.map((r) => decodePose(r, true, true));
   const ai = m.a.map((r) => decodePose(r, false, true));
   if (humans.some((x) => !x || seatOf(x.id) === null) || ai.some((x) => !x || x.id < 0)) return null;
-  return { k: m.k, w: m.w, p: m.p === 1, r: m.r, humans, ai };
+  const out = { k: m.k, w: m.w, p: m.p === 1, r: m.r, humans, ai };
+  if (m.v !== undefined) {
+    const v = decodeWarpState(m.v);
+    if (!v) return null;
+    out.v = v;
+  }
+  return out;
+}
+
+/**
+ * The clock on a shared sea, as a snapshot carries it (`v`): the ask standing (its id, 0 for none, and
+ * the warp factor asked for, the seat that asked) and why the clock last went back to ×1 (WARP_WHY).
+ */
+export const encodeWarpState = ({ id = 0, want = 1, by = -1, why = '' } = {}) => [id, want, by + 1, Math.max(0, WARP_WHY.indexOf(why))];
+function decodeWarpState(v) {
+  if (!Array.isArray(v) || v.length !== 4 || !isInt(v[0], 0, 1e9) || !WARP_FACTORS.includes(v[1])) return null;
+  if (!isInt(v[2], 0, MAX_SEATS) || !isInt(v[3], 0, WARP_WHY.length - 1)) return null;
+  return { id: v[0], want: v[1], by: v[2] - 1, why: WARP_WHY[v[3]] };
+}
+
+/**
+ * `b3d:warp`, a station's say on the clock of a shared sea: an ask for warp factor `want`, a yes or no to
+ * ask `id`, or real time now (`slow`, with the ask `ask` standing as she had it, 0 for none); each with
+ * her sequence `seq` (her order of them). From the host, `ack`: her ask for real time `seq` heard.
+ */
+export function encodeWarp({ want, id, yes, slow, seq, ask = 0, ack } = {}) {
+  if (ack !== undefined) return { k: ack };
+  if (slow) return { s: 1, q: seq, x: ask };
+  if (id !== undefined) return { a: id, y: yes ? 1 : 0, q: seq };
+  return { w: want, q: seq };
+}
+export function decodeWarp(m) {
+  if (!m || typeof m !== 'object') return null;
+  if (m.k !== undefined) return isInt(m.k, 1, 1e9) ? { ack: m.k } : null;
+  if (!isInt(m.q, 1, 1e9)) return null;
+  if (m.s === 1) return isInt(m.x, 0, 1e9) ? { slow: true, seq: m.q, ask: m.x } : null;
+  if (m.a !== undefined) return isInt(m.a, 1, 1e9) && (m.y === 0 || m.y === 1) ? { id: m.a, yes: m.y === 1, seq: m.q } : null;
+  return WARP_FACTORS.includes(m.w) && m.w > 1 ? { want: m.w, seq: m.q } : null;
 }
 
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
@@ -113,8 +158,12 @@ export function decodeSnap(m) {
 export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
 /** `b3d:own` flags: her man overboard's state (MOB_CODES), and her run over. */
 export const ownFlags = ({ mob = 'idle', over = false } = {}) => Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
-export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0 }) {
+/** The most a station's report says she sees (nm): any more is as clear as the simulator's clearest. */
+export const SEES_MAX_NM = 30;
+/** `sees`: how far her bridge sees (nm), for the shared clock's stop as her visibility closes in. */
+export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags = 0, sees }) {
   return {
+    ...(Number.isFinite(sees) ? { v: clampInt(Math.min(sees, SEES_MAX_NM) * 100, 0, SEES_MAX_NM * 100) } : {}),
     n, k, s: encodePose(own, true),
     c: [
       clampInt(own.rudder ?? 0, -45, 45), clampInt(own.helm ?? 0, -45, 45), clampInt(own.telegraph ?? 0, -5, 5),
@@ -126,6 +175,7 @@ export function encodeOwn({ n, k, own, steerMode = 'hand', setHeading = 0, flags
 
 export function decodeOwn(m) {
   if (!m || typeof m !== 'object' || !isInt(m.n, 0, 2 ** 31) || !isInt(m.k, 0, 1e9) || !isInt(m.f, 0, 0xffff)) return null;
+  if (m.v !== undefined && !isInt(m.v, 0, SEES_MAX_NM * 100)) return null;
   const pose = decodePose(m.s, true);
   const c = m.c;
   if (!pose || !Array.isArray(c) || c.length !== 6) return null;
@@ -134,7 +184,7 @@ export function decodeOwn(m) {
     n: m.n, k: m.k, pose, flags: m.f,
     controls: {
       rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10,
-      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0
+      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0, sees: m.v === undefined ? null : m.v / 100
     }
   };
 }
@@ -334,7 +384,8 @@ export function decodeSetup(m) {
   if (!seats || !isInt(m.you, -1, MAX_SEATS - 1) || (m.you >= 0 && !seats.some((s) => s.seat === m.you))) return null;
   // The last weather inject's step, and the step its visibility began (setup's weather: 0).
   const wk = m.wk ?? 0, vk = m.vk ?? 0;
-  if (!isInt(wk, 0, m.k) || !isInt(vk, 0, wk)) return null;
+  // (An inject at step 0, paused, is on step 1: one ahead of the set-up's.)
+  if (!isInt(wk, 0, Math.max(1, m.k)) || !isInt(vk, 0, wk)) return null;
   if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
@@ -432,12 +483,25 @@ export function decodeDebrief(m) {
  * The weather as the instructor last set it, at host step `k`; its visibility since host step `vk` (a fog
  * bank closes in from then). Sent again every few seconds: a station takes none older than she has.
  */
-export const encodeWx = ({ visibility, sea, precip, k, vk = 0 }) => ({ visibility, sea, precip, k, vk });
+export const encodeWx = ({ visibility, sea, precip, k, vk = 0, regions = [] }) => ({
+  visibility, sea, precip, k, vk,
+  // The weather round one ship on a shared sea (js/net/regions.js): its centre to 1e-4°, radius, ids, steps.
+  ...(regions.length ? { r: regions.slice(-REGION_GUIDE.max).map((x) => [Math.round(x.lat * 1e4), Math.round(x.lon * 1e4), x.nm, x.visibility, x.sea, x.precip, x.k, x.vk]) } : {})
+});
+const decodeRegion = (x) => {
+  if (!Array.isArray(x) || x.length !== 8 || !isInt(x[0], -900000, 900000) || !isInt(x[1], -1800000, 1800000) || !isInt(x[2], 1, 200)) return null;
+  if (!own(VISIBILITY, x[3]) || !own(SEA_STATES, x[4]) || !own(PRECIP, x[5]) || !isInt(x[6], 0, 1e9) || !isInt(x[7], 0, x[6])) return null;
+  return { lat: x[0] / 1e4, lon: x[1] / 1e4, nm: x[2], visibility: x[3], sea: x[4], precip: x[5], k: x[6], vk: x[7] };
+};
 export function decodeWx(m) {
   if (!m || typeof m !== 'object' || !own(VISIBILITY, m.visibility) || !own(SEA_STATES, m.sea) || !own(PRECIP, m.precip) || !isInt(m.k, 0, 1e9)) return null;
   const vk = m.vk ?? 0;
   if (!isInt(vk, 0, m.k)) return null;
-  return { visibility: m.visibility, sea: m.sea, precip: m.precip, k: m.k, vk };
+  const out = { visibility: m.visibility, sea: m.sea, precip: m.precip, k: m.k, vk };
+  if (m.r === undefined) return out;
+  if (!Array.isArray(m.r) || m.r.length > REGION_GUIDE.max) return null;
+  out.regions = m.r.map(decodeRegion);
+  return out.regions.some((x) => !x) ? null : out;
 }
 
 /** The longest VHF call (characters). */
