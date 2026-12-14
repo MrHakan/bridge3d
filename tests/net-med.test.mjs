@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { loadMed } from '../js/areas/med.js';
 import { createSession } from '../js/sim.js';
 import { createProjection, frameShift } from '../js/chart/geo.js';
-import { MSG, decodeSetup, encodeSetup, seatId } from '../js/net/codec.js';
+import { MSG, decodeSetup, encodeSetup, encodeCmd, seatId } from '../js/net/codec.js';
 import { createNetHost, createNetStation, HOST_GONE_S } from '../js/net/session.js';
 import { rebaseFrame } from '../js/rebase.js';
 import { createSeats, SEAT_RESERVE_S } from '../js/net/seats.js';
@@ -43,10 +43,11 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   const hostArea = await loadMed({ fetchImpl: disk, voyage });
   const host = createNetHost(hostLink, { area: hostArea, areaId: 'med', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
   const x = { hub, hostLink, host, hostArea, ms: 0, stations: [] };
-  x.join = (id) => {
+  // `fetchImpl`: a station's own (her own tile cache, as each browser has), else the shared disk's.
+  x.join = (id, { fetchImpl = disk } = {}) => {
     const link = hub.guest(id);
     const st = createNetStation(link, { ship: 'ferry', loading: 'loaded', name: id }, { now: () => x.ms });
-    const s = { id, link, st, start: null, session: null, area: null, loading: false };
+    const s = { id, link, st, start: null, session: null, area: null, loading: false, fetchImpl, error: null };
     st.on('start', (v) => { s.start = v; });
     x.stations.push(s);
     st.tick(0.1, x.ms);
@@ -56,12 +57,14 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
   x.attach = async (s) => {
     if (s.session || !s.start || s.loading) return;
     s.loading = true;
-    s.area = await loadMed({ fetchImpl: disk, voyage: s.start.setup.vy });
-    // Her chart where her run begins (js/main.js startSession).
-    await chartAt(s.area, s.start.net);
+    s.area = await loadMed({ fetchImpl: s.fetchImpl, voyage: s.start.setup.vy, waitMs: 20 });
+    // Her chart where her run begins (js/main.js startSession); none made when it does not come.
+    try { await chartAt(s.area, s.start.net); } catch (err) { s.error = err; return; }
     s.firstProj = s.area.projection;
+    s.readyAtStart = s.area.basin.readyLL(...s.area.projection.toLatLon(0, 0));
     s.session = createSession(s.area, { seed: s.start.setup.seed, ...s.start.setup.opts, ship: 'ferry', net: s.start.net, ...MOVES });
-    s.st.attach(s.session);
+    const area = s.area;
+    s.st.attach(s.session, { prepare: (lat, lon) => area.prepareAt(lat, lon) });
   };
   x.begin = async () => {
     hub.flush();
@@ -75,7 +78,7 @@ async function sea({ seed = 31, voyage = VOYAGE } = {}) {
       x.ms += dt * 1000;
       x.hs.advance(dt);
       host.tick(dt);
-      for (const s of x.stations) { s.st.tick(dt, x.ms); if (s.session) s.session.advance(dt); else await x.attach(s); }
+      for (const s of x.stations) { s.st.tick(dt, x.ms); if (s.session) s.session.advance(dt); else if (!s.error) await x.attach(s); }
       hub.flush();
     }
     await settle();
@@ -183,8 +186,8 @@ test('shared sea: every station moves its own frame, and each sees the other whe
   assert.ok(seen > 0, 'some traffic to compare');
 });
 
-/** Whether there is land within `r` of (e, n): on its ring and half of it, every 45°, as the world looks. */
-const landNear = (area, e, n, r) => [r / 2, r].some((d) => [0, 45, 90, 135, 180, 225, 270, 315].some((b) => area.scenario.isLand(e + Math.sin(b * Math.PI / 180) * d, n + Math.cos(b * Math.PI / 180) * d)));
+/** Whether there is land within `r` of (e, n): on four rings out to it, every 10°, as the world looks. */
+const landNear = (area, e, n, r) => [0.25, 0.5, 0.75, 1].some((k) => Array.from({ length: 36 }, (_, i) => i * 10).some((b) => area.scenario.isLand(e + Math.sin(b * Math.PI / 180) * r * k, n + Math.cos(b * Math.PI / 180) * r * k)));
 
 test('shared sea: a station joining under way starts beside the fleet, not at the voyage\'s start', async () => {
   const x = await sea({ seed: 44 });
@@ -228,6 +231,61 @@ test('shared sea: a newcomer never starts within OFFSHORE_M of land, though the 
   assert.ok(!landNear(late.area, own.e, own.n, OFFSHORE_M), 'nor on her own chart');
 });
 
+/** A browser's own fetch: tiles `delay` ms late, or (`fail`) never. */
+const ownFetch = ({ delay = 0, fail = false } = {}) => async (url) => {
+  if (/\/t\/\d+-\d+\.bin$/.test(String(url))) {
+    if (fail) return { ok: false, status: 503 };
+    await new Promise((r) => setTimeout(r, delay));
+  }
+  return disk(url);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('shared sea: a late joiner on a cache of her own starts with her chart\'s tiles there, never on the overview alone', async () => {
+  const x = await sea({ seed: 47 });
+  await x.begin();
+  x.hs.setTelegraph(4);
+  await x.run(600);
+  // Tiles slower than the wait: asked for again until they come.
+  const late = x.join('slow', { fetchImpl: ownFetch({ delay: 60 }) });
+  for (let i = 0; i < 40 && !late.session && !late.error; i++) { await x.run(0.2); await sleep(20); }
+  assert.equal(late.error, null);
+  assert.ok(late.session && late.readyAtStart, 'her run made once the tiles round her start were here');
+  await x.run(5);
+  assert.notEqual(late.session.result?.kind, 'grounding', 'not aground in deep water');
+  assert.ok(late.area.depthAt(late.session.own.e, late.session.own.n) > 20, 'with the depth of her chart\'s tiles');
+});
+
+test('shared sea: a late joiner whose chart\'s tiles never come is told so, with no run made', async () => {
+  const x = await sea({ seed: 48 });
+  await x.begin();
+  const late = x.join('cut', { fetchImpl: ownFetch({ fail: true }) });
+  for (let i = 0; i < 20 && !late.session && !late.error; i++) { await x.run(0.2); await sleep(10); }
+  assert.equal(late.session, null);
+  assert.match(String(late.error?.message), /did not come/);
+});
+
+test('shared sea: a ship taken over far off is adopted once her chart is ready there', async () => {
+  const x = await sea({ seed: 49 });
+  const a = x.join('g0', { fetchImpl: ownFetch({ delay: 80 }) });
+  x.hub.flush();
+  await x.begin();
+  for (let i = 0; i < 40 && !a.session; i++) { await x.run(0.2); await sleep(20); }
+  assert.ok(a.session);
+  await x.run(2);
+  // The host gives her the con of a ship in the open Ionian (another tile): in the room's frame.
+  const room = a.start.net.frame.room, [e, n] = room.toEN(35.5, 16.5);
+  x.hostLink.send(MSG.cmd, encodeCmd({ kind: 'take', text: 'You have the con.', state: { k: 1, e, n, heading: 90, speed: 6, rot: 0, drift: [0, 0], telegraph: 3 } }), a.link.id);
+  await x.run(0.3);
+  const near = (s) => { const [la, lo] = s.session.projection.toLatLon(s.session.own.e, s.session.own.n); return Math.hypot(la - 35.5, lo - 16.5) < 0.02; };
+  assert.ok(!near(a), 'not yet: her chart there is still coming');
+  assert.equal(a.session.result, null);
+  for (let i = 0; i < 40 && !near(a); i++) { await x.run(0.2); await sleep(20); }
+  assert.ok(near(a), 'then hers');
+  await x.run(3);
+  assert.notEqual(a.session.result?.kind, 'grounding', 'not aground in deep water');
+});
+
 test('shared sea: a newcomer never starts off the chart, though the fleet is at its edge', async () => {
   const x = await sea({ seed: 46, voyage: 'free-gibraltar' });
   await x.begin();
@@ -253,11 +311,28 @@ test('shared sea: a station whose host has gone quiet ends her run, though her l
   await x.run(3);
   assert.equal(a.session.result, null);
   assert.deepEqual(shown.at(-1), { taken: 2 }, 'the list told what is taken');
-  // The host says nothing more; the other stations' reports keep netplay's link up (no net:down).
-  for (let t = 0; t < HOST_GONE_S - 1; t += 0.5) { x.ms += 500; a.st.tick(0.5, x.ms); a.session.advance(0.5); }
+  // The host says nothing more that is his snapshot (garbage under his name is not); the other
+  // stations' reports keep netplay's link up (no net:down).
+  for (let t = 0; t < HOST_GONE_S - 1; t += 0.5) {
+    x.ms += 500;
+    if (t % 2 === 0) a.link.emit(MSG.snap, { k: 'x' }, { id: a.link.hostId });
+    a.st.tick(0.5, x.ms); a.session.advance(0.5);
+  }
   assert.equal(a.session.result, null, 'not yet');
   for (let t = 0; t < 2; t += 0.5) { x.ms += 500; a.st.tick(0.5, x.ms); a.session.advance(0.5); }
   assert.equal(a.session.result?.kind, 'ended');
+});
+
+test('shared sea: her own page asleep past HOST_GONE_S is not the host\'s silence', async () => {
+  const x = await sea();
+  const a = x.join('g0');
+  x.hub.flush();
+  await x.begin();
+  await x.run(3);
+  // A laptop's lid shut 40 s: the host runs on, his snapshots wait for her page to wake.
+  for (let t = 0; t < HOST_GONE_S + 10; t += 0.5) { x.ms += 500; x.hs.advance(0.5); x.host.tick(0.5); }
+  a.st.tick(0.5, x.ms);
+  assert.equal(a.session.result, null, 'her first frame awake does not end her run');
 });
 
 test('shared sea: the host\'s set-up message names the voyage; another area\'s names none', async () => {

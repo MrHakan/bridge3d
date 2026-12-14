@@ -1887,7 +1887,9 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (!app.session || app.session === was) { leaveNet(); return; }
   const s = app.session;
   // Her debrief's summary goes to the instructor's table once her run is over.
-  net.station.attach(s, { summary: () => debriefSummary(s) });
+  // A ship she takes over under way far off: her chart ready round her first (a shared sea's).
+  const area = app.area;
+  net.station.attach(s, { summary: () => debriefSummary(s), prepare: (lat, lon) => area.prepareAt?.(lat, lon) ?? true });
   net.session = s;
   setPhase('run');
   if ($('#muster').open) $('#muster').close();
@@ -1978,8 +1980,9 @@ async function listExercise(on) {
     const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
     // Started or left while the list loaded: not listed after all.
     if (app.net !== net || !listable(net)) { listing?.stop(app.net === net ? 'started' : 'left'); return; }
-    // Started while the list's code loaded: under way after all.
-    if (shared) listing?.set?.({ running: net.host.phase === 'run' });
+    // Started while the list's code loaded: under way after all; and its first word has the seats a
+    // stranger could not have (one kept for a trainee who dropped).
+    if (shared) listing?.set?.({ running: net.host.phase === 'run', taken: net.host.seats.taken() });
     if (listing) status(shared ? `Exercise ${net.code} is in the site's open lobbies while it runs.` : `Exercise ${net.code} is in the site's open lobbies until it starts.`);
   } catch (err) {
     if (app.net === net) status(err.message, 'warning');
