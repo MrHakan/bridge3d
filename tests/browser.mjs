@@ -1493,11 +1493,15 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
     const [medBox, istBox] = [await page.locator('.area-card:has(input[value="med"])').boundingBox(), await page.locator('.area-card:has(input[value="istanbul"])').boundingBox()];
     assert.ok(medBox.x > istBox.x + istBox.width, 'the Mediterranean right of the overview');
-    // A single ship's for now: not offered to a multiplayer exercise (the choice falls back to a strait).
+    // A shared sea too: a multiplayer exercise's host picks its voyage; a station joining takes the host's.
     await page.selectOption('select[name="play"]', 'host');
-    assert.equal(await page.isDisabled('input[name="area"][value="med"]'), true);
-    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
+    assert.equal(await page.isDisabled('input[name="area"][value="med"]'), false);
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
+    assert.equal(await page.isVisible('select[name="voyage"]'), true);
+    await page.selectOption('select[name="play"]', 'join');
+    assert.equal(await page.isVisible('select[name="voyage"]'), false);
     await page.selectOption('select[name="play"]', 'solo');
+    await page.click('.area-card:has(input[value="istanbul"])');
     assert.equal(await page.isVisible('select[name="voyage"]'), false);
     await page.click('.area-card:has(input[value="med"])');
     assert.match(await page.textContent('#area-caption'), /whole Mediterranean.*not for navigation/);

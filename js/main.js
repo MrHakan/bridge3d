@@ -43,6 +43,7 @@ import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } fro
 import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
+import { chartAt } from './net/frame.js';
 import { SETUP_CHOICES } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
@@ -56,7 +57,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.17.1';
+export const APP_VERSION = '0.18.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -189,13 +190,8 @@ function buildSetup() {
     f.elements.room.disabled = play !== 'join';
     f.elements.seed.disabled = play === 'join';
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
-    // The Mediterranean is a single ship's for now (its frame moves with her, js/rebase.js), with its voyages.
-    const med = f.querySelector('input[name="area"][value="med"]');
-    if (med) {
-      med.disabled = play !== 'solo';
-      if (med.disabled && med.checked) f.elements.area.value = AREA_LIST.find((a) => !a.basin).id;
-    }
-    $('[data-med-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
+    // The Mediterranean's voyages: a single ship's, or a shared sea's that every ship starts on (js/net/frame.js).
+    $('[data-med-only]', f).hidden = play === 'join' || f.elements.area.value !== 'med';
     $('#area-caption').textContent = AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
@@ -233,22 +229,34 @@ function newRouteStats() {
   return { monitored: false, max: 0, maxAt: null, breach: null };
 }
 
-async function startSession(opts, { brief = false, net = null } = {}) {
+/**
+ * Makes and shows a run. `still()`: whether the run is still wanted once its chart has loaded (a
+ * station's exercise may end, or be left for another, while it loads); when not, nothing is touched
+ * and null is returned.
+ */
+async function startSession(opts, { brief = false, net = null, area: given = null, still = () => true } = {}) {
   status('Loading chart…');
-  // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js).
+  // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js). A
+  // shared sea's host gives the one its world is in (`given`): the two move together.
   const own = opts.area === 'med';
-  let area = own ? null : app.areas.get(opts.area);
+  let area = given ?? (own ? null : app.areas.get(opts.area));
   if (!area) {
     try {
       area = await loadArea(opts.area, { voyage: opts.voyage });
+      // A shared sea's station: her chart where her run begins, not at the voyage's start.
+      if (still()) await chartAt(area, net);
     } catch (err) {
       console.error(err);
+      // A chart of her own that came only in part is let go (its tiles and its listener).
+      if (own && area && area !== given) area.close?.();
+      if (!still()) return null;
       status(`Chart failed to load: ${err.message}`, 'error');
       $('#setup').showModal();
       return;
     }
     if (!own) app.areas.set(opts.area, area);
   }
+  if (!still()) { if (own && area !== given) area.close?.(); return null; }
   // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
   if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
   app.area = area;
@@ -1776,28 +1784,26 @@ function watchLink(net) {
 
 /** Opens a multiplayer exercise as its host (the instructor's station) and shows the muster. */
 async function hostExercise(data, turn = app.netTurn) {
-  // The Mediterranean moves its frame with her: a single ship's passage until the exercise can follow it.
-  if (data.area === 'med') {
-    status('The Mediterranean is a single ship\'s passage for now: choose Single ship to sail it.', 'warning');
-    $('#setup').showModal();
-    return;
-  }
   status('Opening the exercise…');
-  let area = app.areas.get(data.area);
+  // The Mediterranean's area is the exercise's own, on its voyage: the host's world and her run share it.
+  const own = data.area === 'med';
+  let area = own ? null : app.areas.get(data.area);
   try {
-    if (!area) { area = await loadArea(data.area); app.areas.set(data.area, area); }
+    if (!area) { area = await loadArea(data.area, { voyage: data.voyage }); if (!own) app.areas.set(data.area, area); }
   } catch (err) {
     if (turn !== app.netTurn) return;
     status(`Chart failed to load: ${err.message}`, 'error');
     $('#setup').showModal();
     return;
   }
-  if (turn !== app.netTurn) return;
+  // An area of the exercise's own that is not wanted after all: its tiles let go.
+  const unwanted = () => { if (own) area.close?.(); };
+  if (turn !== app.netTurn) { unwanted(); return; }
   let link;
   try { link = await hostRoom({ mode: data.net, onStatus: (m) => status(`Multiplayer: ${m}`) }); }
-  catch (err) { if (turn === app.netTurn) { status(err.message, 'error'); $('#setup').showModal(); } return; }
+  catch (err) { unwanted(); if (turn === app.netTurn) { status(err.message, 'error'); $('#setup').showModal(); } return; }
   // Another session was started while the room opened: this one is not wanted.
-  if (turn !== app.netTurn) { try { link.leave(); } catch { /* gone */ } return; }
+  if (turn !== app.netTurn) { unwanted(); try { link.leave(); } catch { /* gone */ } return; }
   const seed = data.seed ? Number(data.seed) >>> 0 : (Math.random() * 2 ** 32) >>> 0;
   const host = createNetHost(link, {
     area, areaId: data.area, seed, opts: netConditions(data),
@@ -1822,11 +1828,13 @@ async function hostExercise(data, turn = app.netTurn) {
 async function startNetExercise() {
   const net = app.net;
   if (!net?.host || net.host.phase !== 'muster') return;
-  // Netplay never sees this exercise start, so its open lobby listing is taken off here.
-  net.link.listing?.stop('started');
+  // Netplay never sees this exercise start, so its open lobby listing is taken off here; a shared sea's
+  // stays on while it runs (strangers join it under way), marked so.
+  if (!sharedSea(net)) net.link.listing?.stop('started');
+  else net.link.listing?.set?.({ running: true });
   $('#muster').close();
   // The set-up's options with the weather as the instructor left it in the muster.
-  await startSession({ ...net.opts, ...net.host.conditions }, { net: net.host.prepare() });
+  await startSession({ ...net.opts, ...net.host.conditions }, { net: net.host.prepare(), area: sharedSea(net) ? net.area : null });
   if (app.net !== net) return;
   net.session = app.session;
   net.host.begin(app.session);
@@ -1869,18 +1877,21 @@ async function joinExercise(data, turn = app.netTurn) {
 async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
-    ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed),
+    ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
     ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
-  await startSession(opts, { net: n });
-  // The exercise ended, refused her or was left while her chart loaded: the run made for it is over.
-  if (app.net !== net) { if (app.session && app.session !== was && !app.session.result) app.session.end('The multiplayer exercise is over.'); return; }
+  await startSession(opts, { net: n, still: () => app.net === net });
+  // The exercise ended, refused her or was left while her chart loaded: no run was made for it (nor is
+  // the run of any exercise she joined since touched).
+  if (app.net !== net) return;
   // Her chart failed to load: no run of hers to attach (startSession said why).
   if (!app.session || app.session === was) { leaveNet(); return; }
   const s = app.session;
   // Her debrief's summary goes to the instructor's table once her run is over.
-  net.station.attach(s, { summary: () => debriefSummary(s) });
+  // A ship she takes over under way far off: her chart ready round her first (a shared sea's).
+  const area = app.area;
+  net.station.attach(s, { summary: () => debriefSummary(s), prepare: (lat, lon) => (area.basin?.readyLL?.(lat, lon) ? true : area.prepareAt?.(lat, lon) ?? true) });
   net.session = s;
   setPhase('run');
   if ($('#muster').open) $('#muster').close();
@@ -1897,6 +1908,8 @@ function leaveNet() {
   resetVhf();
   net.link.listing?.stop('left');
   (net.host ?? net.station).close();
+  // A shared sea's area the host's run never took up (left in the muster): its tiles let go.
+  if (sharedSea(net) && net.area !== app.area) net.area.close?.();
   try { net.link.leave(); } catch (err) { console.warn('[net] leave', err); }
   // A run that was the exercise's is over where it is: alone, with no referee, it can't go on (the
   // debrief still has it).
@@ -1948,7 +1961,9 @@ function paintMuster() {
   $('#muster-list').disabled = !!net.listingBusy;
 }
 
-const listable = (net) => !!net?.host && net.mode === 'auto' && net.host.phase === 'muster';
+/** A sea whose frame moves with each ship (the Mediterranean, js/net/frame.js): its lobby stays open while it runs. */
+const sharedSea = (net) => !!net?.host && !!net.area?.scenario?.rebases;
+const listable = (net) => !!net?.host && net.mode === 'auto' && (net.host.phase === 'muster' || (sharedSea(net) && !net.host.ended));
 
 /** Puts the host's exercise on the site's open lobby list, or takes it off. */
 async function listExercise(on) {
@@ -1962,10 +1977,15 @@ async function listExercise(on) {
   net.listingBusy = true;
   paintMuster();
   try {
-    const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor' });
+    // A shared sea's listing stays when every seat is taken ("Full"), and says once it is under way.
+    const shared = sharedSea(net);
+    const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
     // Started or left while the list loaded: not listed after all.
     if (app.net !== net || !listable(net)) { listing?.stop(app.net === net ? 'started' : 'left'); return; }
-    if (listing) status(`Exercise ${net.code} is in the site's open lobbies until it starts.`);
+    // Started while the list's code loaded: under way after all; and its first word has the seats a
+    // stranger could not have (one kept for a trainee who dropped).
+    if (shared) listing?.set?.({ running: net.host.phase === 'run', taken: net.host.seats.taken() });
+    if (listing) status(shared ? `Exercise ${net.code} is in the site's open lobbies while it runs.` : `Exercise ${net.code} is in the site's open lobbies until it starts.`);
   } catch (err) {
     if (app.net === net) status(err.message, 'warning');
   } finally {
@@ -2210,7 +2230,7 @@ function bindInstructor() {
       instructor.selected = instructor.selected === seat ? null : seat;
     } else if (b.id === 'ov-end') {
       if (!confirm('End the exercise for every ship? Each run is over and its debrief comes back here.')) return;
-      if (host.end()) status('You ended the exercise: the debriefs come in.');
+      if (host.end()) { app.net.link.listing?.stop('ended'); status('You ended the exercise: the debriefs come in.'); }
     } else return;
     paintInstructor(true);
   });

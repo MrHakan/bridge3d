@@ -399,6 +399,21 @@ async function openData(base, fetchImpl, { waitMs, expireMs }) {
       const j = Math.floor(y), i = Math.floor(x), fy = y - j, fx = x - i;
       return (block(j, i) * (1 - fx) + block(j, i + 1) * fx) * (1 - fy) + (block(j + 1, i) * (1 - fx) + block(j + 1, i + 1) * fx) * fy;
     },
+    /**
+     * Whether the tiles within `m` metres of a latitude and longitude are here (where the chart has
+     * tiles at all): until they are, only the overview's coarse, shoal-side heights are.
+     */
+    readyLL(lat, lon, m = 2000) {
+      const dLat = m / 110574, dLon = m / (111320 * Math.max(0.1, Math.cos(lat * Math.PI / 180)));
+      for (const la of [lat - dLat, lat + dLat]) {
+        for (const lo of [lon - dLon, lon + dLon]) {
+          const r = Math.floor(la - LAT0), c = Math.floor(lo - LON0);
+          if (r < 0 || r >= TR || c < 0 || c >= TC || squares[r * TC + c] !== 2) continue;
+          if (!tiles.has(r * TC + c)) return false;
+        }
+      }
+      return true;
+    },
     /** Whether the chart covers a latitude and longitude: the basin's water and the land within some 5 km of it. */
     coversLL(lat, lon) {
       const J = Math.floor((lat - LAT0) * OV), I = Math.floor((lon - LON0) * OV);
@@ -523,8 +538,8 @@ function alongRoute(plan, lat, lon) {
  * The Mediterranean's area for a session (js/areas/areas.js `loadArea('med')`): its data, then `begin` with
  * a voyage before the session is made. Every area object is a session's own; the data and tiles are shared.
  */
-export async function loadMed({ base = 'data/med/', fetchImpl = globalThis.fetch, voyage = MED_VOYAGES[0].id } = {}) {
-  const data = await loadMedData({ base, fetchImpl });
+export async function loadMed({ base = 'data/med/', fetchImpl = globalThis.fetch, voyage = MED_VOYAGES[0].id, waitMs } = {}) {
+  const data = await loadMedData({ base, fetchImpl, ...(waitMs ? { waitMs } : {}) });
   const area = createMedArea(data);
   await area.begin(voyage);
   return area;
@@ -794,13 +809,44 @@ export function createMedArea(data) {
       refresh();
       return area;
     },
+    /**
+     * Her frame and window moved to (lat, lon) before her run begins there, the tiles round it fetched
+     * first: a shared sea's station that joins under way, far from the voyage's start (js/net/frame.js).
+     */
+    async moveTo(lat, lon) {
+      const to = rebaseFrame(lat, lon);
+      if (!to) return area;
+      setFrame(to);
+      area.projection = to;
+      if (voyage?.route) area.plannedTrack = trackIn(to);
+      // Her run never begins on the overview alone: it would have her aground in deep water.
+      if (!(await fetchRound(lat, lon, area))) throw new Error('the chart round her start did not come');
+      refresh();
+      return area;
+    },
+    /**
+     * The tiles round where she is about to be (a ship she takes over under way), fetched without moving
+     * her frame: true once they are here, false when they did not come.
+     */
+    prepareAt: (lat, lon) => fetchRound(lat, lon, ahead),
     /** Her session is over: no more tiles for her, nor drawing. */
     close() {
       unlisten?.();
       unlisten = null;
       data.release(area);
+      data.release(ahead);
     }
   };
+  /** Where she is about to be: its tiles kept as the window of its own. */
+  const ahead = {};
+  /** The tiles round (lat, lon) as `owner`'s window, asked for again (up to three times) until they are here. */
+  async function fetchRound(lat, lon, owner) {
+    for (let i = 0; i < 3; i++) {
+      await data.want(lat, lon, MED_GUIDE.near, owner);
+      if (data.readyLL(lat, lon)) return true;
+    }
+    return false;
+  }
   /** The voyage's waypoints in a frame, [e0, n0, e1, n1, …] (js/route.js `laneRoute`). */
   const trackIn = (to) => { const m = metresPerDegree(to.lat0); return voyage.route.flatMap(([la, lo]) => [(lo - to.lon0) * m.lon, (la - to.lat0) * m.lat]); };
   return area;

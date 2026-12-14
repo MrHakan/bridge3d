@@ -398,7 +398,7 @@ test('net link: room codes, invite links, where netplay is, and a netplay of ano
   } finally { globalThis.Netplay = was; }
 });
 
-test('net link: an exercise on the site\'s open lobby list: its area and the host\'s name, while it musters', async () => {
+test('net link: an exercise on the site\'s open lobby list: its area and the host\'s name, while it musters (a shared sea\'s while it runs)', async () => {
   const was = globalThis.Netplay;
   const calls = [];
   const L = { announce(s, opts) { calls.push({ options: { ...s.gameOptions }, opts }); return (s.listing = { stop() { s.listing = null; } }); } };
@@ -409,10 +409,13 @@ test('net link: an exercise on the site\'s open lobby list: its area and the hos
     const l = link();
     const listing = await listRoom(l, { area: 'canakkale', name: 'Capt Demo' });
     assert.equal(listing, l.listing);
-    assert.deepEqual(calls, [{ options: { area: 'canakkale' }, opts: { name: 'Capt Demo' } }]);
+    assert.deepEqual(calls, [{ options: { area: 'canakkale' }, opts: { name: 'Capt Demo', keepFull: false, running: false } }]);
+    // A shared sea's stays on the list full, and shows it under way.
+    await listRoom(link(), { area: 'med', name: 'Capt Demo', keepFull: true, running: true });
+    assert.deepEqual(calls[1], { options: { area: 'med' }, opts: { name: 'Capt Demo', keepFull: true, running: true } });
     // A room that is not (or no longer) a host's open lobby is not listed.
     for (const o of [{ isHost: false }, { alive: false }, { state: 'game' }]) assert.equal(await listRoom(link(o), { area: 'istanbul' }), null);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     lobbies = () => Promise.reject(new Error('the open lobby list did not load'));
     await assert.rejects(listRoom(link(), {}), /^Error: The open lobby list could not be reached: The open lobby list did not load\.$/);
   } finally { globalThis.Netplay = was; }

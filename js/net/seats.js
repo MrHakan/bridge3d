@@ -5,12 +5,15 @@ import { aisText } from '../ais.js';
 import { MAX_SEATS, seatId } from './codec.js';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** A trainee who dropped keeps her ship this long (s) before a newcomer to a full exercise may take it. */
+export const SEAT_RESERVE_S = 120;
 
 /**
- * @param {{seed:number, mid?:number, max?:number}} opts `mid`: the area's maritime identification digits
- *   (the trainees' ships are under the local flag).
+ * @param {{seed:number, mid?:number, max?:number, now?:() => number, reserveS?:number}} opts `mid`: the area's
+ *   maritime identification digits (the trainees' ships are under the local flag). `reserveS`: how long
+ *   (s of `now`, the host's clock) a dropped trainee's ship waits for her before a newcomer may take it.
  */
-export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
+export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, reserveS = 0 }) {
   const rng = mulberry32((seed ^ 0x5ea75) >>> 0);
   const seats = [];
   const used = { mmsi: new Set(), call: new Set(), name: new Set() };
@@ -27,6 +30,9 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
     s.takes = (s.takes ?? 0) + 1;
     return s;
   }
+
+  /** A ship the host steers that a newcomer may take: none whose trainee may still come back for her. */
+  const takeable = (x) => x.state === 'bot' && (!(x.lastPeer != null || x.rejoinHash) || now() - (x.botAt ?? -Infinity) >= reserveS);
 
   function identity(seat, wanted) {
     let mmsi;
@@ -48,7 +54,8 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
     barred: (peer) => barred.has(peer),
     /**
      * Seats a peer. In order: her seat if she has one; the seat she dropped from, when the same link
-     * comes back; a free seat; and in a full exercise the ship the host has steered longest. Returns the
+     * comes back; a free seat; and in a full exercise the ship the host has steered longest (once her
+     * own trainee's `reserveS` to come back for her is up). Returns the
      * seat (its `takes` counts the times a trainee took a ship already under way), or null when full.
      * `ship` and `loading` are the set-up's ids; `name` her ship's name.
      */
@@ -61,13 +68,21 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
       // A seat left in the muster is free again, under a new identity.
       const free = seats.find((x) => x.state === 'free');
       if (!free && seats.length >= max) {
-        const bot = seats.filter((x) => x.state === 'bot').sort((a, b) => a.botSince - b.botSince)[0];
+        const bot = seats.filter(takeable).sort((a, b) => a.botSince - b.botSince)[0];
         return bot ? take(bot, peer, rejoinHash) : null;
       }
       const seat = free ? free.seat : seats.length;
       const s = { seat, id: seatId(seat), peer, role, ship, loading, state: 'human', rejoinHash, ...identity(seat, name) };
       seats[seat] = s;
       return s;
+    },
+    /**
+     * The seats a newcomer could not have now, of `max`: the people's, and the ships kept for a trainee
+     * who may come back or out of the exercise. What the open lobby list shows taken.
+     */
+    taken() {
+      const open = (max - seats.length) + seats.filter((x) => x.state === 'free' || takeable(x)).length;
+      return Math.max(0, max - open);
     },
     /** A trainee leaves the muster, before the exercise: her seat is free for the next. */
     leave(peer) {
@@ -90,6 +105,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS }) {
       if (refused) { barred.add(peer); if (s.rejoinHash) barredHashes.add(s.rejoinHash); s.rejoinHash = null; }
       s.peer = null;
       s.botSince = ++botClock;
+      s.botAt = now();
       return s;
     },
     /**

@@ -220,7 +220,10 @@ export function createSession(area, opts = {}) {
   const keel = loadingCondition(spec, o.loading, area.waterDensity ?? scenario.waterDensity ?? RHO_SW);
   spec.designT = spec.T;
   spec.T = Math.round(keel.mean * 100) / 100;
-  const own = createOwnShip(spec, net?.start ?? scenario.start(spec));
+  // On a shared sea whose frame moves (js/net/frame.js) the host's positions are in the room's frame:
+  // hers, from her start on, in her own.
+  net?.frame?.follow(area.projection);
+  const own = createOwnShip(spec, net?.start ? (net.frame?.in(net.start) ?? net.start) : scenario.start(spec));
   own.id = -1;
   own.status = 'underway';
   own.entryId = colregEntryId(spec, own.status);
@@ -808,18 +811,21 @@ export function createSession(area, opts = {}) {
     // before the first position is touched.
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth]) shiftDeep(root, T, seen);
+    // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     scenario.rebase?.(T, to);
     s.projection = to;
+    net?.frame?.follow(to);
     s.frameRev++;
     for (const f of s.onRebase) f(T, to);
     return T;
   };
   // A rebasing area (its scenario's `rebases`: nothing of it fixed to the frame) moves the frame once she
-  // is the guide's distance from its origin, or a set-up's `rebaseM`. Not in a multiplayer exercise,
-  // whose stations share the host's frame, nor with a fishing fleet, whose agents keep their own.
-  const rebases = !net && !agents && !!scenario.rebases;
+  // is the guide's distance from its origin, or a set-up's `rebaseM`. In a multiplayer exercise only on a
+  // sea whose wire is in the room's frame (js/net/frame.js), each station moving its own; never with a
+  // fishing fleet, whose agents keep their own.
+  const rebases = (!net || !!net.frame?.moves) && !agents && !!scenario.rebases;
   const rebaseM = rebases ? o.rebaseM ?? REBASE_GUIDE.radiusM : 0;
   /** Whether this session's frame can move (the 3D window places the camera first where it does). */
   s.movingFrame = rebases;
