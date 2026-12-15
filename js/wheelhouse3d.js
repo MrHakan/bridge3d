@@ -402,6 +402,8 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const props = [];
   return {
     group,
+    /** The console's displays (js/console-displays.js): a close-up paints the one looked at in detail. */
+    instruments,
     glass: Object.freeze(glass),
     get props() { return props.length; },
     /**

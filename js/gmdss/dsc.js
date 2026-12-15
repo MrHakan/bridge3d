@@ -35,7 +35,8 @@ export const DSC_GUIDE = Object.freeze({
   cancelS: 300,               // a false alert cancelled within 5 minutes (this simulator's guide: "at once")
   posAgeS: 4 * 3600,          // a position older than 4 h is flagged (ITU-R M.493)
   posTolNm: 1, posTimeS: 600, // a position entered by hand: within 1 NM, its time within 10 min, within 10 min
-  rangeNm: 35                 // a coast station's VHF range from a ship's antenna (this simulator's; in the Mediterranean each site's listed range)
+  rangeNm: 35,                // a coast station's VHF range from a ship's antenna (this simulator's; in the Mediterranean each site's listed range)
+  shipRangeNm: 25             // ship to ship in a multiplayer exercise, both antennas some 20–30 m up (this simulator's)
 });
 
 /** The natures of distress (ITU-R M.493, the set's menu). */
@@ -147,7 +148,8 @@ export function createDsc({
 }) {
   const rng = mulberry32((seed ^ 0xd5c1) >>> 0);
   const between = ([a, b]) => a + rng() * (b - a);
-  const id = { ...satcIdentity(seed, identity), mmsi: dscMmsi(seed, identity) };
+  // A multiplayer seat's MMSI is her AIS one: the set and the transponder are one ship's.
+  const id = { ...satcIdentity(seed, identity), mmsi: identity.mmsi ? String(identity.mmsi).padStart(9, '0') : dscMmsi(seed, identity) };
   const date = satcDate(seed);
   const atl = areaId === 'imazu' || at.lon < -10;
   // The Mediterranean basin: who keeps the watch in her waters (js/gmdss/med-services.js), its coast
@@ -176,11 +178,19 @@ export function createDsc({
     alarm: false, alarmAck: false,
     rev: 0,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
-    setChannel, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step,
+    setChannel, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step, fromNet,
     // What she sends goes to these too (js/vts.js listens for its reports), and they can be heard through `hear`.
-    listeners: [], hear: null, vtsTemplate: null, vtsLabel: null
+    listeners: [], hear: null, vtsTemplate: null, vtsLabel: null,
+    // A multiplayer exercise's radio (js/main.js): what she sends on the air ({ text, ch } or { text, dsc }).
+    out: null
   };
   const bump = () => { dsc.rev++; };
+  /** A DSC call she sends: in the set's log, and on the air to the other ships of a multiplayer exercise. */
+  const send = (m, wire) => {
+    dsc.tx.push(m);
+    if (wire) dsc.out?.({ text: `DSC ${m.text}`, dsc: { mmsi: id.mmsi, ...wire } });
+  };
+  const alertWire = (d) => ({ kind: 'distress', cat: 'distress', to: 'all', nat: d.nature, lat: d.lat, lon: d.lon, utc: Math.floor(((d.posUtc % 86400) + 86400) % 86400) });
   const heard = (from, text, { ch = 16 } = {}) => {
     // Heard on the loudspeaker only with the set on that channel.
     if (dsc.channel !== ch) return false;
@@ -268,7 +278,7 @@ export function createDsc({
       ackAt: null, ackBy: null, cs: inRange(dsc.nav) ? cs : null, csAckAt: inRange(dsc.nav) ? clock() + between([60, 90]) : null,
       cancelledAt: null, voiceCancelAt: null, voiceCancel: null, maydayAt: null
     };
-    dsc.tx.push({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress', text: `DISTRESS ${DSC_NATURES[dsc.distress.nature].toUpperCase()} ${dscPos(p.lat, p.lon)} ${hhmm(p.utc)} UTC` });
+    send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress', text: `DISTRESS ${DSC_NATURES[dsc.distress.nature].toUpperCase()} ${dscPos(p.lat, p.lon)} ${hhmm(p.utc)} UTC` }, alertWire(dsc.distress));
     warn(`${byMistake ? 'distress alert sent by mistake' : 'distress alert sent'} (${DSC_NATURES[dsc.distress.nature]}), ${dscPos(p.lat, p.lon)}.`);
     bump();
     return true;
@@ -279,7 +289,7 @@ export function createDsc({
     const d = dsc.distress;
     if (over() || !d || d.cancelledAt !== null) return false;
     d.cancelledAt = clock();
-    dsc.tx.push({ at: clock(), utc: hhmm(dsc.utc()), kind: 'cancel', text: `DISTRESS SELF-CANCEL ${id.mmsi}` });
+    send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'cancel', text: `DISTRESS SELF-CANCEL ${id.mmsi}` }, { ...alertWire(d), kind: 'cancel' });
     dsc.channel = 16;
     note(`distress alert self-cancelled; RT on channel 16.`);
     bump();
@@ -305,6 +315,7 @@ export function createDsc({
     if (over() || !t) return null;
     const m = { at: clock(), utc: hhmm(dsc.utc()), from: id.name, text: t, ch: dsc.channel, own: true };
     dsc.rtLog.push(m);
+    dsc.out?.({ text: t, ch: dsc.channel });
     record?.event(clock(), 'note', `VHF ch ${dsc.channel}, ${id.name}: ${t}`);
     bump();
     for (const fn of dsc.listeners) fn(m);
@@ -334,7 +345,8 @@ export function createDsc({
   function call({ to = 'all', category = 'safety', channel = 16 } = {}) {
     if (over() || !DSC_CATEGORIES[category]) return null;
     const m = { at: clock(), utc: hhmm(dsc.utc()), kind: to === 'all' ? 'all ships' : 'individual', to, category, channel, text: `${to === 'all' ? 'ALL SHIPS' : `TO ${to}`} ${category.toUpperCase()} CH ${channel}` };
-    dsc.tx.push(m);
+    // On the air to the other ships (not one to the coast station: that is this simulator's).
+    send(m, to === 'all' || (/^\d{9}$/.test(to) && to !== cs?.mmsi) ? { kind: to === 'all' ? 'all' : 'individual', cat: category, to, ch: channel } : null);
     note(`${m.kind} call, ${DSC_CATEGORIES[category]}, to ${to === 'all' ? 'all ships' : to}, working channel ${channel}.`);
     if (cs && to === cs.mmsi && inRange(dsc.nav)) {
       later(between([20, 40]), () => {
@@ -350,6 +362,15 @@ export function createDsc({
   function dscAck(u) {
     const m = dsc.rx.find((x) => x.uid === u && x.category === 'distress');
     const c = dsc.casualty;
+    if (!over() && m?.net && m.kind === 'distress') {
+      // Another ship's alert in a multiplayer exercise: the acknowledgement goes to her (and stops her repeats).
+      m.dscAckAt ??= clock();
+      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${m.mmsi}` },
+        { kind: 'ack', cat: 'distress', to: m.of ?? m.mmsi, of: m.of ?? m.mmsi, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
+      warn(`DSC acknowledgement of ${m.from}'s distress alert sent (a coast station's or RCC's to send).`);
+      bump();
+      return true;
+    }
     if (over() || !m || !c) return false;
     if (c.dscAckAt === null) c.dscAckAt = clock();
     dsc.tx.push({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${c.mmsi}` });
@@ -362,6 +383,14 @@ export function createDsc({
   function dscRelay(u) {
     const m = dsc.rx.find((x) => x.uid === u && x.category === 'distress');
     const c = dsc.casualty;
+    if (!over() && m?.net && m.kind === 'distress') {
+      m.relayAt ??= clock();
+      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress relay', text: `DISTRESS RELAY ALL SHIPS ${m.mmsi}` },
+        { kind: 'relay', cat: 'distress', to: 'all', of: m.of ?? m.mmsi, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
+      warn(`all-ships DSC distress relay of ${m.from}'s alert sent.`);
+      bump();
+      return true;
+    }
     if (over() || !m || !c) return false;
     if (c.relayAt === null) c.relayAt = clock();
     dsc.tx.push({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress relay', text: `DISTRESS RELAY ALL SHIPS ${c.mmsi}` });
@@ -377,6 +406,61 @@ export function createDsc({
     dsc.pos = { source: 'manual', lat: p.lat, lon: p.lon, utc: t, manualAt: clock(), manual: { ...p, utc: t, trueLat: dsc.nav.lat, trueLon: dsc.nav.lon, trueUtc: dsc.utc() } };
     note(`position entered by hand: ${dscPos(p.lat, p.lon)} at ${hhmm(t)} UTC.`);
     bump();
+    return true;
+  }
+
+  /**
+   * A call from another ship of a multiplayer exercise (js/net/codec.js `decodeVhf`): heard within VHF range
+   * of where she was (DSC_GUIDE.shipRangeNm). On the RT, on the loudspeaker with the set on its channel; a
+   * DSC call, in the Received list: her distress alert (and its relay) sounds the alarm, its self-cancel
+   * silences it, an acknowledgement of her own alert stops its repeats. False when the set does not hear it.
+   */
+  function fromNet({ from, text, ch, dsc: c, at }) {
+    if (over() || (at && distNm({ lat: at[0], lon: at[1] }, dsc.nav) > DSC_GUIDE.shipRangeNm)) return false;
+    if (!c) return ch !== undefined && heard(from, text, { ch });
+    if (c.mmsi === id.mmsi) return false;
+    const nature = DSC_NATURES[c.nat] ? c.nat : 'undesignated';
+    const where = Number.isFinite(c.lat) ? `${dscPos(c.lat, c.lon)}${c.utc !== undefined ? ` ${hhmm(c.utc)} UTC` : ''}` : 'NO POSITION';
+    const alert = { category: 'distress', from, mmsi: c.mmsi, nature, lat: c.lat, lon: c.lon, posUtcS: c.utc, net: true };
+    if (c.kind === 'distress') {
+      const again = dsc.rx.some((m) => m.net && m.kind === 'distress' && m.mmsi === c.mmsi);
+      rxCall({ ...alert, kind: 'distress', text: `DISTRESS ${c.mmsi} ${from}${again ? ' (REPEATED)' : ''}, ${DSC_NATURES[nature].toUpperCase()}, ${where}, TELEPHONY` });
+      if (!again) warn(`distress alert received from ${from} (${DSC_NATURES[nature]}), ${where}.`);
+      return true;
+    }
+    if (c.kind === 'cancel') {
+      rxCall({ ...alert, kind: 'cancel', text: `DISTRESS SELF-CANCEL ${c.mmsi} ${from}, ALERT OF ${where}` });
+      // Her alert was the one sounding: the set falls quiet.
+      const last = dsc.rx.filter((m) => m.kind === 'distress').at(-1);
+      if (dsc.alarm && last?.mmsi === c.mmsi) { dsc.alarm = false; bump(); }
+      note(`${from}'s distress alert self-cancelled.`);
+      return true;
+    }
+    if (c.kind === 'relay') {
+      rxCall({ ...alert, kind: 'distress', relay: true, of: c.of, text: `DISTRESS RELAY FROM ${c.mmsi} ${from}, FOR ${c.of ?? 'UNKNOWN'}, ${DSC_NATURES[nature].toUpperCase()}, ${where}, TELEPHONY` });
+      warn(`distress relay received from ${from}${c.of ? ` for ${c.of}` : ''}.`);
+      return true;
+    }
+    if (c.kind === 'ack') {
+      const d = dsc.distress;
+      if (c.of === id.mmsi && d && d.cancelledAt === null) {
+        // Her own alert acknowledged: the set stops repeating it and goes to 16.
+        if (d.ackAt === null) { d.ackAt = clock(); d.ackBy = from; }
+        rxCall({ category: 'distress', self: true, from, mmsi: c.mmsi, kind: 'ack', net: true, text: `DISTRESS ACKNOWLEDGEMENT, ${id.name} ${id.mmsi}, ${DSC_NATURES[d.nature].toUpperCase()}, ${dscPos(d.lat, d.lon)}` });
+        dsc.channel = 16;
+        note(`distress alert acknowledged by ${from}; RT on channel 16.`);
+        bump();
+        return true;
+      }
+      rxCall({ ...alert, kind: 'ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${c.of ?? c.to} FROM ${c.mmsi} ${from}, ${where}` });
+      return true;
+    }
+    // An all-ships call, or an individual one to her MMSI (another's is not hers to hear).
+    if (c.kind === 'individual' && c.to !== id.mmsi) return false;
+    const cat = DSC_CATEGORIES[c.cat] ? c.cat : 'routine';
+    rxCall({ category: cat, kind: c.kind === 'all' ? 'all ships' : 'individual', from, mmsi: c.mmsi, channel: c.ch, net: true,
+      text: `${c.kind === 'all' ? 'ALL SHIPS' : `TO ${id.mmsi}`} ${cat.toUpperCase()} FROM ${c.mmsi} ${from}${c.ch ? `, WORKING CH ${c.ch}` : ''}` });
+    note(`${c.kind === 'all' ? 'all-ships' : 'individual'} ${DSC_CATEGORIES[cat]} call from ${from}${c.ch ? `, working channel ${c.ch}` : ''}.`);
     return true;
   }
 
@@ -412,7 +496,7 @@ export function createDsc({
       } else if (t >= d.nextAt) {
         d.alerts++;
         d.nextAt = t + between(DSC_GUIDE.repeatS);
-        dsc.tx.push({ at: t, utc: hhmm(dsc.utc()), kind: 'distress', text: `DISTRESS (REPEATED) ${DSC_NATURES[d.nature].toUpperCase()}` });
+        send({ at: t, utc: hhmm(dsc.utc()), kind: 'distress', text: `DISTRESS (REPEATED) ${DSC_NATURES[d.nature].toUpperCase()}` }, alertWire(d));
         note(`distress alert repeated (${d.alerts}).`);
         bump();
       }

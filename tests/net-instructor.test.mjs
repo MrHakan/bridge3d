@@ -106,7 +106,7 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.equal(decodeDebrief({ result: { kind: 'success', text: 'x', p: 2 } }), null);
   assert.equal(decodeDebrief({ result: { kind: 'mob-lost', text: 'x', p: 1 } }).result.passage, undefined);
   // A station of the protocol before it (whose debrief never says so) is told to reload, not seated.
-  assert.equal(NET_VERSION, 11);
+  assert.equal(NET_VERSION, 12);
   assert.deepEqual(decodeHello({ v: 10, ship: 'ferry', loading: 'loaded', name: '' }), { mismatch: true });
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
@@ -171,6 +171,20 @@ test('instructor wire: debrief summary, weather inject and VHF calls are checked
   const heard = decodeVhf(wire(encodeVhf({ seat: 2, from: 'Sea Cat', text: 'What are your intentions?', k: 12 })));
   assert.equal(heard.from, 'SEA CAT', 'under her AIS name');
   assert.equal(heard.seat, 2);
+  assert.equal(heard.ch, undefined, 'the VHF window\'s call: no set channel');
+
+  // A GMDSS set's calls: its RT channel, a DSC call, where she is.
+  const alert = { kind: 'distress', cat: 'distress', mmsi: '271000001', to: 'all', nat: 'fire', lat: 41.0123456, lon: 29.01, utc: 34200 };
+  const said = decodeSay(wire(encodeSay({ text: 'DSC DISTRESS', dsc: alert, at: [41.01, 29.02] })));
+  assert.deepEqual(said.dsc, { ...alert, lat: 41.01235 });
+  assert.deepEqual(said.at, [41.01, 29.02]);
+  assert.equal(decodeSay(wire(encodeSay({ text: 'MAYDAY', ch: 16 }))).ch, 16);
+  const vhf = decodeVhf(wire(encodeVhf({ seat: 1, from: 'g1', text: 'DSC DISTRESS', k: 3, dsc: said.dsc, at: said.at })));
+  assert.equal(vhf.dsc.mmsi, '271000001');
+  for (const bad of [{ ch: 0 }, { ch: 89 }, { dsc: { ...alert, kind: 'hello' } }, { dsc: { ...alert, mmsi: '27100' } }, { dsc: { ...alert, to: 'some' } },
+    { dsc: { ...alert, lat: 91 } }, { dsc: { ...alert, utc: 86400 } }, { dsc: { ...alert, nat: 'Fire!' } }, { dsc: { ...alert, of: 12 } }, { at: [41, 'x'] }, { at: [41] }]) {
+    assert.equal(decodeSay({ text: 'x', ...bad }), null, JSON.stringify(bad));
+  }
 });
 
 test('instructor: a weather inject reaches every station\'s run, and a station that starts later starts in it', () => {
@@ -240,6 +254,56 @@ test('instructor: VHF calls go to every station under the caller\'s ship\'s name
   assert.equal(a.heard.at(-1).from, 'INSTRUCTOR');
   assert.equal(x.heard.at(-1).from, 'INSTRUCTOR', 'the instructor hears her own call');
   assert.equal(x.host.say('   '), false, 'no empty call');
+});
+
+test('instructor: the GMDSS sets on the air: each ship\'s MMSI her AIS one, a distress alert, its RT MAYDAY and an acknowledgement between ships, in VHF range', () => {
+  const x = exercise();
+  const a = x.join('Sea Cat'), b = x.join('g1');
+  x.begin();
+  x.run(2);
+  // Every set's identity is her seat's: MMSI as on AIS, and IMO and Inmarsat numbers of her own.
+  const seats = [x.hs, a.session, b.session];
+  const mmsis = seats.map((s) => s.dsc.id.mmsi);
+  assert.equal(new Set(mmsis).size, 3, mmsis.join());
+  assert.equal(a.session.dsc.id.mmsi, String(a.st.seat.mmsi).padStart(9, '0'));
+  assert.equal(new Set(seats.map((s) => s.satc.id?.imn ?? s.satc.identity?.imn)).size, 3, 'an Inmarsat mobile number each');
+  // What a station's set sends goes through the host to every set, as main.js wires it (radioOn).
+  const wire = (s, st) => { s.dsc.out = (m) => st.say({ ...m, at: [s.dsc.nav.lat, s.dsc.nav.lon] }); };
+  const hear = (s, mine) => (m) => { if (m.seat !== mine) s.dsc.fromNet(m); };
+  wire(a.session, a.st);
+  b.st.on('vhf', hear(b.session, b.st.seat.seat));
+  x.host.on('vhf', hear(x.hs, x.host.mine.seat));
+  assert.ok(a.session.dsc.sendDistress('fire'));
+  a.session.dsc.transmit('MAYDAY MAYDAY MAYDAY, THIS IS SEA CAT');
+  x.hub.flush();
+  for (const s of [x.hs, b.session]) {
+    const alert = s.dsc.rx.find((m) => m.kind === 'distress');
+    assert.equal(alert?.mmsi, mmsis[1], 'her alert, under her MMSI');
+    assert.equal(alert.nature, 'fire');
+    assert.equal(s.dsc.alarm, true, 'the alarm sounds');
+    assert.deepEqual(s.dsc.rtLog.map((m) => m.text), ['MAYDAY MAYDAY MAYDAY, THIS IS SEA CAT'], 'her MAYDAY on 16');
+  }
+  // The instructor's set acknowledges it by DSC: her repeats stop, her RT goes to 16.
+  wire(x.hs, x.host);
+  a.st.on('vhf', hear(a.session, a.st.seat.seat));
+  a.session.dsc.setChannel(12);
+  assert.ok(x.hs.dsc.dscAck(x.hs.dsc.rx.find((m) => m.kind === 'distress').uid));
+  x.hub.flush();
+  assert.equal(a.session.dsc.distress.ackBy, 'INSTRUCTOR');
+  assert.equal(a.session.dsc.channel, 16);
+  const sent = a.session.dsc.tx.length;
+  x.run(300);
+  assert.equal(a.session.dsc.tx.length, sent, 'no repeat once acknowledged');
+  // An individual call is only for the MMSI it is to; an RT call only on the set's channel.
+  wire(b.session, b.st);
+  b.session.dsc.call({ to: mmsis[0], category: 'routine', channel: 72 });
+  x.hub.flush();
+  assert.ok(x.hs.dsc.rx.some((m) => m.kind === 'individual' && m.mmsi === mmsis[2]));
+  assert.ok(!a.session.dsc.rx.some((m) => m.kind === 'individual'), 'not hers');
+  b.session.dsc.setChannel(72);
+  b.session.dsc.transmit('INSTRUCTOR, G1 ON 72');
+  x.hub.flush();
+  assert.ok(!x.hs.dsc.rtLog.some((m) => /ON 72/.test(m.text)), 'her set is on 16');
 });
 
 test('instructor: End exercise: every run is over, each station\'s debrief with its summary comes to the table; the channel closes', () => {

@@ -19,7 +19,7 @@ function withMockCanvas(fn) {
       return {
         width: 0, height: 0,
         getContext() {
-          return { scale() {}, fillRect() {}, fillText() {}, fillStyle: '', font: '', textAlign: '' };
+          return { scale() {}, setTransform() {}, fillRect() {}, fillText() {}, fillStyle: '', font: '', textAlign: '' };
         }
       };
     }
@@ -189,14 +189,16 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
     for (const lite of [false, true]) {
       drawn.length = 0;
       const d = consoleDisplays(THREE, lite);
-      const pos = d.mesh.geometry.attributes.position, uv = d.mesh.geometry.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        // A clear sightline down the centre; the texture's left half (the ECDIS) on the console's -x,
-        // which the console's half turn puts to port.
+      const pos = d.mesh.geometry.attributes.position, index = d.mesh.geometry.index;
+      // A clear sightline down the centre; the ECDIS's texture (the first material) on the console's -x,
+      // which the console's half turn puts to port, the radar's on +x.
+      assert.deepEqual(d.mesh.geometry.groups.map((g) => [g.start, g.count, g.materialIndex]), [[0, 6, 0], [6, 6, 1]]);
+      for (let k = 0; k < index.count; k++) {
+        const x = pos.getX(index.getX(k));
         assert.ok(Math.abs(x) >= DISPLAY.inner - 1e-6 && Math.abs(x) <= DISPLAY.outer + 1e-6, `vertex x ${x}`);
-        assert.ok(x < 0 ? uv.getX(i) <= 0.5 : uv.getX(i) >= 0.5, `vertex ${i} on its own half of the texture`);
+        assert.ok(k < 6 ? x < 0 : x > 0, `index ${k} on its own display`);
       }
+      assert.deepEqual(d.sizes, lite ? [512, 512] : [1024, 1024]);
       let asked = 0;
       const feed = () => {
         asked++;
@@ -210,6 +212,23 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
       // Without a feed (no stations yet) the faces still paint, and leave out the pictures.
       d.update(0.2, ship, 5);
       assert.equal(drawn.length, 4);
+      // A close-up on the radar: its texture twice the size, painted at once, the ECDIS's left alone.
+      d.setDetail('radar');
+      assert.equal(d.detail, 'radar');
+      assert.deepEqual(d.sizes, lite ? [512, 1024] : [1024, 2048]);
+      d.update(1, ship, 5.01, feed);
+      assert.deepEqual(drawn.slice(4), ['radar']);
+      d.update(1, ship, 5.5, feed);
+      assert.deepEqual(drawn.slice(5), ['radar'], 'the ECDIS left alone meanwhile');
+      d.setDetail('ecdis');
+      assert.deepEqual(d.sizes, lite ? [1024, 512] : [2048, 1024]);
+      d.update(1, ship, 6, feed);
+      assert.deepEqual(drawn.slice(6), ['ecdis', 'radar'], 'the radar, back to its size (blank), painted once');
+      d.update(1, ship, 6.5, feed);
+      assert.deepEqual(drawn.slice(8), ['ecdis']);
+      d.setDetail('nothing');
+      assert.equal(d.detail, null);
+      assert.deepEqual(d.sizes, lite ? [512, 512] : [1024, 1024]);
       d.dispose();
     }
   } finally { globalThis.document = prev; }
