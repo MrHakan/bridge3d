@@ -115,10 +115,12 @@ const MIDS = { '9H': ['215', '229', '248', '249', '256'], TC: ['271'] };
 /**
  * A ship's identity for the exercise: name, call sign, IMO number (with its check digit) and
  * Inmarsat mobile number (4, the flag's MID, five digits). A multiplayer seat's name and call
- * sign are kept.
+ * sign are kept, and her MMSI gives her own numbers.
  */
-export function satcIdentity(seed, { name = null, callSign = null } = {}) {
-  const r = mulberry32((seed ^ 0x5a7c) >>> 0);
+export function satcIdentity(seed, { name = null, callSign = null, mmsi = null } = {}) {
+  // A multiplayer seat's ship (her MMSI): an IMO number and Inmarsat mobile number of her own, not the exercise's.
+  const own = mmsi ? Number(String(mmsi).slice(-6)) * 2654435761 : 0;
+  const r = mulberry32((seed ^ 0x5a7c ^ own) >>> 0);
   const digits = (n) => Array.from({ length: n }, () => Math.floor(r() * 10)).join('');
   const imo6 = String(9 * 100000 + Math.floor(r() * 99999)).slice(0, 6);
   const check = [...imo6].reduce((a, d, i) => a + Number(d) * (7 - i), 0) % 10;
@@ -126,7 +128,9 @@ export function satcIdentity(seed, { name = null, callSign = null } = {}) {
   const pickName = names[Math.floor(r() * names.length)], pickCall = `9HA${digits(4)}`;
   const call = callSign ? String(callSign).toUpperCase() : pickCall;
   const mids = MIDS[call.slice(0, 2)] ?? MIDS['9H'];
-  const mid = mids[Math.floor(r() * mids.length)];
+  const pick = mids[Math.floor(r() * mids.length)];
+  // Her MMSI's MID when she has one: the flag her call sign and her MMSI share.
+  const mid = mmsi ? String(mmsi).padStart(9, '0').slice(0, 3) : pick;
   return { name: name ? String(name).toUpperCase() : pickName, callSign: call, imo: `${imo6}${check}`, imn: `4${mid}${digits(5)}` };
 }
 

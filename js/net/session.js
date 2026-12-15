@@ -59,6 +59,8 @@ const DEBRIEF_GAP_S = 3, DEBRIEF_MAX_GAP_S = 24;
  * (shorter: the two clocks and the link's jitter differ).
  */
 export const VHF_GAP_MS = 1000, HOST_VHF_GAP_MS = 700;
+/** A station's DSC calls the host takes at once (then one each HOST_VHF_GAP_MS). */
+export const DSC_BURST = 4;
 /** The weather again to every station this often (s), and the end to a station still running this often (ms). */
 const WX_GAP_S = 5, END_GAP_MS = 1000;
 /** A station's offset to the host's clock: the quickest snapshot of the last this long (ms). */
@@ -176,7 +178,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const result = seat === mine ? session?.result : debriefs.get(seat.seat)?.result;
     return passageMade(area.scenario, ship, result?.passage === true);
   }
-  const lastCall = new Map();
+  const lastCall = new Map(), lastDsc = new Map();
   const soundBudget = new Map();
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
@@ -632,11 +634,29 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const seat = seatOf(from);
     const m = decodeSay(data);
     if (seat) heard(from.id);
-    if (!seat || !m || phase !== 'run') return;
+    if (!seat || !m || phase !== 'run' || ended) return;
+    // A GMDSS set's call goes out under her own MMSI, from where her ship is: never what the station says.
+    if (m.dsc || m.ch !== undefined) {
+      const ship = world?.shipOf(seat.seat);
+      if (!ship) return;
+      m.at = latLonOf(ship);
+      if (m.dsc) m.dsc.mmsi = String(seat.mmsi).padStart(9, '0');
+    }
     const t = now();
-    if (t - (lastCall.get(seat.seat) ?? -Infinity) < HOST_VHF_GAP_MS) return;
-    lastCall.set(seat.seat, t);
-    call(seat, m.text);
+    if (m.dsc) {
+      // DSC calls by a budget (DSC_BURST, one more each HOST_VHF_GAP_MS): an alert and its self-cancel, or a
+      // call and then an alert, go a moment apart. RT calls one a gap: her MAYDAY on 16 right after her alert.
+      const b = lastDsc.get(seat.seat) ?? { n: DSC_BURST, t };
+      b.n = Math.min(DSC_BURST, b.n + (t - b.t) / HOST_VHF_GAP_MS);
+      b.t = t;
+      lastDsc.set(seat.seat, b);
+      if (b.n < 1) return;
+      b.n -= 1;
+    } else {
+      if (t - (lastCall.get(seat.seat) ?? -Infinity) < HOST_VHF_GAP_MS) return;
+      lastCall.set(seat.seat, t);
+    }
+    call(seat, m);
   }));
   offs.push(link.on(MSG.sound, (data, from) => {
     const seat = seatOf(from);
@@ -663,13 +683,17 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const ship = seat === mine ? null : world?.shipOf(seat.seat);
     if (ship && session && !session.result) session.fog.remote(ship, pattern, k * STEP);
   }
-  /** A VHF call on the exercise's channel: every station hears it, under the caller's ship's name. */
-  function call(seat, text) {
-    const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK() });
+  /**
+   * A VHF call: every station hears it, under the caller's ship's name; a GMDSS set's (an RT channel, a DSC
+   * call) with where she is, for the sets in her range (js/gmdss/dsc.js `fromNet`).
+   */
+  function call(seat, { text, ch, dsc, at }) {
+    const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK(), ch, dsc, at });
     link.send(MSG.vhf, m);
     const heard = decodeVhf(JSON.parse(JSON.stringify(m)));
     if (!heard) return;
-    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
+    // The VHF window's calls go in the debrief; a GMDSS set's, as her own set heard them (js/gmdss/dsc.js).
+    if (session && !session.result && !heard.dsc && heard.ch === undefined) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
     ev.emit('vhf', heard);
   }
   // Netplay seats a station whose hello came first: her hello is answered now, not on her next one.
@@ -887,11 +911,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       mobs.get(seat.seat).next = realT + MOB_GAP_S;
       return true;
     },
-    /** The instructor's VHF call. */
-    say(text) {
-      const m = encodeSay(text);
-      if (!m.text || phase !== 'run' || ended) return false;
-      call(mine, m.text);
+    /** The instructor's VHF call (a string), or her ship's GMDSS set's ({ text, ch, dsc, at }). */
+    say(x) {
+      const m = decodeSay(encodeSay(x));
+      if (!m || phase !== 'run' || ended) return false;
+      call(mine, m);
       return true;
     },
     /**
@@ -1284,7 +1308,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!fromHost(from)) return;
     const m = decodeVhf(data);
     if (!m) return;
-    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
+    if (session && !session.result && !m.dsc && m.ch === undefined) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
     ev.emit('vhf', m);
   }));
   offs.push(link.on(MSG.sig, (data, from) => {
@@ -1437,9 +1461,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       else if (slow) { slow.seq = ++warpSeq; slow.ask = id; slow.next = 0; }
       return true;
     },
-    /** Her VHF call on the exercise's channel (the host passes it on to every station). */
-    say(text) {
-      const m = encodeSay(text);
+    /** Her VHF call (a string), or her GMDSS set's ({ text, ch, dsc, at }): the host passes it on to every station. */
+    say(x) {
+      const m = encodeSay(x);
       if (!m.text || !seat || closed) return false;
       link.sendToHost(MSG.say, m);
       return true;

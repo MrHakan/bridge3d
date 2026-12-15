@@ -262,25 +262,38 @@ try {
         { yaw: 0, pitch: -22, fov: 48 });
       // With neither station on the page, the chart and the PPI are drawn for the console and copied in:
       // each picture area has many colours (a blank glass with its NO PICTURE caption has a few).
-      const seen = await page.waitForFunction(() => {
+      const pictures = () => page.waitForFunction(() => {
         const mesh = bridge3d.view3d.scene.scene.getObjectByName('console-displays');
-        const cv = mesh?.material.map.image;
-        if (!cv?.width) return null;
-        const k = cv.width / 2048, c = cv.getContext('2d');
-        const colours = (x, y, w, h) => {
-          const d = c.getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(h * k)).data;
+        const [ecdis, radar] = (mesh?.material ?? []).map((m) => m.map.image);
+        if (!ecdis?.width || !radar?.width) return null;
+        // Colours in a picture area of a display (in its 1024-wide units).
+        const colours = (cv, x, y, w, h) => {
+          const k = cv.width / 1024;
+          const d = cv.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(h * k)).data;
           const set = new Set();
           for (let i = 0; i < d.length; i += 4) set.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
           return set.size;
         };
-        const out = { ecdis: colours(40, 90, 620, 440), radar: colours(1320, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: cv.width };
+        const out = { ecdis: colours(ecdis, 40, 90, 620, 440), radar: colours(radar, 296, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: [ecdis.width, radar.width], detail: bridge3d.view3d.consoleDetail };
         return out.ecdis > 150 && out.radar > 150 ? out : null;
       }, null, { timeout: T(15000) }).then((h) => h.jsonValue());
+      const seen = await pictures();
       assert.equal(seen.lite, lite);
-      assert.equal(seen.w, lite ? 1024 : 2048);
-      // The binoculars take the wheelhouse away: nothing more is drawn for it.
+      assert.deepEqual(seen.w, lite ? [512, 512] : [1024, 1024]);
+      // A close-up on each display: she steps up to it and looks square on, in the wheelhouse (not the
+      // binoculars), its texture twice the size.
+      for (const which of ['ecdis', 'radar']) {
+        await page.click(`#look-bar [data-look="${which}"]`);
+        await page.waitForFunction((w) => bridge3d.view3d.consoleDetail === w, which, { timeout: T(10000) });
+        const close = await page.evaluate(() => ({ ...bridge3d.view3d.look, shown: bridge3d.view3d.consoleShown, bino: bridge3d.view3d.binocular, overlay: !document.querySelector('#bino').hidden }));
+        assert.ok(close.fov < 32 && close.pitch < -10 && close.shown && !close.bino && !close.overlay, JSON.stringify(close));
+        const big = await pictures();
+        assert.equal(big.w[which === 'ecdis' ? 0 : 1], lite ? 1024 : 2048);
+      }
+      // The binoculars take the wheelhouse away: nothing more is drawn for it, and the view is out of the window.
       await page.click('#look-bar [data-look="bino"]');
       await page.waitForFunction(() => !bridge3d.view3d.consoleShown, null, { timeout: T(10000) });
+      assert.ok(await page.evaluate(() => bridge3d.view3d.binocular && bridge3d.view3d.look.pitch > -10));
     }
   });
 
@@ -746,6 +759,16 @@ try {
       await ais(host, seats[1].mmsi);
       assert.ok(await guest.evaluate((id) => bridge3d.session.traffic.ships.some((t) => t.id === id), seats[0].id));
       assert.ok(await host.evaluate((seat) => bridge3d.session.traffic.ships.includes(bridge3d.net.host.world.shipOf(seat)), seats[1].seat));
+      // The GMDSS sets are on the air: her distress alert, under her AIS MMSI, sounds the instructor's set and
+      // lights its pip; her self-cancel silences it.
+      const mmsi = String(seats[1].mmsi).padStart(9, '0');
+      assert.equal(await guest.evaluate(() => bridge3d.session.dsc.id.mmsi), mmsi);
+      await guest.evaluate(() => bridge3d.session.dsc.sendDistress('fire'));
+      await host.waitForFunction((m) => bridge3d.session.dsc.alarm && bridge3d.session.dsc.rx.some((x) => x.kind === 'distress' && x.mmsi === m), mmsi, { timeout: T(15000) });
+      await host.waitForSelector('#gmdss-pip.alarm:not([hidden])', { timeout: T(5000) });
+      assert.match(await host.textContent('#vhf-log'), /DSC DISTRESS FIRE/);
+      await guest.evaluate(() => bridge3d.session.dsc.selfCancel());
+      await host.waitForFunction(() => !bridge3d.session.dsc.alarm, null, { timeout: T(15000) });
       // Her ship is where the host has her.
       const gap = async () => {
         const g = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n }));
@@ -1588,6 +1611,19 @@ try {
     await page.screenshot({ path: 'test-results/condition.png' });
     await page.click('#condition button[type="submit"]');
     assert.equal(await page.isVisible('#condition'), false);
+    // The wheelhouse poster: her particulars, speeds, turning circles and stops from her ship model.
+    await page.click('#btn-poster');
+    await page.waitForSelector('#poster[open]');
+    assert.match(await page.textContent('#poster-ship'), /MMSI \/ IMO\s*\d{9} \/ \d{7}/);
+    assert.match(await page.textContent('#poster-speeds'), /Full ahead\s*\d+\.\d kn/);
+    assert.match(await page.textContent('#poster-turns'), /Tactical diameter\s*\d+ m/);
+    assert.match(await page.textContent('#poster-stops'), /Head reach\s*\d+ m/);
+    assert.equal(await page.locator('#poster svg.poster-plot').count(), 2);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#poster .poster-track')].every((p) => p.getAttribute('points').split(' ').length > 5)));
+    assert.equal(await page.evaluate(() => document.querySelector('#poster').scrollWidth <= document.querySelector('#poster').clientWidth), true, 'no sideways scroll');
+    await page.screenshot({ path: 'test-results/poster.png' });
+    await page.click('#poster button[type="submit"]');
+    assert.equal(await page.isVisible('#poster'), false);
   });
 
   await step('exercise flow: briefing, familiarisation, then the scored run with the same seed', async () => {

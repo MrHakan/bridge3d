@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.23.1</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.24.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.23.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.24.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -133,6 +133,9 @@
         <button type="button" data-look="180" title="Look astern">Astern</button>
         <button type="button" data-look="console" title="Look down at the console: the ECDIS to port, the radar to starboard">Console</button>
         <button type="button" data-look="bino" title="Binoculars (B)">Binoculars</button>
+        <button type="button" data-look="ecdis" title="Close up on the console's ECDIS">ECDIS</button>
+        <button type="button" data-look="radar" title="Close up on the console's radar">Radar</button>
+        <button type="button" data-look="poster" title="Wheelhouse poster: her manoeuvring characteristics">Poster</button>
         <output id="look-brg" class="look-brg" title="True bearing of the view's centre; T takes it as a bearing">BRG —</output>
       </div>
       <div id="bearing-mark" class="bearing-mark" aria-hidden="true"></div>
@@ -333,7 +336,10 @@
           <button type="button" data-warp-answer="yes">Agree</button>
           <button type="button" data-warp-answer="no">Refuse</button>
         </div>
-        <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
+        <div class="condition-btns">
+          <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
+          <button type="button" id="btn-poster" class="condition-btn" title="Her manoeuvring characteristics, as posted in the wheelhouse">Wheelhouse poster</button>
+        </div>
       </div>
     </section>
     <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal,
@@ -458,7 +464,7 @@
       <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
       <form id="vhf-form" class="vhf-form">
         <select id="vhf-phrase" aria-label="SMCP phrase"></select>
-        <input id="vhf-text" type="text" maxlength="120" autocomplete="off" placeholder="Your call" aria-label="Your call">
+        <input id="vhf-text" type="text" maxlength="240" autocomplete="off" placeholder="Your call" aria-label="Your call">
         <button type="submit" id="vhf-send" class="primary">Send</button>
       </form>
     </section>
@@ -673,6 +679,29 @@
     </div>
     <footer class="condition-foot">
       <p class="fine">Hull form coefficients, KG and the allowances are this exercise's assumptions; squat after Barrass (2009) with ICORELS (PIANC 2014) for comparison. Not for navigation or stability calculations.</p>
+      <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
+    </footer>
+  </dialog>
+
+  <dialog id="poster" class="condition poster" aria-labelledby="poster-title">
+    <header class="condition-head">
+      <h2 id="poster-title">Wheelhouse poster</h2>
+      <p id="poster-text" class="fine condition-sub"></p>
+    </header>
+    <div class="poster-body">
+      <div class="poster-col">
+        <dl id="poster-ship" class="poster-ship"></dl>
+        <table id="poster-speeds" class="poster-table"></table>
+      </div>
+      <div class="poster-figs">
+        <figure class="poster-fig"><div id="poster-plot-turns"></div><figcaption id="poster-plot-turns-cap" class="fine"></figcaption></figure>
+        <figure class="poster-fig"><div id="poster-plot-stops"></div><figcaption id="poster-plot-stops-cap" class="fine"></figcaption></figure>
+      </div>
+      <table id="poster-turns" class="poster-table poster-wide" aria-label="Turning circles"></table>
+      <table id="poster-stops" class="poster-table poster-wide" aria-label="Stopping"></table>
+    </div>
+    <footer class="condition-foot">
+      <p class="fine">Her response may differ from these figures in shallow water (squat and bank effect), in wind, sea and current, and in another condition of loading. Not for navigation.</p>
       <div class="actions"><form method="dialog"><button type="submit" class="primary">Close</button></form></div>
     </footer>
   </dialog>

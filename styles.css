@@ -250,6 +250,9 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   bottom: 8px;
   transform: translateX(-50%);
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100% - 16px);
   gap: 2px;
   padding: 3px;
   background: rgb(7 11 18 / 78%);
@@ -283,6 +286,11 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   margin-left: 2px;
   padding-left: 11px;
   color: #9dd4f8;
+}
+.look-bar button[data-look="poster"] {
+  border-left: 1px solid rgb(120 162 212 / 22%);
+  margin-left: 2px;
+  padding-left: 11px;
 }
 .note { padding: 2rem; color: var(--muted); }
 
@@ -3277,6 +3285,72 @@ dialog.condition h2 {
   flex: 1;
 }
 .condition-foot .actions { flex: none; }
+/* ── Wheelhouse poster (js/poster-view.js) ─────────────────────────────── */
+.condition-btns { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; max-width: 100%; box-sizing: border-box; padding-right: 76px; }
+/* The right end is the conning corner's POP OUT button's (.pop-float): her buttons wrap short of it. */
+.condition-btns .condition-btn { align-self: auto; }
+dialog.poster { width: min(1040px, 96vw); max-width: min(1040px, 96vw); }
+.poster-body {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(0, 620px);
+  gap: 14px 18px;
+  align-items: start;
+  padding: 14px 18px;
+}
+.poster-col { display: grid; gap: 12px; min-width: 0; }
+.poster-ship {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--cond-well);
+  border: 1px solid var(--cond-sep);
+  border-radius: 3px;
+}
+.poster-ship dt, .poster-ship dd {
+  margin: 0;
+  padding: 3px 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--cond-row);
+}
+.poster-ship dt { padding-right: 14px; color: var(--cond-muted); white-space: nowrap; }
+.poster-ship dd { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--cond-val); overflow-wrap: anywhere; }
+.poster-ship dt:last-of-type, .poster-ship dd:last-of-type { border-bottom: 0; }
+.poster-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
+.poster-fig { margin: 0; min-width: 0; }
+.poster-fig figcaption { margin: 6px 0 0; font-size: 10.5px; line-height: 1.38; color: var(--cond-muted); }
+.poster-plot { display: block; width: 100%; height: auto; border: 1px solid var(--cond-sep); border-radius: 2px; }
+.poster-plot-bg { fill: var(--sq-plot); }
+.poster-grid-lines line { stroke: var(--sq-grid); stroke-width: 1; }
+.poster-hull { fill: var(--sq-own); stroke: none; }
+.poster-track { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.poster-track.full { stroke: var(--sq-primary); }
+.poster-track.half { stroke: var(--sq-other); stroke-dasharray: 6 4; }
+.poster-mark.full { fill: var(--sq-primary); }
+.poster-mark.half { fill: var(--sq-other); }
+.poster-plot-note { fill: var(--sq-text); font: 10px var(--mono); }
+.poster-wide { grid-column: 1 / -1; }
+.poster-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--cond-well);
+  border: 1px solid var(--cond-sep);
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.poster-table th, .poster-table td { padding: 3px 10px; border-bottom: 1px solid var(--cond-row); text-align: right; white-space: nowrap; }
+.poster-table thead th { color: var(--cond-group); font-weight: 600; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; }
+.poster-table th[scope="row"], .poster-table td:first-child { text-align: left; color: var(--cond-muted); font-weight: 400; }
+.poster-table td { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--cond-val); }
+.poster-table tbody tr:last-child > * { border-bottom: 0; }
+.poster-unit { color: var(--cond-muted); font-size: 10.5px; }
+@media (max-width: 900px) {
+  .poster-body { grid-template-columns: 1fr; padding: 12px 14px; }
+  .poster-wide { display: block; overflow-x: auto; }
+}
+@media (max-width: 560px) { .poster-figs { grid-template-columns: 1fr; } }
 @media (max-width: 900px) {
   .condition-grid {
     grid-template-columns: 1fr;
