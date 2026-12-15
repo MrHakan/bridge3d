@@ -14,7 +14,8 @@ const browser = await chromium.launch({
   executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
   // Silent: the fog signals and alarms must not sound through the speakers of the machine running
   // the tests (--disable-audio-output swaps in a fake output device; --mute-audio alone still opens the speakers).
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--disable-audio-output']
+  // A fake microphone (a beep) for the VHF voice, never the machine's; nothing asks for it.
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--disable-audio-output', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 });
 let failed = 0;
 const errors = [];
@@ -702,6 +703,81 @@ try {
       return { type: s.own.spec.type, L: s.own.spec.L, near: scene.getObjectByName('ownship-near')?.visible ?? false, cabin: scene.getObjectByName('wheelhouse')?.visible };
     });
     assert.deepEqual(seen, { type: 'lng', L: 290, near: true, cabin: true });
+  });
+
+  // Last of the first group (the second is the longer on CI): VHF voice between two tabs, in its own context.
+  await step('multiplayer: VHF voice: hold V to talk on the set\'s channel; heard by the ship on it, not by one on another', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, permissions: ['microphone'] });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const guest = watch(await ctx.newPage());
+      await open(guest, `${srv.url}?play=join&room=${code}&net=local&name=Sea%20Cat&no3d=1&fx=lite`);
+      await guest.waitForSelector('#setup[open]');
+      await guest.click('#setup-submit');
+      await guest.waitForSelector('#muster[open]');
+      await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+
+      // Her VHF window: the talk key, the set's power and its reach for her ship.
+      await guest.click('#btn-vhf');
+      await guest.waitForSelector('#vhf-voice:not([hidden])');
+      assert.match(await guest.textContent('#vhf-air'), /^Ch 16 · 25 W · reach ~\d+ NM$/);
+      const reach25 = Number((await guest.textContent('#vhf-air')).match(/~(\d+)/)[1]);
+      await guest.click('#vhf-power');
+      await guest.waitForFunction(() => /1 W/.test(document.querySelector('#vhf-air').textContent));
+      const reach1 = Number((await guest.textContent('#vhf-air')).match(/~(\d+)/)[1]);
+      assert.ok(reach1 < reach25 * 0.5, `1 W ${reach1} NM, 25 W ${reach25} NM`);
+      await guest.click('#vhf-power');
+
+      // Hold V for a second: her voice goes out on 16 and the instructor's set, on 16, hears it.
+      await guest.evaluate(() => document.activeElement?.blur());
+      await guest.keyboard.down('v');
+      await guest.waitForFunction(() => document.querySelector('#vhf-ptt').getAttribute('aria-pressed') === 'true' && /^TX · Ch 16/.test(document.querySelector('#vhf-air').textContent));
+      await guest.waitForFunction(() => bridge3d.net.talk.state.blocks >= 6, null, { timeout: T(15000) });
+      // The fake microphone's beep, not silence, after the low-pass and the 8 kHz.
+      assert.ok(await guest.evaluate(() => bridge3d.net.talk.state.level) > 0.02, 'her voice is in the blocks');
+      await guest.keyboard.up('v');
+      await guest.waitForFunction(() => !bridge3d.net.talk.keyed && document.querySelector('#vhf-ptt').getAttribute('aria-pressed') === 'false');
+      await host.waitForFunction(() => bridge3d.net.talk.state.heard >= 6, null, { timeout: T(15000) });
+      await host.waitForFunction(() => /SEA CAT\s+Ch 16: voice/.test(document.querySelector('#vhf-log').textContent), null, { timeout: T(5000) });
+
+      // The instructor's set on 12: her next call on 16 is not heard there.
+      const heard = await host.evaluate(() => { bridge3d.session.dsc.setChannel(12); return bridge3d.net.talk.state.heard; });
+      const sent = await guest.evaluate(() => bridge3d.net.talk.state.blocks);
+      await guest.dispatchEvent('#vhf-ptt', 'pointerdown', { button: 0, pointerId: 1 });
+      await guest.waitForFunction((n) => bridge3d.net.talk.state.blocks >= n + 4, sent, { timeout: T(15000) });
+      await guest.dispatchEvent('#vhf-ptt', 'pointerup', { button: 0, pointerId: 1 });
+      await guest.waitForFunction(() => !bridge3d.net.talk.keyed);
+      await host.waitForTimeout(600);
+      assert.equal(await host.evaluate(() => bridge3d.net.talk.state.heard), heard, 'not on 12');
+
+      // Her V typed in a field is a letter, not the key.
+      await guest.fill('#vhf-text', '');
+      await guest.focus('#vhf-text');
+      await guest.keyboard.press('v');
+      assert.equal(await guest.inputValue('#vhf-text'), 'v');
+      assert.equal(await guest.evaluate(() => bridge3d.net.talk.keyed), false);
+      await shot(guest, 'multiplayer-vhf-voice.png');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
   });
 
   // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the

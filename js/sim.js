@@ -550,7 +550,9 @@ export function createSession(area, opts = {}) {
     seed, mode: dscMode, at: { lat: lat0, lon: lon0 }, areaId: area.id, casualtyAt, workCh: vtsChannel(area.id, lat0, lon0) ?? 12,
     utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
-    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null, mmsi: o.net?.seat?.mmsi ?? null }
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null, mmsi: o.net?.seat?.mmsi ?? null },
+    // Her VHF antennas are at the top of her mast: the higher she stands, the further she is heard.
+    antennaM: airDraught(own.spec)
   });
   // The VTS's sectors and the reports she gives them, on the VHF set's RT (the Turkish Straits).
   s.vts = createVts({

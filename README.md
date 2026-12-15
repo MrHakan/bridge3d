@@ -709,12 +709,27 @@ trainee on her own bridge and every ship in the others' traffic.
   to another ship, and steered at the shore she stops short of it (her row
   then shows what she is making). *Steer* gives her a new course and speed,
   *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
-- **VHF.** The exercise's channel, text only: a call goes to every ship under
+- **VHF.** The exercise's channel, as text: a call goes to every ship under
   the caller's AIS name (at most one a second), with a choice of IMO SMCP
   phrases, and goes into each ship's debrief.
+- **VHF voice.** Hold **V** (or the VHF window's *Talk* key) and speak: the
+  set's RT transmits on its channel, at 25 W or 1 W (the window's power key,
+  or the set's RT page). One ship talks on a channel at a time. Every other
+  ship's set on that channel within reach hears her through a VHF
+  loudspeaker: clear to 60 % of the reach, hissing nearer its edge. The
+  microphone is asked for at the first press and is not used otherwise.
+  Voice goes over a direct link (*Internet* or *This browser*), not over the
+  relays.
+- **VHF reach.** It goes about as far as the two antennas see each other
+  over the sea: each antenna's radio horizon, 2.22 NM a square-root metre of
+  its height above the water, added up. A ship's antennas are at the top of
+  her mast (her air draught), so a bigger ship is heard further and hears
+  further: a container ship reaches one like her at some 32 NM, a ferry 26, a
+  tug 12, a motor boat 11, and a container ship hears a motor boat at about
+  21. At 1 W the reach is under half (the fourth root of 1/25).
 - **GMDSS.** Each ship's VHF DSC set is on the air with her AIS MMSI (and
   Inmarsat-C numbers of her own). Her DSC calls and distress alerts, and what
-  she says on the set's RT, are heard by every other ship's set within 25 NM:
+  she says on the set's RT, are heard by every other ship's set within VHF reach:
   an alert sounds the alarm, its self-cancel silences it, an individual call
   reaches only the MMSI it is to, and RT only a set on that channel. Another
   ship can acknowledge or relay her alert by DSC; an acknowledgement stops its

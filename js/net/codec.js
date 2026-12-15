@@ -27,7 +27,9 @@ import { REGION_GUIDE } from './regions.js';
 //    has (`db`), and a station sends hers until it does.
 // 12: GMDSS on the air (js/gmdss/dsc.js `fromNet`): a `say`/`vhf` call may be on a set's RT channel (`ch`) or a
 //    DSC call (`dsc`), with where the caller is (`at`); the host puts her MMSI and position on it.
-export const NET_VERSION = 12;
+// 13: the radio's reach (js/gmdss/vhf.js): a `say`/`vhf` call carries the caller's power (`pw`, W) and, from
+//    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
+export const NET_VERSION = 13;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -39,15 +41,15 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
-  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp'
+  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice]);
 /**
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -613,8 +615,16 @@ function radioParts(m, out) {
   if (m.ch !== undefined) { if (!isInt(m.ch, 1, 88)) return null; out.ch = m.ch; }
   if (m.dsc !== undefined) { const c = decodeDscCall(m.dsc); if (!c) return null; out.dsc = c; }
   if (m.at !== undefined) { const a = decodeAt(m.at); if (!a) return null; out.at = a; }
+  return power(m, out);
+}
+/** The caller's power (1 or 25 W) and antenna height (m), when the call says. */
+function power(m, out) {
+  if (m.pw !== undefined) { if (m.pw !== 1 && m.pw !== 25) return null; out.pw = m.pw; }
+  if (m.ah !== undefined) { if (!isNum(m.ah, 1, ANTENNA_MAX_M)) return null; out.ah = m.ah; }
   return out;
 }
+/** The highest antenna a call may say it has (m): a cruise ship's mast is some 60 m up. */
+export const ANTENNA_MAX_M = 120;
 /**
  * A station's VHF call, to the host: the text (the VHF window's call, or one on the GMDSS set's RT with its
  * channel `ch`), or a DSC call (`dsc`, with its text as the set logs it), and where she is (`at`).
@@ -623,6 +633,7 @@ export const encodeSay = (x) => {
   const o = x && typeof x === 'object' ? x : { text: x };
   const m = { text: plain(String(o.text ?? '').trim(), VHF_MAX).trim() };
   if (o.ch !== undefined && o.ch !== null) m.ch = o.ch;
+  if (o.pw !== undefined && o.pw !== null) m.pw = o.pw;
   if (o.dsc) m.dsc = encodeDscCall(o.dsc);
   const at = encodeAt(o.at);
   if (at) m.at = at;
@@ -634,14 +645,38 @@ export const decodeSay = (m) => {
   return text ? radioParts(m, { text }) : null;
 };
 /** A VHF call as every station hears it: who called (her ship's AIS name, and seat), at the host's step `k`. */
-export const encodeVhf = ({ seat, from, text, k, ch, dsc, at }) => ({
+export const encodeVhf = ({ seat, from, text, k, ch, dsc, at, pw, ah }) => ({
   seat, from: aisText(String(from ?? '')).slice(0, 20), text: plain(text, VHF_MAX), k,
-  ...(ch !== undefined ? { ch } : {}), ...(dsc ? { dsc } : {}), ...(at ? { at } : {})
+  ...(ch !== undefined ? { ch } : {}), ...(dsc ? { dsc } : {}), ...(at ? { at } : {}),
+  ...(pw !== undefined ? { pw } : {}), ...(Number.isFinite(ah) ? { ah: Math.round(ah * 10) / 10 } : {})
 });
 export function decodeVhf(m) {
   if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || typeof m.from !== 'string' || typeof m.text !== 'string' || !isInt(m.k, 0, 1e9)) return null;
   const text = plain(m.text, VHF_MAX).trim();
   return text ? radioParts(m, { seat: m.seat, from: aisText(m.from).slice(0, 20), text, k: m.k }) : null;
+}
+
+/** The most base64 one block of voice may be: 100 ms of 8 kHz IMA ADPCM is 404 bytes, 540 characters. */
+export const VOICE_B64_MAX = 600;
+const isVoice = (a) => typeof a === 'string' && a.length >= 8 && a.length <= VOICE_B64_MAX && a.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(a);
+/**
+ * A block of a station's voice on her set's RT, to the host: its channel, its number in the call (`n`, from 0),
+ * the speech (`a`, base64 IMA ADPCM: js/net/adpcm.js), her power; `e`: the call's last block (the key let go).
+ */
+export const encodeTalk = ({ ch, n, a, pw, e }) => ({ ch, n, a, pw, ...(e ? { e: 1 } : {}) });
+export function decodeTalk(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.ch, 1, 88) || !isInt(m.n, 0, 1e6) || !isVoice(m.a)) return null;
+  return power({ pw: m.pw }, { ch: m.ch, n: m.n, a: m.a, pw: 25, e: m.e === 1 });
+}
+/** A block of a ship's voice as the host passes it on: who (seat, her AIS name), where, her antenna and power. */
+export const encodeVoice = ({ seat, from, ch, n, a, pw, e, at, ah }) => ({
+  seat, from: aisText(String(from ?? '')).slice(0, 20), ch, n, a, pw, at: encodeAt(at), ah: Math.round(ah * 10) / 10, ...(e ? { e: 1 } : {})
+});
+export function decodeVoice(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || typeof m.from !== 'string') return null;
+  const t = decodeTalk(m), at = decodeAt(m.at);
+  if (!t || !at || !isNum(m.ah, 1, ANTENNA_MAX_M)) return null;
+  return { ...t, seat: m.seat, from: aisText(m.from).slice(0, 20), at, ah: m.ah };
 }
 
 /** A rejoin key's hash: 64 hex digits (SHA-256). */

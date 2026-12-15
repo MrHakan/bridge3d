@@ -41,6 +41,8 @@ import { ACTIONS, keyLabel, keyOf, shiftModifies, plainKey, createInput, axisVal
 import { bindControls, firstPad } from './controls.js';
 import { summariseEncounters } from './colreg/debrief.js';
 import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } from './net/session.js';
+import { createVoice } from './net/voice.js';
+import { vhfRangeNm } from './gmdss/vhf.js';
 import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
@@ -59,7 +61,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.26.0';
+export const APP_VERSION = '0.27.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1048,6 +1050,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'anchorHeaveUp': anchorOrder('heaveUp'); break;
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
+      case 'talk': if (!ptt(true)) return false; break;
       case 'cancelTrack': cancelTrack(all); break;
       case 'pause':
       case 'warpDown':
@@ -1122,7 +1125,7 @@ function bindKeys(win = window) {
     if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
     if (!ev.repeat) down.set(held(ev), action);
     // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
-    if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme') && ev.repeat) { ev.preventDefault(); return; }
+    if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme' || action === 'talk') && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
     if (action === 'help' && win !== window) { ev.preventDefault(); showHelpIn(win); return; }
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
@@ -1131,11 +1134,13 @@ function bindKeys(win = window) {
   const letGo = (ev) => {
     const k = held(ev), a = down.get(k);
     down.delete(k);
+    // The VHF's talk key let go: her set listens again.
+    if (a === 'talk') ptt(false);
     const st = app.session?.steering;
     if (st && st.mode === 'nfu' && (a === 'port' || a === 'stbd')) st.tiller = 0;
   };
   win.addEventListener('keyup', letGo);
-  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; });
+  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; if (app.net?.talk?.keyed) ptt(false); });
 }
 
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
@@ -1725,6 +1730,7 @@ function pollPad(s) {
       const a = padLast.acts[i];
       padLast.acts[i] = null;
       if ((a === 'port' || a === 'stbd') && s.steering.mode === 'nfu') s.steering.tiller = 0;
+      if (a === 'talk') ptt(false);
     }
   }
 }
@@ -1837,7 +1843,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
@@ -2061,6 +2067,9 @@ function leaveNet() {
   const net = app.net;
   if (!net) return;
   app.net = null;
+  net.talk?.close();
+  net.talk = null;
+  paintAir();
   for (const off of net.offs.splice(0)) off();
   if (app.layout === 'instructor') setLayout('bridge');
   resetVhf();
@@ -2469,6 +2478,68 @@ const vhf = { unread: 0, sentAt: -Infinity };
 /** Her GMDSS set on the exercise's air: its RT and DSC calls go to every ship, with where she is (js/gmdss/dsc.js `fromNet`). */
 function radioOn(net, s) {
   s.dsc.out = (m) => { if (app.net === net) (net.host ?? net.station).say({ ...m, at: [s.dsc.nav.lat, s.dsc.nav.lon] }); };
+  // VHF voice on the set's RT (a direct link only: js/net/session.js `voiceOn`).
+  const end = net.host ?? net.station;
+  net.talk?.close();
+  net.talk = end.voice ? createVoice({ send: (b) => { if (app.net === net) end.talk({ ...b, at: [s.dsc.nav.lat, s.dsc.nav.lon] }); }, onState: () => paintAir() }) : null;
+  if (net.talk && !net.voiceOn) { net.voiceOn = true; net.offs.push(end.on('voice', (m) => hearVoice(m))); }
+  paintAir();
+}
+
+/** A block of another ship's voice: her set hears it on its RT channel within its reach (js/gmdss/vhf.js). */
+function hearVoice(m) {
+  const net = app.net, s = net?.session;
+  if (!net?.talk || !s?.dsc) return;
+  const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  if (m.seat === mine) return;
+  const q = s.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw, ch: m.ch });
+  if (!net.talk.hear(m, q) || m.n) return;
+  // Her call's first block: the VHF window and the status line say who is talking.
+  const log = $('#vhf-log');
+  const li = document.createElement('li');
+  li.dataset.seat = String(m.seat);
+  li.dataset.voice = '1';
+  li.innerHTML = `<span class="vhf-t mono">${clock(s.time)}</span> <b class="vhf-from">${esc(m.from)}</b> <span class="vhf-text">Ch ${m.ch}: voice${q < 1 ? ', weak' : ''}</span>`;
+  log.append(li);
+  while (log.children.length > VHF_LOG) log.firstElementChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+/** The VHF voice's line: her set's channel, power and reach, what it transmits or hears. */
+function paintAir() {
+  const net = app.net, s = net?.session, bar = $('#vhf-voice'), btn = $('#btn-vhf');
+  const on = !!(net?.talk && s?.dsc && !s.result);
+  bar.hidden = !on;
+  if (!on) { btn.removeAttribute('data-air'); return; }
+  const st = net.talk.state, d = s.dsc;
+  const air = st.tx ? 'tx' : st.rx ? 'rx' : '';
+  if (air) btn.dataset.air = air; else btn.removeAttribute('data-air');
+  $('#vhf-ptt').setAttribute('aria-pressed', String(st.tx));
+  // The talk key as she has it (Keys and controls).
+  const k = app.input.keysOf('talk').find(Boolean);
+  const label = k ? `Talk · hold ${keyLabel(k)}` : 'Talk';
+  if ($('#vhf-ptt').textContent !== label) $('#vhf-ptt').textContent = label;
+  $('#vhf-power').textContent = `${d.power} W`;
+  $('#vhf-power').setAttribute('aria-label', `Power ${d.power} W: switch to ${d.power === 25 ? 1 : 25} W`);
+  // Her reach to a ship like hers: both antennas as high as hers.
+  const reach = Math.round(vhfRangeNm(d.antennaM, d.antennaM, d.power));
+  const text = st.error ? st.error
+    : st.tx ? `TX · Ch ${d.channel} · ${d.power} W`
+    : st.rx ? `RX · ${st.rx.from} · Ch ${st.rx.ch}`
+    : `Ch ${d.channel} · ${d.power} W · reach ~${reach} NM`;
+  const el = $('#vhf-air');
+  if (el.textContent !== text) el.textContent = text;
+  el.dataset.air = st.error ? 'error' : air;
+}
+
+/** Press (`on`) or let go of the VHF's talk key: her set transmits on its RT channel. */
+function ptt(on) {
+  const net = app.net, s = net?.session;
+  if (!net?.talk) return false;
+  if (!on) { net.talk.release(); return true; }
+  if (!s?.dsc || s.result) return false;
+  net.talk.press({ ch: s.dsc.channel, pw: s.dsc.power }).then((ok) => { if (!ok && net.talk?.state.error) status(net.talk.state.error, 'warning'); });
+  return true;
 }
 
 function hearVhf(m) {
@@ -2505,6 +2576,7 @@ function showVhf(on) {
   $('#btn-vhf').setAttribute('aria-pressed', String(on));
   if (on) { vhf.unread = 0; $('#vhf-log').scrollTop = $('#vhf-log').scrollHeight; }
   paintVhfBadge();
+  paintAir();
 }
 
 function resetVhf() {
@@ -2523,6 +2595,18 @@ function bindVhf() {
     phrase.value = '';
   });
   $('#btn-vhf').addEventListener('click', () => showVhf($('#vhf').hidden));
+  // Press to talk: hold V (not in a field), or hold the window's key.
+  const key = $('#vhf-ptt');
+  key.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { key.setPointerCapture?.(ev.pointerId); ptt(true); } });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) key.addEventListener(t, () => ptt(false));
+  key.addEventListener('keydown', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) { ev.preventDefault(); ptt(true); } });
+  key.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') ptt(false); });
+  $('#vhf-power').addEventListener('click', () => {
+    const d = app.net?.session?.dsc;
+    if (!d) return;
+    d.setPower(d.power === 25 ? 1 : 25);
+    paintAir();
+  });
   $('#vhf-close').addEventListener('click', () => showVhf(false));
   text.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); showVhf(false); } });
   $('#vhf-form').addEventListener('submit', (ev) => {
