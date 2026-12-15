@@ -49,7 +49,9 @@ async function step(name, fn) {
     console.log(`✔ ${name} (${Date.now() - t0} ms)`);
   } catch (err) {
     failed++;
-    console.error(`✖ ${name}\n${err.stack ?? err}`);
+    // The message as it is now (a wait may have added what it saw after the error was made) and the frames.
+    const frames = String(err?.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).join('\n');
+    console.error(`✖ ${name}\n${err?.message ?? err}${frames ? `\n${frames}` : ''}`);
   }
 }
 
@@ -159,7 +161,11 @@ try {
   });
 
   await step('Istanbul: chart, radar picture and 3D bridges render', async () => {
-    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: 60000 });
+    // Like the other areas' first look, on CI's scale: a busy runner draws its first frames slowly.
+    await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) }).catch(async (err) => {
+      err.message += `\n  seen: ${await page.evaluate(() => JSON.stringify({ sweep: bridge3d.radar.sweep, frames: bridge3d.frames, phase: bridge3d.phase })).catch(() => '?')}`;
+      throw err;
+    });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
     const radar = await canvasStats(page, '#radar-canvas', true);
