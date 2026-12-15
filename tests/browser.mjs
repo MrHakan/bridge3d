@@ -198,8 +198,15 @@ try {
       await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
       // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
-      const glow = await page.evaluate(() => {
+      const glow = await page.evaluate(async () => {
         const v = bridge3d.view3d, { THREE, scene, camera, renderer } = v.scene;
+        // The built-in mesh and points glows (the dan buoys', a points cloud) compile with the depth patch too.
+        const { nearGlow } = await import('/js/near-glow.js');
+        const extra = [
+          new THREE.Mesh(new THREE.PlaneGeometry(4, 4), nearGlow(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))),
+          new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), nearGlow(new THREE.PointsMaterial({ size: 4, depthWrite: false })))
+        ];
+        for (const o of extra) { o.position.copy(camera.position).add(new THREE.Vector3(0, 0, -50).applyQuaternion(camera.quaternion)); scene.add(o); }
         const cabin = scene.getObjectByName('wheelhouse'), origin = camera.position.clone();
         const aim = (x) => cabin.localToWorld(new THREE.Vector3(x, 0, 1)).sub(origin).normalize();
         const lights = v.aids.lights.slice(0, 2);
@@ -219,10 +226,13 @@ try {
         }
         renderer.render(scene, camera);
         const out = lights.map((l) => shine(l.sprite));
+        out.push(renderer.info.programs.filter((p) => p.diagnostics && !p.diagnostics.runnable).length);
+        for (const o of extra) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
         lights.forEach((l, i) => { [l.sprite.visible, l.sprite.material.opacity] = keep[i]; l.sprite.scale.setScalar(keep[i][2]); });
         return out;
       });
       assert.ok(glow[1] > 200 && glow[0] < 80, `glow hidden by the mullion, shown in the pane: ${glow}`);
+      assert.equal(glow[2], 0, 'every glow program compiled');
       counts.push(result);
       await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });

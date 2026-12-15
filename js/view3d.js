@@ -537,8 +537,10 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   /**
-   * Own ship's superstructure, masts and cargo hide lights behind them (the
-   * glow sprites draw without a depth test). Transparent parts such as
+   * Own ship's superstructure, masts and cargo hide lights behind them. Her
+   * near decks hide a glow by depth too (js/near-glow.js), but not a light
+   * past half its distance (a long ship's bow) and not its reflection or its
+   * lantern's lens: this test does. Transparent parts such as
    * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
    * direction is cached per 1° of relative bearing and 0.5° of elevation and
    * worked out by one ray the first time that direction is asked.

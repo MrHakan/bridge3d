@@ -42,4 +42,16 @@ test('nearGlow patches built-in and custom glow materials once, and keeps them a
   points.onBeforeCompile(s2, null);
   assert.ok(s2.vertexShader.includes('gl_PointSize = 4.0;') && s2.vertexShader.indexOf('nearGlowK') > s2.vertexShader.indexOf('gl_PointSize'));
   assert.throws(() => nearGlowShader('void main() {}'), /no vertex position/);
+  // The built-in mesh and points templates set it in an include (the dan buoys' glow is a mesh).
+  for (const lib of ['basic', 'points']) {
+    const m = nearGlow(lib === 'basic' ? new THREE.MeshBasicMaterial({ depthTest: false }) : new THREE.PointsMaterial({ depthTest: false }));
+    const sh = { vertexShader: THREE.ShaderLib[lib].vertexShader };
+    m.onBeforeCompile(sh, null);
+    assert.ok(sh.vertexShader.indexOf('nearGlowK') > sh.vertexShader.indexOf('#include <project_vertex>'), lib);
+  }
+  // Astern of the eye, or through an orthographic camera, a vertex keeps its own depth.
+  assert.match(nearGlowShader(THREE.ShaderLib.sprite.vertexShader), /projectionMatrix\[2\]\[3\] == -1\.0 && gl_Position\.w > 0\.0/);
+  // Two glows with their own hooks keep apart programs.
+  const hooked = (hook) => { const m = new THREE.SpriteMaterial(); m.onBeforeCompile = hook; return nearGlow(m); };
+  assert.notEqual(hooked((s) => { s.vertexShader += '// a'; }).customProgramCacheKey(), hooked((s) => { s.vertexShader += '// b'; }).customProgramCacheKey());
 });
