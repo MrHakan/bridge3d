@@ -5,10 +5,11 @@ import { inflateRawSync } from 'node:zlib';
 import { join } from 'node:path';
 import { MED_BOX, unpackGrid } from '../js/areas/med.js';
 import { createProjection, metresPerDegree } from '../js/chart/geo.js';
+import * as THREE from '../vendor/three/three.module.min.js';
 import {
-  EARTH_RADIUS_M, REFRACTION_K, HORIZON_BUDGET,
+  EARTH_RADIUS_M, REFRACTION_K, HORIZON_BUDGET, HORIZON_INNER_START,
   curvatureDrop, horizonClearanceHeight, horizonVisibilityFactor, horizonVisRange,
-  buildHorizonGeometryData
+  buildHorizonGeometryData, createHorizon3d
 } from '../js/horizon3d.js';
 import { MED_REGIONS, medRegionWeights, medAtmosphereAt, areaAtmosphere } from '../js/terrain3d.js';
 
@@ -258,5 +259,64 @@ test('Mediterranean sub-basin atmospheres differ from neighbours and blend conti
   for (const id of ['istanbul', 'canakkale', 'dover', 'gibraltar', 'singapore', 'imazu']) {
     assert.equal(areaAtmosphere(id), null);
     assert.equal(areaAtmosphere(id, 37, 25), null);
+  }
+});
+
+test('the far-coast mesh: built into the scene, its old geometry freed on a rebuild, hidden in fog, all freed on dispose', () => {
+  const overview = loadRealOverview();
+  const root = new THREE.Group();
+  const horizon = createHorizon3d(THREE, root, { lite: false });
+  const area = makeMedArea(37.0, 15.6, overview);
+  horizon.rebuild(area, 100, -200);
+  const first = horizon.mesh;
+  assert.ok(first && first.parent === root && horizon.builtTriangles > 0, 'Etna\'s coasts built');
+  assert.deepEqual([first.position.x, first.position.z], [100, -200]);
+  let freed = 0;
+  first.geometry.addEventListener('dispose', () => freed++);
+  horizon.rebuild(area, 0, 0);
+  assert.equal(freed, 1, 'the old geometry freed');
+  assert.equal(first.parent, null);
+  assert.equal(root.children.length, 1);
+  const eye = new THREE.Vector3(0, 30, 0);
+  horizon.update(eye, 1, 14000, 0, 0.07);
+  assert.ok(horizon.visible && horizon.calls === 1 && horizon.triangles === horizon.builtTriangles, 'clear: drawn');
+  horizon.update(eye, 1, 400, 0, 0.07);
+  assert.ok(!horizon.visible && horizon.calls === 0 && horizon.triangles === 0, 'fog: hidden, no draw call');
+  let materialFreed = 0;
+  const second = horizon.mesh;
+  second.geometry.addEventListener('dispose', () => freed++);
+  second.material.addEventListener('dispose', () => materialFreed++);
+  horizon.dispose();
+  assert.equal(freed, 2);
+  assert.equal(materialFreed, 1);
+  assert.equal(root.children.length, 0);
+  assert.equal(horizon.mesh, null);
+});
+
+test('far coasts at the basin\'s edges (Gibraltar, Port Said, Çanakkale): in budget, sound normals and indices, nothing inside the terrain box', () => {
+  const overview = loadRealOverview();
+  for (const [name, lat, lon] of [['Gibraltar', 36.0, -5.25], ['Port Said', 31.8, 32.35], ['Çanakkale', 39.75, 25.8]]) {
+    for (const lite of [false, true]) {
+      const data = buildHorizonGeometryData(makeMedArea(lat, lon, overview), { lite });
+      assert.ok(data, `${name}: a Med area builds`);
+      const budget = lite ? HORIZON_BUDGET.lite : HORIZON_BUDGET.full;
+      assert.ok(data.calls <= budget.maxCalls && data.triangleCount <= budget.maxTriangles, `${name} ${lite ? 'lite' : 'full'}: ${data.triangleCount} tris`);
+      const n = data.positions.length / 3;
+      assert.equal(data.normals.length, data.positions.length);
+      assert.equal(data.indices.length, data.triangleCount * 3);
+      for (let i = 0; i < n; i++) {
+        const len = Math.hypot(data.normals[i * 3], data.normals[i * 3 + 1], data.normals[i * 3 + 2]);
+        assert.ok(Math.abs(len - 1) < 1e-3, `${name}: a unit normal (${len})`);
+      }
+      for (let t = 0; t < data.indices.length; t += 3) {
+        let far = 0;
+        for (let k = 0; k < 3; k++) {
+          const v = data.indices[t + k];
+          assert.ok(v >= 0 && v < n, `${name}: index ${v} of ${n}`);
+          far = Math.max(far, Math.abs(data.positions[v * 3]), Math.abs(data.positions[v * 3 + 2]));
+        }
+        assert.ok(far >= HORIZON_INNER_START, `${name}: a triangle wholly inside ${HORIZON_INNER_START} m (${far})`);
+      }
+    }
   }
 });

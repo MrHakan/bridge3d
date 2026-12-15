@@ -744,7 +744,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 \t// Beyond the near wave grid the sea is flat at y = 0; discard submerged shore triangles using true elevation so curvature drop never hides islands.
 \tif (tDist > 1100.0 && vTerrainRawY < -0.02) discard;
 \tfloat tIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-\t// Mediterranean box-edge cross-fade (35–40 km) complementary to horizon3d.js; trims the coarse outer apron.
+\t// Mediterranean box edge: dithers out over 36.5–40 km, in front of horizon3d.js dithering in over 35–37 km; trims the coarse outer apron.
 \tfloat tBoxD = max(abs(vTerrainLocalXZ.x), abs(vTerrainLocalXZ.y));
 \tif (tBoxD >= uTerrainEdgeFade.y) discard;
 \tif (tBoxD > uTerrainEdgeFade.x) {

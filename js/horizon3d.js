@@ -10,9 +10,10 @@
    - Earth curvature with standard refraction: drop = d² / (2 · 7/6 · R).
      Cells that cannot clear the sea horizon (allowing for a 35 m bridge eye
      and 19 km of sailing before the next rebase) are culled at build time.
-   - Cross-fades with the ±40 km terrain box over 35–40 km (box distance
-     max(|e|, |n|)) using the exact complement of terrain3d.js's IGN dither,
-     so nothing is doubled, gapped or z-fighting.
+   - Hands over with the ±40 km terrain box (box distance max(|e|, |n|)): it
+     dithers in over 35–37 km, behind the terrain dithering out over 36.5–40 km
+     (terrain3d.js), the two kept on the same IGN so small islands never speckle;
+     a polygon offset keeps it behind the terrain where both draw.
    - Aerial perspective grades into the active regional haze and day/dusk/night
      sky (night: dark silhouettes against the sky, never white) and vanishes
      when visibility (fog, haze, rain, closing fog bank) is shorter than its
@@ -255,12 +256,13 @@ export function buildHorizonGeometryData(area, {
         const tH = sampleTile(tiles, box, lat, lon);
         let h = tH !== null ? tH : sampleOverview(overview, box, lat, lon);
 
-        // Beyond 36 km, preserve coastal islands and mountain peaks that may fall between coarse vertices.
-        if (boxD > 36000) {
+        // Past the terrain box (40 km), keep the coastal islands and peaks that fall between coarse vertices:
+        // inside it the near terrain still draws, and a lifted coarse slope would poke through it.
+        if (boxD > 40000) {
           const de = i === 0 ? es[1] - es[0] : i === nx - 1 ? es[nx - 1] - es[nx - 2] : 0.5 * (es[i + 1] - es[i - 1]);
           const peak = samplePeak(overview, tiles, box, lat, lon, halfLat, de * 0.48 * kLon);
           if (peak > h && peak > 20) {
-            const w = smoothstep(36000, 42000, boxD) * smoothstep(20, 120, peak);
+            const w = smoothstep(40000, 46000, boxD) * smoothstep(20, 120, peak);
             h = h + (peak - h) * w;
           }
         }
@@ -564,8 +566,9 @@ export function createHorizon3d(THREE, root, { lite = false } = {}) {
     depthWrite: true,
     depthTest: true,
     polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 4
+    // Behind the near terrain (1, 2) where both draw; little enough that far ridges stay in front of the stars.
+    polygonOffsetFactor: 1.2,
+    polygonOffsetUnits: 2.5
   });
 
   let mesh = null;

@@ -89,10 +89,12 @@ export async function createView3d({ host, entries, lite = false, models: models
   function setHorizonRange(on) {
     if (horizonRangeOn === on) return;
     horizonRangeOn = on;
-    camera.far = on ? 220000 : VOYAGE_FAR;
+    // Stars inside the sky (231 km, the sky's faces at 232.6 km), both inside far, as colreg/scene.js has them;
+    // the far coasts (to 180 km) well in front of the stars' depth.
+    camera.far = on ? 250000 : VOYAGE_FAR;
     camera.updateProjectionMatrix();
-    if (skyMesh) skyMesh.scale.setScalar(on ? 80 : VOYAGE_SKY_SCALE);
-    if (starsMesh) starsMesh.scale.setScalar(on ? 95 : VOYAGE_SKY_SCALE);
+    if (skyMesh) skyMesh.scale.setScalar(on ? 92 : VOYAGE_SKY_SCALE);
+    if (starsMesh) starsMesh.scale.setScalar(on ? 105 : VOYAGE_SKY_SCALE);
   }
   const NIGHT_ATMO = {
     deep: new THREE.Color(0x020509),
@@ -1705,10 +1707,13 @@ export async function createView3d({ host, entries, lite = false, models: models
       deferSince = -1;
       detachRebase();
       clearShips();
+      // A world drawn at a rebased origin, or cleared with no session, is built again for the next one.
+      const hadOffset = renderOffset.e !== 0 || renderOffset.n !== 0;
       renderOffset.e = 0;
       renderOffset.n = 0;
       session = s;
-      if (!s) { horizon.clear(); setHorizonRange(false); weather.reset(); return; }
+      if (!s) { horizon.clear(); setHorizonRange(false); weather.reset(); worldRev = undefined; return; }
+      if (hadOffset) worldRev = undefined;
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
