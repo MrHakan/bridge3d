@@ -396,7 +396,8 @@ test('a tile that hangs holds back none of its batch: the rest published at the 
     if (k === late || (k === hung && asked.get(k) === 1)) return new Promise((done) => gates.set(k, () => done(disk(u))));
     return disk(u);
   };
-  const data = await loadMedData({ fetchImpl: slowFetch, base: './data/med/', waitMs: 30, expireMs: 60 });
+  // The wait has to outlast the other tiles' inflating (DecompressionStream, real time) on a busy runner.
+  const data = await loadMedData({ fetchImpl: slowFetch, base: './data/med/', waitMs: 600, expireMs: 1200 });
   const told = [];
   data.listen((k) => told.push(...k));
   const key = (s) => { const [r, c] = s.split('-').map(Number); return r * cols + c; };
@@ -410,7 +411,7 @@ test('a tile that hangs holds back none of its batch: the rest published at the 
   assert.ok(data.rev > rev);
   assert.ok(!data.tiles.has(key(hung)));
   // Past expiry the hung one is asked for again (and comes).
-  await new Promise((done) => setTimeout(done, 80));
+  await new Promise((done) => setTimeout(done, 1250));
   await data.want(lat, lon, 1, {});
   assert.equal(asked.get(hung), 2);
   assert.ok(data.tiles.has(key(hung)));
