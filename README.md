@@ -799,7 +799,13 @@ depths in one-degree tiles fetched for the waters near her (`data/med/`, some
 ranges, and the coast's major lights from OpenStreetMap. Its ECDIS goes past
 24 NM to the overview ranges, 48 to 768 NM: the 768 NM range shows the basin
 at once, its coarse chart drawn round the tiles' window, only the major
-lights from 48 NM and no lights past 96 NM. Her frame moves with
+lights from 48 NM and no lights past 96 NM. In the window the land
+past the 3D terrain's edge stands on the horizon out to some 100 nm (`js/horizon3d.js`:
+one mesh from the overview and the loaded tiles, dropped for the Earth's curvature
+with refraction, so a low coast sinks below the horizon while Etna or the Sierra
+Nevada still shows; hidden in fog, haze and rain), and the sea and sky take the
+colours of the sub-basin she is in: the Alboran and western basin, the Tyrrhenian
+and Ionian, the Aegean, and the dustier Levant. Her frame moves with
 her, as in the open sea, so a passage of days keeps its precision. It is a
 shared sea too: a multiplayer exercise there runs on the host's voyage, each
 station moving its own frame with its own ship while every position on the wire
