@@ -15,7 +15,8 @@ import { buildAids } from './aids3d.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
-import { createTerrainMaterial, areaAtmosphere } from './terrain3d.js';
+import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
+import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
 import { createWeather3d, rainClouds } from './weather3d.js';
 import { createFishingFleetVisual, selectFleetLod, buildStowNet, stowNetMounts } from './fishing3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
@@ -69,15 +70,29 @@ export async function createView3d({ host, entries, lite = false, models: models
   const materials = createShipMaterials(THREE);
   const terrainMat = createTerrainMaterial(THREE, { renderer, lite: !!scene.lite });
 
-  // Locate colreg3d's sky and water shader uniforms once so per-area sea/haze overrides
-  // (e.g. Zhoushan's Yangtze plume and warm-grey haze) flow in with zero draw calls or allocs.
+  // Locate colreg3d's sky, stars and water meshes/uniforms once so per-area sea/haze overrides
+  // and Mediterranean far-horizon range flow in with zero draw calls or allocs.
   let skyUniforms = null;
   let waterUniforms = null;
+  let skyMesh = null;
+  let starsMesh = null;
   for (const child of scene.scene.children) {
     const u = child.material?.uniforms;
     if (!u) continue;
-    if (u.uZenith && u.uHorizon && !skyUniforms) skyUniforms = u;
+    if (u.uZenith && u.uHorizon && !skyUniforms) { skyUniforms = u; skyMesh = child; }
+    if (u.uOpacity && u.uSize && !starsMesh) starsMesh = child;
     if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
+  }
+  const VOYAGE_FAR = camera.far;
+  const VOYAGE_SKY_SCALE = skyMesh?.scale.x ?? 11;
+  let horizonRangeOn = false;
+  function setHorizonRange(on) {
+    if (horizonRangeOn === on) return;
+    horizonRangeOn = on;
+    camera.far = on ? 220000 : VOYAGE_FAR;
+    camera.updateProjectionMatrix();
+    if (skyMesh) skyMesh.scale.setScalar(on ? 80 : VOYAGE_SKY_SCALE);
+    if (starsMesh) starsMesh.scale.setScalar(on ? 95 : VOYAGE_SKY_SCALE);
   }
   const NIGHT_ATMO = {
     deep: new THREE.Color(0x020509),
@@ -93,9 +108,44 @@ export async function createView3d({ host, entries, lite = false, models: models
     horizon: new THREE.Color(),
     zenith: new THREE.Color()
   };
+  const medAtmo = { deep: 0, shallow: 0, fog: 0, horizon: 0, zenith: 0, dayHaze: 0.07 };
   let activeAtmo = null;
+  let atmoIsMed = false;
+  let atmoLastUpdate = -Infinity;
+  let atmoOriginLat = 0, atmoOriginLon = 0, atmoKLat = 0, atmoKLon = 0;
+  function syncMedOrigin(area) {
+    const origin = area?.projection ?? area?.chart?.origin;
+    const oLat = origin?.lat0 ?? origin?.lat;
+    const oLon = origin?.lon0 ?? origin?.lon;
+    if (!Number.isFinite(oLat) || !Number.isFinite(oLon)) return false;
+    atmoOriginLat = oLat;
+    atmoOriginLon = oLon;
+    const m = metresPerDegree(oLat);
+    atmoKLat = 1 / m.lat;
+    atmoKLon = 1 / m.lon;
+    return true;
+  }
+  function updateMedAtmosphere(e = 0, n = 0) {
+    const lat = atmoOriginLat + n * atmoKLat;
+    const lon = atmoOriginLon + e * atmoKLon;
+    medAtmosphereAt(lat, lon, medAtmo);
+    dayAtmo.deep.setHex(medAtmo.deep);
+    dayAtmo.shallow.setHex(medAtmo.shallow);
+    dayAtmo.fog.setHex(medAtmo.fog);
+    dayAtmo.horizon.setHex(medAtmo.horizon);
+    dayAtmo.zenith.setHex(medAtmo.zenith);
+  }
   function setAreaAtmosphere(area) {
     const prev = activeAtmo;
+    atmoLastUpdate = -Infinity;
+    if (area?.id === 'med') {
+      atmoIsMed = true;
+      activeAtmo = medAtmo;
+      if (syncMedOrigin(area)) updateMedAtmosphere(session?.own?.e ?? 0, session?.own?.n ?? 0);
+      else updateMedAtmosphere(0, 0);
+      return;
+    }
+    atmoIsMed = false;
     activeAtmo = areaAtmosphere(area?.id);
     if (activeAtmo) {
       dayAtmo.deep.setHex(activeAtmo.deep);
@@ -134,6 +184,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const root = new THREE.Group();
   root.name = 'bridge3d';
   scene.scene.add(root);
+  const horizon = createHorizon3d(THREE, root, { lite: !!scene.lite || softwareRenderer(renderer) });
 
   const look = { yaw: 0, pitch: -1.5, fov: 48 };
   const visuals = new Map();
@@ -821,7 +872,6 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!outside) ownVisual.near.setDaylight(dayMix);
     if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
     focusHd(f.elapsed);
-    terrainMat.update(camera.position);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
     else if (session.vis.fogFar !== shownFogFar) {
@@ -829,7 +879,35 @@ export async function createView3d({ host, entries, lite = false, models: models
       scene.setFog(session.vis.fogNear, session.vis.fogFar);
       scene.setHaze?.(session.vis.haze ?? 0);
     }
+    if (atmoIsMed && (f.elapsed - atmoLastUpdate >= 1.0)) {
+      atmoLastUpdate = f.elapsed;
+      updateMedAtmosphere(session.own.e, session.own.n);
+    }
     applyAreaAtmosphere(dayMix);
+    const isMed = worldArea?.id === 'med';
+    const medVisFactor = isMed ? horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0) : 0;
+    const medVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 130000;
+    terrainMat.update(
+      camera.position,
+      medVisFactor,
+      medVisRange,
+      dayMix,
+      skyUniforms?.uHorizon.value ?? null,
+      skyUniforms?.uSunDir.value ?? null
+    );
+    if (isMed) {
+      horizon.update(
+        camera.position,
+        dayMix,
+        session.vis.fogFar,
+        session.vis.haze ?? 0,
+        medAtmo.dayHaze,
+        scene.scene.fog?.color ?? null,
+        skyUniforms?.uHorizon.value ?? null,
+        skyUniforms?.uSunDir.value ?? null,
+        skyUniforms?.uSunColor.value ?? null
+      );
+    }
     updateShipLights();
     fishingOpts.lite = !!scene.lite;
     fishingOpts.dayMix = dayMix;
@@ -1041,9 +1119,20 @@ export async function createView3d({ host, entries, lite = false, models: models
     const newTerrain = world.group.getObjectByName('terrain');
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
+    else if (area.id === 'med' && syncMedOrigin(area)) {
+      updateMedAtmosphere(session?.own?.e ?? 0, session?.own?.n ?? 0);
+      atmoLastUpdate = Number.isFinite(elapsed) ? elapsed : -Infinity;
+    }
     worldArea = area;
     world.group.position.set(nextCentreX, 0, nextCentreZ);
     root.add(world.group);
+    if (area.id === 'med') {
+      setHorizonRange(true);
+      horizon.rebuild(area, nextCentreX, nextCentreZ);
+    } else {
+      setHorizonRange(false);
+      horizon.clear();
+    }
     syncSeabed();
 
     if (canCrossFade && prevWorld) {
@@ -1591,6 +1680,16 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     get mobCinematic() { return mobCinematic; },
     get renderOffset() { return { e: renderOffset.e, n: renderOffset.n }; },
+    get horizon() {
+      return {
+        calls: horizon.calls,
+        triangles: horizon.triangles,
+        builtTriangles: horizon.builtTriangles,
+        visible: horizon.visible,
+        lite: horizon.lite
+      };
+    },
+    get atmosphere() { return activeAtmo ? { ...activeAtmo } : null; },
     playRecovery(info) {
       // Only where it can be seen: on the ECDIS or radar layout the debrief comes straight away.
       if (!visible) return Promise.resolve({ skipped: true, cancelled: false });
@@ -1609,7 +1708,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       renderOffset.e = 0;
       renderOffset.n = 0;
       session = s;
-      if (!s) { weather.reset(); return; }
+      if (!s) { horizon.clear(); setHorizonRange(false); weather.reset(); return; }
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
@@ -1641,6 +1740,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       weather.dispose();
       clearShips();
       finishTerrainFade();
+      horizon.dispose();
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();

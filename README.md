@@ -788,7 +788,13 @@ free sailing from Gibraltar or off Marseille, Malta, Heraklion, Çanakkale or
 Port Said with no waypoint to reach. The chart is drawn round her as she goes: GEBCO's 15″
 depths in one-degree tiles fetched for the waters near her (`data/med/`, some
 9 MB in all, cached as they come), a 1′ overview of the basin for the longer
-ranges, and the coast's major lights from OpenStreetMap. Her frame moves with
+ranges, and the coast's major lights from OpenStreetMap. In the window the land
+past the 3D terrain's edge stands on the horizon out to some 100 nm (`js/horizon3d.js`:
+one mesh from the overview and the loaded tiles, dropped for the Earth's curvature
+with refraction, so a low coast sinks below the horizon while Etna or the Sierra
+Nevada still shows; hidden in fog, haze and rain), and the sea and sky take the
+colours of the sub-basin she is in: the Alboran and western basin, the Tyrrhenian
+and Ionian, the Aegean, and the dustier Levant. Her frame moves with
 her, as in the open sea, so a passage of days keeps its precision. It is a
 shared sea too: a multiplayer exercise there runs on the host's voyage, each
 station moving its own frame with its own ship while every position on the wire

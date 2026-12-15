@@ -109,6 +109,53 @@ const TERRAIN_TEXTURES = Object.freeze({
   })
 });
 
+// Mediterranean sub-basin daytime sea and haze presets, blended smoothly by (lat, lon) over ~100 NM.
+export const MED_REGIONS = Object.freeze({
+  // Alboran & western basin (Gibraltar, Balearics, Marseille): deep sapphire water, turquoise shallows, light summer haze.
+  west: Object.freeze({
+    id: 'west',
+    deep: 0x06275a,
+    shallow: 0x26b4b8,
+    fog: 0xb4cadb,
+    horizon: 0x9ec4df,
+    zenith: 0x1e6cbe,
+    dayHaze: 0.07
+  }),
+  // Tyrrhenian & Ionian Sea (Sicily, Malta, Calabria): deeper cobalt open water, cleaner high-clarity blue sky.
+  central: Object.freeze({
+    id: 'central',
+    deep: 0x041e52,
+    shallow: 0x1ea8b4,
+    fog: 0xa6c5df,
+    horizon: 0x8dbce0,
+    zenith: 0x145cb4,
+    dayHaze: 0.04
+  }),
+  // Aegean Sea (Cyclades, Crete north, Çanakkale): crisp, high-contrast Meltemi-blue sea and sky.
+  aegean: Object.freeze({
+    id: 'aegean',
+    deep: 0x052062,
+    shallow: 0x1cc0cc,
+    fog: 0x9ec2e4,
+    horizon: 0x7eb3e2,
+    zenith: 0x0d4eae,
+    dayHaze: 0.025
+  }),
+  // Levant & Egyptian coast (Port Said, Nile delta, Cyprus, Haifa): warm dusty haze, paler horizon, greener-turquoise shallows.
+  levant: Object.freeze({
+    id: 'levant',
+    deep: 0x0b345c,
+    shallow: 0x42a88c,
+    fog: 0xd0d0c2,
+    horizon: 0xc6cfd0,
+    zenith: 0x3a7ec2,
+    dayHaze: 0.16
+  })
+});
+
+// Nile delta shallows tint: blended smoothly onto the Levant shallow colour near the Egyptian coast.
+const NILE_SHALLOW_HEX = 0x4da880;
+
 // Per-area daytime sea and haze overrides (null elsewhere: default colreg3d palette stays untouched).
 const AREA_ATMOSPHERE = Object.freeze({
   // East China Sea / Yangtze plume: turbid yellow-grey shelf water and warm-grey coastal haze.
@@ -120,16 +167,78 @@ const AREA_ATMOSPHERE = Object.freeze({
     zenith: 0x7693a3,
     dayHaze: 0.22
   }),
-  // Mediterranean Sea: clear deep sapphire-blue open water, lighter turquoise over shallows, light warm summer haze.
-  med: Object.freeze({
-    deep: 0x06275a,
-    shallow: 0x26b4b8,
-    fog: 0xb4cadb,
-    horizon: 0x9ec4df,
-    zenith: 0x1e6cbe,
-    dayHaze: 0.07
-  })
+  // Mediterranean Sea default (Alboran / western basin preset).
+  med: MED_REGIONS.west
 });
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smooth01 = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+function blendHex4(h0, w0, h1, w1, h2, w2, h3, w3) {
+  const r = Math.round(((h0 >> 16) & 255) * w0 + ((h1 >> 16) & 255) * w1 + ((h2 >> 16) & 255) * w2 + ((h3 >> 16) & 255) * w3);
+  const g = Math.round(((h0 >> 8) & 255) * w0 + ((h1 >> 8) & 255) * w1 + ((h2 >> 8) & 255) * w2 + ((h3 >> 8) & 255) * w3);
+  const b = Math.round((h0 & 255) * w0 + (h1 & 255) * w1 + (h2 & 255) * w2 + (h3 & 255) * w3);
+  return (clamp01(r / 255) * 255 + 0.5 | 0) << 16 | (clamp01(g / 255) * 255 + 0.5 | 0) << 8 | (clamp01(b / 255) * 255 + 0.5 | 0);
+}
+
+function lerpHex(a, b, t) {
+  const r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+  const g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+  const bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
+  return (r << 16) | (g << 8) | bl;
+}
+
+/**
+ * Smooth sub-basin weights `{ west, central, aegean, levant }` summing to 1 for a Mediterranean
+ * latitude and longitude, transitioning over ~100–140 NM between neighbouring regions.
+ * Writes into `out` when provided (zero allocations).
+ */
+export function medRegionWeights(lat, lon, out = { west: 1, central: 0, aegean: 0, levant: 0 }) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    out.west = 1; out.central = 0; out.aegean = 0; out.levant = 0;
+    return out;
+  }
+  const wEast = smooth01(8.5, 11.5, lon);
+  const wWest = 1 - wEast;
+  const rawAegean = smooth01(21.5, 23.8, lon) * (1 - smooth01(27.0, 29.5, lon)) * smooth01(34.6, 36.2, lat);
+  const rawLevant = smooth01(25.2, 28.2, lon) * (1 - smooth01(36.2, 38.2, lat));
+  const eastSpecial = rawAegean + rawLevant;
+  const scale = eastSpecial > 1 ? 1 / eastSpecial : 1;
+  const wAegean = wEast * rawAegean * scale;
+  const wLevant = wEast * rawLevant * scale;
+  const wCentral = Math.max(0, 1 - wWest - wAegean - wLevant);
+  out.west = wWest;
+  out.central = wCentral;
+  out.aegean = wAegean;
+  out.levant = wLevant;
+  return out;
+}
+
+const _medWeights = { west: 1, central: 0, aegean: 0, levant: 0 };
+
+/**
+ * Position-blended daytime atmosphere for the Mediterranean Sea. Writes into `out` when provided
+ * (zero allocations for periodic updates in the render loop).
+ */
+export function medAtmosphereAt(lat, lon, out = { deep: 0, shallow: 0, fog: 0, horizon: 0, zenith: 0, dayHaze: 0 }) {
+  const w = medRegionWeights(lat, lon, _medWeights);
+  const { west, central, aegean, levant } = MED_REGIONS;
+  out.deep = blendHex4(west.deep, w.west, central.deep, w.central, aegean.deep, w.aegean, levant.deep, w.levant);
+  let shallow = blendHex4(west.shallow, w.west, central.shallow, w.central, aegean.shallow, w.aegean, levant.shallow, w.levant);
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    const nile = smooth01(28.5, 30.5, lon) * (1 - smooth01(33.2, 35.0, lon)) * (1 - smooth01(31.8, 33.6, lat));
+    if (nile > 0.001) shallow = lerpHex(shallow, NILE_SHALLOW_HEX, nile * 0.75);
+  }
+  out.shallow = shallow;
+  out.fog = blendHex4(west.fog, w.west, central.fog, w.central, aegean.fog, w.aegean, levant.fog, w.levant);
+  out.horizon = blendHex4(west.horizon, w.west, central.horizon, w.central, aegean.horizon, w.aegean, levant.horizon, w.levant);
+  out.zenith = blendHex4(west.zenith, w.west, central.zenith, w.central, aegean.zenith, w.aegean, levant.zenith, w.levant);
+  out.dayHaze = west.dayHaze * w.west + central.dayHaze * w.central + aegean.dayHaze * w.aegean + levant.dayHaze * w.levant;
+  return out;
+}
 
 const FALLBACK_STYLES = Object.freeze([
   TERRAIN_TEXTURES.istanbul,
@@ -148,8 +257,15 @@ export function terrainStyle(areaId) {
   return FALLBACK_STYLES[h % FALLBACK_STYLES.length];
 }
 
-/** Optional per-area daytime sea/haze override, or null for the default marine palette. */
-export function areaAtmosphere(areaId) {
+/**
+ * Optional per-area daytime sea/haze override, or null for the default marine palette.
+ * For `'med'`, supplying `(lat, lon)` returns the position-blended sub-basin atmosphere
+ * (writing into `out` when provided); omitting coordinates returns the default western preset.
+ */
+export function areaAtmosphere(areaId, lat, lon, out) {
+  if (areaId === 'med' && Number.isFinite(lat) && Number.isFinite(lon)) {
+    return medAtmosphereAt(lat, lon, out);
+  }
   return (areaId && AREA_ATMOSPHERE[areaId]) || null;
 }
 
@@ -170,9 +286,17 @@ uniform float uTerrainScale;
 uniform float uTerrainHD;
 uniform float uTerrainVertexWeight;
 uniform float uTerrainFade;
+uniform vec2 uTerrainEdgeFade;
+uniform float uTerrainAerial;
+uniform float uTerrainVisRange;
+uniform float uTerrainDayMix;
+uniform vec3 uTerrainHorizonColor;
+uniform vec3 uTerrainSunDir;
 
 varying vec3 vTerrainWorld;
 varying vec3 vTerrainWorldNormal;
+varying vec2 vTerrainLocalXZ;
+varying float vTerrainRawY;
 
 // Exact WebGL2 integer lattice hash: avoids fp32 sin() banding across 30–40 km maps.
 float tHash(vec2 p) {
@@ -504,7 +628,15 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uTerrainOffset: { value: new THREE.Vector2(613.0, 1429.0) },
     uTerrainScale: { value: 1.0 },
     uTerrainHD: { value: 0.0 },
-    uTerrainVertexWeight: { value: 1.0 }
+    uTerrainVertexWeight: { value: 1.0 },
+    uTerrainCurvature: { value: 0.0 },
+    uTerrainCurvRamp: { value: new THREE.Vector2(16000.0, 28000.0) },
+    uTerrainEdgeFade: { value: new THREE.Vector2(1e9, 1e9) },
+    uTerrainAerial: { value: 0.0 },
+    uTerrainVisRange: { value: 130000.0 },
+    uTerrainDayMix: { value: 1.0 },
+    uTerrainHorizonColor: { value: new THREE.Color(0x9ec4df) },
+    uTerrainSunDir: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() }
   };
 
   function configureAtlas(tex) {
@@ -565,6 +697,11 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     const style = terrainStyle(area?.id);
     applyStyle(style);
     uniforms.uTerrainHeightRange.value.set(0, style.heightScale ?? measureLandScale(mesh.geometry));
+    const isMed = area?.id === 'med';
+    uniforms.uTerrainCurvature.value = isMed ? 1 / (2 * 6371000 * (7 / 6)) : 0.0;
+    if (isMed) uniforms.uTerrainEdgeFade.value.set(36500.0, 40000.0);
+    else uniforms.uTerrainEdgeFade.value.set(1e9, 1e9);
+    if (!isMed) uniforms.uTerrainAerial.value = 0.0;
 
     const mat = mesh.material;
     const fadeUniform = mat.userData.terrainFadeUniform ?? (mat.userData.terrainFadeUniform = { value: 1.0 });
@@ -581,11 +718,21 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
         shader.vertexShader = shader.vertexShader
           .replace(
             'void main() {',
-            'varying vec3 vTerrainWorld;\nvarying vec3 vTerrainWorldNormal;\nvoid main() {'
+            'uniform vec3 uTerrainEye;\nuniform float uTerrainCurvature;\nuniform vec2 uTerrainCurvRamp;\nvarying vec3 vTerrainWorld;\nvarying vec3 vTerrainWorldNormal;\nvarying vec2 vTerrainLocalXZ;\nvarying float vTerrainRawY;\nvoid main() {'
           )
           .replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\n\tvTerrainWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n\tvTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);'
+            `#include <begin_vertex>
+\tvTerrainLocalXZ = transformed.xz;
+\tvec4 tBaseWorld = modelMatrix * vec4(transformed, 1.0);
+\tvTerrainRawY = tBaseWorld.y;
+\tif (uTerrainCurvature > 0.0) {
+\t\tfloat tHorizD = length(tBaseWorld.xz - uTerrainEye.xz);
+\t\tfloat tCurvW = smoothstep(uTerrainCurvRamp.x, uTerrainCurvRamp.y, tHorizD);
+\t\ttransformed.y -= tCurvW * (tHorizD * tHorizD) * uTerrainCurvature;
+\t}
+\tvTerrainWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+\tvTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
           );
         shader.fragmentShader = shader.fragmentShader
           .replace('void main() {', `${TERRAIN_GLSL_PARS}\nvoid main() {`)
@@ -594,16 +741,24 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
             `#include <color_fragment>
 \tvec3 tWorldN = normalize(vTerrainWorldNormal);
 \tfloat tDist = length(vTerrainWorld - uTerrainEye);
-\t// Beyond the near wave grid the sea is flat at y = 0; discard submerged shore triangles so depth-buffer precision never leaks mud through the sea.
-\tif (tDist > 1100.0 && vTerrainWorld.y < -0.02) discard;
+\t// Beyond the near wave grid the sea is flat at y = 0; discard submerged shore triangles using true elevation so curvature drop never hides islands.
+\tif (tDist > 1100.0 && vTerrainRawY < -0.02) discard;
+\tfloat tIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+\t// Mediterranean box-edge cross-fade (35–40 km) complementary to horizon3d.js; trims the coarse outer apron.
+\tfloat tBoxD = max(abs(vTerrainLocalXZ.x), abs(vTerrainLocalXZ.y));
+\tif (tBoxD >= uTerrainEdgeFade.y) discard;
+\tif (tBoxD > uTerrainEdgeFade.x) {
+\t\tfloat tEdgeKeep = 1.0 - smoothstep(uTerrainEdgeFade.x, uTerrainEdgeFade.y, tBoxD);
+\t\tif (tIgn >= tEdgeKeep) discard;
+\t}
 \t// Complementary screen-door cross-fade during a moving-frame rebuild (uTerrainFade in (0,1) fades in; (-1,0) fades out).
 \tif (uTerrainFade < 0.999) {
-\t\tfloat tIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 \t\tif (uTerrainFade >= 0.0) { if (tIgn >= uTerrainFade) discard; }
 \t\telse { if (tIgn < -uTerrainFade) discard; }
 \t}
-\tfloat tH = clamp((vTerrainWorld.y - uTerrainHeightRange.x) / max(1.0, uTerrainHeightRange.y - uTerrainHeightRange.x), 0.0, 1.0);
-\tSurfaceMaterial tMat = surfaceMaterial(vTerrainWorld, tWorldN, tDist, tH, diffuseColor.rgb);
+\tvec3 tMatWorld = vec3(vTerrainWorld.x, vTerrainRawY, vTerrainWorld.z);
+\tfloat tH = clamp((vTerrainRawY - uTerrainHeightRange.x) / max(1.0, uTerrainHeightRange.y - uTerrainHeightRange.x), 0.0, 1.0);
+\tSurfaceMaterial tMat = surfaceMaterial(tMatWorld, tWorldN, tDist, tH, diffuseColor.rgb);
 \tdiffuseColor.rgb = tMat.color;`
           )
           .replace(
@@ -620,9 +775,32 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
             '#include <aomap_fragment>',
             `#include <aomap_fragment>
 \treflectedLight.indirectDiffuse *= mix(1.0, tMat.ao, 0.45);`
+          )
+          .replace(
+            '#include <fog_fragment>',
+            `#ifdef USE_FOG
+\tfloat tStdFog = smoothstep(fogNear, fogFar, vFogDepth);
+\tif (uTerrainAerial > 0.001) {
+\t\tvec3 tVDir = normalize(vTerrainWorld - uTerrainEye);
+\t\tvec3 tLD = normalize(uTerrainSunDir);
+\t\tfloat tDusk = smoothstep(0.04, 0.35, uTerrainDayMix) * (1.0 - smoothstep(0.45, 0.92, uTerrainDayMix));
+\t\tfloat tSide = length(tVDir.xz) > 1e-3 && length(tLD.xz) > 1e-3
+\t\t\t? pow(max(dot(normalize(tVDir.xz), normalize(tLD.xz)), 0.0), 2.0) : 0.0;
+\t\tvec3 tDayHaze = mix(fogColor, uTerrainHorizonColor, 0.38);
+\t\ttDayHaze = mix(tDayHaze, vec3(0.72, 0.34, 0.18), tDusk * (0.28 + 0.52 * tSide) * 0.65);
+\t\tvec3 tHazeCol = mix(fogColor * 0.72, tDayHaze, smoothstep(0.05, 0.35, uTerrainDayMix));
+\t\tfloat tAerial = 1.0 - exp(-vFogDepth / max(1000.0, uTerrainVisRange));
+\t\tfloat tMaxAtmos = mix(0.68, 0.94, smoothstep(0.05, 0.40, uTerrainDayMix));
+\t\tfloat tFogF = mix(tStdFog, min(tAerial, tMaxAtmos), uTerrainAerial);
+\t\tvec3 tFogC = mix(fogColor, tHazeCol, uTerrainAerial);
+\t\tgl_FragColor.rgb = mix(gl_FragColor.rgb, tFogC, tFogF);
+\t} else {
+\t\tgl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, tStdFog);
+\t}
+#endif`
           );
       };
-      mat.customProgramCacheKey = () => 'bridge3d-terrain-v2';
+      mat.customProgramCacheKey = () => 'bridge3d-terrain-v3';
       mat.needsUpdate = true;
     }
 
@@ -635,8 +813,13 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     };
   }
 
-  function update(eye) {
+  function update(eye, aerial = 0, visRange = 130000, dayMix = 1, horizonColor = null, sunDir = null) {
     if (eye) uniforms.uTerrainEye.value.copy(eye);
+    uniforms.uTerrainAerial.value = aerial;
+    uniforms.uTerrainVisRange.value = visRange;
+    uniforms.uTerrainDayMix.value = dayMix;
+    if (horizonColor) uniforms.uTerrainHorizonColor.value.copy(horizonColor);
+    if (sunDir) uniforms.uTerrainSunDir.value.copy(sunDir);
   }
 
   function dispose() {
