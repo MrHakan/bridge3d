@@ -558,12 +558,18 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.matches('.ec-mode[data-act="plan"]')), true, 'focus back on PLAN');
     assert.equal(await page.getAttribute('#ecdis-panel .ec-mode[data-act="plan"]', 'aria-pressed'), 'false');
     // Monitoring: the route box follows own ship.
+    // Read in one frame: a frame between two reads may be one where the route was just set again and is
+    // not monitored yet (*** in every cell), which a read per cell would take for a wrong cell.
+    const routeBox = () => page.evaluate(() => Object.fromEntries(['rmon', 'wpt', 'wptNo', 'wttg', 'weta'].map((k) => [k, document.querySelector(`#ecdis-panel [data-out="${k}"]`).textContent])));
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: T(5000) });
-    assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
+    let rb = await routeBox();
+    for (let i = 0; i < 20 && (rb.rmon !== 'MONITORED' || rb.wpt === '***'); i++) { await page.waitForTimeout(100); rb = await routeBox(); }
+    assert.equal(rb.rmon, 'MONITORED', JSON.stringify(rb));
+    assert.match(rb.wpt, /^WP\d+$/);
     // Her place in the route, the time to the next waypoint and her ETA there (UTC).
-    assert.match(await page.textContent('#ecdis-panel [data-out="wptNo"]'), /^\d+\/\d+$/);
-    assert.match(await page.textContent('#ecdis-panel [data-out="wttg"]'), /^(\d+:\d\d min|\d+:\d\d h|—)$/);
-    assert.match(await page.textContent('#ecdis-panel [data-out="weta"]'), /^(\d\d:\d\d UTC|—)$/);
+    assert.match(rb.wptNo, /^\d+\/\d+$/);
+    assert.match(rb.wttg, /^(\d+:\d\d min|\d+:\d\d h|—)$/);
+    assert.match(rb.weta, /^(\d\d:\d\d UTC|—)$/);
     // Off track: an unacknowledged alarm that flashes until acknowledged, then clears when back on track.
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
