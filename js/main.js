@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.26.0';
+export const APP_VERSION = '0.26.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);

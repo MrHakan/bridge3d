@@ -3,10 +3,15 @@
 // starts the app (main.js), and takes the screen away once the app is ready. A new version that takes
 // over while the app's scripts load is caught by main.js before it starts (oneVersion there): its HTML
 // and its version differ, or this page saw the takeover (<html data-taken-over>); and here, should the
-// scripts not load at all for it (retried).
+// scripts not load at all for it (retried). A script that did not come (the network, not the code) is
+// fetched again by a reload, at most once a minute (refetched).
 
 /** The most the screen waits for the server's answer to "is there a new version?" (offline: at once). */
 export const CHECK_MS = 6000;
+/** The least time between two reloads for scripts that did not come. */
+export const REFETCH_MS = 60000;
+/** A script that did not come, as the browsers say it (Chromium, Firefox, Safari): not one that failed to run. */
+const NOT_FETCHED = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
 /** A new version that stops coming in for this long is left for the next open; this version starts. */
 export const STALL_MS = 12000;
 /** And the most it waits for a new version in all. */
@@ -155,11 +160,29 @@ function retried() {
   return true;
 }
 
+/**
+ * One of the app's scripts did not come (a dropped connection, a busy server): the page reloads to ask for
+ * it again, at most once a minute in this tab, instead of saying it could not start.
+ */
+function refetched(err) {
+  if (!(err instanceof TypeError) || !NOT_FETCHED.test(String(err.message))) return false;
+  try {
+    const key = 'bridge3d.boot.refetched', last = Number(sessionStorage.getItem(key)) || 0;
+    if (Date.now() - last < REFETCH_MS) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    return false;
+  }
+  console.warn('[boot] a script of the app did not come: reloading', err.message);
+  location.reload();
+  return true;
+}
+
 update()
   .catch((err) => { console.warn('[boot] update check', err); return false; })
   .then((reloading) => {
     if (reloading) return;
     say('Loading the bridge');
-    return import('./main.js').then(shown, async (err) => { await marking; if (!retried()) throw err; });
+    return import('./main.js').then(shown, async (err) => { await marking; if (!retried() && !refetched(err)) throw err; });
   })
   .catch(failed);
