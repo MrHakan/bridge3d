@@ -165,3 +165,41 @@ test('overview on the Mediterranean: distant ship gets an edge marker, clicking 
   assert.ok(ov2.draw({ area: istanbul, cards: farIstanbul }));
   assert.equal(ov2.markerCount, 0, 'non-Mediterranean areas never draw edge markers');
 });
+
+test('overview on the Mediterranean: five distant ships bunched off one corner of a short overview get badges clear of each other, each picking her own', () => {
+  globalThis.document ??= { documentElement: { dataset: {}, className: '' } };
+  globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => '' });
+  const NM = 1852;
+  const medArea = { id: 'med', chart: { rev: 1, land: [], coast: [], contours: {}, contourLines: {} } };
+  const { canvas } = fakeCanvas(420, 300);
+  const ov = createOverview(canvas);
+  // The instructor in seat 0 (js/net/seats.js), five trainees far off to the east-south-east.
+  const cards = [{ seat: 0, name: 'INSTRUCTOR', e: 0, n: 0, heading: 90, sog: 12, cog: 90, state: 'human', mine: true }];
+  for (let i = 1; i <= 5; i++) cards.push({ seat: i, name: `SHIP ${i}`, e: (120 + i * 3) * NM, n: (-40 - i * 4) * NM, heading: 120, sog: 14, cog: 120, state: 'human' });
+  assert.ok(ov.draw({ area: medArea, cards }));
+  assert.equal(ov.markerCount, 5);
+  const ms = Array.from({ length: 5 }, (_, i) => ov.markerAt(i));
+  for (let i = 0; i < ms.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = ms[i], b = ms[j];
+      const overlap = a.bx < b.bx + b.bw && a.bx + a.bw > b.bx && a.by < b.by + b.bh && a.by + a.bh > b.by;
+      assert.ok(!overlap, `badges ${a.seat} (${a.bx}, ${a.by}) and ${b.seat} (${b.bx}, ${b.by}) apart`);
+    }
+    assert.ok(ms[i].by >= 0 && ms[i].by + ms[i].bh <= 300 && ms[i].bx >= 0 && ms[i].bx + ms[i].bw <= 420, `badge ${ms[i].seat} on the canvas`);
+    assert.equal(ov.pickMarker(ms[i].bx + ms[i].bw / 2, ms[i].by + ms[i].bh / 2), ms[i].seat);
+  }
+  // Seat 0 is a seat like any: off screen she is focused on, in view she is not.
+  assert.equal(ov.focusIfOffscreen(0), false, 'the instructor is in view');
+  assert.equal(ov.focusIfOffscreen(3), true, 'a distant ship is brought into view');
+});
+
+test('overview on the Mediterranean: none or one ship draws no edge marker', () => {
+  globalThis.document ??= { documentElement: { dataset: {}, className: '' } };
+  globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => '' });
+  const medArea = { id: 'med', chart: { rev: 1, land: [], coast: [], contours: {}, contourLines: {} } };
+  const ov = createOverview(fakeCanvas(800, 560).canvas);
+  ov.draw({ area: medArea, cards: [] });
+  assert.equal(ov.markerCount, 0);
+  ov.draw({ area: medArea, cards: [{ seat: 0, name: 'INSTRUCTOR', e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'human', mine: true }] });
+  assert.equal(ov.markerCount, 0);
+});

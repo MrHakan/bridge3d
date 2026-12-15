@@ -6828,7 +6828,7 @@ html[data-daylight="night"] #vhf-send:hover {
 }
 /* On the chosen Mediterranean panel, show a pointer when hovering a voyage start. */
 .area-chart.on-chart .area-card[data-area="med"]:has(input:checked) { cursor: default; }
-.area-chart.on-chart .area-card[data-area="med"]:has(input:checked)[data-voyage-hit="1"] { cursor: pointer; }
+.area-chart.on-chart[data-voyage-hit="1"] { cursor: pointer; }
 /* ECDIS corner ticks around the active chart frame */
 .area-chart.on-chart .area-card:has(input:checked)::after {
   --tick: #52b8f5;

@@ -369,6 +369,16 @@ function drawEdgeArrow(ctx, x, y, angle, fill, casing) {
  * Lays out, de-collides and draws edge markers for distant Mediterranean ships.
  * Reuses the `markers` pool slots with zero per-frame allocations.
  */
+/** The first of the markers before `i` that a badge at (bx, by, bw, bh) would touch, or −1. */
+function markerHit(markers, i, bx, by, bw, bh) {
+  for (let j = 0; j < i; j++) {
+    const o = markers[j];
+    if (bx < o.bx + o.bw + MARKER_STACK_GAP && bx + bw + MARKER_STACK_GAP > o.bx &&
+        by < o.by + o.bh + MARKER_STACK_GAP && by + bh + MARKER_STACK_GAP > o.by) return j;
+  }
+  return -1;
+}
+
 function drawEdgeMarkers(ctx, markers, count, selected, C, cw, ch) {
   const maxBy = Math.max(10, ch - EDGE_PAD_BOTTOM - MARKER_BH);
   for (let i = 0; i < count; i++) {
@@ -404,30 +414,25 @@ function drawEdgeMarkers(ctx, markers, count, selected, C, cw, ch) {
       if (by < 10) by = 10;
     }
 
-    // De-collide against earlier markers on the same edge.
+    // Clear of every earlier marker (a corner's on the next edge too): along her edge, first onward (down or
+    // right) past each one in the way; when that runs off the end, back from where she was (up or left).
     const vertical = edge === 'left' || edge === 'right';
-    for (let pass = 0; pass < count; pass++) {
-      let moved = false;
-      for (let j = 0; j < i; j++) {
-        const o = markers[j];
-        if (o.edge !== edge) continue;
-        if (bx < o.bx + o.bw + MARKER_STACK_GAP && bx + bw + MARKER_STACK_GAP > o.bx &&
-            by < o.by + o.bh + MARKER_STACK_GAP && by + bh + MARKER_STACK_GAP > o.by) {
-          if (vertical) {
-            const minV = edge === 'left' && bx < 42 ? 48 : 10;
-            const down = o.by + o.bh + MARKER_STACK_GAP;
-            by = down <= maxBy ? down : Math.max(minV, o.by - bh - MARKER_STACK_GAP);
-          } else {
-            const minH = edge === 'top' ? 42 : 10;
-            const maxH = Math.max(minH, cw - 10 - bw);
-            const right = o.bx + o.bw + MARKER_STACK_GAP;
-            bx = right <= maxH ? right : Math.max(minH, o.bx - bw - MARKER_STACK_GAP);
-          }
-          moved = true;
-        }
-      }
-      if (!moved) break;
+    const lo = vertical ? (edge === 'left' && bx < 42 ? 48 : 10) : edge === 'top' ? 42 : 10;
+    const hi = vertical ? maxBy : Math.max(lo, cw - 10 - bw);
+    const start = vertical ? by : bx;
+    let at = start;
+    for (let j = markerHit(markers, i, bx, by, bw, bh); j >= 0 && at <= hi; j = markerHit(markers, i, vertical ? bx : at, vertical ? at : by, bw, bh)) {
+      const o = markers[j];
+      at = vertical ? o.by + o.bh + MARKER_STACK_GAP : o.bx + o.bw + MARKER_STACK_GAP;
     }
+    if (at > hi) {
+      at = start;
+      for (let j = markerHit(markers, i, bx, by, bw, bh); j >= 0 && at > lo; j = markerHit(markers, i, vertical ? bx : at, vertical ? at : by, bw, bh)) {
+        const o = markers[j];
+        at = Math.max(lo, vertical ? o.by - bh - MARKER_STACK_GAP : o.bx - bw - MARKER_STACK_GAP);
+      }
+    }
+    if (vertical) by = at; else bx = at;
 
     m.bx = Math.round(bx) + 0.5;
     m.by = Math.round(by) + 0.5;
@@ -784,7 +789,8 @@ export function createOverview(canvas) {
     },
     /** The seat whose off-screen edge marker sits under `(x, y)` (CSS px), or null. */
     pickMarker(x, y) {
-      for (let i = 0; i < usedMarkers; i++) {
+      // The last drawn is on top: it is the one under the pointer where any still overlap.
+      for (let i = usedMarkers - 1; i >= 0; i--) {
         const m = markers[i];
         if (x >= m.hitX0 && x <= m.hitX1 && y >= m.hitY0 && y <= m.hitY1) return m.seat;
       }

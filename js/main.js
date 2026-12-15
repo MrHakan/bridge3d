@@ -151,30 +151,39 @@ async function buildStartChart(f) {
     return hitMedVoyage(previews, layout, cx, cy, { currentId: f.elements.voyage.value, cycle, radius });
   };
   if (medCard) {
+    // On the whole chart, not only the Med card: Gibraltar and Port Said lie at its border, their 24 px
+    // targets reaching into the gap round it. Another area's card keeps its own clicks.
+    const chartBox = $('#area-chart');
+    const elsewhere = (ev) => { const card = ev.target.closest?.('.area-card'); return !!card && card !== medCard; };
     const clearHover = () => {
-      medCard.removeAttribute('title');
-      delete medCard.dataset.voyageHit;
+      chartBox.removeAttribute('title');
+      delete chartBox.dataset.voyageHit;
       if (hoveredVoyage !== null) { hoveredVoyage = null; draw(); }
     };
-    medCard.addEventListener('pointermove', (ev) => {
-      const hit = hitAt(ev, false);
+    chartBox.addEventListener('pointermove', (ev) => {
+      const hit = elsewhere(ev) ? null : hitAt(ev, false);
       if (hit) {
-        medCard.title = hit.label;
-        medCard.dataset.voyageHit = '1';
+        chartBox.title = hit.label;
+        chartBox.dataset.voyageHit = '1';
         if (hoveredVoyage !== hit.id) { hoveredVoyage = hit.id; draw(); }
       } else clearHover();
     });
-    medCard.addEventListener('pointerleave', clearHover);
-    medCard.addEventListener('click', (ev) => {
-      if (ev.target === medInput || (!ev.clientX && !ev.clientY)) return;
+    chartBox.addEventListener('pointerleave', clearHover);
+    chartBox.addEventListener('click', (ev) => {
+      if (ev.target === medInput || (!ev.clientX && !ev.clientY) || elsewhere(ev)) return;
       const wasMed = f.elements.area.value === 'med';
       const hit = hitAt(ev, wasMed);
       if (!hit) return;
+      // Just outside the card the label does not take the click: the Med is chosen here.
+      if (!wasMed && !medCard.contains(ev.target)) {
+        medInput.checked = true;
+        medInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
       const changed = f.elements.voyage.value !== hit.id;
       f.elements.voyage.value = hit.id;
       hoveredVoyage = hit.id;
-      medCard.title = hit.label;
-      medCard.dataset.voyageHit = '1';
+      chartBox.title = hit.label;
+      chartBox.dataset.voyageHit = '1';
       if (changed) f.elements.voyage.dispatchEvent(new Event('change', { bubbles: true }));
       else if (wasMed) draw();
     });

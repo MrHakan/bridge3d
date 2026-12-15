@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startChartLayout, START_CHART, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage } from '../js/start-chart.js';
+import { startChartLayout, START_CHART, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
 import { AREA_LIST } from '../js/areas/areas.js';
 import { MED_VOYAGES } from '../js/areas/med.js';
 
@@ -135,5 +135,33 @@ test('start chart palettes: day and night both define voyage colours, with no wh
       assert.ok(Math.max(r, g, b) < 225, `night ${k} (${val}) is not white`);
     }
     assert.doesNotMatch(val, /^#fff(?:fff)?$/i, `night ${k}`);
+  }
+});
+
+/** A canvas whose 2D context does nothing but keep the styles it is given and count its calls. */
+function recordingCanvas() {
+  const styles = new Set();
+  let calls = 0;
+  const ctx = new Proxy({}, {
+    get(t, k) {
+      if (k === 'measureText') return (txt) => ({ width: String(txt).length * 6 });
+      if (k in t) return t[k];
+      return () => { calls++; return { addColorStop() {} }; };
+    },
+    set(t, k, v) { t[k] = v; if (k === 'fillStyle' || k === 'strokeStyle') styles.add(String(v).toLowerCase()); return true; }
+  });
+  return { canvas: { width: 0, height: 0, getContext: () => ctx }, styles, calls: () => calls };
+}
+
+test('the start chart draws by day and night, with a voyage chosen, none, and one hovered; no white at night', () => {
+  const voyage = MED_VOYAGES[0]?.id ?? null;
+  for (const night of [false, true]) {
+    for (const opts of [{ medVoyage: voyage }, { medVoyage: null }, { medVoyage: voyage, hoveredMedVoyage: MED_VOYAGES.at(-1)?.id }]) {
+      const r = recordingCanvas();
+      drawStartChart(r.canvas, previews, { ...opts, night });
+      assert.ok(r.calls() > 50, `drawn (${r.calls()} calls)`);
+      assert.equal(r.canvas.width, START_CHART.width);
+      if (night) for (const c of r.styles) assert.ok(!/^(#fff(fff)?|white|rgba?\(255, ?255, ?255)/.test(c), `no white at night: ${c}`);
+    }
   }
 });
