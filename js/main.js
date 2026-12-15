@@ -56,10 +56,10 @@ import { createNavtexPanel } from './gmdss/navtex-panel.js';
 import { DSC_DRILLS } from './gmdss/dsc.js';
 import { VTS_DRILLS, VTS_AREAS } from './vts.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
-import { drawStartChart } from './start-chart.js';
+import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.25.0';
+export const APP_VERSION = '0.26.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -112,26 +112,89 @@ app.setTargetFilter = (next) => {
 
 /* ── Setup dialog ─────────────────────────────────────────────────────── */
 
-/** The start chart (js/start-chart.js) under the area frames, redrawn for the Imazu case chosen. */
+/** The start chart (js/start-chart.js) under the area frames, redrawn for the Imazu case and Mediterranean voyage chosen. */
 async function buildStartChart(f) {
   let previews;
   try { previews = await (await fetch('./data/areas/previews.json')).json(); }
   catch { return; }   // the frames stay a plain list
+  const canvas = $('#area-canvas');
+  const medCard = $('#area-cards .area-card[data-area="med"]');
+  const medInput = medCard?.querySelector('input');
+  let layout = null;
+  let hoveredVoyage = null;
   const pct = (v, of) => `${(100 * v / of).toFixed(3)}%`;
   const draw = () => {
     const night = document.documentElement.dataset.daylight === 'night';
-    const L = drawStartChart($('#area-canvas'), previews, { imazuCase: Number(f.elements.drill.value) || 1, night });
+    const medVoyage = f.elements.area.value === 'med' ? f.elements.voyage.value : null;
+    layout = drawStartChart(canvas, previews, {
+      imazuCase: Number(f.elements.drill.value) || 1,
+      medVoyage,
+      hoveredMedVoyage: hoveredVoyage,
+      night
+    });
     for (const el of $('#area-cards').querySelectorAll('.area-card')) {
-      const r = L.frames[el.dataset.area];
-      if (r) Object.assign(el.style, { left: pct(r.x, L.width), top: pct(r.y, L.height), width: pct(r.w, L.width), height: pct(r.h, L.height) });
+      const r = layout.frames[el.dataset.area];
+      if (r) Object.assign(el.style, { left: pct(r.x, layout.width), top: pct(r.y, layout.height), width: pct(r.w, layout.width), height: pct(r.h, layout.height) });
       // A far area's inset carries its tag inside, as an inset's title.
       el.classList.toggle('far', !!r?.far);
     }
   };
+  const hitAt = (ev, cycle = false) => {
+    if (!layout) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const scaleX = layout.width / rect.width, scaleY = layout.height / rect.height;
+    const cx = (ev.clientX - rect.left) * scaleX;
+    const cy = (ev.clientY - rect.top) * scaleY;
+    // Hit areas at least 24 px across in CSS pixels even when the chart scales down.
+    const radius = Math.max(MED_VOYAGE_HIT_RADIUS, 12 * Math.max(scaleX, scaleY));
+    return hitMedVoyage(previews, layout, cx, cy, { currentId: f.elements.voyage.value, cycle, radius });
+  };
+  if (medCard) {
+    // On the whole chart, not only the Med card: Gibraltar and Port Said lie at its border, their 24 px
+    // targets reaching into the gap round it. Another area's card keeps its own clicks.
+    const chartBox = $('#area-chart');
+    const elsewhere = (ev) => { const card = ev.target.closest?.('.area-card'); return !!card && card !== medCard; };
+    const clearHover = () => {
+      chartBox.removeAttribute('title');
+      delete chartBox.dataset.voyageHit;
+      if (hoveredVoyage !== null) { hoveredVoyage = null; draw(); }
+    };
+    chartBox.addEventListener('pointermove', (ev) => {
+      const hit = elsewhere(ev) ? null : hitAt(ev, false);
+      if (hit) {
+        chartBox.title = hit.label;
+        chartBox.dataset.voyageHit = '1';
+        if (hoveredVoyage !== hit.id) { hoveredVoyage = hit.id; draw(); }
+      } else clearHover();
+    });
+    chartBox.addEventListener('pointerleave', clearHover);
+    chartBox.addEventListener('click', (ev) => {
+      if (ev.target === medInput || (!ev.clientX && !ev.clientY) || elsewhere(ev)) return;
+      const wasMed = f.elements.area.value === 'med';
+      const hit = hitAt(ev, wasMed);
+      if (!hit) return;
+      // Just outside the card the label does not take the click: the Med is chosen here.
+      if (!wasMed && !medCard.contains(ev.target)) {
+        medInput.checked = true;
+        medInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const changed = f.elements.voyage.value !== hit.id;
+      f.elements.voyage.value = hit.id;
+      hoveredVoyage = hit.id;
+      chartBox.title = hit.label;
+      chartBox.dataset.voyageHit = '1';
+      if (changed) f.elements.voyage.dispatchEvent(new Event('change', { bubbles: true }));
+      else if (wasMed) draw();
+    });
+  }
   draw();
   $('#area-chart').classList.add('on-chart');
-  f.elements.drill.addEventListener('change', draw);
+  f.addEventListener('change', (ev) => {
+    if (ev.target.name === 'area' || ev.target.name === 'drill' || ev.target.name === 'voyage') draw();
+  });
   new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-daylight'] });
+  new MutationObserver(() => { if ($('#setup').open) draw(); }).observe($('#setup'), { attributes: true, attributeFilter: ['open'] });
 }
 
 const VOICE_STORE = 'bridge3d.voice';
@@ -2337,14 +2400,24 @@ function bindInstructor() {
       else status(`No man overboard from ${name} now: her run is over, or one is already in the water.`, 'warning');
     } else if (b.dataset.pick) {
       const seat = Number(b.dataset.pick);
-      instructor.selected = instructor.selected === seat ? null : seat;
+      const focused = app.overview?.focusIfOffscreen?.(seat);
+      instructor.selected = !focused && instructor.selected === seat ? null : seat;
     } else if (b.id === 'ov-end') {
       if (!confirm('End the exercise for every ship? Each run is over and its debrief comes back here.')) return;
       if (host.end()) { app.net.link.listing?.stop('ended'); status('You ended the exercise: the debriefs come in.'); }
     } else return;
     paintInstructor(true);
   });
-  $('#overview').addEventListener('click', (ev) => {
+  const ovCanvas = $('#overview');
+  ovCanvas.addEventListener('pointermove', (ev) => {
+    if (instructor.placing) { delete ovCanvas.dataset.over; return; }
+    const r = ovCanvas.getBoundingClientRect();
+    const hit = app.overview?.pickMarker?.(ev.clientX - r.left, ev.clientY - r.top);
+    if (hit != null) ovCanvas.dataset.over = 'marker';
+    else delete ovCanvas.dataset.over;
+  });
+  ovCanvas.addEventListener('pointerleave', () => { delete ovCanvas.dataset.over; });
+  ovCanvas.addEventListener('click', (ev) => {
     const r = ev.currentTarget.getBoundingClientRect();
     const host = app.net?.host, p = instructor.placing;
     if (p && host) {
@@ -2359,7 +2432,15 @@ function bindInstructor() {
       paintInstructor(true);
       return;
     }
-    instructor.selected = app.overview?.pick(ev.clientX - r.left, ev.clientY - r.top) ?? null;
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    const markerSeat = app.overview?.pickMarker?.(x, y) ?? null;
+    if (markerSeat !== null) {
+      app.overview.focus(markerSeat);
+      instructor.selected = markerSeat;
+      delete ovCanvas.dataset.over;
+    } else {
+      instructor.selected = app.overview?.pick(x, y) ?? null;
+    }
     paintInstructor(true);
     if (instructor.selected != null) $(`#ov-cards [data-seat="${instructor.selected}"]`)?.scrollIntoView({ block: 'nearest' });
   });

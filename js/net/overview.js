@@ -21,9 +21,18 @@ export const EDGE = 0.08;
  * share of their spread if more (so a fresh fit always holds them clear of EDGE).
  */
 export const MIN_SPAN_M = 2 * NM, MARGIN_M = 0.6 * NM, MARGIN_SHARE = 0.15;
+/**
+ * On the Mediterranean, ships may be hundreds of miles apart: the overview fits the focused ship
+ * and those within MED_NEAR_M of her (at least MED_MIN_SPAN_M across), and draws ships outside
+ * the view as directional markers at the edge.
+ */
+export const MED_NEAR_M = 20 * NM, MED_MIN_SPAN_M = 4 * NM;
+const MED_FIT_OPTS = Object.freeze({ min: MED_MIN_SPAN_M });
 /** A click this close to a ship (px) picks her. */
 const PICK_PX = 18;
 const DEFAULT_SIZE = Object.freeze({ L: 100, B: 16 });
+const EDGE_PAD_X = 12, EDGE_PAD_TOP = 12, EDGE_PAD_BOTTOM = 38;
+const MARKER_BH = 30, MARKER_MIN_BW = 64, MARKER_GAP = 12, MARKER_STACK_GAP = 4;
 
 /**
  * The world box that holds every point (`e`, `n`), with a margin, at the canvas's aspect (w × h px):
@@ -56,6 +65,50 @@ export function holds(view, points, edge = EDGE) {
     if (x < edge || x > 1 - edge || y < edge || y > 1 - edge) return false;
   }
   return true;
+}
+
+/** Formats a distance in nautical miles for an off-screen edge marker. */
+export function formatDistanceNm(nm) {
+  if (!Number.isFinite(nm) || nm < 0) return '—';
+  return nm >= 10 ? `${Math.round(nm)} NM` : `${nm.toFixed(1)} NM`;
+}
+
+/**
+ * Places an edge marker for a ship at world position `(e, n)` outside `view`.
+ * Returns `null` when the ship lies inside `view`; otherwise populates and returns `out`
+ * (reusing it when provided so per-frame draws allocate nothing) with the inset edge anchor
+ * `(x, y)`, screen direction `angle` (radians from view centre towards the ship), `distNm`
+ * from the view's centre, and the `edge` hit (`'left' | 'right' | 'top' | 'bottom'`).
+ */
+export function placeEdgeMarker(view, e, n, out = null) {
+  if (!view || !Number.isFinite(e) || !Number.isFinite(n) || view.w <= 0 || view.h <= 0 || view.scale <= 0) return null;
+  const sx = (e - view.e0) * view.scale;
+  const sy = view.h - (n - view.n0) * view.scale;
+  if (sx >= 0 && sx <= view.w && sy >= 0 && sy <= view.h) return null;
+  const cx = view.w * 0.5, cy = view.h * 0.5;
+  const ce = view.e0 + cx / view.scale;
+  const cn = view.n0 + cy / view.scale;
+  const distNm = Math.hypot(e - ce, n - cn) / NM;
+  const dx = sx - cx, dy = sy - cy;
+  const angle = Math.atan2(dy, dx);
+  const minX = Math.min(EDGE_PAD_X, cx);
+  const maxX = Math.max(view.w - EDGE_PAD_X, cx);
+  const minY = Math.min(EDGE_PAD_TOP, cy);
+  const maxY = Math.max(view.h - EDGE_PAD_BOTTOM, cy);
+  const tx = dx > 1e-9 ? (maxX - cx) / dx : dx < -1e-9 ? (minX - cx) / dx : Infinity;
+  const ty = dy > 1e-9 ? (maxY - cy) / dy : dy < -1e-9 ? (minY - cy) / dy : Infinity;
+  const t = Math.min(tx, ty);
+  let x = cx + t * dx;
+  let y = cy + t * dy;
+  const edge = tx <= ty ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'bottom' : 'top');
+  if (x < minX) x = minX; else if (x > maxX) x = maxX;
+  if (y < minY) y = minY; else if (y > maxY) y = maxY;
+  // Stay clear of the top-left North arrow box.
+  if (edge === 'top' && x < 44 && maxX >= 44) x = 44;
+  else if (edge === 'left' && y < 52 && maxY >= 52) y = 52;
+  const r = out ?? { x: 0, y: 0, angle: 0, distNm: 0, edge: '' };
+  r.x = x; r.y = y; r.angle = angle; r.distNm = distNm; r.edge = edge;
+  return r;
 }
 
 const deg = (v) => `${String(Math.round(((v % 360) + 360) % 360) % 360).padStart(3, '0')}°`;
@@ -291,6 +344,152 @@ function drawOverviewHud(ctx, C, v, cw, ch) {
   ctx.fillText(sLabel, sx0 + barW + 6, by + 9.5);
 }
 
+/** Draws a directional arrow centred at `(x, y)` pointing along `angle` (radians). */
+function drawEdgeArrow(ctx, x, y, angle, fill, casing) {
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const tipX = x + ca * 6, tipY = y + sa * 6;
+  const backX = x - ca * 4.5, backY = y - sa * 4.5;
+  const notchX = x - ca * 1.8, notchY = y - sa * 1.8;
+  const wingX = -sa * 4.6, wingY = ca * 4.6;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(backX + wingX, backY + wingY);
+  ctx.lineTo(notchX, notchY);
+  ctx.lineTo(backX - wingX, backY - wingY);
+  ctx.closePath();
+  ctx.strokeStyle = casing;
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+/**
+ * Lays out, de-collides and draws edge markers for distant Mediterranean ships.
+ * Reuses the `markers` pool slots with zero per-frame allocations.
+ */
+/** The first of the markers before `i` that a badge at (bx, by, bw, bh) would touch, or −1. */
+function markerHit(markers, i, bx, by, bw, bh) {
+  for (let j = 0; j < i; j++) {
+    const o = markers[j];
+    if (bx < o.bx + o.bw + MARKER_STACK_GAP && bx + bw + MARKER_STACK_GAP > o.bx &&
+        by < o.by + o.bh + MARKER_STACK_GAP && by + bh + MARKER_STACK_GAP > o.by) return j;
+  }
+  return -1;
+}
+
+function drawEdgeMarkers(ctx, markers, count, selected, C, cw, ch) {
+  const maxBy = Math.max(10, ch - EDGE_PAD_BOTTOM - MARKER_BH);
+  for (let i = 0; i < count; i++) {
+    const m = markers[i];
+    const c = m.card;
+    const out = c.state === 'out';
+    const font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
+    const nameW = textWidth(ctx, font, c.name ?? '');
+    const distW = textWidth(ctx, FONT_HUD, m.distText);
+    const bw = Math.max(MARKER_MIN_BW, Math.ceil(Math.max(nameW, distW)) + 16);
+    const bh = MARKER_BH;
+    const edge = m.edge;
+    let bx, by;
+    if (edge === 'right') {
+      bx = m.x - MARKER_GAP - bw;
+      by = m.y - bh * 0.5;
+      if (by < 10) by = 10; else if (by > maxBy) by = maxBy;
+    } else if (edge === 'left') {
+      bx = m.x + MARKER_GAP;
+      by = m.y - bh * 0.5;
+      const minLeftY = bx < 42 ? 48 : 10;
+      if (by < minLeftY) by = minLeftY; else if (by > maxBy) by = maxBy;
+    } else if (edge === 'top') {
+      const minTopX = 42, maxTopX = Math.max(minTopX, cw - 10 - bw);
+      bx = m.x - bw * 0.5;
+      if (bx < minTopX) bx = minTopX; else if (bx > maxTopX) bx = maxTopX;
+      by = m.y + MARKER_GAP;
+    } else {
+      const maxBotX = Math.max(10, cw - 10 - bw);
+      bx = m.x - bw * 0.5;
+      if (bx < 10) bx = 10; else if (bx > maxBotX) bx = maxBotX;
+      by = m.y - MARKER_GAP - bh;
+      if (by < 10) by = 10;
+    }
+
+    // Clear of every earlier marker (a corner's on the next edge too): along her edge, first onward (down or
+    // right) past each one in the way; when that runs off the end, back from where she was (up or left).
+    const vertical = edge === 'left' || edge === 'right';
+    const lo = vertical ? (edge === 'left' && bx < 42 ? 48 : 10) : edge === 'top' ? 42 : 10;
+    const hi = vertical ? maxBy : Math.max(lo, cw - 10 - bw);
+    const start = vertical ? by : bx;
+    let at = start;
+    for (let j = markerHit(markers, i, bx, by, bw, bh); j >= 0 && at <= hi; j = markerHit(markers, i, vertical ? bx : at, vertical ? at : by, bw, bh)) {
+      const o = markers[j];
+      at = vertical ? o.by + o.bh + MARKER_STACK_GAP : o.bx + o.bw + MARKER_STACK_GAP;
+    }
+    if (at > hi) {
+      at = start;
+      for (let j = markerHit(markers, i, bx, by, bw, bh); j >= 0 && at > lo; j = markerHit(markers, i, vertical ? bx : at, vertical ? at : by, bw, bh)) {
+        const o = markers[j];
+        at = Math.max(lo, vertical ? o.by - bh - MARKER_STACK_GAP : o.bx - bw - MARKER_STACK_GAP);
+      }
+    }
+    if (vertical) by = at; else bx = at;
+
+    m.bx = Math.round(bx) + 0.5;
+    m.by = Math.round(by) + 0.5;
+    m.bw = bw;
+    m.bh = bh;
+    const ax = edge === 'left' ? m.bx - 7 : edge === 'right' ? m.bx + bw + 7 : m.bx + bw * 0.5;
+    const ay = edge === 'top' ? m.by - 7 : edge === 'bottom' ? m.by + bh + 7 : m.by + bh * 0.5;
+    m.ax = ax;
+    m.ay = ay;
+    m.hitX0 = Math.min(m.bx, ax - 10) - 4;
+    m.hitY0 = Math.min(m.by, ay - 10) - 4;
+    m.hitX1 = Math.max(m.bx + bw, ax + 10) + 4;
+    m.hitY1 = Math.max(m.by + bh, ay + 10) + 4;
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < count; i++) {
+    const m = markers[i];
+    const c = m.card;
+    const out = c.state === 'out';
+    const bot = c.state === 'bot';
+    const sel = c.seat === selected;
+    const colour = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.text;
+    const accent = out ? C.muted : sel ? C.warning : c.mine ? C.own : bot ? C.caution : C.own;
+    if (out) ctx.globalAlpha = 0.72;
+
+    // Directional arrow pointing towards the distant ship.
+    drawEdgeArrow(ctx, m.ax, m.ay, m.angle, accent, C.sea);
+
+    // Marker badge.
+    ctx.fillStyle = C.hudBg;
+    ctx.fillRect(m.bx, m.by, m.bw, m.bh);
+    ctx.strokeStyle = sel ? C.warning : C.hudBorder;
+    ctx.lineWidth = sel ? 1.5 : 1;
+    ctx.strokeRect(m.bx, m.by, m.bw, m.bh);
+
+    // Accent edge bar indicating the direction side and ship status.
+    ctx.fillStyle = accent;
+    if (m.edge === 'right') ctx.fillRect(m.bx + m.bw - 2.5, m.by, 2.5, m.bh);
+    else if (m.edge === 'left') ctx.fillRect(m.bx, m.by, 2.5, m.bh);
+    else if (m.edge === 'top') ctx.fillRect(m.bx, m.by, m.bw, 2.5);
+    else ctx.fillRect(m.bx, m.by + m.bh - 2.5, m.bw, 2.5);
+
+    const tx = m.edge === 'left' ? m.bx + 8 : m.bx + 6;
+    ctx.font = c.mine ? FONT_OWN : out ? FONT_OUT : FONT_LABEL;
+    ctx.fillStyle = colour;
+    ctx.fillText(c.name ?? '', tx, m.by + 10);
+    ctx.font = FONT_HUD;
+    ctx.fillStyle = C.muted;
+    ctx.fillText(m.distText, tx, m.by + 22);
+
+    if (out) ctx.globalAlpha = 1;
+  }
+  ctx.lineJoin = 'miter';
+}
+
 /**
  * The overview on `canvas`: `draw` once a frame it is shown (it copies the chart's layer in, drawn
  * again only when the view, the size or the theme changes), and `pick` names the seat whose ship is
@@ -298,20 +497,39 @@ function drawOverviewHud(ctx, C, v, cw, ch) {
  */
 export function createOverview(canvas) {
   const doc = canvas.ownerDocument;
-  let view = null, layer = null, palette = null, area = null, route = null;
+  let view = null, layer = null, palette = null, area = null, route = null, chartRev = -1;
+  let focusSeat = null;
   let w = 0, h = 0;
   const points = [];   // the seats' ships, reused each draw
   const fitPts = [];   // the seats' ships and the instructor's targets: the view holds them all
-  const placed = [];   // where each seat's ship was drawn (px), for pick
+  const placed = [];   // where each in-view seat's ship was drawn (px), for pick and pass-2 labels
   const placedTargets = []; // where each instructor target was drawn (px), for pass-2 labels
   const labelBoxes = [];    // placed label rects (px), reused each draw for de-collision
+  const markers = [];       // off-screen Mediterranean ships' edge markers, reused each draw
   let used = 0;
   let usedTargets = 0;
+  let usedMarkers = 0;
   const api = {
     drawn: 0,
     get view() { return view; },
-    /** Forget the view: the next draw fits it to the ships again. */
-    reset() { view = null; },
+    get markerCount() { return usedMarkers; },
+    /** Forget the view and focus: the next draw fits it to the ships again. */
+    reset() { view = null; focusSeat = null; },
+    /** Focus the Mediterranean overview on `seat` (bringing her into view on the next draw). */
+    focus(seat) { focusSeat = seat; view = null; },
+    /** If `seat` is currently drawn as an off-screen edge marker, focus on her and return true. */
+    focusIfOffscreen(seat) {
+      for (let i = 0; i < usedMarkers; i++) {
+        if (markers[i].seat === seat) { focusSeat = seat; view = null; return true; }
+      }
+      return false;
+    },
+    /** Snapshot of active edge marker `i` (for tests). */
+    markerAt(i) {
+      if (i < 0 || i >= usedMarkers) return null;
+      const m = markers[i];
+      return { seat: m.seat, x: m.x, y: m.y, ax: m.ax, ay: m.ay, angle: m.angle, distNm: m.distNm, distText: m.distText, edge: m.edge, bx: m.bx, by: m.by, bw: m.bw, bh: m.bh, hitX0: m.hitX0, hitY0: m.hitY0, hitX1: m.hitX1, hitY1: m.hitY1 };
+    },
     /**
      * @param {{area:object, cards:object[], traffic?:object[], route?:object, selected?:number|null}} o
      *   traffic: the host's ships (those of the seats are drawn from their cards)
@@ -323,16 +541,43 @@ export function createOverview(canvas) {
       if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
         canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
       }
+      const isMed = a?.id === 'med';
       points.length = 0;
-      for (const c of cards) if (Number.isFinite(c.e)) points.push(c);
+      for (let i = 0; i < cards.length; i++) { const c = cards[i]; if (Number.isFinite(c.e)) points.push(c); }
       fitPts.length = 0;
-      for (const c of points) fitPts.push(c);
-      for (const t of targets) if (Number.isFinite(t.e)) fitPts.push(t);
+      if (isMed) {
+        let anchor = null;
+        if (focusSeat !== null) {
+          for (let i = 0; i < points.length; i++) if (points[i].seat === focusSeat) { anchor = points[i]; break; }
+          if (!anchor) focusSeat = null;
+        }
+        if (!anchor) {
+          for (let i = 0; i < points.length; i++) if (points[i].mine) { anchor = points[i]; break; }
+          if (!anchor && points.length) anchor = points[0];
+        }
+        if (anchor) {
+          for (let i = 0; i < points.length; i++) {
+            const c = points[i];
+            if (Math.hypot(c.e - anchor.e, c.n - anchor.n) <= MED_NEAR_M) fitPts.push(c);
+          }
+          for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            if (Number.isFinite(t.e) && Math.hypot(t.e - anchor.e, t.n - anchor.n) <= MED_NEAR_M) fitPts.push(t);
+          }
+        }
+      } else {
+        for (let i = 0; i < points.length; i++) fitPts.push(points[i]);
+        for (let i = 0; i < targets.length; i++) { const t = targets[i]; if (Number.isFinite(t.e)) fitPts.push(t); }
+      }
       let fresh = false;
-      if (!view || view.w !== cw || view.h !== ch || !holds(view, fitPts)) { view = fitView(fitPts, cw, ch); fresh = true; }
+      if (!view || view.w !== cw || view.h !== ch || !holds(view, fitPts)) {
+        view = fitView(fitPts, cw, ch, isMed ? MED_FIT_OPTS : undefined);
+        fresh = true;
+      }
       const C = replayPalette();
-      if (fresh || C !== palette || a !== area || r !== route || w !== canvas.width || h !== canvas.height || !layer) {
-        palette = C; area = a; route = r; w = canvas.width; h = canvas.height;
+      const rev = a?.chart?.rev ?? 0;
+      if (fresh || C !== palette || a !== area || rev !== chartRev || r !== route || w !== canvas.width || h !== canvas.height || !layer) {
+        palette = C; area = a; chartRev = rev; route = r; w = canvas.width; h = canvas.height;
         layer ??= doc.createElement('canvas');
         layer.width = w; layer.height = h;
         const lctx = layer.getContext('2d');
@@ -348,7 +593,8 @@ export function createOverview(canvas) {
 
       // The traffic: small and quiet, no names (the seats' ships and instructor's targets are drawn separately).
       ctx.globalAlpha = 0.5;
-      for (const t of traffic) {
+      for (let i = 0; i < traffic.length; i++) {
+        const t = traffic[i];
         if (t.seat !== undefined || t.target || t.alive === false || !Number.isFinite(t.e)) continue;
         const x = X(t.e), y = Y(t.n);
         if (x < -40 || y < -40 || x > cw + 40 || y > ch + 40) continue;
@@ -358,9 +604,11 @@ export function createOverview(canvas) {
 
       // Pass 1a: the instructor's targets — cased dotted vector with chevron tip, corner target brackets, hollow hull.
       usedTargets = 0;
-      for (const t of targets) {
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
         if (!Number.isFinite(t.e)) continue;
         const x = X(t.e), y = Y(t.n);
+        if (isMed && (x < -40 || y < -40 || x > cw + 40 || y > ch + 40)) continue;
         const hr = (t.heading ?? 0) * RAD;
         if ((t.sog ?? 0) > 0.05) {
           const run = t.sog * KN * VECTOR_S * v.scale;
@@ -408,8 +656,26 @@ export function createOverview(canvas) {
 
       // Pass 1: vectors, hulls, and state / selection markers for the exercise's ships.
       used = 0;
-      for (const c of points) {
+      usedMarkers = 0;
+      for (let i = 0; i < points.length; i++) {
+        const c = points[i];
         const x = X(c.e), y = Y(c.n);
+        if (isMed && (x < 0 || x > cw || y < 0 || y > ch)) {
+          let m;
+          if (usedMarkers < markers.length) m = markers[usedMarkers];
+          else {
+            m = { seat: 0, x: 0, y: 0, ax: 0, ay: 0, angle: 0, distNm: 0, distKey: NaN, distText: '', edge: '', bx: 0, by: 0, bw: 0, bh: 0, hitX0: 0, hitY0: 0, hitX1: 0, hitY1: 0, card: null };
+            markers.push(m);
+          }
+          if (placeEdgeMarker(v, c.e, c.n, m)) {
+            m.seat = c.seat;
+            m.card = c;
+            const dKey = m.distNm >= 10 ? Math.round(m.distNm) : -Math.round(m.distNm * 10);
+            if (m.distKey !== dKey) { m.distKey = dKey; m.distText = formatDistanceNm(m.distNm); }
+            usedMarkers++;
+          }
+          continue;
+        }
         const out = c.state === 'out';
         const bot = c.state === 'bot';
         const sel = c.seat === selected;
@@ -482,8 +748,8 @@ export function createOverview(canvas) {
           ctx.lineWidth = 1.4; ctx.stroke();
         }
 
-        if (used < placed.length) { const p = placed[used]; p.seat = c.seat; p.x = x; p.y = y; }
-        else placed.push({ seat: c.seat, x, y });
+        if (used < placed.length) { const p = placed[used]; p.seat = c.seat; p.x = x; p.y = y; p.card = c; }
+        else placed.push({ seat: c.seat, x, y, card: c });
         used++;
       }
 
@@ -493,7 +759,7 @@ export function createOverview(canvas) {
       ctx.miterLimit = 2;
       let usedLabels = 0;
       for (let i = 0; i < used; i++) {
-        const c = points[i], p = placed[i];
+        const p = placed[i], c = p.card;
         const out = c.state === 'out';
         const bot = c.state === 'bot';
         const sel = c.seat === selected;
@@ -508,6 +774,9 @@ export function createOverview(canvas) {
       ctx.lineJoin = 'miter';
       ctx.miterLimit = 10;
 
+      // Pass 3: off-screen Mediterranean ships as edge markers pointing towards them.
+      if (usedMarkers > 0) drawEdgeMarkers(ctx, markers, usedMarkers, selected, C, cw, ch);
+
       drawOverviewHud(ctx, C, v, cw, ch);
 
       api.drawn++;
@@ -518,14 +787,23 @@ export function createOverview(canvas) {
       if (!view) return null;
       return { e: view.e0 + x / view.scale, n: view.n0 + (view.h - y) / view.scale };
     },
-    /** The seat whose ship is drawn nearest to (x, y), in CSS px of the canvas, within a click of it. */
+    /** The seat whose off-screen edge marker sits under `(x, y)` (CSS px), or null. */
+    pickMarker(x, y) {
+      // The last drawn is on top: it is the one under the pointer where any still overlap.
+      for (let i = usedMarkers - 1; i >= 0; i--) {
+        const m = markers[i];
+        if (x >= m.hitX0 && x <= m.hitX1 && y >= m.hitY0 && y <= m.hitY1) return m.seat;
+      }
+      return null;
+    },
+    /** The seat whose ship (or edge marker) is drawn nearest to (x, y), in CSS px of the canvas, within a click of it. */
     pick(x, y) {
       let best = null, bd = PICK_PX;
       for (let i = 0; i < used; i++) {
         const p = placed[i], d = Math.hypot(p.x - x, p.y - y);
         if (d <= bd) { bd = d; best = p.seat; }
       }
-      return best;
+      return best !== null ? best : api.pickMarker(x, y);
     }
   };
   return api;

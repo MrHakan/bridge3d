@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startChartLayout, START_CHART } from '../js/start-chart.js';
+import { startChartLayout, START_CHART, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
 import { AREA_LIST } from '../js/areas/areas.js';
+import { MED_VOYAGES } from '../js/areas/med.js';
 
 const previews = JSON.parse(readFileSync(new URL('../data/areas/previews.json', import.meta.url)));
 
@@ -78,4 +79,89 @@ test('previews.json stays small and carries each strait\'s own coastline', () =>
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.match(sw, /'\.\/data\/areas\/previews\.json'/);
   assert.match(sw, /'\.\/js\/start-chart\.js'/);
+});
+
+test('Mediterranean voyage geometry and hit-testing on the start chart', () => {
+  const L = startChartLayout(previews);
+  const r = L.frames.med;
+  const inside = (x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+  const geom = medVoyageGeometry(previews, L);
+  assert.equal(geom.length, MED_VOYAGES.length);
+  for (const g of geom) {
+    assert.ok(inside(g.x, g.y), `${g.id} start inside med frame`);
+    if (g.passage) {
+      assert.ok(g.route.length >= 2, `${g.id} route`);
+      for (const [rx, ry] of g.route) assert.ok(inside(rx, ry), `${g.id} route point inside med frame`);
+      assert.equal(g.arrows.length, 2, `${g.id} direction arrows`);
+      assert.ok(g.arrows.every((a) => Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.angle)));
+    } else {
+      assert.equal(g.route, null);
+      assert.ok(Array.isArray(g.tip) && g.tip.length === 2);
+      assert.ok(Math.abs(Math.hypot(g.tip[0] - g.x, g.tip[1] - g.y) - 17) < 1e-6, `${g.id} heading arrow length`);
+    }
+  }
+  // Malta heads due east (090°), Heraklion due west (270°).
+  const malta = geom.find((v) => v.id === 'free-malta');
+  const heraklion = geom.find((v) => v.id === 'free-heraklion');
+  const marseille = geom.find((v) => v.id === 'free-marseille');
+  assert.ok(malta.tip[0] > malta.x && Math.abs(malta.tip[1] - malta.y) < 1e-6);
+  assert.ok(heraklion.tip[0] < heraklion.x && Math.abs(heraklion.tip[1] - heraklion.y) < 1e-6);
+
+  // Hit areas are at least 24 px across (radius ≥ 12 px).
+  assert.ok(MED_VOYAGE_HIT_RADIUS >= 12);
+  assert.equal(hitMedVoyage(previews, L, marseille.x, marseille.y)?.id, 'free-marseille');
+  assert.equal(hitMedVoyage(previews, L, marseille.x + 12, marseille.y)?.id, 'free-marseille');
+  assert.equal(hitMedVoyage(previews, L, marseille.x - 12, marseille.y)?.id, 'free-marseille');
+  assert.equal(hitMedVoyage(previews, L, r.x + r.w - 4, r.y + 4), null, 'empty corner misses');
+
+  // Co-located Gibraltar starts: hover keeps current Gibraltar voyage, click cycles through all three.
+  const gib = geom.find((v) => v.id === 'gibraltar-portsaid');
+  assert.equal(hitMedVoyage(previews, L, gib.x, gib.y, { currentId: 'free-malta', cycle: false })?.id, 'gibraltar-portsaid');
+  assert.equal(hitMedVoyage(previews, L, gib.x, gib.y, { currentId: 'gibraltar-canakkale', cycle: false })?.id, 'gibraltar-canakkale');
+  assert.equal(hitMedVoyage(previews, L, gib.x, gib.y, { currentId: 'gibraltar-portsaid', cycle: true })?.id, 'gibraltar-canakkale');
+  assert.equal(hitMedVoyage(previews, L, gib.x, gib.y, { currentId: 'gibraltar-canakkale', cycle: true })?.id, 'free-gibraltar');
+  assert.equal(hitMedVoyage(previews, L, gib.x, gib.y, { currentId: 'free-gibraltar', cycle: true })?.id, 'gibraltar-portsaid');
+});
+
+test('start chart palettes: day and night both define voyage colours, with no white in night', () => {
+  for (const key of ['voyageRoute', 'voyageActive', 'voyageDot', 'voyageRing', 'voyageFaint', 'voyageHover']) {
+    assert.equal(typeof START_COLOURS[key], 'string', `day ${key}`);
+    assert.equal(typeof START_NIGHT_COLOURS[key], 'string', `night ${key}`);
+  }
+  for (const [k, val] of Object.entries(START_NIGHT_COLOURS)) {
+    const hex = val.match(/^#([0-9a-f]{6})$/i);
+    if (hex) {
+      const r = parseInt(hex[1].slice(0, 2), 16), g = parseInt(hex[1].slice(2, 4), 16), b = parseInt(hex[1].slice(4, 6), 16);
+      assert.ok(Math.max(r, g, b) < 225, `night ${k} (${val}) is not white`);
+    }
+    assert.doesNotMatch(val, /^#fff(?:fff)?$/i, `night ${k}`);
+  }
+});
+
+/** A canvas whose 2D context does nothing but keep the styles it is given and count its calls. */
+function recordingCanvas() {
+  const styles = new Set();
+  let calls = 0;
+  const ctx = new Proxy({}, {
+    get(t, k) {
+      if (k === 'measureText') return (txt) => ({ width: String(txt).length * 6 });
+      if (k in t) return t[k];
+      return () => { calls++; return { addColorStop() {} }; };
+    },
+    set(t, k, v) { t[k] = v; if (k === 'fillStyle' || k === 'strokeStyle') styles.add(String(v).toLowerCase()); return true; }
+  });
+  return { canvas: { width: 0, height: 0, getContext: () => ctx }, styles, calls: () => calls };
+}
+
+test('the start chart draws by day and night, with a voyage chosen, none, and one hovered; no white at night', () => {
+  const voyage = MED_VOYAGES[0]?.id ?? null;
+  for (const night of [false, true]) {
+    for (const opts of [{ medVoyage: voyage }, { medVoyage: null }, { medVoyage: voyage, hoveredMedVoyage: MED_VOYAGES.at(-1)?.id }]) {
+      const r = recordingCanvas();
+      drawStartChart(r.canvas, previews, { ...opts, night });
+      assert.ok(r.calls() > 50, `drawn (${r.calls()} calls)`);
+      assert.equal(r.canvas.width, START_CHART.width);
+      if (night) for (const c of r.styles) assert.ok(!/^(#fff(fff)?|white|rgba?\(255, ?255, ?255)/.test(c), `no white at night: ${c}`);
+    }
+  }
 });

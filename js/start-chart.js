@@ -8,14 +8,20 @@
    draws. Data: data/areas/previews.json (scripts/build-previews.mjs). */
 
 import { IMAZU_TABLE, imazuCaseNumber } from './colreg/imazu.js';
+import { MED_VOYAGES } from './areas/med.js';
 
 /** The chart's size in CSS pixels, and the share the Marmara overview takes. */
 export const START_CHART = Object.freeze({ width: 680, height: 440, overview: 0.68, gap: 8, pad: 9, caption: 18, header: 20 });
+
+/** Minimum hit radius (CSS px) for picking a Mediterranean voyage start on the basin (diameter 26 px ≥ 24 px). */
+export const MED_VOYAGE_HIT_RADIUS = 13;
 
 /** Colours: an S-52 dusk-like palette on the dialog's dark sheet. */
 export const START_COLOURS = Object.freeze({
   sea: '#0d1722', seaInset: '#0f1b28', land: '#1d2420', shore: '#3a4840',
   landBasin: '#27332c', shoreBasin: '#607a6b', passage: '#e080e0',
+  voyageRoute: '#f290f2', voyageActive: '#7ccbf8', voyageDot: '#e8eef4',
+  voyageRing: 'rgba(124, 203, 248, 0.24)', voyageFaint: 'rgba(124, 203, 248, 0.72)', voyageHover: '#a8defb',
   graticule: '#1a2836', graticuleLand: 'rgba(200, 220, 235, 0.045)', neatline: '#2d3d4e',
   water: '#66849e', label: '#8ea2b4', labelBg: 'rgba(11, 18, 26, 0.78)',
   column: '#3d4c5c', columnBg: '#0b121a', columnRule: '#23303d',
@@ -27,6 +33,8 @@ export const START_COLOURS = Object.freeze({
 export const START_NIGHT_COLOURS = Object.freeze({
   sea: '#070c12', seaInset: '#080e16', land: '#121714', shore: '#26322b',
   landBasin: '#19231d', shoreBasin: '#3e5347', passage: '#aa5eaa',
+  voyageRoute: '#b868b8', voyageActive: '#5095ba', voyageDot: '#a8bccb',
+  voyageRing: 'rgba(80, 149, 186, 0.22)', voyageFaint: 'rgba(80, 149, 186, 0.62)', voyageHover: '#70b0d0',
   graticule: '#111b26', graticuleLand: 'rgba(160, 185, 205, 0.035)', neatline: '#1f2b38',
   water: '#40586d', label: '#637687', labelBg: 'rgba(7, 11, 16, 0.84)',
   column: '#283440', columnBg: '#060a0f', columnRule: '#19232d',
@@ -102,6 +110,83 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
   }
   frames.imazu = { x: col.x + pad, y, w: iw, h: col.y + col.h - pad - y };
   return { width: w, height: h, overview: { ...ov, bbox: [w0, s0, e0, n0], k, project }, column: col, frames };
+}
+
+/** Projects (lon, lat) in degrees to CSS pixels inside an inset frame `r`. */
+export function insetProjector(inset, r) {
+  const [fw, fs, fe, fn] = inset.frame;
+  const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180), k = r.h / (fn - fs);
+  return (lon, lat) => [r.x + (lon - fw) * cos * k, r.y + (fn - lat) * k];
+}
+
+/** Samples points and travel angles at given length fractions along a projected polyline `[[x, y], …]`. */
+function routeArrows(pts, fracs = [0.28, 0.68]) {
+  if (pts.length < 2) return [];
+  const segs = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+    const len = Math.hypot(dx, dy);
+    if (len > 1e-6) { segs.push({ a: pts[i - 1], dx, dy, len, from: total }); total += len; }
+  }
+  if (total <= 1e-6) return [];
+  const out = [];
+  for (const f of fracs) {
+    const d = f * total;
+    const s = segs.find((g) => d <= g.from + g.len) ?? segs[segs.length - 1];
+    const t = Math.max(0, Math.min(1, (d - s.from) / s.len));
+    out.push({ x: s.a[0] + s.dx * t, y: s.a[1] + s.dy * t, angle: Math.atan2(s.dy, s.dx) });
+  }
+  return out;
+}
+
+/**
+ * Projected geometry of every Mediterranean voyage on the start chart: its start `(x, y)`,
+ * heading (degrees, clockwise from north), and for a passage its projected route polyline and
+ * direction-of-travel arrows; for free sailing its short heading arrow endpoint.
+ */
+export function medVoyageGeometry(previews, L = startChartLayout(previews), voyages = MED_VOYAGES) {
+  const inset = previews?.insets?.med, r = L?.frames?.med;
+  if (!inset || !r) return [];
+  const toXY = insetProjector(inset, r);
+  const ARROW_LEN = 17;
+  return voyages.map((v) => {
+    const [lat, lon, heading] = v.start;
+    const [x, y] = toXY(lon, lat);
+    if (v.route?.length >= 2) {
+      const route = v.route.map(([la, lo]) => toXY(lo, la));
+      return {
+        id: v.id, label: v.label, passage: true, x, y, heading,
+        route, end: route[route.length - 1], arrows: routeArrows(route)
+      };
+    }
+    const rad = heading * Math.PI / 180;
+    const dx = Math.sin(rad), dy = -Math.cos(rad);
+    return {
+      id: v.id, label: v.label, passage: false, x, y, heading,
+      route: null, tip: [x + dx * ARROW_LEN, y + dy * ARROW_LEN], angle: Math.atan2(dy, dx)
+    };
+  });
+}
+
+/**
+ * Hit-tests `(x, y)` (chart CSS px) against the Mediterranean voyages' starts.
+ * Returns the matched voyage geometry or `null`. When multiple voyages share the same start
+ * (Gibraltar), `cycle: true` advances past `currentId` so repeated clicks step through them.
+ */
+export function hitMedVoyage(previews, L, x, y, { currentId = null, cycle = false, radius = MED_VOYAGE_HIT_RADIUS, voyages = MED_VOYAGES } = {}) {
+  const items = medVoyageGeometry(previews, L, voyages);
+  let best = null, bestD = radius;
+  for (const item of items) {
+    const d = Math.hypot(x - item.x, y - item.y);
+    if (d <= bestD + 1e-6 && (!best || d < bestD - 1e-6)) { best = item; bestD = d; }
+  }
+  if (!best) return null;
+  const group = items.filter((it) => Math.hypot(it.x - best.x, it.y - best.y) <= 1);
+  if (group.length === 1) return best;
+  const idx = currentId ? group.findIndex((it) => it.id === currentId) : -1;
+  if (cycle) return idx >= 0 ? group[(idx + 1) % group.length] : group[0];
+  return idx >= 0 ? group[idx] : group[0];
 }
 
 /* ── Drawing ── */
@@ -255,10 +340,8 @@ function insetBox(ctx, r, C) {
  * A far area's inset on the overview (or the basin's in the open waters' column, `r.column`): its
  * coastline and traffic lanes, at its own scale, in a neatline.
  */
-function drawFarInset(ctx, inset, r, C) {
-  const [fw, fs, fe, fn] = inset.frame;
-  const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180), k = r.h / (fn - fs);
-  const toXY = (lon, lat) => [r.x + (lon - fw) * cos * k, r.y + (fn - lat) * k];
+function drawFarInset(ctx, inset, r, C, medOpt = null) {
+  const toXY = insetProjector(inset, r);
   const basin = !!inset.passages?.length;
   ctx.save();
   // A gap of the overview's sea round it, so it reads as laid on the sheet.
@@ -282,8 +365,9 @@ function drawFarInset(ctx, inset, r, C) {
   }
   ctx.fill('evenodd');
   ctx.stroke();
-  // The passages' tracks (the Mediterranean's), dashed.
+  // The passages' tracks (the Mediterranean's), dashed; dimmed when a specific voyage is previewed.
   if (basin) {
+    const activeVoyage = medOpt?.active ?? null;
     // Draw shared prefix segments once so overlapping western legs keep crisp, uniform dashes.
     const segs = [];
     const lead = inset.passages[0];
@@ -299,30 +383,38 @@ function drawFarInset(ctx, inset, r, C) {
     }
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Subtle sea-coloured casing keeps the dashed tracks legible past islands at 80–96 px height.
-    ctx.save();
-    ctx.globalAlpha = 0.72;
-    ctx.strokeStyle = C.seaInset;
-    ctx.lineWidth = 2.6;
-    for (const s of segs) path(ctx, s, toXY, false), ctx.stroke();
-    ctx.restore();
+    if (!activeVoyage) {
+      // Subtle sea-coloured casing keeps the dashed tracks legible past islands at 80–96 px height.
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = C.seaInset;
+      ctx.lineWidth = 2.6;
+      for (const s of segs) path(ctx, s, toXY, false), ctx.stroke();
+      ctx.restore();
+    }
     const trackCol = C.passage ?? C.tss;
+    ctx.save();
+    if (activeVoyage) ctx.globalAlpha = 0.24;
     ctx.strokeStyle = trackCol;
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([4.5, 3]);
+    ctx.lineWidth = activeVoyage ? 1.0 : 1.3;
+    ctx.setLineDash(activeVoyage ? [3.5, 3] : [4.5, 3]);
     for (const s of segs) path(ctx, s, toXY, false), ctx.stroke();
     ctx.setLineDash([]);
-    // Small terminal markers anchor the passages' ends (Gibraltar, Port Said, Çanakkale).
-    ctx.fillStyle = trackCol;
-    for (let idx = 0; idx < inset.passages.length; idx++) {
-      const p = inset.passages[idx];
-      if (p.length < 4) continue;
-      const ends = idx === 0 ? [0, p.length - 2] : [p.length - 2];
-      for (const o of ends) {
-        const [x, y] = toXY(p[o], p[o + 1]);
-        ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 2 * Math.PI); ctx.fill();
+    if (!activeVoyage) {
+      // Small terminal markers anchor the passages' ends (Gibraltar, Port Said, Çanakkale).
+      ctx.fillStyle = trackCol;
+      for (let idx = 0; idx < inset.passages.length; idx++) {
+        const p = inset.passages[idx];
+        if (p.length < 4) continue;
+        const ends = idx === 0 ? [0, p.length - 2] : [p.length - 2];
+        for (const o of ends) {
+          const [x, y] = toXY(p[o], p[o + 1]);
+          ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 2 * Math.PI); ctx.fill();
+        }
       }
     }
+    ctx.restore();
+    if (medOpt?.voyages?.length) drawMedVoyages(ctx, medOpt.voyages, activeVoyage, medOpt.hovered ?? null, C);
   }
   // The traffic lanes, an arrow each way at mid-length.
   for (const lane of inset.lanes) {
@@ -334,6 +426,129 @@ function drawFarInset(ctx, inset, r, C) {
   ctx.restore();
   ctx.strokeStyle = C.neatline; ctx.lineWidth = 1;
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+}
+
+/** Draws a filled directional arrowhead centred at `(x, y)` pointing along `a` (radians). */
+function drawArrowHead(ctx, x, y, a, size, fill, casing = null) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  ctx.beginPath();
+  ctx.moveTo(size * 0.65, 0);
+  ctx.lineTo(-size * 0.5, -size * 0.52);
+  ctx.lineTo(-size * 0.22, 0);
+  ctx.lineTo(-size * 0.5, size * 0.52);
+  ctx.closePath();
+  if (casing) {
+    ctx.strokeStyle = casing;
+    ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws the Mediterranean voyages on its basin panel: every voyage start faintly (deduplicated at
+ * shared starts), hover ring if any, and when the Mediterranean is chosen, the active passage
+ * (route line, direction arrows, start and end) or free-sailing start (ring, point, heading arrow).
+ */
+function drawMedVoyages(ctx, voyages, active, hovered, C) {
+  // Unique start spots so co-located starts (Gibraltar) do not stack alpha.
+  const spots = [];
+  for (const v of voyages) {
+    if (!spots.some((s) => Math.hypot(s.x - v.x, s.y - v.y) <= 1)) spots.push(v);
+  }
+  for (const s of spots) {
+    const isActiveSpot = active && Math.hypot(s.x - active.x, s.y - active.y) <= 1;
+    const isHoveredSpot = hovered && Math.hypot(s.x - hovered.x, s.y - hovered.y) <= 1;
+    if (!isActiveSpot) {
+      ctx.save();
+      ctx.globalAlpha = active ? 0.78 : 0.62;
+      ctx.fillStyle = C.seaInset;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 3.4, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = C.voyageFaint ?? C.target;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 2.2, 0, 2 * Math.PI); ctx.fill();
+      ctx.restore();
+    }
+    if (isHoveredSpot && !isActiveSpot) {
+      ctx.save();
+      ctx.strokeStyle = C.seaInset;
+      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 5.4, 0, 2 * Math.PI); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = C.voyageHover ?? C.voyageActive ?? C.target;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 5.4, 0, 2 * Math.PI); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (!active) return;
+  const activeCol = C.voyageActive ?? C.target;
+  const dotCol = C.voyageDot ?? C.own;
+  const routeCol = C.voyageRoute ?? C.passage;
+  const ringFill = C.voyageRing ?? C.targetFill;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (active.passage && active.route?.length >= 2) {
+    // Route casing + crisp route line.
+    ctx.beginPath();
+    ctx.moveTo(active.route[0][0], active.route[0][1]);
+    for (let i = 1; i < active.route.length; i++) ctx.lineTo(active.route[i][0], active.route[i][1]);
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.strokeStyle = C.seaInset;
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = routeCol;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    // Direction-of-travel arrows along the passage.
+    for (const ar of active.arrows) drawArrowHead(ctx, ar.x, ar.y, ar.angle, 6.2, routeCol, C.seaInset);
+    // Destination ring at the passage's end.
+    const [ex, ey] = active.end;
+    ctx.beginPath(); ctx.arc(ex, ey, 2.7, 0, 2 * Math.PI);
+    ctx.fillStyle = C.seaInset; ctx.fill();
+    ctx.strokeStyle = routeCol; ctx.lineWidth = 1.4; ctx.stroke();
+    // Prominent start marker at Gibraltar.
+    ctx.beginPath(); ctx.arc(active.x, active.y, 5.2, 0, 2 * Math.PI);
+    ctx.fillStyle = ringFill; ctx.fill();
+    ctx.strokeStyle = C.seaInset; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.strokeStyle = activeCol; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.beginPath(); ctx.arc(active.x, active.y, 2.3, 0, 2 * Math.PI);
+    ctx.fillStyle = dotCol; ctx.fill();
+  } else {
+    // Free sailing: small ring, short heading arrow, and crisp start dot.
+    const [tx, ty] = active.tip;
+    const dx = Math.cos(active.angle), dy = Math.sin(active.angle);
+    // Ring around the start point.
+    ctx.beginPath(); ctx.arc(active.x, active.y, 6.2, 0, 2 * Math.PI);
+    ctx.fillStyle = ringFill; ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = C.seaInset; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = activeCol; ctx.lineWidth = 1.35; ctx.stroke();
+    // Heading arrow shaft (from start towards tip, cased for legibility).
+    ctx.beginPath(); ctx.moveTo(active.x, active.y); ctx.lineTo(tx - dx * 3, ty - dy * 3);
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.strokeStyle = C.seaInset; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = activeCol; ctx.lineWidth = 1.5; ctx.stroke();
+    drawArrowHead(ctx, tx, ty, active.angle, 6.2, activeCol, C.seaInset);
+    // Start point dot on top.
+    ctx.beginPath(); ctx.arc(active.x, active.y, 2.4, 0, 2 * Math.PI);
+    ctx.fillStyle = C.seaInset; ctx.fill();
+    ctx.beginPath(); ctx.arc(active.x, active.y, 1.9, 0, 2 * Math.PI);
+    ctx.fillStyle = dotCol; ctx.fill();
+  }
+  ctx.restore();
 }
 
 function arrow(ctx, x, y, a, len, colour) {
@@ -408,9 +623,9 @@ function drawImazu(ctx, r, caseNumber, C) {
  * Draws the whole chart on a canvas sized w by h CSS pixels (backing store in device pixels).
  * @param {HTMLCanvasElement} canvas
  * @param {object} previews data/areas/previews.json
- * @param {{ imazuCase?: number, night?: boolean }} o
+ * @param {{ imazuCase?: number, medVoyage?: string|null, hoveredMedVoyage?: string|null, night?: boolean }} o
  */
-export function drawStartChart(canvas, previews, { imazuCase = 1, night = false } = {}) {
+export function drawStartChart(canvas, previews, { imazuCase = 1, medVoyage = null, hoveredMedVoyage = null, night = false } = {}) {
   const w = START_CHART.width, h = START_CHART.height;
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
@@ -439,7 +654,13 @@ export function drawStartChart(canvas, previews, { imazuCase = 1, night = false 
   ctx.textBaseline = 'middle';
   ctx.fillText('OPEN WATERS', col.x + col.w / 2, col.y + (START_CHART.header + 4) / 2);
   ctx.restore();
-  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id]?.column) drawFarInset(ctx, inset, L.frames[id], C);
+  const medGeom = previews.insets?.med ? medVoyageGeometry(previews, L) : [];
+  const medOpt = {
+    voyages: medGeom,
+    active: medVoyage ? medGeom.find((v) => v.id === medVoyage) ?? null : null,
+    hovered: hoveredMedVoyage ? medGeom.find((v) => v.id === hoveredMedVoyage) ?? null : null
+  };
+  for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id]?.column) drawFarInset(ctx, inset, L.frames[id], C, id === 'med' ? medOpt : null);
   drawImazu(ctx, L.frames.imazu, imazuCase, C);
   return L;
 }
