@@ -197,6 +197,42 @@ try {
       assert.equal(result.lite, lite);
       await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
+      // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
+      const glow = await page.evaluate(async () => {
+        const v = bridge3d.view3d, { THREE, scene, camera, renderer } = v.scene;
+        // The built-in mesh and points glows (the dan buoys', a points cloud) compile with the depth patch too.
+        const { nearGlow } = await import('/js/near-glow.js');
+        const extra = [
+          new THREE.Mesh(new THREE.PlaneGeometry(4, 4), nearGlow(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))),
+          new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), nearGlow(new THREE.PointsMaterial({ size: 4, depthWrite: false })))
+        ];
+        for (const o of extra) { o.position.copy(camera.position).add(new THREE.Vector3(0, 0, -50).applyQuaternion(camera.quaternion)); scene.add(o); }
+        const cabin = scene.getObjectByName('wheelhouse'), origin = camera.position.clone();
+        const aim = (x) => cabin.localToWorld(new THREE.Vector3(x, 0, 1)).sub(origin).normalize();
+        const lights = v.aids.lights.slice(0, 2);
+        const keep = lights.map((l) => [l.sprite.visible, l.sprite.material.opacity, l.sprite.scale.x]);
+        const gl = renderer.getContext(), size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const shine = (sprite) => {
+          const q = sprite.position.clone().project(camera);
+          const x = Math.round((q.x + 1) / 2 * size.x), y = Math.round((q.y + 1) / 2 * size.y), px = new Uint8Array(4);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px[0] + px[1] + px[2];
+        };
+        for (const [i, l] of lights.entries()) {
+          l.sprite.position.copy(origin).addScaledVector(aim(0.86 / 2.06 + (i ? 0.12 : 0)), 1500);
+          l.sprite.visible = true;
+          l.sprite.material.opacity = 1;
+          l.sprite.scale.setScalar(40);
+        }
+        renderer.render(scene, camera);
+        const out = lights.map((l) => shine(l.sprite));
+        out.push(renderer.info.programs.filter((p) => p.diagnostics && !p.diagnostics.runnable).length);
+        for (const o of extra) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
+        lights.forEach((l, i) => { [l.sprite.visible, l.sprite.material.opacity] = keep[i]; l.sprite.scale.setScalar(keep[i][2]); });
+        return out;
+      });
+      assert.ok(glow[1] > 200 && glow[0] < 80, `glow hidden by the mullion, shown in the pane: ${glow}`);
+      assert.equal(glow[2], 0, 'every glow program compiled');
       counts.push(result);
       await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });
@@ -1827,6 +1863,18 @@ try {
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 8, `chart colours ${chart.colours}`);
     await shot(page, 'med-bridge.png');
+    // The overview ranges: out to 768 NM the whole basin, its coarse chart round the window; then back.
+    const [r0, rev0] = await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]);
+    await page.evaluate(() => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex < 12; k++) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
+    const g0 = await page.evaluate(() => bridge3d.frames);
+    await page.waitForFunction((f) => bridge3d.frames >= f + 2, g0, { timeout: T(10000) });
+    await page.waitForFunction(() => /768 NM/.test(document.querySelector('#ecdis-panel [data-out="range"]').textContent), null, { timeout: T(10000) });
+    const basin = await page.evaluate(() => { const w = bridge3d.area.wideChart(1500 * 1852); return { land: w.land.length > 100, lights: w.lights.every((l) => l.major) }; });
+    assert.deepEqual(basin, { land: true, lights: true });
+    assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 4);
+    await page.evaluate((r) => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex > r; k++) document.querySelector('#ecdis-panel [data-act="zoomIn"]').click(); }, r0);
+    // The range is the chart's own: neither it nor the 3D world built from it drawn again.
+    assert.deepEqual(await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]), [r0, rev0]);
     // Off Cap Bon: the frame moves there, the tiles come and the chart is drawn again; the 3D follows.
     const rev = await page.evaluate(() => bridge3d.area.chart.rev);
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; s.rebase(37.2, 11.2); });
