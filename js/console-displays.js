@@ -6,8 +6,9 @@
 /** Metres in the console's frame (+y up the tilted face); the left display mirrors the right. */
 export const DISPLAY = Object.freeze({ inner: 0.44, outer: 1.44, top: 0.28, bottom: -0.28 });
 
-// The texture: both displays side by side, each 1024 × 576 (16:9, like the faces above).
-const TW = 2048, TH = 576, HALF = 1024;
+// Each display has its own texture, 1024 × 576 (16:9, like the faces above), half that in Lite. The one
+// looked at close up (`setDetail`) is painted at DETAIL times that, the other not at all meanwhile.
+const TH = 576, HALF = 1024, DETAIL = 2;
 const STRIP = 46, PAD = 10, BODY_Y = STRIP + 14, BODY_H = TH - BODY_Y - PAD;
 const PALETTE = {
   day: {
@@ -22,33 +23,60 @@ const PALETTE = {
 
 const pad3 = (v) => String(Math.round(((v % 360) + 360) % 360) % 360).padStart(3, '0');
 const fixed = (v, n = 1) => (Number.isFinite(v) ? v.toFixed(n) : '—');
+const NM_M = 1852;
+/** Time to go: m:ss under an hour, h:mm:ss over; a dash with no way on. */
+const duration = (s) => {
+  if (s === null || !Number.isFinite(s)) return '—';
+  const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
+/** A waypoint's name, short enough for its box. */
+const shortName = (n) => (String(n).length > 9 ? `${String(n).slice(0, 8).trimEnd()}…` : String(n)).toUpperCase();
 
 /**
  * @param {object} THREE
- * @param {boolean} lite half the texture and half the refresh rate
- * @returns {{ mesh: object, update(day: number, ship: object, time: number, feed?: () => object|null): void, dispose(): void }}
+ * @param {boolean} lite half the textures and half the refresh rate
+ * @returns {{ mesh: object, update(day: number, ship: object, time: number, feed?: () => object|null): void, setDetail(which: string|null): void, dispose(): void }}
  */
 export function consoleDisplays(THREE, lite) {
-  const canvas = document.createElement('canvas');
-  canvas.width = lite ? TW / 2 : TW;
-  canvas.height = lite ? TH / 2 : TH;
-  const c = canvas.getContext('2d');
-  if (lite) c.scale(0.5, 0.5);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const material = new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false });
+  const base = lite ? 0.5 : 1;
+  /** One display's canvas and texture at `scale` (of 1024 × 576). */
+  function surface() {
+    const canvas = document.createElement('canvas');
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    const sf = { canvas, map, c: canvas.getContext('2d'), scale: 0, stale: true, material: new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false }) };
+    size(sf, base);
+    return sf;
+  }
+  /** A new size for a display's texture: its GPU copy goes, and the next upload makes it anew. */
+  function size(sf, scale) {
+    if (sf.scale === scale) return;
+    sf.scale = scale;
+    sf.canvas.width = Math.round(HALF * scale);
+    sf.canvas.height = Math.round(TH * scale);
+    sf.c.setTransform(scale, 0, 0, scale, 0, 0);
+    sf.map.dispose();
+    // A resized canvas is blank: painted at the next update even when it is not the one looked at.
+    sf.stale = true;
+  }
+  const ecdis = surface(), radar = surface();
   const { inner: a, outer: b, top: t, bottom: d } = DISPLAY;
   const face = new THREE.BufferGeometry();
   face.setAttribute('position', new THREE.Float32BufferAttribute([
     -b, t, 0, -b, d, 0, -a, t, 0, -a, d, 0,
     a, t, 0, a, d, 0, b, t, 0, b, d, 0
   ], 3));
-  face.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 0.5, 1, 0.5, 0, 0.5, 1, 0.5, 0, 1, 1, 1, 0], 2));
+  face.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 0], 2));
   face.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
-  const mesh = new THREE.Mesh(face, material);
+  face.addGroup(0, 6, 0);
+  face.addGroup(6, 6, 1);
+  const mesh = new THREE.Mesh(face, [ecdis.material, radar.material]);
   mesh.name = 'console-displays';
-  let previous = '', next = 0;
+  let previous = '', next = 0, detail = null;
+  // The context being painted (each display's in turn).
+  let c = ecdis.c;
 
   const rect = (x, y, w, h, colour) => { c.fillStyle = colour; c.fillRect(x, y, w, h); };
   const frame = (x, y, w, h, colour) => { c.strokeStyle = colour; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, w - 2, h - 2); };
@@ -59,14 +87,14 @@ export function consoleDisplays(THREE, lite) {
 
   // A data box: a title strip, then the value right-aligned with its unit smaller and dimmer.
   const HEAD = 38;
-  function box(P, x, y, w, h, title, value, unit = '', big = 48) {
+  function box(P, x, y, w, h, title, value, unit = '', big = 48, tone = P.value) {
     rect(x, y, w, h, P.box);
     rect(x, y, w, HEAD, P.head);
     frame(x, y, w, h, P.line);
     text(x + 10, y + 28, title, 26, P.label);
     const uw = unit ? unit.length * 17 + 10 : 0;
     const base = y + HEAD + (h - HEAD) / 2 + big * 0.36;
-    text(x + w - 10 - uw, base, value, big, P.value, 'right');
+    text(x + w - 10 - uw, base, value, big, tone, 'right');
     if (unit) text(x + w - 10, base, unit, 28, P.unit, 'right', 'normal');
   }
 
@@ -98,22 +126,36 @@ export function consoleDisplays(THREE, lite) {
     frame(x, y, w, h, P.line);
   }
 
-  function paint(P, ship, f) {
-    rect(0, 0, TW, TH, P.chassis);
-    rect(HALF - 3, 0, 6, TH, '#000000');
-    // Port display: the ECDIS, chart on the left and the own-ship data column beside it.
-    strip(P, 0, 'ECDIS', 'NOT FOR NAVIGATION');
-    const colW = 300, chartW = HALF - PAD * 3 - colW;
+  // Port display: the ECDIS, chart on the left and the own-ship data column beside it.
+  function paintEcdis(P, ship, f) {
+    c = ecdis.c;
+    rect(0, 0, HALF, TH, P.chassis);
+    rect(HALF - 3, 0, 3, TH, '#000000');
+    // The strip: the leg's course to steer and the next one, as the station's route box has them.
+    const r = f?.route ?? null;
+    strip(P, 0, 'ECDIS', !r ? 'NO ROUTE MONITORED' : r.end ? 'ROUTE END' : `CTS ${pad3(r.cts)}°   NEXT ${r.next === null ? '—' : `${pad3(r.next)}°`}`);
+    // The chart, then two columns: own ship's motion, and the route to the next waypoint.
+    const colW = 186, chartW = HALF - PAD * 3 - colW * 2 - 8;
     picture(P, f?.ecdis, PAD, BODY_Y, chartW, BODY_H, false, P.chart);
-    const bx = PAD * 2 + chartW, bh = (BODY_H - 3 * 8) / 4;
-    box(P, bx, BODY_Y, colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`);
-    box(P, bx, BODY_Y + (bh + 8), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`);
-    box(P, bx, BODY_Y + (bh + 8) * 2, colW, bh, 'SOG', fixed(f?.sog), 'kn');
-    box(P, bx, BODY_Y + (bh + 8) * 3, colW, bh, 'DEPTH', f?.depth == null ? '***' : fixed(f.depth), 'm');
-    // Starboard display: the radar, its PPI between two data columns.
-    const ox = HALF, side = (HALF - PAD * 4 - BODY_H) / 2;
-    strip(P, ox, 'RADAR', 'X-BAND');
-    const lx = ox + PAD, px = lx + side + PAD, rx = px + BODY_H + PAD;
+    const ax = PAD * 2 + chartW, bx = ax + colW + 8, bh = (BODY_H - 3 * 8) / 4, y = (k) => BODY_Y + (bh + 8) * k;
+    box(P, ax, y(0), colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`, '', 44);
+    box(P, ax, y(1), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`, '', 44);
+    box(P, ax, y(2), colW, bh, 'SOG', fixed(f?.sog), 'kn', 44);
+    box(P, ax, y(3), colW, bh, 'DEPTH', f?.depth == null ? '***' : fixed(f.depth), 'm', 44);
+    box(P, bx, y(0), colW, bh, r ? `WPT ${r.no}/${r.of}` : 'WPT', r ? shortName(r.name) : '***', '', 34);
+    box(P, bx, y(1), colW, bh, 'DIST', r ? (r.dist / NM_M < 10 ? (r.dist / NM_M).toFixed(2) : (r.dist / NM_M).toFixed(1)) : '***', 'NM', 40);
+    box(P, bx, y(2), colW, bh, 'TTG', r ? duration(r.ttg) : '***', '', 40);
+    const over = !!r && Math.abs(r.xtd) > r.limit;
+    box(P, bx, y(3), colW, bh, 'XTD', r ? String(Math.round(Math.abs(r.xtd))) : '***', r ? `m ${r.xtd >= 0 ? 'S' : 'P'}` : '', 40, over ? P.caution : P.value);
+  }
+  // Starboard display: the radar, its PPI between two data columns.
+  function paintRadar(P, ship, f) {
+    c = radar.c;
+    rect(0, 0, HALF, TH, P.chassis);
+    rect(0, 0, 3, TH, '#000000');
+    const side = (HALF - PAD * 4 - BODY_H) / 2;
+    strip(P, 0, 'RADAR', 'X-BAND');
+    const lx = PAD, px = lx + side + PAD, rx = px + BODY_H + PAD;
     const sh3 = (BODY_H - 2 * 8) / 3;
     box(P, lx, BODY_Y, side, sh3, 'RANGE', f?.range ?? '—', 'NM', 44);
     box(P, lx, BODY_Y + sh3 + 8, side, sh3, 'RINGS', f?.rings ?? '—', 'NM', 44);
@@ -126,7 +168,8 @@ export function consoleDisplays(THREE, lite) {
 
   /**
    * Repaint at most every 0.2 s (0.4 s in Lite). `feed` is asked only when a repaint is due: it gives the
-   * stations' canvases and readouts; without one the faces still show the own ship's heading.
+   * stations' canvases and readouts; without one the faces still show the own ship's heading. Close up
+   * on one display, only that one is painted (the other once after a change of size).
    */
   function update(day, ship, time, feed) {
     if (time < next && next - time <= 1) return;
@@ -134,13 +177,34 @@ export function consoleDisplays(THREE, lite) {
     const f = feed?.() ?? null;
     const night = day <= 0.45;
     if (!f) {
-      const key = `${Math.round(ship.heading)}:${night}`;
+      const key = `${Math.round(ship.heading)}:${night}:${detail}`;
       if (key === previous) return;
       previous = key;
     } else previous = '';
-    paint(night ? PALETTE.night : PALETTE.day, ship, f);
-    map.needsUpdate = true;
+    const P = night ? PALETTE.night : PALETTE.day;
+    if (detail !== 'radar' || ecdis.stale) { paintEcdis(P, ship, f); ecdis.map.needsUpdate = true; ecdis.stale = false; }
+    if (detail !== 'ecdis' || radar.stale) { paintRadar(P, ship, f); radar.map.needsUpdate = true; radar.stale = false; }
   }
 
-  return { mesh, update, dispose() { mesh.geometry.dispose(); material.dispose(); map.dispose(); } };
+  /**
+   * A close-up on one display ('ecdis' or 'radar'), or none: that display's texture at DETAIL times its
+   * size (Lite: the full one), repainted at once; the other back to its own.
+   */
+  function setDetail(which) {
+    const w = which === 'ecdis' || which === 'radar' ? which : null;
+    if (w === detail) return;
+    detail = w;
+    size(ecdis, w === 'ecdis' ? base * DETAIL : base);
+    size(radar, w === 'radar' ? base * DETAIL : base);
+    next = 0;
+    previous = '';
+  }
+
+  return {
+    mesh, update, setDetail,
+    get detail() { return detail; },
+    /** Texture sizes [ecdis, radar] (px wide), for the checks. */
+    get sizes() { return [ecdis.canvas.width, radar.canvas.width]; },
+    dispose() { mesh.geometry.dispose(); for (const sf of [ecdis, radar]) { sf.material.dispose(); sf.map.dispose(); } }
+  };
 }

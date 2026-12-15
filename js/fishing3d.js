@@ -20,6 +20,7 @@
 
 import { NM } from './colreg/sim-core.js';
 import { bearingOfLocal, visibilityAt } from './colreg/navigation.js';
+import { nearGlow } from './near-glow.js';
 
 const RAD = Math.PI / 180;
 const REF_L = 30;
@@ -568,10 +569,11 @@ export function createFishingFleetVisual(THREE, parent, { glowTexture, lite = fa
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    depthTest: false,
     toneMapped: true,
     fog: false
   });
+  // Hidden by the wheelhouse where it covers them (js/near-glow.js).
+  nearGlow(ptMat);
   const wallPoints = new THREE.Points(ptGeo, ptMat);
   wallPoints.name = 'fishing-wall-lights';
   wallPoints.frustumCulled = false;

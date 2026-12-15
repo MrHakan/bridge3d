@@ -482,3 +482,51 @@ test('the recorder lets go of the ships no kept sample has: a long passage does 
   assert.ok(rec.ships.size <= 10 + 720, `${rec.ships.size} ships kept`);
   for (const x of rec.samples) assert.ok(rec.ships.has(x.traffic[0]), 'every kept sample\'s ship known');
 });
+
+test('the overview ranges: beyond the window, the sea\'s coarse chart and its major lights, the chart itself untouched', async () => {
+  const area = await loadMed({ fetchImpl: diskFetch(), voyage: 'free-malta' });
+  const rev = area.chart.rev, { far } = MED_GUIDE;
+  // Within the window (the 48 NM range and less): nothing more.
+  assert.equal(area.wideChart(60 * NM), null);
+  // The 768 NM range: the whole basin, from Gibraltar to Port Said.
+  const wide = area.wideChart(1500 * NM);
+  assert.ok(wide && wide.land.length > 100 && wide.noData.length > 0);
+  for (const l of MED_LEVELS) assert.ok(Array.isArray(wide.contours[l]) && Array.isArray(wide.contourLines[l]));
+  const [lat, lon] = area.latLon(wide.bounds.e0, wide.bounds.n0), [, lonTop] = area.latLon(wide.bounds.e1, wide.bounds.n1);
+  assert.ok(lon <= lon0 + 1e-6 && lonTop >= lon0 + cols - 1e-6, `${lon} ${lonTop}`);
+  assert.ok(lat <= lat0 + 1e-6);
+  // Its lights: major only, none of the chart's own window's (drawn from the chart), Port Said's among them.
+  assert.ok(wide.lights.length > 50 && wide.lights.every((l) => l.major));
+  const [r0, c0] = [Math.floor(area.chart.origin.lat - lat0), Math.floor(area.chart.origin.lon - lon0)];
+  for (const l of wide.lights) {
+    const [la, lo] = area.latLon(l.e, l.n);
+    // Outside the window's box (to a metre's rounding).
+    assert.ok(la < lat0 + r0 - far - 1e-4 || la > lat0 + r0 + far + 1 + 1e-4 || lo < lon0 + c0 - far - 1e-4 || lo > lon0 + c0 + far + 1 + 1e-4, `${la} ${lo}`);
+  }
+  assert.ok(wide.lights.some((l) => { const [la, lo] = area.latLon(l.e, l.n); return Math.abs(la - 31.3) < 0.3 && Math.abs(lo - 32.3) < 0.3; }));
+  // Not her tiles' squares: the overview's areas there reach farther out than the tiles' and would show past them.
+  const { near } = MED_GUIDE;
+  const centre = (ring) => { let se = 0, sn = 0; for (let k = 0; k < ring.length; k += 2) { se += ring[k]; sn += ring[k + 1]; } return [se / (ring.length / 2), sn / (ring.length / 2)]; };
+  const inTiles = ([e, n]) => { const [la, lo] = area.latLon(e, n); return Math.abs(Math.floor(la - lat0) - r0) <= near && Math.abs(Math.floor(lo - lon0) - c0) <= near; };
+  for (const l of MED_LEVELS) assert.ok(!wide.contours[l].some((ring) => inTiles(centre(ring))), `${l} m`);
+  assert.ok(!wide.land.some((ring) => inTiles(centre(ring))));
+  // Kept (the same object, no new rev) until more is wanted or the frame moves; the chart (and the 3D world) not
+  // rebuilt. Past the box there is no more to draw: the kept one serves (not one built a frame).
+  assert.equal(area.wideChart(1400 * NM), wide);
+  assert.equal(area.wideChart(200 * NM).rev, wide.rev);
+  const all = area.wideChart(1e9);
+  assert.equal(area.wideChart(1e10), all);
+  assert.equal(area.wideChart(5e9), all);
+  assert.equal(area.chart.rev, rev);
+  // A rebase: built again in the new frame, the same light where it was on the Earth.
+  const light = wide.lights[0], [la, lo] = area.latLon(light.e, light.n);
+  const s = createSession(area, { seed: 9, density: 'light' });
+  s.rebase(37.6, 19.2);
+  const moved = area.wideChart(1500 * NM);
+  assert.ok(moved !== wide && moved.rev > wide.rev);
+  const again = moved.lights.find((l) => l.id === light.id);
+  if (again) { const [la2, lo2] = area.latLon(again.e, again.n); assert.ok(Math.abs(la2 - la) < 1e-4 && Math.abs(lo2 - lo) < 1e-4); }
+  else assert.ok(Math.abs(la - 37.6) < MED_GUIDE.far + 1 && Math.abs(lo - 19.2) < MED_GUIDE.far + 1, 'now in the window');
+  // Closed: let go of.
+  area.close();
+});

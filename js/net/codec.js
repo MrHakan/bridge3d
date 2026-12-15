@@ -25,7 +25,9 @@ import { REGION_GUIDE } from './regions.js';
 // 11: a station's debrief says her run ended by her passage made (`result.p`): the instructor's card
 //    complete from it alone (an older station never says so); the roster says whose debrief the host
 //    has (`db`), and a station sends hers until it does.
-export const NET_VERSION = 11;
+// 12: GMDSS on the air (js/gmdss/dsc.js `fromNet`): a `say`/`vhf` call may be on a set's RT channel (`ch`) or a
+//    DSC call (`dsc`), with where the caller is (`at`); the host puts her MMSI and position on it.
+export const NET_VERSION = 12;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -564,20 +566,82 @@ export function decodeWx(m) {
   return out.regions.some((x) => !x) ? null : out;
 }
 
-/** The longest VHF call (characters). */
-export const VHF_MAX = 120;
-/** A station's VHF call, to the host. */
-export const encodeSay = (text) => ({ text: plain(String(text ?? '').trim(), VHF_MAX).trim() });
+/** The longest VHF call (characters): the GMDSS set's MAYDAY and false-alert cancel with her name, call sign, MMSI, position and nature fit (#dsc-handset). */
+export const VHF_MAX = 400;
+/** A DSC call's kinds on the wire (js/gmdss/dsc.js): an alert, its self-cancel, its acknowledgement and relay, calls. */
+export const DSC_WIRE = Object.freeze(['distress', 'cancel', 'ack', 'relay', 'all', 'individual']);
+const DSC_CATS = Object.freeze(['distress', 'urgency', 'safety', 'routine']);
+const MMSI9 = /^\d{9}$/;
+const isMmsi = (v) => typeof v === 'string' && MMSI9.test(v);
+/** The kinds that are distress traffic: their category is distress, and only theirs. */
+const DISTRESS_KINDS = Object.freeze(['distress', 'cancel', 'ack', 'relay']);
+const NATURE = /^[a-z]{2,12}$/;
+/**
+ * A DSC call as it goes on the wire: its kind and category, the sender's MMSI, whom it is to (`all` or an
+ * MMSI), the working channel, and for an alert (or its acknowledgement and relay) the nature, the position
+ * and its UTC (s of the day), `of` the ship in distress. Null when any part is not one.
+ */
+export function decodeDscCall(c) {
+  if (!c || typeof c !== 'object' || !DSC_WIRE.includes(c.kind) || !DSC_CATS.includes(c.cat) || !isMmsi(c.mmsi)) return null;
+  if (DISTRESS_KINDS.includes(c.kind) !== (c.cat === 'distress')) return null;
+  if ((c.kind === 'ack' || c.kind === 'relay') && !isMmsi(c.of)) return null;
+  if (c.to !== 'all' && !isMmsi(c.to)) return null;
+  const out = { kind: c.kind, cat: c.cat, mmsi: c.mmsi, to: c.to };
+  if (c.ch !== undefined) { if (!isInt(c.ch, 1, 88)) return null; out.ch = c.ch; }
+  if (c.of !== undefined) { if (!isMmsi(c.of)) return null; out.of = c.of; }
+  if (c.nat !== undefined) { if (typeof c.nat !== 'string' || !NATURE.test(c.nat)) return null; out.nat = c.nat; }
+  if (c.lat !== undefined || c.lon !== undefined) {
+    if (!isNum(c.lat, -90, 90) || !isNum(c.lon, -180, 180)) return null;
+    out.lat = c.lat; out.lon = c.lon;
+  }
+  if (c.utc !== undefined) { if (!isInt(c.utc, 0, 86399)) return null; out.utc = c.utc; }
+  return out;
+}
+const encodeDscCall = (c) => {
+  const m = { kind: c.kind, cat: c.cat, mmsi: String(c.mmsi), to: String(c.to) };
+  for (const k of ['ch', 'of', 'nat', 'utc']) if (c[k] !== undefined && c[k] !== null) m[k] = c[k];
+  if (Number.isFinite(c.lat) && Number.isFinite(c.lon)) { m.lat = Math.round(c.lat * 1e5) / 1e5; m.lon = Math.round(c.lon * 1e5) / 1e5; }
+  return m;
+};
+/** Where the caller's antenna is (lat, lon): who hears her is who is within VHF range. */
+const decodeAt = (a) => (Array.isArray(a) && a.length === 2 && isNum(a[0], -90, 90) && isNum(a[1], -180, 180) ? [a[0], a[1]] : null);
+const encodeAt = (a) => (Array.isArray(a) && Number.isFinite(a[0]) && Number.isFinite(a[1]) ? [Math.round(a[0] * 1e5) / 1e5, Math.round(a[1] * 1e5) / 1e5] : undefined);
+/** A call's optional parts (the RT channel, a DSC call, the caller's position), on both of its messages. */
+function radioParts(m, out) {
+  // On the set's RT, or a DSC call: not both.
+  if (m.ch !== undefined && m.dsc !== undefined) return null;
+  if (m.ch !== undefined) { if (!isInt(m.ch, 1, 88)) return null; out.ch = m.ch; }
+  if (m.dsc !== undefined) { const c = decodeDscCall(m.dsc); if (!c) return null; out.dsc = c; }
+  if (m.at !== undefined) { const a = decodeAt(m.at); if (!a) return null; out.at = a; }
+  return out;
+}
+/**
+ * A station's VHF call, to the host: the text (the VHF window's call, or one on the GMDSS set's RT with its
+ * channel `ch`), or a DSC call (`dsc`, with its text as the set logs it), and where she is (`at`).
+ */
+export const encodeSay = (x) => {
+  const o = x && typeof x === 'object' ? x : { text: x };
+  const m = { text: plain(String(o.text ?? '').trim(), VHF_MAX).trim() };
+  if (o.ch !== undefined && o.ch !== null) m.ch = o.ch;
+  if (o.dsc) m.dsc = encodeDscCall(o.dsc);
+  const at = encodeAt(o.at);
+  if (at) m.at = at;
+  return m;
+};
 export const decodeSay = (m) => {
-  const text = m && typeof m === 'object' && typeof m.text === 'string' ? plain(m.text, VHF_MAX).trim() : '';
-  return text ? { text } : null;
+  if (!m || typeof m !== 'object' || typeof m.text !== 'string') return null;
+  const text = plain(m.text, VHF_MAX).trim();
+  return text ? radioParts(m, { text }) : null;
 };
 /** A VHF call as every station hears it: who called (her ship's AIS name, and seat), at the host's step `k`. */
-export const encodeVhf = ({ seat, from, text, k }) => ({ seat, from: aisText(String(from ?? '')).slice(0, 20), text: plain(text, VHF_MAX), k });
+export const encodeVhf = ({ seat, from, text, k, ch, dsc, at }) => ({
+  seat, from: aisText(String(from ?? '')).slice(0, 20), text: plain(text, VHF_MAX), k,
+  ...(ch !== undefined ? { ch } : {}), ...(dsc ? { dsc } : {}), ...(at ? { at } : {})
+});
 export function decodeVhf(m) {
   if (!m || typeof m !== 'object' || !isInt(m.seat, 0, MAX_SEATS - 1) || typeof m.from !== 'string' || typeof m.text !== 'string' || !isInt(m.k, 0, 1e9)) return null;
   const text = plain(m.text, VHF_MAX).trim();
-  return text ? { seat: m.seat, from: aisText(m.from).slice(0, 20), text, k: m.k } : null;
+  return text ? radioParts(m, { seat: m.seat, from: aisText(m.from).slice(0, 20), text, k: m.k }) : null;
 }
 
 /** A rejoin key's hash: 64 hex digits (SHA-256). */

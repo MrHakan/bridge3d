@@ -19,7 +19,7 @@ function withMockCanvas(fn) {
       return {
         width: 0, height: 0,
         getContext() {
-          return { scale() {}, fillRect() {}, fillText() {}, fillStyle: '', font: '', textAlign: '' };
+          return { scale() {}, setTransform() {}, fillRect() {}, fillText() {}, fillStyle: '', font: '', textAlign: '' };
         }
       };
     }
@@ -189,14 +189,16 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
     for (const lite of [false, true]) {
       drawn.length = 0;
       const d = consoleDisplays(THREE, lite);
-      const pos = d.mesh.geometry.attributes.position, uv = d.mesh.geometry.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        // A clear sightline down the centre; the texture's left half (the ECDIS) on the console's -x,
-        // which the console's half turn puts to port.
+      const pos = d.mesh.geometry.attributes.position, index = d.mesh.geometry.index;
+      // A clear sightline down the centre; the ECDIS's texture (the first material) on the console's -x,
+      // which the console's half turn puts to port, the radar's on +x.
+      assert.deepEqual(d.mesh.geometry.groups.map((g) => [g.start, g.count, g.materialIndex]), [[0, 6, 0], [6, 6, 1]]);
+      for (let k = 0; k < index.count; k++) {
+        const x = pos.getX(index.getX(k));
         assert.ok(Math.abs(x) >= DISPLAY.inner - 1e-6 && Math.abs(x) <= DISPLAY.outer + 1e-6, `vertex x ${x}`);
-        assert.ok(x < 0 ? uv.getX(i) <= 0.5 : uv.getX(i) >= 0.5, `vertex ${i} on its own half of the texture`);
+        assert.ok(k < 6 ? x < 0 : x > 0, `index ${k} on its own display`);
       }
+      assert.deepEqual(d.sizes, lite ? [512, 512] : [1024, 1024]);
       let asked = 0;
       const feed = () => {
         asked++;
@@ -210,7 +212,55 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
       // Without a feed (no stations yet) the faces still paint, and leave out the pictures.
       d.update(0.2, ship, 5);
       assert.equal(drawn.length, 4);
+      // A close-up on the radar: its texture twice the size, painted at once, the ECDIS's left alone.
+      d.setDetail('radar');
+      assert.equal(d.detail, 'radar');
+      assert.deepEqual(d.sizes, lite ? [512, 1024] : [1024, 2048]);
+      d.update(1, ship, 5.01, feed);
+      assert.deepEqual(drawn.slice(4), ['radar']);
+      d.update(1, ship, 5.5, feed);
+      assert.deepEqual(drawn.slice(5), ['radar'], 'the ECDIS left alone meanwhile');
+      d.setDetail('ecdis');
+      assert.deepEqual(d.sizes, lite ? [1024, 512] : [2048, 1024]);
+      d.update(1, ship, 6, feed);
+      assert.deepEqual(drawn.slice(6), ['ecdis', 'radar'], 'the radar, back to its size (blank), painted once');
+      d.update(1, ship, 6.5, feed);
+      assert.deepEqual(drawn.slice(8), ['ecdis']);
+      d.setDetail('nothing');
+      assert.equal(d.detail, null);
+      assert.deepEqual(d.sizes, lite ? [512, 512] : [1024, 1024]);
       d.dispose();
     }
   } finally { globalThis.document = prev; }
+});
+
+test('the console ECDIS: the route to the next waypoint where the notice was, the XTD over its limit in caution', () => {
+  const texts = [];
+  const ctx = new Proxy({}, {
+    get: (o, k) => (k in o ? o[k] : k === 'fillText' ? (t) => texts.push({ t: String(t), c: o.fillStyle }) : () => {}),
+    set: (o, k, v) => { o[k] = v; return true; }
+  });
+  const prev = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    const d = consoleDisplays(THREE, false);
+    const base = { ecdis: null, radar: null, hdg: 10, cog: 12, sog: 9, stw: 9.2, depth: 31.4, range: '6', rings: '1', mode: 'H UP', tracks: 0 };
+    const route = { no: 3, of: 7, name: 'Kadikoy anchorage', dist: 4.21 * 1852, ttg: 23 * 60 + 5, xtd: -140, limit: 100, cts: 47.4, next: 92, end: false };
+    d.update(1, { heading: 10 }, 0, () => ({ ...base, route }));
+    const all = texts.map((x) => x.t);
+    assert.ok(!all.some((t) => /NOT FOR NAVIGATION/.test(t)), 'no notice');
+    for (const want of ['CTS 047°   NEXT 092°', 'WPT 3/7', 'KADIKOY…', '4.21', 'NM', '23:05', 'm P', 'DEPTH', '31.4']) assert.ok(all.includes(want), `${want} in ${all.join(' | ')}`);
+    const xtd = texts.find((x) => x.t === '140');
+    assert.ok(xtd && xtd.c !== texts.find((x) => x.t === '23:05').c, 'the XTD over its limit in another colour');
+    // No route: said so, and the boxes starred; an hour and more to go as h:mm:ss.
+    texts.length = 0;
+    d.update(1, { heading: 10 }, 5, () => ({ ...base, route: null }));
+    assert.ok(texts.some((x) => x.t === 'NO ROUTE MONITORED'));
+    texts.length = 0;
+    d.update(1, { heading: 10 }, 10, () => ({ ...base, route: { ...route, ttg: 3 * 3600 + 62, xtd: 20, end: true } }));
+    assert.ok(texts.some((x) => x.t === '3:01:02') && texts.some((x) => x.t === 'ROUTE END'));
+    d.dispose();
+  } finally {
+    globalThis.document = prev;
+  }
 });
