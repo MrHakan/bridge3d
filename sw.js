@@ -97,6 +97,7 @@ const APP_SHELL = [
   './js/passage.js',
   './js/bank.js',
   './js/lamp.js',
+  './js/lamp3d.js',
   './js/ais.js',
   './js/arpa.js',
   './js/target-symbols.js',
