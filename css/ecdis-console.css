@@ -1432,6 +1432,124 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
   box-shadow: none;
 }
 
+/* Mariner's objects in the route plan: AUTO switch, the drawing tools, the list. */
+#ecdis-panel .ec-obj {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--ec-line);
+}
+
+#ecdis-panel .ec-obj-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#ecdis-panel .ec-obj-head h4 {
+  margin: 0 auto 0 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-obj-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ec-value);
+  cursor: pointer;
+}
+
+#ecdis-panel .ec-obj .switch-track {
+  background: var(--ec-well);
+  border: 1px solid var(--ec-btn-line);
+}
+
+#ecdis-panel .ec-obj .switch-track::after {
+  background: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-obj input:checked + .switch-track {
+  background: var(--ec-on-bg, var(--ec-on));
+  border-color: var(--ec-on);
+}
+
+#ecdis-panel .ec-obj input:checked + .switch-track::after {
+  background: var(--ec-on-text);
+}
+
+#ecdis-panel .ec-obj-tools {
+  display: flex;
+  gap: 4px;
+}
+
+#ecdis-panel .ec-obj-tools button {
+  flex: 1 1 0;
+  min-height: 24px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ec-btn-text);
+}
+
+#ecdis-panel .ec-obj-tools button[aria-pressed="true"] {
+  background: var(--ec-on-bg, var(--ec-on));
+  border-color: var(--ec-on);
+  color: var(--ec-on-text);
+}
+
+#ecdis-panel .ec-obj-sum {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-obj-list {
+  display: grid;
+  gap: 2px;
+  max-height: 50px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#ecdis-panel .ec-obj-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ec-value);
+}
+
+#ecdis-panel .ec-obj-list li > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#ecdis-panel .ec-obj-tag {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-obj-list button {
+  min-width: 22px;
+  min-height: 20px;
+  padding: 0 4px;
+  color: var(--ec-btn-text);
+}
+
 #ecdis-panel .ec-wpt input[type="number"] {
   box-shadow: none;
 }

@@ -614,6 +614,11 @@ html[data-daylight="night"] .radar .filter-chip { background: #040910; color: #7
 .ec-filter input:checked + .switch-track { background: var(--ec-on-border); }
 .ec-filter input:checked + .switch-track::after { transform: translateX(12px); background: var(--ec-bar); }
 .ec-filter input:focus-visible + .switch-track { outline: 2px solid var(--ec-on-border); outline-offset: 2px; }
+.ec-obj-head label { position: relative; }
+.ec-obj-head input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ec-obj .switch-track, .ec-obj .switch-track::after { box-shadow: none; transition: none; }
+.ec-obj input:checked + .switch-track::after { transform: translateX(12px); }
+.ec-obj input:focus-visible + .switch-track { outline: 2px solid var(--ec-on-border); outline-offset: 2px; }
 .ec-filter-label { justify-content: space-between; font-size: 10px; font-weight: 600; margin-top: 2px; }
 .ec-filter [role="group"] { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .ec-filter button {

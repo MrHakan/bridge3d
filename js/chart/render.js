@@ -632,7 +632,8 @@ export function createChartRenderer(canvas) {
     }
     if (S.graticule) drawGraticule(P, ws);
 
-    // Route, targets, own ship, track and tools.
+    // Mariner's objects under the route; route, targets, own ship, track and tools.
+    if (st.objects?.length || st.objDraft) drawObjects(st.objects ?? [], st.objDraft, P, ws, view);
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
     if (st.targets) {
@@ -1222,6 +1223,80 @@ export function createChartRenderer(canvas) {
       }
     }
 
+    ctx.restore();
+  }
+
+  /**
+   * Mariner's objects (js/passage.js): a no-go area outlined and hatched, an abort point as a ringed bar
+   * across the track, a clearing bearing as a dashed line from its light with ticks on the danger side
+   * and NMT/NLT and the bearing by the light. AUTO's are drawn thinner. Being drawn: the corners so far
+   * and the light picked.
+   */
+  function drawObjects(objs, draft, P, ws, view) {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (const o of objs) {
+      const thin = o.auto ? 0.75 : 1;
+      if (o.kind === 'nogo') {
+        ctx.beginPath();
+        for (let i = 0; i < o.ring.length; i++) { const [x, y] = ws(o.ring[i][0], o.ring[i][1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+        ctx.closePath();
+        ctx.strokeStyle = P.DNGHL; ctx.lineWidth = 1.6 * thin; ctx.setLineDash([]);
+        ctx.stroke();
+        // Hatched inside, lines 9 px apart across its box on the screen; zoomed out, the outline only.
+        if (view.scale > 60) continue;
+        ctx.save();
+        ctx.clip();
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const q of o.ring) { const [x, y] = ws(q[0], q[1]); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        ctx.beginPath();
+        for (let d = x0 - (y1 - y0); d < x1; d += 9) { ctx.moveTo(d, y1); ctx.lineTo(d + (y1 - y0), y0); }
+        ctx.lineWidth = 0.8 * thin; ctx.stroke();
+        ctx.restore();
+        if (!o.auto && view.scale < 80) {
+          const [x, y] = ws(o.ring[0][0], o.ring[0][1]);
+          text(o.id, x + 4, y - 4, P.DNGHL, { size: 10, weight: 'bold' });
+        }
+      } else if (o.kind === 'abort') {
+        const [x, y] = ws(o.e, o.n);
+        ctx.strokeStyle = P.DNGHL; ctx.lineWidth = 2 * thin; ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x - 13, y); ctx.lineTo(x + 13, y); ctx.moveTo(x, y - 13); ctx.lineTo(x, y + 13); ctx.stroke();
+        text(o.name, x + 11, y - 9, P.DNGHL, { size: 10, weight: 'bold' });
+      } else if (o.kind === 'clearing') {
+        const [mx, my] = ws(o.mark.e, o.mark.n);
+        // The line runs from the light towards where it is seen from: the bearing's reciprocal.
+        const L = o.len ?? 2 * NM, back = (o.brg + 180) * RAD;
+        const [ex, ey] = ws(o.mark.e + Math.sin(back) * L, o.mark.n + Math.cos(back) * L);
+        ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 1.5 * thin; ctx.setLineDash([10, 5]);
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([]);
+        // Ticks on the danger side: NMT, the side bearing more (to port of the line seen from the ship).
+        const dl = Math.hypot(ex - mx, ey - my) || 1, ux = (ex - mx) / dl, uy = (ey - my) / dl;
+        const sgn = o.sense === 'NMT' ? 1 : -1;
+        const tx = -uy * sgn * 6, ty = ux * sgn * 6;
+        ctx.beginPath();
+        for (let d = 24; d < dl; d += 18) { const px = mx + ux * d, py = my + uy * d; ctx.moveTo(px, py); ctx.lineTo(px + tx, py + ty); }
+        ctx.lineWidth = 1 * thin; ctx.stroke();
+        const lx = mx + ux * 30 - tx * 2.2, ly = my + uy * 30 - ty * 2.2;
+        if (view.scale < 60) text(`${o.sense} ${String(Math.round(o.brg) % 360).padStart(3, '0')}°`, lx, ly, P.CHMGD, { size: 10, align: 'center', base: 'middle', weight: 'bold' });
+      }
+    }
+    if (draft) {
+      ctx.strokeStyle = P.DNGHL; ctx.fillStyle = P.DNGHL; ctx.lineWidth = 1.4; ctx.setLineDash([5, 4]);
+      if (draft.draft.length) {
+        ctx.beginPath();
+        draft.draft.forEach(([e, n], i) => { const [x, y] = ws(e, n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (const [e, n] of draft.draft) { const [x, y] = ws(e, n); ctx.fillRect(x - 3, y - 3, 6, 6); }
+      }
+      if (draft.mark) {
+        const [x, y] = ws(draft.mark.e, draft.mark.n);
+        ctx.setLineDash([]); ctx.strokeStyle = P.CHMGD;
+        ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
 

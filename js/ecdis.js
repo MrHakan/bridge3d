@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './cha
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
+import { autoObjects, checkObjects, watchObjects, abortsPassed, shiftObjects, nearestOnTrack, clearingThrough, objectLabel } from './passage.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 
@@ -157,6 +158,19 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
             </table>
           </div>
           <ul class="ec-check" data-out="check" aria-live="polite"></ul>
+          <div class="ec-obj" role="group" aria-label="Mariner's objects">
+            <div class="ec-obj-head">
+              <h4>Mariner's objects</h4>
+              <label title="No-go areas, abort points and clearing bearings drawn from the route and the safety contour, again whenever either changes"><input type="checkbox" role="switch" data-out="objAuto" checked aria-label="Mariner's objects drawn from the route and the safety contour"><span class="switch-track" aria-hidden="true"></span>AUTO</label>
+            </div>
+            <div class="ec-obj-tools" role="toolbar" aria-label="Draw mariner's objects">
+              <button type="button" data-act="objTool" data-tool="nogo" aria-pressed="false" title="Click the corners of a no-go area; click the first corner again (or press Enter) to close it">NO-GO</button>
+              <button type="button" data-act="objTool" data-tool="abort" aria-pressed="false" title="Click the track where she must decide to go on or turn back">ABORT</button>
+              <button type="button" data-act="objTool" data-tool="clearing" aria-pressed="false" title="Click a light, then a point on the clearing line beside the danger">CLR BRG</button>
+            </div>
+            <p class="ec-obj-sum" data-out="objSum"></p>
+            <ul class="ec-obj-list" data-out="objs"></ul>
+          </div>
           <p class="ec-note ec-plan-note">XTD limits and turn radii are this exercise's planning guides. The wheel-over bar marks where the turn begins.</p>
         </section>
       </div>
@@ -251,7 +265,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     rangeIndex: 4, orientation: 'north', follow: true, track: true, overlay: false, ais: true, chartOnly: false, fixArmed: false,
     vectorMin: 6, lookAheadMin: ROUTE_GUIDE.lookAheadMin, vrm: { on: false, range: NM }, ebl: { on: false, bearing: 45 },
     view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null, targets: [],
-    plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] }
+    plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] },
+    // Mariner's objects (js/passage.js): by hand, and AUTO's from the route and the safety contour.
+    objects: { auto: true, list: [], drawn: [], tool: null, draft: [], mark: null, count: { nogo: 0, abort: 0, clearing: 0 }, along: null }
   };
   let session = null;
   let textClock = 0;
@@ -305,8 +321,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     st.view.ce = T.e(st.view.ce); st.view.cn = T.n(st.view.cn);
     if (drag) { drag.ce = T.e(drag.ce); drag.cn = T.n(drag.cn); }
     renderer.setFrame(P);
+    const O = st.objects;
+    O.list = shiftObjects(O.list, T);
+    O.draft = O.draft.map(([e, n]) => [T.e(e), T.n(n)]);
+    if (O.mark) O.mark = { ...O.mark, e: T.e(O.mark.e), n: T.n(O.mark.n) };
     const p = st.plan, r = p.route;
-    if (!r) return;
+    if (!r) { paintObjects(); return; }
     const was = p.monitor, selected = p.selected, checked = out.check.innerHTML !== '', info = p.info;
     setRoute(buildRoute(r.waypoints.map((w) => ({ ...w, e: T.e(w.e), n: T.n(w.n) })), { name: r.name }));
     const el = was && r.elements[was.index], els = p.route.elements;
@@ -336,7 +356,96 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     p.checks = [];
     p.selected = Math.min(p.selected, (route?.waypoints.length ?? 1) - 1);
     out.check.innerHTML = '';
+    drawObjects();
     paintPlan();
+  }
+
+  /* ── Mariner's objects ──────────────────────────────────────────────── */
+
+  /** AUTO's objects again (the route or the safety contour changed), and the list. */
+  function drawObjects() {
+    const O = st.objects, r = st.plan.route;
+    O.drawn = O.auto && r && st.area ? autoObjects(st.area, r, { safetyContour: st.settings.safetyContour, lights: st.area.chart.lights ?? [] }) : [];
+    O.along = null;
+    paintObjects();
+  }
+  /** Every object shown and watched: AUTO's (while on) and the mariner's own. */
+  const objects = () => (st.objects.auto ? st.objects.drawn.concat(st.objects.list) : st.objects.list);
+  function paintObjects() {
+    const O = st.objects;
+    out.objAuto.checked = O.auto;
+    for (const b of root.querySelectorAll('[data-act="objTool"]')) b.setAttribute('aria-pressed', String(O.tool === b.dataset.tool));
+    const n = (k) => O.drawn.filter((o) => o.kind === k).length;
+    const plural = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+    out.objSum.textContent = !O.auto ? 'AUTO off: only the objects drawn by hand.'
+      : !st.plan.route ? 'AUTO: no route to draw them along.'
+        : `AUTO (${st.settings.safetyContour} m safety contour): ${plural(n('nogo'), 'no-go area', 'no-go areas')}, ${plural(n('abort'), 'abort point', 'abort points')}, ${plural(n('clearing'), 'clearing bearing', 'clearing bearings')}.`;
+    const listed = objects().filter((o) => !o.auto || o.kind !== 'nogo');
+    out.objs.innerHTML = listed.map((o) => html`<li class="ec-obj-${o.kind}"><span>${esc(objectLabel(o))}</span>${o.auto
+      ? '<span class="ec-obj-tag">AUTO</span>'
+      : html`<button type="button" data-act="objDelete" data-id="${esc(o.id)}" aria-label="Delete ${esc(objectLabel(o))}" title="Delete">×</button>`}</li>`).join('');
+  }
+  out.objAuto.addEventListener('change', () => { st.objects.auto = out.objAuto.checked; drawObjects(); if (out.check.childElementCount) runCheck(); });
+  /** A click on the chart with an object tool: a corner, an abort point, a light or the clearing line. */
+  function objectClick(e, n, x, y) {
+    const O = st.objects;
+    if (O.tool === 'nogo') {
+      const first = O.draft[0];
+      if (first && O.draft.length >= 3) {
+        const [fx, fy] = renderer.toScreen(st.view, first[0], first[1]);
+        if (Math.hypot(fx - x, fy - y) < 12) { closeNogo(); return; }
+      }
+      O.draft.push([e, n]);
+    } else if (O.tool === 'abort') {
+      const r = st.plan.route;
+      const p = r && nearestOnTrack(r, e, n);
+      if (!p || p.d > 500) return;
+      const k = ++O.count.abort;
+      O.list.push({ kind: 'abort', id: `AB-U${k}`, name: `ABORT U${k}`, e: p.e, n: p.n, s: p.s, leg: p.leg, auto: false });
+      O.tool = null;
+    } else if (O.tool === 'clearing') {
+      if (!O.mark) {
+        // The light nearest the click (within 16 px), else the point clicked.
+        let best = null, bestD = 16;
+        for (const l of st.area.chart.lights ?? []) {
+          const [sx, sy] = renderer.toScreen(st.view, l.e, l.n);
+          const d = Math.hypot(sx - x, sy - y);
+          if (d < bestD) { bestD = d; best = l; }
+        }
+        O.mark = best ? { e: best.e, n: best.n, name: best.name ?? 'light' } : { e, n, name: 'mark' };
+      } else {
+        const safe = st.plan.route ? nearestOnTrack(st.plan.route, e, n) : session?.own;
+        const k = ++O.count.clearing;
+        O.list.push({ ...clearingThrough(O.mark, e, n, safe), id: `CB-U${k}` });
+        O.mark = null; O.tool = null;
+      }
+    }
+    paintObjects();
+    if (out.check.childElementCount) runCheck();
+  }
+  function closeNogo() {
+    const O = st.objects;
+    if (O.draft.length >= 3) { const k = ++O.count.nogo; O.list.push({ kind: 'nogo', id: `NG-U${k}`, ring: O.draft, auto: false }); }
+    O.draft = []; O.tool = null;
+    paintObjects();
+    if (out.check.childElementCount) runCheck();
+  }
+  /** An object tool picked (or none): what was being drawn is dropped; EDIT ON CHART and FIX go off. */
+  function objectTool(t) {
+    const O = st.objects;
+    O.tool = t; O.draft = []; O.mark = null;
+    if (t) { st.plan.editing = false; st.fixArmed = false; paintSource(); syncForm(); }
+    paintObjects();
+  }
+  /**
+   * The objects' alerts at the ECDIS position (MSC.530 user-defined objects), and the abort points
+   * passed since the last call (for the record).
+   */
+  function monitorObjects(pos, { cog, sog, minutes, along, length }) {
+    const list = objects();
+    const passed = abortsPassed(list, st.objects.along, along);
+    st.objects.along = along;
+    return { alerts: watchObjects(list, pos, { cog, sog, minutes, along, length }), passed };
   }
   /** Rebuilds the route after an edit of its waypoints. */
   function editWaypoints(fn) {
@@ -392,7 +501,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const p = st.plan;
     if (!p.route) return;
     checkChart = st.area.chart?.rev ?? 0; checkBasin = st.area.basin?.rev ?? 0;
-    p.checks = checkRoute(p.route, st.area, st.settings);
+    p.checks = checkRoute(p.route, st.area, st.settings).concat(checkObjects(p.route, st.objects.list));
     out.check.innerHTML = p.checks.length
       ? p.checks.map((f) => `<li class="ec-${f.kind === 'zone' ? 'caution' : 'warning'}"><span class="ec-check-msg">${esc(f.text)}</span></li>`).join('')
       : `<li class="ec-ok"><span class="ec-check-msg">Route check passed: ${passedWhat(st.area, st.settings.safetyContour)} (every ${(st.area.scenario?.routeGuide ?? ROUTE_GUIDE).checkStepM} m along it). A sampled check, not proof that every point is clear.</span></li>`;
@@ -517,7 +626,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     S.graticule = f.graticule.checked;
     st.vectorMin = Number(f.vectorMin.value);
     st.lookAheadMin = Number(f.lookAheadMin.value);
-    // A route check shown against the old safety contour no longer holds: check again.
+    // AUTO's objects and a route check shown against the old safety contour no longer hold: again.
+    if (S.safetyContour !== contourWas) drawObjects();
     if (S.safetyContour !== contourWas && out.check.childElementCount) runCheck();
     syncForm();
   });
@@ -556,7 +666,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     chart1() { togglePanel('chart1'); },
     chart1Close() { if (!out.chart1.hidden) togglePanel('chart1'); },
     plan() { togglePanel('plan'); },
-    planEdit() { st.plan.editing = !st.plan.editing; syncForm(); },
+    planEdit() { st.plan.editing = !st.plan.editing; if (st.plan.editing) objectTool(null); syncForm(); },
+    objTool(b) { objectTool(st.objects.tool === b.dataset.tool ? null : b.dataset.tool); },
+    objDelete(b) { st.objects.list = st.objects.list.filter((o) => o.id !== b.dataset.id); paintObjects(); if (out.check.childElementCount) runCheck(); },
     // The position source: the GNSS, or dead reckoning from the position shown; a fix the mariner plots.
     possrc() { const f = session?.faults; if (f) { f.setSource(f.source === 'dr' ? 'gnss' : 'dr'); st.fixArmed = false; paintSource(); } },
     fix() { if (session?.faults) { st.fixArmed = !st.fixArmed; paintSource(); } },
@@ -654,6 +766,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     syncForm();
   });
   canvas.addEventListener('pointerup', (ev) => {
+    if (drag && !drag.moved && st.objects.tool) {
+      const r = canvas.getBoundingClientRect();
+      const x = ev.clientX - r.left, y = ev.clientY - r.top;
+      const [e, n] = renderer.toWorld(st.view, x, y);
+      objectClick(e, n, x, y);
+      drag = null;
+      return;
+    }
     if (drag && !drag.moved && st.plan.editing && (st.plan.route || session?.own)) {
       // A click on open chart inserts a waypoint after the selected one.
       if (drag.wp < 0 && !st.plan.route) {
@@ -706,6 +826,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (dir > 0) actions.zoomOut(); else if (dir < 0) actions.zoomIn();
   }, { passive: false });
   canvas.addEventListener('keydown', (ev) => {
+    if (st.objects.tool && (ev.key === 'Enter' || ev.key === 'Escape')) {
+      // Enter closes a no-go area being drawn; Escape drops what is being drawn.
+      if (ev.key === 'Enter' && st.objects.tool === 'nogo') closeNogo(); else objectTool(null);
+      ev.preventDefault(); ev.stopPropagation();
+      return;
+    }
     if (ev.key === '+' || ev.key === '=') actions.zoomOut();
     else if (ev.key === '-') actions.zoomIn();
     else return;
@@ -765,7 +891,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       route: st.plan.route && !st.chartOnly ? {
         route: st.plan.route, samples: st.plan.samples, active: st.plan.info?.wp ?? -1,
         selected: st.plan.selected, editing: st.plan.editing, checks: st.plan.checks
-      } : null
+      } : null,
+      objects: st.chartOnly ? null : objects(), objDraft: st.objects.tool ? st.objects : null
     });
     if (chart1 && !out.chart1.hidden) paintChart1(session.time);
     textClock -= dt;
@@ -882,7 +1009,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   }
 
   return {
-    state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, runCheck, syncFilter,
+    state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, monitorObjects, runCheck, syncFilter,
     setRadarImage(img) { radarImage = img; },
     setPalette(p) { st.settings.palette = p; syncForm(); }
   };
