@@ -648,14 +648,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const m = decodeSay(data);
     if (seat) heard(from.id);
     if (!seat || !m || phase !== 'run' || ended) return;
-    // A GMDSS set's call goes out under her own MMSI, from where her ship is: never what the station says.
-    if (m.dsc || m.ch !== undefined) {
-      const ship = world?.shipOf(seat.seat);
-      if (!ship) return;
-      m.at = latLonOf(ship);
-      m.ah = airDraught(ship.spec);
-      if (m.dsc) m.dsc.mmsi = String(seat.mmsi).padStart(9, '0');
-    }
+    // Every call goes out from where her ship is, with her antenna's height (who hears it is her VHF reach,
+    // js/gmdss/vhf.js), and a GMDSS set's DSC call under her own MMSI: never what the station says.
+    const ship = world?.shipOf(seat.seat);
+    if (!ship) return;
+    m.at = latLonOf(ship);
+    m.ah = airDraught(ship.spec);
+    if (m.dsc) m.dsc.mmsi = String(seat.mmsi).padStart(9, '0');
     const t = now();
     if (m.dsc) {
       // DSC calls by a budget (DSC_BURST, one more each HOST_VHF_GAP_MS): an alert and its self-cancel, or a
@@ -974,7 +973,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     say(x) {
       const m = decodeSay(encodeSay(x));
       if (!m || phase !== 'run' || ended) return false;
-      if (session && (m.dsc || m.ch !== undefined)) m.ah = airDraught(session.own.spec);
+      if (session) {
+        m.at ??= latLonOf(session.own);
+        m.ah = airDraught(session.own.spec);
+      }
       call(mine, m);
       return true;
     },
@@ -986,8 +988,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
      */
     talk(x) {
       const m = decodeTalk(encodeTalk(x ?? {}));
-      if (!m || !session || phase !== 'run' || ended || !voiceOn(link)) return false;
-      const at = Array.isArray(x.at) && x.at.every(Number.isFinite) ? x.at : latLonOf(session.own);
+      if (!m || !session || session.result || phase !== 'run' || ended || !voiceOn(link)) return false;
+      const at = Array.isArray(x.at) && x.at.length === 2 && x.at.every(Number.isFinite) && Math.abs(x.at[0]) <= 90 && Math.abs(x.at[1]) <= 180 ? x.at : latLonOf(session.own);
       return talked(mine, { ...m, at, ah: airDraught(session.own.spec) });
     },
     /**
@@ -1068,6 +1070,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // stalled in between or not.
   let hostOff = -Infinity, endT = null, endTaken = false;
   const seenOff = [];
+  /** Whether her set hears a call from where the host says the caller was (one that does not say: yes). */
+  const inReach = (m) => !m.at || !session?.dsc?.signal || session.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw }) > 0;
   /** Her run ended at local time `ms` (the first call only). */
   const endAt = (ms) => {
     if (endTaken) return;
@@ -1380,7 +1384,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!fromHost(from)) return;
     const m = decodeVhf(data);
     if (!m) return;
-    if (session && !session.result && !m.dsc && m.ch === undefined) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
+    // The VHF window's calls go in her debrief when her set heard them (her own, and those within reach).
+    if (session && !session.result && !m.dsc && m.ch === undefined && (m.seat === seat?.seat || inReach(m))) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
     ev.emit('vhf', m);
   }));
   offs.push(link.on(MSG.voice, (data, from) => {

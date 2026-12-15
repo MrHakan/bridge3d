@@ -709,9 +709,11 @@ trainee on her own bridge and every ship in the others' traffic.
   to another ship, and steered at the shore she stops short of it (her row
   then shows what she is making). *Steer* gives her a new course and speed,
   *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
-- **VHF.** The exercise's channel, as text: a call goes to every ship under
-  the caller's AIS name (at most one a second), with a choice of IMO SMCP
-  phrases, and goes into each ship's debrief.
+- **VHF.** The exercise's channel, as text: a call goes under the caller's
+  AIS name (at most one a second), with a choice of IMO SMCP phrases, to
+  every ship within her VHF reach (marked *weak* near its edge), and into the
+  debrief of each ship that heard it. The instructor's station hears every
+  call.
 - **VHF voice.** Hold **V** (or the VHF window's *Talk* key) and speak: the
   set's RT transmits on its channel, at 25 W or 1 W (the window's power key,
   or the set's RT page). One ship talks on a channel at a time, for a minute

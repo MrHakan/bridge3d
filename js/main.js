@@ -61,7 +61,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.27.0';
+export const APP_VERSION = '0.27.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2563,11 +2563,16 @@ function hearVhf(m) {
   const set = m.ch !== undefined || !!m.dsc;
   const onSet = m.seat !== mine && set && !!net.session?.dsc?.fromNet(m);
   if (set && m.seat !== mine && !onSet && !net.host) return;
+  // A call in the VHF window: heard within her VHF reach too (js/gmdss/vhf.js), weak near its edge; the
+  // instructor's station hears every one, and once her run is over she reads them all.
+  const s = net.session;
+  const q = !set && m.seat !== mine && m.at && s?.dsc && !s.result ? s.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw }) : 1;
+  if (!(q > 0) && !net.host) return;
   const log = $('#vhf-log');
   const li = document.createElement('li');
   li.dataset.seat = String(m.seat);
   if (m.seat === mine) li.dataset.mine = '1';
-  const said = m.ch !== undefined ? `Ch ${m.ch}: ${m.text}` : m.text;
+  const said = m.ch !== undefined ? `Ch ${m.ch}: ${m.text}` : `${m.text}${q > 0 && q < 1 ? ' (weak)' : ''}`;
   li.innerHTML = `<span class="vhf-t mono">${clock(m.k * STEP)}</span> <b class="vhf-from">${esc(m.from)}</b> <span class="vhf-text">${esc(said)}</span>`;
   log.append(li);
   while (log.children.length > VHF_LOG) log.firstElementChild.remove();
@@ -2634,7 +2639,8 @@ function bindVhf() {
     if (!net || !call) return;
     const now = performance.now();
     if (now - vhf.sentAt < VHF_GAP_MS) { status('One call a second on the channel: wait a moment.', 'warning'); return; }
-    if (!(net.host ?? net.station).say(call)) { status('The channel is closed: the exercise is not running.', 'warning'); return; }
+    // At her set's power: who hears it is her VHF reach (js/gmdss/vhf.js).
+    if (!(net.host ?? net.station).say({ text: call, pw: net.session?.dsc?.power })) { status('The channel is closed: the exercise is not running.', 'warning'); return; }
     vhf.sentAt = now;
     text.value = '';
   });
