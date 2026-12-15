@@ -645,3 +645,19 @@ test('a run ended by the passage made is marked so (the voyage log\'s arrival); 
   assert.equal(s.result?.kind, 'success', s.result?.text);
   assert.equal(s.result.passage, true);
 });
+
+test('the ECDIS permanent line: every area\'s chart sources without "not for navigation"', async () => {
+  const { chartSources } = await import('../js/ecdis.js');
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const dir = new URL('../data/areas/', import.meta.url);
+  let n = 0;
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.json') && x !== 'previews.json')) {
+    const j = JSON.parse(readFileSync(new URL(f, dir), 'utf8')), notice = j.chart?.notice ?? j.notice;
+    if (!notice) continue;
+    const line = chartSources(notice);
+    assert.ok(!/not for navigation/i.test(line) && /OpenStreetMap/.test(line) && /\.$/.test(line), `${f}: ${line}`);
+    n++;
+  }
+  assert.ok(n >= 6, `areas: ${n}`);
+  assert.equal(chartSources('Lights from OpenStreetMap. Approximate — not for navigation.'), 'Lights from OpenStreetMap. Approximate.');
+});
