@@ -1104,7 +1104,7 @@ const binoculars = () => !!app.view3d?.binocular;
 function toggleBinoculars() {
   const l = app.view3d?.look;
   if (!l) return;
-  look(binoculars() ? { fov: 48 } : { fov: BINO_FOV, pitch: l.pitch < -10 ? -1.5 : l.pitch });
+  look(binoculars() ? { fov: 48 } : { fov: BINO_FOV, pitch: l.pitch <= -10 ? -1.5 : l.pitch });
 }
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
 async function openPoster() {
@@ -1143,7 +1143,8 @@ async function init3d() {
     // Down at the console: the ECDIS to port, the radar to starboard; or close up on one of them.
     else if (v === 'console') look({ yaw: 0, pitch: CONSOLE_PITCH, fov: 48 });
     else if (v === 'ecdis' || v === 'radar') app.view3d.closeUp?.(v);
-    else look({ yaw: Number(v), pitch: -1.5 });
+    // Off the console or a close-up, the normal field again; through the binoculars, still them.
+    else look({ yaw: Number(v), pitch: -1.5, ...(app.view3d.look.pitch <= -10 ? { fov: 48 } : {}) });
   });
 }
 

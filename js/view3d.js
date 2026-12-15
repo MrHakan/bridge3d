@@ -46,6 +46,8 @@ export const binocularLook = (l) => l.fov <= 20 && l.pitch > LOOK_LIMITS.console
 const CLOSE_FOV = 32;
 /** A close-up's field (°), and the nearest (m) the eye comes to the display's face. */
 const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
+/** The most a close-up raises her eye (m): under every wheelhouse's deckhead (0.78 m above it on the yacht). */
+const LEAN_RISE_M = 0.45;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
 
 /**
@@ -150,7 +152,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const look = { yaw: 0, pitch: -1.5, fov: 48 };
   const visuals = new Map();
   // The console's display centres and the view's direction, for its close-ups.
-  const faceAt = [new THREE.Vector3(), new THREE.Vector3()], viewDir = new THREE.Vector3();
+  const faceAt = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], viewDir = new THREE.Vector3();
   // Stepped up to a display (closeUp): which, and where the eye is (in the ship's frame).
   let lean = null;
   const tmp = new THREE.Vector3();
@@ -728,10 +730,14 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The face's normal, towards the eye.
     const normal = m.localToWorld(faceAt[1].set(x, FACE_Y, 1)).sub(centre).normalize();
     if (normal.dot(tmpDir.copy(camera.position).sub(centre)) < 0) normal.negate();
-    // Far enough for the face's height and width to fit, with a little margin.
-    const h = (DISPLAY.top - DISPLAY.bottom) / 2 * 1.08, w = (DISPLAY.outer - DISPLAY.inner) / 2 * 1.08;
+    // Far enough for the face's height and width to fit (the small craft's console is scaled), with a little margin.
+    const s = faceAt[2].setFromMatrixScale(m.matrixWorld).x;
+    const h = (DISPLAY.top - DISPLAY.bottom) / 2 * 1.08 * s, w = (DISPLAY.outer - DISPLAY.inner) / 2 * 1.08 * s;
     const fit = Math.max(h / Math.tan(LEAN_FOV * 0.5 * RAD), w / (Math.tan(LEAN_FOV * 0.5 * RAD) * camera.aspect));
-    const dist = Math.max(fit, LEAN_MIN_M);
+    // Never up through the deckhead: on a narrow window, the face's sides cropped instead (LEAN_RISE_M).
+    const cabin = v.cabin.group, c = cabin.worldToLocal(faceAt[2].copy(centre)).y;
+    const up = cabin.worldToLocal(faceAt[3].copy(centre).add(normal)).y - c;
+    const dist = Math.max(Math.min(fit, up > 0 ? (LEAN_RISE_M - c) / up : Infinity), LEAN_MIN_M);
     const at = tmpPos.copy(centre).addScaledVector(normal, dist);
     lean = { which, at: v.holder.worldToLocal(at.clone()) };
     look.fov = clamp(2 * Math.atan(Math.max(h, w / camera.aspect) / dist) / RAD, LOOK_LIMITS.fovMin, CLOSE_FOV);
@@ -886,8 +892,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     const inView = ownVisual.cabin.group.visible ? displayInView() : null;
     // Looked off the display she stepped up to, or out of the wheelhouse: back to her place.
     if (lean && inView !== lean.which) { lean = null; updateCamera(); }
+    // Out of the wheelhouse (binoculars, the MOB cinematic) too: no display is looked at, none kept large.
+    ownVisual.cabin.instruments.setDetail(inView);
     if (ownVisual.cabin.group.visible) {
-      ownVisual.cabin.instruments.setDetail(inView);
       ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
     }
     focusHd(f.elapsed);
@@ -1685,7 +1692,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
       lastSimTime = s.time;
-      look.yaw = 0; look.pitch = -1.5;
+      look.yaw = 0; look.pitch = -1.5; look.fov = 48;
       weather.reset();
       setConditions();
     },

@@ -5,7 +5,7 @@
 import { KN, NM, TELEGRAPH, RUDDER_MAX, createOwnShip, stepOwnShip, rudderRate } from './colreg/sim-core.js';
 
 /** Trial step (s), the longest trial (s), and the speed (kn) a coasting stop is timed to. */
-export const POSTER_GUIDE = Object.freeze({ dt: 0.5, maxS: 3600, coastKn: 2, trackEveryS: 10 });
+export const POSTER_GUIDE = Object.freeze({ dt: 0.5, maxS: 3600, coastKn: 2, trackEveryS: 10, trackEveryDeg: 10 });
 
 const ahead = (order) => TELEGRAPH.find((t) => t.order === order);
 
@@ -27,7 +27,7 @@ export function turningTrial(spec, order = 4, side = 1) {
   const st = trialShip(spec, order);
   st.helm = side * RUDDER_MAX;
   const out = { order, side, speed0: st.speed / KN, advance: null, transfer: null, tactical: null, t90: null, t180: null, t360: null, rotMax: 0, speedKn: null, at90: null, at180: null, track: [[0, 0]] };
-  let turned = 0, last = st.heading, t = 0, nextTrack = trackEveryS;
+  let turned = 0, last = st.heading, t = 0, nextTrack = trackEveryS, nextTurn = POSTER_GUIDE.trackEveryDeg;
   while (t < maxS && out.t360 === null) {
     stepOwnShip(st, dt);
     t += dt;
@@ -37,7 +37,12 @@ export function turningTrial(spec, order = 4, side = 1) {
     if (out.t90 === null && turned >= 90) { out.t90 = t; out.advance = st.n; out.transfer = side * st.e; out.at90 = [side * st.e, st.n]; }
     if (out.t180 === null && turned >= 180) { out.t180 = t; out.tactical = side * st.e; out.at180 = [side * st.e, st.n]; }
     if (turned >= 360) { out.t360 = t; out.speedKn = st.speed / KN; }
-    if (t >= nextTrack) { out.track.push([side * st.e, st.n]); nextTrack += trackEveryS; }
+    // A point every trackEveryS, and every POSTER_GUIDE.trackEveryDeg she turns: a small craft's circle, round.
+    if (t >= nextTrack || turned >= nextTurn) {
+      out.track.push([side * st.e, st.n]);
+      nextTrack = t + trackEveryS;
+      nextTurn = turned + POSTER_GUIDE.trackEveryDeg;
+    }
   }
   out.track.push([side * st.e, st.n]);
   return out;

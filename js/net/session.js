@@ -634,7 +634,14 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const seat = seatOf(from);
     const m = decodeSay(data);
     if (seat) heard(from.id);
-    if (!seat || !m || phase !== 'run') return;
+    if (!seat || !m || phase !== 'run' || ended) return;
+    // A GMDSS set's call goes out under her own MMSI, from where her ship is: never what the station says.
+    if (m.dsc || m.ch !== undefined) {
+      const ship = world?.shipOf(seat.seat);
+      if (!ship) return;
+      m.at = latLonOf(ship);
+      if (m.dsc) m.dsc.mmsi = String(seat.mmsi).padStart(9, '0');
+    }
     const t = now();
     if (m.dsc) {
       // DSC calls by a budget (DSC_BURST, one more each HOST_VHF_GAP_MS): an alert and its self-cancel, or a
@@ -685,7 +692,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     link.send(MSG.vhf, m);
     const heard = decodeVhf(JSON.parse(JSON.stringify(m)));
     if (!heard) return;
-    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
+    // The VHF window's calls go in the debrief; a GMDSS set's, as her own set heard them (js/gmdss/dsc.js).
+    if (session && !session.result && !heard.dsc && heard.ch === undefined) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
     ev.emit('vhf', heard);
   }
   // Netplay seats a station whose hello came first: her hello is answered now, not on her next one.
@@ -1300,7 +1308,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!fromHost(from)) return;
     const m = decodeVhf(data);
     if (!m) return;
-    if (session && !session.result) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
+    if (session && !session.result && !m.dsc && m.ch === undefined) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
     ev.emit('vhf', m);
   }));
   offs.push(link.on(MSG.sig, (data, from) => {

@@ -25,6 +25,8 @@ import { REGION_GUIDE } from './regions.js';
 // 11: a station's debrief says her run ended by her passage made (`result.p`): the instructor's card
 //    complete from it alone (an older station never says so); the roster says whose debrief the host
 //    has (`db`), and a station sends hers until it does.
+// 12: GMDSS on the air (js/gmdss/dsc.js `fromNet`): a `say`/`vhf` call may be on a set's RT channel (`ch`) or a
+//    DSC call (`dsc`), with where the caller is (`at`); the host puts her MMSI and position on it.
 export const NET_VERSION = 12;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
@@ -564,12 +566,15 @@ export function decodeWx(m) {
   return out.regions.some((x) => !x) ? null : out;
 }
 
-/** The longest VHF call (characters): a MAYDAY with her name, call sign, MMSI, position and nature fits. */
-export const VHF_MAX = 240;
+/** The longest VHF call (characters): the GMDSS set's MAYDAY and false-alert cancel with her name, call sign, MMSI, position and nature fit (#dsc-handset). */
+export const VHF_MAX = 400;
 /** A DSC call's kinds on the wire (js/gmdss/dsc.js): an alert, its self-cancel, its acknowledgement and relay, calls. */
 export const DSC_WIRE = Object.freeze(['distress', 'cancel', 'ack', 'relay', 'all', 'individual']);
 const DSC_CATS = Object.freeze(['distress', 'urgency', 'safety', 'routine']);
 const MMSI9 = /^\d{9}$/;
+const isMmsi = (v) => typeof v === 'string' && MMSI9.test(v);
+/** The kinds that are distress traffic: their category is distress, and only theirs. */
+const DISTRESS_KINDS = Object.freeze(['distress', 'cancel', 'ack', 'relay']);
 const NATURE = /^[a-z]{2,12}$/;
 /**
  * A DSC call as it goes on the wire: its kind and category, the sender's MMSI, whom it is to (`all` or an
@@ -577,11 +582,13 @@ const NATURE = /^[a-z]{2,12}$/;
  * and its UTC (s of the day), `of` the ship in distress. Null when any part is not one.
  */
 export function decodeDscCall(c) {
-  if (!c || typeof c !== 'object' || !DSC_WIRE.includes(c.kind) || !DSC_CATS.includes(c.cat) || !MMSI9.test(c.mmsi)) return null;
-  if (c.to !== 'all' && !MMSI9.test(c.to)) return null;
+  if (!c || typeof c !== 'object' || !DSC_WIRE.includes(c.kind) || !DSC_CATS.includes(c.cat) || !isMmsi(c.mmsi)) return null;
+  if (DISTRESS_KINDS.includes(c.kind) !== (c.cat === 'distress')) return null;
+  if ((c.kind === 'ack' || c.kind === 'relay') && !isMmsi(c.of)) return null;
+  if (c.to !== 'all' && !isMmsi(c.to)) return null;
   const out = { kind: c.kind, cat: c.cat, mmsi: c.mmsi, to: c.to };
   if (c.ch !== undefined) { if (!isInt(c.ch, 1, 88)) return null; out.ch = c.ch; }
-  if (c.of !== undefined) { if (!MMSI9.test(c.of)) return null; out.of = c.of; }
+  if (c.of !== undefined) { if (!isMmsi(c.of)) return null; out.of = c.of; }
   if (c.nat !== undefined) { if (typeof c.nat !== 'string' || !NATURE.test(c.nat)) return null; out.nat = c.nat; }
   if (c.lat !== undefined || c.lon !== undefined) {
     if (!isNum(c.lat, -90, 90) || !isNum(c.lon, -180, 180)) return null;
@@ -601,6 +608,8 @@ const decodeAt = (a) => (Array.isArray(a) && a.length === 2 && isNum(a[0], -90, 
 const encodeAt = (a) => (Array.isArray(a) && Number.isFinite(a[0]) && Number.isFinite(a[1]) ? [Math.round(a[0] * 1e5) / 1e5, Math.round(a[1] * 1e5) / 1e5] : undefined);
 /** A call's optional parts (the RT channel, a DSC call, the caller's position), on both of its messages. */
 function radioParts(m, out) {
+  // On the set's RT, or a DSC call: not both.
+  if (m.ch !== undefined && m.dsc !== undefined) return null;
   if (m.ch !== undefined) { if (!isInt(m.ch, 1, 88)) return null; out.ch = m.ch; }
   if (m.dsc !== undefined) { const c = decodeDscCall(m.dsc); if (!c) return null; out.dsc = c; }
   if (m.at !== undefined) { const a = decodeAt(m.at); if (!a) return null; out.at = a; }

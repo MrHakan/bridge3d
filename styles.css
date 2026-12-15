@@ -3286,7 +3286,8 @@ dialog.condition h2 {
 }
 .condition-foot .actions { flex: none; }
 /* ── Wheelhouse poster (js/poster-view.js) ─────────────────────────────── */
-.condition-btns { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; }
+.condition-btns { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; max-width: 100%; box-sizing: border-box; padding-right: 76px; }
+/* The right end is the conning corner's POP OUT button's (.pop-float): her buttons wrap short of it. */
 .condition-btns .condition-btn { align-self: auto; }
 dialog.poster { width: min(1040px, 96vw); max-width: min(1040px, 96vw); }
 .poster-body {

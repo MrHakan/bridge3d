@@ -7,7 +7,11 @@ import { groundTackle } from './anchor.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const f1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2);
-const mmss = (s) => (s === null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
+const mmss = (s) => {
+  if (s === null) return '—';
+  const r = Math.round(s);
+  return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`;
+};
 /** Metres, with cables and ship lengths. */
 const dist = (m, L) => (m === null ? '—' : `${Math.round(m)} m <span class="poster-unit">${f1(cables(m))} cbl · ${f1(m / L)} L</span>`);
 
@@ -86,7 +90,7 @@ export function showPoster(session, $ = (q) => document.querySelector(q)) {
   ], { L, B: spec.B, label: 'Crash stops, full astern from full and half ahead' });
   $('#poster-plot-stops-cap').textContent = `Crash stops: full astern from full (solid) and half ahead (dashed), ${POSTER_GUIDE.trackEveryS} s a point.`;
   const d = $('#poster');
-  d.showModal();
+  if (!d.open) d.showModal();
   // Opened at the top (its Close button, focused, is at the foot).
   d.scrollTop = 0;
 }

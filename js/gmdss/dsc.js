@@ -365,8 +365,10 @@ export function createDsc({
     if (!over() && m?.net && m.kind === 'distress') {
       // Another ship's alert in a multiplayer exercise: the acknowledgement goes to her (and stops her repeats).
       m.dscAckAt ??= clock();
-      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${m.mmsi}` },
-        { kind: 'ack', cat: 'distress', to: m.of ?? m.mmsi, of: m.of ?? m.mmsi, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
+      // A relay's casualty is the ship it is for, not the relaying one.
+      const target = m.of ?? m.mmsi;
+      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${target}` },
+        { kind: 'ack', cat: 'distress', to: target, of: target, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
       warn(`DSC acknowledgement of ${m.from}'s distress alert sent (a coast station's or RCC's to send).`);
       bump();
       return true;
@@ -385,8 +387,9 @@ export function createDsc({
     const c = dsc.casualty;
     if (!over() && m?.net && m.kind === 'distress') {
       m.relayAt ??= clock();
-      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress relay', text: `DISTRESS RELAY ALL SHIPS ${m.mmsi}` },
-        { kind: 'relay', cat: 'distress', to: 'all', of: m.of ?? m.mmsi, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
+      const target = m.of ?? m.mmsi;
+      send({ at: clock(), utc: hhmm(dsc.utc()), kind: 'distress relay', text: `DISTRESS RELAY ALL SHIPS ${target}` },
+        { kind: 'relay', cat: 'distress', to: 'all', of: target, nat: m.nature, lat: m.lat, lon: m.lon, utc: m.posUtcS });
       warn(`all-ships DSC distress relay of ${m.from}'s alert sent.`);
       bump();
       return true;
@@ -409,6 +412,17 @@ export function createDsc({
     return true;
   }
 
+  /** Whether a ship's own distress alert (not a relay of another's) stands: received, and not cancelled or acknowledged since. */
+  function alertStanding(mmsi) {
+    for (let i = dsc.rx.length - 1; i >= 0; i--) {
+      const m = dsc.rx[i];
+      if (!m.net) continue;
+      if ((m.kind === 'cancel' && m.mmsi === mmsi) || (m.kind === 'ack' && m.of === mmsi)) return false;
+      if (m.kind === 'distress' && !m.relay && m.mmsi === mmsi) return true;
+    }
+    return false;
+  }
+
   /**
    * A call from another ship of a multiplayer exercise (js/net/codec.js `decodeVhf`): heard within VHF range
    * of where she was (DSC_GUIDE.shipRangeNm). On the RT, on the loudspeaker with the set on its channel; a
@@ -416,14 +430,14 @@ export function createDsc({
    * silences it, an acknowledgement of her own alert stops its repeats. False when the set does not hear it.
    */
   function fromNet({ from, text, ch, dsc: c, at }) {
-    if (over() || (at && distNm({ lat: at[0], lon: at[1] }, dsc.nav) > DSC_GUIDE.shipRangeNm)) return false;
+    if (over() || !at || distNm({ lat: at[0], lon: at[1] }, dsc.nav) > DSC_GUIDE.shipRangeNm) return false;
     if (!c) return ch !== undefined && heard(from, text, { ch });
     if (c.mmsi === id.mmsi) return false;
     const nature = DSC_NATURES[c.nat] ? c.nat : 'undesignated';
     const where = Number.isFinite(c.lat) ? `${dscPos(c.lat, c.lon)}${c.utc !== undefined ? ` ${hhmm(c.utc)} UTC` : ''}` : 'NO POSITION';
     const alert = { category: 'distress', from, mmsi: c.mmsi, nature, lat: c.lat, lon: c.lon, posUtcS: c.utc, net: true };
     if (c.kind === 'distress') {
-      const again = dsc.rx.some((m) => m.net && m.kind === 'distress' && m.mmsi === c.mmsi);
+      const again = alertStanding(c.mmsi);
       rxCall({ ...alert, kind: 'distress', text: `DISTRESS ${c.mmsi} ${from}${again ? ' (REPEATED)' : ''}, ${DSC_NATURES[nature].toUpperCase()}, ${where}, TELEPHONY` });
       if (!again) warn(`distress alert received from ${from} (${DSC_NATURES[nature]}), ${where}.`);
       return true;
@@ -432,7 +446,7 @@ export function createDsc({
       rxCall({ ...alert, kind: 'cancel', text: `DISTRESS SELF-CANCEL ${c.mmsi} ${from}, ALERT OF ${where}` });
       // Her alert was the one sounding: the set falls quiet.
       const last = dsc.rx.filter((m) => m.kind === 'distress').at(-1);
-      if (dsc.alarm && last?.mmsi === c.mmsi) { dsc.alarm = false; bump(); }
+      if (dsc.alarm && last && (last.relay ? last.of : last.mmsi) === c.mmsi) { dsc.alarm = false; bump(); }
       note(`${from}'s distress alert self-cancelled.`);
       return true;
     }
@@ -445,14 +459,15 @@ export function createDsc({
       const d = dsc.distress;
       if (c.of === id.mmsi && d && d.cancelledAt === null) {
         // Her own alert acknowledged: the set stops repeating it and goes to 16.
-        if (d.ackAt === null) { d.ackAt = clock(); d.ackBy = from; }
-        rxCall({ category: 'distress', self: true, from, mmsi: c.mmsi, kind: 'ack', net: true, text: `DISTRESS ACKNOWLEDGEMENT, ${id.name} ${id.mmsi}, ${DSC_NATURES[d.nature].toUpperCase()}, ${dscPos(d.lat, d.lon)}` });
-        dsc.channel = 16;
-        note(`distress alert acknowledged by ${from}; RT on channel 16.`);
+        // The first acknowledgement takes her RT to 16; a later one leaves her on the channel she works.
+        const first = d.ackAt === null;
+        if (first) { d.ackAt = clock(); d.ackBy = from; dsc.channel = 16; }
+        rxCall({ category: 'distress', self: true, from, mmsi: c.mmsi, of: c.of, kind: 'ack', net: true, text: `DISTRESS ACKNOWLEDGEMENT, ${id.name} ${id.mmsi}, ${DSC_NATURES[d.nature].toUpperCase()}, ${dscPos(d.lat, d.lon)}` });
+        note(`distress alert acknowledged by ${from}${first ? '; RT on channel 16' : ''}.`);
         bump();
         return true;
       }
-      rxCall({ ...alert, kind: 'ack', text: `DISTRESS ACKNOWLEDGEMENT TO ${c.of ?? c.to} FROM ${c.mmsi} ${from}, ${where}` });
+      rxCall({ ...alert, kind: 'ack', of: c.of, text: `DISTRESS ACKNOWLEDGEMENT TO ${c.of ?? c.to} FROM ${c.mmsi} ${from}, ${where}` });
       return true;
     }
     // An all-ships call, or an individual one to her MMSI (another's is not hers to hear).
