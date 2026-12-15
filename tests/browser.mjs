@@ -655,6 +655,33 @@ try {
     await page.mouse.click(box.x + box.width / 2 + 60, box.y + box.height / 2 - 60);
     const ebl = await page.evaluate(() => bridge3d.radar.state.ebl.bearing);
     assert.ok(ebl > 30 && ebl < 60, `EBL ${ebl}`);
+    // Parallel index: PI shows its set row and a first line along the present leg; SET, then a click on
+    // the PPI runs the selected line through that point (EBL and VRM stay); CLR clears it.
+    await page.click('#radar-panel [data-radar="pi"]');
+    assert.equal(await page.isVisible('#pi-set'), true);
+    const first = await page.evaluate(() => ({ line: bridge3d.radar.state.pi.lines[0], leg: bridge3d.ecdis.state.plan.info?.course }));
+    assert.ok(first.line.on && first.line.offset === 0 && Math.abs(((first.line.bearing - first.leg + 540) % 360) - 180) < 0.1, JSON.stringify(first));
+    await page.click('#radar-panel [data-radar="pisel"]');
+    assert.equal(await page.textContent('#radar-panel [data-radar="pisel"]'), 'PI 2');
+    await page.fill('#radar-panel [name="piBearing"]', '90');
+    await page.click('#radar-panel [data-radar="piset"]');
+    // A click on a point 1 NM south and 0.4 NM east of her, found and clicked in one go (the PPI's size
+    // can still be settling after the set row came up).
+    const set = await page.evaluate(() => {
+      const own = bridge3d.session.own, canvas = document.querySelector('#radar-canvas');
+      const [x, y] = bridge3d.radar.screenOf(own.e + 0.4 * 1852, own.n - 1852, own), rect = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+      return { pi: bridge3d.radar.state.pi, ebl: bridge3d.radar.state.ebl.bearing };
+    });
+    // On 090° a point 1 NM south of her is 1 NM to starboard (to a pixel's worth).
+    assert.ok(set.pi.lines[1].on && set.pi.lines[1].bearing === 90 && Math.abs(set.pi.lines[1].offset - 1852) < 60, JSON.stringify(set));
+    assert.equal(set.pi.set, false);
+    assert.equal(set.ebl, ebl, 'the click set the PI line, not the EBL');
+    assert.equal(await page.inputValue('#radar-panel [name="piOffset"]'), (set.pi.lines[1].offset / 1852).toFixed(2));
+    await page.click('#radar-panel [data-radar="piclr"]');
+    assert.equal(await page.evaluate(() => bridge3d.radar.state.pi.lines[1].on), false);
+    await page.click('#radar-panel [data-radar="pi"]');
+    assert.equal(await page.isVisible('#pi-set'), false);
     // Echo trails: off, 1, 3, 6 minutes; true or relative.
     await page.click('#radar-panel [data-radar="trails"]');
     await page.click('#radar-panel [data-radar="trailmode"]');

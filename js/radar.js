@@ -320,6 +320,20 @@ export function shipEcho(spec, heading) {
   };
 }
 
+/** The parallel index lines' labels on the PPI. */
+const PI_LABELS = Object.freeze(['1', '2', '3', '4']);
+/** How many parallel index lines the radar keeps. */
+export const PI_LINES = PI_LABELS.length;
+
+/**
+ * A parallel index line's offset (m) for it to run through a point `de`, `dn` (m east and north of own
+ * ship) on `bearing` (°T): the point's distance from the line through her on that bearing, + to starboard.
+ */
+export function piOffsetThrough(de, dn, bearing) {
+  const b = bearing * RAD;
+  return de * Math.cos(b) - dn * Math.sin(b);
+}
+
 export function createRadar(canvas, { onReady, lite = false } = {}) {
   const ctx = canvas.getContext('2d');
   const image = document.createElement('canvas');
@@ -351,6 +365,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     trial: { on: false, course: 0, speed: 10, delayMin: 0 },
     // Echo trails: minutes (0 off) and true or relative.
     trails: 0, trailMode: 'T', palette: 'night', standby: false,
+    // Parallel index lines: each parallel to its bearing (°T) at an offset from own ship (m, + to
+    // starboard of the line through her). SET armed: the next click on the PPI puts the selected one there.
+    pi: { on: false, sel: 0, set: false, lines: [0, 1, 2, 3].map(() => ({ on: false, bearing: 0, offset: 0 })) },
     // HL OFF held: the heading and stern lines are hidden (the bezel's heading mark stays).
     hlOff: false,
     // The panel's data column is showing (set by the page): the PPI draws no readouts of its own.
@@ -382,6 +399,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       target: '#4ab8d4', danger: '#c43c3c',
       own: '#9fb2c4',
       vrm: '#c98a32',
+      pi: '#7fa046',
       sweepHead: 'rgba(218, 178, 86, 0.38)',
       sweepRgb: [218, 168, 56],
       trail: [[9, 38, 46], [29, 148, 140]]
@@ -409,6 +427,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       target: '#61e3ff', danger: '#ff4d4f',
       own: '#f1f5f9',
       vrm: '#ffbc54',
+      pi: '#a8dc5e',
       sweepHead: 'rgba(255, 234, 140, 0.48)',
       sweepRgb: [255, 216, 94],
       trail: [[14, 53, 69], [41, 169, 162]]
@@ -432,7 +451,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
 
   let cachedDpr = 0;
   const fonts = { stby: '', target: '', bearing: '', range: '', band: '', label: '', val: '', compact: '' };
-  const dashes = { stern: [], vrm: [], ebl: [] };
+  const dashes = { stern: [], vrm: [], ebl: [], pi: [] };
   function syncDprCache(dpr) {
     if (dpr === cachedDpr) return;
     cachedDpr = dpr;
@@ -447,6 +466,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     dashes.stern = [3 * dpr, 5 * dpr];
     dashes.vrm = [7 * dpr, 4 * dpr];
     dashes.ebl = [10 * dpr, 4 * dpr, 2 * dpr, 4 * dpr];
+    dashes.pi = [5 * dpr, 3 * dpr];
   }
 
   const textCache = {
@@ -900,6 +920,28 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       const a = (state.ebl.bearing - up) * RAD;
       ctx.setLineDash(dashes.ebl);
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
+    }
+    // Parallel index lines, carried with own ship: a fixed echo that runs along one says she is on track.
+    if (state.pi.on) {
+      const lines = state.pi.lines;
+      ctx.font = fonts.target; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        if (!l.on) continue;
+        // On the screen the line runs (s, −c); starboard of it is (c, s).
+        const a = (l.bearing - up) * RAD, s = Math.sin(a), c = Math.cos(a);
+        const dx = c * l.offset * k, dy = s * l.offset * k;
+        // Where it meets the edge of the PPI: |d + t·u| = R.
+        const b = dx * s - dy * c, disc = b * b - (dx * dx + dy * dy - R * R);
+        if (disc <= 0) continue;
+        const root = Math.sqrt(disc), t0 = -b - root, t1 = -b + root, ox = cx + dx, oy = cy + dy;
+        ctx.strokeStyle = P.pi; ctx.lineWidth = (i === state.pi.sel ? 1.7 : 1.1) * dpr;
+        ctx.setLineDash(dashes.pi);
+        ctx.beginPath(); ctx.moveTo(ox + s * t0, oy - c * t0); ctx.lineTo(ox + s * t1, oy - c * t1); ctx.stroke();
+        ctx.setLineDash(EMPTY_DASH);
+        const tl = Math.max(t0, t1 - 16 * dpr);
+        ctx.fillStyle = P.pi; ctx.fillText(PI_LABELS[i], ox + s * tl + c * 7 * dpr, oy - c * tl + s * 7 * dpr);
+      }
     }
     // Targets: AIS and tracked radar targets (target-symbols.js), true or relative vectors.
     const tracked = info.tracked;

@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE } from '../js/radar.js';
+import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE, PI_LINES, piOffsetThrough } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -383,4 +383,82 @@ test('radar reset: the exercise settings go back, the page palette and data colu
   radar.reset();
   assert.deepEqual([radar.state.range, radar.state.trails, radar.state.hlOff], [4, 0, false]);
   assert.deepEqual([radar.state.palette, radar.state.dataColumn], ['day', true]);
+});
+
+test('parallel index: the offset that puts a line through a point is + to starboard of the bearing', () => {
+  assert.equal(PI_LINES, 4);
+  // North: a point to the east is to starboard, to the west to port; along the line it is 0.
+  assert.equal(piOffsetThrough(500, 0, 0), 500);
+  assert.equal(piOffsetThrough(-500, 0, 0), -500);
+  assert.ok(Math.abs(piOffsetThrough(0, 900, 0)) < 1e-9);
+  // East: starboard is south.
+  assert.ok(Math.abs(piOffsetThrough(0, -500, 90) - 500) < 1e-9);
+  // 045°: a point 1000 m out on 135° is 1000 m to starboard, one on 315° 1000 m to port.
+  const at = (brg, d) => [Math.sin(brg * Math.PI / 180) * d, Math.cos(brg * Math.PI / 180) * d];
+  assert.ok(Math.abs(piOffsetThrough(...at(135, 1000), 45) - 1000) < 1e-9);
+  assert.ok(Math.abs(piOffsetThrough(...at(315, 1000), 45) + 1000) < 1e-9);
+});
+
+test('parallel index: the PPI draws each line on its bearing at its offset, carried with own ship, and only while PI is on', () => {
+  // A context that keeps every path stroked in the PI colour.
+  const strokes = [];
+  let path = [];
+  const o = {
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    beginPath: () => { path = []; }, moveTo: (x, y) => path.push([x, y]), lineTo: (x, y) => path.push([x, y]),
+    stroke: () => strokes.push({ style: o.strokeStyle, path }), measureText: () => ({ width: 0 })
+  };
+  const ctx = new Proxy(o, { get: (t, k) => (k in t ? t[k] : () => ({ width: 0, addColorStop() {} })), set: (t, k, v) => { t[k] = v; return true; } });
+  const view = { devicePixelRatio: 1 };
+  const canvas = () => ({ width: 0, height: 0, clientWidth: 400, clientHeight: 400, ownerDocument: { defaultView: view }, getContext: () => ctx });
+  const saved = globalThis.document;
+  globalThis.document = { createElement: canvas };
+  const radar = createRadar(canvas());
+  globalThis.document = saved;
+  radar.setRange(3);
+  radar.setPresentation('N UP');
+  const draw = (own) => { strokes.length = 0; radar.draw({ own, sensors: { hdg: own.heading, cog: own.heading, sog: 0, stw: 0 }, targets: [], tracked: [] }); };
+  // The PI colour, night or day palette; every PI line is one straight stroke.
+  const piLines = () => strokes.filter((x) => (x.style === '#7fa046' || x.style === '#a8dc5e') && x.path.length === 2);
+  const own = { e: 1000, n: -2000, heading: 30, spec: { L: 100 } };
+  const off = 0.5 * NM;
+  radar.state.pi.lines[0] = { on: true, bearing: 0, offset: off };
+  radar.state.pi.lines[1] = { on: true, bearing: 90, offset: -off };
+  draw(own);
+  assert.equal(piLines().length, 0, 'PI off: no lines');
+  radar.state.pi.on = true;
+  draw(own);
+  const pi = piLines();
+  assert.equal(pi.length, 2);
+  // The PPI's own-ship point and scale, from the radar's own projection.
+  const [cx, cy] = radar.screenOf(own.e, own.n, own);
+  const [ex] = radar.screenOf(own.e + off, own.n, own);
+  const k = ex - cx;
+  // Line 1 on 000° at 0.5 NM starboard: a vertical at x = cx + 0.5 NM, both ends on it.
+  const vertical = pi.find((x) => Math.abs(x.path[0][0] - x.path[1][0]) < 1e-6);
+  assert.ok(vertical, 'a line on 000°');
+  assert.ok(Math.abs(vertical.path[0][0] - (cx + k)) < 1e-6, `x ${vertical.path[0][0]} for ${cx + k}`);
+  // Line 2 on 090° at 0.5 NM port: a horizontal 0.5 NM above own ship (port of east is north).
+  const horizontal = pi.find((x) => Math.abs(x.path[0][1] - x.path[1][1]) < 1e-6);
+  assert.ok(horizontal, 'a line on 090°');
+  assert.ok(Math.abs(horizontal.path[0][1] - (cy - k)) < 1e-6, `y ${horizontal.path[0][1]} for ${cy - k}`);
+  // Carried with her: she moves 300 m east, the line 1 vertical moves with her.
+  draw({ ...own, e: own.e + 300 });
+  const moved = piLines().filter((x) => Math.abs(x.path[0][0] - x.path[1][0]) < 1e-6);
+  assert.ok(moved.length && Math.abs(moved[0].path[0][0] - (cx + k)) < 1e-6, 'drawn from own ship');
+  // A line set through a point by piOffsetThrough passes through that point on the screen.
+  const pt = { e: own.e + 2400, n: own.n + 900 };
+  radar.state.pi.lines[2] = { on: true, bearing: 37, offset: piOffsetThrough(pt.e - own.e, pt.n - own.n, 37) };
+  radar.state.pi.lines[0].on = radar.state.pi.lines[1].on = false;
+  draw(own);
+  const third = piLines();
+  assert.equal(third.length, 1);
+  const [[x0, y0], [x1, y1]] = third[0].path;
+  const [px, py] = radar.screenOf(pt.e, pt.n, own);
+  const cross = Math.abs((x1 - x0) * (py - y0) - (y1 - y0) * (px - x0)) / Math.hypot(x1 - x0, y1 - y0);
+  assert.ok(cross < 1e-6, `${cross} px off the line`);
+  // Off: none.
+  radar.state.pi.on = false;
+  draw(own);
+  assert.equal(piLines().length, 0);
 });

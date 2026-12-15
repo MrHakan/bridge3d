@@ -21,7 +21,7 @@ import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
-import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho } from './radar.js';
+import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
 import { createTargetFilter, FILTER_GUIDE, storedSettings } from './target-filter.js';
 import { TELEGRAPH, RUDDER_MAX, telegraphEntry } from './colreg/sim-core.js';
@@ -61,7 +61,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.28.0';
+export const APP_VERSION = '0.29.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1262,13 +1262,24 @@ function bindRadar() {
       case 'ack': acknowledge(null, { at: 'radar' }); break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
       case 'stby': s.standby = !s.standby; if (s.standby) s.acq = false; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
-      case 'acq': s.acq = !s.acq; break;
+      case 'acq': s.acq = !s.acq; if (s.acq) s.pi.set = false; break;
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
       // Trails off, or true for relative: the picture starts afresh (paused too), as for a new range.
       case 'trails': s.trails = TRAIL_GUIDE.minutes[(TRAIL_GUIDE.minutes.indexOf(s.trails) + 1) % TRAIL_GUIDE.minutes.length]; if (!s.trails) r.clear(); break;
       case 'trailmode': s.trailMode = s.trailMode === 'T' ? 'R' : 'T'; r.clear(); break;
+      // Parallel index lines: switched on, a first line lies along the present leg (or her heading).
+      case 'pi': {
+        s.pi.on = !s.pi.on;
+        if (!s.pi.on) s.pi.set = false;
+        else if (!s.pi.lines.some((l) => l.on)) Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(false), offset: 0 });
+        break;
+      }
+      case 'pisel': s.pi.sel = (s.pi.sel + 1) % PI_LINES; break;
+      case 'pileg': Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(ev.shiftKey) }); break;
+      case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) s.acq = false; break;
+      case 'piclr': Object.assign(s.pi.lines[s.pi.sel], { on: false, bearing: 0, offset: 0 }); s.pi.set = false; break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
         s.trial.on = !s.trial.on;
@@ -1297,6 +1308,19 @@ function bindRadar() {
       if (v !== null) r.state.trial[key] = v;
     });
     input.addEventListener('change', () => { input.value = String(valueOf(input.value) ?? r.state.trial[key]); });
+  }
+  // The selected parallel index line's bearing (0.1°) and offset (NM, + starboard): typing one shows the line.
+  for (const [name, key] of [['piBearing', 'bearing'], ['piOffset', 'offset']]) {
+    const input = panel.querySelector(`[name="${name}"]`);
+    const valueOf = (raw) => {
+      if (raw.trim() === '' || !Number.isFinite(Number(raw))) return null;
+      return key === 'bearing' ? Math.round(norm360(Number(raw)) * 10) / 10 % 360 : Math.max(-24, Math.min(24, Number(raw))) * NM;
+    };
+    input.addEventListener('input', () => {
+      const v = valueOf(input.value);
+      if (v !== null) Object.assign(r.state.pi.lines[r.state.pi.sel], { on: true, [key]: v });
+    });
+    input.addEventListener('change', () => syncRadarButtons());
   }
   for (const name of ['gain', 'sea', 'rain']) {
     const input = panel.querySelector(`[name="${name}"]`);
@@ -1365,6 +1389,16 @@ function bindRadar() {
       syncRadarButtons();
       return;
     }
+    // Armed PI SET: the selected parallel index line runs through the point, on its bearing.
+    if (r.state.pi.set) {
+      const l = r.state.pi.lines[r.state.pi.sel];
+      const de = Math.sin(m.bearing * Math.PI / 180) * m.range, dn = Math.cos(m.bearing * Math.PI / 180) * m.range;
+      Object.assign(l, { on: true, offset: piOffsetThrough(de, dn, l.bearing) });
+      r.state.pi.set = false;
+      status(`PI ${r.state.pi.sel + 1}: ${l.bearing.toFixed(1)}°T, ${Math.abs(l.offset / NM).toFixed(2)} NM ${l.offset >= 0 ? 'starboard' : 'port'}`);
+      syncRadarButtons();
+      return;
+    }
     // A click on a target selects it; anywhere else sets EBL and VRM on the point.
     const tgt = pickTarget(app.radarTargets, (te, tn) => r.screenOf(te, tn, s.own), x, y, 12);
     if (tgt) { app.selected = app.selected === tgt.id ? null : tgt.id; return; }
@@ -1391,6 +1425,23 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="trailmode"]').textContent = `TRL ${s.trailMode}`;
   panel.querySelector('[data-radar="trial"]').setAttribute('aria-pressed', String(s.trial.on));
   panel.querySelector('#trial-set').hidden = !s.trial.on;
+  const pi = s.pi, line = pi.lines[pi.sel];
+  panel.querySelector('[data-radar="pi"]').setAttribute('aria-pressed', String(pi.on));
+  panel.querySelector('#pi-set').hidden = !pi.on;
+  panel.querySelector('[data-radar="pisel"]').textContent = `PI ${pi.sel + 1}`;
+  panel.querySelector('[data-radar="piset"]').setAttribute('aria-pressed', String(pi.set));
+  // A field being typed in keeps what is typed.
+  const piB = panel.querySelector('[name="piBearing"]'), piO = panel.querySelector('[name="piOffset"]');
+  const typing = panel.ownerDocument.activeElement;
+  if (typing !== piB) piB.value = line.on ? line.bearing.toFixed(1) : '';
+  if (typing !== piO) piO.value = line.on ? (line.offset / NM).toFixed(2) : '';
+}
+
+/** The bearing of the route's present leg (or the next one), else her heading, for a parallel index line. */
+function piLegBearing(next) {
+  const i = app.ecdis.state.plan.info;
+  const c = next ? i?.nextCourse ?? i?.course : i?.course;
+  return Math.round(norm360(c ?? app.session?.own.heading ?? 0) * 10) / 10 % 360;
 }
 
 /** Cancels the selected track; every track only when asked for explicitly (`all`). */
