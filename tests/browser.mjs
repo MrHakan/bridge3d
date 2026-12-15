@@ -17,6 +17,17 @@ const browser = await chromium.launch({
   // A fake microphone (a beep) for the VHF voice, never the machine's; nothing asks for it.
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', '--disable-audio-output', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 });
+// BROWSER_CPU_SLOW=4 runs every page on a CPU that many times slower, like CI's shared runner, so a
+// step that only holds on a fast machine fails here first (pair it with BROWSER_TIMEOUT_SCALE=4).
+const CPU_SLOW = Number(process.env.BROWSER_CPU_SLOW) || 0;
+if (CPU_SLOW > 1) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const ctx = await newContext(...args);
+    ctx.on('page', (p) => ctx.newCDPSession(p).then((s) => s.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOW })).catch(() => {}));
+    return ctx;
+  };
+}
 let failed = 0;
 const errors = [];
 // CI's software renderer runs the full bridge at a few frames per second, so the
@@ -571,22 +582,44 @@ try {
     assert.match(rb.wttg, /^(\d+:\d\d min|\d+:\d\d h|—)$/);
     assert.match(rb.weta, /^(\d\d:\d\d UTC|—)$/);
     // Off track: an unacknowledged alarm that flashes until acknowledged, then clears when back on track.
-    await page.evaluate(() => { bridge3d.session.own.e += 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
+    // Stopped dead, set off square to her track and put back where she was, never undone by a relative
+    // offset: with way on, where "back" landed depended on how long the runner took between the moves
+    // (CI once timed out waiting for the alarm to clear).
+    const track = await (await page.waitForFunction(() => {
+      const s = bridge3d.session, i = bridge3d.ecdis.state.plan.info;
+      if (!i) return null;
+      s.setTelegraph(0); s.own.speed = 0;
+      const c = i.course * Math.PI / 180;
+      return { e: s.own.e, n: s.own.n, de: 400 * Math.cos(c), dn: -400 * Math.sin(c) };
+    }, null, { timeout: T(5000) })).jsonValue();
+    const offTrack = () => page.evaluate((t) => { const o = bridge3d.session.own; o.e = t.e + t.de; o.n = t.n + t.dn; }, track);
+    const onTrack = () => page.evaluate((t) => { const o = bridge3d.session.own; o.e = t.e; o.n = t.n; }, track);
+    // A wait that gives up says where the monitor had her, so a failure on CI explains itself.
+    const seen = (wait) => wait.catch(async (err) => {
+      const at = await page.evaluate(() => {
+        const i = bridge3d.ecdis.state.plan.info, o = bridge3d.session.own;
+        const alerts = [...document.querySelectorAll('#ecdis-panel [data-alert]')].map((li) => `${li.dataset.alert}.${li.className}`);
+        return JSON.stringify({ leg: i?.leg, element: i?.element, xtd: i && Math.round(i.xtd), limit: i?.xtdLimit, finished: i?.finished, own: [Math.round(o.e), Math.round(o.n)], sog: +bridge3d.session.sensors().sog.toFixed(1), alerts });
+      }).catch(() => '?');
+      err.message += `\n  route monitor: ${at}`;
+      throw err;
+    });
+    await offTrack();
+    await seen(page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) }));
     assert.match(await page.textContent('#ecdis-panel [data-out="xtd"]'), /^\d+ m S$/);
     // The status bar's indicator carries the top alert, unacknowledged.
     assert.equal(await page.getAttribute('#ecdis-panel [data-out="sbAlert"]', 'data-unack'), 'true');
     assert.notEqual(await page.getAttribute('#ecdis-panel [data-out="sbAlert"]', 'data-level'), 'none');
     await page.click('#c-alerts [data-alert="xtd"]');
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: T(5000) });
-    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
-    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) });
+    await seen(page.waitForSelector('#ecdis-panel [data-alert="xtd"]:not(.is-unack)', { timeout: T(5000) }));
+    await onTrack();
+    await seen(page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) }));
     // Back on track before the ACK: the alert stays, cleared, until acknowledged, and the status bar
     // shows its top alert as cleared, not as a live condition.
-    await page.evaluate(() => { bridge3d.session.own.e += 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
-    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-rectified', { timeout: T(5000) });
+    await offTrack();
+    await seen(page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) }));
+    await onTrack();
+    await seen(page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-rectified', { timeout: T(5000) }));
     await page.waitForFunction(() => {
       const li = document.querySelector('#ecdis-panel [data-out="alerts"] li');
       const sb = document.querySelector('#ecdis-panel [data-out="sbAlert"]');
@@ -594,11 +627,11 @@ try {
       return (sb.dataset.cleared === 'true') === cleared && sb.textContent.endsWith('(cleared)') === cleared;
     }, null, { timeout: T(5000) });
     await page.click('#c-alerts [data-alert="xtd"]');
-    await page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) });
+    await seen(page.waitForFunction(() => !document.querySelector('#ecdis-panel [data-alert="xtd"]'), null, { timeout: T(5000) }));
     // K acknowledges from inside an ECDIS panel too; the arrows there do not steer.
     await page.click('#ecdis-panel .ec-mode[data-act="plan"]');
-    await page.evaluate(() => { bridge3d.session.own.e += 400; });
-    await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
+    await offTrack();
+    await seen(page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) }));
     await page.focus('#ecdis-panel [data-out="plan"]');
     const helm0 = await page.evaluate(() => bridge3d.session.own.helm);
     await page.keyboard.press('ArrowRight');
@@ -608,7 +641,7 @@ try {
     const before = await unack();
     await page.keyboard.press('k');
     await page.waitForFunction((n) => document.querySelectorAll('#ecdis-panel [data-alert].is-unack').length === n - 1, before, { timeout: T(5000) });
-    await page.evaluate(() => { bridge3d.session.own.e -= 400; });
+    await onTrack();
     await page.keyboard.press('Escape');
     await page.keyboard.press('1');
   });
