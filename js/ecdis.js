@@ -16,6 +16,12 @@ import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_G
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 
+
+/** A chart's notice without its "not for navigation" ("…, approximate. Not for navigation." and "Approximate — not for navigation."). */
+export const chartSources = (notice) => String(notice ?? '')
+  .replace(/\s*(?:—|-|;|,)?\s*not for navigation\.?/gi, (m, i, s) => (/[—;,-]/.test(m) && i + m.length >= s.length ? '.' : ''))
+  .replace(/\s{2,}/g, ' ').trim();
+
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
 // Rounded to 0.1° before wrapping, so 359.96 reads 000.0, not 360.0.
@@ -258,9 +264,10 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     }
     // A default that suits the ship: draught + 2 m clearance, rounded up to a contour.
     st.settings.shallowContour = levels[0];
-    // The chart's sources and their attribution (their licences ask for it).
+    // The chart's sources and their attribution (their licences ask for it), without the notice's
+    // "not for navigation": the line is for the sources; the route data has the room it took.
     out.warning.textContent = area.chart.kind === 'real'
-      ? `${area.chart.notice} ${area.chart.attribution.join(' ')}`
+      ? `${chartSources(area.chart.notice)} ${area.chart.attribution.join(' ')}`
       : 'Simulated chart of a fictional area.';
     syncForm();
   }
