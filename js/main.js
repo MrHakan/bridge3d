@@ -32,6 +32,7 @@ import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { FAULTS, FAULT_GUIDE } from './faults.js';
+import { vdrRecord, bellBook, utcText } from './vdr.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
@@ -62,7 +63,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.30.0';
+export const APP_VERSION = '0.31.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -491,6 +492,7 @@ function bindExercise() {
     if (paused && paused === app.session && !paused.result && !document.querySelector('dialog[open]')) pause(false);
   });
   for (const b of document.querySelectorAll('[data-voyage-export]')) b.addEventListener('click', () => exportVoyage(b.dataset.voyageExport));
+  for (const b of document.querySelectorAll('[data-vdr-export]')) b.addEventListener('click', () => exportVdr(b.dataset.vdrExport));
   $('#btn-again').addEventListener('click', async () => { if (app.net) return; app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   bindReplay();
 }
@@ -2977,6 +2979,26 @@ function showVoyageLog(s) {
     + `${m.share !== null ? `, ${Math.floor(m.share * 100)}% of the passage made good` : ''}${m.arrivedAt !== null ? ' (complete)' : ''}.`
     + `${passed.length ? ` Ports passed: ${passed.map((p) => p.name).join(', ')}.` : ''}`
     + `${m.off.length ? ` Off ${m.off.map((p) => p.name).join(', ')} now.` : ''}`;
+}
+
+/** A file the page made, downloaded. */
+function download(name, body, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** The run's VDR record (JSON) or its bell book (text), downloaded (js/vdr.js). */
+function exportVdr(kind) {
+  const s = app.session;
+  if (!s) return;
+  const stem = `${s.shipLabel ?? 'ship'}-${app.area?.id ?? 'run'}-${utcText(s.utc0 ?? 0).replace(/:/g, '')}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  if (kind === 'json') download(`${stem}-vdr.json`, JSON.stringify(vdrRecord(s, { appVersion: APP_VERSION, areaId: app.area?.id ?? '' })), 'application/json');
+  else download(`${stem}-bell-book.txt`, bellBook(s, { areaLabel: app.area?.label ?? '' }), 'text/plain');
 }
 
 /** A voyage log export downloaded: her track (GPX) or her log (text). */

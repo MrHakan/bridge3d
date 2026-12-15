@@ -643,6 +643,12 @@ A-I/12 asks of simulator training.
   the run: scrub the timeline, play it back, or jump to an alert, the closest
   approach, the least clearance or the end. **Run again** repeats the run with
   the same seed.
+- **VDR and bell book.** In the debrief, **Export VDR (JSON)** saves the run
+  the way a voyage data recorder would keep it, in UTC: position, heading, STW
+  and SOG, helm order and rudder, steering mode, engine order, UKC, the ships
+  about her, and every alarm, acknowledgement, order and note. **Bell book
+  (text)** gives each engine order with its time, the order before it, her
+  speed and her position.
 - **End of a run.** A collision, a grounding, the end of the passage, or three
   minutes off the chart (the exercise's guide; a warning shows as soon as she
   leaves it) ends the run. The clock stops for good and the ship takes no more
@@ -934,6 +940,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
+| `js/vdr.js` | The run's VDR record (JSON) and bell book (text) for the debrief's exports (no DOM) |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |

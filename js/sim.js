@@ -513,6 +513,8 @@ export function createSession(area, opts = {}) {
   // The GMDSS sets' UTC as her run began: the exercise's, at the host's time `net.t0` for a station that
   // joins under way (her session's time 0 lies there), so every station's clocks read alike.
   const gmdssUtc0 = (o.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0);
+  /** The run's start, seconds of the day UTC (the GMDSS clock): the VDR's and the bell book's times. */
+  s.utc0 = gmdssUtc0;
   // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
   const basinEgc = area.id === 'med' ? (() => {
     const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
