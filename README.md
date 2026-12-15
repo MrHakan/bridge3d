@@ -458,6 +458,15 @@ Touching bottom names the point (bow, stern or bilge) and what took the water.
 Hull coefficients, KG and the allowances are this exercise's assumptions, not
 a loading computer or stability booklet.
 
+### Bank effect
+
+With a bank or a shoal (shallower than 1.2 times her draught, or 60 % of the depth
+under her) within two beams of one side, the stern is drawn towards it and the bow
+sheers away, with the square of the speed through the water. Held over
+0.025°/s for 4 s it goes in the record as a note; in training mode the coach says
+how to hold her (a little helm towards the bank, the middle of the channel, less
+speed). The debrief shows how often she felt it and the strongest.
+
 ## Echo sounder
 
 **Sounder** in the app bar (key U), or a click on the conning panel's

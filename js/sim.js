@@ -21,6 +21,7 @@ import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
 import { createFaults } from './faults.js';
+import { createBankWatch } from './bank.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
@@ -477,6 +478,8 @@ export function createSession(area, opts = {}) {
   // a run: with the anchoring drill chosen too, the anchoring drill is the run's (the setup offers one).
   // Faults the instructor injects (or the set-up's random fault): steering, power and the GNSS fix. The
   // ECDIS's position is its `fix`.
+  // Bank effect (sim-core works it): noted when it sheers her noticeably (js/bank.js).
+  s.bank = createBankWatch({ record: s.record });
   s.faults = createFaults(own, { steering: s.steering, note: (text) => { if (!s.familiarise) s.record.event(s.time, 'note', text); } });
   s.mob = createMob({ seed, drill: o.mob === 'drill' && o.anchor !== 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
@@ -629,6 +632,7 @@ export function createSession(area, opts = {}) {
     s.faults.before(dt);
     stepOwnShip(own, dt);
     s.faults.after(dt);
+    s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
     // At anchor she shows the anchor lights and ball, and the traffic sees a vessel at anchor (Rule 30).
     const entry = colregEntryId(spec, own.status);

@@ -24,6 +24,7 @@ import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
+import { bankRows } from './bank.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
@@ -424,6 +425,7 @@ export function assess(session, ctx = {}) {
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
   rows.push(...vtsRows(session.vts, { over: !!session.result, time: session.time }));
   rows.push(...fleetRows(session.fleetRules, { over: !!session.result }));
+  rows.push(...bankRows(session.bank));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   // A man overboard turns the run into the recovery: its rows take the passage's place.
@@ -524,6 +526,10 @@ export function createCoach() {
     {
       id: 'squat', when: (c) => c.ukc && (c.ukc.net < KEEL_GUIDE.ukcM || c.ukc.fnh >= KEEL_GUIDE.fnhCaution),
       text: 'Under-keel clearance is shrinking. Squat grows with about the square of the speed: easing the engine is the quickest way to win clearance back.'
+    },
+    {
+      id: 'bank', when: (c) => !!c.bank?.on,
+      text: 'Bank effect: the stern is drawn towards the nearer bank and the bow sheers away from it. Hold her with a little helm towards that bank, keep to the middle of the channel and ease the speed: the effect goes with its square.'
     },
     {
       id: 'wheel-over', when: (c) => c.alerts.some((a) => a.id.startsWith('wop-')),
