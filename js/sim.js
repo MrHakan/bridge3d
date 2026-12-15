@@ -26,6 +26,7 @@ import { createEncounterLog, trackEncounters, recordCollision, overtakingView } 
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
+import { createPilot } from './pilot.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
@@ -75,7 +76,7 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
@@ -570,6 +571,11 @@ export function createSession(area, opts = {}) {
     areaId: area.id, mode: o.vts === 'reports' && !s.familiarise ? 'reports' : 'off', at: { lat: lat0, lon: lon0 }, dsc: s.dsc, seed,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result
   });
+  // Pilot boarding: the pilot boat comes out to her (the drill) and calls on the channel her set is on.
+  s.pilot = createPilot({
+    seed, drill: o.pilot === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time,
+    say: (text) => { s.dsc.hear('PILOT BOAT', text, { ch: s.dsc.channel }); }
+  });
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -736,6 +742,7 @@ export function createSession(area, opts = {}) {
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
+    s.pilot.step(dt, s.time, { windFrom: own.env.windFrom, sea: o.sea });
     const mob = s.mob.step(dt, s.time, own.env);
     if (mob) return finish(mob.kind, mob.text);
     // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost; not
@@ -850,7 +857,7 @@ export function createSession(area, opts = {}) {
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     s.faults.rebase(T);
     scenario.rebase?.(T, to);

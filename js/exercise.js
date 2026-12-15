@@ -32,6 +32,7 @@ import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
 import { vtsRows, vtsTask } from './vts.js';
 import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
+import { pilotRows, PILOT_GUIDE } from './pilot.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -425,6 +426,7 @@ export function assess(session, ctx = {}) {
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
   rows.push(...vtsRows(session.vts, { over: !!session.result, time: session.time }));
   rows.push(...fleetRows(session.fleetRules, { over: !!session.result }));
+  rows.push(...pilotRows(session.pilot, { over: !!session.result }));
   rows.push(...bankRows(session.bank));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
@@ -526,6 +528,14 @@ export function createCoach() {
     {
       id: 'squat', when: (c) => c.ukc && (c.ukc.net < KEEL_GUIDE.ukcM || c.ukc.fnh >= KEEL_GUIDE.fnhCaution),
       text: 'Under-keel clearance is shrinking. Squat grows with about the square of the speed: easing the engine is the quickest way to win clearance back.'
+    },
+    {
+      id: 'pilot', when: (c) => c.pilot?.state === 'coming',
+      text: (c) => `The pilot boat is coming: the ladder on her ${c.pilot.side > 0 ? 'starboard' : 'port'} side, and that side must be the lee. Bring the sea onto her ${c.pilot.side > 0 ? 'port' : 'starboard'} bow (20° or more), slow to ${PILOT_GUIDE.askKn} kn and hold her steady while the pilot climbs: a ladder to weather throws him off it.`
+    },
+    {
+      id: 'pilot-water', when: (c) => c.pilot?.state === 'fell',
+      text: 'The pilot is in the water: stop the engine at once to keep the propeller off him, and let the pilot boat pick him up.'
     },
     {
       id: 'bank', when: (c) => !!c.bank?.on,

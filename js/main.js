@@ -63,8 +63,9 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
+import { PILOT_DRILLS } from './pilot.js';
 
-export const APP_VERSION = '0.34.0';
+export const APP_VERSION = '0.35.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -226,6 +227,7 @@ function buildSetup() {
   f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.pilot.innerHTML = Object.entries(PILOT_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.satc.innerHTML = Object.entries(SATC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.vts.innerHTML = Object.entries(VTS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -332,7 +334,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -357,6 +359,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
   app.voice = opts.voice !== false && opts.voice !== 'off';
   app.coach = createCoach();
+  app.pilotSaid = 0;
   lampKey(false);
   app.lamps = createLamps({ onRead: lampRead });
   // The 3D view shows the lamps from the session's (js/view3d.js).
@@ -662,7 +665,7 @@ function coach(s, list) {
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
     ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth,
-    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state
+    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -1665,6 +1668,8 @@ function conditions(session, targets) {
   const S = app.ecdis.state.settings;
   const k = session.ukc;
   // Man overboard: an alarm until the person is recovered (or lost).
+  // The pilot in the water off the ladder: an alarm until the pilot boat has him.
+  if (session.pilot?.state === 'fell') out.push({ id: 'pilot-water', level: 'alarm', category: 'A', text: `Pilot in the water, ${session.pilot.side > 0 ? 'starboard' : 'port'} side: stop the engine` });
   if (session.mob?.state === 'overboard') out.push({ id: 'mob', level: 'alarm', category: 'A', text: `Man overboard, ${session.mob.side > 0 ? 'starboard' : 'port'} side${session.mob.mark ? '' : ': put in the MOB mark'}` });
   // Anchor watch: the anchor dragging, or the ship outside her swinging circle.
   const A = session.anchors;
@@ -2007,6 +2012,12 @@ function frame() {
     speakNew(s);
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
+  // The pilot boat's calls, on the status line as they come (and on the VHF's RT log when the set hears it).
+  const said = s.pilot?.said;
+  if (said && said.length !== (app.pilotSaid ?? 0)) {
+    if (said.length > (app.pilotSaid ?? 0)) status(said.at(-1).text.replace(/^PILOT BOAT: /, 'Pilot boat: '), s.pilot.state === 'fell' ? 'warning' : 'info');
+    app.pilotSaid = said.length;
+  }
   if (app.lamps) {
     if (app.lamps.own.on) app.lamps.aim(lampAim());
     app.lamps.step(now / 1000, { own: s.own, day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
@@ -2048,7 +2059,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -2146,7 +2157,7 @@ async function hostExercise(data, turn = app.netTurn) {
   });
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
-    opts: { ...data, seed: String(seed), mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -2216,7 +2227,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
-    ship: seat.ship, loading: seat.loading, mob: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
+    ship: seat.ship, loading: seat.loading, mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
   await startSession(opts, { net: n, still: () => app.net === net });

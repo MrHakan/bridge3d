@@ -21,7 +21,7 @@ export const SHORT = Object.freeze({
   'loading:loaded': 'Loaded', 'loading:part': 'Part', 'loading:ballast': 'Ballast',
   'ais:required': 'AIS', 'ais:none': 'Radar only',
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
-  'mob:drill': 'Drill', 'anchor:drill': 'Drill', 'sounder:drill': 'Set it up',
+  'mob:drill': 'Drill', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'sounder:drill': 'Set it up',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',
   'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
   'vts:reports': 'Reports'
