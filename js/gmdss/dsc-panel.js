@@ -176,7 +176,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
           <span class="dsc-ch-tag">CH</span><span class="dsc-ch-num">${ch}</span>
         </div>
         <div class="dsc-lcd-meta">
-          <div class="dsc-lcd-row"><span class="dsc-ch-role">${role}</span><span class="dsc-lcd-pwr">25W · INT</span></div>
+          <div class="dsc-lcd-row"><span class="dsc-ch-role">${role}</span><span class="dsc-lcd-pwr">${dsc.power}W · INT</span></div>
           <div class="dsc-lcd-row"><span class="dsc-watch">CH 70 WATCH</span><span class="dsc-lcd-pos${posStale() ? ' is-warn' : ''}">${src} · ${esc(dscPos(p.lat, p.lon))}</span></div>
         </div>
       </div>

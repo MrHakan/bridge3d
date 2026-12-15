@@ -14,7 +14,7 @@ class VhfTx extends AudioWorkletProcessor {
     // Two one-pole low-passes at 3.4 kHz before taking every (sampleRate / 8000)th sample.
     this.alpha = 1 - Math.exp((-2 * Math.PI * 3400) / sampleRate);
     this.port.onmessage = (e) => {
-      if (e.data?.on && !this.on) { this.on = true; this.n = 0; this.pos = 0; this.acc = 0; this.cnt = 0; }
+      if (e.data?.on && !this.on) { this.on = true; this.n = 0; this.pos = 0; this.acc = 0; this.cnt = 0; this.lp = 0; this.lp2 = 0; }
       else if (!e.data?.on && this.on) { this.on = false; this.flush(true); }
     };
   }

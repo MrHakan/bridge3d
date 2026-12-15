@@ -760,9 +760,9 @@ try {
       // The instructor's set on 12: her next call on 16 is not heard there.
       const heard = await host.evaluate(() => { bridge3d.session.dsc.setChannel(12); return bridge3d.net.talk.state.heard; });
       const sent = await guest.evaluate(() => bridge3d.net.talk.state.blocks);
-      await guest.dispatchEvent('#vhf-ptt', 'pointerdown', { button: 0, pointerId: 1 });
+      await guest.dispatchEvent('#vhf-ptt', 'pointerdown', { button: 0, pointerId: 1, isPrimary: true });
       await guest.waitForFunction((n) => bridge3d.net.talk.state.blocks >= n + 4, sent, { timeout: T(15000) });
-      await guest.dispatchEvent('#vhf-ptt', 'pointerup', { button: 0, pointerId: 1 });
+      await guest.dispatchEvent('#vhf-ptt', 'pointerup', { button: 0, pointerId: 1, isPrimary: true });
       await guest.waitForFunction(() => !bridge3d.net.talk.keyed);
       await host.waitForTimeout(600);
       assert.equal(await host.evaluate(() => bridge3d.net.talk.state.heard), heard, 'not on 12');

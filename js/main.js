@@ -1141,6 +1141,8 @@ function bindKeys(win = window) {
   };
   win.addEventListener('keyup', letGo);
   win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; if (app.net?.talk?.keyed) ptt(false); });
+  // The page hidden (another app, a phone's home screen) with the talk key down: her set listens again.
+  win.document.addEventListener('visibilitychange', () => { if (win.document.hidden && app.net?.talk?.keyed) ptt(false); });
 }
 
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
@@ -1158,7 +1160,7 @@ function bindPanelWindow(w) {
     if (document.hidden) frame();
   };
   w.requestAnimationFrame(tick);
-  for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
+  for (const ev of ['pointerdown', 'keydown']) w.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); app.net?.talk?.unlock(); }, { capture: true });
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
@@ -1673,6 +1675,7 @@ function padRelease(s) {
     const a = padLast.acts[i];
     padLast.acts[i] = null;
     if ((a === 'port' || a === 'stbd') && s?.steering.mode === 'nfu') s.steering.tiller = 0;
+    if (a === 'talk') ptt(false);
   }
 }
 
@@ -1849,6 +1852,9 @@ function frame() {
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
     setPhase('ended');
+    // Her run is over: her set stops transmitting and the microphone goes; the instructor's set still
+    // hears the ships whose runs go on.
+    if (app.net?.talk) { if (app.net.host) app.net.talk.micOff(); else app.net.talk.close(); paintAir(); }
     status(`${s.result.text} The run is over: ${app.net ? 'Debrief to review it.' : 'Debrief to review it, Run again or New session.'}`, s.result.kind === 'success' || s.result.kind === 'ended' ? 'info' : 'warning');
     if (s.result.kind === 'success' && s.mob.state === 'recovered' && app.view3d && !app.view3d.failed) {
       const ended = s;
@@ -2472,7 +2478,9 @@ const SMCP = Object.freeze([
 ]);
 /** The calls kept in the log. */
 const VHF_LOG = 60;
-const vhf = { unread: 0, sentAt: -Infinity };
+/** A ship's voice calls go in the VHF window at most once in this long (ms). */
+const VOICE_LOG_MS = 3000;
+const vhf = { unread: 0, sentAt: -Infinity, voiceAt: new Map() };
 
 /** A call heard on the exercise's channel: in the log, and on the status line if not one's own. */
 /** Her GMDSS set on the exercise's air: its RT and DSC calls go to every ship, with where she is (js/gmdss/dsc.js `fromNet`). */
@@ -2493,8 +2501,12 @@ function hearVoice(m) {
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
   if (m.seat === mine) return;
   const q = s.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw, ch: m.ch });
-  if (!net.talk.hear(m, q) || m.n) return;
-  // Her call's first block: the VHF window and the status line say who is talking.
+  if (net.talk.hear(m, q) !== 'new') return;
+  // A call her set starts hearing: the VHF window says who is talking (once in a while per ship, however
+  // her blocks come).
+  const t = performance.now();
+  if (t - (vhf.voiceAt.get(m.seat) ?? -Infinity) < VOICE_LOG_MS) return;
+  vhf.voiceAt.set(m.seat, t);
   const log = $('#vhf-log');
   const li = document.createElement('li');
   li.dataset.seat = String(m.seat);
@@ -2584,6 +2596,7 @@ function resetVhf() {
   $('#vhf-text').value = '';
   vhf.unread = 0;
   vhf.sentAt = -Infinity;
+  vhf.voiceAt.clear();
   showVhf(false);
 }
 
@@ -2597,8 +2610,14 @@ function bindVhf() {
   $('#btn-vhf').addEventListener('click', () => showVhf($('#vhf').hidden));
   // Press to talk: hold V (not in a field), or hold the window's key.
   const key = $('#vhf-ptt');
-  key.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { key.setPointerCapture?.(ev.pointerId); ptt(true); } });
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) key.addEventListener(t, () => ptt(false));
+  key.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || !ev.isPrimary) return;
+    try { key.setPointerCapture?.(ev.pointerId); } catch {}
+    ptt(true);
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) key.addEventListener(t, () => ptt(false));
+  // A long press on a touch screen is the talk key held, not the page's menu.
+  key.addEventListener('contextmenu', (ev) => ev.preventDefault());
   key.addEventListener('keydown', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) { ev.preventDefault(); ptt(true); } });
   key.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') ptt(false); });
   $('#vhf-power').addEventListener('click', () => {
@@ -3340,7 +3359,7 @@ async function boot() {
   app.ecdis.syncFilter(app.targetFilter.settings);
   filterChips = [...$$('.filter-chip')].map((el) => ({ el, radar: !!el.closest('#radar-panel'), count: -2 }));
 // Browsers only start audio from a user gesture.
-for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); }, { capture: true });
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { app.sound.unlock(); app.fogSound.unlock(); app.net?.talk?.unlock(); }, { capture: true });
   app.radar = createRadar($('#radar-canvas'), { lite: app.lite });
   app.radar.lite = app.lite;
   bindRadar();

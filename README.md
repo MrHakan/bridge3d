@@ -714,7 +714,8 @@ trainee on her own bridge and every ship in the others' traffic.
   phrases, and goes into each ship's debrief.
 - **VHF voice.** Hold **V** (or the VHF window's *Talk* key) and speak: the
   set's RT transmits on its channel, at 25 W or 1 W (the window's power key,
-  or the set's RT page). One ship talks on a channel at a time. Every other
+  or the set's RT page). One ship talks on a channel at a time, for a minute
+  at most (then she is off the air for two seconds). Every other
   ship's set on that channel within reach hears her through a VHF
   loudspeaker: clear to 60 % of the reach, hissing nearer its edge. The
   microphone is asked for at the first press and is not used otherwise.

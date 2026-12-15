@@ -26,8 +26,8 @@ export const VOICE_GUIDE = Object.freeze({
  * @param {(state:{tx:boolean, rx:{seat:number, from:string, ch:number, q:number}|null, error:string|null}) => void} [o.onState]
  */
 export function createVoice({ send, onState = () => {}, workletUrl = new URL('./voice-worklet.js', import.meta.url).href }) {
-  let ctx = null, mic = null, node = null, input = null, opening = null, keyed = false, call = null;
-  let txTimer = 0, idleTimer = 0, noise = null;
+  let ctx = null, mic = null, node = null, sink = null, input = null, opening = null, keyed = false, call = null;
+  let txTimer = 0, idleTimer = 0, noise = null, closed = false, presses = 0;
   const streams = new Map();
   // blocks: sent; heard: heard; level: the loudest sample of her call (0–1).
   const state = { tx: false, rx: null, error: null, blocks: 0, heard: 0, level: 0 };
@@ -39,16 +39,28 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     return ctx;
   }
 
+  /** A user gesture: browsers only start audio from one, so a set that only listens can play what it hears. */
+  function unlock() {
+    if (!closed) context();
+  }
+
   /** The microphone and its worklet, once (again after it was let go). */
   function open() {
     opening ??= (async () => {
       const c = context();
       if (!navigator.mediaDevices?.getUserMedia || !c.audioWorklet) throw new Error('This browser has no microphone input for the VHF.');
       mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      // Left while the browser asked for the microphone: it goes again at once.
+      if (closed) throw new Error('closed');
       if (!node) {
         await c.audioWorklet.addModule(workletUrl);
-        node = new AudioWorkletNode(c, 'vhf-tx', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
+        if (closed) throw new Error('closed');
+        // One output into a silent gain to the speakers: a node nothing pulls is not run by every browser.
+        node = new AudioWorkletNode(c, 'vhf-tx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
         node.port.onmessage = (e) => block(e.data);
+        sink = c.createGain();
+        sink.gain.value = 0;
+        node.connect(sink).connect(c.destination);
       }
       input = c.createMediaStreamSource(mic);
       input.connect(node);
@@ -84,7 +96,9 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
   /** The key pressed: her set transmits on channel `ch` at `pw` W until `release`. Resolves false if it cannot. */
   async function press({ ch, pw }) {
     if (keyed) return true;
+    if (closed) return false;
     keyed = true;
+    const seq = ++presses;
     clearTimeout(idleTimer);
     // Her own set falls quiet: what it was hearing is cut off.
     for (const seat of [...streams.keys()]) stop(seat, false);
@@ -93,14 +107,21 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     tell();
     try { await open(); }
     catch (err) {
+      if (closed) return false;
+      // A later press already holds the key: this one's failure is not hers.
+      if (seq !== presses) return false;
       keyed = false; call = null; state.tx = false;
-      state.error = err?.name === 'NotAllowedError' ? 'The microphone is blocked for this site: allow it in the browser to talk on the VHF.' : String(err?.message ?? err);
+      state.error = err?.name === 'NotAllowedError' ? 'The microphone is blocked for this site: allow it in the browser to talk on the VHF.'
+        : err?.name === 'NotFoundError' ? 'No microphone found: plug one in to talk on the VHF.'
+        : String(err?.message ?? err);
       tell();
       return false;
     }
-    // Let go while the microphone opened: nothing was said.
+    // Let go (or pressed again) while the microphone opened: this press says nothing.
+    if (closed || seq !== presses) return false;
     if (!keyed) { call = null; idle(); return false; }
     node.port.postMessage({ on: true });
+    clearTimeout(txTimer);
     txTimer = setTimeout(release, VOICE_GUIDE.txMaxS * 1000);
     return true;
   }
@@ -157,18 +178,23 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
    * who it is (`seat`, `from`) and its channel.
    */
   function hear(m, q) {
-    if (keyed || !(q > 0)) return false;
+    if (closed || keyed || !(q > 0)) return false;
     const bytes = fromBase64(m.a);
     if (!bytes || bytes.length < 4) return false;
     const c = context();
-    let s = streams.get(m.seat);
-    if (!s) { s = { next: 0, sp: speaker(c), end: 0 }; streams.set(m.seat, s); }
+    let s = streams.get(m.seat), fresh = false;
+    if (!s) { s = { next: 0, sp: null, end: 0 }; streams.set(m.seat, s); fresh = true; }
+    // No sound until a gesture has let the page play it: what comes before is not piled up for later.
+    const live = c.state === 'running';
+    if (live && !s.sp) s.sp = speaker(c);
     const pcm = decodeBlock(bytes);
     const t0 = c.currentTime;
-    // The hiss: faint on a clear call, as loud as the voice at the edge of her reach.
-    s.sp.hiss.gain.setTargetAtTime(0.03 + 0.5 * (1 - q) ** 1.5, t0, 0.05);
-    s.sp.voice.gain.setTargetAtTime(0.5 + 0.5 * q, t0, 0.05);
-    if (pcm.length) {
+    if (s.sp) {
+      // The hiss: faint on a clear call, as loud as the voice at the edge of her reach.
+      s.sp.hiss.gain.setTargetAtTime(0.03 + 0.5 * (1 - q) ** 1.5, t0, 0.05);
+      s.sp.voice.gain.setTargetAtTime(0.5 + 0.5 * q, t0, 0.05);
+    }
+    if (pcm.length && s.sp && live) {
       const buf = c.createBuffer(1, pcm.length, VOICE_RATE);
       const d = buf.getChannelData(0);
       for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
@@ -184,9 +210,9 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     state.rx = { seat: m.seat, from: m.from, ch: m.ch, q };
     tell();
     clearTimeout(s.end);
-    if (m.e) s.end = setTimeout(() => stop(m.seat, true), Math.max(0, (s.next - c.currentTime) * 1000));
-    else s.end = setTimeout(() => stop(m.seat, true), VOICE_GUIDE.gapS * 1000 + Math.max(0, (s.next - c.currentTime) * 1000));
-    return true;
+    const left = live ? Math.max(0, (s.next - c.currentTime) * 1000) : 0;
+    s.end = setTimeout(() => stop(m.seat, true), m.e ? left : VOICE_GUIDE.gapS * 1000 + left);
+    return fresh ? 'new' : 'more';
   }
 
   /** A caller's call over: the squelch's tail (`tail`), then her loudspeaker goes. */
@@ -195,24 +221,45 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     if (!s) return;
     streams.delete(seat);
     clearTimeout(s.end);
-    const t = ctx.currentTime;
-    s.sp.voice.gain.setValueAtTime(0, t);
-    if (tail) {
-      s.sp.hiss.gain.setValueAtTime(0.35, t);
-      s.sp.hiss.gain.setValueAtTime(0, t + VOICE_GUIDE.tailS);
-    } else s.sp.hiss.gain.setValueAtTime(0, t);
-    s.sp.src.stop(t + VOICE_GUIDE.tailS + 0.05);
-    setTimeout(() => s.sp.out.disconnect(), (VOICE_GUIDE.tailS + 0.1) * 1000);
+    if (s.sp) {
+      const t = ctx.currentTime, sp = s.sp;
+      sp.voice.gain.cancelScheduledValues(t);
+      sp.voice.gain.setValueAtTime(0, t);
+      sp.hiss.gain.cancelScheduledValues(t);
+      if (tail) {
+        sp.hiss.gain.setValueAtTime(0.35, t);
+        sp.hiss.gain.setValueAtTime(0, t + VOICE_GUIDE.tailS);
+      } else sp.hiss.gain.setValueAtTime(0, t);
+      sp.src.stop(t + VOICE_GUIDE.tailS + 0.05);
+      setTimeout(() => sp.out.disconnect(), (VOICE_GUIDE.tailS + 0.1) * 1000);
+    }
     if (state.rx?.seat === seat) { state.rx = null; tell(); }
   }
 
-  /** The exercise left: the key let go, every loudspeaker quiet, the microphone let go. */
-  function close() {
+  /** Her run over: the key let go and the microphone with it, now; the set still hears. */
+  function micOff() {
     release();
-    for (const seat of [...streams.keys()]) stop(seat, false);
     clearTimeout(idleTimer);
     letMicGo();
   }
 
-  return { press, release, hear, close, state, get keyed() { return keyed; } };
+  /** The exercise left: the key let go, every loudspeaker quiet, the microphone let go. */
+  function close() {
+    if (closed) return;
+    release();
+    closed = true;
+    for (const seat of [...streams.keys()]) stop(seat, false);
+    clearTimeout(idleTimer);
+    clearTimeout(txTimer);
+    letMicGo();
+    call = null;
+    node?.disconnect();
+    sink?.disconnect();
+    // The tails have had their time: the page's audio for the voice goes.
+    const c = ctx;
+    ctx = node = sink = noise = null;
+    if (c) setTimeout(() => c.close?.().catch(() => {}), (VOICE_GUIDE.tailS + 0.2) * 1000);
+  }
+
+  return { press, release, hear, close, micOff, unlock, state, get keyed() { return keyed; }, get closed() { return closed; } };
 }

@@ -65,9 +65,11 @@ export const DSC_BURST = 4;
 /**
  * VHF voice: a channel is one ship's while she talks and VOICE_HOLD_MS after her last block (one set at a
  * time on a channel: the host passes on the first and not one that comes in over her); a station's blocks
- * by a budget (VOICE_BURST, one more each VOICE_GAP_MS: some 12 a second, a block being 100 ms).
+ * by a budget (VOICE_BURST, one more each VOICE_GAP_MS: some 12 a second, a block being 100 ms). One ship
+ * talks on one channel at a time, for VOICE_MAX_MS at most; then she is off the air VOICE_REST_MS, so a
+ * set that never lets go (or a station made to) cannot keep a channel from the others.
  */
-export const VOICE_HOLD_MS = 700, VOICE_BURST = 20, VOICE_GAP_MS = 80;
+export const VOICE_HOLD_MS = 700, VOICE_BURST = 20, VOICE_GAP_MS = 80, VOICE_MAX_MS = 60000, VOICE_REST_MS = 2000;
 /** The weather again to every station this often (s), and the end to a station still running this often (ms). */
 const WX_GAP_S = 5, END_GAP_MS = 1000;
 /** A station's offset to the host's clock: the quickest snapshot of the last this long (ms). */
@@ -189,7 +191,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   const lastCall = new Map(), lastDsc = new Map();
   // VHF voice: who has each channel (seat, until when: ms), and each seat's budget of blocks.
-  const onAir = new Map(), voiceBudget = new Map();
+  const onAir = new Map(), voiceBudget = new Map(), voiceRest = new Map();
   const soundBudget = new Map();
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
@@ -735,8 +737,18 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function talked(seat, m) {
     const t = now(), held = onAir.get(m.ch);
     if (held && held.seat !== seat.seat && t < held.until) return false;
+    if (t < (voiceRest.get(seat.seat) ?? -Infinity)) return false;
+    // Her set is on one channel: a block on another lets go of the one she had.
+    for (const [ch, h] of onAir) if (h.seat === seat.seat && ch !== m.ch) onAir.delete(ch);
+    const since = held?.seat === seat.seat && t < held.until ? held.since : t;
+    // Too long on the air: the channel is free and she is off it for a while.
+    if (t - since >= VOICE_MAX_MS) {
+      onAir.delete(m.ch);
+      voiceRest.set(seat.seat, t + VOICE_REST_MS);
+      return false;
+    }
     if (m.e) onAir.delete(m.ch);
-    else onAir.set(m.ch, { seat: seat.seat, until: t + VOICE_HOLD_MS });
+    else onAir.set(m.ch, { seat: seat.seat, since, until: t + VOICE_HOLD_MS });
     const v = encodeVoice({ seat: seat.seat, from: seat.name, ...m });
     link.send(MSG.voice, v);
     const heard = decodeVoice(JSON.parse(JSON.stringify(v)));

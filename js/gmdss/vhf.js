@@ -25,8 +25,8 @@ export const VHF_GUIDE = Object.freeze({
 /** The set's powers (W), high first. */
 export const VHF_POWERS = Object.freeze([VHF_GUIDE.highW, VHF_GUIDE.lowW]);
 
-/** A power the set has: 1 W for anything under 25 W, else 25 W. */
-export const vhfPower = (w) => (Number(w) < VHF_GUIDE.highW ? VHF_GUIDE.lowW : VHF_GUIDE.highW);
+/** A power the set has: 1 W for anything under 25 W, else (and when none is given) 25 W. */
+export const vhfPower = (w) => (w != null && Number(w) < VHF_GUIDE.highW ? VHF_GUIDE.lowW : VHF_GUIDE.highW);
 
 const height = (m) => (Number.isFinite(m) && m > 0 ? m : VHF_GUIDE.antennaM);
 

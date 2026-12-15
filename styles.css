@@ -6854,6 +6854,7 @@ html[data-daylight="night"] #vhf-send:hover {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .vhf-power { font-family: var(--mono); font-variant-numeric: tabular-nums; min-width: 48px; font-weight: 600; }
 .vhf-ptt[aria-pressed="true"] {

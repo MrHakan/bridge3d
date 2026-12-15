@@ -12,7 +12,8 @@ import { VHF_GUIDE, vhfRangeNm, vhfSignal, vhfPower } from '../js/gmdss/vhf.js';
 import { createDsc } from '../js/gmdss/dsc.js';
 import { VOICE_BLOCK, encodeBlock, decodeBlock, toBase64, fromBase64, blockBytes } from '../js/net/adpcm.js';
 import { encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeSay, decodeSay, decodeVhf, VOICE_B64_MAX, MSG, NET_VERSION } from '../js/net/codec.js';
-import { createNetHost, createNetStation, VOICE_HOLD_MS, VOICE_BURST, voiceOn } from '../js/net/session.js';
+import { createNetHost, createNetStation, VOICE_HOLD_MS, VOICE_BURST, VOICE_MAX_MS, VOICE_REST_MS, voiceOn } from '../js/net/session.js';
+import { createVoice } from '../js/net/voice.js';
 import { createHub } from './helpers/fake-net.mjs';
 
 function load(id) {
@@ -45,6 +46,7 @@ test('VHF reach: the higher her antennas (the bigger the ship), the further; 1 W
   assert.equal(vhfPower(5), 1);
   assert.equal(vhfPower(25), 25);
   assert.equal(vhfPower(undefined), 25);
+  assert.equal(vhfPower(null), 25);
   // Clear to 60 % of the reach, weaker to its edge, nothing beyond.
   const r = vhfRangeNm(25, 25);
   assert.equal(vhfSignal(r * 0.5, 25, 25), 1);
@@ -232,4 +234,113 @@ test('multiplayer VHF voice: no more blocks than a talker sends; none on relays'
   assert.equal(c.st.voice, false);
   assert.equal(c.st.talk({ ch: 16, n: 0, a: blk, pw: 25 }), false);
   assert.equal(d.voice.length, 0);
+});
+
+test('multiplayer VHF voice: a ship talks on one channel at a time, and not for ever', () => {
+  const x = exercise();
+  const a = x.join('a'), b = x.join('b');
+  x.begin();
+  x.run(1);
+  const blk = toBase64(encodeBlock(new Int16Array(VOICE_BLOCK)));
+  const from = (s, who, ch) => s.voice.filter((m) => m.from === who && m.ch === ch).length;
+  const say = (s, ch) => { assert.ok(s.st.talk({ ch, n: 1, a: blk, pw: 25 })); x.hub.flush(); };
+  // a on 16, then on 6: her set is on one channel, so 16 is b's at once.
+  say(a, 16);
+  say(a, 6);
+  say(b, 16);
+  assert.equal(from(a, 'B', 16), 1, '16 let go when a went to 6');
+  // a keeps 6 with a block every 500 ms (inside VOICE_HOLD_MS) up to VOICE_MAX_MS.
+  const t6 = x.ms;
+  let n = from(b, 'A', 6);
+  while (x.ms + 500 - t6 < VOICE_MAX_MS) { x.ms += 500; say(a, 6); }
+  assert.ok(from(b, 'A', 6) - n >= VOICE_MAX_MS / 500 - 2, 'heard all the while');
+  // Past VOICE_MAX_MS: 6 is free and she is off the air for VOICE_REST_MS.
+  n = from(b, 'A', 6);
+  x.ms += 600;
+  say(a, 6);
+  assert.equal(from(b, 'A', 6), n, 'not passed on past VOICE_MAX_MS');
+  say(b, 6);
+  assert.equal(from(a, 'B', 6), 1, '6 is free for the others');
+  const n16 = from(b, 'A', 16);
+  x.ms += VOICE_REST_MS - 200;
+  say(a, 16);
+  assert.equal(from(b, 'A', 16), n16, 'still off the air');
+  x.ms += 400;
+  say(a, 16);
+  assert.equal(from(b, 'A', 16), n16 + 1, 'back on after VOICE_REST_MS');
+});
+
+/** Just enough of Web Audio and the microphone for js/net/voice.js, recording what it does. */
+function fakeAudio() {
+  const log = { started: 0, contexts: [], tracks: [], gum: [] };
+  const param = () => ({ value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} });
+  const node = (extra = {}) => ({ connect(n) { return n; }, disconnect() {}, ...extra });
+  class Ctx {
+    constructor() { this.state = 'suspended'; this.currentTime = 0; this.sampleRate = 48000; this.destination = node(); log.contexts.push(this); this.audioWorklet = { addModule: async () => {} }; }
+    resume() { return Promise.resolve(); }
+    close() { this.state = 'closed'; return Promise.resolve(); }
+    createBiquadFilter() { return node({ frequency: param() }); }
+    createWaveShaper() { return node(); }
+    createGain() { return node({ gain: param() }); }
+    createBuffer(c, len, rate) { const d = new Float32Array(len); return { duration: len / rate, getChannelData: () => d }; }
+    createBufferSource() { return node({ start() { log.started++; }, stop() {} }); }
+    createMediaStreamSource() { return node(); }
+  }
+  const saved = { AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, md: Object.getOwnPropertyDescriptor(globalThis.navigator, 'mediaDevices') };
+  globalThis.AudioContext = Ctx;
+  globalThis.AudioWorkletNode = class { constructor(c, name, o) { this.o = o; this.port = { posted: [], postMessage: (m) => this.port.posted.push(m) }; log.worklet = this; } connect(n) { return n; } disconnect() {} };
+  Object.defineProperty(globalThis.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise((ok) => log.gum.push(() => { const t = { stopped: false, stop() { t.stopped = true; } }; log.tracks.push(t); ok({ getTracks: () => [t] }); })) } });
+  log.restore = () => {
+    globalThis.AudioContext = saved.AudioContext;
+    globalThis.AudioWorkletNode = saved.AudioWorkletNode;
+    if (saved.md) Object.defineProperty(globalThis.navigator, 'mediaDevices', saved.md); else delete globalThis.navigator.mediaDevices;
+  };
+  return log;
+}
+
+test('VHF voice in the page: a set that only listens plays nothing before a gesture; leaving lets the microphone and the audio go', async () => {
+  const log = fakeAudio();
+  try {
+    const sent = [];
+    const v = createVoice({ send: (b) => sent.push(b), workletUrl: 'x' });
+    const m = { seat: 2, from: 'A', ch: 16, n: 0, a: toBase64(encodeBlock(new Int16Array(VOICE_BLOCK))) };
+    // No gesture yet: the call is heard (who, which channel) but nothing is queued to blast out later.
+    assert.equal(v.hear(m, 1), 'new');
+    assert.equal(v.hear({ ...m, n: 1 }, 1), 'more');
+    assert.equal(log.started, 0, 'no sound queued while the page may not play');
+    assert.equal(v.state.rx.from, 'A');
+    // A gesture: the next block plays.
+    log.contexts[0].state = 'running';
+    v.unlock();
+    v.hear({ ...m, n: 2 }, 1);
+    assert.ok(log.started >= 2, 'the hiss and the block');
+    // The worklet has an output into the speakers (a node nothing pulls is not run everywhere).
+    const p1 = v.press({ ch: 16, pw: 25 });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(log.gum.length, 1, 'the microphone asked for');
+    // Let go and pressed again while the browser asks: one call, one cut-off timer.
+    v.release();
+    const p2 = v.press({ ch: 16, pw: 25 });
+    log.gum[0]();
+    assert.equal(await p1, false);
+    assert.equal(await p2, true);
+    assert.equal(log.worklet.o.numberOfOutputs, 1);
+    assert.deepEqual(log.worklet.port.posted.filter((x) => x.on).length, 1, 'one call keyed');
+    v.release();
+    // Leaving while the browser still asks for the microphone: allowed afterwards, it goes at once.
+    v.close();
+    assert.equal(log.tracks[0].stopped, true, 'the microphone let go');
+    assert.equal(await v.press({ ch: 16, pw: 25 }), false, 'no more calls');
+    assert.equal(v.hear({ ...m, seat: 3 }, 1), false);
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(log.contexts[0].state, 'closed', 'the audio context closed');
+    // A new set: leaving while the browser asks for the microphone.
+    const w = createVoice({ send: () => {}, workletUrl: 'x' });
+    const p3 = w.press({ ch: 16, pw: 25 });
+    await new Promise((r) => setImmediate(r));
+    w.close();
+    log.gum.at(-1)();
+    assert.equal(await p3, false);
+    assert.equal(log.tracks.at(-1).stopped, true, 'allowed after leaving: let go at once');
+  } finally { log.restore(); }
 });
