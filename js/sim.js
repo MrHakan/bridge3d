@@ -552,7 +552,9 @@ export function createSession(area, opts = {}) {
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
     identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null, mmsi: o.net?.seat?.mmsi ?? null },
     // Her VHF antennas are at the top of her mast: the higher she stands, the further she is heard.
-    antennaM: airDraught(own.spec)
+    antennaM: airDraught(own.spec),
+    // The weather as it is now: rain's static, the sea's troughs and roll, a fog's inversion.
+    weather: () => ({ sea: o.sea, precip: s.weather.precip, visibility: o.visibility, foggy: !!s.vis?.restricted })
   });
   // The VTS's sectors and the reports she gives them, on the VHF set's RT (the Turkish Straits).
   s.vts = createVts({
