@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.22.0';
+export const APP_VERSION = '0.23.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);

@@ -482,3 +482,30 @@ test('the recorder lets go of the ships no kept sample has: a long passage does 
   assert.ok(rec.ships.size <= 10 + 720, `${rec.ships.size} ships kept`);
   for (const x of rec.samples) assert.ok(rec.ships.has(x.traffic[0]), 'every kept sample\'s ship known');
 });
+
+test('the overview ranges: beyond the window, the sea\'s coarse chart and its major lights, the chart itself untouched', async () => {
+  const area = await loadMed({ fetchImpl: diskFetch(), voyage: 'free-malta' });
+  const rev = area.chart.rev, { far } = MED_GUIDE;
+  // Within the window (the 48 NM range and less): nothing more.
+  assert.equal(area.wideChart(60 * NM), null);
+  // The 768 NM range: the whole basin, from Gibraltar to Port Said.
+  const wide = area.wideChart(1500 * NM);
+  assert.ok(wide && wide.land.length > 100 && wide.noData.length > 0);
+  for (const l of MED_LEVELS) assert.ok(Array.isArray(wide.contours[l]) && Array.isArray(wide.contourLines[l]));
+  const [lat, lon] = area.latLon(wide.bounds.e0, wide.bounds.n0), [, lonTop] = area.latLon(wide.bounds.e1, wide.bounds.n1);
+  assert.ok(lon <= lon0 + 1e-6 && lonTop >= lon0 + cols - 1e-6, `${lon} ${lonTop}`);
+  assert.ok(lat <= lat0 + 1e-6);
+  // Its lights: major only, none of the chart's own window's (drawn from the chart), Port Said's among them.
+  assert.ok(wide.lights.length > 50 && wide.lights.every((l) => l.major));
+  const [r0, c0] = [Math.floor(area.chart.origin.lat - lat0), Math.floor(area.chart.origin.lon - lon0)];
+  for (const l of wide.lights) {
+    const [la, lo] = area.latLon(l.e, l.n);
+    // Outside the window's box (to a metre's rounding).
+    assert.ok(la < lat0 + r0 - far - 1e-4 || la > lat0 + r0 + far + 1 + 1e-4 || lo < lon0 + c0 - far - 1e-4 || lo > lon0 + c0 + far + 1 + 1e-4, `${la} ${lo}`);
+  }
+  assert.ok(wide.lights.some((l) => { const [la, lo] = area.latLon(l.e, l.n); return Math.abs(la - 31.3) < 0.3 && Math.abs(lo - 32.3) < 0.3; }));
+  // Kept (the same object, no new rev) until more is wanted or the frame moves; the chart (and the 3D world) not rebuilt.
+  assert.equal(area.wideChart(1400 * NM), wide);
+  assert.equal(area.wideChart(200 * NM).rev, wide.rev);
+  assert.equal(area.chart.rev, rev);
+});

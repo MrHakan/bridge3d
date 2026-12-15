@@ -25,6 +25,15 @@ const NM = 1852;
 const MM = 3.78;   // CSS px per millimetre at 96 dpi
 
 export const RANGES_NM = Object.freeze([0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24]);
+/** The overview ranges beyond those, for a chart that is a whole sea (a rebasing area: the Mediterranean). */
+export const SMALL_RANGES_NM = Object.freeze([48, 96, 192, 384, 768]);
+const SEA_RANGES_NM = Object.freeze([...RANGES_NM, ...SMALL_RANGES_NM]);
+/** The ranges an area's chart offers. */
+export const rangesFor = (area) => (area?.scenario?.rebases ? SEA_RANGES_NM : RANGES_NM);
+/** Beyond this scale (m/px, a little past the 24 NM range's) the chart is an overview: only the major lights. */
+export const OVERVIEW_SCALE = 200;
+/** Beyond this one (about the 192 NM range's) no lights at all: a sea's hundreds of them would hide its coasts. */
+export const NO_LIGHTS_SCALE = 1000;
 // The size (CSS px) a chart never laid out is drawn at: the 3D console display's chart area.
 const HIDDEN_W = 694, HIDDEN_H = 506;
 /** Compilation scale of the area data: the 25 m build grid reads like a 1:22 000 chart. */
@@ -98,6 +107,9 @@ const COLOUR_TOKEN = { red: 'CHRED', green: 'CHGRN', yellow: 'CHYLW', black: 'CH
 export function createChartRenderer(canvas) {
   const ctx = canvas.getContext('2d');
   let chart = null, paths = null, area = null, litAids = [];
+  // A whole sea's chart on the overview ranges: beyond its window, the sea's coarse chart (`area.wideChart`),
+  // drawn under it with its own paths and major lights.
+  let wide = null, widePaths = null, wideAids = [];
   // The frame positions are in: the area's, until a passage moves it with her (js/rebase.js).
   let frame = null;
   // A rebasing area's chart is the whole sea: its box is the view's, wherever the frame is. One drawn round
@@ -110,7 +122,61 @@ export function createChartRenderer(canvas) {
     seaBox.n0 = Math.max(B.n0, view.cn - half); seaBox.n1 = Math.max(seaBox.n0, Math.min(B.n1, view.cn + half));
     return seaBox;
   };
+  // The view's box within the wide chart's bounds (the graticule's, on the overview ranges).
+  const wideBox = (view) => {
+    const half = Math.hypot(w, h) * 0.5 * view.scale + 1, B = wide.bounds;
+    seaBox.e0 = Math.max(B.e0, view.ce - half); seaBox.e1 = Math.max(seaBox.e0, Math.min(B.e1, view.ce + half));
+    seaBox.n0 = Math.max(B.n0, view.cn - half); seaBox.n1 = Math.max(seaBox.n0, Math.min(B.n1, view.cn + half));
+    return seaBox;
+  };
   let w = 0, h = 0, dpr = 1;
+
+  /** A chart's depth areas, contours, no data, land and coast within the box `b` (world transform, clipped). */
+  function drawAreas(pp, b, P, S, view, show) {
+    const px = (v) => v * view.scale;
+    // Depth areas: deepest first, each shallower contour painted over it (over the wide chart's deep water,
+    // when it is under this one: no box of its own, whose antialiased edge would show).
+    const levels = pp.levels;
+    const safety = effectiveSafetyContour(S.safetyContour, levels);
+    ctx.fillStyle = P[depthToken(levels[levels.length - 1], S, safety)];
+    if (b) ctx.fillRect(b.e0, b.n0, b.e1 - b.e0, b.n1 - b.n0);
+    for (let k = levels.length - 1; k >= 0; k--) {
+      const drval1 = k > 0 ? levels[k - 1] : 0;
+      ctx.fillStyle = P[depthToken(drval1, S, safety)];
+      ctx.fill(pp.contour[levels[k]], 'evenodd');
+    }
+    if (S.shallowPattern) {
+      // Shallow-water pattern (DIAMOND1-like): a diagonal hatch over water shallower than the safety contour.
+      ctx.save();
+      ctx.clip(pp.contour[safety], 'evenodd');
+      screen();
+      ctx.strokeStyle = P.CHGRF; ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      for (let x = -h; x < w; x += 14) { ctx.moveTo(x, h); ctx.lineTo(x + h, 0); }
+      ctx.stroke();
+      ctx.restore();
+      worldTransform(view);
+    }
+    // Contours (Other / ALL), then the safety contour (Base).
+    if (show('contours')) {
+      ctx.strokeStyle = P.DEPCN; ctx.lineWidth = px(0.8);
+      for (const l of levels) if (l !== safety) ctx.stroke(pp.contourLine[l]);
+    }
+    if (show('safetyContour')) {
+      ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
+      ctx.stroke(pp.contourLine[safety]);
+    }
+    // Outside the chart's coverage: no data (its land drawn over it).
+    if (pp.noData) {
+      ctx.fillStyle = P.NODTA;
+      ctx.fill(pp.noData, 'evenodd');
+    }
+    // Land and coastline.
+    ctx.fillStyle = P.LANDA;
+    ctx.fill(pp.land, 'evenodd');
+    ctx.strokeStyle = P.CSTLN; ctx.lineWidth = px(1.2);
+    ctx.stroke(pp.coast ?? pp.land);
+  }
 
   function resize() {
     dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
@@ -403,53 +469,28 @@ export function createChartRenderer(canvas) {
     ctx.fillRect(0, 0, w, h);
 
     worldTransform(view);
-    const b = boxOf(view);
+    // The overview ranges of a whole sea: its coarse chart beyond the window, under the window's own.
+    wide = area.scenario?.rebases && area.wideChart ? area.wideChart(Math.hypot(w, h) * 0.5 * view.scale) : null;
+    if (wide) {
+      if (widePaths?.rev !== wide.rev) {
+        widePaths = preparePaths(wide);
+        wideAids = chartLights(wide).map((l) => ({ ...l, label: chartLabel(l.light) }));
+      }
+      const B = wide.bounds;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(B.e0, B.n0, B.e1 - B.e0, B.n1 - B.n0);
+      ctx.clip();
+      drawAreas(widePaths, B, P, S, view, show);
+      ctx.restore();
+    }
+    // The window's chart: in its box, or over the wide chart (which holds it) with no box of its own.
+    const b = wide ? wideBox(view) : boxOf(view);
     ctx.save();
     ctx.beginPath();
     ctx.rect(b.e0, b.n0, b.e1 - b.e0, b.n1 - b.n0);
     ctx.clip();
-
-    // Depth areas: deepest first, each shallower contour painted over it.
-    const levels = paths.levels;
-    const safety = effectiveSafetyContour(S.safetyContour, levels);
-    ctx.fillStyle = P[depthToken(levels[levels.length - 1], S, safety)];
-    ctx.fillRect(b.e0, b.n0, b.e1 - b.e0, b.n1 - b.n0);
-    for (let k = levels.length - 1; k >= 0; k--) {
-      const drval1 = k > 0 ? levels[k - 1] : 0;
-      ctx.fillStyle = P[depthToken(drval1, S, safety)];
-      ctx.fill(paths.contour[levels[k]], 'evenodd');
-    }
-    if (S.shallowPattern) {
-      // Shallow-water pattern (DIAMOND1-like): a diagonal hatch over water shallower than the safety contour.
-      ctx.save();
-      ctx.clip(paths.contour[safety], 'evenodd');
-      screen();
-      ctx.strokeStyle = P.CHGRF; ctx.lineWidth = 0.6;
-      ctx.beginPath();
-      for (let x = -h; x < w; x += 14) { ctx.moveTo(x, h); ctx.lineTo(x + h, 0); }
-      ctx.stroke();
-      ctx.restore();
-      worldTransform(view);
-    }
-    // Contours (Other / ALL), then the safety contour (Base).
-    if (show('contours')) {
-      ctx.strokeStyle = P.DEPCN; ctx.lineWidth = px(0.8);
-      for (const l of levels) if (l !== safety) ctx.stroke(paths.contourLine[l]);
-    }
-    if (show('safetyContour')) {
-      ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
-      ctx.stroke(paths.contourLine[safety]);
-    }
-    // Outside the chart's coverage: no data (its land drawn over it).
-    if (paths.noData) {
-      ctx.fillStyle = P.NODTA;
-      ctx.fill(paths.noData, 'evenodd');
-    }
-    // Land and coastline.
-    ctx.fillStyle = P.LANDA;
-    ctx.fill(paths.land, 'evenodd');
-    ctx.strokeStyle = P.CSTLN; ctx.lineWidth = px(1.2);
-    ctx.stroke(paths.coast ?? paths.land);
+    drawAreas(paths, wide ? null : b, P, S, view, show);
     // Traffic separation (Base).
     if (show('tss')) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
@@ -555,14 +596,20 @@ export function createChartRenderer(canvas) {
       for (const bu of chart.buoys ?? []) { const p = ws(bu.e, bu.n); if (onScreen(p)) buoySymbol(p[0], p[1], bu, P); }
       for (const lm of chart.landmarks ?? []) { const p = ws(lm.e, lm.n); if (onScreen(p)) landmarkSymbol(p[0], p[1], P); }
     }
-    if (show('lights')) {
+    if (show('lights') && view.scale <= NO_LIGHTS_SCALE) {
       const describe = show('lightDescriptions') && view.scale < 25;
-      for (const l of litAids) {
-        const p = ws(l.e, l.n);
-        if (!onScreen(p, l.light.sectors.length ? 25 * MM : 30)) continue;
-        if (l.light.sectors.length) sectorLight(p[0], p[1], l.light, P, view);
-        else lightFlare(p[0], p[1], LIGHT_TOKEN[l.light.colour] ?? 'CHMGD', P);
-        if (describe) text(l.label, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
+      const overview = view.scale > OVERVIEW_SCALE;
+      for (const aids of wide ? [wideAids, litAids] : [litAids]) {
+        for (const l of aids) {
+          if (overview && !l.major) continue;
+          const p = ws(l.e, l.n);
+          // On the overview ranges a sector light is a flare: its 25 mm sectors would cover the sea.
+          const sectors = !overview && l.light.sectors.length;
+          if (!onScreen(p, sectors ? 25 * MM : 30)) continue;
+          if (sectors) sectorLight(p[0], p[1], l.light, P, view);
+          else lightFlare(p[0], p[1], LIGHT_TOKEN[l.light.colour] ?? 'CHMGD', P);
+          if (describe) text(l.label, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
+        }
       }
     }
     if (show('names') && view.scale < 30) {
@@ -612,10 +659,10 @@ export function createChartRenderer(canvas) {
   }
 
   function drawGraticule(P, ws) {
-    const proj = frame, view = lastView, box = boxOf(view);
-    const steps = [0.25, 0.5, 1, 2, 5, 10, 30];   // minutes
+    const proj = frame, view = lastView, box = wide ? wideBox(view) : boxOf(view);
+    const steps = [0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300];   // minutes
     const mPerMin = NM;
-    const step = steps.find((m) => (m * mPerMin) / view.scale > 110) ?? 60;
+    const step = steps.find((m) => (m * mPerMin) / view.scale > 110) ?? 600;
     const [la0, lo0] = proj.toLatLon(box.e0, box.n0), [la1, lo1] = proj.toLatLon(box.e1, box.n1);
     ctx.strokeStyle = P.UINFF; ctx.lineWidth = 0.6; ctx.setLineDash([2, 4]);
     ctx.beginPath();
@@ -1287,7 +1334,8 @@ export function createChartRenderer(canvas) {
     // One nautical mile in tenths (or ten miles) up the left edge.
     let span = NM, ticks = 10, label = '1 NM';
     if (span / view.scale > h * 0.6) { span = NM / 10; ticks = 10; label = '0.1 NM'; }
-    if (span / view.scale < 30) { span = 10 * NM; ticks = 10; label = '10 NM'; }
+    // Ten, then a hundred, then five hundred miles on the overview ranges.
+    for (const nm of [10, 100, 500]) if (span / view.scale < 30) { span = nm * NM; ticks = 10; label = `${nm} NM`; }
     const len = span / view.scale, x = 10, y1 = h - 24, y0 = y1 - len;
     for (let i = 0; i < ticks; i++) {
       ctx.fillStyle = i % 2 ? P.SCLBR : P.CHWHT;
