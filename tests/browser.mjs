@@ -1809,7 +1809,7 @@ try {
     }, voyageId);
     const heraklion = await medPick('free-heraklion');
     await page.mouse.move(heraklion.x, heraklion.y);
-    assert.equal(await page.getAttribute('.area-card[data-area="med"]', 'title'), heraklion.label);
+    assert.equal(await page.getAttribute('#area-chart', 'title'), heraklion.label);
     await page.mouse.click(heraklion.x, heraklion.y);
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
     assert.equal(await page.inputValue('select[name="voyage"]'), 'free-heraklion');
@@ -1818,7 +1818,7 @@ try {
     // Clicking another start on the basin updates the select and hover cursor.
     const marseille = await medPick('free-marseille');
     await page.mouse.move(marseille.x, marseille.y);
-    assert.equal(await page.getAttribute('.area-card[data-area="med"]', 'title'), marseille.label);
+    assert.equal(await page.getAttribute('#area-chart', 'title'), marseille.label);
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.area-card[data-area="med"]')).cursor), 'pointer');
     await page.mouse.click(marseille.x, marseille.y);
     assert.equal(await page.inputValue('select[name="voyage"]'), 'free-marseille');
