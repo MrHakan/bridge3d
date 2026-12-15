@@ -12,7 +12,9 @@
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
+import { nearGlow } from './near-glow.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
+import { DISPLAY } from './console-displays.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
@@ -35,7 +37,20 @@ const DEFAULT_FOV = 42;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-export const LOOK_LIMITS = Object.freeze({ pitchMin: -25, pitchMax: 20, fovMin: 6, fovMax: 75, binocular: 9 });
+/**
+ * The look's limits. A field narrowed to 20° or less is the binoculars' unless she looks down further than
+ * `console` (°): then it is a close look at the console's displays, in the wheelhouse.
+ */
+export const LOOK_LIMITS = Object.freeze({ pitchMin: -45, pitchMax: 20, fovMin: 6, fovMax: 75, binocular: 9, console: -10 });
+/** Narrow and not down at the console: through the binoculars. */
+export const binocularLook = (l) => l.fov <= 20 && l.pitch > LOOK_LIMITS.console;
+/** A field this narrow (°) on one of the console's displays paints it in detail. */
+const CLOSE_FOV = 32;
+/** A close-up's field (°), and the nearest (m) the eye comes to the display's face. */
+const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
+/** The most a close-up raises her eye (m): under every wheelhouse's deckhead (0.78 m above it on the yacht). */
+const LEAN_RISE_M = 0.45;
+const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
@@ -56,7 +71,7 @@ function softwareRenderer(renderer) {
 export async function createView3d({ host, entries, lite = false, models: modelsWanted = null }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
-    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
+    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, closeUp() { return false; }, binocular: false, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
   }
   const { THREE, camera, renderer } = scene;
   scene.vesselAnchor.visible = false;
@@ -190,6 +205,10 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   const look = { yaw: 0, pitch: -1.5, fov: 48 };
   const visuals = new Map();
+  // The console's display centres and the view's direction, for its close-ups.
+  const faceAt = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], viewDir = new THREE.Vector3();
+  // Stepped up to a display (closeUp): which, and where the eye is (in the ship's frame).
+  let lean = null;
   const tmp = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const tmpPos = new THREE.Vector3();
@@ -308,10 +327,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!entry) return;
     const L = v.ship.spec.L;
     for (const def of mountLights(entry, v.built.mounts)) {
-      const mat = new THREE.SpriteMaterial({
+      const mat = nearGlow(new THREE.SpriteMaterial({
         map: glowTexture, color: LIGHT_COLOURS[def.colour] ?? LIGHT_COLOURS.white, transparent: true,
-        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, opacity: 0
-      });
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0
+      }));
       const sprite = new THREE.Sprite(mat);
       sprite.position.fromArray(def.pos);
       sprite.renderOrder = 11;
@@ -371,7 +390,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
   function focusHd(elapsed) {
     if (!models || models.hdSet || !models.size) return;
-    if (look.fov > 20) { if (hdFocus) { wearHd(hdFocus, false); hdFocus = null; } return; }
+    if (!binocularLook(look)) { if (hdFocus) { wearHd(hdFocus, false); hdFocus = null; } return; }
     if (elapsed - hdCheck < 0.4) return;
     hdCheck = elapsed;
     camera.getWorldDirection(tmpDir);
@@ -589,8 +608,10 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   /**
-   * Own ship's superstructure, masts and cargo hide lights behind them (the
-   * glow sprites draw without a depth test). Transparent parts such as
+   * Own ship's superstructure, masts and cargo hide lights behind them. Her
+   * near decks hide a glow by depth too (js/near-glow.js), but not a light
+   * past half its distance (a long ship's bow) and not its reflection or its
+   * lantern's lens: this test does. Transparent parts such as
    * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
    * direction is cached per 1° of relative bearing and 0.5° of elevation and
    * worked out by one ray the first time that direction is asked.
@@ -735,13 +756,65 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   /* ── Camera ────────────────────────────────────────────────────────── */
 
+  /** The console display a narrow view is on ('ecdis', 'radar'), or none. */
+  function displayInView() {
+    if (look.fov > CLOSE_FOV || look.pitch > LOOK_LIMITS.console) return null;
+    const m = ownVisual.cabin.instruments.mesh;
+    camera.getWorldDirection(viewDir);
+    let best = null, bestDot = Math.cos(look.fov * 0.5 * RAD);
+    for (let i = 0; i < 2; i++) {
+      const d = m.localToWorld(faceAt[i].set(i ? FACE_X : -FACE_X, FACE_Y, 0)).sub(camera.position).normalize().dot(viewDir);
+      if (d > bestDot) { bestDot = d; best = i ? 'radar' : 'ecdis'; }
+    }
+    return best;
+  }
+
+  /**
+   * A close-up on one of the console's displays ('ecdis' to port, 'radar' to starboard): she steps up to
+   * it and looks square on, the field narrowed until it fills the window. The eye stays LEAN_MIN_M off
+   * the face (the camera's near plane is 1 m); looking off it, or wider, she steps back. False without a
+   * wheelhouse to look round.
+   */
+  function closeUp(which) {
+    if (!session || !ownVisual?.cabin || mobCinematic?.active || (which !== 'ecdis' && which !== 'radar')) return false;
+    const v = ownVisual, m = v.cabin.instruments.mesh;
+    const x = which === 'ecdis' ? -FACE_X : FACE_X;
+    lean = null;
+    updateCamera();
+    m.updateWorldMatrix(true, false);
+    const centre = m.localToWorld(faceAt[0].set(x, FACE_Y, 0));
+    // The face's normal, towards the eye.
+    const normal = m.localToWorld(faceAt[1].set(x, FACE_Y, 1)).sub(centre).normalize();
+    if (normal.dot(tmpDir.copy(camera.position).sub(centre)) < 0) normal.negate();
+    // Far enough for the face's height and width to fit (the small craft's console is scaled), with a little margin.
+    const s = faceAt[2].setFromMatrixScale(m.matrixWorld).x;
+    const h = (DISPLAY.top - DISPLAY.bottom) / 2 * 1.08 * s, w = (DISPLAY.outer - DISPLAY.inner) / 2 * 1.08 * s;
+    const fit = Math.max(h / Math.tan(LEAN_FOV * 0.5 * RAD), w / (Math.tan(LEAN_FOV * 0.5 * RAD) * camera.aspect));
+    // Never up through the deckhead: on a narrow window, the face's sides cropped instead (LEAN_RISE_M).
+    const cabin = v.cabin.group, c = cabin.worldToLocal(faceAt[2].copy(centre)).y;
+    const up = cabin.worldToLocal(faceAt[3].copy(centre).add(normal)).y - c;
+    const dist = Math.max(Math.min(fit, up > 0 ? (LEAN_RISE_M - c) / up : Infinity), LEAN_MIN_M);
+    const at = tmpPos.copy(centre).addScaledVector(normal, dist);
+    lean = { which, at: v.holder.worldToLocal(at.clone()) };
+    look.fov = clamp(2 * Math.atan(Math.max(h, w / camera.aspect) / dist) / RAD, LOOK_LIMITS.fovMin, CLOSE_FOV);
+    // Aimed in the ship's frame: the world's direction less her pitch and the roll's share.
+    updateCamera();
+    const d = tmpDir.copy(centre).sub(camera.position);
+    look.yaw = norm360((Math.PI - Math.atan2(-d.x, -d.z)) / RAD - v.at.heading + 180) - 180;
+    const roll = (v.roll ?? 0) * Math.sin(look.yaw * RAD) * 0.8;
+    look.pitch = clamp((Math.asin(d.y / d.length()) - v.holder.rotation.x - roll) / RAD, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);
+    updateCamera();
+    return true;
+  }
+
   function updateCamera() {
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
       return;
     }
     const v = ownVisual;
-    tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
+    if (lean) tmp.copy(lean.at);
+    else tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
     camera.rotation.order = 'YXZ';
@@ -870,9 +943,16 @@ export async function createView3d({ host, entries, lite = false, models: models
     const outside = !!mobCinematic?.active;
     ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;
-    ownVisual.cabin.group.visible = !outside && look.fov > 20;
+    ownVisual.cabin.group.visible = !outside && !binocularLook(look);
     if (!outside) ownVisual.near.setDaylight(dayMix);
-    if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
+    const inView = ownVisual.cabin.group.visible ? displayInView() : null;
+    // Looked off the display she stepped up to, or out of the wheelhouse: back to her place.
+    if (lean && inView !== lean.which) { lean = null; updateCamera(); }
+    // Out of the wheelhouse (binoculars, the MOB cinematic) too: no display is looked at, none kept large.
+    ownVisual.cabin.instruments.setDetail(inView);
+    if (ownVisual.cabin.group.visible) {
+      ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
+    }
     focusHd(f.elapsed);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
     if ((session.weather?.rev ?? 0) !== shownWeather) setConditions();
@@ -1118,6 +1198,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       } : {})
     });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
+    // The shared world's beacon glows, hidden by the wheelhouse like the rest (js/near-glow.js).
+    for (const b of world.beacons ?? []) if (b.sprite) nearGlow(b.sprite.material);
     const newTerrain = world.group.getObjectByName('terrain');
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
@@ -1702,6 +1784,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     setSession(s) {
       mobCinematic?.cancel();
+      lean = null;
       finishTerrainFade();
       deferRev = -1;
       deferSince = -1;
@@ -1718,7 +1801,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
       lastSimTime = s.time;
-      look.yaw = 0; look.pitch = -1.5;
+      look.yaw = 0; look.pitch = -1.5; look.fov = 48;
       weather.reset();
       setConditions();
     },
@@ -1732,6 +1815,11 @@ export async function createView3d({ host, entries, lite = false, models: models
       setRunning(true);
     },
     setConsoleFeed(fn) { consoleFeed = fn; },
+    closeUp,
+    /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
+    get binocular() { return !this.failed && binocularLook(look); },
+    /** The console display painted in detail ('ecdis', 'radar'), or none. */
+    get consoleDetail() { return ownVisual?.cabin?.instruments.detail ?? null; },
     /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
     get consoleShown() { return visible && !this.failed && !!ownVisual?.cabin.group.visible && !mobCinematic?.active; },
     setLook({ yaw = look.yaw, pitch = look.pitch, fov = look.fov } = {}) {

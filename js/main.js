@@ -764,6 +764,7 @@ function bindConning() {
     $('#setup').showModal();
   });
   $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
+  $('#btn-poster').addEventListener('click', openPoster);
 }
 
 function steerMode(mode) {
@@ -973,7 +974,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'astern': s.setTelegraph(s.own.telegraph - 1); break;
       case 'lookPort': look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 }); break;
       case 'lookStbd': look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 }); break;
-      case 'binoculars': look({ fov: binoculars(app.view3d?.look.fov ?? 48) ? 48 : BINO_FOV }); break;
+      case 'binoculars': toggleBinoculars(); break;
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
@@ -1097,7 +1098,21 @@ function look(change) { app.view3d?.setLook?.(change); }
 const BINO_FOV = 9;
 // The Console look's pitch (°): the displays on the console fill the lower half of the window.
 const CONSOLE_PITCH = -22;
-const binoculars = (fov) => fov <= 20;
+/** Through the binoculars (js/view3d.js `binocular`): a narrow field out of the window, not one down at the console. */
+const binoculars = () => !!app.view3d?.binocular;
+/** The binoculars up (at the horizon where she looks, if she was looking down at the console), or down. */
+function toggleBinoculars() {
+  const l = app.view3d?.look;
+  if (!l) return;
+  look(binoculars() ? { fov: 48 } : { fov: BINO_FOV, pitch: l.pitch <= -10 ? -1.5 : l.pitch });
+}
+/** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
+async function openPoster() {
+  if (!app.session) return;
+  pause(true);
+  const { showPoster } = await import('./poster-view.js');
+  if (app.session) showPoster(app.session);
+}
 
 /* ── 3D window ────────────────────────────────────────────────────────── */
 
@@ -1123,10 +1138,13 @@ async function init3d() {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
     const v = b.dataset.look;
-    if (v === 'bino') look({ fov: binoculars(app.view3d.look.fov) ? 48 : BINO_FOV });
-    // Down at the console: the ECDIS to port, the radar to starboard.
+    if (v === 'poster') openPoster();
+    else if (v === 'bino') toggleBinoculars();
+    // Down at the console: the ECDIS to port, the radar to starboard; or close up on one of them.
     else if (v === 'console') look({ yaw: 0, pitch: CONSOLE_PITCH, fov: 48 });
-    else look({ yaw: Number(v), pitch: -1.5 });
+    else if (v === 'ecdis' || v === 'radar') app.view3d.closeUp?.(v);
+    // Off the console or a close-up, the normal field again; through the binoculars, still them.
+    else look({ yaw: Number(v), pitch: -1.5, ...(app.view3d.look.pitch <= -10 ? { fov: 48 } : {}) });
   });
 }
 
@@ -1140,10 +1158,13 @@ function consoleFeed() {
   const sen = s.sensors(), r = app.radar.state, range = RADAR_RANGES[r.range];
   let tracks = 0;
   for (const t of app.shownTargets ?? []) if (t.kind === 'tt' || t.tt != null) tracks++;
+  // The route monitor's last reading (js/route.js), as the station's route box shows it.
+  const i = app.ecdis.state.plan.info;
   return {
     ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
-    range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks
+    range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
+    route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
 }
 
@@ -1908,6 +1929,7 @@ async function startNetExercise() {
   await startSession({ ...net.opts, ...net.host.conditions }, { net: net.host.prepare(), area: sharedSea(net) ? net.area : null });
   if (app.net !== net) return;
   net.session = app.session;
+  radioOn(net, app.session);
   net.host.begin(app.session);
   paintMuster();
 }
@@ -1965,6 +1987,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   const area = app.area;
   net.station.attach(s, { summary: () => debriefSummary(s), prepare: (lat, lon) => (area.basin?.readyLL?.(lat, lon) ? true : area.prepareAt?.(lat, lon) ?? true) });
   net.session = s;
+  radioOn(net, s);
   setPhase('run');
   if ($('#muster').open) $('#muster').close();
   paintMuster();
@@ -2362,20 +2385,31 @@ const VHF_LOG = 60;
 const vhf = { unread: 0, sentAt: -Infinity };
 
 /** A call heard on the exercise's channel: in the log, and on the status line if not one's own. */
+/** Her GMDSS set on the exercise's air: its RT and DSC calls go to every ship, with where she is (js/gmdss/dsc.js `fromNet`). */
+function radioOn(net, s) {
+  s.dsc.out = (m) => { if (app.net === net) (net.host ?? net.station).say({ ...m, at: [s.dsc.nav.lat, s.dsc.nav.lon] }); };
+}
+
 function hearVhf(m) {
   const net = app.net;
   if (!net) return;
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  // A GMDSS set's call (an RT channel's, a DSC call): her set hears it within VHF range (and on its RT
+  // channel); in the VHF window it shows where her set heard it, and always at the instructor's station.
+  const set = m.ch !== undefined || !!m.dsc;
+  const onSet = m.seat !== mine && set && !!net.session?.dsc?.fromNet(m);
+  if (set && m.seat !== mine && !onSet && !net.host) return;
   const log = $('#vhf-log');
   const li = document.createElement('li');
   li.dataset.seat = String(m.seat);
   if (m.seat === mine) li.dataset.mine = '1';
-  li.innerHTML = `<span class="vhf-t mono">${clock(m.k * STEP)}</span> <b class="vhf-from">${esc(m.from)}</b> <span class="vhf-text">${esc(m.text)}</span>`;
+  const said = m.ch !== undefined ? `Ch ${m.ch}: ${m.text}` : m.text;
+  li.innerHTML = `<span class="vhf-t mono">${clock(m.k * STEP)}</span> <b class="vhf-from">${esc(m.from)}</b> <span class="vhf-text">${esc(said)}</span>`;
   log.append(li);
   while (log.children.length > VHF_LOG) log.firstElementChild.remove();
   log.scrollTop = log.scrollHeight;
   if (m.seat === mine) return;
-  status(`VHF, ${m.from}: ${m.text}`);
+  status(`VHF, ${m.from}: ${said}`, m.dsc?.cat === 'distress' && onSet ? 'warning' : undefined);
   if ($('#vhf').hidden) { vhf.unread++; paintVhfBadge(); }
 }
 
@@ -2558,7 +2592,7 @@ function updateConning(s, list) {
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   // Binoculars: the two-circle field with a compass bearing, while the view is narrowed to them.
-  const bino = !!v3 && !v3.failed && binoculars(v3.look.fov);
+  const bino = !!v3 && !v3.failed && binoculars();
   const binoEl = readout('bino');
   if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
   if (bino) set('bino-brg', `${pad3(Math.round(norm360(sen.hdg + v3.look.yaw)) % 360)}°`);

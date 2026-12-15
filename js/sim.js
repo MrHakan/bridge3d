@@ -517,7 +517,7 @@ export function createSession(area, opts = {}) {
   s.satc = createSatC({
     seed, at: { lat: lat0, lon: lon0 }, drill: o.satc === 'drill' && !s.familiarise, utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
-    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }, basin: basinEgc
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null, mmsi: o.net?.seat?.mmsi ?? null }, basin: basinEgc
   });
   // The NAVTEX receiver; with the warning set up, the run's container on her passage and the unlit light.
   const navWarn = o.navtex === 'warning' && !s.familiarise;
@@ -550,7 +550,7 @@ export function createSession(area, opts = {}) {
     seed, mode: dscMode, at: { lat: lat0, lon: lon0 }, areaId: area.id, casualtyAt, workCh: vtsChannel(area.id, lat0, lon0) ?? 12,
     utc0: gmdssUtc0,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result,
-    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null }
+    identity: { name: o.net?.seat?.name ?? o.net?.name ?? null, callSign: o.net?.seat?.call ?? null, mmsi: o.net?.seat?.mmsi ?? null }
   });
   // The VTS's sectors and the reports she gives them, on the VHF set's RT (the Turkish Straits).
   s.vts = createVts({

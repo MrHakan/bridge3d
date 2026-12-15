@@ -161,6 +161,8 @@ export function createMonitor(route) {
       wopDist: nextTurn ? toEnd : null,
       wopTime: nextTurn && sog > 0.2 ? toEnd / sog : null,
       remaining, ttg: sog > 0.2 ? remaining / sog : null,
+      // To the waypoint at the present speed, and how many waypoints the route has after its start.
+      wpTtg: sog > 0.2 ? dist / sog : null, wpCount: route.waypoints.length - 1,
       finished: m.finished, lastLeg: legIdx === route.legs.length - 1
     };
   };

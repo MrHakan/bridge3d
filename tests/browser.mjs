@@ -143,7 +143,7 @@ try {
     assert.equal(s.area, 'istanbul');
     assert.equal(s.name, 'Istanbul Strait');
     assert.match(s.ship, /General cargo/);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap/);
   });
 
   await step('Istanbul: chart, radar picture and 3D bridges render', async () => {
@@ -197,6 +197,42 @@ try {
       assert.equal(result.lite, lite);
       await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
+      // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
+      const glow = await page.evaluate(async () => {
+        const v = bridge3d.view3d, { THREE, scene, camera, renderer } = v.scene;
+        // The built-in mesh and points glows (the dan buoys', a points cloud) compile with the depth patch too.
+        const { nearGlow } = await import('/js/near-glow.js');
+        const extra = [
+          new THREE.Mesh(new THREE.PlaneGeometry(4, 4), nearGlow(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }))),
+          new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)), nearGlow(new THREE.PointsMaterial({ size: 4, depthWrite: false })))
+        ];
+        for (const o of extra) { o.position.copy(camera.position).add(new THREE.Vector3(0, 0, -50).applyQuaternion(camera.quaternion)); scene.add(o); }
+        const cabin = scene.getObjectByName('wheelhouse'), origin = camera.position.clone();
+        const aim = (x) => cabin.localToWorld(new THREE.Vector3(x, 0, 1)).sub(origin).normalize();
+        const lights = v.aids.lights.slice(0, 2);
+        const keep = lights.map((l) => [l.sprite.visible, l.sprite.material.opacity, l.sprite.scale.x]);
+        const gl = renderer.getContext(), size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const shine = (sprite) => {
+          const q = sprite.position.clone().project(camera);
+          const x = Math.round((q.x + 1) / 2 * size.x), y = Math.round((q.y + 1) / 2 * size.y), px = new Uint8Array(4);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px[0] + px[1] + px[2];
+        };
+        for (const [i, l] of lights.entries()) {
+          l.sprite.position.copy(origin).addScaledVector(aim(0.86 / 2.06 + (i ? 0.12 : 0)), 1500);
+          l.sprite.visible = true;
+          l.sprite.material.opacity = 1;
+          l.sprite.scale.setScalar(40);
+        }
+        renderer.render(scene, camera);
+        const out = lights.map((l) => shine(l.sprite));
+        out.push(renderer.info.programs.filter((p) => p.diagnostics && !p.diagnostics.runnable).length);
+        for (const o of extra) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); }
+        lights.forEach((l, i) => { [l.sprite.visible, l.sprite.material.opacity] = keep[i]; l.sprite.scale.setScalar(keep[i][2]); });
+        return out;
+      });
+      assert.ok(glow[1] > 200 && glow[0] < 80, `glow hidden by the mullion, shown in the pane: ${glow}`);
+      assert.equal(glow[2], 0, 'every glow program compiled');
       counts.push(result);
       await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });
@@ -226,25 +262,38 @@ try {
         { yaw: 0, pitch: -22, fov: 48 });
       // With neither station on the page, the chart and the PPI are drawn for the console and copied in:
       // each picture area has many colours (a blank glass with its NO PICTURE caption has a few).
-      const seen = await page.waitForFunction(() => {
+      const pictures = () => page.waitForFunction(() => {
         const mesh = bridge3d.view3d.scene.scene.getObjectByName('console-displays');
-        const cv = mesh?.material.map.image;
-        if (!cv?.width) return null;
-        const k = cv.width / 2048, c = cv.getContext('2d');
-        const colours = (x, y, w, h) => {
-          const d = c.getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(h * k)).data;
+        const [ecdis, radar] = (mesh?.material ?? []).map((m) => m.map.image);
+        if (!ecdis?.width || !radar?.width) return null;
+        // Colours in a picture area of a display (in its 1024-wide units).
+        const colours = (cv, x, y, w, h) => {
+          const k = cv.width / 1024;
+          const d = cv.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), Math.round(w * k), Math.round(h * k)).data;
           const set = new Set();
           for (let i = 0; i < d.length; i += 4) set.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
           return set.size;
         };
-        const out = { ecdis: colours(40, 90, 620, 440), radar: colours(1320, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: cv.width };
+        const out = { ecdis: colours(ecdis, 40, 90, 620, 440), radar: colours(radar, 296, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: [ecdis.width, radar.width], detail: bridge3d.view3d.consoleDetail };
         return out.ecdis > 150 && out.radar > 150 ? out : null;
       }, null, { timeout: T(15000) }).then((h) => h.jsonValue());
+      const seen = await pictures();
       assert.equal(seen.lite, lite);
-      assert.equal(seen.w, lite ? 1024 : 2048);
-      // The binoculars take the wheelhouse away: nothing more is drawn for it.
+      assert.deepEqual(seen.w, lite ? [512, 512] : [1024, 1024]);
+      // A close-up on each display: she steps up to it and looks square on, in the wheelhouse (not the
+      // binoculars), its texture twice the size.
+      for (const which of ['ecdis', 'radar']) {
+        await page.click(`#look-bar [data-look="${which}"]`);
+        await page.waitForFunction((w) => bridge3d.view3d.consoleDetail === w, which, { timeout: T(10000) });
+        const close = await page.evaluate(() => ({ ...bridge3d.view3d.look, shown: bridge3d.view3d.consoleShown, bino: bridge3d.view3d.binocular, overlay: !document.querySelector('#bino').hidden }));
+        assert.ok(close.fov < 32 && close.pitch < -10 && close.shown && !close.bino && !close.overlay, JSON.stringify(close));
+        const big = await pictures();
+        assert.equal(big.w[which === 'ecdis' ? 0 : 1], lite ? 1024 : 2048);
+      }
+      // The binoculars take the wheelhouse away: nothing more is drawn for it, and the view is out of the window.
       await page.click('#look-bar [data-look="bino"]');
       await page.waitForFunction(() => !bridge3d.view3d.consoleShown, null, { timeout: T(10000) });
+      assert.ok(await page.evaluate(() => bridge3d.view3d.binocular && bridge3d.view3d.look.pitch > -10));
     }
   });
 
@@ -510,6 +559,10 @@ try {
     // Monitoring: the route box follows own ship.
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
+    // Her place in the route, the time to the next waypoint and her ETA there (UTC).
+    assert.match(await page.textContent('#ecdis-panel [data-out="wptNo"]'), /^\d+\/\d+$/);
+    assert.match(await page.textContent('#ecdis-panel [data-out="wttg"]'), /^(\d+:\d\d min|\d+:\d\d h|—)$/);
+    assert.match(await page.textContent('#ecdis-panel [data-out="weta"]'), /^(\d\d:\d\d UTC|—)$/);
     // Off track: an unacknowledged alarm that flashes until acknowledged, then clears when back on track.
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
@@ -710,6 +763,16 @@ try {
       await ais(host, seats[1].mmsi);
       assert.ok(await guest.evaluate((id) => bridge3d.session.traffic.ships.some((t) => t.id === id), seats[0].id));
       assert.ok(await host.evaluate((seat) => bridge3d.session.traffic.ships.includes(bridge3d.net.host.world.shipOf(seat)), seats[1].seat));
+      // The GMDSS sets are on the air: her distress alert, under her AIS MMSI, sounds the instructor's set and
+      // lights its pip; her self-cancel silences it.
+      const mmsi = String(seats[1].mmsi).padStart(9, '0');
+      assert.equal(await guest.evaluate(() => bridge3d.session.dsc.id.mmsi), mmsi);
+      await guest.evaluate(() => bridge3d.session.dsc.sendDistress('fire'));
+      await host.waitForFunction((m) => bridge3d.session.dsc.alarm && bridge3d.session.dsc.rx.some((x) => x.kind === 'distress' && x.mmsi === m), mmsi, { timeout: T(15000) });
+      await host.waitForSelector('#gmdss-pip.alarm:not([hidden])', { timeout: T(5000) });
+      assert.match(await host.textContent('#vhf-log'), /DSC DISTRESS FIRE/);
+      await guest.evaluate(() => bridge3d.session.dsc.selfCancel());
+      await host.waitForFunction(() => !bridge3d.session.dsc.alarm, null, { timeout: T(15000) });
       // Her ship is where the host has her.
       const gap = async () => {
         const g = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n }));
@@ -1235,7 +1298,7 @@ try {
     await ready(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source, lanes: bridge3d.area.chart.tss.lanes.length }));
     assert.deepEqual(s, { area: 'canakkale', name: 'Çanakkale Strait', tss: 'exercise', lanes: 2 });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*exercise's.*not the charted one.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*exercise's.*not the charted one.*OpenStreetMap.*EMODnet/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
@@ -1552,6 +1615,19 @@ try {
     await page.screenshot({ path: 'test-results/condition.png' });
     await page.click('#condition button[type="submit"]');
     assert.equal(await page.isVisible('#condition'), false);
+    // The wheelhouse poster: her particulars, speeds, turning circles and stops from her ship model.
+    await page.click('#btn-poster');
+    await page.waitForSelector('#poster[open]');
+    assert.match(await page.textContent('#poster-ship'), /MMSI \/ IMO\s*\d{9} \/ \d{7}/);
+    assert.match(await page.textContent('#poster-speeds'), /Full ahead\s*\d+\.\d kn/);
+    assert.match(await page.textContent('#poster-turns'), /Tactical diameter\s*\d+ m/);
+    assert.match(await page.textContent('#poster-stops'), /Head reach\s*\d+ m/);
+    assert.equal(await page.locator('#poster svg.poster-plot').count(), 2);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#poster .poster-track')].every((p) => p.getAttribute('points').split(' ').length > 5)));
+    assert.equal(await page.evaluate(() => document.querySelector('#poster').scrollWidth <= document.querySelector('#poster').clientWidth), true, 'no sideways scroll');
+    await page.screenshot({ path: 'test-results/poster.png' });
+    await page.click('#poster button[type="submit"]');
+    assert.equal(await page.isVisible('#poster'), false);
   });
 
   await step('exercise flow: briefing, familiarisation, then the scored run with the same seed', async () => {
@@ -1648,7 +1724,7 @@ try {
     }));
     assert.deepEqual(s, { area: 'singapore', name: 'Singapore Strait', tss: 'charted', lanes: 2 });
     assert.ok(hsc >= 1 && anchored >= 5, `${hsc} high-speed craft, ${anchored} anchored`);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*GEBCO/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
@@ -1698,7 +1774,7 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'zhoushan', name: 'Zhoushan Fishing Grounds', cautions: 3, fleet: true, pairs: true, nets: true, chinese: true });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*GEBCO/);
     assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
     // Her way through the fleet is watched (js/fleet-rules.js): the craft in the 10 NM square round her counted.
     await page.waitForFunction(() => bridge3d.session.fleetRules?.density > 0, null, { timeout: T(5000) });
@@ -1787,10 +1863,22 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'med', name: 'Mediterranean Sea', tiles: true, land: true, lights: true, plan: true, failed: false });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*GEBCO.*OpenStreetMap/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*GEBCO.*OpenStreetMap/);
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 8, `chart colours ${chart.colours}`);
     await shot(page, 'med-bridge.png');
+    // The overview ranges: out to 768 NM the whole basin, its coarse chart round the window; then back.
+    const [r0, rev0] = await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]);
+    await page.evaluate(() => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex < 12; k++) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
+    const g0 = await page.evaluate(() => bridge3d.frames);
+    await page.waitForFunction((f) => bridge3d.frames >= f + 2, g0, { timeout: T(10000) });
+    await page.waitForFunction(() => /768 NM/.test(document.querySelector('#ecdis-panel [data-out="range"]').textContent), null, { timeout: T(10000) });
+    const basin = await page.evaluate(() => { const w = bridge3d.area.wideChart(1500 * 1852); return { land: w.land.length > 100, lights: w.lights.every((l) => l.major) }; });
+    assert.deepEqual(basin, { land: true, lights: true });
+    assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 4);
+    await page.evaluate((r) => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex > r; k++) document.querySelector('#ecdis-panel [data-act="zoomIn"]').click(); }, r0);
+    // The range is the chart's own: neither it nor the 3D world built from it drawn again.
+    assert.deepEqual(await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]), [r0, rev0]);
     // Off Cap Bon: the frame moves there, the tiles come and the chart is drawn again; the 3D follows.
     const rev = await page.evaluate(() => bridge3d.area.chart.rev);
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; s.rebase(37.2, 11.2); });
@@ -1883,7 +1971,7 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'dover', name: 'Dover Strait', lanes: 2, ferries: 2, turns: true });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/);
     assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
     await shot(page, 'dover-bridge.png');
   });
@@ -2230,7 +2318,7 @@ try {
     }));
     assert.deepEqual(s, { area: 'gibraltar', name: 'Strait of Gibraltar', tss: 'charted', lanes: 2 });
     assert.ok(hsc >= 1, `${hsc} high-speed craft`);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);

@@ -23,6 +23,40 @@ function rig(opts) {
   const run = (s) => { for (let i = 0; i < s; i++) { clock.t += 1; dsc.step(1, MARMARA); } };
   return { dsc, clock, events, run };
 }
+test('a multiplayer seat\'s set: her AIS MMSI, and an Inmarsat mobile number under its MID; ships\' calls heard within VHF range', () => {
+  const a = createDsc({ seed: 7, at: MARMARA, areaId: 'istanbul', identity: { name: 'Sea Cat', callSign: 'TCFT0', mmsi: 271557687 } });
+  assert.equal(a.id.mmsi, '271557687');
+  assert.match(satcIdentity(7, { mmsi: 271557687 }).imn, /^4271\d{5}$/);
+  assert.notEqual(satcIdentity(7, { mmsi: 271557687 }).imo, satcIdentity(7, { mmsi: 271076206 }).imo);
+  assert.deepEqual(satcIdentity(7, {}), satcIdentity(7), 'solo: unchanged');
+  const { dsc, run } = rig();
+  const call = (dsc, at) => ({ seat: 1, from: 'SEA CAT', text: 'DSC', dsc, at });
+  const alert = { kind: 'distress', cat: 'distress', mmsi: '271557687', to: 'all', nat: 'flooding', lat: 41.2, lon: 29.1, utc: 34200 };
+  // Beyond DSC_GUIDE.shipRangeNm: not heard.
+  assert.equal(dsc.fromNet(call(alert, [MARMARA.lat + (DSC_GUIDE.shipRangeNm + 1) / 60, MARMARA.lon])), false);
+  assert.equal(dsc.rx.length, 0);
+  assert.ok(dsc.fromNet(call(alert, [41.2, 29.1])));
+  assert.equal(dsc.alarm, true);
+  assert.match(dsc.rx[0].text, /^DISTRESS 271557687 SEA CAT, FLOODING, 41°12'N 029°06'E 0930 UTC/);
+  // Its self-cancel silences the set.
+  assert.ok(dsc.fromNet(call({ ...alert, kind: 'cancel' }, [41.2, 29.1])));
+  assert.equal(dsc.alarm, false);
+  assert.equal(dsc.rx.at(-1).kind, 'cancel');
+  // An RT call on 16 heard with the set on 16, not on 12; an individual call to another MMSI not heard.
+  assert.ok(dsc.fromNet({ from: 'SEA CAT', text: 'MAYDAY RELAY', ch: 16, at: [41.2, 29.1] }));
+  dsc.setChannel(12);
+  assert.equal(dsc.fromNet({ from: 'SEA CAT', text: 'ON 16 ONLY', ch: 16, at: [41.2, 29.1] }), false);
+  assert.equal(dsc.fromNet(call({ kind: 'individual', cat: 'routine', mmsi: '271557687', to: '271000000', ch: 72 }, [41.2, 29.1])), false);
+  // Her own alert acknowledged by another ship: no more repeats, the RT on 16.
+  dsc.sendDistress('fire');
+  const sent = dsc.tx.length;
+  assert.ok(dsc.fromNet(call({ kind: 'ack', cat: 'distress', mmsi: '271557687', to: dsc.id.mmsi, of: dsc.id.mmsi }, [41.2, 29.1])));
+  assert.equal(dsc.distress.ackBy, 'SEA CAT');
+  assert.equal(dsc.channel, 16);
+  run(600);
+  assert.equal(dsc.tx.length, sent);
+});
+
 /** The first seed whose receive drill has (or has not) the coast station acknowledging. */
 function seedFor(withCs) {
   for (let seed = 1; seed < 200; seed++) {

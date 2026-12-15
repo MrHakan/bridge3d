@@ -208,7 +208,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
     if (page === 'rx') {
       const unread = dsc.rx.filter((x) => x.readAt === null).length;
       const list = dsc.rx.slice().reverse().map((m) => `<button type="button" class="dsc-rx${m.readAt === null ? ' unread' : ''}" data-dsc="msg:${m.uid}" data-category="${m.category}" data-kind="${m.kind}" aria-pressed="${m.uid === shown}">
-          <span class="dsc-dot" aria-hidden="true"></span><span class="mono">${m.utc}</span><span class="dsc-kind-tag">${m.kind === 'distress' ? 'DISTRESS' : m.kind === 'ack' ? 'ACK' : esc(m.category).toUpperCase()}</span><span class="dsc-rx-from">${esc(m.from)}</span></button>`).join('');
+          <span class="dsc-dot" aria-hidden="true"></span><span class="mono">${m.utc}</span><span class="dsc-kind-tag">${m.kind === 'distress' ? (m.relay ? 'RELAY' : 'DISTRESS') : m.kind === 'ack' ? 'ACK' : m.kind === 'cancel' ? 'CANCEL' : esc(m.category).toUpperCase()}</span><span class="dsc-rx-from">${esc(m.from)}</span></button>`).join('');
       const m = dsc.rx.find((x) => x.uid === shown);
       const acts = m && m.kind === 'distress' ? `<div class="dsc-actions dsc-rx-actions">
           ${dsc.alarm && !dsc.alarmAck ? '<button type="button" data-dsc="ack" class="dsc-btn-alarm">Silence alarm</button>' : ''}
