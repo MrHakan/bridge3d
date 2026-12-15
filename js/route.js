@@ -99,7 +99,7 @@ function onElement(el, e, n) {
 }
 
 /** Course along an element at along-distance s (deg true). */
-function courseOn(el, s) {
+export function courseOn(el, s) {
   if (el.type === 'leg') return norm360(Math.atan2(el.ue, el.un) / RAD);
   const T = el.turn;
   const a0 = Math.atan2(T.start.e - T.centre.e, T.start.n - T.centre.n) / RAD;
@@ -161,6 +161,8 @@ export function createMonitor(route) {
       wopDist: nextTurn ? toEnd : null,
       wopTime: nextTurn && sog > 0.2 ? toEnd / sog : null,
       remaining, ttg: sog > 0.2 ? remaining / sog : null,
+      // How far along the route she is (the mariner's objects' abort points are placed by it).
+      along: route.length - remaining,
       // To the waypoint at the present speed, and how many waypoints the route has after its start.
       wpTtg: sog > 0.2 ? dist / sog : null, wpCount: route.waypoints.length - 1,
       finished: m.finished, lastLeg: legIdx === route.legs.length - 1

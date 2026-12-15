@@ -63,7 +63,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.31.0';
+export const APP_VERSION = '0.32.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1692,6 +1692,12 @@ function conditions(session, targets) {
     if (r.wopTime !== null && r.wopTime < ROUTE_GUIDE.wopWarnS) out.push({ id: `wop-${r.wp}`, level: 'warning', text: `Wheel over for ${r.wpName} in ${Math.ceil(r.wopTime)} s — new course ${pad3(r.nextCourse)}°` });
     if (r.finished) out.push({ id: 'route-end', level: 'caution', text: `End of route: ${r.wpName} passed` });
     else if (r.lastLeg && r.element === 'leg' && r.dist < ROUTE_GUIDE.arrivalM) out.push({ id: 'arrival', level: 'caution', text: `Arriving at the last waypoint ${r.wpName}` });
+  }
+  // Mariner's objects (js/passage.js): no-go areas, abort points and clearing bearings, on the ECDIS position.
+  const mo = app.ecdis.monitorObjects(atFix(session), { cog: sen.cog, sog, minutes, along: r && !r.finished ? r.along : null, length: own.spec.L });
+  out.push(...mo.alerts);
+  if (app.phase === 'run' && !session.familiarise && !session.result) {
+    for (const a of mo.passed) session.record.event(session.time, 'note', `${a.name} passed: she is committed to the passage beyond it.`);
   }
   for (const w of session.warnings) out.push({ id: `rule-${w.id ?? w.text}`, level: 'caution', text: `${w.rule}: ${w.text}` });
   return out;

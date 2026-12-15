@@ -646,6 +646,77 @@ try {
     await page.keyboard.press('1');
   });
 
+  await step("mariner's objects: AUTO along the lane plan follows the safety contour; a no-go drawn by hand raises its alert and fails the route check; an abort point on the track", async () => {
+    await page.click('#c-hdg');
+    await page.keyboard.press('2');
+    await page.click('#ecdis-panel [data-act="plan"]');
+    await page.click('#ecdis-panel [data-act="planLane"]');
+    const sum = () => page.textContent('#ecdis-panel [data-out="objSum"]');
+    const contour = await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour);
+    assert.match(await sum(), new RegExp(`^AUTO \\(${contour} m safety contour\\): \\d+ no-go areas?, \\d+ abort points?, \\d+ clearing bearings?\\.$`));
+    // A deeper safety contour: AUTO draws them again, over more water.
+    const setContour = (v) => page.evaluate((v) => {
+      const f = document.querySelector('#ecdis-panel select[name="safetyContour"]');
+      f.value = String(v);
+      f.dispatchEvent(new Event('change', { bubbles: true }));
+    }, v);
+    const corners = () => page.evaluate(() => bridge3d.ecdis.state.objects.drawn.filter((o) => o.kind === 'nogo').reduce((t, g) => t + g.ring.length, 0));
+    const deeper = await page.evaluate(() => Math.max(...[...document.querySelectorAll('#ecdis-panel select[name="safetyContour"] option')].map((o) => Number(o.value)).filter((v) => v <= 30)));
+    const at = await corners();
+    await setContour(deeper);
+    assert.match(await sum(), new RegExp(`^AUTO \\(${deeper} m safety contour\\)`));
+    assert.ok(await corners() > at, `${at} → ${await corners()} corners`);
+    await setContour(contour);
+    // AUTO off: only what is drawn by hand, and nothing is.
+    await page.click('#ecdis-panel .ec-obj-head label');
+    assert.match(await sum(), /^AUTO off/);
+    assert.equal(await page.locator('#ecdis-panel [data-out="objs"] li').count(), 0);
+    // A no-go area by hand round own ship (stopped), the view panned to put her clear of the plan panel.
+    const pts = await page.evaluate(() => {
+      const st = bridge3d.ecdis.state, o = bridge3d.session.own;
+      bridge3d.session.setTelegraph(0); o.speed = 0;
+      st.follow = false; st.view.ce = o.e + 300 * st.view.scale; st.view.cn = o.n;
+      const r = document.querySelector('#ecdis-panel .ec-chart > canvas').getBoundingClientRect();
+      const [x, y] = bridge3d.ecdis.renderer.toScreen(st.view, o.e, o.n);
+      return [[-40, -40], [40, -40], [40, 40], [-40, 40], [-40, -40]].map(([dx, dy]) => [r.x + x + dx, r.y + y + dy]);
+    });
+    for (const p of pts) assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.ec-chart > canvas'), p), true, `${p} is open chart`);
+    await page.click('#ecdis-panel [data-act="objTool"][data-tool="nogo"]');
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="objTool"][data-tool="nogo"]', 'aria-pressed'), 'true');
+    for (const p of pts) await page.mouse.click(...p);
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="objTool"][data-tool="nogo"]', 'aria-pressed'), 'false');
+    assert.deepEqual(await page.evaluate(() => bridge3d.ecdis.state.objects.list.map((o) => [o.kind, o.id, o.ring.length])), [['nogo', 'NG-U1', 4]]);
+    assert.match(await page.textContent('#ecdis-panel [data-out="objs"]'), /No-go NG-U1/);
+    // She is in it: a warning.
+    await page.waitForSelector('#ecdis-panel [data-alert="nogo-in-NG-U1"].is-unack', { state: 'attached', timeout: T(5000) });
+    // The route from where she was planned starts in it or by it: the route check fails.
+    await page.click('#ecdis-panel [data-act="planCheck"]');
+    assert.match(await page.textContent('#ecdis-panel [data-out="check"]'), /Leg 1 (track|corridor) runs into no-go area NG-U1/);
+    // An abort point on the track by her.
+    await page.click('#ecdis-panel [data-act="objTool"][data-tool="abort"]');
+    await page.mouse.click(pts[0][0] + 40, pts[0][1] + 40);
+    assert.deepEqual(await page.evaluate(() => bridge3d.ecdis.state.objects.list.map((o) => o.name ?? o.id)), ['NG-U1', 'ABORT U1']);
+    // Deleted: the warning is rectified (shown until acknowledged, BAM) and the check is run again.
+    await page.click('#ecdis-panel [data-act="objDelete"][data-id="NG-U1"]');
+    await page.click('#ecdis-panel [data-act="objDelete"][data-id="AB-U1"]');
+    await page.waitForFunction(() => {
+      const a = document.querySelector('#ecdis-panel [data-alert="nogo-in-NG-U1"]');
+      return !a || a.classList.contains('is-rectified');
+    }, null, { timeout: T(5000) });
+    // Acknowledged (K takes the top one first), so the steps after it start with no alert of this one's.
+    for (let i = 0; i < 8 && await page.$('#ecdis-panel [data-alert="nogo-in-NG-U1"]'); i++) {
+      await page.focus('#ecdis-panel [data-out="plan"]');
+      await page.keyboard.press('k');
+      await page.waitForTimeout(250);
+    }
+    assert.doesNotMatch(await page.textContent('#ecdis-panel [data-out="check"]'), /no-go/);
+    await page.click('#ecdis-panel .ec-obj-head label');
+    assert.match(await sum(), /^AUTO \(/);
+    await page.evaluate(() => { bridge3d.ecdis.state.follow = true; });
+    await page.click('#ecdis-panel .ec-mode[data-act="plan"]');
+    await page.keyboard.press('1');
+  });
+
   await step('radar controls and the ECDIS radar overlay', async () => {
     await page.click('#radar-panel [data-radar="out"]');
     assert.equal(await page.evaluate(() => bridge3d.radar.state.range), 5);

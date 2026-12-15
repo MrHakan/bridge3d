@@ -279,6 +279,33 @@ it, the alarm sounds and the **Man overboard** panel opens:
   15 s, the turn, and the recovery within 30 minutes. These times, the
   leeway and the hour after which the person is lost are this exercise's guide.
 
+## Mariner's objects
+
+The passage plan's no-go areas, abort points and clearing bearings (IMO
+A.893(21)), on the ECDIS's **Route plan** under **Mariner's objects**. The ECDIS
+watches them as user-defined objects (MSC.530(106)), at the position it has (a
+spoofed GNSS fix moves them with it).
+
+| Object | Drawn | Watched |
+| --- | --- | --- |
+| No-go area | **NO-GO**: click the corners, then the first corner again (or Enter). | Inside: warning. On the look-ahead along COG: caution. A planned corridor into one fails CHECK ROUTE. |
+| Abort point | **ABORT**: click the track. | Within 0.5 NM: caution. Passing it is noted in the record. |
+| Clearing bearing | **CLR BRG**: click a light, then a point on the line beside the danger. NMT or NLT is set from the side the track is on. | Bearing the light on the danger side: warning. |
+
+- **AUTO** (a switch, on by default) draws them from the route and the safety
+  contour, again whenever either changes:
+  - No-go areas over the water shallower than the safety contour within 600 m
+    beyond the corridor: a convex outline per 1.5 km stretch and side.
+  - Abort points 1 NM before the narrowest stretches, where the water deeper than
+    the safety contour is less than 1.4 km wide across the track (up to three,
+    3 NM apart).
+  - Clearing bearings past the closest dangers, from a light about ahead or
+    astern on the leg. The whole stretch beside the danger is at least 1° inside
+    the line, and the danger is outside it.
+- The numbers are this simulator's planning guides (`PASSAGE_GUIDE` in
+  `js/passage.js`). Escape drops what is being drawn; **×** deletes an object
+  drawn by hand.
+
 ## Faults
 
 The instructor puts a fault on a ship from her card (**Inject**, and **Clear**
@@ -940,6 +967,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
+| `js/passage.js` | Mariner's objects of the passage plan: AUTO's from the route and the safety contour, the alerts, the route check (no DOM) |
 | `js/vdr.js` | The run's VDR record (JSON) and bell book (text) for the debrief's exports (no DOM) |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
