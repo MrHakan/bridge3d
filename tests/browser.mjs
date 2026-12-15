@@ -1384,9 +1384,28 @@ try {
           assert.match(await broken.textContent('#boot'), /could not start/);
           await broken.close();
         }
+        // One of its scripts does not come once (the network, not the code): the page reloads and starts.
+        // Twice within a minute: no second reload; the screen says it could not start.
+        srv.override('/index.html', null);
+        srv.override('/js/main.js', null);
+        let asked = 0;
+        srv.override('/js/route.js', (text) => (asked++ ? text : false));
+        const dropped = await ctx2.newPage();
+        dropped.on('pageerror', (e) => errs.push(`pageerror (dropped): ${e.message}`));
+        await dropped.goto(`${srv.url}?area=istanbul&seed=4&no3d=1`);
+        await ready(dropped);
+        assert.equal(await dropped.evaluate(() => performance.getEntriesByType('navigation')[0]?.type), 'reload', 'reloaded for the script');
+        assert.equal(asked, 2);
+        srv.override('/js/route.js', () => false);
+        await dropped.reload();
+        await dropped.waitForSelector('#boot[data-failed="1"]', { timeout: T(20000) });
+        assert.match(await dropped.textContent('#boot'), /could not start/);
+        srv.override('/js/route.js', null);
+        await dropped.close();
       } finally {
         srv.override('/index.html', null);
         srv.override('/js/main.js', null);
+        srv.override('/js/route.js', null);
         await ctx2.close();
       }
       assert.deepEqual(errs, []);
