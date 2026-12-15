@@ -29,7 +29,9 @@ import { REGION_GUIDE } from './regions.js';
 //    DSC call (`dsc`), with where the caller is (`at`); the host puts her MMSI and position on it.
 // 13: the radio's reach (js/gmdss/vhf.js): a `say`/`vhf` call carries the caller's power (`pw`, W) and, from
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
-export const NET_VERSION = 14;
+// 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
+// 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
+export const NET_VERSION = 15;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -41,15 +43,15 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
-  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice'
+  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam]);
 /**
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -747,6 +749,23 @@ export const encodeSound = ({ pattern, k }) => ({ p: pattern, k });
 export function decodeSound(m) {
   if (!m || typeof m !== 'object' || !BRIDGE_SIGNALS.includes(m.p) || !isInt(m.k, 0, 1e9)) return null;
   return { pattern: m.p, k: m.k };
+}
+
+/**
+ * A bridge's signal lamp keyed on or off, for the host: `on`, when on her own clock (`w`, ms: only the
+ * times between her edges count) and where it is aimed (`a`, deg true).
+ */
+export const encodeLamp = ({ on, w, a }) => ({ o: on ? 1 : 0, w: Math.round(w), a: Math.round(a) % 360 });
+export function decodeLamp(m) {
+  if (!m || typeof m !== 'object' || (m.o !== 0 && m.o !== 1) || !isInt(m.w, 0, 4e12) || !isInt(m.a, 0, 359)) return null;
+  return { on: m.o === 1, w: m.w, a: m.a };
+}
+/** A bridge's lamp, from the host to every station: ship `id` (a seat's). */
+export const encodeBeam = ({ id, ...x }) => ({ id, ...encodeLamp(x) });
+export function decodeBeam(m) {
+  if (!m || typeof m !== 'object' || !isId(m.id) || seatOf(m.id) === null) return null;
+  const l = decodeLamp(m);
+  return l && { id: m.id, ...l };
 }
 
 /** A bridge's signal, from the host to every station: ship `id` (a seat's), `pattern` from host step `k`. */

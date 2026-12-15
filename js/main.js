@@ -62,8 +62,9 @@ import { VTS_DRILLS, VTS_AREAS } from './vts.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
+import { createLamps, callsForName, lampSeen } from './lamp.js';
 
-export const APP_VERSION = '0.33.0';
+export const APP_VERSION = '0.34.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -356,6 +357,10 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.mode = MODES[opts.mode] ? opts.mode : 'training';
   app.voice = opts.voice !== false && opts.voice !== 'off';
   app.coach = createCoach();
+  lampKey(false);
+  app.lamps = createLamps({ onRead: lampRead });
+  // The 3D view shows the lamps from the session's (js/view3d.js).
+  session.lamps = app.lamps;
   app.spoken = 0;
   app.routeStats = newRouteStats();
   app.debriefPaused = null;
@@ -785,6 +790,12 @@ function bindConning() {
     if (b) anchorOrder(b.dataset.anchor);
   });
   $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
+  // The signal lamp: lit while the button is held.
+  const lampBtn = $('#btn-lamp');
+  lampBtn.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { lampBtn.setPointerCapture?.(ev.pointerId); lampKey(true); } });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) lampBtn.addEventListener(t, () => lampKey(false));
+  lampBtn.addEventListener('keydown', (ev) => { if ((ev.key === ' ' || ev.key === 'Enter') && !ev.repeat) { ev.preventDefault(); ev.stopPropagation(); lampKey(true); } });
+  lampBtn.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); lampKey(false); } });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
     if (b && app.session && !app.session.result) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
@@ -878,6 +889,64 @@ function fogProgrammeKey() {
 }
 
 /** Takes the true bearing of the view's centre, as with a bearing repeater. */
+/* ── Signal lamp (js/lamp.js) ───────────────────────────────────────────── */
+
+/** Where her lamp is aimed: where the bridge looks (the 3D view), else ahead. */
+function lampAim() {
+  const s = app.session, v = app.view3d;
+  if (!s) return 0;
+  return norm360(s.own.heading + (v && !v.failed ? v.look.yaw : 0));
+}
+
+/** Her lamp keyed on or off (the key or the button held): to the other bridges in multiplayer. */
+function lampKey(on) {
+  const s = app.session, lamps = app.lamps;
+  if (!lamps) return false;
+  if (on && (!s || s.result || s.paused)) return false;
+  const edge = lamps.key(on, performance.now() / 1000, lampAim());
+  const btn = $('#btn-lamp');
+  if (btn) { if (lamps.own.on) btn.dataset.lit = ''; else delete btn.dataset.lit; }
+  if (edge && app.net) (app.net.host ?? app.net.station)?.lamp(edge);
+  return true;
+}
+
+/** A sending read: hers (what she keyed, as it reads) or another ship's she saw. */
+function lampRead(r) {
+  const s = app.session;
+  if (!s) return;
+  const words = r.steady ? 'a steady light' : r.text ? r.text : `${r.code} (no letters)`;
+  let line;
+  if (r.kind === 'sent') {
+    line = `Lamp sent: ${words}`;
+    if (!r.steady && callsForName(r.text)) lampAnswer(s);
+  } else {
+    const rel = norm360(r.brg - s.own.heading);
+    const side = rel < 5 || rel > 355 ? 'ahead' : rel > 175 && rel < 185 ? 'astern' : rel < 180 ? `${rel.toFixed(0)}° to starboard` : `${(360 - rel).toFixed(0)}° to port`;
+    line = r.steady ? `A light to attract attention, bearing ${r.brg.toFixed(0).padStart(3, '0')}° (${side})` : `Lamp seen bearing ${r.brg.toFixed(0).padStart(3, '0')}° (${side}): ${words}`;
+  }
+  const out = $('#lamp-rx');
+  if (out) { out.textContent = line; out.dataset.kind = r.kind; }
+  if (!s.familiarise && !s.result) s.record.event(s.time, 'note', line, { id: 'lamp' });
+  if (r.kind === 'seen') status(line);
+}
+
+/** A ship of the traffic in her lamp's beam answers a call for her name, a few seconds on, with her own. */
+function lampAnswer(s) {
+  const lamps = app.lamps, own = s.own;
+  const lamp = { e: own.e, n: own.n, aim: lamps.own.aim };
+  const ctx = { day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 };
+  let best = null, bestD = Infinity;
+  for (const t of s.traffic.ships) {
+    if (t.alive === false || t.seat !== undefined || !t.spec?.name) continue;
+    if (lampSeen(lamp, t, ctx) < 0.3) continue;
+    const d = Math.hypot(t.e - own.e, t.n - own.n);
+    if (d < bestD) { best = t; bestD = d; }
+  }
+  if (!best) return;
+  const aim = norm360(Math.atan2(own.e - best.e, own.n - best.n) * 180 / Math.PI);
+  lamps.play(best, `DE ${best.spec.name}`, performance.now() / 1000 + 4, aim);
+}
+
 function takeBearing() {
   const s = app.session, v = app.view3d;
   if (!s || !v || v.failed) return;
@@ -944,6 +1013,7 @@ function keyHints() {
     ['[data-fog="anchor"]', () => `At anchor: ${programmeWords(PROGRAMMES.anchor)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
+    ['#btn-lamp', () => `Signal lamp: hold to key it in Morse (${keysIn('lamp')}), aimed where the bridge looks`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
   for (const [el, f] of keyTitled) el.title = f();
   $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
@@ -1054,6 +1124,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
       case 'talk': if (!ptt(true)) return false; break;
+      case 'lamp': if (!lampKey(true)) return false; break;
       case 'cancelTrack': cancelTrack(all); break;
       case 'pause':
       case 'warpDown':
@@ -1128,7 +1199,7 @@ function bindKeys(win = window) {
     if (ev.target.closest('.ec-settings') && action !== 'ack' && action !== 'silence') return;
     if (!ev.repeat) down.set(held(ev), action);
     // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
-    if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme' || action === 'talk') && ev.repeat) { ev.preventDefault(); return; }
+    if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme' || action === 'talk' || action === 'lamp') && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
     if (action === 'help' && win !== window) { ev.preventDefault(); showHelpIn(win); return; }
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
@@ -1139,11 +1210,12 @@ function bindKeys(win = window) {
     down.delete(k);
     // The VHF's talk key let go: her set listens again.
     if (a === 'talk') ptt(false);
+    if (a === 'lamp') lampKey(false);
     const st = app.session?.steering;
     if (st && st.mode === 'nfu' && (a === 'port' || a === 'stbd')) st.tiller = 0;
   };
   win.addEventListener('keyup', letGo);
-  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; if (app.net?.talk?.keyed) ptt(false); });
+  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; if (app.net?.talk?.keyed) ptt(false); lampKey(false); });
   // The page hidden (another app, a phone's home screen) with the talk key down: her set listens again.
   win.document.addEventListener('visibilitychange', () => { if (win.document.hidden && app.net?.talk?.keyed) ptt(false); });
 }
@@ -1935,6 +2007,10 @@ function frame() {
     speakNew(s);
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
+  if (app.lamps) {
+    if (app.lamps.own.on) app.lamps.aim(lampAim());
+    app.lamps.step(now / 1000, { own: s.own, day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
+  }
   if (showEcdis || consoleDraw) {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
@@ -2604,6 +2680,8 @@ function radioOn(net, s) {
   net.talk?.close();
   net.talk = end.voice ? createVoice({ send: (b) => { if (app.net === net) end.talk({ ...b, at: [s.dsc.nav.lat, s.dsc.nav.lon] }); }, onState: () => paintAir() }) : null;
   if (net.talk && !net.voiceOn) { net.voiceOn = true; net.offs.push(end.on('voice', (m) => hearVoice(m))); }
+  // Other bridges' signal lamps, edge by edge (js/lamp.js shows and reads them).
+  if (!net.lampOn) { net.lampOn = true; net.offs.push(end.on('lamp', (m) => app.lamps?.remote(m.ship, m, performance.now() / 1000))); }
   paintAir();
 }
 

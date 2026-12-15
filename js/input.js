@@ -21,6 +21,7 @@ export const ACTIONS = Object.freeze([
   { id: 'stop', group: 'Engine', label: 'Telegraph to Stop', keys: [] },
   { id: 'fogProgramme', group: 'Signals', label: 'Fog signal programme: the next (off, making way, stopped, at anchor)', keys: ['f'] },
   { id: 'whistle', group: 'Signals', label: 'Whistle: one prolonged blast (Shift: one short blast)', keys: ['g'] },
+  { id: 'lamp', group: 'Signals', label: 'Signal lamp: hold to key it (Morse), aimed where the bridge looks', keys: ['y'] },
   { id: 'lookPort', group: 'Lookout', label: 'Look 15° to port', keys: ['q'] },
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
