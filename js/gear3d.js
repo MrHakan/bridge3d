@@ -25,6 +25,7 @@
 
 import { LIGHT_COLOURS } from './colreg/lights.js';
 import { NM } from './colreg/sim-core.js';
+import { nearGlow } from './near-glow.js';
 
 const RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -328,10 +329,10 @@ export function createGearVisual(THREE, parent, { glowTexture, lite = false } = 
 
   // Camera-facing additive glow billboards for all lit dan buoys in 1 draw call.
   const danGlowGeo = track(new THREE.PlaneGeometry(1, 1));
-  const danGlowMat = track(new THREE.MeshBasicMaterial({
+  const danGlowMat = track(nearGlow(new THREE.MeshBasicMaterial({
     map: glowTexture, color: 0xffffff, transparent: true,
-    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false
-  }));
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+  })));
   const danGlowMesh = new THREE.InstancedMesh(danGlowGeo, danGlowMat, MAX_DANS);
   danGlowMesh.name = 'gear-dan-glows';
   danGlowMesh.frustumCulled = false;

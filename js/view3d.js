@@ -12,6 +12,7 @@
 import { initScene } from './colreg/scene.js';
 import { buildWorld } from './colreg/sim-world.js';
 import { buildAids } from './aids3d.js';
+import { nearGlow } from './near-glow.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
@@ -255,10 +256,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!entry) return;
     const L = v.ship.spec.L;
     for (const def of mountLights(entry, v.built.mounts)) {
-      const mat = new THREE.SpriteMaterial({
+      const mat = nearGlow(new THREE.SpriteMaterial({
         map: glowTexture, color: LIGHT_COLOURS[def.colour] ?? LIGHT_COLOURS.white, transparent: true,
-        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, opacity: 0
-      });
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0
+      }));
       const sprite = new THREE.Sprite(mat);
       sprite.position.fromArray(def.pos);
       sprite.renderOrder = 11;
@@ -1038,6 +1039,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       } : {})
     });
     world = buildWorld(THREE, scenario, { lite: scene.lite, glowTexture, materials });
+    // The shared world's beacon glows, hidden by the wheelhouse like the rest (js/near-glow.js).
+    for (const b of world.beacons ?? []) if (b.sprite) nearGlow(b.sprite.material);
     const newTerrain = world.group.getObjectByName('terrain');
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);

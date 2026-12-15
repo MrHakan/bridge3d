@@ -197,6 +197,32 @@ try {
       assert.equal(result.lite, lite);
       await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
+      // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
+      const glow = await page.evaluate(() => {
+        const v = bridge3d.view3d, { THREE, scene, camera, renderer } = v.scene;
+        const cabin = scene.getObjectByName('wheelhouse'), origin = camera.position.clone();
+        const aim = (x) => cabin.localToWorld(new THREE.Vector3(x, 0, 1)).sub(origin).normalize();
+        const lights = v.aids.lights.slice(0, 2);
+        const keep = lights.map((l) => [l.sprite.visible, l.sprite.material.opacity, l.sprite.scale.x]);
+        const gl = renderer.getContext(), size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const shine = (sprite) => {
+          const q = sprite.position.clone().project(camera);
+          const x = Math.round((q.x + 1) / 2 * size.x), y = Math.round((q.y + 1) / 2 * size.y), px = new Uint8Array(4);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px[0] + px[1] + px[2];
+        };
+        for (const [i, l] of lights.entries()) {
+          l.sprite.position.copy(origin).addScaledVector(aim(0.86 / 2.06 + (i ? 0.12 : 0)), 1500);
+          l.sprite.visible = true;
+          l.sprite.material.opacity = 1;
+          l.sprite.scale.setScalar(40);
+        }
+        renderer.render(scene, camera);
+        const out = lights.map((l) => shine(l.sprite));
+        lights.forEach((l, i) => { [l.sprite.visible, l.sprite.material.opacity] = keep[i]; l.sprite.scale.setScalar(keep[i][2]); });
+        return out;
+      });
+      assert.ok(glow[1] > 200 && glow[0] < 80, `glow hidden by the mullion, shown in the pane: ${glow}`);
       counts.push(result);
       await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });
