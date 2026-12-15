@@ -1891,6 +1891,15 @@ try {
     await page.click('#replay-events li[data-kind="alert"] .jump');
     const at = await page.textContent('#replay-clock');
     assert.notEqual(at, await page.evaluate((m) => { const s = Math.round(m); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':'); }, max));
+    // The VDR record and the bell book download.
+    const [vdr] = await Promise.all([page.waitForEvent('download'), page.click('[data-vdr-export="json"]')]);
+    assert.match(vdr.suggestedFilename(), /-vdr\.json$/);
+    const rec = JSON.parse(readFileSync(await vdr.path(), 'utf8'));
+    assert.equal(rec.format, 'bridge3d-vdr');
+    assert.ok(rec.samples.length > 50 && rec.events.some((e) => e.kind === 'alert'), `${rec.samples.length} samples`);
+    const [bell] = await Promise.all([page.waitForEvent('download'), page.click('[data-vdr-export="bell"]')]);
+    assert.match(bell.suggestedFilename(), /-bell-book\.txt$/);
+    assert.match(readFileSync(await bell.path(), 'utf8'), /^BELL BOOK {2}[\s\S]*\(run start\)/);
     await page.click('#replay-play');
     assert.equal(await page.getAttribute('#replay-play', 'aria-pressed'), 'true');
     await page.waitForFunction((a) => document.querySelector('#replay-clock').textContent !== a, at, { timeout: T(5000) })

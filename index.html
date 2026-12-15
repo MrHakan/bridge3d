@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.30.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.31.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.30.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.31.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -846,6 +846,14 @@
             <button type="button" data-voyage-export="txt" title="Her log: ports, encounters, weather, reports and incidents in UTC">Export log (text)</button>
           </div>
           <p id="voyage-export-msg" class="fine" role="status" hidden></p>
+        </section>
+        <section class="debrief-sec" id="vdr-sec">
+          <h3>Voyage data recorder</h3>
+          <p class="fine">The run as a VDR keeps it (position, heading, speeds, helm and rudder, engine orders, UKC, the ships about her, alarms and notes, in UTC), and the bell book of engine orders.</p>
+          <div class="actions">
+            <button type="button" data-vdr-export="json" title="Every sample and event of the run, in UTC, as JSON">Export VDR (JSON)</button>
+            <button type="button" data-vdr-export="bell" title="Each engine order with its time (UTC), speed and position">Bell book (text)</button>
+          </div>
         </section>
         <section class="debrief-sec">
           <h3>Events</h3>
