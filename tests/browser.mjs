@@ -1827,6 +1827,18 @@ try {
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 8, `chart colours ${chart.colours}`);
     await shot(page, 'med-bridge.png');
+    // The overview ranges: out to 768 NM the whole basin, its coarse chart round the window; then back.
+    const [r0, rev0] = await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]);
+    await page.evaluate(() => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex < 12; k++) document.querySelector('#ecdis-panel [data-act="zoomOut"]').click(); });
+    const g0 = await page.evaluate(() => bridge3d.frames);
+    await page.waitForFunction((f) => bridge3d.frames >= f + 2, g0, { timeout: T(10000) });
+    await page.waitForFunction(() => /768 NM/.test(document.querySelector('#ecdis-panel [data-out="range"]').textContent), null, { timeout: T(10000) });
+    const basin = await page.evaluate(() => { const w = bridge3d.area.wideChart(1500 * 1852); return { land: w.land.length > 100, lights: w.lights.every((l) => l.major) }; });
+    assert.deepEqual(basin, { land: true, lights: true });
+    assert.ok((await canvasStats(page, '#ecdis-panel canvas')).colours > 4);
+    await page.evaluate((r) => { for (let k = 0; k < 20 && bridge3d.ecdis.state.rangeIndex > r; k++) document.querySelector('#ecdis-panel [data-act="zoomIn"]').click(); }, r0);
+    // The range is the chart's own: neither it nor the 3D world built from it drawn again.
+    assert.deepEqual(await page.evaluate(() => [bridge3d.ecdis.state.rangeIndex, bridge3d.area.chart.rev]), [r0, rev0]);
     // Off Cap Bon: the frame moves there, the tiles come and the chart is drawn again; the 3D follows.
     const rev = await page.evaluate(() => bridge3d.area.chart.rev);
     await page.evaluate(() => { const s = bridge3d.session; s.paused = true; s.rebase(37.2, 11.2); });

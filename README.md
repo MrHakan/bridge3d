@@ -788,7 +788,10 @@ free sailing from Gibraltar or off Marseille, Malta, Heraklion, Çanakkale or
 Port Said with no waypoint to reach. The chart is drawn round her as she goes: GEBCO's 15″
 depths in one-degree tiles fetched for the waters near her (`data/med/`, some
 9 MB in all, cached as they come), a 1′ overview of the basin for the longer
-ranges, and the coast's major lights from OpenStreetMap. Her frame moves with
+ranges, and the coast's major lights from OpenStreetMap. Its ECDIS goes past
+24 NM to the overview ranges, 48 to 768 NM: the 768 NM range shows the basin
+at once, its coarse chart drawn round the tiles' window, only the major
+lights from 48 NM and no lights past 96 NM. Her frame moves with
 her, as in the open sea, so a passage of days keeps its precision. It is a
 shared sea too: a multiplayer exercise there runs on the host's voyage, each
 station moving its own frame with its own ship while every position on the wire
