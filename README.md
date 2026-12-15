@@ -719,8 +719,9 @@ trainee on her own bridge and every ship in the others' traffic.
   or the set's RT page). One ship talks on a channel at a time, for a minute
   at most (then she is off the air for two seconds). Every other
   ship's set on that channel within reach hears her through a VHF
-  loudspeaker: clear to 60 % of the reach, hissing nearer its edge. The
-  microphone is asked for at the first press and is not used otherwise.
+  loudspeaker: clear to 60 % of the reach, hissing nearer its edge. Now and
+  then the air breaks in: a crackle, or a word lost (more often near the edge
+  of the reach). The microphone is asked for at the first press and is not used otherwise.
   Voice goes over a direct link (*Internet* or *This browser*), not over the
   relays.
 - **VHF reach.** It goes about as far as the two antennas see each other
@@ -730,6 +731,15 @@ trainee on her own bridge and every ship in the others' traffic.
   further: a container ship reaches one like her at some 32 NM, a ferry 26, a
   tug 12, a motor boat 11, and a container ship hears a motor boat at about
   21. At 1 W the reach is under half (the fourth root of 1/25).
+- **VHF in the weather.** Rain and fog hardly dim a VHF wave, but the weather
+  still tells on the air. Rain striking an antenna charges it (precipitation
+  static): more hiss and crackle, so a weak call is lost sooner (rain cuts the
+  reach by 6 %, heavy rain by 15 %). A rough sea hides a low antenna in the
+  troughs: a motor boat's reach falls by some 15 %, a ship's hardly; and in a
+  seaway a weak call fades and swells as the ships roll. Under the temperature
+  inversion that brings sea fog the wave bends a little further round the
+  curve of the sea (fog +8 %, haze +4 %). An instructor's weather inject
+  changes the air at once.
 - **GMDSS.** Each ship's VHF DSC set is on the air with her AIS MMSI (and
   Inmarsat-C numbers of her own). Her DSC calls and distress alerts, and what
   she says on the set's RT, are heard by every other ship's set within VHF reach:

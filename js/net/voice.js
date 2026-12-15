@@ -6,18 +6,27 @@
    the exercise's host, which passes them on (js/net/session.js). What other
    ships say comes out as a VHF set's loudspeaker does: the voice band only,
    a hiss that rises as the caller nears the edge of her reach
-   (js/gmdss/vhf.js), and the squelch's tail when she lets go. One set
+   (js/gmdss/vhf.js), and the squelch's tail when she lets go. Now and then
+   the air breaks in: a crackle (often in rain: precipitation static), a
+   word lost (often near the edge of the reach), a call that fades and
+   swells as the ships roll in a seaway (js/gmdss/vhf.js `vhfAir`). One set
    talks or listens, not both: while she transmits she hears nothing.
    ========================================================================== */
 
 import { VOICE_RATE, encodeBlock, decodeBlock, toBase64, fromBase64 } from './adpcm.js';
+import { VHF_WEATHER } from '../gmdss/vhf.js';
 
 export const VOICE_GUIDE = Object.freeze({
   txMaxS: 60,    // the key held this long lets go by itself: a stuck key does not hold the channel (this simulator's)
   micIdleS: 30,  // the microphone let go this long after the last call (the browser's mic light goes out)
   leadS: 0.15,   // what is heard waits this long first, for the blocks' jitter on the link
   gapS: 0.5,     // no block for this long: the call is over (its last one lost)
-  tailS: 0.16    // the squelch's tail at a call's end
+  tailS: 0.16,   // the squelch's tail at a call's end
+  // A word lost: per second heard, in fair air and more near the edge of the reach (and in a seaway),
+  // and how long (s). This simulator's.
+  dropPerS: 1 / 90, dropEdgePerS: 0.25, dropRollPerS: 0.05, dropS: [0.08, 0.25],
+  // A crackle: a few clicks this far apart (s); stronger the weaker the call.
+  clicks: [3, 7], clickGapS: [0.015, 0.06]
 });
 
 /**
@@ -25,7 +34,7 @@ export const VOICE_GUIDE = Object.freeze({
  * @param {(block:{ch:number, n:number, a:string, pw:number, e:boolean}) => void} o.send  a block on the air
  * @param {(state:{tx:boolean, rx:{seat:number, from:string, ch:number, q:number}|null, error:string|null}) => void} [o.onState]
  */
-export function createVoice({ send, onState = () => {}, workletUrl = new URL('./voice-worklet.js', import.meta.url).href }) {
+export function createVoice({ send, onState = () => {}, workletUrl = new URL('./voice-worklet.js', import.meta.url).href, random = Math.random }) {
   let ctx = null, mic = null, node = null, sink = null, input = null, opening = null, keyed = false, call = null;
   let txTimer = 0, idleTimer = 0, noise = null, closed = false, presses = 0;
   const streams = new Map();
@@ -161,39 +170,73 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     const curve = new Float32Array(256);
     for (let i = 0; i < 256; i++) { const x = i / 127.5 - 1; curve[i] = Math.tanh(1.8 * x) / Math.tanh(1.8); }
     drive.curve = curve;
-    const voice = c.createGain(), hiss = c.createGain();
+    const voice = c.createGain(), hiss = c.createGain(), crackle = c.createGain();
     hiss.gain.value = 0;
+    crackle.gain.value = 0;
     const src = c.createBufferSource();
     src.buffer = hissBuffer(c); src.loop = true;
     src.connect(hiss);
+    src.connect(crackle);
     voice.connect(drive);
     hiss.connect(drive);
+    crackle.connect(drive);
     drive.connect(hp).connect(lp).connect(c.destination);
     src.start();
-    return { voice, hiss, src, out: lp };
+    return { voice, hiss, crackle, src, out: lp };
+  }
+
+  const between = ([a, b]) => a + random() * (b - a);
+
+  /**
+   * What the air does to a block from `t` for `d` s heard at `q` in the weather's `air`: the roll's fade,
+   * now and then a crackle or a word lost. Before the block plays; `s.quietTo`: a word lost runs to then.
+   */
+  function onAir(s, t, d, q, air) {
+    const sp = s.sp, weak = 1 - q;
+    const hiss = 0.03 + 0.5 * weak ** 1.5 + (air?.hiss ?? 0);
+    // The roll: a clear call hardly shows it, a weak one fades with it.
+    const depth = (air?.fade ?? 0) * (0.3 + 0.7 * weak);
+    const roll = 1 - depth * (0.5 + 0.5 * Math.sin((2 * Math.PI * t) / VHF_WEATHER.rollS));
+    if (t >= s.quietTo) {
+      sp.hiss.gain.setTargetAtTime(hiss, t, 0.05);
+      sp.voice.gain.setTargetAtTime((0.5 + 0.5 * q) * roll, t, 0.05);
+    }
+    const G = VOICE_GUIDE;
+    if (random() < d * (G.dropPerS + G.dropEdgePerS * weak ** 2 + G.dropRollPerS * (air?.fade ?? 0))) {
+      const at = t + random() * d, len = between(G.dropS);
+      sp.voice.gain.setTargetAtTime(0.05, at, 0.01);
+      sp.hiss.gain.setTargetAtTime(0.35, at, 0.01);
+      sp.voice.gain.setTargetAtTime((0.5 + 0.5 * q) * roll, at + len, 0.03);
+      sp.hiss.gain.setTargetAtTime(hiss, at + len, 0.03);
+      s.quietTo = at + len + 0.05;
+    }
+    if (random() < d * (air?.crackle ?? VHF_WEATHER.crackle.none) * (1 + 2 * weak)) {
+      let at = t + random() * d;
+      const n = Math.round(between(G.clicks));
+      for (let i = 0; i < n; i++) {
+        sp.crackle.gain.setValueAtTime((0.4 + 0.6 * random()) * (0.5 + 0.5 * weak), at);
+        sp.crackle.gain.setTargetAtTime(0, at + 0.003, 0.006);
+        at += between(G.clickGapS);
+      }
+    }
   }
 
   /**
    * A block of another ship's voice her set hears (`q`: how well, 0–1, js/gmdss/vhf.js `vhfSignal`), with
-   * who it is (`seat`, `from`) and its channel.
+   * who it is (`seat`, `from`) and its channel; `air`: the weather on the air (js/gmdss/vhf.js `vhfAir`).
    */
-  function hear(m, q) {
+  function hear(m, q, air = null) {
     if (closed || keyed || !(q > 0)) return false;
     const bytes = fromBase64(m.a);
     if (!bytes || bytes.length < 4) return false;
     const c = context();
     let s = streams.get(m.seat), fresh = false;
-    if (!s) { s = { next: 0, sp: null, end: 0 }; streams.set(m.seat, s); fresh = true; }
+    if (!s) { s = { next: 0, sp: null, end: 0, quietTo: 0 }; streams.set(m.seat, s); fresh = true; }
     // No sound until a gesture has let the page play it: what comes before is not piled up for later.
     const live = c.state === 'running';
     if (live && !s.sp) s.sp = speaker(c);
     const pcm = decodeBlock(bytes);
     const t0 = c.currentTime;
-    if (s.sp) {
-      // The hiss: faint on a clear call, as loud as the voice at the edge of her reach.
-      s.sp.hiss.gain.setTargetAtTime(0.03 + 0.5 * (1 - q) ** 1.5, t0, 0.05);
-      s.sp.voice.gain.setTargetAtTime(0.5 + 0.5 * q, t0, 0.05);
-    }
     if (pcm.length && s.sp && live) {
       const buf = c.createBuffer(1, pcm.length, VOICE_RATE);
       const d = buf.getChannelData(0);
@@ -203,6 +246,8 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
       src.connect(s.sp.voice);
       // Behind by more than a block: start again from now (a late burst would pile up the delay).
       if (s.next < t0 + 0.02 || s.next > t0 + VOICE_GUIDE.leadS + 0.3) s.next = t0 + VOICE_GUIDE.leadS;
+      // The hiss (faint on a clear call, as loud as the voice at the edge of her reach) and the air.
+      onAir(s, s.next, buf.duration, q, air);
       src.start(s.next);
       s.next += buf.duration;
     }
@@ -226,6 +271,8 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
       sp.voice.gain.cancelScheduledValues(t);
       sp.voice.gain.setValueAtTime(0, t);
       sp.hiss.gain.cancelScheduledValues(t);
+      sp.crackle.gain.cancelScheduledValues(t);
+      sp.crackle.gain.setValueAtTime(0, t);
       if (tail) {
         sp.hiss.gain.setValueAtTime(0.35, t);
         sp.hiss.gain.setValueAtTime(0, t + VOICE_GUIDE.tailS);

@@ -24,7 +24,7 @@ import { mulberry32 } from '../colreg/sim-core.js';
 import { satcIdentity, satcDate } from './satc.js';
 import { MED_SERVICES, MED_CASUALTY, medWatch, medReaches } from './med-services.js';
 import { medServiceKey } from './navtex.js';
-import { VHF_GUIDE, vhfPower, vhfSignal } from './vhf.js';
+import { VHF_GUIDE, vhfPower, vhfSignal, vhfAir } from './vhf.js';
 
 export const DSC_GUIDE = Object.freeze({
   holdS: 3,                   // the distress key held (ITU-R M.493: at least 3 s)
@@ -143,10 +143,12 @@ export function parseHhmm(text) {
  * @param {number} [o.workCh]  the VTS sector's channel she is on in the drills (js/vts.js)
  * @param {object} [o.identity]  a multiplayer seat's name and call sign
  * @param {number} [o.antennaM]  how high her VHF antennas are above the sea (m): her air draught
+ * @param {() => object|null} [o.weather]  the weather where she is now (js/gmdss/vhf.js `vhfAir`'s ids)
  */
 export function createDsc({
   seed = 1, mode = 'off', at, areaId = '', casualtyAt = null, utc0 = 9.5 * 3600, workCh = 12,
-  record = null, clock = () => 0, over = () => false, identity = {}, antennaM = VHF_GUIDE.antennaM
+  record = null, clock = () => 0, over = () => false, identity = {}, antennaM = VHF_GUIDE.antennaM,
+  weather = () => null
 }) {
   const rng = mulberry32((seed ^ 0xd5c1) >>> 0);
   const between = ([a, b]) => a + rng() * (b - a);
@@ -182,7 +184,7 @@ export function createDsc({
     alarm: false, alarmAck: false,
     rev: 0,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
-    setChannel, setPower, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step, fromNet, signal,
+    setChannel, setPower, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step, fromNet, signal, air,
     // What she sends goes to these too (js/vts.js listens for its reports), and they can be heard through `hear`.
     listeners: [], hear: null, vtsTemplate: null, vtsLabel: null,
     // A multiplayer exercise's radio (js/main.js): what she sends on the air ({ text, ch, pw } or { text, dsc, pw }).
@@ -331,7 +333,13 @@ export function createDsc({
   function signal({ at, ah, pw, ch } = {}) {
     if (over() || !Array.isArray(at) || at.length !== 2) return 0;
     if (ch !== undefined && ch !== dsc.channel) return 0;
-    return vhfSignal(distNm({ lat: at[0], lon: at[1] }, dsc.nav), ah, dsc.antennaM, pw);
+    return vhfSignal(distNm({ lat: at[0], lon: at[1] }, dsc.nav), ah, dsc.antennaM, pw, air());
+  }
+
+  /** The air her set is on in the weather where she is (js/gmdss/vhf.js `vhfAir`); none without one. */
+  function air() {
+    const w = weather();
+    return w ? vhfAir(w) : null;
   }
 
   /** A call on the RT channel she transmits: on 16, the set and the run listen for what it is. */

@@ -8,7 +8,7 @@ import { createSession, airDraught } from '../js/sim.js';
 import { makeShipSpec } from '../js/colreg/sim-core.js';
 import { mulberry32 } from '../js/colreg/sim-core.js';
 import { OWN_SHIPS } from '../js/fleet.js';
-import { VHF_GUIDE, vhfRangeNm, vhfSignal, vhfPower } from '../js/gmdss/vhf.js';
+import { VHF_GUIDE, VHF_WEATHER, vhfRangeNm, vhfSignal, vhfPower, vhfAir } from '../js/gmdss/vhf.js';
 import { createDsc } from '../js/gmdss/dsc.js';
 import { VOICE_BLOCK, encodeBlock, decodeBlock, toBase64, fromBase64, blockBytes } from '../js/net/adpcm.js';
 import { encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeSay, decodeSay, encodeVhf, decodeVhf, VOICE_B64_MAX, MSG, NET_VERSION } from '../js/net/codec.js';
@@ -275,8 +275,8 @@ test('multiplayer VHF voice: a ship talks on one channel at a time, and not for 
 
 /** Just enough of Web Audio and the microphone for js/net/voice.js, recording what it does. */
 function fakeAudio() {
-  const log = { started: 0, contexts: [], tracks: [], gum: [] };
-  const param = () => ({ value: 1, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} });
+  const log = { started: 0, contexts: [], tracks: [], gum: [], gains: [] };
+  const param = () => { const p = { value: 1, ev: [], setTargetAtTime(v, t) { p.ev.push(['T', v, t]); }, setValueAtTime(v, t) { p.ev.push(['V', v, t]); }, cancelScheduledValues() {} }; return p; };
   const node = (extra = {}) => ({ connect(n) { return n; }, disconnect() {}, ...extra });
   class Ctx {
     constructor() { this.state = 'suspended'; this.currentTime = 0; this.sampleRate = 48000; this.destination = node(); log.contexts.push(this); this.audioWorklet = { addModule: async () => {} }; }
@@ -284,7 +284,7 @@ function fakeAudio() {
     close() { this.state = 'closed'; return Promise.resolve(); }
     createBiquadFilter() { return node({ frequency: param() }); }
     createWaveShaper() { return node(); }
-    createGain() { return node({ gain: param() }); }
+    createGain() { const g = node({ gain: param() }); log.gains.push(g); return g; }
     createBuffer(c, len, rate) { const d = new Float32Array(len); return { duration: len / rate, getChannelData: () => d }; }
     createBufferSource() { return node({ start() { log.started++; }, stop() {} }); }
     createMediaStreamSource() { return node(); }
@@ -382,4 +382,78 @@ test('multiplayer VHF window: a call goes out from where her ship is; a ship out
   // The instructor's voice after her run: not on the air.
   x.hs.result = { kind: 'ended', text: 'Ended.' };
   assert.equal(x.host.talk({ ch: 16, n: 0, a: toBase64(encodeBlock(new Int16Array(VOICE_BLOCK))), pw: 25 }), false);
+});
+
+test('VHF in the weather: rain\'s static shortens the reach, a rough sea hides a low antenna, a fog\'s inversion carries further', () => {
+  const mast = antenna('container'), low = antenna('motorboat');
+  const fair = vhfAir();
+  // Fair weather: a standard atmosphere's reach, within a per cent.
+  assert.ok(Math.abs(vhfRangeNm(mast, mast, 25, fair) / vhfRangeNm(mast, mast) - 1) < 0.01);
+  assert.ok(Math.abs(vhfRangeNm(low, low, 25, fair) / vhfRangeNm(low, low) - 1) < 0.02);
+  // A rough sea: a motor boat's antenna goes in the troughs, a ship's mast hardly.
+  const rough = vhfAir({ sea: 'rough' });
+  const lost = (h) => 1 - vhfRangeNm(h, h, 25, rough) / vhfRangeNm(h, h);
+  assert.ok(lost(low) > 0.1, `motor boat ${lost(low)}`);
+  assert.ok(lost(mast) < 0.03, `container ${lost(mast)}`);
+  assert.ok(rough.fade > vhfAir({ sea: 'moderate' }).fade && fair.fade === 0, 'the roll fades a call in a seaway');
+  // Rain: the static buries the edge of the reach sooner, and hisses and crackles.
+  const rain = vhfAir({ precip: 'rain' }), heavy = vhfAir({ precip: 'heavy' });
+  assert.ok(vhfRangeNm(mast, mast, 25, heavy) < vhfRangeNm(mast, mast, 25, rain) && vhfRangeNm(mast, mast, 25, rain) < vhfRangeNm(mast, mast, 25, fair));
+  assert.ok(heavy.hiss > rain.hiss && rain.hiss > fair.hiss && fair.hiss === 0);
+  assert.ok(heavy.crackle > rain.crackle && rain.crackle > fair.crackle && fair.crackle > 0, 'a crackle now and then even in fair weather');
+  // Sea fog under an inversion: a little further. A fog bank only once it has closed in.
+  assert.ok(vhfAir({ visibility: 'fog' }).reach > 1 && vhfAir({ visibility: 'haze' }).reach > 1);
+  assert.equal(vhfAir({ visibility: 'bank' }).reach, 1);
+  assert.equal(vhfAir({ visibility: 'bank', foggy: true }).reach, VHF_WEATHER.inversion.fog);
+  // Her set hears in the weather where she is now.
+  let w = { sea: 'calm', precip: 'none', visibility: 'clear' };
+  const d = createDsc({ seed: 3, at: { lat: 40, lon: 28 }, antennaM: mast, weather: () => w });
+  const reach = vhfRangeNm(mast, mast, 25, vhfAir(w));
+  const at = [40 + (reach * 0.9) / 60, 28];
+  assert.ok(d.signal({ at, ah: mast, pw: 25 }) > 0, 'heard in fair weather');
+  w = { ...w, precip: 'heavy' };
+  assert.equal(d.signal({ at, ah: mast, pw: 25 }), 0, 'not in heavy rain');
+  assert.equal(d.air().hiss, VHF_WEATHER.rainHiss.heavy);
+  // A run's set follows the run's weather (an instructor's inject).
+  const s = createSession(istanbul, { ...OPTS, sea: 'calm' });
+  assert.equal(s.dsc.air().waveM, VHF_WEATHER.waveM.calm);
+  assert.ok(s.setWeather({ sea: 'rough', precip: 'heavy' }));
+  assert.equal(s.dsc.air().waveM, VHF_WEATHER.waveM.rough);
+  assert.equal(s.dsc.air().crackle, VHF_WEATHER.crackle.heavy);
+});
+
+test('VHF voice on the air: now and then a crackle or a word lost; never on a clear call with luck', () => {
+  const log = fakeAudio();
+  try {
+    const m = { seat: 2, from: 'A', ch: 16, n: 0, a: toBase64(encodeBlock(new Int16Array(VOICE_BLOCK))) };
+    const block = (v, n, q, air) => v.hear({ ...m, n }, q, air);
+    // The air always breaks in (random 0): a word lost and a crackle on the block.
+    const bad = createVoice({ send: () => {}, workletUrl: 'x', random: () => 0 });
+    block(bad, 0, 0.5, vhfAir({ precip: 'heavy' }));
+    log.contexts.at(-1).state = 'running';
+    const before = log.gains.length;
+    block(bad, 1, 0.5, vhfAir({ precip: 'heavy' }));
+    const [voice, hiss, crackle] = log.gains.slice(before);
+    assert.ok(crackle.gain.ev.some(([k, v]) => k === 'V' && v > 0), 'a crackle');
+    assert.ok(voice.gain.ev.some(([k, v]) => k === 'T' && v === 0.05), 'a word lost');
+    assert.ok(hiss.gain.ev.some(([k, v]) => k === 'T' && v === 0.35), 'the hiss over it');
+    bad.close();
+    // Never (random just under 1): the voice and its hiss, nothing else; heavy rain hisses more.
+    const good = createVoice({ send: () => {}, workletUrl: 'x', random: () => 0.999 });
+    block(good, 0, 1);
+    log.contexts.at(-1).state = 'running';
+    const b2 = log.gains.length;
+    block(good, 1, 1);
+    const [v2, h2, c2] = log.gains.slice(b2);
+    assert.equal(c2.gain.ev.length, 0, 'no crackle');
+    assert.ok(!v2.gain.ev.some(([, v]) => v === 0.05), 'no word lost');
+    const fairHiss = h2.gain.ev.at(-1)[1];
+    block(good, 2, 1, vhfAir({ precip: 'heavy' }));
+    assert.ok(Math.abs(h2.gain.ev.at(-1)[1] - fairHiss - VHF_WEATHER.rainHiss.heavy) < 1e-9, 'rain hisses');
+    // A rough sea: the call swells and fades with the roll.
+    const seen = new Set();
+    for (let n = 3; n < 3 + 50; n++) { log.contexts.at(-1).currentTime = n * 0.2; block(good, n, 0.3, vhfAir({ sea: 'rough' })); seen.add(Math.round(v2.gain.ev.at(-1)[1] * 100)); }
+    assert.ok(seen.size > 5, `the voice's level moves with the roll (${[...seen]})`);
+    good.close();
+  } finally { log.restore(); }
 });

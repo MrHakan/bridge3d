@@ -61,7 +61,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.27.1';
+export const APP_VERSION = '0.28.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2501,7 +2501,7 @@ function hearVoice(m) {
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
   if (m.seat === mine) return;
   const q = s.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw, ch: m.ch });
-  if (net.talk.hear(m, q) !== 'new') return;
+  if (net.talk.hear(m, q, s.dsc.air()) !== 'new') return;
   // A call her set starts hearing: the VHF window says who is talking (once in a while per ship, however
   // her blocks come).
   const t = performance.now();
