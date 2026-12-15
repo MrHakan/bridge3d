@@ -20,6 +20,7 @@ import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
+import { createFaults } from './faults.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
@@ -474,6 +475,9 @@ export function createSession(area, opts = {}) {
   s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
   // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`). One drill
   // a run: with the anchoring drill chosen too, the anchoring drill is the run's (the setup offers one).
+  // Faults the instructor injects (or the set-up's random fault): steering, power and the GNSS fix. The
+  // ECDIS's position is its `fix`.
+  s.faults = createFaults(own, { steering: s.steering, note: (text) => { if (!s.familiarise) s.record.event(s.time, 'note', text); } });
   s.mob = createMob({ seed, drill: o.mob === 'drill' && o.anchor !== 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
@@ -618,8 +622,11 @@ export function createSession(area, opts = {}) {
     remember(own);
     for (const t of traffic.ships) remember(t);
     noteTraineeOrders();
+    s.faults.mark();
     s.steering.step(dt);
+    s.faults.before(dt);
     stepOwnShip(own, dt);
+    s.faults.after(dt);
     s.anchors.step(dt, own.env);
     // At anchor she shows the anchor lights and ball, and the traffic sees a vessel at anchor (Rule 30).
     const entry = colregEntryId(spec, own.status);
@@ -741,11 +748,12 @@ export function createSession(area, opts = {}) {
 
   /** The Inmarsat-C terminal, with the GNSS fix: her position and her course and speed over the ground. */
   function stepSatC(dt) {
-    const [lat, lon] = s.projection.toLatLon(own.e, own.n);
+    const [lat, lon] = s.projection.toLatLon(s.faults.fix[0], s.faults.fix[1]);
     const [cog, sog] = overGround(own);
     s.satc.step(dt, { lat, lon, cog, sog: sog / KN });
     s.dsc.step(dt, { lat, lon });
-    s.vts?.step(dt, { lat, lon });
+    // The VTS sees her on its radar: where she is, whatever her GNSS says.
+    if (s.vts) { const [vlat, vlon] = s.projection.toLatLon(own.e, own.n); s.vts.step(dt, { lat: vlat, lon: vlon }); }
   }
 
   /**
@@ -838,6 +846,7 @@ export function createSession(area, opts = {}) {
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
     for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.anchors, s.navtex.hazard, s.anchorBerth, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
+    s.faults.rebase(T);
     scenario.rebase?.(T, to);
     s.projection = to;
     net?.frame?.follow(to);

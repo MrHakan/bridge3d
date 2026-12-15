@@ -9,7 +9,7 @@ import { createSession } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
 import { encodeCmd, decodeCmd, encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn, NET_VERSION, decodeHello } from '../js/net/codec.js';
 import { createNetHost, createNetStation, passageMade } from '../js/net/session.js';
-import { fitView, holds, cardReadout, canMob, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
+import { fitView, holds, cardReadout, canMob, canFault, FAULT_MENU, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
 
 function load(id) {
@@ -90,7 +90,7 @@ test('instructor overview: the view holds every ship with water round her, at th
 
 test('instructor cards: readouts as the panel shows them; a man overboard only on a bridge, in the run', () => {
   const r = cardReadout({ e: 0, n: 0, heading: 5.4, sog: 12 * KN, cog: 359.6, ukc: 4.26, state: 'human', controls: { rudder: -10, telegraph: 2, steerMode: 'auto', setHeading: 90 } });
-  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', made: '—', state: 'On the bridge' });
+  assert.deepEqual(r, { hdg: '005°', sog: '12.0 kn', cog: '000°', rudder: 'P 10°', telegraph: 'SLOW', steering: 'AUTO 090°', ukc: '4.3 m', made: '—', faults: '—', state: 'On the bridge' });
   assert.equal(cardReadout({ e: 0, n: 0, made: 0.4271 }).made, '42%');
   assert.equal(cardReadout({ e: 0, n: 0, made: 1 }).made, 'Complete');
   // Short of the passage's end (projected to it, or her run over elsewhere): not complete.
@@ -239,6 +239,66 @@ test('instructor: a man overboard from a trainee\'s ship or her own; none from a
   assert.equal(x.host.mob(seatB, 1), false);
   const card = x.host.cards().find((c) => c.seat === seatB);
   assert.equal(canMob(card), false);
+});
+
+test('instructor: a fault on a trainee\'s ship or her own; her report carries it to the card; cleared; none after the end', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  x.run(2);
+  const seatA = a.st.seat.seat;
+  assert.ok(x.host.fault(seatA, 'jam', { angle: 12 }));
+  x.run(1);
+  assert.deepEqual(a.session.faults.active, ['jam'], 'her steering gear');
+  assert.equal(a.session.own.rudder, 12);
+  assert.deepEqual(b.session.faults.active, [], 'not another ship\'s');
+  assert.ok(a.session.record.events.some((e) => e.kind === 'note' && /jammed/.test(e.text)), 'in her record');
+  const card = () => x.host.cards().find((c) => c.seat === seatA);
+  assert.deepEqual(card().faults, ['jam'], 'her report says so');
+  assert.equal(cardReadout(card()).faults, 'JAM');
+  // A spoofed fix: off where the instructor puts it, and nothing in her record.
+  const notes = a.session.record.events.length;
+  assert.ok(x.host.fault(seatA, 'gnssSpoof', { offset: [-1800, 4100], jump: true }));
+  x.run(1);
+  const own = a.session.own, fix = a.session.faults.fix;
+  assert.ok(Math.abs(fix[0] - own.e + 1800) < 1 && Math.abs(fix[1] - own.n - 4100) < 1, `${fix} vs ${own.e},${own.n}`);
+  assert.equal(a.session.record.events.length, notes);
+  assert.deepEqual(card().faults.sort(), ['gnssSpoof', 'jam']);
+  // The instructor's own ship.
+  assert.ok(x.host.fault(x.host.mine.seat, 'blackout'));
+  assert.deepEqual(x.hs.faults.active, ['blackout']);
+  // Cleared, every one.
+  assert.ok(x.host.fault(seatA, 'all', { clear: true }));
+  x.run(1);
+  assert.deepEqual(a.session.faults.active, []);
+  assert.deepEqual(card().faults, []);
+  assert.ok(a.session.record.events.some((e) => /spoofing stopped/.test(e.text)), 'its end is in her record');
+  assert.equal(x.host.fault(seatA, 'nonsense'), false);
+  assert.equal(x.host.fault(seatA, 'all'), false, '"all" only clears');
+  assert.equal(x.host.fault(99, 'jam'), false);
+  // A ship the host steers: no one to tell.
+  b.link.leave();
+  x.stations.splice(x.stations.indexOf(b), 1);
+  x.hub.flush();
+  const seatB = x.host.seats.list.find((s) => s.state === 'bot')?.seat;
+  assert.equal(x.host.fault(seatB, 'jam'), false);
+  assert.equal(canFault(x.host.cards().find((c) => c.seat === seatB)), false);
+  assert.ok(FAULT_MENU.every((f) => ['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof'].includes(f.fault)));
+});
+
+test('instructor wire: a fault command and her faults in her report\'s flags, checked as they come', () => {
+  const c = decodeCmd(wire(encodeCmd({ kind: 'fault', fault: 'gnssSpoof', offset: [-1800.4, 99999], jump: true })));
+  assert.deepEqual(c, { kind: 'fault', with: 0, text: '', fault: 'gnssSpoof', clear: false, offset: [-1800, 20000], jump: true });
+  assert.deepEqual(decodeCmd(wire(encodeCmd({ kind: 'fault', fault: 'jam', angle: 50 }))).angle, 35);
+  assert.deepEqual(decodeCmd(wire(encodeCmd({ kind: 'fault', fault: 'all', clear: true }))).fault, 'all');
+  for (const bad of [{ f: 9, x: 0 }, { f: -1, x: 0 }, { f: 0, x: 2 }, { f: 1, x: 0, a: 1.5 }, { f: 4, x: 0, o: [1] }, { f: 4, x: 0, o: [0, 1e6] }, { f: 4, x: 0, j: true }]) {
+    assert.equal(decodeCmd({ kind: 'fault', with: 0, text: '', ...bad }), null, JSON.stringify(bad));
+  }
+  const flags = ownFlags({ mob: 'overboard', over: true, faults: ['steering', 'gnssSpoof'] });
+  const r = decodeOwn(wire(encodeOwn({ n: 1, k: 1, own: { e: 0, n: 0, heading: 0, speed: 0, rot: 0, drift: [0, 0], rudder: 0, helm: 0, telegraph: 0, engine: 0 }, steerMode: 'hand', flags })));
+  assert.equal(r.controls.mob, 'overboard');
+  assert.equal(r.controls.over, true);
+  assert.deepEqual(r.controls.faults, ['steering', 'gnssSpoof']);
 });
 
 test('instructor: VHF calls go to every station under the caller\'s ship\'s name, at most one a second from each, into each debrief', () => {

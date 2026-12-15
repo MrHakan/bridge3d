@@ -8,7 +8,7 @@ import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
 import { KN, mulberry32 } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
-  encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
+  encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
   encodeTalk, decodeTalk, encodeVoice, decodeVoice
@@ -200,6 +200,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const lastEnd = new Map();
   /** Man overboard commands not yet shown in her reports (seat → {side, text, at, next}). */
   const mobs = new Map();
+  // Faults the instructor put on (or cleared from) trainees' ships, by `seat:fault`: sent again until
+  // her reports show it, as a man overboard is.
+  const faultSends = new Map();
   // The host's own real time (s, from its ticks), and when each seated peer must next be heard from.
   let realT = 0, watchClock = 0;
   const due = new Map();
@@ -889,6 +892,14 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         m.next = realT + MOB_GAP_S;
         link.send(MSG.cmd, encodeCmd({ kind: 'mob', side: m.side, text: m.text }), seat.peer);
       }
+      for (const [key, m] of faultSends) {
+        const seat = seats.get(m.seat), c = world.shipOf(m.seat)?.controls, on = c?.faults ?? [];
+        const shown = m.clear ? (m.fault === 'all' ? on.length === 0 : !on.includes(m.fault)) : on.includes(m.fault);
+        if (!seat || seat.state !== 'human' || !seat.peer || c?.over || shown || realT - m.at > MOB_TRY_S) { faultSends.delete(key); continue; }
+        if (realT < m.next) continue;
+        m.next = realT + MOB_GAP_S;
+        link.send(MSG.cmd, m.cmd, seat.peer);
+      }
       sendClock += dt;
       const gap = 1 / rates(link).snap;
       if (sendClock < gap) return;
@@ -969,6 +980,29 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       mobs.get(seat.seat).next = realT + MOB_GAP_S;
       return true;
     },
+    /**
+     * A fault on ship `seatNo` (FAULT_CODES), or cleared (`clear`; 'all' clears every one): the
+     * instructor's own ship, or a trainee's on her bridge, again until her reports show it. Options: a
+     * jam's `angle` (°), a spoofed fix's `offset` ([m east, m north]) and `jump`. False when there is no
+     * one to tell, or her run is over.
+     */
+    fault(seatNo, fault, { clear = false, angle = null, offset = null, jump = false } = {}) {
+      const seat = seats.get(seatNo);
+      if (!seat || phase !== 'run' || ended) return false;
+      if (fault === 'all' ? !clear : !FAULT_CODES.includes(fault)) return false;
+      if (seat === mine) {
+        if (!session || session.result) return false;
+        if (clear) session.faults.clear(fault);
+        else session.faults.inject(fault, { angle, offset, jump });
+        return true;
+      }
+      const c = world.shipOf(seat.seat)?.controls;
+      if (seat.state !== 'human' || !seat.peer || c?.over) return false;
+      const cmd = encodeCmd({ kind: 'fault', fault, clear, angle, offset, jump });
+      faultSends.set(`${seat.seat}:${fault}`, { seat: seat.seat, fault, clear, cmd, at: realT, next: realT + MOB_GAP_S });
+      link.send(MSG.cmd, cmd, seat.peer);
+      return true;
+    },
     /** The instructor's VHF call (a string), or her ship's GMDSS set's ({ text, ch, dsc, at }). */
     say(x) {
       const m = decodeSay(encodeSay(x));
@@ -1000,6 +1034,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase !== 'run' || ended) return false;
       ended = true;
       mobs.clear();
+      faultSends.clear();
       // The clock goes with the exercise: no ask stands.
       if (vote.ask) { vote.stop('over'); ev.emit('warp-ask', null); }
       link.send(MSG.end, endMsg(END_TEXT));
@@ -1026,6 +1061,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
           ...base, e: ship.e, n: ship.n, heading: ship.heading, sog: Math.hypot(ve, vn), cog: ((Math.atan2(ve, vn) * 180 / Math.PI) + 360) % 360,
           controls, ukc: Number.isFinite(depth) && Number.isFinite(draught) ? depth - draught : null,
           mob: seat === mine ? session?.mob?.state ?? null : ship.controls?.mob ?? null,
+          // The faults on her (js/faults.js keys): her own session's, or as her reports show them.
+          faults: seat === mine ? session?.faults?.active ?? [] : ship.controls?.faults ?? [],
           over: seat === mine ? !!session?.result : !!ship.controls?.over,
           // How far she sees (nm) as the shared clock last reckoned it where she is (null off a shared sea).
           sees: visSeen.get(seat.seat) ?? null,
@@ -1209,7 +1246,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   }
   const report = () => {
     const k = Math.round((session.time + clock.offset) / STEP);
-    const flags = ownFlags({ mob: session.mob?.state, over: !!session.result });
+    const flags = ownFlags({ mob: session.mob?.state, over: !!session.result, faults: session.faults?.active });
     link.sendToHost(MSG.own, encodeOwn({ n: ++n, k, own: frame.out(session.own), steerMode: session.steering.mode, setHeading: session.steering.setHeading ?? 0, flags, sees: session.vis?.nm }));
   };
   /**
@@ -1348,6 +1385,12 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (c.kind === 'strike') { if (session && !session.result) { endAt(now()); session.strike(c.with, c.text); } }
     else if (c.kind === 'mob') {
       if (session && !session.result && session.mob.state === 'idle') { session.mob.start({ side: c.side }); ev.emit('note', c.text); }
+    } else if (c.kind === 'fault') {
+      // The instructor's fault: its alarm says what it is (a spoofed fix says nothing). Once: the same
+      // command again (until her report reaches the host) changes nothing.
+      const f = session && !session.result ? session.faults : null;
+      if (f && c.clear) f.clear(c.fault);
+      else if (f && !f.active.includes(c.fault)) f.inject(c.fault, { angle: c.angle, offset: c.offset, jump: c.jump });
     } else if (c.kind === 'take') {
       // Her ship as the host has her now: at once (her chart ready there), or once her session is made.
       adoptTake(c.state);

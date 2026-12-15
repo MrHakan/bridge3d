@@ -29,7 +29,7 @@ import { REGION_GUIDE } from './regions.js';
 //    DSC call (`dsc`), with where the caller is (`at`); the host puts her MMSI and position on it.
 // 13: the radio's reach (js/gmdss/vhf.js): a `say`/`vhf` call carries the caller's power (`pw`, W) and, from
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
-export const NET_VERSION = 13;
+export const NET_VERSION = 14;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -170,8 +170,14 @@ export function decodeWarp(m) {
 /** A station's own ship, for the host: sequence `n`, its step `k`, pose and the bridge's controls. */
 /** A man overboard's state as a station reports it (the low two bits of `b3d:own`'s flags). */
 export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
-/** `b3d:own` flags: her man overboard's state (MOB_CODES), and her run over. */
-export const ownFlags = ({ mob = 'idle', over = false } = {}) => Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
+/** Faults on her (js/faults.js), as `b3d:own`'s flags from bit 3, and as the instructor's `fault` command names them. */
+export const FAULT_CODES = Object.freeze(['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof']);
+/** `b3d:own` flags: her man overboard's state (MOB_CODES), her run over, and the faults on her. */
+export const ownFlags = ({ mob = 'idle', over = false, faults = [] } = {}) => {
+  let f = Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
+  for (const k of faults) { const i = FAULT_CODES.indexOf(k); if (i >= 0) f |= 8 << i; }
+  return f;
+};
 /** The most a station's report says she sees (nm): any more is as clear as the simulator's clearest. */
 export const SEES_MAX_NM = 30;
 /** `sees`: how far her bridge sees (nm), for the shared clock's stop as her visibility closes in. */
@@ -198,7 +204,8 @@ export function decodeOwn(m) {
     n: m.n, k: m.k, pose, flags: m.f,
     controls: {
       rudder: c[0], helm: c[1], telegraph: c[2], engine: c[3] / 1000, steerMode: STEER_CODES[c[4]], setHeading: c[5] / 10,
-      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0, sees: m.v === undefined ? null : m.v / 100
+      mob: MOB_CODES[m.f & 3], over: (m.f & 4) !== 0, sees: m.v === undefined ? null : m.v / 100,
+      faults: FAULT_CODES.filter((_, i) => (m.f & (8 << i)) !== 0)
     }
   };
 }
@@ -441,11 +448,22 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
  * from her); `text` says what happened.
  */
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict']);
-export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1 }) {
+// (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
+// a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault']);
+/** The most a spoofed fix is put off her, each way (m). */
+export const SPOOF_MAX_M = 20000;
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
   // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
   if (kind === 'mob') m.side = side < 0 ? -1 : 1;
+  if (kind === 'fault') {
+    m.f = fault === 'all' ? -1 : FAULT_CODES.indexOf(fault);
+    m.x = clear ? 1 : 0;
+    if (Number.isFinite(angle)) m.a = Math.round(Math.max(-35, Math.min(35, angle)));
+    if (Array.isArray(offset) && offset.every(Number.isFinite)) m.o = offset.map((v) => Math.round(Math.max(-SPOOF_MAX_M, Math.min(SPOOF_MAX_M, v))));
+    if (jump) m.j = 1;
+  }
   // Her state: the host's step, her pose and motion as a trainee's snapshot row, and her telegraph.
   if (kind === 'take' && state) m.state = [state.k, ...encodePose({ ...state, status: 'underway' }, true), Number.isInteger(state.telegraph) ? state.telegraph : null];
   return m;
@@ -455,8 +473,21 @@ export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
   if ((m.kind === 'strike' || m.kind === 'verdict') && !isId(m.with)) return null;
   if (m.kind === 'mob' && m.side !== -1 && m.side !== 1) return null;
+  if (m.kind === 'fault') {
+    if (!isInt(m.f, -1, FAULT_CODES.length - 1) || (m.x !== 0 && m.x !== 1) || (m.f === -1 && m.x !== 1)) return null;
+    if (m.a !== undefined && !isInt(m.a, -35, 35)) return null;
+    if (m.o !== undefined && !(Array.isArray(m.o) && m.o.length === 2 && m.o.every((v) => isInt(v, -SPOOF_MAX_M, SPOOF_MAX_M)))) return null;
+    if (m.j !== undefined && m.j !== 1) return null;
+  }
   const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
   if (m.kind === 'mob') out.side = m.side;
+  if (m.kind === 'fault') {
+    out.fault = m.f === -1 ? 'all' : FAULT_CODES[m.f];
+    out.clear = m.x === 1;
+    if (m.a !== undefined) out.angle = m.a;
+    if (m.o !== undefined) out.offset = [m.o[0], m.o[1]];
+    if (m.j === 1) out.jump = true;
+  }
   if (m.kind === 'take') {
     const s = m.state;
     if (!Array.isArray(s) || s.length !== 10 || !isInt(s[0], 0, 1e9) || (s[9] !== null && !isInt(s[9], -9, 9))) return null;

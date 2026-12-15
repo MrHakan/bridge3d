@@ -1100,6 +1100,14 @@ try {
       await host.click(`${card} [data-mob][data-side="1"]`);
       await guest.waitForFunction(() => bridge3d.session.mob.state !== 'idle', null, { timeout: T(15000) });
 
+      // A fault on her: her steering gear, on her card once her report says so; then cleared.
+      await host.selectOption(`${card} [data-fault-pick]`, 'jam');
+      await host.click(`${card} [data-fault]`);
+      await guest.waitForFunction(() => bridge3d.session.faults.active.includes('jam'), null, { timeout: T(15000) });
+      await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'JAM', card, { timeout: T(15000) });
+      await host.click(`${card} [data-fault-clear]`);
+      await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
+
       // A target ship: where the instructor clicks on the overview (a spot in water clear of the ships),
       // on his course and speed, and then in her traffic.
       await host.selectOption('#ov-target select[name="type"]', 'coaster');
@@ -2747,6 +2755,45 @@ try {
     assert.ok(await page.locator('#help-keys kbd').count() >= 15);
     await page.click('#help button[type="submit"]');
     await page.keyboard.press('1');
+  });
+
+  await step('faults: a jammed rudder and a blackout raise their alarms; GNSS lost puts the ECDIS on DR and a plotted fix moves her mark', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
+    await ready(page);
+    // A jammed rudder: the alarm, and the helm does not move it.
+    await page.evaluate(() => bridge3d.session.faults.inject('jam', { angle: 10 }));
+    await page.waitForSelector('#ecdis-panel [data-alert="steering-gear"]', { timeout: T(5000) });
+    await page.click('#helm-steps [data-helm="-20"]');
+    await page.waitForTimeout(T(500));
+    assert.equal(await page.evaluate(() => bridge3d.session.own.rudder), 10);
+    await page.evaluate(() => bridge3d.session.faults.clear('jam'));
+    // Unacknowledged, it stays in the list as rectified (BAM).
+    await page.waitForSelector('#ecdis-panel [data-alert="steering-gear"].is-rectified', { timeout: T(5000) });
+    // A blackout: the engine stops.
+    await page.evaluate(() => bridge3d.session.faults.inject('blackout'));
+    await page.waitForSelector('#ecdis-panel [data-alert="blackout"]', { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.own.engine), 0);
+    await page.evaluate(() => bridge3d.session.faults.clear('blackout'));
+    // GNSS lost: the source reads DR, the warning is up; FIX and a click put her mark where it was clicked.
+    const src = '#ecdis-panel [data-out="src"]';
+    assert.equal(await page.textContent(src), 'GNSS');
+    await page.evaluate(() => bridge3d.session.faults.inject('gnssLost'));
+    await page.waitForFunction((sel) => document.querySelector(sel).textContent === 'DR · GNSS LOST', src, { timeout: T(5000) });
+    await page.waitForSelector('#ecdis-panel [data-alert="gnss-lost"]', { timeout: T(5000) });
+    await page.click('#ecdis-panel [data-act="fix"]');
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="fix"]', 'aria-pressed'), 'true');
+    const box = await page.locator('#ecdis-panel canvas').boundingBox();
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.4);
+    const after = await page.evaluate(() => { const s = bridge3d.session; return { fix: [...s.faults.fix], own: [s.own.e, s.own.n], dr: s.faults.dr }; });
+    assert.ok(after.dr && Math.hypot(after.fix[0] - after.own[0], after.fix[1] - after.own[1]) > 50, JSON.stringify(after));
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="fix"]', 'aria-pressed'), 'false');
+    await page.evaluate(() => bridge3d.session.faults.clear('gnssLost'));
+    // The GNSS back: she stays on the DR the fix put her on until DR is switched off.
+    await page.waitForFunction((sel) => document.querySelector(sel).textContent === 'DR', src, { timeout: T(5000) });
+    await page.click('#ecdis-panel [data-act="possrc"]');
+    await page.waitForFunction((sel) => document.querySelector(sel).textContent === 'GNSS', src, { timeout: T(5000) });
+    const back = await page.evaluate(() => { const s = bridge3d.session; return Math.hypot(s.faults.fix[0] - s.own.e, s.faults.fix[1] - s.own.n); });
+    assert.ok(back < 1, `back on the GNSS fix: ${back} m`);
   });
 
   await step('binoculars: the button and B open the binocular field with its bearing, and close it again', async () => {

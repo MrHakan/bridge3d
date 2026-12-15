@@ -55,7 +55,7 @@ function toolButton(act, label, title, icon, attrs = '') {
   return html`<button type="button" data-act="${act}" title="${title}"${attrs}><svg class="ec-ico" viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span class="ec-cap">${label}</span></button>`;
 }
 
-export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette, onFix } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
@@ -174,6 +174,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
             <dt data-out="mobKey" hidden>MOB</dt><dd data-out="mob" class="ec-mob" hidden></dd>
           </dl>
           <p class="ec-pos" data-out="pos">*** <br> ***</p>
+          <p class="ec-src"><span data-out="src" title="Where the position comes from: the GNSS receiver, or dead reckoning (heading and speed through the water, no current)">GNSS</span>
+            <button type="button" data-act="possrc" aria-pressed="false" title="Position by dead reckoning from the position shown (again: the GNSS)">DR</button>
+            <button type="button" data-act="fix" aria-pressed="false" title="Plot a fix: then click where she is on the chart, from your bearings and ranges. Dead reckoning goes on from it">FIX</button></p>
         </section>
         <section class="ec-box ec-own" aria-label="Own ship box">
           <h4>OWN SHIP</h4>
@@ -227,6 +230,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   const canvas = root.querySelector('canvas');
   const renderer = createChartRenderer(canvas);
   const out = Object.fromEntries([...root.querySelectorAll('[data-out]')].map((el) => [el.dataset.out, el]));
+  const srcButtons = { dr: root.querySelector('[data-act="possrc"]'), fix: root.querySelector('[data-act="fix"]') };
   // The first element for each action: the header button, not a panel's own Close button.
   const buttons = Object.fromEntries([...root.querySelectorAll('[data-act]')].reverse().map((el) => [el.dataset.act, el]));
   const orientCap = buttons.orient.querySelector('.ec-cap') ?? buttons.orient;
@@ -244,7 +248,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   const st = {
     settings: { ...DEFAULT_SETTINGS, graticule: false },
-    rangeIndex: 4, orientation: 'north', follow: true, track: true, overlay: false, ais: true, chartOnly: false,
+    rangeIndex: 4, orientation: 'north', follow: true, track: true, overlay: false, ais: true, chartOnly: false, fixArmed: false,
     vectorMin: 6, lookAheadMin: ROUTE_GUIDE.lookAheadMin, vrm: { on: false, range: NM }, ebl: { on: false, bearing: 45 },
     view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null, targets: [],
     plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] }
@@ -327,7 +331,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     p.route = route;
     p.samples = route ? trackSamples(route) : [];
     p.monitor = route ? createMonitor(route) : null;
-    if (route && session) p.monitor.locate(session.own.e, session.own.n);
+    if (route && session) p.monitor.locate(...(session.faults?.fix ?? [session.own.e, session.own.n]));
     p.info = null;
     p.checks = [];
     p.selected = Math.min(p.selected, (route?.waypoints.length ?? 1) - 1);
@@ -553,6 +557,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     chart1Close() { if (!out.chart1.hidden) togglePanel('chart1'); },
     plan() { togglePanel('plan'); },
     planEdit() { st.plan.editing = !st.plan.editing; syncForm(); },
+    // The position source: the GNSS, or dead reckoning from the position shown; a fix the mariner plots.
+    possrc() { const f = session?.faults; if (f) { f.setSource(f.source === 'dr' ? 'gnss' : 'dr'); st.fixArmed = false; paintSource(); } },
+    fix() { if (session?.faults) { st.fixArmed = !st.fixArmed; paintSource(); } },
     planCheck() { runCheck(); },
     planLane() { if (session) setRoute(laneRoute(st.area, session.own, { direction: session.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour })); },
     wpSelect(b) { st.plan.selected = Number(b.dataset.i); paintPlan(); },
@@ -669,6 +676,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         st.plan.selected = at;
         paintPlan();
       }
+    } else if (drag && !drag.moved && st.fixArmed && session?.faults) {
+      // A plotted fix: she is there; dead reckoning goes on from it.
+      const r = canvas.getBoundingClientRect();
+      const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
+      session.faults.setSource('dr');
+      session.faults.setFix(e, n);
+      st.fixArmed = false;
+      paintSource();
+      onFix?.(e, n);
     } else if (drag && !drag.moved) {
       const r = canvas.getBoundingClientRect();
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
@@ -704,11 +720,23 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   }
   const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+  /** The position source's readout and buttons: GNSS or DR, FIX armed. */
+  function paintSource() {
+    const f = session?.faults;
+    const dr = !!f?.dr;
+    put(out.src, !f ? 'GNSS' : f.gnss === 'lost' ? 'DR · GNSS LOST' : dr ? 'DR' : 'GNSS');
+    out.src.classList.toggle('is-dr', dr);
+    srcButtons.dr.setAttribute('aria-pressed', String(f?.source === 'dr'));
+    srcButtons.fix.setAttribute('aria-pressed', String(!!st.fixArmed));
+  }
+
   function update(dt, extra = {}) {
     if (!session || !st.area) return;
     // A route check shown against heights since revised (tiles come or let go) no longer holds: check again.
     if (checkChart !== null && out.check.childElementCount && st.plan.route && revised()) runCheck();
     const own = session.own;
+    // Her position as the ECDIS has it: the GNSS fix, or dead reckoning (js/faults.js).
+    const [pe, pn] = session.faults?.fix ?? [own.e, own.n];
     const sen = session.sensors();
     const { w, h } = renderer.size.w ? renderer.size : { w: canvas.clientWidth, h: canvas.clientHeight };
     const ranges = rangesFor(st.area);
@@ -720,14 +748,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (st.follow) {
       // Own ship a third of the way up from the bottom in course/head up, centred in north up.
       const k = st.orientation === 'north' ? 0 : 0.33 * (h || 400) * st.view.scale;
-      st.view.ce = own.e + Math.sin(st.view.rot * Math.PI / 180) * k;
-      st.view.cn = own.n + Math.cos(st.view.rot * Math.PI / 180) * k;
+      st.view.ce = pe + Math.sin(st.view.rot * Math.PI / 180) * k;
+      st.view.cn = pn + Math.cos(st.view.rot * Math.PI / 180) * k;
     }
     st.targets = extra.targets ?? [];
     const targets = st.ais && !st.chartOnly ? st.targets : null;
     renderer.draw({
       settings: st.settings, view: st.view, time: session.time,
-      own: st.chartOnly ? null : { ...own, cog: sen.cog, sog: sen.sog },
+      own: st.chartOnly ? null : { ...own, e: pe, n: pn, cog: sen.cog, sog: sen.sog },
       track: st.chartOnly || !st.track ? null : session.track,
       targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
@@ -744,7 +772,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (textClock > 0) return;
     textClock = 0.25;
     const P = session.projection ?? st.area.projection;
-    const [lat, lon] = P.toLatLon(own.e, own.n);
+    const [lat, lon] = P.toLatLon(pe, pn);
+    paintSource();
     put(out.hdg, `${pad3(sen.hdg)}${unit('°')}`);
     put(out.cog, `${pad3(sen.cog)}${unit('°')}`);
     put(out.sog, `${sen.sog.toFixed(1)}${unit(' kn')}`);
@@ -755,7 +784,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     // The MOB mark's bearing and range from own ship, while there is one.
     const mob = session.mob?.mark;
     out.mob.hidden = out.mobKey.hidden = !mob;
-    if (mob) put(out.mob, `${pad3(Math.atan2(mob.e - own.e, mob.n - own.n) * 180 / Math.PI)}${unit('°')} ${(Math.hypot(mob.e - own.e, mob.n - own.n) / NM).toFixed(2)}${unit(' NM')}`);
+    if (mob) put(out.mob, `${pad3(Math.atan2(mob.e - pe, mob.n - pn) * 180 / Math.PI)}${unit('°')} ${(Math.hypot(mob.e - pe, mob.n - pn) / NM).toFixed(2)}${unit(' NM')}`);
     put(out.pos, `${formatLat(lat)}<br>${formatLon(lon)}`);
     const rangeTxt = `${range} NM`;
     const ratioTxt = `1:${scaleRatio(st.view.scale).toLocaleString('en-GB')}`;
@@ -773,8 +802,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       const [e, n] = renderer.toWorld(st.view, ...st.cursor);
       const [cl, co] = P.toLatLon(e, n);
       put(out.cpos, `${formatLat(cl)}<br>${formatLon(co)}`);
-      put(out.cbrg, `${pad3(Math.atan2(e - own.e, n - own.n) * 180 / Math.PI)}${unit('°T')}`);
-      put(out.crng, `${(Math.hypot(e - own.e, n - own.n) / NM).toFixed(2)}${unit(' NM')}`);
+      put(out.cbrg, `${pad3(Math.atan2(e - pe, n - pn) * 180 / Math.PI)}${unit('°T')}`);
+      put(out.crng, `${(Math.hypot(e - pe, n - pn) / NM).toFixed(2)}${unit(' NM')}`);
     }
     paintRouteBox(st.plan.info);
     paintTarget(st.targets.find((t) => t.id === extra.selected) ?? null);

@@ -1,0 +1,183 @@
+/**
+ * Faults on own ship, for the instructor to inject (or an exercise): steering, power and the GNSS fix.
+ *
+ *   · steering  – steering control failure: the follow-up control is lost, so HAND and AUTO no longer
+ *                 move the rudder, which stays where it was; NFU, on its own circuit, still works.
+ *   · jam       – the rudder jams at the angle it has: nothing moves it until the fault is cleared.
+ *   · blackout  – the main switchboard goes dead: the main engine stops and the steering gear has no
+ *                 power. After `emergencyS` the emergency generator feeds one steering pump (the rudder
+ *                 moves at half its rate); after `restoreS` the main engine can be run again.
+ *   · gnssLost  – no fix: the ECDIS keeps her position by dead reckoning from the last fix.
+ *   · gnssSpoof – the fix walks away from her true position at `spoofKn` to an offset, and stays
+ *                 there. Nothing on the receiver says so: the radar overlay on the chart does.
+ *
+ * The ECDIS's position is `fix` (m east and north): the GNSS fix, or her dead-reckoned position when
+ * there is no fix or the mariner chose DR. DR runs on heading and speed through the water from the last
+ * fix (or a fix the mariner sets), so it does not know the current.
+ *
+ * Kept free of the DOM so node tests can run it. The times and rates are this exercise's guides.
+ */
+
+import { RUDDER_MAX, rudderRate } from './colreg/sim-core.js';
+
+export const FAULT_GUIDE = Object.freeze({
+  /** The emergency generator's power on the switchboard after a blackout (s; SOLAS II-1/42 at most 45 s). */
+  emergencyS: 45,
+  /** The main engine ready again after a blackout (s). */
+  restoreS: 180,
+  /** The rudder's rate on one steering pump, as a share of its rate on two. */
+  onePump: 0.5,
+  /** How fast a spoofed fix walks off her position (kn). */
+  spoofKn: 12,
+  /** A spoofed fix's offset, when the inject gives none (m east, north): about 1.2 NM to the south-east. */
+  spoofOffset: Object.freeze([1500, -1600])
+});
+
+export const FAULTS = Object.freeze({
+  steering: Object.freeze({ label: 'Steering control failure', short: 'STEER', text: 'Steering control failure: HAND and AUTO do not move the rudder. Steer in NFU.' }),
+  jam: Object.freeze({ label: 'Rudder jammed', short: 'JAM', text: 'Steering gear failure: the rudder is jammed.' }),
+  blackout: Object.freeze({ label: 'Blackout', short: 'BLACKOUT', text: 'Blackout: the main engine has stopped and the steering gear has no power.' }),
+  gnssLost: Object.freeze({ label: 'GNSS lost', short: 'GNSS', text: 'GNSS: position lost. The ECDIS is on dead reckoning.' }),
+  // Not noted when it begins: her bridge would know. Its end is noted, with how far off the fix was put.
+  gnssSpoof: Object.freeze({ label: 'GNSS spoofed', short: 'SPOOF', text: '' })
+});
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const RAD = Math.PI / 180;
+const KN = 1852 / 3600;
+
+/**
+ * @param {object} own own ship's state (e, n, heading, speed, rudder, helm, telegraph, engine, spec)
+ * @param {{steering: {mode: string}, guide?: typeof FAULT_GUIDE, note?: (text: string) => void}} o
+ *   the steering modes, the guides, and where a change is noted (the debrief's record)
+ */
+export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null } = {}) {
+  const f = {
+    /** Steering control failure since (s of fault time), or null. */
+    steering: null,
+    /** The rudder jammed at `angle` (°), or null. */
+    jam: null,
+    /** Power: 'main', 'dead' (blackout) or 'emergency' (the emergency generator on); and for how long (s). */
+    power: 'main',
+    powerClock: 0,
+    /** The GNSS: 'ok', 'lost' or 'spoof'; a spoofed fix's offset now and where it walks to (m e, n). */
+    gnss: 'ok',
+    offset: [0, 0],
+    target: [0, 0],
+    /** The ECDIS's position source: 'gnss' or 'dr' (the mariner's choice, or no fix). */
+    source: 'gnss',
+    /** The ECDIS's position now (m e, n): kept in place, read each frame. */
+    fix: [own.e, own.n],
+    /** Faults now, by key: for the cards and the readouts. */
+    get active() {
+      return [f.steering && 'steering', f.jam && 'jam', f.power !== 'main' && 'blackout', f.gnss === 'lost' && 'gnssLost', f.gnss === 'spoof' && 'gnssSpoof'].filter(Boolean);
+    },
+    /** True while no position comes from the GNSS (lost, or DR chosen). */
+    get dr() { return f.source === 'dr' || f.gnss === 'lost'; },
+
+    /**
+     * Puts a fault on her. Options: jam `angle` (°, default the rudder's angle now); spoof `offset`
+     * ([m east, m north]) and `jump` (the fix there at once, not walking).
+     */
+    inject(kind, o = {}) {
+      if (!FAULTS[kind]) return false;
+      if (kind === 'steering') f.steering = f.steering ?? { since: 0 };
+      else if (kind === 'jam') f.jam = { angle: clamp(Number.isFinite(o.angle) ? o.angle : own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX) };
+      else if (kind === 'blackout') { f.power = 'dead'; f.powerClock = 0; own.engine = 0; }
+      else if (kind === 'gnssLost') { f.gnss = 'lost'; dr[0] = f.fix[0]; dr[1] = f.fix[1]; }
+      else if (kind === 'gnssSpoof') {
+        f.gnss = 'spoof';
+        const [e, n] = Array.isArray(o.offset) && o.offset.every(Number.isFinite) ? o.offset : guide.spoofOffset;
+        f.target[0] = e; f.target[1] = n;
+        if (o.jump) { f.offset[0] = e; f.offset[1] = n; }
+      }
+      if (FAULTS[kind].text) note?.(FAULTS[kind].text);
+      return true;
+    },
+    /** Clears one fault, or every one ('all'). */
+    clear(kind = 'all') {
+      const all = kind === 'all';
+      if ((all || kind === 'steering') && f.steering) { f.steering = null; note?.('Steering control restored.'); }
+      if ((all || kind === 'jam') && f.jam) { f.jam = null; note?.('Steering gear restored: the rudder answers again.'); }
+      if ((all || kind === 'blackout') && f.power !== 'main') { f.power = 'main'; note?.('Main power restored: the main engine is ready.'); }
+      if ((all || kind === 'gnssLost' || kind === 'gnssSpoof') && f.gnss !== 'ok') {
+        if (all || (kind === 'gnssLost') === (f.gnss === 'lost')) {
+          const off = Math.max(Math.hypot(...f.offset), Math.hypot(...f.target));
+          note?.(f.gnss === 'spoof' ? `GNSS: the spoofing stopped. The fix had been put up to ${(off / 1852).toFixed(2)} NM off her position.` : 'GNSS: position fix restored.');
+          f.gnss = 'ok'; f.offset[0] = f.offset[1] = f.target[0] = f.target[1] = 0;
+          place();
+        }
+      }
+    },
+    /** The mariner's ECDIS position source: 'gnss' or 'dr'. Going to DR starts it from the position shown. */
+    setSource(src) {
+      if (src !== 'gnss' && src !== 'dr') return;
+      if (src === 'dr' && f.source !== 'dr' && f.gnss !== 'lost') { dr[0] = f.fix[0]; dr[1] = f.fix[1]; }
+      f.source = src;
+      place();
+    },
+    /** A fix the mariner plots (m e, n): dead reckoning goes on from it. */
+    setFix(e, n) {
+      if (!Number.isFinite(e) || !Number.isFinite(n)) return;
+      dr[0] = f.fix[0] = e; dr[1] = f.fix[1] = n;
+    },
+
+    /** After the steering's step and before the ship model's: what the faults leave the controls able to do. */
+    before(dt) {
+      held.helm = own.helm; held.telegraph = own.telegraph;
+      if (f.power !== 'main') {
+        f.powerClock += dt;
+        if (f.power === 'dead' && f.powerClock >= guide.emergencyS) { f.power = 'emergency'; note?.('Emergency generator on the switchboard: one steering pump and the emergency lighting.'); }
+        if (f.powerClock >= guide.restoreS) { f.power = 'main'; note?.('Main power restored: the main engine is ready.'); }
+      }
+      // No main power: the engine is stopped whatever the telegraph says.
+      if (f.power !== 'main') { own.telegraph = 0; own.engine = 0; }
+      if (f.steering) f.steering.since += dt;
+      const nfu = steering?.mode === 'nfu';
+      if (f.jam) {
+        own.helm = null; own.rudder = f.jam.angle;
+      } else if (f.power === 'dead') {
+        // No pump: the rudder stays where it is (NFU's move this step is undone).
+        own.helm = null; own.rudder = rudder0;
+      } else {
+        if (f.steering && !nfu) own.helm = null;
+        if (f.power === 'emergency') {
+          // One pump: half the rate, whichever control moves it.
+          const rate = rudderRate(own.spec.L) * guide.onePump * dt;
+          if (nfu) own.rudder = rudder0 + clamp((own.rudder ?? 0) - rudder0, -rate, rate);
+          else if (own.helm != null) { own.rudder = (own.rudder ?? 0) + clamp(clamp(own.helm, -RUDDER_MAX, RUDDER_MAX) - (own.rudder ?? 0), -rate, rate); own.helm = null; }
+        }
+      }
+    },
+    /** After the ship model's step: the controls as the bridge set them, and the fix for her new position. */
+    after(dt) {
+      own.helm = held.helm; own.telegraph = held.telegraph;
+      // A spoofed fix walks to its offset.
+      if (f.gnss === 'spoof') {
+        const de = f.target[0] - f.offset[0], dn = f.target[1] - f.offset[1], d = Math.hypot(de, dn), step = guide.spoofKn * KN * dt;
+        if (d <= step) { f.offset[0] = f.target[0]; f.offset[1] = f.target[1]; }
+        else { f.offset[0] += de / d * step; f.offset[1] += dn / d * step; }
+      }
+      // Dead reckoning: heading and speed through the water, no current.
+      const v = (own.speed ?? 0) * dt, h = own.heading * RAD;
+      dr[0] += Math.sin(h) * v; dr[1] += Math.cos(h) * v;
+      place();
+    },
+    /** Before the steering's step: where the rudder is (for the faults that hold it). */
+    mark() { rudder0 = own.rudder ?? 0; },
+    /** The frame moved under her (js/rebase.js `frameShift` T): the fix and DR move with it, the offsets scale. */
+    rebase(T) {
+      for (const p of [f.fix, dr]) { p[0] = T.e(p[0]); p[1] = T.n(p[1]); }
+      for (const v of [f.offset, f.target]) { v[0] *= T.sx; v[1] *= T.sy; }
+    }
+  };
+  const dr = [own.e, own.n];
+  /** The fix shown: dead reckoned, or her position (spoofed: off it). At once, not at the next step. */
+  const place = () => {
+    if (f.dr) { f.fix[0] = dr[0]; f.fix[1] = dr[1]; }
+    else { f.fix[0] = own.e + f.offset[0]; f.fix[1] = own.n + f.offset[1]; }
+  };
+  const held = { helm: own.helm, telegraph: own.telegraph };
+  let rudder0 = own.rudder ?? 0;
+  return f;
+}

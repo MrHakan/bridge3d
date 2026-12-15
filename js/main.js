@@ -31,6 +31,7 @@ import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
+import { FAULTS, FAULT_GUIDE } from './faults.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
@@ -43,7 +44,7 @@ import { summariseEncounters } from './colreg/debrief.js';
 import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } from './net/session.js';
 import { createVoice } from './net/voice.js';
 import { vhfRangeNm } from './gmdss/vhf.js';
-import { createOverview, cardReadout, canMob, debriefTable } from './net/overview.js';
+import { createOverview, cardReadout, canMob, canFault, FAULT_MENU, debriefTable } from './net/overview.js';
 import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { chartAt } from './net/frame.js';
@@ -61,7 +62,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.29.0';
+export const APP_VERSION = '0.30.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1523,13 +1524,16 @@ function paintRadarCursor(m) {
   const label = $('#radar-cursor');
   if (label.textContent !== line) label.textContent = line;
   const s = app.session, P = s?.projection;
-  const ll = m && s && P ? P.toLatLon(s.own.e + Math.sin(m.bearing * Math.PI / 180) * m.range, s.own.n + Math.cos(m.bearing * Math.PI / 180) * m.range) : null;
+  // From her position as the GNSS (or DR) has it: a spoofed fix puts the cursor's position out too.
+  const at = s && atFix(s);
+  const ll = m && s && P ? P.toLatLon(at.e + Math.sin(m.bearing * Math.PI / 180) * m.range, at.n + Math.cos(m.bearing * Math.PI / 180) * m.range) : null;
   setOuts(cursorReadout(m, ll));
 }
 let radarAlertHtml = '';
 function paintRadarData(s, alerts) {
   const P = s.projection;
-  setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(s.own.e, s.own.n) : null, app.ecdis.state.vectorMin, !!app.trial));
+  const fx = s?.faults?.fix;
+  setOuts(radarReadouts(app.radar.state, s.sensors(), P ? P.toLatLon(fx ? fx[0] : s.own.e, fx ? fx[1] : s.own.n) : null, app.ecdis.state.vectorMin, !!app.trial));
   // The crosshair stays where it is while the range, the heading or own ship moves under it.
   const c = app.radar.state.cursor;
   paintRadarCursor(c ? app.radar.measure(c[0], c[1], s.own) : null);
@@ -1556,6 +1560,20 @@ function paintRadarTarget() {
   const html = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === 'TYPE' ? ' class="tgt-type"' : ''}>${esc(v)}</dd>`).join('');
   if (html !== radarTgtHtml) { $('#radar-tgt').innerHTML = html; radarTgtHtml = html; }
   $('#radar-tgt').classList.toggle('is-danger', !!t?.dangerous);
+}
+
+/**
+ * Own ship where the ECDIS has her: at the GNSS fix or her dead-reckoned position (js/faults.js), with
+ * the rest of her state her own (one object a session, read through to hers).
+ */
+let fixView = null;
+function atFix(session) {
+  const own = session.own, fx = session.faults?.fix;
+  if (!fx) return own;
+  if (fixView?.of !== own) fixView = { of: own, view: Object.create(own) };
+  fixView.view.e = fx[0];
+  fixView.view.n = fx[1];
+  return fixView.view;
 }
 
 /* ── Alerts ───────────────────────────────────────────────────────────── */
@@ -1590,7 +1608,7 @@ function conditions(session, targets) {
   // Anti-grounding: the safety contour inside the look-ahead corridor along COG.
   const sog = sen.sog * KN;
   const minutes = app.ecdis.state.lookAheadMin;
-  const ahead = sog > 0.3 ? lookAhead(session.area, own, { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
+  const ahead = sog > 0.3 ? lookAhead(session.area, atFix(session), { cog: sen.cog, sog, minutes, safetyContour: S.safetyContour, beam: own.spec.B }) : null;
   // A hit at zero distance is a shoal already abeam: still an alarm.
   // A foundation ahead is its own alarm, so acknowledging the safety contour does not silence it.
   if (ahead) out.push({ id: ahead.tower ? 'tower-ahead' : 'antigrounding', level: 'alarm', category: 'A', source: 'ecdis', text: `${ahead.tower ? `A tower of ${ahead.tower}` : `Safety contour ${S.safetyContour} m`} ahead: ${(ahead.dist / NM).toFixed(2)} NM, ${(ahead.time / 60).toFixed(1)} min on COG (look-ahead ${minutes} min)` });
@@ -1637,8 +1655,24 @@ function conditions(session, targets) {
       ? `AIS target capacity exceeded: ${L.received} received, the ${L.capacity} that matter most shown (dangerous, activated, then nearest)`
       : `AIS target capacity nearly reached: ${L.received} of ${L.capacity}` });
   }
-  // Route monitoring.
-  const r = app.ecdis.monitorRoute(own, { sog, cog: sen.cog });
+  // Faults (js/faults.js): steering and power alarms, the GNSS lost a warning, DR chosen a caution. A
+  // spoofed fix raises nothing: the receiver does not know.
+  const F = session.faults;
+  if (F?.jam) {
+    const a = F.jam.angle, side = Math.abs(a) < 0.5 ? 'amidships' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'starboard' : 'port'}`;
+    out.push({ id: 'steering-gear', level: 'alarm', text: `Steering gear failure: the rudder is jammed ${side === 'amidships' ? side : `at ${side}`}. Use the engine; anchor or show NUC if she cannot be kept clear.` });
+  } else if (F?.steering) {
+    out.push({ id: 'steering-control', level: 'alarm', text: `Steering control failure: HAND and AUTO do not move the rudder${session.steering.mode === 'nfu' ? '; steering in NFU' : '. Steer in NFU'}.` });
+  }
+  if (F && F.power !== 'main') {
+    out.push({ id: 'blackout', level: 'alarm', text: F.power === 'dead'
+      ? `Blackout: the main engine has stopped and the steering gear has no power. The emergency generator takes the load within ${FAULT_GUIDE.emergencyS} s.`
+      : 'Emergency power: one steering pump (half the rudder rate); the main engine is not ready yet.' });
+  }
+  if (F?.gnss === 'lost') out.push({ id: 'gnss-lost', level: 'warning', text: 'GNSS: position lost. The ECDIS is on dead reckoning: plot a fix (FIX) from bearings and ranges.' });
+  else if (F?.source === 'dr') out.push({ id: 'pos-dr', level: 'caution', text: 'ECDIS position by dead reckoning (DR): the current is not in it. GNSS on the SENSOR box gives the fix again.' });
+  // Route monitoring, on the position the ECDIS has.
+  const r = app.ecdis.monitorRoute(atFix(session), { sog, cog: sen.cog });
   if (r) {
     // Each excursion is judged against the limit of the leg it happens on, while the route is monitored.
     const rs = app.routeStats;
@@ -1894,7 +1928,7 @@ function frame() {
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
   if (showEcdis || consoleDraw) {
-    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
+    app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
@@ -2311,10 +2345,16 @@ function paintInstructor(force = false, now = performance.now()) {
           <dt>HDG</dt><dd data-k="hdg"></dd><dt>SOG</dt><dd data-k="sog"></dd><dt>COG</dt><dd data-k="cog"></dd>
           <dt>Rudder</dt><dd data-k="rudder"></dd><dt>Engine</dt><dd data-k="telegraph"></dd><dt>Steering</dt><dd data-k="steering"></dd>
           <dt>UKC</dt><dd data-k="ukc"></dd>${voyaging ? '<dt>Passage</dt><dd data-k="made"></dd>' : ''}
+          <dt>Faults</dt><dd data-k="faults"></dd>
         </dl>
         <div class="ov-mob">
           <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
           <button type="button" data-mob="${c.seat}" data-side="1" title="Man overboard from her starboard side">MOB stbd</button>
+        </div>
+        <div class="ov-fault">
+          <select data-fault-pick="${c.seat}" aria-label="Fault to inject on ${esc(c.name)}">${FAULT_MENU.map((f) => `<option value="${f.value}">${esc(f.label)}</option>`).join('')}</select>
+          <button type="button" data-fault="${c.seat}" title="Put the fault on her: her bridge has its alarm (a spoofed fix gives none)">Inject</button>
+          <button type="button" data-fault-clear="${c.seat}" title="Clear every fault on her (a blackout restores itself)">Clear</button>
         </div>
       </li>`).join('') || '<li class="ov-none">No ships yet.</li>';
   }
@@ -2325,6 +2365,9 @@ function paintInstructor(force = false, now = performance.now()) {
     for (const dd of el.querySelectorAll('[data-k]')) { const v = r[dd.dataset.k]; if (dd.textContent !== v) dd.textContent = v; }
     const mob = canMob(c, { run, ended });
     for (const b of el.querySelectorAll('[data-mob]')) b.disabled = !mob;
+    const can = canFault(c, { run, ended });
+    for (const b of el.querySelectorAll('[data-fault], [data-fault-clear], [data-fault-pick]')) b.disabled = !can;
+    el.querySelector('[data-fault-clear]').disabled = !can || !c.faults?.length;
     const pick = el.querySelector('[data-pick]');
     pick.setAttribute('aria-pressed', String(c.seat === instructor.selected));
     el.dataset.selected = c.seat === instructor.selected ? '1' : '0';
@@ -2464,6 +2507,17 @@ function bindInstructor() {
       const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
       if (host.mob(seat, side)) status(`Man overboard from ${name}, ${side < 0 ? 'port' : 'starboard'} side: her bridge has the alarm.`, 'warning');
       else status(`No man overboard from ${name} now: her run is over, or one is already in the water.`, 'warning');
+    } else if (b.dataset.fault || b.dataset.faultClear) {
+      const seat = Number(b.dataset.fault ?? b.dataset.faultClear);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      if (b.dataset.faultClear) {
+        if (host.fault(seat, 'all', { clear: true })) status(`Faults on ${name} cleared.`);
+        else status(`No faults can be cleared on ${name} now.`, 'warning');
+      } else {
+        const pick = FAULT_MENU.find((f) => f.value === b.parentElement.querySelector('[data-fault-pick]')?.value) ?? FAULT_MENU[0];
+        if (host.fault(seat, pick.fault, { ...pick.opts })) status(`${pick.label} on ${name}.`, 'warning');
+        else status(`No fault on ${name} now: her run is over.`, 'warning');
+      }
     } else if (b.dataset.pick) {
       const seat = Number(b.dataset.pick);
       const focused = app.overview?.focusIfOffscreen?.(seat);
