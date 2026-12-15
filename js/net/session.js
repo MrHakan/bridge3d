@@ -2,7 +2,7 @@
 // referee and what it sends) and a ship's station's side (its seat, the mirror of the traffic, the
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
-import { STEP, WARPS, VISIBILITY, PRECIP, SEA_STATES } from '../sim.js';
+import { STEP, WARPS, VISIBILITY, PRECIP, SEA_STATES, airDraught } from '../sim.js';
 import { createVisibility } from '../fog.js';
 import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
 import { KN, mulberry32 } from '../colreg/sim-core.js';
@@ -10,7 +10,8 @@ import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
-  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS
+  encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
+  encodeTalk, decodeTalk, encodeVoice, decodeVoice
 } from './codec.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -61,6 +62,14 @@ const DEBRIEF_GAP_S = 3, DEBRIEF_MAX_GAP_S = 24;
 export const VHF_GAP_MS = 1000, HOST_VHF_GAP_MS = 700;
 /** A station's DSC calls the host takes at once (then one each HOST_VHF_GAP_MS). */
 export const DSC_BURST = 4;
+/**
+ * VHF voice: a channel is one ship's while she talks and VOICE_HOLD_MS after her last block (one set at a
+ * time on a channel: the host passes on the first and not one that comes in over her); a station's blocks
+ * by a budget (VOICE_BURST, one more each VOICE_GAP_MS: some 12 a second, a block being 100 ms). One ship
+ * talks on one channel at a time, for VOICE_MAX_MS at most; then she is off the air VOICE_REST_MS, so a
+ * set that never lets go (or a station made to) cannot keep a channel from the others.
+ */
+export const VOICE_HOLD_MS = 700, VOICE_BURST = 20, VOICE_GAP_MS = 80, VOICE_MAX_MS = 60000, VOICE_REST_MS = 2000;
 /** The weather again to every station this often (s), and the end to a station still running this often (ms). */
 const WX_GAP_S = 5, END_GAP_MS = 1000;
 /** A station's offset to the host's clock: the quickest snapshot of the last this long (ms). */
@@ -91,6 +100,8 @@ const STALL_MS = 10000;
  * two tabs of one browser. Netplay's automatic link says which road it is on now.
  */
 export const onRelays = (link) => !['peer', 'local'].includes(link?.transport?.kind);
+/** VHF voice goes on a direct link only: a relay's rate limits and its second or two of delay would break it up. */
+export const voiceOn = (link) => !onRelays(link);
 const rates = (link) => (onRelays(link) ? RATES.relays : RATES.direct);
 const warpCode = (i) => (WARP_FACTORS.includes(WARPS[i]) ? WARPS[i] : 1);
 /** The highest time warp (an index of WARPS) the host may set on this link. */
@@ -179,6 +190,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     return passageMade(area.scenario, ship, result?.passage === true);
   }
   const lastCall = new Map(), lastDsc = new Map();
+  // VHF voice: who has each channel (seat, until when: ms), and each seat's budget of blocks.
+  const onAir = new Map(), voiceBudget = new Map(), voiceRest = new Map();
   const soundBudget = new Map();
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
@@ -640,6 +653,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const ship = world?.shipOf(seat.seat);
       if (!ship) return;
       m.at = latLonOf(ship);
+      m.ah = airDraught(ship.spec);
       if (m.dsc) m.dsc.mmsi = String(seat.mmsi).padStart(9, '0');
     }
     const t = now();
@@ -687,14 +701,59 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
    * A VHF call: every station hears it, under the caller's ship's name; a GMDSS set's (an RT channel, a DSC
    * call) with where she is, for the sets in her range (js/gmdss/dsc.js `fromNet`).
    */
-  function call(seat, { text, ch, dsc, at }) {
-    const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK(), ch, dsc, at });
+  function call(seat, { text, ch, dsc, at, pw, ah }) {
+    const m = encodeVhf({ seat: seat.seat, from: seat.name, text, k: hostK(), ch, dsc, at, pw, ah });
     link.send(MSG.vhf, m);
     const heard = decodeVhf(JSON.parse(JSON.stringify(m)));
     if (!heard) return;
     // The VHF window's calls go in the debrief; a GMDSS set's, as her own set heard them (js/gmdss/dsc.js).
     if (session && !session.result && !heard.dsc && heard.ch === undefined) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
     ev.emit('vhf', heard);
+  }
+  offs.push(link.on(MSG.talk, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeTalk(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || seat === mine || seat.state !== 'human' || phase !== 'run' || ended || !voiceOn(link)) return;
+    const ship = world?.shipOf(seat.seat);
+    if (!ship || !voiceOk(seat.seat)) return;
+    talked(seat, { ...m, at: latLonOf(ship), ah: airDraught(ship.spec) });
+  }));
+  /** A seat's budget of voice blocks: false when she sends more than a talker can. */
+  function voiceOk(seatNo) {
+    const t = now();
+    const b = voiceBudget.get(seatNo) ?? { n: VOICE_BURST, t };
+    b.n = Math.min(VOICE_BURST, b.n + (t - b.t) / VOICE_GAP_MS);
+    b.t = t;
+    voiceBudget.set(seatNo, b);
+    if (b.n < 1) return false;
+    b.n -= 1;
+    return true;
+  }
+  /**
+   * A block of a ship's voice on channel `ch`: to every station (each set hears it within its reach and on
+   * that channel, js/gmdss/dsc.js `signal`), and to the instructor's. Not while another ship has the channel.
+   */
+  function talked(seat, m) {
+    const t = now(), held = onAir.get(m.ch);
+    if (held && held.seat !== seat.seat && t < held.until) return false;
+    if (t < (voiceRest.get(seat.seat) ?? -Infinity)) return false;
+    // Her set is on one channel: a block on another lets go of the one she had.
+    for (const [ch, h] of onAir) if (h.seat === seat.seat && ch !== m.ch) onAir.delete(ch);
+    const since = held?.seat === seat.seat && t < held.until ? held.since : t;
+    // Too long on the air: the channel is free and she is off it for a while.
+    if (t - since >= VOICE_MAX_MS) {
+      onAir.delete(m.ch);
+      voiceRest.set(seat.seat, t + VOICE_REST_MS);
+      return false;
+    }
+    if (m.e) onAir.delete(m.ch);
+    else onAir.set(m.ch, { seat: seat.seat, since, until: t + VOICE_HOLD_MS });
+    const v = encodeVoice({ seat: seat.seat, from: seat.name, ...m });
+    link.send(MSG.voice, v);
+    const heard = decodeVoice(JSON.parse(JSON.stringify(v)));
+    if (heard) ev.emit('voice', heard);
+    return true;
   }
   // Netplay seats a station whose hello came first: her hello is answered now, not on her next one.
   offs.push(link.on('player-join', (p) => {
@@ -915,8 +974,21 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     say(x) {
       const m = decodeSay(encodeSay(x));
       if (!m || phase !== 'run' || ended) return false;
+      if (session && (m.dsc || m.ch !== undefined)) m.ah = airDraught(session.own.spec);
       call(mine, m);
       return true;
+    },
+    /** Whether VHF voice works on this exercise's link (a direct one). */
+    get voice() { return voiceOn(link); },
+    /**
+     * A block of the instructor's voice on her set's RT ({ ch, n, a, pw, e }), from where her ship is (`at`):
+     * false when another ship has the channel, or the exercise is not running.
+     */
+    talk(x) {
+      const m = decodeTalk(encodeTalk(x ?? {}));
+      if (!m || !session || phase !== 'run' || ended || !voiceOn(link)) return false;
+      const at = Array.isArray(x.at) && x.at.every(Number.isFinite) ? x.at : latLonOf(session.own);
+      return talked(mine, { ...m, at, ah: airDraught(session.own.spec) });
     },
     /**
      * The instructor ends the exercise for every station: each run is over and its debrief comes back;
@@ -1311,6 +1383,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (session && !session.result && !m.dsc && m.ch === undefined) session.record.event(session.time, 'note', `VHF, ${m.from}: ${m.text}`);
     ev.emit('vhf', m);
   }));
+  offs.push(link.on(MSG.voice, (data, from) => {
+    if (!fromHost(from) || closed || !session || session.result) return;
+    const m = decodeVoice(data);
+    if (m && m.seat !== seat?.seat) ev.emit('voice', m);
+  }));
   offs.push(link.on(MSG.sig, (data, from) => {
     if (!fromHost(from) || closed || !session || !clock || session.result) return;
     const m = decodeSig(data);
@@ -1459,6 +1536,15 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       // no (a relay's batches out of order, the no then overtaken), it does what her no would have.
       if (yes) slow = null;
       else if (slow) { slow.seq = ++warpSeq; slow.ask = id; slow.next = 0; }
+      return true;
+    },
+    /** Whether VHF voice works on this exercise's link (a direct one). */
+    get voice() { return voiceOn(link); },
+    /** A block of her voice on her set's RT ({ ch, n, a, pw, e }): the host passes it on to every station. */
+    talk(x) {
+      const m = encodeTalk(x ?? {});
+      if (!decodeTalk(m) || !seat || closed || !session || session.result || !voiceOn(link)) return false;
+      link.sendToHost(MSG.talk, m);
       return true;
     },
     /** Her VHF call (a string), or her GMDSS set's ({ text, ch, dsc, at }): the host passes it on to every station. */

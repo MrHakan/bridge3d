@@ -6,6 +6,7 @@ import { createSession } from '../js/sim.js';
 import { assess, briefing } from '../js/exercise.js';
 import { satcIdentity } from '../js/gmdss/satc.js';
 import { createDsc, dscRows, dscPos, dscMmsi, parsePos, parseHhmm, DSC_GUIDE } from '../js/gmdss/dsc.js';
+import { vhfRangeNm } from '../js/gmdss/vhf.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -32,8 +33,11 @@ test('a multiplayer seat\'s set: her AIS MMSI, and an Inmarsat mobile number und
   const { dsc, run } = rig();
   const call = (dsc, at) => ({ seat: 1, from: 'SEA CAT', text: 'DSC', dsc, at });
   const alert = { kind: 'distress', cat: 'distress', mmsi: '271557687', to: 'all', nat: 'flooding', lat: 41.2, lon: 29.1, utc: 34200 };
-  // Beyond DSC_GUIDE.shipRangeNm: not heard.
-  assert.equal(dsc.fromNet(call(alert, [MARMARA.lat + (DSC_GUIDE.shipRangeNm + 1) / 60, MARMARA.lon])), false);
+  // Beyond her and the caller's reach (both antennas some 20 m up when the call does not say): not heard.
+  const reach = vhfRangeNm(20, dsc.antennaM);
+  assert.equal(dsc.fromNet(call(alert, [MARMARA.lat + (reach + 1) / 60, MARMARA.lon])), false);
+  // A caller whose antenna stands higher is heard further.
+  assert.equal(dsc.signal({ at: [MARMARA.lat + (reach + 1) / 60, MARMARA.lon], ah: 60 }) > 0, true);
   assert.equal(dsc.rx.length, 0);
   assert.ok(dsc.fromNet(call(alert, [41.2, 29.1])));
   assert.equal(dsc.alarm, true);

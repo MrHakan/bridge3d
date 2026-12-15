@@ -34,10 +34,11 @@ jobs:
     if: github.event_name != 'push'
     # Three groups side by side: the suite runs about 1400 s of steps on the runner's software renderer, and
     # the first of two halves had reached 15 of the 15 minutes on main (a timeout skips the deploy). With
-    # three groups of 10–17 minutes, a slow runner held one past 20 minutes (#97): 25 leaves it room.
+    # three groups of 10–17 minutes, a slow runner held one past 20 minutes (#97); on #114 a slow runner
+    # took group 3 to 24.4 minutes, every step passed, and the 25-minute limit cancelled it: 35 leaves room.
     name: Browser flows (${{ matrix.group }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

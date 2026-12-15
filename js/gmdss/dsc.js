@@ -24,6 +24,7 @@ import { mulberry32 } from '../colreg/sim-core.js';
 import { satcIdentity, satcDate } from './satc.js';
 import { MED_SERVICES, MED_CASUALTY, medWatch, medReaches } from './med-services.js';
 import { medServiceKey } from './navtex.js';
+import { VHF_GUIDE, vhfPower, vhfSignal } from './vhf.js';
 
 export const DSC_GUIDE = Object.freeze({
   holdS: 3,                   // the distress key held (ITU-R M.493: at least 3 s)
@@ -35,8 +36,8 @@ export const DSC_GUIDE = Object.freeze({
   cancelS: 300,               // a false alert cancelled within 5 minutes (this simulator's guide: "at once")
   posAgeS: 4 * 3600,          // a position older than 4 h is flagged (ITU-R M.493)
   posTolNm: 1, posTimeS: 600, // a position entered by hand: within 1 NM, its time within 10 min, within 10 min
-  rangeNm: 35,                // a coast station's VHF range from a ship's antenna (this simulator's; in the Mediterranean each site's listed range)
-  shipRangeNm: 25             // ship to ship in a multiplayer exercise, both antennas some 20–30 m up (this simulator's)
+  rangeNm: 35                 // a coast station's VHF range from a ship's antenna (this simulator's; in the Mediterranean each site's listed range)
+  // Ship to ship: each antenna's radio horizon and the caller's power (js/gmdss/vhf.js).
 });
 
 /** The natures of distress (ITU-R M.493, the set's menu). */
@@ -141,10 +142,11 @@ export function parseHhmm(text) {
  * @param {number} [o.utc0]  UTC at the run's start (s of the day)
  * @param {number} [o.workCh]  the VTS sector's channel she is on in the drills (js/vts.js)
  * @param {object} [o.identity]  a multiplayer seat's name and call sign
+ * @param {number} [o.antennaM]  how high her VHF antennas are above the sea (m): her air draught
  */
 export function createDsc({
   seed = 1, mode = 'off', at, areaId = '', casualtyAt = null, utc0 = 9.5 * 3600, workCh = 12,
-  record = null, clock = () => 0, over = () => false, identity = {}
+  record = null, clock = () => 0, over = () => false, identity = {}, antennaM = VHF_GUIDE.antennaM
 }) {
   const rng = mulberry32((seed ^ 0xd5c1) >>> 0);
   const between = ([a, b]) => a + rng() * (b - a);
@@ -171,6 +173,8 @@ export function createDsc({
     mode, drill: mode !== 'off', id, date, cs, mrcc,
     // In the drills the RT starts on the VTS sector's channel, the DSC watch on 70 as always.
     channel: mode === 'receive' || mode === 'false' ? workCh : 16, rtLog: [], rx: [], tx: [],
+    // Her antennas' height (m) and the RT's power (W): how far she is heard, and how far she hears.
+    antennaM, power: VHF_GUIDE.highW,
     // The position the set holds: from the GNSS, or typed in (with its time).
     pos: { source: 'gnss', lat: at.lat, lon: at.lon, utc: utc0, manualAt: null, manual: null },
     nav: { lat: at.lat, lon: at.lon },
@@ -178,17 +182,18 @@ export function createDsc({
     alarm: false, alarmAck: false,
     rev: 0,
     utc: () => utc0 + clock(), hhmm: () => hhmm(utc0 + clock()),
-    setChannel, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step, fromNet,
+    setChannel, setPower, read, ack, sendDistress, selfCancel, transmit, call, dscAck, dscRelay, enterPosition, templates, step, fromNet, signal,
     // What she sends goes to these too (js/vts.js listens for its reports), and they can be heard through `hear`.
     listeners: [], hear: null, vtsTemplate: null, vtsLabel: null,
-    // A multiplayer exercise's radio (js/main.js): what she sends on the air ({ text, ch } or { text, dsc }).
+    // A multiplayer exercise's radio (js/main.js): what she sends on the air ({ text, ch, pw } or { text, dsc, pw }).
     out: null
   };
   const bump = () => { dsc.rev++; };
   /** A DSC call she sends: in the set's log, and on the air to the other ships of a multiplayer exercise. */
   const send = (m, wire) => {
     dsc.tx.push(m);
-    if (wire) dsc.out?.({ text: `DSC ${m.text}`, dsc: { mmsi: id.mmsi, ...wire } });
+    // DSC goes out at full power whatever the RT is set to (the set's DSC transmitter, ITU-R M.493).
+    if (wire) dsc.out?.({ text: `DSC ${m.text}`, dsc: { mmsi: id.mmsi, ...wire }, pw: VHF_GUIDE.highW });
   };
   const alertWire = (d) => ({ kind: 'distress', cat: 'distress', to: 'all', nat: d.nature, lat: d.lat, lon: d.lon, utc: Math.floor(((d.posUtc % 86400) + 86400) % 86400) });
   const heard = (from, text, { ch = 16 } = {}) => {
@@ -309,13 +314,33 @@ export function createDsc({
     };
   }
 
+  /** The RT's power, 25 W or 1 W. False when it stays as it is. */
+  function setPower(w) {
+    const p = vhfPower(w);
+    if (p === dsc.power) return false;
+    dsc.power = p;
+    note(`RT power ${p} W.`);
+    bump();
+    return true;
+  }
+
+  /**
+   * How well her set hears a ship of the exercise on the air (0 not at all, 1 clear): one at `at` (lat, lon)
+   * with her antennas `ah` m up, sending at `pw` W, on channel `ch` (none: a DSC call, on 70).
+   */
+  function signal({ at, ah, pw, ch } = {}) {
+    if (over() || !Array.isArray(at) || at.length !== 2) return 0;
+    if (ch !== undefined && ch !== dsc.channel) return 0;
+    return vhfSignal(distNm({ lat: at[0], lon: at[1] }, dsc.nav), ah, dsc.antennaM, pw);
+  }
+
   /** A call on the RT channel she transmits: on 16, the set and the run listen for what it is. */
   function transmit(text) {
     const t = String(text ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
     if (over() || !t) return null;
     const m = { at: clock(), utc: hhmm(dsc.utc()), from: id.name, text: t, ch: dsc.channel, own: true };
     dsc.rtLog.push(m);
-    dsc.out?.({ text: t, ch: dsc.channel });
+    dsc.out?.({ text: t, ch: dsc.channel, pw: dsc.power });
     record?.event(clock(), 'note', `VHF ch ${dsc.channel}, ${id.name}: ${t}`);
     bump();
     for (const fn of dsc.listeners) fn(m);
@@ -425,12 +450,12 @@ export function createDsc({
 
   /**
    * A call from another ship of a multiplayer exercise (js/net/codec.js `decodeVhf`): heard within VHF range
-   * of where she was (DSC_GUIDE.shipRangeNm). On the RT, on the loudspeaker with the set on its channel; a
+   * of where she was (her antennas', the caller's and the caller's power: `signal`). On the RT, on the loudspeaker with the set on its channel; a
    * DSC call, in the Received list: her distress alert (and its relay) sounds the alarm, its self-cancel
    * silences it, an acknowledgement of her own alert stops its repeats. False when the set does not hear it.
    */
-  function fromNet({ from, text, ch, dsc: c, at }) {
-    if (over() || !at || distNm({ lat: at[0], lon: at[1] }, dsc.nav) > DSC_GUIDE.shipRangeNm) return false;
+  function fromNet({ from, text, ch, dsc: c, at, ah, pw }) {
+    if (!signal({ at, ah, pw })) return false;
     if (!c) return ch !== undefined && heard(from, text, { ch });
     if (c.mmsi === id.mmsi) return false;
     const nature = DSC_NATURES[c.nat] ? c.nat : 'undesignated';

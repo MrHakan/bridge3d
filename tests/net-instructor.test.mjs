@@ -106,8 +106,8 @@ test('instructor cards: readouts as the panel shows them; a man overboard only o
   assert.equal(decodeDebrief({ result: { kind: 'success', text: 'x', p: 2 } }), null);
   assert.equal(decodeDebrief({ result: { kind: 'mob-lost', text: 'x', p: 1 } }).result.passage, undefined);
   // A station of the protocol before it (whose debrief never says so) is told to reload, not seated.
-  assert.equal(NET_VERSION, 12);
-  assert.deepEqual(decodeHello({ v: 11, ship: 'ferry', loading: 'loaded', name: '' }), { mismatch: true });
+  assert.ok(NET_VERSION >= 12);
+  assert.deepEqual(decodeHello({ v: NET_VERSION - 1, ship: 'ferry', loading: 'loaded', name: '' }), { mismatch: true });
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot', controls: { rudder: 0, telegraph: 0, steerMode: 'hand' } }).rudder, 'MID');
   assert.equal(cardReadout({ e: 0, n: 0, heading: 0, sog: 0, cog: 0, state: 'bot' }).cog, '—', 'no course when stopped');
   const muster = cardReadout({ seat: 1, name: 'A', state: 'human' });

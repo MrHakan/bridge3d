@@ -34,6 +34,7 @@ export const ACTIONS = Object.freeze([
   { id: 'sounder', group: 'Echo sounder', label: 'Echo sounder: open or close', keys: ['u'] },
   { id: 'ack', group: 'Alerts', label: 'Acknowledge the top alert', keys: ['k'] },
   { id: 'silence', group: 'Alerts', label: 'Silence the sound for 30 s', keys: ['m'] },
+  { id: 'talk', group: 'Radio', label: 'VHF: hold to talk on the set\'s channel (a multiplayer exercise)', keys: ['v'] },
   { id: 'cancelTrack', group: 'Radar', label: 'Cancel the selected track (Shift: every track)', keys: ['Delete'] },
   { id: 'pause', group: 'Simulation', label: 'Pause or resume', keys: [' '] },
   { id: 'warpDown', group: 'Simulation', label: 'Time warp down', keys: ['['] },

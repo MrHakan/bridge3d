@@ -5884,7 +5884,7 @@ dialog.muster[open] { display: flex; }
 :root[data-net="host"] #brief-familiarise, :root[data-net="station"] #brief-familiarise { display: none; }
 
 /* ── Instructor station (layout 5, the host's) and VHF channel (M15d / M15d-v) ── */
-#instructor-panel[hidden], [data-layout-btn][hidden], #btn-vhf[hidden], .vhf[hidden], .vhf-unread[hidden] { display: none; }
+#instructor-panel[hidden], [data-layout-btn][hidden], #btn-vhf[hidden], .vhf[hidden], .vhf-unread[hidden], .vhf-voice[hidden] { display: none; }
 :root { --ov-side-w: clamp(396px, 33.5vw, 464px); }
 
 @media (min-width: 1101px) {
@@ -6668,8 +6668,8 @@ html[data-daylight="night"] .vhf-unread {
   z-index: 20;   /* under the man-overboard and anchor panels (21) */
   width: min(376px, calc(100% - 16px));
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  max-height: min(360px, calc(100% - 16px));
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  max-height: min(400px, calc(100% - 16px));
   background: var(--sheet-bg);
   border: 1px solid var(--sheet-border);
   border-top: 2px solid var(--sheet-accent);
@@ -6835,6 +6835,47 @@ html[data-daylight="night"] #vhf-send {
 html[data-daylight="night"] #vhf-send:hover {
   background: linear-gradient(180deg, #1d577c, #15405c);
 }
+
+/* VHF voice: the talk key, the set's power and what it transmits or hears. */
+.vhf-voice {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px 7px;
+  background: var(--sheet-head);
+  border-top: 1px solid var(--sheet-sep);
+}
+.vhf-ptt, .vhf-power {
+  height: 27px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.vhf-power { font-family: var(--mono); font-variant-numeric: tabular-nums; min-width: 48px; font-weight: 600; }
+.vhf-ptt[aria-pressed="true"] {
+  background: var(--sheet-no);
+  border-color: var(--sheet-no);
+  color: #0f1012;
+}
+.vhf-air {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--sheet-muted);
+}
+.vhf-air[data-air="tx"] { color: var(--sheet-no); font-weight: 700; }
+.vhf-air[data-air="rx"] { color: var(--sheet-ok); font-weight: 700; }
+.vhf-air[data-air="error"] { color: var(--sheet-warn); white-space: normal; }
+#btn-vhf[data-air="tx"] { border-color: var(--sheet-no); color: var(--sheet-no); }
+#btn-vhf[data-air="rx"] { border-color: var(--sheet-ok); color: var(--sheet-ok); }
+html[data-daylight="night"] .vhf-ptt[aria-pressed="true"] { color: #0c0d0f; }
 
 @media (max-width: 1100px) {
   /* panes.js sets an inline grid-template-rows sized for a single canvas; the stacked instructor

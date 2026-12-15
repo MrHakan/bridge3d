@@ -42,6 +42,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
     switch (act) {
       case 'page': show(arg); return;
       case 'ch': dsc.setChannel(Number(arg)); break;
+      case 'pw': dsc.setPower(dsc.power === 25 ? 1 : 25); break;
       case 'tpl': {
         const t = dsc.templates()[arg];
         if (t) { draft.text = t; const ta = q('.dsc-text'); if (ta) ta.value = t; }
@@ -175,7 +176,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
           <span class="dsc-ch-tag">CH</span><span class="dsc-ch-num">${ch}</span>
         </div>
         <div class="dsc-lcd-meta">
-          <div class="dsc-lcd-row"><span class="dsc-ch-role">${role}</span><span class="dsc-lcd-pwr">25W · INT</span></div>
+          <div class="dsc-lcd-row"><span class="dsc-ch-role">${role}</span><span class="dsc-lcd-pwr">${dsc.power}W · INT</span></div>
           <div class="dsc-lcd-row"><span class="dsc-watch">CH 70 WATCH</span><span class="dsc-lcd-pos${posStale() ? ' is-warn' : ''}">${src} · ${esc(dscPos(p.lat, p.lon))}</span></div>
         </div>
       </div>
@@ -186,7 +187,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
     if (page === 'rt') {
       const log = dsc.rtLog.slice(-14).map((m) => `<li class="${m.own ? 'own' : ''}${/MAYDAY|DISTRESS/.test(m.text) ? ' mayday' : ''}"><span class="mono dsc-t">${m.utc}</span> <span class="dsc-ch">CH${String(m.ch).padStart(2, '0')}</span> <b>${esc(m.from)}</b> ${esc(m.text)}</li>`).join('');
       const tpl = dsc.templates();
-      return `${lcdHead('RT · RADIOTELEPHONE', `CH ${dsc.channel}`)}
+      return `${lcdHead('RT · RADIOTELEPHONE', `CH ${dsc.channel} · ${dsc.power} W`)}
         <div class="dsc-chans" role="group" aria-label="RT channel">${DSC_CHANNELS.map((c) => `<button type="button" data-dsc="ch:${c}" data-ch16="${c === 16}" aria-pressed="${c === dsc.channel}">${c}</button>`).join('')}</div>
         <div class="dsc-log-wrap">
           <div class="dsc-pane-head" aria-hidden="true"><span>LOUDSPEAKER · CH ${dsc.channel}</span><span>${dsc.rtLog.length ? `${dsc.rtLog.length} LOG` : 'MONITORING'}</span></div>
@@ -197,6 +198,7 @@ export function createDscPanel(root, { status, onAck = () => {} }) {
           <textarea id="dsc-handset" class="dsc-text" rows="3" maxlength="400" spellcheck="false">${esc(draft.text)}</textarea>
           <div class="dsc-actions">
             <button type="button" data-dsc="tx" class="dsc-tx">Transmit</button>
+            <button type="button" data-dsc="pw" aria-label="Power ${dsc.power} W: switch to ${dsc.power === 25 ? 1 : 25} W">${dsc.power === 25 ? '25 W' : '1 W'}</button>
             <button type="button" data-dsc="tpl:mayday">MAYDAY</button>
             ${tpl.received ? '<button type="button" data-dsc="tpl:received">Received MAYDAY</button>' : ''}
             <button type="button" data-dsc="tpl:cancel">Cancel false alert</button>
