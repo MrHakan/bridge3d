@@ -30,10 +30,14 @@ export const SMALL_RANGES_NM = Object.freeze([48, 96, 192, 384, 768]);
 const SEA_RANGES_NM = Object.freeze([...RANGES_NM, ...SMALL_RANGES_NM]);
 /** The ranges an area's chart offers. */
 export const rangesFor = (area) => (area?.scenario?.rebases ? SEA_RANGES_NM : RANGES_NM);
-/** Beyond this scale (m/px, a little past the 24 NM range's) the chart is an overview: only the major lights. */
-export const OVERVIEW_SCALE = 200;
-/** Beyond this one (about the 192 NM range's) no lights at all: a sea's hundreds of them would hide its coasts. */
-export const NO_LIGHTS_SCALE = 1000;
+/** Past this range (NM) the chart is an overview: only the major lights, as flares (only a rebasing area's). */
+export const OVERVIEW_NM = 24;
+/** Past this one no lights at all: a sea's hundreds of them would hide its coasts. */
+export const NO_LIGHTS_NM = 96;
+/** The range (NM) a view shows: the ECDIS's own, else from its scale and the canvas (scaleForRange's inverse). */
+const viewRangeNm = (view, w, h) => view.rangeNm ?? (view.scale * Math.min(w, h)) / 2 / NM;
+const SCALE_BAR_NM = Object.freeze([10, 100, 500]);
+const GRATICULE_MIN = Object.freeze([0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300]);
 // The size (CSS px) a chart never laid out is drawn at: the 3D console display's chart area.
 const HIDDEN_W = 694, HIDDEN_H = 506;
 /** Compilation scale of the area data: the 25 m build grid reads like a 1:22 000 chart. */
@@ -133,7 +137,7 @@ export function createChartRenderer(canvas) {
 
   /** A chart's depth areas, contours, no data, land and coast within the box `b` (world transform, clipped). */
   function drawAreas(pp, b, P, S, view, show) {
-    const px = (v) => v * view.scale;
+    const k = view.scale;
     // Depth areas: deepest first, each shallower contour painted over it (over the wide chart's deep water,
     // when it is under this one: no box of its own, whose antialiased edge would show).
     const levels = pp.levels;
@@ -159,11 +163,11 @@ export function createChartRenderer(canvas) {
     }
     // Contours (Other / ALL), then the safety contour (Base).
     if (show('contours')) {
-      ctx.strokeStyle = P.DEPCN; ctx.lineWidth = px(0.8);
+      ctx.strokeStyle = P.DEPCN; ctx.lineWidth = 0.8 * k;
       for (const l of levels) if (l !== safety) ctx.stroke(pp.contourLine[l]);
     }
     if (show('safetyContour')) {
-      ctx.strokeStyle = P.DEPSC; ctx.lineWidth = px(2);
+      ctx.strokeStyle = P.DEPSC; ctx.lineWidth = 2 * k;
       ctx.stroke(pp.contourLine[safety]);
     }
     // Outside the chart's coverage: no data (its land drawn over it).
@@ -174,8 +178,21 @@ export function createChartRenderer(canvas) {
     // Land and coastline.
     ctx.fillStyle = P.LANDA;
     ctx.fill(pp.land, 'evenodd');
-    ctx.strokeStyle = P.CSTLN; ctx.lineWidth = px(1.2);
+    ctx.strokeStyle = P.CSTLN; ctx.lineWidth = 1.2 * k;
     ctx.stroke(pp.coast ?? pp.land);
+  }
+
+  /** Lit aids' symbols: on the overview ranges the major lights only, each a flare (25 mm sectors would cover the sea). */
+  function drawLights(aids, P, view, ws, onScreen, overview, describe) {
+    for (const l of aids) {
+      if (overview && !l.major) continue;
+      const p = ws(l.e, l.n);
+      const sectors = !overview && l.light.sectors.length;
+      if (!onScreen(p, sectors ? 25 * MM : 30)) continue;
+      if (sectors) sectorLight(p[0], p[1], l.light, P, view);
+      else lightFlare(p[0], p[1], LIGHT_TOKEN[l.light.colour] ?? 'CHMGD', P);
+      if (describe) text(l.label, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
+    }
   }
 
   function resize() {
@@ -199,6 +216,8 @@ export function createChartRenderer(canvas) {
     paths = preparePaths(chart);
     // One light record per lit aid (js/chart/lights.js), with its INT 1 label.
     litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
+    // A new area (a new session's, whose wide chart's rev starts again): none of the last one's.
+    wide = null; widePaths = null; wideAids = [];
   }
 
   function worldTransform(view) {
@@ -470,7 +489,8 @@ export function createChartRenderer(canvas) {
 
     worldTransform(view);
     // The overview ranges of a whole sea: its coarse chart beyond the window, under the window's own.
-    wide = area.scenario?.rebases && area.wideChart ? area.wideChart(Math.hypot(w, h) * 0.5 * view.scale) : null;
+    // As far from the frame's origin as the view's farthest corner (panned, or ahead of her head-up).
+    wide = area.scenario?.rebases && area.wideChart ? area.wideChart(Math.hypot(view.ce, view.cn) + Math.hypot(w, h) * 0.5 * view.scale) : null;
     if (wide) {
       if (widePaths?.rev !== wide.rev) {
         widePaths = preparePaths(wide);
@@ -596,21 +616,12 @@ export function createChartRenderer(canvas) {
       for (const bu of chart.buoys ?? []) { const p = ws(bu.e, bu.n); if (onScreen(p)) buoySymbol(p[0], p[1], bu, P); }
       for (const lm of chart.landmarks ?? []) { const p = ws(lm.e, lm.n); if (onScreen(p)) landmarkSymbol(p[0], p[1], P); }
     }
-    if (show('lights') && view.scale <= NO_LIGHTS_SCALE) {
+    const rangeNm = viewRangeNm(view, w, h);
+    if (show('lights') && rangeNm <= NO_LIGHTS_NM + 1e-6) {
       const describe = show('lightDescriptions') && view.scale < 25;
-      const overview = view.scale > OVERVIEW_SCALE;
-      for (const aids of wide ? [wideAids, litAids] : [litAids]) {
-        for (const l of aids) {
-          if (overview && !l.major) continue;
-          const p = ws(l.e, l.n);
-          // On the overview ranges a sector light is a flare: its 25 mm sectors would cover the sea.
-          const sectors = !overview && l.light.sectors.length;
-          if (!onScreen(p, sectors ? 25 * MM : 30)) continue;
-          if (sectors) sectorLight(p[0], p[1], l.light, P, view);
-          else lightFlare(p[0], p[1], LIGHT_TOKEN[l.light.colour] ?? 'CHMGD', P);
-          if (describe) text(l.label, p[0] + 12, p[1] + 18, P.CHBLK, { size: 10 });
-        }
-      }
+      const overview = rangeNm > OVERVIEW_NM + 1e-6;
+      if (wide) drawLights(wideAids, P, view, ws, onScreen, overview, describe);
+      drawLights(litAids, P, view, ws, onScreen, overview, describe);
     }
     if (show('names') && view.scale < 30) {
       for (const l of chart.lights ?? []) {
@@ -660,9 +671,8 @@ export function createChartRenderer(canvas) {
 
   function drawGraticule(P, ws) {
     const proj = frame, view = lastView, box = wide ? wideBox(view) : boxOf(view);
-    const steps = [0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300];   // minutes
     const mPerMin = NM;
-    const step = steps.find((m) => (m * mPerMin) / view.scale > 110) ?? 600;
+    const step = GRATICULE_MIN.find((m) => (m * mPerMin) / view.scale > 110) ?? 600;   // minutes
     const [la0, lo0] = proj.toLatLon(box.e0, box.n0), [la1, lo1] = proj.toLatLon(box.e1, box.n1);
     ctx.strokeStyle = P.UINFF; ctx.lineWidth = 0.6; ctx.setLineDash([2, 4]);
     ctx.beginPath();
@@ -1335,7 +1345,7 @@ export function createChartRenderer(canvas) {
     let span = NM, ticks = 10, label = '1 NM';
     if (span / view.scale > h * 0.6) { span = NM / 10; ticks = 10; label = '0.1 NM'; }
     // Ten, then a hundred, then five hundred miles on the overview ranges.
-    for (const nm of [10, 100, 500]) if (span / view.scale < 30) { span = nm * NM; ticks = 10; label = `${nm} NM`; }
+    for (const nm of SCALE_BAR_NM) if (span / view.scale < 30) { span = nm * NM; ticks = 10; label = `${nm} NM`; }
     const len = span / view.scale, x = 10, y1 = h - 24, y0 = y1 - len;
     for (let i = 0; i < ticks; i++) {
       ctx.fillStyle = i % 2 ? P.SCLBR : P.CHWHT;
@@ -1366,11 +1376,15 @@ export function createChartRenderer(canvas) {
     const near = (e, n, r = 14) => { const p = ws(e, n); const d = Math.hypot(p[0] - x, p[1] - y); return d < r ? d : null; };
     const add = (d, item) => { if (d !== null) out.push({ d, ...item }); };
     const lightOf = new Map(litAids.filter((l) => l.aid).map((l) => [l.aid, l]));
-    for (const l of litAids) {
-      if (l.kind !== 'light') continue;
-      const off = l.src && drawnElevation.get(l.src);
-      const note = off ? `; elevation charted ${off.charted} m, drawn ${Math.round(off.drawn)} m up on the modelled ground (${Math.round(off.ground)} m), so check the source` : '';
-      add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.label} — ${describeLight(l.light)}${note}` });
+    // The lights drawn at this range: none past NO_LIGHTS_NM, only the major ones (the wide chart's too) past OVERVIEW_NM.
+    const rangeNm = viewRangeNm(view, w, h), overview = rangeNm > OVERVIEW_NM + 1e-6;
+    if (rangeNm <= NO_LIGHTS_NM + 1e-6) {
+      for (const l of wide ? [...wideAids, ...litAids] : litAids) {
+        if (l.kind !== 'light' || (overview && !l.major)) continue;
+        const off = l.src && drawnElevation.get(l.src);
+        const note = off ? `; elevation charted ${off.charted} m, drawn ${Math.round(off.drawn)} m up on the modelled ground (${Math.round(off.ground)} m), so check the source` : '';
+        add(near(l.e, l.n, 16), { kind: 'Light', name: l.name ?? 'Light', detail: `${l.label} — ${describeLight(l.light)}${note}` });
+      }
     }
     const markDetail = (b, platform) => {
       const l = lightOf.get(b);
@@ -1384,8 +1398,11 @@ export function createChartRenderer(canvas) {
     for (const b of chart.beacons ?? []) add(near(b.e, b.n), { kind: 'Beacon', name: b.name ?? '', detail: markDetail(b, 'beacon') });
     for (const wk of chart.wrecks ?? []) add(near(wk.e, wk.n), { kind: 'Wreck', name: 'Dangerous wreck', detail: wk.category });
     for (const lm of chart.landmarks ?? []) add(near(lm.e, lm.n), { kind: 'Landmark', name: lm.name, detail: lm.kind });
-    for (const s of chart.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });
+    // Soundings only where they are drawn (thinned by scale, none past the sparsest).
+    if (view.scale * 55 <= 2400) for (const s of chart.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });
     out.sort((a, b) => a.d - b.d);
+    // Five at most, so the depth or land area under the point is always said.
+    out.length = Math.min(out.length, 5);
     const [e, n] = screenToWorld(view, w, h, x, y);
     const depth = -area.sample(e, n);
     const levels = paths.levels;

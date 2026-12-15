@@ -247,6 +247,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   function setArea(area) {
     st.area = area;
+    // A harbour's chart stops at 24 NM: not left on a whole sea's overview range.
+    st.rangeIndex = Math.min(st.rangeIndex, rangesFor(area).length - 1);
     renderer.setArea(area);
     const levels = Object.keys(area.chart.contours).map(Number).sort((a, b) => a - b);
     for (const name of ['safetyContour', 'shallowContour', 'deepContour']) {
@@ -703,6 +705,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     st.rangeIndex = Math.min(st.rangeIndex, ranges.length - 1);
     const range = ranges[st.rangeIndex];
     st.view.scale = scaleForRange(range, w || 600, h || 400);
+    st.view.rangeNm = range;
     st.view.rot = st.orientation === 'north' ? 0 : st.orientation === 'head' ? own.heading : sen.cog;
     if (st.follow) {
       // Own ship a third of the way up from the bottom in course/head up, centred in north up.

@@ -504,8 +504,29 @@ test('the overview ranges: beyond the window, the sea\'s coarse chart and its ma
     assert.ok(la < lat0 + r0 - far - 1e-4 || la > lat0 + r0 + far + 1 + 1e-4 || lo < lon0 + c0 - far - 1e-4 || lo > lon0 + c0 + far + 1 + 1e-4, `${la} ${lo}`);
   }
   assert.ok(wide.lights.some((l) => { const [la, lo] = area.latLon(l.e, l.n); return Math.abs(la - 31.3) < 0.3 && Math.abs(lo - 32.3) < 0.3; }));
-  // Kept (the same object, no new rev) until more is wanted or the frame moves; the chart (and the 3D world) not rebuilt.
+  // Not her tiles' squares: the overview's areas there reach farther out than the tiles' and would show past them.
+  const { near } = MED_GUIDE;
+  const centre = (ring) => { let se = 0, sn = 0; for (let k = 0; k < ring.length; k += 2) { se += ring[k]; sn += ring[k + 1]; } return [se / (ring.length / 2), sn / (ring.length / 2)]; };
+  const inTiles = ([e, n]) => { const [la, lo] = area.latLon(e, n); return Math.abs(Math.floor(la - lat0) - r0) <= near && Math.abs(Math.floor(lo - lon0) - c0) <= near; };
+  for (const l of MED_LEVELS) assert.ok(!wide.contours[l].some((ring) => inTiles(centre(ring))), `${l} m`);
+  assert.ok(!wide.land.some((ring) => inTiles(centre(ring))));
+  // Kept (the same object, no new rev) until more is wanted or the frame moves; the chart (and the 3D world) not
+  // rebuilt. Past the box there is no more to draw: the kept one serves (not one built a frame).
   assert.equal(area.wideChart(1400 * NM), wide);
   assert.equal(area.wideChart(200 * NM).rev, wide.rev);
+  const all = area.wideChart(1e9);
+  assert.equal(area.wideChart(1e10), all);
+  assert.equal(area.wideChart(5e9), all);
   assert.equal(area.chart.rev, rev);
+  // A rebase: built again in the new frame, the same light where it was on the Earth.
+  const light = wide.lights[0], [la, lo] = area.latLon(light.e, light.n);
+  const s = createSession(area, { seed: 9, density: 'light' });
+  s.rebase(37.6, 19.2);
+  const moved = area.wideChart(1500 * NM);
+  assert.ok(moved !== wide && moved.rev > wide.rev);
+  const again = moved.lights.find((l) => l.id === light.id);
+  if (again) { const [la2, lo2] = area.latLon(again.e, again.n); assert.ok(Math.abs(la2 - la) < 1e-4 && Math.abs(lo2 - lo) < 1e-4); }
+  else assert.ok(Math.abs(la - 37.6) < MED_GUIDE.far + 1 && Math.abs(lo - 19.2) < MED_GUIDE.far + 1, 'now in the window');
+  // Closed: let go of.
+  area.close();
 });

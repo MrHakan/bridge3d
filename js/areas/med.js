@@ -654,14 +654,15 @@ export function createMedArea(data) {
 
   /**
    * The overview ranges (js/chart/render.js `SMALL_RANGES_NM`): the sea round the chart's window as far as
-   * `halfM` (m) from the frame's origin, from the overview's coast and depth areas (under the window's chart
-   * as well) and the major lights beyond the window, in the frame. Its own `rev`, so the chart (and the 3D world built from it) is not drawn again. Null while
+   * `halfM` (m) from the frame's origin, from the overview's coast and depth areas (under the window's
+   * chart as well, but for her tiles' squares) and the major lights beyond the window, in the frame. Its own `rev`, so the chart (and the 3D world built from it) is not drawn again. Null while
    * the window holds it all. Kept until the frame moves or more is wanted; the reach in steps of 4 squares.
    */
   let wide = null, wideRev = 0;
   function wideChart(halfM) {
     if (!frame) return null;
-    const { far } = MED_GUIDE, need = Math.ceil(Math.max(halfM * kLat, halfM * kLon)) + 1;
+    // Capped at the box: past it there is no more to draw (and the kept one serves, not one a frame).
+    const { near, far } = MED_GUIDE, need = Math.min(Math.max(TR, TC), Math.ceil(Math.max(halfM * kLat, halfM * kLon)) + 1);
     if (need <= far) return null;
     if (wide && wide.lat0 === frame.lat0 && wide.lon0 === frame.lon0 && wide.reach >= need) return wide.chart;
     const m = metresPerDegree(frame.lat0);
@@ -674,7 +675,10 @@ export function createMedArea(data) {
     const [ra, rb, ca, cb] = [Math.max(0, r0 - reach), Math.min(TR - 1, r0 + reach), Math.max(0, c0 - reach), Math.min(TC - 1, c0 + reach)];
     for (let r = ra; r <= rb; r++) {
       for (let c = ca; c <= cb; c++) {
-        // The window's squares too: the chart is drawn over them, and its edge (antialiased) shows no seam.
+        // Not her tiles' squares (the overview's areas reach farther out than the tiles', and would show past
+        // them): the chart draws those over this one's deep water. The rest of its window's squares are drawn
+        // here too, the same as the chart has them, so its edge shows no seam.
+        if (Math.abs(r - r0) <= near && Math.abs(c - c0) <= near) continue;
         if (data.squares[r * TC + c] !== 1) {
           // The basin's deep water (kind 1) is all deeper than the deepest contour: nothing to draw there.
           const [ground, ...levels] = data.overviewContours(r, c);
@@ -896,6 +900,7 @@ export function createMedArea(data) {
     close() {
       unlisten?.();
       unlisten = null;
+      wide = null;
       data.release(area);
       data.release(ahead);
     }
