@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createProjection, metresPerDegree, formatLat, formatLon } from '../js/chart/geo.js';
 import { isoRings, ringArea } from '../js/chart/grid.js';
 import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
-import { worldToScreen, screenToWorld, scaleForRange, scaleRatio, RANGES_NM } from '../js/chart/render.js';
+import { worldToScreen, screenToWorld, scaleForRange, scaleRatio, RANGES_NM, SMALL_RANGES_NM, rangesFor } from '../js/chart/render.js';
 
 test('projection round-trips and keeps scale within 0.5 % over the Istanbul area', () => {
   const P = createProjection(41.1, 29.05);
@@ -92,6 +92,10 @@ test('view transform round-trips in every orientation', () => {
   assert.equal(scaleForRange(3, 800, 600), (3 * 1852) / 300);
   assert.ok(RANGES_NM.includes(3));
   assert.equal(scaleRatio(10), 37800);
+  // A whole sea's chart has the overview ranges too, to the basin at once; a harbour's stops at 24 NM.
+  assert.deepEqual(rangesFor({ scenario: {} }), RANGES_NM);
+  assert.deepEqual(rangesFor({ scenario: { rebases: true } }), [...RANGES_NM, ...SMALL_RANGES_NM]);
+  assert.equal(rangesFor({ scenario: { rebases: true } }).at(-1), 768);
 });
 
 test('area files are consistent with their grids', () => {

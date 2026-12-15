@@ -652,6 +652,62 @@ export function createMedArea(data) {
     });
   }
 
+  /**
+   * The overview ranges (js/chart/render.js `SMALL_RANGES_NM`): the sea round the chart's window as far as
+   * `halfM` (m) from the frame's origin, from the overview's coast and depth areas (under the window's
+   * chart as well, but for her tiles' squares) and the major lights beyond the window, in the frame. Its own `rev`, so the chart (and the 3D world built from it) is not drawn again. Null while
+   * the window holds it all. Kept until the frame moves or more is wanted; the reach in steps of 4 squares.
+   */
+  let wide = null, wideRev = 0;
+  function wideChart(halfM) {
+    if (!frame) return null;
+    // Capped at the box: past it there is no more to draw (and the kept one serves, not one a frame).
+    const { near, far } = MED_GUIDE, need = Math.min(Math.max(TR, TC), Math.ceil(Math.max(halfM * kLat, halfM * kLon)) + 1);
+    if (need <= far) return null;
+    if (wide && wide.lat0 === frame.lat0 && wide.lon0 === frame.lon0 && wide.reach >= need) return wide.chart;
+    const m = metresPerDegree(frame.lat0);
+    const reach = Math.min(Math.max(TR, TC), Math.ceil(need / 4) * 4);
+    const E = (lon) => (lon - frame.lon0) * m.lon, Nn = (lat) => (lat - frame.lat0) * m.lat;
+    const toEN = (ll) => { const o = new Array(ll.length); for (let k = 0; k < ll.length; k += 2) { o[k] = E(ll[k]); o[k + 1] = Nn(ll[k + 1]); } return o; };
+    const r0 = Math.floor(frame.lat0 - LAT0), c0 = Math.floor(frame.lon0 - LON0);
+    const land = [], coast = [], contours = {}, contourLines = {}, noData = [];
+    for (const l of MED_LEVELS) { contours[l] = []; contourLines[l] = []; }
+    const [ra, rb, ca, cb] = [Math.max(0, r0 - reach), Math.min(TR - 1, r0 + reach), Math.max(0, c0 - reach), Math.min(TC - 1, c0 + reach)];
+    for (let r = ra; r <= rb; r++) {
+      for (let c = ca; c <= cb; c++) {
+        // Not her tiles' squares (the overview's areas reach farther out than the tiles', and would show past
+        // them): the chart draws those over this one's deep water. The rest of its window's squares are drawn
+        // here too, the same as the chart has them, so its edge shows no seam.
+        if (Math.abs(r - r0) <= near && Math.abs(c - c0) <= near) continue;
+        if (data.squares[r * TC + c] !== 1) {
+          // The basin's deep water (kind 1) is all deeper than the deepest contour: nothing to draw there.
+          const [ground, ...levels] = data.overviewContours(r, c);
+          for (const ring of ground.rings) land.push(toEN(ring));
+          for (const line of ground.lines) coast.push(toEN(line));
+          levels.forEach((lv, k) => {
+            for (const ring of lv.rings) contours[MED_LEVELS[k]].push(toEN(ring));
+            for (const line of lv.lines) contourLines[MED_LEVELS[k]].push(toEN(line));
+          });
+        }
+        for (const ring of data.outsideRings(r, c) ?? []) noData.push(toEN(ring));
+      }
+    }
+    const [la0, la1, lo0, lo1] = [LAT0 + ra, LAT0 + rb + 1, LON0 + ca, LON0 + cb + 1];
+    const [wa0, wa1, wo0, wo1] = [LAT0 + r0 - far, LAT0 + r0 + far + 1, LON0 + c0 - far, LON0 + c0 + far + 1];
+    const lights = [];
+    for (const l of data.lights) {
+      if (!l.major || l.lat < la0 || l.lat > la1 || l.lon < lo0 || l.lon > lo1) continue;
+      if (l.lat >= wa0 && l.lat <= wa1 && l.lon >= wo0 && l.lon <= wo1) continue;   // the chart's own
+      const { lat, lon, ...rest } = l;
+      lights.push({ ...rest, id: `${lat},${lon}`, e: Math.round(E(lon)), n: Math.round(Nn(lat)) });
+    }
+    wide = {
+      lat0: frame.lat0, lon0: frame.lon0, reach,
+      chart: { land, coast, contours, contourLines, noData, lights, bounds: { e0: E(lo0), e1: E(lo1), n0: Nn(la0), n1: Nn(la1) }, rev: ++wideRev }
+    };
+    return wide.chart;
+  }
+
   const isLand = (e, n) => heightAt(e, n) > 0;
   /** On the chart, with the guide's depth for the traffic. */
   const atSea = (e, n) => covers(e, n) && -heightAt(e, n) >= MED_GUIDE.trafficDepth;
@@ -798,6 +854,7 @@ export function createMedArea(data) {
     /** Latitude and longitude of a position in the frame. */
     latLon,
     refresh,
+    wideChart,
     /**
      * The voyage (`MED_VOYAGES`, or one of the same shape): her frame at its start, the tiles round it, and
      * its plan. A passage starts on its first leg's course; free sailing on the voyage's own heading.
@@ -843,6 +900,7 @@ export function createMedArea(data) {
     close() {
       unlisten?.();
       unlisten = null;
+      wide = null;
       data.release(area);
       data.release(ahead);
     }
