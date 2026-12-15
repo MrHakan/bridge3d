@@ -1055,6 +1055,35 @@ try {
       await guest.waitForFunction(() => bridge3d.session.options.visibility === 'fog', null, { timeout: T(15000) });
       const far = await host.evaluate((s) => { const o = bridge3d.session.own, t = bridge3d.net.host.world.shipOf(s); return Math.hypot(o.e - t.e, o.n - t.n) / 1852; }, seat);
       assert.equal(await host.evaluate(() => bridge3d.session.options.visibility) === 'fog', far <= 30, `the instructor's ship ${far.toFixed(1)} nm off`);
+      // A ship far off on the Mediterranean (~160 NM east in open water) appears as an edge marker on the overview; clicking brings her into view.
+      const targetLL = await host.evaluate(() => {
+        const [lat, lon] = bridge3d.area.projection.toLatLon(bridge3d.session.own.e, bridge3d.session.own.n);
+        return lon < 5 ? [36.55, -2.0] : [35.6, 18.0];
+      });
+      await Promise.all([
+        host.evaluate(([s, [lat, lon]]) => {
+          const t = bridge3d.net.host.world.shipOf(s);
+          const [e, n] = bridge3d.area.projection.toEN(lat, lon);
+          t.e = e; t.n = n;
+          if (t.net) t.net.fix = { e, n };
+        }, [seat, targetLL]),
+        guest.evaluate(([lat, lon]) => {
+          const [e, n] = bridge3d.session.projection.toEN(lat, lon);
+          bridge3d.session.own.e = e; bridge3d.session.own.n = n;
+        }, targetLL)
+      ]);
+      await host.waitForFunction(() => bridge3d.overview?.markerCount === 1, null, { timeout: T(10000) });
+      const marker = await host.evaluate(() => bridge3d.overview.markerAt(0));
+      assert.equal(marker.seat, seat);
+      assert.equal(marker.edge, 'right');
+      assert.ok(marker.distNm > 100 && marker.distNm < 300, `distant ship ${marker.distNm} NM`);
+      await host.click('#overview', { position: { x: (marker.hitX0 + marker.hitX1) / 2, y: (marker.hitY0 + marker.hitY1) / 2 } });
+      await host.waitForFunction((s) => {
+        const ov = bridge3d.overview;
+        if (!ov || ov.markerCount !== 1) return false;
+        const m = ov.markerAt(0);
+        return m && m.seat !== s && m.edge === 'left';
+      }, seat, { timeout: T(10000) });
       assert.deepEqual(errs, []);
     } finally {
       await ctx.close();
@@ -1767,9 +1796,38 @@ try {
     await page.selectOption('select[name="play"]', 'solo');
     await page.click('.area-card:has(input[value="istanbul"])');
     assert.equal(await page.isVisible('select[name="voyage"]'), false);
-    await page.click('.area-card:has(input[value="med"])');
+    // Picking a voyage start on the Mediterranean basin selects both the Mediterranean and that voyage.
+    const medPick = async (voyageId) => page.evaluate(async (id) => {
+      const [{ startChartLayout, medVoyageGeometry }, previews] = await Promise.all([
+        import('./js/start-chart.js'),
+        fetch('./data/areas/previews.json').then((r) => r.json())
+      ]);
+      const L = startChartLayout(previews);
+      const g = medVoyageGeometry(previews, L).find((v) => v.id === id);
+      const rect = document.querySelector('#area-canvas').getBoundingClientRect();
+      return { x: rect.left + g.x * (rect.width / L.width), y: rect.top + g.y * (rect.height / L.height), label: g.label };
+    }, voyageId);
+    const heraklion = await medPick('free-heraklion');
+    await page.mouse.move(heraklion.x, heraklion.y);
+    assert.equal(await page.getAttribute('.area-card[data-area="med"]', 'title'), heraklion.label);
+    await page.mouse.click(heraklion.x, heraklion.y);
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
+    assert.equal(await page.inputValue('select[name="voyage"]'), 'free-heraklion');
     assert.match(await page.textContent('#area-caption'), /whole Mediterranean.*not for navigation/);
     assert.equal(await page.isVisible('select[name="voyage"]'), true);
+    // Clicking another start on the basin updates the select and hover cursor.
+    const marseille = await medPick('free-marseille');
+    await page.mouse.move(marseille.x, marseille.y);
+    assert.equal(await page.getAttribute('.area-card[data-area="med"]', 'title'), marseille.label);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.area-card[data-area="med"]')).cursor), 'pointer');
+    await page.mouse.click(marseille.x, marseille.y);
+    assert.equal(await page.inputValue('select[name="voyage"]'), 'free-marseille');
+    // Clicking Gibraltar picks the first Gibraltar passage and repeated clicks cycle Gibraltar voyages.
+    const gibraltar = await medPick('gibraltar-portsaid');
+    await page.mouse.click(gibraltar.x, gibraltar.y);
+    assert.equal(await page.inputValue('select[name="voyage"]'), 'gibraltar-portsaid');
+    await page.mouse.click(gibraltar.x, gibraltar.y);
+    assert.equal(await page.inputValue('select[name="voyage"]'), 'gibraltar-canakkale');
     await page.selectOption('select[name="voyage"]', 'gibraltar-portsaid');
     await page.fill('input[name="seed"]', '5');
     await page.click('#setup button[type="submit"]');

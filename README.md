@@ -691,7 +691,9 @@ trainee on her own bridge and every ship in the others' traffic.
   the rest of the exercise. A ship whose run is over lies stopped, not under
   command, in everyone's traffic.
 - **Instructor station** (key 5, the host's). An overview of the area with
-  every ship, her name and a 6-minute vector; a card for each ship (heading,
+  every ship, her name and a 6-minute vector (a ship out of its view, as on the
+  Mediterranean, is marked on its edge with her bearing and distance: click the
+  mark or her card to bring her into view); a card for each ship (heading,
   speed and course over the ground, rudder, engine order, steering, under-keel
   clearance, who has her); the clock; a **weather** change for every ship (or,
   on the Mediterranean, round one);
@@ -811,7 +813,10 @@ the Istanbul and Çanakkale charts framed where they lie, the Straits of
 Gibraltar and Dover in insets along its lower-left corner and Singapore's,
 Zhoushan's along its upper-left, and an *Open
 waters* column with the whole Mediterranean over the open sea, which shows the
-chosen Imazu case. The frames are radio buttons (Tab and the arrow keys). The
+chosen Imazu case. On the Mediterranean panel every voyage's start is marked, and
+the chosen one is drawn: a passage's route with its direction, a free-sailing
+start with her heading; a start is picked by clicking it (again at Gibraltar for
+its next voyage). The frames are radio buttons (Tab and the arrow keys). The
 chart comes from `data/areas/previews.json`, a 41 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.

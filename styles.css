@@ -5870,6 +5870,7 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
 .ov-map:has(#overview[data-placing="1"]) .ov-note { visibility: hidden; }
 #overview { display: block; width: 100%; height: 100%; cursor: default; }
 #overview[data-placing="1"] { cursor: crosshair; }
+#overview[data-over="marker"]:not([data-placing="1"]) { cursor: pointer; }
 .ov-map .ov-note {
   position: absolute;
   left: 8px;
@@ -6825,6 +6826,9 @@ html[data-daylight="night"] #vhf-send:hover {
   box-shadow: inset 0 0 14px rgba(82, 184, 245, 0.08);
   z-index: 3;
 }
+/* On the chosen Mediterranean panel, show a pointer when hovering a voyage start. */
+.area-chart.on-chart .area-card[data-area="med"]:has(input:checked) { cursor: default; }
+.area-chart.on-chart .area-card[data-area="med"]:has(input:checked)[data-voyage-hit="1"] { cursor: pointer; }
 /* ECDIS corner ticks around the active chart frame */
 .area-chart.on-chart .area-card:has(input:checked)::after {
   --tick: #52b8f5;
