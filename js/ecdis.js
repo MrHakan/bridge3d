@@ -7,7 +7,7 @@
    permanent warning beneath. The chart engine is chart/render.js.
    ========================================================================== */
 
-import { createChartRenderer, RANGES_NM, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
+import { createChartRenderer, rangesFor, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
 import { chart1Catalogue } from './chart/chart1.js';
 import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './chart/s52.js';
 import { formatLat, formatLon } from './chart/geo.js';
@@ -249,6 +249,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   function setArea(area) {
     st.area = area;
+    // A harbour's chart stops at 24 NM: not left on a whole sea's overview range.
+    st.rangeIndex = Math.min(st.rangeIndex, rangesFor(area).length - 1);
     renderer.setArea(area);
     const levels = Object.keys(area.chart.contours).map(Number).sort((a, b) => a - b);
     for (const name of ['safetyContour', 'shallowContour', 'deepContour']) {
@@ -564,7 +566,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     // One palette for the bridge's displays: the radar follows (its day, or night for dusk and night).
     palette() { const S = st.settings; S.palette = PALETTE_IDS[(PALETTE_IDS.indexOf(S.palette) + 1) % PALETTE_IDS.length]; syncForm(); onPalette?.(S.palette); },
     zoomIn() { st.rangeIndex = Math.max(0, st.rangeIndex - 1); },
-    zoomOut() { st.rangeIndex = Math.min(RANGES_NM.length - 1, st.rangeIndex + 1); },
+    zoomOut() { st.rangeIndex = Math.min(rangesFor(st.area).length - 1, st.rangeIndex + 1); },
     centre() { st.follow = true; syncForm(); },
     orient() { st.orientation = { north: 'course', course: 'head', head: 'north' }[st.orientation]; syncForm(); },
     vrm() { st.vrm.on = !st.vrm.on; syncForm(); },
@@ -702,8 +704,11 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const own = session.own;
     const sen = session.sensors();
     const { w, h } = renderer.size.w ? renderer.size : { w: canvas.clientWidth, h: canvas.clientHeight };
-    const range = RANGES_NM[st.rangeIndex];
+    const ranges = rangesFor(st.area);
+    st.rangeIndex = Math.min(st.rangeIndex, ranges.length - 1);
+    const range = ranges[st.rangeIndex];
     st.view.scale = scaleForRange(range, w || 600, h || 400);
+    st.view.rangeNm = range;
     st.view.rot = st.orientation === 'north' ? 0 : st.orientation === 'head' ? own.heading : sen.cog;
     if (st.follow) {
       // Own ship a third of the way up from the bottom in course/head up, centred in north up.

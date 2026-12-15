@@ -17,6 +17,7 @@
 import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange, drawnElevation } from './chart/lights.js';
 import { markColours, markPattern, markTopmark, topmarkColour } from './chart/iala.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
+import { nearGlow } from './near-glow.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -600,10 +601,10 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   const lights = [];
   for (const o of owners) {
     if (!o.lit) continue;
-    const mat = new THREE.SpriteMaterial({
+    const mat = nearGlow(new THREE.SpriteMaterial({
       map: aidGlowTex, color: GLOW[o.lit.light.colour] ?? GLOW.white, transparent: true,
-      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false, opacity: 0
-    });
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0
+    }));
     const sprite = new THREE.Sprite(mat);
     sprite.position.set(-o.e, o.lightY, o.n);
     sprite.renderOrder = 10;
