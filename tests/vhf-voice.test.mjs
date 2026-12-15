@@ -11,7 +11,7 @@ import { OWN_SHIPS } from '../js/fleet.js';
 import { VHF_GUIDE, vhfRangeNm, vhfSignal, vhfPower } from '../js/gmdss/vhf.js';
 import { createDsc } from '../js/gmdss/dsc.js';
 import { VOICE_BLOCK, encodeBlock, decodeBlock, toBase64, fromBase64, blockBytes } from '../js/net/adpcm.js';
-import { encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeSay, decodeSay, decodeVhf, VOICE_B64_MAX, MSG, NET_VERSION } from '../js/net/codec.js';
+import { encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeSay, decodeSay, encodeVhf, decodeVhf, VOICE_B64_MAX, MSG, NET_VERSION } from '../js/net/codec.js';
 import { createNetHost, createNetStation, VOICE_HOLD_MS, VOICE_BURST, VOICE_MAX_MS, VOICE_REST_MS, voiceOn } from '../js/net/session.js';
 import { createVoice } from '../js/net/voice.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -110,6 +110,9 @@ test('VHF voice on the wire: a talk block and the host\'s voice block take only 
   const a = toBase64(encodeBlock(new Int16Array(VOICE_BLOCK)));
   assert.deepEqual(decodeTalk(wire(encodeTalk({ ch: 16, n: 0, a, pw: 25 }))), { ch: 16, n: 0, a, pw: 25, e: false });
   assert.equal(decodeTalk(wire(encodeTalk({ ch: 16, n: 3, a, pw: 1, e: true }))).e, true);
+  // Channel 70 is DSC only; the last block's mark is 1 or nothing.
+  assert.equal(decodeTalk(wire({ ...encodeTalk({ ch: 70, n: 0, a, pw: 25 }) })), null);
+  assert.equal(decodeTalk(wire({ ...encodeTalk({ ch: 16, n: 0, a, pw: 25 }), e: 2 })), null);
   for (const bad of [{ ch: 0, n: 0, a, pw: 25 }, { ch: 16, n: -1, a, pw: 25 }, { ch: 16, n: 0, a: 'x', pw: 25 }, { ch: 16, n: 0, a: 'A'.repeat(VOICE_B64_MAX + 4), pw: 25 }, { ch: 16, n: 0, a, pw: 5 }]) {
     assert.equal(decodeTalk(wire(encodeTalk(bad))), null, JSON.stringify(bad).slice(0, 60));
   }
@@ -343,4 +346,40 @@ test('VHF voice in the page: a set that only listens plays nothing before a gest
     assert.equal(await p3, false);
     assert.equal(log.tracks.at(-1).stopped, true, 'allowed after leaving: let go at once');
   } finally { log.restore(); }
+});
+
+test('multiplayer VHF window: a call goes out from where her ship is; a ship out of her reach does not have it in her debrief', () => {
+  const x = exercise();
+  const a = x.join('a', 'ferry'), b = x.join('b', 'motorboat');
+  const heard = [];
+  b.st.on('vhf', (m) => heard.push(m));
+  x.begin();
+  x.run(1);
+  assert.ok(a.st.say({ text: 'Hello all ships. Over.', pw: 25 }));
+  x.hub.flush();
+  const m = heard.at(-1);
+  assert.equal(m.text, 'Hello all ships. Over.');
+  assert.equal(m.at.length, 2, 'the host says where she was');
+  assert.ok(Math.abs(m.ah - a.session.dsc.antennaM) < 0.1, 'and how high her antennas are');
+  assert.equal(m.pw, 25);
+  const noted = (text) => b.session.record.events.some((e) => e.kind === 'note' && e.text === `VHF, A: ${text}`);
+  assert.ok(noted('Hello all ships. Over.'), 'b is within her reach');
+  // The instructor's call, from her own ship.
+  assert.ok(x.host.say('Instructor calling. Over.'));
+  x.hub.flush();
+  assert.equal(heard.at(-1).at.length, 2);
+  assert.ok(Number.isFinite(heard.at(-1).ah));
+  // A call from a degree of latitude (60 NM) away: out of reach of a motor boat's set.
+  const far = [b.session.dsc.nav.lat + 1, b.session.dsc.nav.lon];
+  x.hub.forge('host', 'b', MSG.vhf, encodeVhf({ seat: a.st.seat.seat, from: 'A', text: 'Far call.', k: 1, at: far, ah: 20, pw: 25 }));
+  x.hub.flush();
+  assert.equal(heard.at(-1).text, 'Far call.');
+  assert.ok(!noted('Far call.'), 'not in her debrief');
+  // A call that does not say where (an older host's): as before, every ship has it.
+  x.hub.forge('host', 'b', MSG.vhf, encodeVhf({ seat: a.st.seat.seat, from: 'A', text: 'Old call.', k: 2 }));
+  x.hub.flush();
+  assert.ok(noted('Old call.'));
+  // The instructor's voice after her run: not on the air.
+  x.hs.result = { kind: 'ended', text: 'Ended.' };
+  assert.equal(x.host.talk({ ch: 16, n: 0, a: toBase64(encodeBlock(new Int16Array(VOICE_BLOCK))), pw: 25 }), false);
 });

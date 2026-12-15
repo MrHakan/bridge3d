@@ -665,7 +665,9 @@ const isVoice = (a) => typeof a === 'string' && a.length >= 8 && a.length <= VOI
  */
 export const encodeTalk = ({ ch, n, a, pw, e }) => ({ ch, n, a, pw, ...(e ? { e: 1 } : {}) });
 export function decodeTalk(m) {
-  if (!m || typeof m !== 'object' || !isInt(m.ch, 1, 88) || !isInt(m.n, 0, 1e6) || !isVoice(m.a)) return null;
+  // Channel 70 is DSC only: no voice on it. The last block says `e: 1`; anything else there is no block.
+  if (!m || typeof m !== 'object' || !isInt(m.ch, 1, 88) || m.ch === 70 || !isInt(m.n, 0, 1e6) || !isVoice(m.a)) return null;
+  if (m.e !== undefined && m.e !== 1) return null;
   return power({ pw: m.pw }, { ch: m.ch, n: m.n, a: m.a, pw: 25, e: m.e === 1 });
 }
 /** A block of a ship's voice as the host passes it on: who (seat, her AIS name), where, her antenna and power. */
