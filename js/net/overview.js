@@ -8,6 +8,7 @@
 import { paintStatic, drawHull, replayPalette } from '../replay.js';
 import { TELEGRAPH } from '../colreg/sim-core.js';
 import { STEER_MODES } from '../steering.js';
+import { FAULTS } from '../faults.js';
 
 const NM = 1852;
 const KN = 0.514444;
@@ -137,9 +138,27 @@ export function cardReadout(c) {
     ukc: has && Number.isFinite(c.ukc) ? `${(Math.abs(c.ukc) < 0.05 ? 0 : c.ukc).toFixed(1)} m` : '—',
     // Her passage made good (a voyage with a plan), whole per cent; complete once she is at its end (1).
     made: has && Number.isFinite(c.made) ? (c.made >= 1 ? 'Complete' : `${Math.floor(c.made * 100)}%`) : '—',
+    // The faults on her, short: what the instructor put on and has not cleared (a blackout ends itself).
+    faults: c?.faults?.length ? c.faults.map((k) => FAULTS[k]?.short ?? k).join(' ') : '—',
     state: SEAT_WORDS[c?.state] ?? String(c?.state ?? '—')
   };
 }
+
+/** A fault can be put on her ship (or cleared): on the bridge (the instructor's own, or a trainee's), in the run. */
+export const canFault = (c, { run = true, ended = false } = {}) => run && !ended && !!c && c.state === 'human' && !c.over;
+
+/**
+ * The instructor's fault menu: value → the fault (js/faults.js) and its options. A spoofed fix walks
+ * off at the guide's rate to about 1.2 NM, or jumps 2.4 NM at once.
+ */
+export const FAULT_MENU = Object.freeze([
+  Object.freeze({ value: 'steering', fault: 'steering', label: 'Steering control failure (NFU still works)' }),
+  Object.freeze({ value: 'jam', fault: 'jam', label: 'Rudder jammed where it is' }),
+  Object.freeze({ value: 'blackout', fault: 'blackout', label: 'Blackout' }),
+  Object.freeze({ value: 'gnssLost', fault: 'gnssLost', label: 'GNSS lost' }),
+  Object.freeze({ value: 'gnssSpoof', fault: 'gnssSpoof', label: 'GNSS spoofed: walks off 1.2 NM' }),
+  Object.freeze({ value: 'gnssJump', fault: 'gnssSpoof', label: 'GNSS spoofed: jumps 2.4 NM', opts: Object.freeze({ offset: Object.freeze([-1800, 4100]), jump: true }) })
+]);
 
 /** A man overboard can be called on her ship: on the bridge (the instructor's own, or a trainee's), in the run. */
 export const canMob = (c, { run = true, ended = false } = {}) =>

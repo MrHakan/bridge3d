@@ -678,6 +678,33 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
   color: var(--ec-value);
 }
 
+/* Position source under the SENSOR position: GNSS or DR, and the DR / FIX buttons. */
+#ecdis-panel .ec-src {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 2px 7px 4px;
+  background: var(--ec-well);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-src [data-out="src"] {
+  flex: 1;
+}
+
+#ecdis-panel .ec-src [data-out="src"].is-dr {
+  color: var(--ec-caution);
+}
+
+#ecdis-panel .ec-src button {
+  padding: 1px 5px;
+  font: inherit;
+}
+
 #ecdis-panel .ec-box[aria-label="Cursor box"] .ec-pos {
   border-top: 0;
   border-bottom: 1px solid var(--ec-line);

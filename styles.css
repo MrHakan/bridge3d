@@ -6424,6 +6424,27 @@ html[data-daylight="night"] .instructor { background: var(--panel); }
 .ov-read dd[data-k="ukc"] { color: #7cd8b7; }
 html[data-daylight="night"] .ov-read dd[data-k="ukc"] { color: #5da48b; }
 
+/* Fault inject: the fault to put on her, Inject and Clear */
+.ov-fault {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px;
+  margin-top: 5px;
+}
+.ov-fault select {
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 10px;
+}
+.ov-fault button {
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ov-read dd[data-k="faults"] { color: var(--sheet-no); }
+
 /* MOB buttons: deliberate alarm-class action without shouting */
 .ov-mob {
   display: grid;

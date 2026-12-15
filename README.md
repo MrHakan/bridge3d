@@ -279,6 +279,27 @@ it, the alarm sounds and the **Man overboard** panel opens:
   15 s, the turn, and the recovery within 30 minutes. These times, the
   leeway and the hour after which the person is lost are this exercise's guide.
 
+## Faults
+
+The instructor puts a fault on a ship from her card (**Inject**, and **Clear**
+for every one on her). Her card lists the faults on her. Each fault is noted in
+her debrief record.
+
+| Fault | What her bridge has | What to do |
+| --- | --- | --- |
+| Steering control failure | Alarm. HAND and AUTO no longer move the rudder; the helm order stays where it was put. | Steer in non-follow-up (**N**, then hold **A** or **D**). |
+| Rudder jammed | Alarm. The rudder stays at its angle (or the one the instructor gives), whatever the mode. | Steer with the engine; anchor, or show NUC, if she cannot be kept clear. |
+| Blackout | Alarm. The main engine stops (the telegraph keeps its order) and the steering gear has no power. After 45 s the emergency generator runs one steering pump: the rudder moves at half its rate. After 3 min the main engine answers again. | Steer on the one pump, keep her clear, call by VHF. |
+| GNSS lost | Warning. The ECDIS position goes on by dead reckoning (heading and speed through the water: no current). | Fix her by bearings and ranges, **FIX** on the ECDIS and a click where she is. |
+| GNSS spoofed | Nothing. The fix walks off at 12 kn to about 1.2 NM (or jumps 2.4 NM) and stays there. | Notice the radar overlay (**RAD**) off the coast on the chart, or the bearings not fitting, and go to **DR**. |
+
+The ECDIS shows the position's source under the SENSOR position: **GNSS**,
+**DR**, or **DR · GNSS LOST**. **DR** switches to dead reckoning from the
+position shown, and back. **FIX**, then a click on the chart, puts her there
+and dead reckoning goes on from it. Route monitoring, the look-ahead, the
+radar's position readout and the overlay all work on the ECDIS position: the
+real ship and the radar's picture of the coast do not move.
+
 ## Anchoring
 
 Both bower anchors are there to use in any run: **Anchors** in the app bar (key
@@ -697,7 +718,8 @@ trainee on her own bridge and every ship in the others' traffic.
   speed and course over the ground, rudder, engine order, steering, under-keel
   clearance, who has her); the clock; a **weather** change for every ship (or,
   on the Mediterranean, round one);
-  a **man overboard** from a ship on her bridge (port or starboard); **End
+  a **man overboard** from a ship on her bridge (port or starboard); a
+  **fault** on her (see [Faults](#faults)); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
 - **Target ships.** On the instructor station, *Place a target* with a type,
@@ -912,6 +934,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
+| `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
