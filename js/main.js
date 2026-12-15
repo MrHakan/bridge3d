@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.21.1';
+export const APP_VERSION = '0.22.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1095,6 +1095,8 @@ function bindPanelWindow(w) {
 function look(change) { app.view3d?.setLook?.(change); }
 /** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
 const BINO_FOV = 9;
+// The Console look's pitch (°): the displays on the console fill the lower half of the window.
+const CONSOLE_PITCH = -22;
 const binoculars = (fov) => fov <= 20;
 
 /* ── 3D window ────────────────────────────────────────────────────────── */
@@ -1103,6 +1105,7 @@ async function init3d() {
   const host = $('#view3d');
   const { createView3d } = await import('./view3d.js');
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
+  app.view3d.setConsoleFeed(consoleFeed);
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
@@ -1121,8 +1124,27 @@ async function init3d() {
     if (!b) return;
     const v = b.dataset.look;
     if (v === 'bino') look({ fov: binoculars(app.view3d.look.fov) ? 48 : BINO_FOV });
+    // Down at the console: the ECDIS to port, the radar to starboard.
+    else if (v === 'console') look({ yaw: 0, pitch: CONSOLE_PITCH, fov: 48 });
     else look({ yaw: Number(v), pitch: -1.5 });
   });
+}
+
+/**
+ * What the 3D console's displays show (js/console-displays.js): the ECDIS chart and the radar PPI as their
+ * stations last drew them, and the readouts beside them.
+ */
+function consoleFeed() {
+  const s = app.session;
+  if (!s || !app.radar || !app.ecdis) return null;
+  const sen = s.sensors(), r = app.radar.state, range = RADAR_RANGES[r.range];
+  let tracks = 0;
+  for (const t of app.shownTargets ?? []) if (t.kind === 'tt' || t.tt != null) tracks++;
+  return {
+    ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
+    hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
+    range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks
+  };
 }
 
 /* ── Radar station ────────────────────────────────────────────────────── */
@@ -1695,14 +1717,20 @@ function frame() {
     // A track shown as the AIS target it is paired with flashes as that target.
     if (blink.size) for (const t of app.sensorTargets) if (t.kind !== 'tt' && t.tt != null && blink.has(`tt${t.tt}`)) blink.add(t.id);
   }
-  const radarOn = showRadar || app.ecdis.state.overlay;
+  // The 3D console's ECDIS and radar (js/console-displays.js) copy the stations' pictures a few times a
+  // second: drawn for them then when their stations are not on the page. The antenna turns every frame.
+  const consoleOn = !!app.view3d?.consoleShown;
+  app.consoleClock = consoleOn ? (app.consoleClock ?? 0) - dt : 0;
+  const consoleDraw = consoleOn && app.consoleClock <= 0;
+  if (consoleDraw) app.consoleClock = app.lite ? 0.4 : 0.2;
+  const radarOn = showRadar || app.ecdis.state.overlay || consoleOn;
   if (radarOn) {
     const env = radarEnv(s);
     app.radar.update(radarDt, env);
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
+    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
   }
   paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
@@ -1721,7 +1749,7 @@ function frame() {
     speakNew(s);
     if ((app.coachClock = (app.coachClock ?? 0) + 0.2) >= 1) { app.coachClock = 0; coach(s, list); }
   }
-  if (showEcdis) {
+  if (showEcdis || consoleDraw) {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(s.own, app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;

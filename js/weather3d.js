@@ -1149,16 +1149,18 @@ function createBowSprayLayer(THREE, lite) {
 
 /* ── Layer 5: Bridge window glass (drops, rivulets, synchronized wipers) ─ */
 
+// On the wheelhouse's forward windows (js/wheelhouse3d.js gives their pane), not on the screen: looking
+// round, aft or down at the console, the drops and wipers stay on the glass and the cabin hides them.
 function createGlassLayer(THREE, lite) {
-  const geo = new THREE.PlaneGeometry(2, 2);
+  const geo = new THREE.PlaneGeometry(1, 1);
 
   const uniforms = {
     uTime: { value: 0 },
     uRain: { value: 0 },
     uDayMix: { value: 0 },
-    uAspect: { value: 2 },
+    uSize: { value: new THREE.Vector2(4, 1.6) },
+    uBay: { value: 1.72 },
     uWiperPhase: { value: 0 },
-    uPitchShift: { value: 0 },
     uZoomSoft: { value: 1 },
     uWindSlide: { value: 0 },
     uReduced: { value: 0 },
@@ -1168,10 +1170,13 @@ function createGlassLayer(THREE, lite) {
   const mat = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: /* glsl */`
-      varying vec2 vNdc;
+      uniform vec2 uSize;
+      uniform float uBay;
+      varying vec2 vP;
       void main() {
-        vNdc = position.xy;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
+        // The pane in wiper units: one bay 2.05 wide (x as seen from inside, the cabin's -x), its height 2.
+        vP = vec2(-position.x * uSize.x * 2.05 / uBay, position.y * 2.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */`
@@ -1179,15 +1184,13 @@ function createGlassLayer(THREE, lite) {
       uniform float uTime;
       uniform float uRain;
       uniform float uDayMix;
-      uniform float uAspect;
       uniform float uWiperPhase;
-      uniform float uPitchShift;
       uniform float uZoomSoft;
       uniform float uWindSlide;
       uniform float uReduced;
       uniform float uLite;
 
-      varying vec2 vNdc;
+      varying vec2 vP;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -1261,8 +1264,10 @@ function createGlassLayer(THREE, lite) {
       }
 
       void main() {
-        // Aspect-corrected coordinates: y in [-1, 1], x in [-aspect, +aspect].
-        vec2 p = vec2(vNdc.x * uAspect, vNdc.y + uPitchShift * 0.18);
+        // y in [-1, 1] up the pane; x across it, 0 at the centre pane's middle.
+        vec2 p = vP;
+        // The lookout's part of the glass: the centre pane ahead.
+        vec2 ahead = vec2(p.x * 0.5, p.y);
 
         // Tile synchronized wiper bays across wide panoramic bridge windows (center bay at x = 0).
         float bayW = 2.05;
@@ -1322,7 +1327,7 @@ function createGlassLayer(THREE, lite) {
           }
         } else {
           // prefers-reduced-motion: static wet glass, clearer in the centre for lookout.
-          float centreClear = smoothstep(0.25, 1.15, length(vec2(vNdc.x * 0.85, vNdc.y)));
+          float centreClear = smoothstep(0.25, 1.15, length(vec2(ahead.x * 0.85, ahead.y)));
           wet = mix(0.42, 0.95, centreClear);
         }
 
@@ -1344,7 +1349,7 @@ function createGlassLayer(THREE, lite) {
         // Very faint wet film outside the swept arc so the wiped sector reads subtly.
         float unwipedFilm = (1.0 - inArc) * smoothstep(0.15, 1.0, uRain) * mix(0.030, 0.062, uDayMix);
         // Keep central lookout corridor extra subtle even before a wipe completes.
-        float centreEase = mix(0.66, 1.0, smoothstep(0.15, 0.85, length(vNdc)));
+        float centreEase = mix(0.66, 1.0, smoothstep(0.15, 0.85, length(ahead)));
         float rainScale = smoothstep(0.0, 0.35, uRain) * (0.68 + 0.32 * uRain) * uZoomSoft * centreEase;
 
         // Droplet colour: crisp sky-refracted sheen by day, faint slate-blue glint at night.
@@ -1378,15 +1383,32 @@ function createGlassLayer(THREE, lite) {
     `,
     transparent: true,
     depthWrite: false,
-    depthTest: false,
+    side: THREE.DoubleSide,
     fog: false
   });
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'weather-glass';
-  mesh.frustumCulled = false;
   mesh.renderOrder = 20;
   mesh.visible = false;
+  let onCabin = null;
+
+  /** Onto the own ship's wheelhouse (its forward pane, `cabin.glass`), off when there is none. */
+  function fit(cabin) {
+    if (cabin === onCabin) return;
+    onCabin = cabin;
+    mesh.removeFromParent();
+    const g = cabin?.glass;
+    if (!g) return;
+    const angle = Math.atan(g.rake), mid = (g.bottom + g.top) / 2;
+    const h = (g.top - g.bottom) / Math.cos(angle);
+    mesh.position.set(0, mid, g.z + mid * g.rake);
+    mesh.rotation.set(angle, 0, 0);
+    mesh.scale.set(g.halfW * 2, h, 1);
+    uniforms.uSize.value.set(g.halfW * 2, h);
+    uniforms.uBay.value = g.bay;
+    cabin.group.add(mesh);
+  }
 
   // Respect prefers-reduced-motion: reduce (static wet glass, no wiper sweep or running drops).
   let reducedMotion = false;
@@ -1404,8 +1426,9 @@ function createGlassLayer(THREE, lite) {
       wiperPhase = 0.08;
       glassTime = 0;
     },
-    update(info, aspect) {
-      if (info.rain <= 0.01) {
+    update(info) {
+      fit(info.ownVisual?.cabin ?? null);
+      if (info.rain <= 0.01 || !onCabin) {
         mesh.visible = false;
         return;
       }
@@ -1417,8 +1440,8 @@ function createGlassLayer(THREE, lite) {
         wiperPhase = (wiperPhase + dt / cycleS) % 1;
       }
 
-      // Wind across the bridge window subtly tilts running drops left or right.
-      const relWindRad = (info.windFrom - info.heading - info.lookYaw) * RAD;
+      // Wind across the forward windows subtly tilts running drops left or right.
+      const relWindRad = (info.windFrom - info.heading) * RAD;
       const windSlide = Math.sin(relWindRad) * clamp(info.windKn / 25, 0, 1.2);
 
       // Soften slightly under binoculars so distant ships remain sharp at 3 nm.
@@ -1427,9 +1450,7 @@ function createGlassLayer(THREE, lite) {
       uniforms.uTime.value = glassTime;
       uniforms.uRain.value = info.rain;
       uniforms.uDayMix.value = info.dayMix;
-      uniforms.uAspect.value = Math.max(0.5, aspect);
       uniforms.uWiperPhase.value = wiperPhase;
-      uniforms.uPitchShift.value = clamp(info.lookPitch / 25, -1, 1);
       uniforms.uZoomSoft.value = zoomSoft;
       uniforms.uWindSlide.value = windSlide;
       uniforms.uReduced.value = reducedMotion ? 1 : 0;
@@ -1518,7 +1539,7 @@ export function createWeather3d({ THREE, scene, camera, lite = false }) {
       whitecaps.update(info, camPos);
       rainLayer.update(info, camPos, fogColor, pixelScale, fovScale);
       bowSpray.update(info);
-      glass.update(info, camera.aspect || 1.6);
+      glass.update(info);
     },
     dispose() {
       atmosphere.dispose();

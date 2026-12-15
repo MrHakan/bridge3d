@@ -7,6 +7,7 @@ import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
 import { buildShip, createShipMaterials } from '../js/colreg/ship-models.js';
 import { buildOwnShip, NEAR_DECKS } from '../js/ownship3d.js';
 import { buildWheelhouse } from '../js/wheelhouse3d.js';
+import { consoleDisplays, DISPLAY } from '../js/console-displays.js';
 
 const NEW_SHIPS = ['bulk', 'lng', 'cruise', 'trawler', 'pilot', 'motorboat'];
 
@@ -175,3 +176,41 @@ test('small-craft wheelhouses fit within their boats and Lite reduces geometry',
     materials.dispose();
   }
 }));
+
+test('the console displays: the ECDIS to port and the radar to starboard, the stations\' pictures copied when due', () => {
+  const drawn = [];
+  const ctx = new Proxy({}, {
+    get: (o, k) => (k in o ? o[k] : k === 'drawImage' ? (src) => drawn.push(src.id) : () => {}),
+    set: (o, k, v) => { o[k] = v; return true; }
+  });
+  const prev = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    for (const lite of [false, true]) {
+      drawn.length = 0;
+      const d = consoleDisplays(THREE, lite);
+      const pos = d.mesh.geometry.attributes.position, uv = d.mesh.geometry.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        // A clear sightline down the centre; the texture's left half (the ECDIS) on the console's -x,
+        // which the console's half turn puts to port.
+        assert.ok(Math.abs(x) >= DISPLAY.inner - 1e-6 && Math.abs(x) <= DISPLAY.outer + 1e-6, `vertex x ${x}`);
+        assert.ok(x < 0 ? uv.getX(i) <= 0.5 : uv.getX(i) >= 0.5, `vertex ${i} on its own half of the texture`);
+      }
+      let asked = 0;
+      const feed = () => {
+        asked++;
+        return { ecdis: { id: 'ecdis', width: 900, height: 600 }, radar: { id: 'radar', width: 640, height: 700 }, hdg: 10, cog: 12, sog: 9, stw: 9.2, depth: null, range: '6', rings: '1', mode: 'H UP', tracks: 2 };
+      };
+      const ship = { heading: 10 };
+      const step = lite ? 0.4 : 0.2;
+      for (const t of [0, step / 2, step + 0.01]) d.update(1, ship, t, feed);
+      assert.equal(asked, 2, 'the feed asked only when a repaint is due');
+      assert.deepEqual(drawn, ['ecdis', 'radar', 'ecdis', 'radar']);
+      // Without a feed (no stations yet) the faces still paint, and leave out the pictures.
+      d.update(0.2, ship, 5);
+      assert.equal(drawn.length, 4);
+      d.dispose();
+    }
+  } finally { globalThis.document = prev; }
+});

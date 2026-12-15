@@ -171,6 +171,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   let ownVisual = null;
   let visible = true;
   let paused = false;
+  // What the console's ECDIS and radar displays show (main.js): asked only when they repaint.
+  let consoleFeed = null;
 
   // World translation added to session (e, n) so a frame rebase (js/rebase.js) leaves own ship,
   // the camera and the world-space water shader stationary. Bound to 400 km (~22 moves, roughly a
@@ -817,7 +819,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     ownVisual.near.group.visible = !outside;
     ownVisual.cabin.group.visible = !outside && look.fov > 20;
     if (!outside) ownVisual.near.setDaylight(dayMix);
-    if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed);
+    if (ownVisual.cabin.group.visible) ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
     focusHd(f.elapsed);
     terrainMat.update(camera.position);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
@@ -1625,6 +1627,9 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (!on) mobCinematic?.cancel();
       setRunning(true);
     },
+    setConsoleFeed(fn) { consoleFeed = fn; },
+    /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
+    get consoleShown() { return visible && !this.failed && !!ownVisual?.cabin.group.visible && !mobCinematic?.active; },
     setLook({ yaw = look.yaw, pitch = look.pitch, fov = look.fov } = {}) {
       look.yaw = norm360(yaw + 180) - 180;
       look.pitch = clamp(pitch, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);

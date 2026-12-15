@@ -1,0 +1,146 @@
+/* The two displays on the 3D bridge console: the ECDIS to port and the radar to
+   starboard, either side of a clear sightline down the centre. Each shows the
+   picture its station draws (js/ecdis.js, js/radar.js) with a status strip and
+   a data column around it, the way a type-approved console lays them out. */
+
+/** Metres in the console's frame (+y up the tilted face); the left display mirrors the right. */
+export const DISPLAY = Object.freeze({ inner: 0.44, outer: 1.44, top: 0.28, bottom: -0.28 });
+
+// The texture: both displays side by side, each 1024 × 576 (16:9, like the faces above).
+const TW = 2048, TH = 576, HALF = 1024;
+const STRIP = 46, PAD = 10, BODY_Y = STRIP + 14, BODY_H = TH - BODY_Y - PAD;
+const PALETTE = {
+  day: {
+    chassis: '#151b23', box: '#1b232d', head: '#26313e', line: '#364352', label: '#8fb4d9',
+    value: '#f1f5f9', unit: '#95a3b3', glass: '#05080c', caution: '#f5d442', chart: 1, ppi: 1
+  },
+  night: {
+    chassis: '#06080b', box: '#0b0f14', head: '#111821', line: '#161e28', label: '#3e566e',
+    value: '#6f8294', unit: '#4b5a68', glass: '#020304', caution: '#a8922f', chart: 0.7, ppi: 0.42
+  }
+};
+
+const pad3 = (v) => String(Math.round(((v % 360) + 360) % 360) % 360).padStart(3, '0');
+const fixed = (v, n = 1) => (Number.isFinite(v) ? v.toFixed(n) : '—');
+
+/**
+ * @param {object} THREE
+ * @param {boolean} lite half the texture and half the refresh rate
+ * @returns {{ mesh: object, update(day: number, ship: object, time: number, feed?: () => object|null): void, dispose(): void }}
+ */
+export function consoleDisplays(THREE, lite) {
+  const canvas = document.createElement('canvas');
+  canvas.width = lite ? TW / 2 : TW;
+  canvas.height = lite ? TH / 2 : TH;
+  const c = canvas.getContext('2d');
+  if (lite) c.scale(0.5, 0.5);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const material = new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false });
+  const { inner: a, outer: b, top: t, bottom: d } = DISPLAY;
+  const face = new THREE.BufferGeometry();
+  face.setAttribute('position', new THREE.Float32BufferAttribute([
+    -b, t, 0, -b, d, 0, -a, t, 0, -a, d, 0,
+    a, t, 0, a, d, 0, b, t, 0, b, d, 0
+  ], 3));
+  face.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 0.5, 1, 0.5, 0, 0.5, 1, 0.5, 0, 1, 1, 1, 0], 2));
+  face.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
+  const mesh = new THREE.Mesh(face, material);
+  mesh.name = 'console-displays';
+  let previous = '', next = 0;
+
+  const rect = (x, y, w, h, colour) => { c.fillStyle = colour; c.fillRect(x, y, w, h); };
+  const frame = (x, y, w, h, colour) => { c.strokeStyle = colour; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, w - 2, h - 2); };
+  const text = (x, y, str, size, colour, align = 'left', weight = 'bold') => {
+    c.font = `${weight} ${size}px ui-monospace, Menlo, Consolas, monospace`;
+    c.fillStyle = colour; c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillText(str, x, y);
+  };
+
+  // A data box: a title strip, then the value right-aligned with its unit smaller and dimmer.
+  const HEAD = 38;
+  function box(P, x, y, w, h, title, value, unit = '', big = 48) {
+    rect(x, y, w, h, P.box);
+    rect(x, y, w, HEAD, P.head);
+    frame(x, y, w, h, P.line);
+    text(x + 10, y + 28, title, 26, P.label);
+    const uw = unit ? unit.length * 17 + 10 : 0;
+    const base = y + HEAD + (h - HEAD) / 2 + big * 0.36;
+    text(x + w - 10 - uw, base, value, big, P.value, 'right');
+    if (unit) text(x + w - 10, base, unit, 28, P.unit, 'right', 'normal');
+  }
+
+  function strip(P, ox, title, right) {
+    rect(ox + PAD, PAD, HALF - PAD * 2, STRIP, P.head);
+    frame(ox + PAD, PAD, HALF - PAD * 2, STRIP, P.line);
+    text(ox + PAD + 14, PAD + 33, title, 28, P.label);
+    text(ox + HALF - PAD - 14, PAD + 32, right, 24, P.unit, 'right');
+  }
+
+  // The station's picture cropped to fill the area (centred), or a blank glass. The stations draw in their
+  // night palettes at night (main.js): the copy is dimmed more for the dark wheelhouse, the PPI's bright
+  // echoes and vectors most.
+  function picture(P, src, x, y, w, h, square, alpha) {
+    rect(x, y, w, h, P.glass);
+    const sw = src?.width ?? 0, sh = src?.height ?? 0;
+    if (sw > 2 && sh > 2) {
+      let cw = sw, ch = sh;
+      if (square) cw = ch = Math.min(sw, sh);
+      else if (sw / sh > w / h) cw = sh * w / h;
+      else ch = sw * h / w;
+      c.globalAlpha = alpha;
+      // A station in its own window (js/panes.js) draws in another document: a copy that fails leaves the glass.
+      try { c.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, x, y, w, h); } catch { /* the glass stays */ }
+      c.globalAlpha = 1;
+    } else {
+      text(x + w / 2, y + h / 2 + 10, 'NO PICTURE', 28, P.unit, 'center');
+    }
+    frame(x, y, w, h, P.line);
+  }
+
+  function paint(P, ship, f) {
+    rect(0, 0, TW, TH, P.chassis);
+    rect(HALF - 3, 0, 6, TH, '#000000');
+    // Port display: the ECDIS, chart on the left and the own-ship data column beside it.
+    strip(P, 0, 'ECDIS', 'NOT FOR NAVIGATION');
+    const colW = 300, chartW = HALF - PAD * 3 - colW;
+    picture(P, f?.ecdis, PAD, BODY_Y, chartW, BODY_H, false, P.chart);
+    const bx = PAD * 2 + chartW, bh = (BODY_H - 3 * 8) / 4;
+    box(P, bx, BODY_Y, colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`);
+    box(P, bx, BODY_Y + (bh + 8), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`);
+    box(P, bx, BODY_Y + (bh + 8) * 2, colW, bh, 'SOG', fixed(f?.sog), 'kn');
+    box(P, bx, BODY_Y + (bh + 8) * 3, colW, bh, 'DEPTH', f?.depth == null ? '***' : fixed(f.depth), 'm');
+    // Starboard display: the radar, its PPI between two data columns.
+    const ox = HALF, side = (HALF - PAD * 4 - BODY_H) / 2;
+    strip(P, ox, 'RADAR', 'X-BAND');
+    const lx = ox + PAD, px = lx + side + PAD, rx = px + BODY_H + PAD;
+    const sh3 = (BODY_H - 2 * 8) / 3;
+    box(P, lx, BODY_Y, side, sh3, 'RANGE', f?.range ?? '—', 'NM', 44);
+    box(P, lx, BODY_Y + sh3 + 8, side, sh3, 'RINGS', f?.rings ?? '—', 'NM', 44);
+    box(P, lx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'MODE', f?.mode ?? '—', '', 38);
+    picture(P, f?.radar, px, BODY_Y, BODY_H, BODY_H, true, P.ppi);
+    box(P, rx, BODY_Y, side, sh3, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`, '', 44);
+    box(P, rx, BODY_Y + sh3 + 8, side, sh3, 'STW', fixed(f?.stw), 'kn', 44);
+    box(P, rx, BODY_Y + (sh3 + 8) * 2, side, sh3, 'TRACKS', f ? String(f.tracks ?? 0) : '—', '', 44);
+  }
+
+  /**
+   * Repaint at most every 0.2 s (0.4 s in Lite). `feed` is asked only when a repaint is due: it gives the
+   * stations' canvases and readouts; without one the faces still show the own ship's heading.
+   */
+  function update(day, ship, time, feed) {
+    if (time < next && next - time <= 1) return;
+    next = time + (lite ? 0.4 : 0.2);
+    const f = feed?.() ?? null;
+    const night = day <= 0.45;
+    if (!f) {
+      const key = `${Math.round(ship.heading)}:${night}`;
+      if (key === previous) return;
+      previous = key;
+    } else previous = '';
+    paint(night ? PALETTE.night : PALETTE.day, ship, f);
+    map.needsUpdate = true;
+  }
+
+  return { mesh, update, dispose() { mesh.geometry.dispose(); material.dispose(); map.dispose(); } };
+}

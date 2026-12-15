@@ -25,6 +25,8 @@ const NM = 1852;
 const MM = 3.78;   // CSS px per millimetre at 96 dpi
 
 export const RANGES_NM = Object.freeze([0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24]);
+// The size (CSS px) a chart never laid out is drawn at: the 3D console display's chart area.
+const HIDDEN_W = 694, HIDDEN_H = 506;
 /** Compilation scale of the area data: the 25 m build grid reads like a 1:22 000 chart. */
 export const COMPILATION_SCALE = 22000;
 
@@ -112,8 +114,14 @@ export function createChartRenderer(canvas) {
 
   function resize() {
     dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
-    w = canvas.clientWidth || canvas.width || 1;
-    h = canvas.clientHeight || canvas.height || 1;
+    // A hidden chart (drawn for the 3D console's display) keeps its last size, or takes a landscape one.
+    if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+      if (w > 1 && h > 1) return;
+      w = HIDDEN_W; h = HIDDEN_H;
+    } else {
+      w = canvas.clientWidth || canvas.width || 1;
+      h = canvas.clientHeight || canvas.height || 1;
+    }
     const W = Math.round(w * dpr), H = Math.round(h * dpr);
     if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   }
