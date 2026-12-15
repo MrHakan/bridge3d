@@ -144,3 +144,17 @@ test('lamps: a ship of the traffic answers on her lamp', () => {
   assert.ok(callsForName('WHAT SHIP'));
   assert.ok(!callsForName('SOS'));
 });
+
+test('lamp3d: the light snaps on and off inside 60 ms; seen from in its beam and range only', async () => {
+  const { stepLampLevel, remoteLampBrightness, LAMP_EDGE_S } = await import('../js/lamp3d.js');
+  assert.ok(LAMP_EDGE_S <= 0.06);
+  assert.equal(stepLampLevel(0, true, 0.06), 1);
+  assert.equal(stepLampLevel(1, false, 0.06), 0);
+  const half = stepLampLevel(0, true, LAMP_EDGE_S / 2);
+  assert.ok(half > 0.4 && half < 0.6);
+  // Scene frame: x = −east, z = north. A lamp 1000 m north of the camera aimed south (at it), then away.
+  const at = { lampX: 0, lampZ: 1000, camX: 0, camZ: 0, day: 0 };
+  assert.ok(remoteLampBrightness({ ...at, aim: 180 }) > 0.9);
+  assert.equal(remoteLampBrightness({ ...at, aim: 0 }), 0);
+  assert.equal(remoteLampBrightness({ ...at, aim: 180, visM: 500 }), 0, 'beyond the visibility');
+});

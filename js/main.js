@@ -928,7 +928,7 @@ function lampRead(r) {
     line = r.steady ? `A light to attract attention, bearing ${r.brg.toFixed(0).padStart(3, '0')}° (${side})` : `Lamp seen bearing ${r.brg.toFixed(0).padStart(3, '0')}° (${side}): ${words}`;
   }
   const out = $('#lamp-rx');
-  if (out) { out.textContent = line; out.dataset.kind = r.kind; }
+  if (out) { out.textContent = line; out.title = line; out.dataset.kind = r.kind; }
   if (!s.familiarise && !s.result) s.record.event(s.time, 'note', line, { id: 'lamp' });
   if (r.kind === 'seen') status(line);
 }
