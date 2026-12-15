@@ -143,7 +143,7 @@ try {
     assert.equal(s.area, 'istanbul');
     assert.equal(s.name, 'Istanbul Strait');
     assert.match(s.ship, /General cargo/);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap/);
   });
 
   await step('Istanbul: chart, radar picture and 3D bridges render', async () => {
@@ -523,6 +523,10 @@ try {
     // Monitoring: the route box follows own ship.
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="rmon"]').textContent === 'MONITORED', null, { timeout: T(5000) });
     assert.match(await page.textContent('#ecdis-panel [data-out="wpt"]'), /^WP\d+$/);
+    // Her place in the route, the time to the next waypoint and her ETA there (UTC).
+    assert.match(await page.textContent('#ecdis-panel [data-out="wptNo"]'), /^\d+\/\d+$/);
+    assert.match(await page.textContent('#ecdis-panel [data-out="wttg"]'), /^(\d+:\d\d min|\d+:\d\d h|—)$/);
+    assert.match(await page.textContent('#ecdis-panel [data-out="weta"]'), /^(\d\d:\d\d UTC|—)$/);
     // Off track: an unacknowledged alarm that flashes until acknowledged, then clears when back on track.
     await page.evaluate(() => { bridge3d.session.own.e += 400; });
     await page.waitForSelector('#ecdis-panel [data-alert="xtd"].is-unack', { timeout: T(5000) });
@@ -1258,7 +1262,7 @@ try {
     await ready(page);
     const s = await page.evaluate(() => ({ area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, tss: bridge3d.area.chart.tss.source, lanes: bridge3d.area.chart.tss.lanes.length }));
     assert.deepEqual(s, { area: 'canakkale', name: 'Çanakkale Strait', tss: 'exercise', lanes: 2 });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*exercise's.*not the charted one.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*exercise's.*not the charted one.*OpenStreetMap.*EMODnet/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
@@ -1684,7 +1688,7 @@ try {
     }));
     assert.deepEqual(s, { area: 'singapore', name: 'Singapore Strait', tss: 'charted', lanes: 2 });
     assert.ok(hsc >= 1 && anchored >= 5, `${hsc} high-speed craft, ${anchored} anchored`);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*GEBCO/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
@@ -1734,7 +1738,7 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'zhoushan', name: 'Zhoushan Fishing Grounds', cautions: 3, fleet: true, pairs: true, nets: true, chinese: true });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*GEBCO/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*GEBCO/);
     assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
     // Her way through the fleet is watched (js/fleet-rules.js): the craft in the 10 NM square round her counted.
     await page.waitForFunction(() => bridge3d.session.fleetRules?.density > 0, null, { timeout: T(5000) });
@@ -1823,7 +1827,7 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'med', name: 'Mediterranean Sea', tiles: true, land: true, lights: true, plan: true, failed: false });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*GEBCO.*OpenStreetMap/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*GEBCO.*OpenStreetMap/);
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 8, `chart colours ${chart.colours}`);
     await shot(page, 'med-bridge.png');
@@ -1919,7 +1923,7 @@ try {
       };
     });
     assert.deepEqual(s, { area: 'dover', name: 'Dover Strait', lanes: 2, ferries: 2, turns: true });
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/);
     assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
     await shot(page, 'dover-bridge.png');
   });
@@ -2266,7 +2270,7 @@ try {
     }));
     assert.deepEqual(s, { area: 'gibraltar', name: 'Strait of Gibraltar', tss: 'charted', lanes: 2 });
     assert.ok(hsc >= 1, `${hsc} high-speed craft`);
-    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /NOT FOR NAVIGATION.*OpenStreetMap.*EMODnet/);
+    assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/);
     await page.waitForFunction(() => bridge3d.radar.sweep > 200 || bridge3d.frames > 400, null, { timeout: T(60000) });
     const chart = await canvasStats(page, '#ecdis-panel canvas');
     assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);

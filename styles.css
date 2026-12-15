@@ -1446,6 +1446,7 @@ html[data-daylight="night"] .radar .filter-chip { background: #040910; color: #7
   font-weight: 700;
 }
 .ec-route .ec-rt-wpt dd { color: #8ad6fc; }
+.ec-route .ec-rt-no { font-weight: 600; letter-spacing: 0; }
 .ecdis[data-palette="dusk"] .ec-route .ec-rt-wpt dd { color: #6eb5d9; }
 .ecdis[data-palette="night"] .ec-route .ec-rt-wpt dd { color: #5a95b5; }
 .ec-route .ec-rt-xtd:has(dd.is-over) {

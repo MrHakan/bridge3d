@@ -45,6 +45,10 @@ test('route monitoring: XTD sign, waypoint switching, wheel-over time, end of ro
   near(i.xtd, 50, 1e-6, 'XTD + to starboard');
   near(i.wopDist, 900, 1e-6, 'distance to the WOP');
   near(i.wopTime, 180, 1e-6, 'time to the WOP at 5 m/s');
+  // To the waypoint itself at that speed, and her place in the route (after its start).
+  near(i.wpTtg, Math.hypot(50, 1400) / 5, 1e-6, 'time to the waypoint');
+  assert.deepEqual([i.wp, i.wpCount], [1, 2]);
+  assert.equal(m.update({ e: 50, n: 600 }, { sog: 0.1 }).wpTtg, null, 'no time to go with no way on');
   near(m.update({ e: -30, n: 600 }).xtd, -30, 1e-6, 'XTD − to port');
   // On the arc: inside the turn is starboard.
   const onArc = m.update({ e: 500 - 400 * Math.cos(Math.PI / 4), n: 1500 + 400 * Math.sin(Math.PI / 4) });

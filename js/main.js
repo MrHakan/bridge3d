@@ -59,7 +59,7 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 
-export const APP_VERSION = '0.24.0';
+export const APP_VERSION = '0.24.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1158,10 +1158,13 @@ function consoleFeed() {
   const sen = s.sensors(), r = app.radar.state, range = RADAR_RANGES[r.range];
   let tracks = 0;
   for (const t of app.shownTargets ?? []) if (t.kind === 'tt' || t.tt != null) tracks++;
+  // The route monitor's last reading (js/route.js), as the station's route box shows it.
+  const i = app.ecdis.state.plan.info;
   return {
     ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
-    range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks
+    range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
+    route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
 }
 
