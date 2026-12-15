@@ -233,3 +233,34 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
     }
   } finally { globalThis.document = prev; }
 });
+
+test('the console ECDIS: the route to the next waypoint where the notice was, the XTD over its limit in caution', () => {
+  const texts = [];
+  const ctx = new Proxy({}, {
+    get: (o, k) => (k in o ? o[k] : k === 'fillText' ? (t) => texts.push({ t: String(t), c: o.fillStyle }) : () => {}),
+    set: (o, k, v) => { o[k] = v; return true; }
+  });
+  const prev = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+  try {
+    const d = consoleDisplays(THREE, false);
+    const base = { ecdis: null, radar: null, hdg: 10, cog: 12, sog: 9, stw: 9.2, depth: 31.4, range: '6', rings: '1', mode: 'H UP', tracks: 0 };
+    const route = { no: 3, of: 7, name: 'Kadikoy anchorage', dist: 4.21 * 1852, ttg: 23 * 60 + 5, xtd: -140, limit: 100, cts: 47.4, next: 92, end: false };
+    d.update(1, { heading: 10 }, 0, () => ({ ...base, route }));
+    const all = texts.map((x) => x.t);
+    assert.ok(!all.some((t) => /NOT FOR NAVIGATION/.test(t)), 'no notice');
+    for (const want of ['CTS 047°   NEXT 092°', 'WPT 3/7', 'KADIKOY…', '4.21', 'NM', '23:05', 'm P', 'DEPTH', '31.4']) assert.ok(all.includes(want), `${want} in ${all.join(' | ')}`);
+    const xtd = texts.find((x) => x.t === '140');
+    assert.ok(xtd && xtd.c !== texts.find((x) => x.t === '23:05').c, 'the XTD over its limit in another colour');
+    // No route: said so, and the boxes starred; an hour and more to go as h:mm:ss.
+    texts.length = 0;
+    d.update(1, { heading: 10 }, 5, () => ({ ...base, route: null }));
+    assert.ok(texts.some((x) => x.t === 'NO ROUTE MONITORED'));
+    texts.length = 0;
+    d.update(1, { heading: 10 }, 10, () => ({ ...base, route: { ...route, ttg: 3 * 3600 + 62, xtd: 20, end: true } }));
+    assert.ok(texts.some((x) => x.t === '3:01:02') && texts.some((x) => x.t === 'ROUTE END'));
+    d.dispose();
+  } finally {
+    globalThis.document = prev;
+  }
+});

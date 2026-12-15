@@ -23,6 +23,15 @@ const PALETTE = {
 
 const pad3 = (v) => String(Math.round(((v % 360) + 360) % 360) % 360).padStart(3, '0');
 const fixed = (v, n = 1) => (Number.isFinite(v) ? v.toFixed(n) : '—');
+const NM_M = 1852;
+/** Time to go: m:ss under an hour, h:mm:ss over; a dash with no way on. */
+const duration = (s) => {
+  if (s === null || !Number.isFinite(s)) return '—';
+  const t = Math.round(s), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, ss = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
+/** A waypoint's name, short enough for its box. */
+const shortName = (n) => (String(n).length > 9 ? `${String(n).slice(0, 8).trimEnd()}…` : String(n)).toUpperCase();
 
 /**
  * @param {object} THREE
@@ -78,14 +87,14 @@ export function consoleDisplays(THREE, lite) {
 
   // A data box: a title strip, then the value right-aligned with its unit smaller and dimmer.
   const HEAD = 38;
-  function box(P, x, y, w, h, title, value, unit = '', big = 48) {
+  function box(P, x, y, w, h, title, value, unit = '', big = 48, tone = P.value) {
     rect(x, y, w, h, P.box);
     rect(x, y, w, HEAD, P.head);
     frame(x, y, w, h, P.line);
     text(x + 10, y + 28, title, 26, P.label);
     const uw = unit ? unit.length * 17 + 10 : 0;
     const base = y + HEAD + (h - HEAD) / 2 + big * 0.36;
-    text(x + w - 10 - uw, base, value, big, P.value, 'right');
+    text(x + w - 10 - uw, base, value, big, tone, 'right');
     if (unit) text(x + w - 10, base, unit, 28, P.unit, 'right', 'normal');
   }
 
@@ -122,14 +131,22 @@ export function consoleDisplays(THREE, lite) {
     c = ecdis.c;
     rect(0, 0, HALF, TH, P.chassis);
     rect(HALF - 3, 0, 3, TH, '#000000');
-    strip(P, 0, 'ECDIS', 'NOT FOR NAVIGATION');
-    const colW = 300, chartW = HALF - PAD * 3 - colW;
+    // The strip: the leg's course to steer and the next one, as the station's route box has them.
+    const r = f?.route ?? null;
+    strip(P, 0, 'ECDIS', !r ? 'NO ROUTE MONITORED' : r.end ? 'ROUTE END' : `CTS ${pad3(r.cts)}°   NEXT ${r.next === null ? '—' : `${pad3(r.next)}°`}`);
+    // The chart, then two columns: own ship's motion, and the route to the next waypoint.
+    const colW = 186, chartW = HALF - PAD * 3 - colW * 2 - 8;
     picture(P, f?.ecdis, PAD, BODY_Y, chartW, BODY_H, false, P.chart);
-    const bx = PAD * 2 + chartW, bh = (BODY_H - 3 * 8) / 4;
-    box(P, bx, BODY_Y, colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`);
-    box(P, bx, BODY_Y + (bh + 8), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`);
-    box(P, bx, BODY_Y + (bh + 8) * 2, colW, bh, 'SOG', fixed(f?.sog), 'kn');
-    box(P, bx, BODY_Y + (bh + 8) * 3, colW, bh, 'DEPTH', f?.depth == null ? '***' : fixed(f.depth), 'm');
+    const ax = PAD * 2 + chartW, bx = ax + colW + 8, bh = (BODY_H - 3 * 8) / 4, y = (k) => BODY_Y + (bh + 8) * k;
+    box(P, ax, y(0), colW, bh, 'HDG', `${pad3(f?.hdg ?? ship.heading)}°`, '', 44);
+    box(P, ax, y(1), colW, bh, 'COG', `${pad3(f?.cog ?? ship.heading)}°`, '', 44);
+    box(P, ax, y(2), colW, bh, 'SOG', fixed(f?.sog), 'kn', 44);
+    box(P, ax, y(3), colW, bh, 'DEPTH', f?.depth == null ? '***' : fixed(f.depth), 'm', 44);
+    box(P, bx, y(0), colW, bh, r ? `WPT ${r.no}/${r.of}` : 'WPT', r ? shortName(r.name) : '***', '', 34);
+    box(P, bx, y(1), colW, bh, 'DIST', r ? (r.dist / NM_M < 10 ? (r.dist / NM_M).toFixed(2) : (r.dist / NM_M).toFixed(1)) : '***', 'NM', 40);
+    box(P, bx, y(2), colW, bh, 'TTG', r ? duration(r.ttg) : '***', '', 40);
+    const over = !!r && Math.abs(r.xtd) > r.limit;
+    box(P, bx, y(3), colW, bh, 'XTD', r ? String(Math.round(Math.abs(r.xtd))) : '***', r ? `m ${r.xtd >= 0 ? 'S' : 'P'}` : '', 40, over ? P.caution : P.value);
   }
   // Starboard display: the radar, its PPI between two data columns.
   function paintRadar(P, ship, f) {

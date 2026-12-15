@@ -16,6 +16,12 @@ import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_G
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 
+
+/** A chart's notice without its "not for navigation" ("…, approximate. Not for navigation." and "Approximate — not for navigation."). */
+export const chartSources = (notice) => String(notice ?? '')
+  .replace(/\s*(?:—|-|;|,)?\s*not for navigation\.?/gi, (m, i, s) => (/[—;,-]/.test(m) && i + m.length >= s.length ? '.' : ''))
+  .replace(/\s{2,}/g, ' ').trim();
+
 const NM = 1852;
 const ORIENTATIONS = Object.freeze({ north: 'NORTH UP', course: 'COURSE UP', head: 'HEAD UP' });
 // Rounded to 0.1° before wrapping, so 359.96 reads 000.0, not 360.0.
@@ -182,10 +188,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         <section class="ec-box ec-route" aria-label="Route information">
           <h4><span>ROUTE</span><span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
           <dl class="ec-route-grid">
-            <div class="ec-rt-cell ec-rt-primary ec-rt-wpt"><dt>WPT</dt><dd data-out="wpt">***</dd></div>
+            <div class="ec-rt-cell ec-rt-primary ec-rt-wpt"><dt>WPT <span class="ec-rt-no" data-out="wptNo"></span></dt><dd data-out="wpt">***</dd></div>
             <div class="ec-rt-cell ec-rt-primary ec-rt-xtd"><dt>XTD</dt><dd data-out="xtd">***</dd></div>
             <div class="ec-rt-cell" title="Bearing to the next waypoint"><dt>BRG</dt><dd data-out="wbrg">***</dd></div>
             <div class="ec-rt-cell" title="Distance to the next waypoint"><dt>DIST</dt><dd data-out="wdist">***</dd></div>
+            <div class="ec-rt-cell" title="Time to go to the next waypoint at the present speed"><dt>TTG WPT</dt><dd data-out="wttg">***</dd></div>
+            <div class="ec-rt-cell" title="Estimated time of arrival at the next waypoint (UTC)"><dt>ETA WPT</dt><dd data-out="weta">***</dd></div>
             <div class="ec-rt-cell" title="Course to steer on this leg"><dt>CTS</dt><dd data-out="cts">***</dd></div>
             <div class="ec-rt-cell" title="Time to go to the end of the route at the present speed (h:mm)"><dt>TTG END</dt><dd data-out="ttg">***</dd></div>
           </dl>
@@ -256,9 +264,11 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     }
     // A default that suits the ship: draught + 2 m clearance, rounded up to a contour.
     st.settings.shallowContour = levels[0];
+    // The chart's sources and their attribution (their licences ask for it), without the notice's
+    // "not for navigation": the line is for the sources; the route data has the room it took.
     out.warning.textContent = area.chart.kind === 'real'
-      ? `NOT FOR NAVIGATION — ${area.chart.notice} ${area.chart.attribution.join(' ')}`
-      : 'NOT FOR NAVIGATION — simulated chart of a fictional area.';
+      ? `${chartSources(area.chart.notice)} ${area.chart.attribution.join(' ')}`
+      : 'Simulated chart of a fictional area.';
     syncForm();
   }
 
@@ -813,7 +823,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     out.rmon.dataset.state = i ? (i.finished ? 'end' : 'on') : 'off';
     const set = (k, v) => { out[k].textContent = v; };
     const setHtml = (k, v) => { out[k].innerHTML = v; };
-    if (!i) { for (const k of ['wpt', 'wbrg', 'wdist', 'xtd', 'cts', 'next', 'wop', 'ttg']) set(k, '***'); return; }
+    if (!i) { for (const k of ['wpt', 'wbrg', 'wdist', 'xtd', 'wttg', 'weta', 'cts', 'next', 'wop', 'ttg']) set(k, '***'); set('wptNo', ''); return; }
+    set('wptNo', `${i.wp}/${i.wpCount}`);
     set('wpt', i.wpName);
     setHtml('wbrg', `${pad3(i.brg)}${unit('°')}`);
     setHtml('wdist', `${(i.dist / NM).toFixed(2)}${unit(' NM')}`);
@@ -824,6 +835,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     setHtml('next', i.nextCourse === null ? '—' : `${pad3(i.nextCourse)}${unit('°')}`);
     setHtml('wop', i.wopTime === null ? '—' : `${mmss(i.wopTime)}${unit(' min')}`);
     setHtml('ttg', i.ttg === null ? '—' : `${hmm(i.ttg)}${unit(' h')}`);
+    setHtml('wttg', i.wpTtg === null ? '—' : i.wpTtg < 3600 ? `${mmss(i.wpTtg)}${unit(' min')}` : `${hmm(i.wpTtg)}${unit(' h')}`);
+    const utc = session?.dsc?.utc?.();
+    setHtml('weta', i.wpTtg === null || !Number.isFinite(utc) ? '—' : `${hhmmDay(utc + i.wpTtg)}${unit(' UTC')}`);
+  }
+  /** A time of day (s, any day) as hh:mm. */
+  function hhmmDay(s) {
+    const d = ((Math.floor(s / 60) % 1440) + 1440) % 1440;
+    return `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`;
   }
 
   /** Route monitoring step (called by the bridge with the latest sensors). */
