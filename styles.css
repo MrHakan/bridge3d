@@ -9007,6 +9007,24 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .warp-ask span { flex: 1 1 100%; color: var(--text); font-weight: 600; }
 .warp-ask button { width: auto; padding: 2.5px 10px; font-size: 10.5px; }
 
+/* ── Pilot ladder (the bridge rigs it: side, its foot above the water, the arrangement) ── */
+.ladder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.ladder[hidden] { display: none; }
+.ladder-ask { flex: 1 1 100%; color: var(--text); font-weight: 600; }
+.ladder-note { flex: 1 1 100%; color: var(--muted, var(--text)); opacity: 0.85; }
+.ladder-note.ladder-bad { color: var(--caution); opacity: 1; }
+.ladder-side { display: inline-flex; gap: 2px; }
+.ladder button, .ladder select { width: auto; padding: 2.5px 8px; font-size: 10.5px; }
+.ladder button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
 /* ── FPS view (the window layout): the display aimed at, the cross, a display in use over the view ── */
 .fps-aim {
   position: absolute;

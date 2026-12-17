@@ -589,7 +589,9 @@ export function createSession(area, opts = {}) {
   s.pilot = createPilot({
     seed, drill: o.pilot === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time,
     say: (text) => { s.dsc.hear('PILOT BOAT', text, { ch: s.dsc.channel }); },
-    water: (e, n) => boatWet(e, n) && boatWet(e + R, n) && boatWet(e - R, n) && boatWet(e, n + R) && boatWet(e, n - R)
+    water: (e, n) => boatWet(e, n) && boatWet(e + R, n) && boatWet(e - R, n) && boatWet(e, n + R) && boatWet(e, n - R),
+    // The bridge rigs the ladder (its side, its height, the arrangement her freeboard asks for).
+    crew: false
   });
   // The pilot boat in the traffic while it is out, so the radar, the AIS and the 3D window have it: a
   // vessel the drill steers ('helmed'). (In a multiplayer exercise the host's traffic is everyone's: the

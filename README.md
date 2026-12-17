@@ -294,6 +294,19 @@ her bow. While it stands by, closes or lies alongside, it is not a collision and
 not an encounter in the debrief; elsewhere it is a ship like any other. (In a
 multiplayer exercise the boat stays each station's own.)
 
+The bridge rigs the ladder. The boat's call names the side, the height of the
+ladder's foot above the water (its deck: 1.5 to 3 m) and, from her freeboard
+(her depth less her draught at the loading condition), the arrangement: a
+pilot ladder alone for a climb of up to 9 m, a combination arrangement (an
+accommodation ladder and the pilot ladder) over that (SOLAS V/23.3.3.2,
+MSC.576(110)). The **Pilot ladder** panel under the conning shows what was
+asked and her freeboard; pick the side, the height and the arrangement and
+*Rig* it (*In* takes it in). The boat closes only to a ladder it can use:
+none, on the other side, a pilot ladder alone for a climb over 9 m, or its
+foot more than 0.5 m off the height asked, and it stands by and says what is
+wrong. Rigged on her other side, the boat comes round her stern to it. The
+debrief has a row: rigged as asked at the first go.
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)

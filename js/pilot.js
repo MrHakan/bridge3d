@@ -8,6 +8,7 @@
    · PILOT_DRILLS   – the setup's choice
    · PILOT_GUIDE    – the figures used, with their source
    · seaOnSide()    – where the sea is for a side of her (−1 a full lee … 1 full on it)
+   · freeboardM() / ladderArrangement() – her freeboard and what the climb asks for
    · createPilot()  – the drill, stepped on simulation time
    · pilotRows()    – the debrief's rows
 
@@ -70,8 +71,25 @@ export const PILOT_GUIDE = Object.freeze({
   replanS: 12, replanM: 200, wpM: 40,
   /** To change side it goes round her stern, this far (m) clear astern of her and off her side; within this
    *  distance of her (m), never across her bow. */
-  sternM: 150, sternOffM: 60, bowRuleM: 1852
+  sternM: 150, sternOffM: 60, bowRuleM: 1852,
+  /** The heights above the water the pilot station asks the ladder's foot at (m: the boat's deck), and how
+   *  far off it may be rigged (m). */
+  askHeightM: Object.freeze([1.5, 2, 2.5, 3]), heightTolM: 0.5,
+  /** A pilot ladder alone for a climb of 1.5 m up to 9 m; over 9 m a combination arrangement (an
+   *  accommodation ladder and the pilot ladder; SOLAS V/23.3.3.2, MSC.576(110)). */
+  ladderMinM: 1.5, ladderMaxM: 9,
+  /** The heights the bridge can rig it at (m above the water). */
+  rigHeightsM: Object.freeze([0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5])
 });
+
+/** The pilot ladder alone, or a combination arrangement (an accommodation ladder and the pilot ladder). */
+export const LADDER_ARRANGEMENTS = Object.freeze({ pilot: 'Pilot ladder', combination: 'Combination arrangement' });
+
+/** Her freeboard (m) at the ladder: her depth less her draught (the loading condition's). */
+export const freeboardM = (spec) => (spec.D ?? spec.L * 0.09) - (spec.T ?? spec.L * 0.055);
+
+/** What the climb from `heightM` above the water to her deck asks for: `pilot` or `combination`. */
+export const ladderArrangement = (spec, heightM) => (freeboardM(spec) - heightM > PILOT_GUIDE.ladderMaxM ? 'combination' : 'pilot');
 
 /**
  * Where the sea is for one side of her: the sine of its angle off her head, to that side. 1 abeam on that
@@ -96,11 +114,12 @@ export function seaWords(heading, seaFrom) {
  * the boat's call on the radio. `step(dt, time, env)` each tick: env { windFrom, sea } (the sea runs with the
  * wind; `sea` the setup's calm|moderate|rough).
  */
-export function createPilot({ seed, drill = false, own, record = null, clock = () => 0, say = () => {}, water = null }) {
+export function createPilot({ seed, drill = false, own, record = null, clock = () => 0, say = () => {}, water = null, crew = true }) {
   const rng = mulberry32((seed ^ 0x9a1) >>> 0);
   const G = PILOT_GUIDE;
   const callAt = drill ? G.callS[0] + (G.callS[1] - G.callS[0]) * rng() : null;
   let side = rng() < 0.5 ? 1 : -1;
+  const askH = G.askHeightM[Math.floor(rng() * G.askHeightM.length)];
   const note = (time, text) => record?.event(time, 'note', text);
   const p = {
     drill, callAt, side,
@@ -111,6 +130,12 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
     boat: { e: own.e, n: own.n, heading: own.heading, speed: 0, shown: false, off: G.standM, by: false, leaving: null, gone: false },
     /** The ladder rigged on her side (once the boat calls), the pilot's climb (0..1), and him in the water. */
     ladder: false, climb: 0, man: null,
+    /**
+     * Who rigs the ladder: the crew, as asked, when the boat calls (`crew`), or the bridge (`rigLadder`).
+     * `ask` what the boat asked for {side, heightM, arrangement}; `rig` what is rigged, or null; `rigFaults`
+     * what the boat found wrong with it, once each {t, why}.
+     */
+    crew, ask: null, rig: null, rigFaults: [], climbM: null, askAt: null,
     calledAt: null, alongsideAt: null, aboardAt: null, bridgeAt: null, fellAt: null, pickedAt: null,
     /** Climbs abandoned (she sped up or swung while he was on the ladder). */
     aborts: 0,
@@ -131,15 +156,51 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       if (p.state !== 'idle') return false;
       p.state = 'coming';
       p.calledAt = time;
-      p.ladder = true;
+      p.ask = { side, heightM: askH, arrangement: ladderArrangement(own.spec, askH) };
+      if (crew) { p.rig = { ...p.ask, t: time }; p.ladder = true; p.climbM = freeboardM(own.spec) - askH; }
       const b = p.boat, h = (own.heading + side * G.startDeg) * RAD;
       b.e = own.e + Math.sin(h) * G.startM;
       b.n = own.n + Math.cos(h) * G.startM;
       b.heading = norm360(own.heading + 180);
       b.speed = G.boatKn * KN;
       b.shown = true;
-      speak(time, `${'PILOT BOAT'}: PILOT LADDER ON YOUR ${sideName(side).toUpperCase()} SIDE, ONE POINT FIVE METRES ABOVE THE WATER. MAKE A LEE ON YOUR ${sideName(side).toUpperCase()} SIDE, SPEED ${G.askKn} KNOTS, STEADY COURSE. COMING ALONGSIDE.`);
+      const arr = p.ask.arrangement === 'combination' ? 'COMBINATION ARRANGEMENT' : 'PILOT LADDER';
+      speak(time, `PILOT BOAT: ${arr} ON YOUR ${sideName(side).toUpperCase()} SIDE, ${metres(askH)} ABOVE THE WATER. MAKE A LEE ON YOUR ${sideName(side).toUpperCase()} SIDE, SPEED ${G.askKn} KNOTS, STEADY COURSE. COMING ALONGSIDE.`);
       return true;
+    },
+    /**
+     * The bridge rigs the ladder (or takes it in: null): {side, heightM, arrangement}. On her other side than
+     * asked, the boat comes round her stern to it. {ok, why?}.
+     */
+    rigLadder(r, time = clock()) {
+      if (r === null) {
+        if (!p.rig) return { ok: false, why: 'No ladder is rigged.' };
+        p.rig = null; p.ladder = false;
+        note(time, 'Pilot ladder taken in.');
+        return { ok: true };
+      }
+      const s = r.side >= 0 ? 1 : -1, h = Number(r.heightM);
+      if (!G.rigHeightsM.includes(h)) return { ok: false, why: 'Choose a height for its foot.' };
+      if (!LADDER_ARRANGEMENTS[r.arrangement]) return { ok: false, why: 'Choose a pilot ladder or a combination arrangement.' };
+      p.rig = { side: s, heightM: h, arrangement: r.arrangement, t: time };
+      p.ladder = true;
+      p.climbM = freeboardM(own.spec) - h;
+      note(time, `Pilot ladder rigged: ${sideName(s)} side, ${h} m above the water, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()} (a climb of ${(freeboardM(own.spec) - h).toFixed(1)} m).`);
+      if (s !== side && p.state !== 'idle') p.setSide(s, time);
+      else if (s !== side) side = p.side = s;
+      return { ok: true };
+    },
+    /** What is wrong with the ladder for the boat, in its words, or null. */
+    rigFault() {
+      const r = p.rig, a = p.ask;
+      if (!a) return null;
+      if (!r) return `NO LADDER. ${a.arrangement === 'combination' ? 'COMBINATION ARRANGEMENT' : 'PILOT LADDER'} ON YOUR ${sideName(side).toUpperCase()} SIDE, ${metres(a.heightM)} ABOVE THE WATER`;
+      if (r.side !== side) return `THE LADDER IS ON YOUR ${sideName(r.side).toUpperCase()} SIDE: WE ARE ON YOUR ${sideName(side).toUpperCase()} SIDE`;
+      const climb = freeboardM(own.spec) - r.heightM;
+      if (climb > G.ladderMaxM && r.arrangement !== 'combination') return `YOUR FREEBOARD IS ${Math.round(freeboardM(own.spec))} METRES: A CLIMB OVER 9 METRES. RIG A COMBINATION ARRANGEMENT`;
+      if (r.heightM > a.heightM + G.heightTolM) return `YOUR LADDER IS TOO HIGH. LOWER IT TO ${metres(a.heightM)} ABOVE THE WATER`;
+      if (r.heightM < a.heightM - G.heightTolM) return `YOUR LADDER IS TOO LOW, IT WILL FOUL OUR DECK. RAISE IT TO ${metres(a.heightM)} ABOVE THE WATER`;
+      return null;
     },
     /**
      * The ladder to her other side (the instructor's change, or the station's): a climb under way is
@@ -149,6 +210,10 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       to = to >= 0 ? 1 : -1;
       if (to === side || p.state === 'idle' || p.state === 'aboard' || p.state === 'bridge' || p.state === 'fell' || p.state === 'picked') return false;
       side = p.side = to;
+      // It asks for the ladder there now; the crew (when they rig it) move it across.
+      if (p.ask) p.ask = { ...p.ask, side };
+      p.askAt = time;
+      if (crew && p.rig) p.rig = { ...p.rig, side, t: time };
       if (p.state === 'alongside') { p.state = 'coming'; p.climb = 0; }
       const b = p.boat;
       b.by = false;
@@ -165,7 +230,10 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       }
       const seaFrom = env.windFrom ?? 0, sea = env.sea ?? 'moderate';
       const kn = own.speed / KN, rotMin = (own.rot ?? 0) * 60;
-      const ready = kn >= G.minKn && kn <= G.maxKn && Math.abs(rotMin) <= G.rotMax;
+      const steady = kn >= G.minKn && kn <= G.maxKn && Math.abs(rotMin) <= G.rotMax;
+      // The boat closes in to a ladder it can use, the side it is on, at the height it asked.
+      const fault = p.boat.by || p.state === 'alongside' ? p.rigFault() : null;
+      const ready = steady && !fault;
       const b = p.boat;
       if (p.state === 'coming') {
         // Out to where it stands by off her side, then in to the ladder while she is ready for it.
@@ -178,8 +246,12 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
         if (b.by) {
           b.off = ready ? Math.max(G.gapM, b.off - G.closeMs * dt) : Math.min(G.standM, b.off + G.closeMs * dt);
           lie();
-          if (!ready && (p.lastSay === null || time - p.lastSay >= G.remindS)) {
-            const why = kn > G.maxKn ? `REDUCE TO ${G.askKn} KNOTS` : kn < G.minKn ? `KEEP STEERAGE WAY, ${G.askKn} KNOTS` : 'STEADY YOUR HEAD';
+          if (fault && !p.rigFaults.some((f) => f.why === fault)) {
+            p.rigFaults.push({ t: time, why: fault, excused: excused() });
+            note(time, `The pilot boat cannot use the ladder. ${plainWords(fault)}.`);
+            speak(time, `PILOT BOAT: ${fault}, PLEASE.`);
+          } else if (!ready && (p.lastSay === null || time - p.lastSay >= G.remindS)) {
+            const why = fault ?? (kn > G.maxKn ? `REDUCE TO ${G.askKn} KNOTS` : kn < G.minKn ? `KEEP STEERAGE WAY, ${G.askKn} KNOTS` : 'STEADY YOUR HEAD');
             speak(time, `PILOT BOAT: STANDING BY ON YOUR ${sideName(side).toUpperCase()} SIDE. ${why}, PLEASE.`);
           }
           if (b.off <= G.gapM) {
@@ -193,7 +265,14 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
         }
       } else if (p.state === 'alongside') {
         lie();
-        if (!ready) {
+        if (fault) {
+          // The ladder taken in or changed under him: he steps back onto the boat.
+          p.state = 'coming';
+          p.climb = 0;
+          if (!p.rigFaults.some((f) => f.why === fault)) p.rigFaults.push({ t: time, why: fault, excused: excused() });
+          note(time, `The pilot stepped back onto the boat. ${plainWords(fault)}.`);
+          speak(time, `PILOT BOAT: ${fault}. WE ARE OFF YOUR SIDE.`);
+        } else if (!ready) {
           // She sped up or swung: he steps back onto the boat, and it sheers off.
           p.state = 'coming';
           p.aborts++;
@@ -344,6 +423,8 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
     note(time, `The pilot fell from the ladder, ${sideName(side)} side: the sea was on the ladder side (${p.atClimb.words}).`);
     speak(time, `PILOT BOAT: MAN IN THE WATER! THE PILOT IS IN THE WATER ON YOUR ${sideName(side).toUpperCase()} SIDE. STOP YOUR ENGINE!`);
   }
+  /** A fault the bridge did not make: the ladder rigged as asked before the boat asked for her other side. */
+  function excused() { return !!p.rig && p.askAt !== null && p.rig.t < p.askAt; }
   function speak(time, text) {
     p.lastSay = time;
     p.said.push({ t: time, text });
@@ -353,6 +434,10 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
 }
 
 const mmss = (s) => `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
+/** The boat's words as a sentence or two: "YOUR LADDER IS TOO HIGH. LOWER IT" → "Your ladder is too high. Lower it". */
+export const plainWords = (text) => text.toLowerCase().replace(/(^|[.:!?]\s+)([a-z])/g, (m, a, c) => a + c.toUpperCase());
+/** Metres as the boat says them: "1.5 METRES", "2 METRES". */
+function metres(m) { return `${m} METRE${m === 1 ? '' : 'S'}`; }
 
 /** The debrief's rows for the drill (none when it was not on, or the boat has not called yet). */
 export function pilotRows(p, { over = false } = {}) {
@@ -368,6 +453,19 @@ export function pilotRows(p, { over = false } = {}) {
       : `Alongside ${mmss(waited)} after its call, at ${p.alongKn.toFixed(1)} kn${p.aborts ? `; the pilot stepped back ${p.aborts === 1 ? 'once' : `${p.aborts} times`} (she sped up or swung)` : ''}`,
     at: p.alongsideAt ?? p.calledAt
   });
+  // The ladder, when the bridge rigs it: as asked, at the first go.
+  if (!p.crew && p.ask) {
+    const a = p.ask, r = p.rig, f = p.rigFaults.find((x) => !x.excused);
+    rows.push({
+      id: 'pilot-ladder',
+      label: `Pilot ladder rigged as asked: the side, its foot ${G.heightTolM} m of the height asked, a combination arrangement for a climb over ${G.ladderMaxM} m (SOLAS V/23, MSC.576(110))`,
+      pass: f ? false : p.alongsideAt !== null ? true : over ? false : null,
+      value: f ? `The boat found: ${plainWords(f.why)}`
+        : r ? `${sideName(r.side).replace(/^./, (c) => c.toUpperCase())} side, ${r.heightM} m above the water, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()}${p.climbM != null ? ` (a climb of ${p.climbM.toFixed(1)} m)` : ''}`
+          : over ? 'Not rigged' : `Asked: ${sideName(a.side)} side, ${a.heightM} m above the water`,
+      at: f?.t ?? r?.t ?? p.calledAt
+    });
+  }
   const climbed = p.atClimb !== null;
   rows.push({
     id: 'pilot-lee', label: 'A lee for the pilot ladder (the sea on her other side)',

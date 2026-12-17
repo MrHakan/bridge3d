@@ -3634,13 +3634,29 @@ try {
     assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => e.text === 'Lamp sent: AA')));
   });
 
-  await step('pilot boarding: the boat calls; a ladder to weather throws the pilot off it, an alarm, and the engine stopped for him', async () => {
+  await step('pilot boarding: the boat calls; the ladder rigged from the bridge as asked; a ladder to weather throws the pilot off it, an alarm, and the engine stopped for him', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1&daylight=day&mode=training&pilot=drill`);
     await ready(page);
     assert.equal(await page.evaluate(() => bridge3d.session.pilot.drill), true, 'pilot=drill taken');
     assert.equal(await page.evaluate(() => bridge3d.session.pilot.call()), true);
-    await page.waitForFunction(() => /^Pilot boat: PILOT LADDER ON YOUR (PORT|STARBOARD) SIDE/.test(document.querySelector('#status').textContent), null, { timeout: T(10000) })
+    await page.waitForFunction(() => /^Pilot boat: (PILOT LADDER|COMBINATION ARRANGEMENT) ON YOUR (PORT|STARBOARD) SIDE, [\d.]+ METRES? ABOVE THE WATER/.test(document.querySelector('#status').textContent), null, { timeout: T(10000) })
       .catch(async (e) => { throw new Error(`${e.message}; status: ${await page.textContent('#status')}`); });
+    // The ladder panel: what the boat asked for and her freeboard; none rigged until the bridge rigs it.
+    await page.waitForSelector('#ladder:not([hidden])', { timeout: T(5000) });
+    const ask = await page.evaluate(() => ({ ...bridge3d.session.pilot.ask }));
+    assert.match(await page.textContent('#ladder-ask'), new RegExp(`^Pilot asks: ${ask.side > 0 ? 'starboard' : 'port'} side, ${ask.heightM} m above water, (pilot ladder|combination arrangement) · freeboard \\d+\\.\\d m$`));
+    assert.equal(await page.textContent('#ladder-note'), 'Not rigged.');
+    // Too high first: the panel says what the boat will say.
+    await page.click(`#ladder [data-ladder-side="${ask.side}"]`);
+    await page.selectOption('#ladder-height', '5');
+    await page.selectOption('#ladder-arr', ask.arrangement);
+    await page.click('#ladder-rig');
+    await page.waitForFunction(() => document.querySelector('#ladder-note').classList.contains('ladder-bad') && /too high/i.test(document.querySelector('#ladder-note').textContent), null, { timeout: T(5000) });
+    await page.selectOption('#ladder-height', String(ask.heightM));
+    await page.click('#ladder-rig');
+    await page.waitForFunction(() => /^Rigged: (port|starboard) side, [\d.]+ m, (pilot ladder|combination arrangement) \(a climb of [\d.]+ m\)$/.test(document.querySelector('#ladder-note').textContent), null, { timeout: T(5000) })
+      .catch(async (e) => { throw new Error(`${e.message}; note: ${await page.textContent('#ladder-note')}`); });
+    assert.equal(await page.evaluate(() => bridge3d.session.pilot.rigFault()), null);
     // Out, it is a pilot vessel in the traffic (the radar and the AIS have it).
     await page.waitForFunction(() => bridge3d.session.traffic.ships.some((t) => t.pilotBoat && t.spec.type === 'pilot' && t.status === 'pilot'), null, { timeout: T(5000) });
     // On the ladder with the sea on that side for longer than a moderate sea allows: at the speed asked, steady.

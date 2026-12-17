@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.43.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.44.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.43.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.44.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -361,6 +361,18 @@
           <span id="warp-ask-text"></span>
           <button type="button" data-warp-answer="yes">Agree</button>
           <button type="button" data-warp-answer="no">Refuse</button>
+        </div>
+        <div id="ladder" class="ladder" role="group" aria-label="Pilot ladder" hidden>
+          <span id="ladder-ask" class="ladder-ask"></span>
+          <span class="ladder-side">
+            <button type="button" data-ladder-side="-1" aria-pressed="false">Port</button>
+            <button type="button" data-ladder-side="1" aria-pressed="false">Stbd</button>
+          </span>
+          <select id="ladder-height" aria-label="Its foot above the water"></select>
+          <select id="ladder-arr" aria-label="Arrangement"></select>
+          <button type="button" id="ladder-rig">Rig</button>
+          <button type="button" id="ladder-in" title="Take the ladder in">In</button>
+          <span id="ladder-note" class="ladder-note"></span>
         </div>
         <div class="condition-btns">
           <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>

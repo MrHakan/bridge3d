@@ -66,10 +66,10 @@ import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
-import { PILOT_DRILLS } from './pilot.js';
+import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.43.0';
+export const APP_VERSION = '0.44.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -368,6 +368,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.voice = opts.voice !== false && opts.voice !== 'off';
   app.coach = createCoach();
   app.pilotSaid = 0;
+  app.ladderSide = null; app.ladderKey = null;
   lampKey(false);
   app.lamps = createLamps({ onRead: lampRead });
   // The 3D view shows the lamps from the session's (js/view3d.js).
@@ -887,6 +888,23 @@ function bindConning() {
   });
   $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
   $('#btn-poster').addEventListener('click', openPoster);
+  // The pilot ladder: the bridge picks its side, the height of its foot and the arrangement, and rigs it.
+  $('#ladder-height').innerHTML = PILOT_GUIDE.rigHeightsM.map((h) => `<option value="${h}">${h} m above water</option>`).join('');
+  $('#ladder-arr').innerHTML = Object.entries(LADDER_ARRANGEMENTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('#ladder').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'), p = app.session?.pilot;
+    if (!b || !p || b.disabled) return;
+    if (b.dataset.ladderSide) {
+      app.ladderSide = Number(b.dataset.ladderSide);
+      paintLadder(app.session, true);
+      return;
+    }
+    const r = b.id === 'ladder-in' ? p.rigLadder(null)
+      : p.rigLadder({ side: app.ladderSide ?? p.side, heightM: Number($('#ladder-height').value), arrangement: $('#ladder-arr').value });
+    if (!r.ok) status(r.why, 'warning');
+    else status(b.id === 'ladder-in' ? 'Pilot ladder taken in.' : 'Pilot ladder rigged.');
+    paintLadder(app.session, true);
+  });
 }
 
 function steerMode(mode) {
@@ -2066,6 +2084,31 @@ function loop() {
 }
 
 /** One frame; driven by the page, or by a panel's window while the page is hidden. */
+/**
+ * The pilot ladder panel (a pilot drill rigged from the bridge): what the boat asked for, her freeboard,
+ * the side, height and arrangement to rig, and what is rigged. Shown once the boat calls.
+ */
+function paintLadder(s, force = false) {
+  const p = s?.pilot, box = $('#ladder');
+  const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked'].includes(p.state);
+  if (box.hidden === show) box.hidden = !show;
+  if (!show) return;
+  const r = p.rig, fb = freeboardM(s.own.spec);
+  const key = `${p.side}|${r ? `${r.side}${r.heightM}${r.arrangement}` : '-'}|${p.rigFaults.length}|${app.ladderSide ?? ''}|${p.state}`;
+  if (!force && key === app.ladderKey) return;
+  app.ladderKey = key;
+  const sideName = (x) => (x > 0 ? 'starboard' : 'port');
+  const a = p.ask;
+  $('#ladder-ask').textContent = `Pilot asks: ${sideName(p.side)} side, ${a.heightM} m above water, ${LADDER_ARRANGEMENTS[a.arrangement].toLowerCase()} · freeboard ${fb.toFixed(1)} m`;
+  const pick = app.ladderSide ?? r?.side ?? p.side;
+  for (const b of box.querySelectorAll('[data-ladder-side]')) b.setAttribute('aria-pressed', String(Number(b.dataset.ladderSide) === pick));
+  $('#ladder-in').disabled = !r;
+  const fault = p.rigFault();
+  const note = $('#ladder-note');
+  note.textContent = !r ? 'Not rigged.' : `Rigged: ${sideName(r.side)} side, ${r.heightM} m, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()} (a climb of ${(fb - r.heightM).toFixed(1)} m)${fault ? ` · ${plainWords(fault)}` : ''}`;
+  note.classList.toggle('ladder-bad', !!fault);
+}
+
 function frame() {
   const now = performance.now();
   // Two drivers at once (in a hand-over) give one frame.
@@ -2155,6 +2198,7 @@ function frame() {
     if (said.length > (app.pilotSaid ?? 0)) status(said.at(-1).text.replace(/^PILOT BOAT: /, 'Pilot boat: '), s.pilot.state === 'fell' ? 'warning' : 'info');
     app.pilotSaid = said.length;
   }
+  paintLadder(s);
   if (app.lamps) {
     if (app.lamps.own.on) app.lamps.aim(lampAim());
     app.lamps.step(now / 1000, { own: s.own, day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
