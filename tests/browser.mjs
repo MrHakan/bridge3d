@@ -1350,7 +1350,9 @@ try {
       assert.equal(await master.evaluate(() => bridge3d.session.own.helm), helmBefore, 'the master\'s key moves no wheel');
       // The helmsman puts the wheel over: her ship, run on the master's station, answers; he reports it.
       const want = Math.max(-35, Math.round(helmBefore) - 5);
-      await helm.evaluate((v) => { bridge3d.session.setHelm(v); }, want);
+      // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
+      // without that a report landing before her next frame put his wheel back on hers and the order was lost.
+      await helm.evaluate((v) => { bridge3d.net.station.holdWheel(); bridge3d.session.setHelm(v); }, want);
       await until(master, (v) => bridge3d.session.own.helm === v, want, 'her wheel on the master\'s station');
       if (want === -5) await until(master, () => /Wheel port 5/.test(document.querySelector('#bridge-log').textContent), null, 'his report');
       // The engines are the master's: the helmsman's key is refused.
@@ -1506,7 +1508,9 @@ try {
       await host.click('#overview', { position: spot2 });
       await host.waitForFunction(() => bridge3d.net.host.objects().length === 1, null, { timeout: T(5000) });
       assert.match(await host.textContent('#ov-objects'), /Life raft[\s\S]*NM from you/);
-      await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 1 && bridge3d.session.flotsam[0].kind === 'raft', null, { timeout: T(15000) });
+      // From the host's snapshots, which a busy runner can hold back a while: what she had, if it never came.
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 1 && bridge3d.session.flotsam[0].kind === 'raft', null, { timeout: T(30000) })
+        .catch(async (err) => { throw new Error(`the raft on the guest: ${await guest.evaluate(() => JSON.stringify({ flotsam: bridge3d.session?.flotsam, t: bridge3d.session?.time, synced: bridge3d.net?.station.clock?.synced }))}\n${err.message}`); });
       await host.click('#ov-objects [data-obj="remove"]');
       await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 0, null, { timeout: T(15000) });
       // A debris field there: its pieces of wreckage drift on her bridge too; then out of the sea.
