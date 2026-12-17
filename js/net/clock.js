@@ -46,6 +46,12 @@ export function createClock({ t0 = null, lead = LEAD_S } = {}) {
       if (!anchor) return 0;
       return Math.min(predict(anchor, nowMs), latest + (anchor.p ? 0 : lead * Math.max(1, anchor.w))) - offset;
     },
+    /** Her session's time goes on from `t` (s, station time) at once: the host's time she was out of the run is skipped, not run through. */
+    skipTo(t, nowMs) {
+      if (!anchor) return;
+      const gap = this.target(nowMs) - t;
+      if (gap > 0) offset += gap;
+    },
     /** A host time in station time. */
     local(hostT) { return hostT - (offset ?? hostT); },
     /**

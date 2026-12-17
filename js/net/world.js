@@ -497,6 +497,29 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       setTrack(s, s.course, s.cruiseSpeed / KN);
       return { ok: true, ship: s };
     },
+    /**
+     * The instructor moves a seat's ship (the instructor's own too) to `pose` ({e, n, heading, speed,
+     * telegraph}): afloat there and clear of every other vessel, as a target is placed. `revive`: her run
+     * was over (a respawn): her seat sails again, under way. Returns {ok, state} (the take's state for her
+     * station; null for the instructor's own, moved on her own session) or {ok: false, why}.
+     */
+    moveSeat(seat, pose, { revive = false } = {}) {
+      const ownShip = host?.seat === seat ? host.own : null;
+      const ship = ownShip ?? helmed.get(seat.seat);
+      if (!ship) return { ok: false, why: `${seat.name} is not in the exercise.` };
+      if (![pose.e, pose.n, pose.heading].every(Number.isFinite)) return { ok: false, why: 'Choose a spot on the overview.' };
+      if (!afloatAt(ship.spec, pose)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
+      if (!clearOf(pose, TARGET_SPACING_M, ship, START_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship (0.5 NM from a trainee\'s, 0.2 NM from the rest).' };
+      if (revive) {
+        seat.state = 'human';
+        ship.status = 'underway';
+        ship.entryId = colregEntryId(ship.spec, 'underway');
+      }
+      if (ownShip) return { ok: true, state: null };
+      Object.assign(ship, { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? ship.speed, rot: 0, drift: [0, 0] });
+      if (Number.isInteger(pose.telegraph)) ship.telegraph = pose.telegraph;
+      return { ok: true, state: world.take(seat) };
+    },
     /** A target out of the exercise. */
     removeTarget(id) {
       if (!targets.has(id)) return false;

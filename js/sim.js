@@ -74,6 +74,8 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 /** offChartS: off the chart this long ends the run (s). laneM: this far from a lane line is inside the
  *  traffic scheme (m), as the chart areas' lane rule takes it (js/areas/areas.js). Guide. */
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
+/** The ends of a run the instructor can put her back from, at a start (a multiplayer respawn). */
+export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
@@ -818,10 +820,6 @@ export function createSession(area, opts = {}) {
     return finish('collision', text);
   };
   /**
-   * Takes her back from the host, which steered her while her station was away: her pose and engine as
-   * the host left them, and the autopilot on her present heading.
-   */
-  /**
    * A crew's bridge (js/net/crew.js): her ship as her master's station has her (his report `p`, `c` its
    * controls). Her own wheel (`keepWheel`: a helmsman's order he has not had yet) stands over his.
    */
@@ -848,7 +846,11 @@ export function createSession(area, opts = {}) {
   };
   const followMode = s.steering.setMode;
 
-  s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }) => {
+  /**
+   * Takes her back from the host, which steered her while her station was away: her pose and engine as
+   * the host left them, and the autopilot on her present heading. `note`: her log's word for it.
+   */
+  s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }, note = 'Taken over from the host, on the autopilot.') => {
     if (s.result) return false;
     if (![e, n, heading, speed, rot, drift[0], drift[1]].every(Number.isFinite)) return false;
     Object.assign(own, { e, n, heading, speed, rot, drift: [drift[0], drift[1]] });
@@ -858,9 +860,28 @@ export function createSession(area, opts = {}) {
     remember(own);
     s.steering.setMode('auto');
     s.record.sample(s, overGround(own)[1] / KN, true);
-    s.record.event(s.time, 'note', 'Taken over from the host, on the autopilot.');
+    s.record.event(s.time, 'note', note);
     // (How many times: her voyage log breaks her track at each, however short the jump.)
     s.adopted = (s.adopted ?? 0) + 1;
+    return true;
+  };
+
+  /**
+   * The instructor moves her (a multiplayer exercise): to `pose` as `s.adopt` takes it, her wheel
+   * amidships and the autopilot on her heading there. `revive`: a run over by a grounding, a collision or
+   * leaving the area goes on from there (a respawn; RESPAWN_KINDS). False for a run over otherwise, or a
+   * pose not all numbers.
+   */
+  s.relocate = (pose, { revive = false, note = 'Moved by the instructor, on the autopilot.' } = {}) => {
+    const was = s.result;
+    if (was && (!revive || !RESPAWN_KINDS.includes(was.kind))) return false;
+    s.result = null;
+    if (was) s.offChartS = 0;
+    if (!s.adopt(pose, note)) { s.result = was; return false; }
+    if (was) {
+      // Her run goes on; the times she was put back are counted.
+      s.revived = (s.revived ?? 0) + 1;
+    }
     return true;
   };
 

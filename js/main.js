@@ -66,7 +66,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.36.0';
+export const APP_VERSION = '0.37.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -736,6 +736,8 @@ function setLayout(name) {
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
   app.view3d?.setVisible(name === 'bridge' || name === 'window');
+  // The view from a trainee's bridge is the 3D window's: gone with it.
+  if (instructor.pov !== null && name !== 'bridge' && name !== 'window') watchShip(null);
   app.radar?.clear();
   if (name === 'instructor') { app.overview?.reset(); fillWeather(); paintInstructor(true); }
 }
@@ -2042,6 +2044,11 @@ function frame() {
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
+  // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
+  if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
+    app.povClock = 0;
+    if (!net.host.cards().some((c) => c.seat === instructor.pov && Number.isFinite(c.e))) watchShip(null);
+  }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
@@ -2230,6 +2237,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
   net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
+  net.offs.push(station.on('revived', () => runGoesOn(net)));
   net.offs.push(station.on('down', (text) => {
     net.status = `the instructor's station is not answering (${text})`;
     status(`Multiplayer: ${net.status}.`, 'warning');
@@ -2587,7 +2595,43 @@ function bindMuster() {
 
 /* ── Instructor station ───────────────────────────────────────────────── */
 
-const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null, placing: null, targetsKey: '' };
+const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null, placing: null, targetsKey: '', pov: null };
+
+/**
+ * The instructor's eye on a trainee's bridge (`seat`, or null for his own): the 3D window from her ship,
+ * with a bar that says whose it is. His radar, ECDIS and conning stay his own ship's.
+ */
+function watchShip(seat) {
+  const host = app.net?.host;
+  const card = seat === null || !host ? null : host.cards().find((c) => c.seat === seat && !c.mine);
+  if (seat !== null && (!card || !app.view3d || app.view3d.failed)) {
+    status(!card ? 'She is not in the exercise.' : 'The 3D window is off on this station: no view from her bridge.', 'warning');
+    return;
+  }
+  instructor.pov = card ? card.seat : null;
+  // (Her ship has the traffic's own id in the host's world; her seat's is the wire's.)
+  app.view3d?.watch(card ? host.world.shipOf(card.seat)?.id ?? null : null);
+  $('#pov-bar').hidden = !card;
+  if (card) {
+    $('#pov-name').textContent = `From the bridge of ${card.name}`;
+    if (app.layout !== 'window' && app.layout !== 'bridge') setLayout('window');
+    status(`You see what ${card.name}'s bridge sees. Esc or Back: your own station.`);
+  }
+  paintInstructor(true);
+}
+
+/** The instructor has put her ship back at a start (a respawn): her run goes on, its debrief put away. */
+function runGoesOn(net) {
+  const s = app.session;
+  if (app.net !== net || !s || s.result) return;
+  app.shownResult = null;
+  if ($('#result').open) $('#result').close();
+  setPhase('run');
+  status('The instructor has put you back at a start: your run goes on, on the autopilot.', 'warning');
+  // A station's set closed with her run (the host's only lost its microphone): on the air again.
+  if (net.station) radioOn(net, s);
+  paintAir();
+}
 
 /**
  * The instructor's station (layout 5, the host's): the overview at 10 Hz and the panel at 4 Hz, or at
@@ -2642,6 +2686,11 @@ function paintInstructor(force = false, now = performance.now()) {
           <dt>UKC</dt><dd data-k="ukc"></dd>${voyaging ? '<dt>Passage</dt><dd data-k="made"></dd>' : ''}
           <dt>Faults</dt><dd data-k="faults"></dd>
         </dl>
+        <div class="ov-ship">
+          <button type="button" data-pov="${c.seat}" title="See what her bridge sees: the 3D window from her bridge"${c.mine ? ' hidden' : ''}>View</button>
+          <button type="button" data-move="${c.seat}" title="Then click the overview where she should be: on her heading, at her speed, on the autopilot">Move</button>
+          <button type="button" data-respawn="${c.seat}" title="Back to a start, stopped; a run a grounding, a collision or leaving the area ended goes on">Respawn</button>
+        </div>
         <div class="ov-mob">
           <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
           <button type="button" data-mob="${c.seat}" data-side="1" title="Man overboard from her starboard side">MOB stbd</button>
@@ -2663,6 +2712,13 @@ function paintInstructor(force = false, now = performance.now()) {
     const can = canFault(c, { run, ended });
     for (const b of el.querySelectorAll('[data-fault], [data-fault-clear], [data-fault-pick]')) b.disabled = !can;
     el.querySelector('[data-fault-clear]').disabled = !can || !c.faults?.length;
+    // Moved while her run goes on, put back at a start once it is over; seen from her bridge while she sails.
+    const live = run && !ended && (c.mine || c.state === 'human' || c.state === 'out');
+    el.querySelector('[data-move]').disabled = !live || !!c.over;
+    el.querySelector('[data-respawn]').disabled = !live;
+    const pov = el.querySelector('[data-pov]');
+    pov.disabled = !run || c.mine || !Number.isFinite(c.e);
+    pov.setAttribute('aria-pressed', String(instructor.pov === c.seat));
     const pick = el.querySelector('[data-pick]');
     pick.setAttribute('aria-pressed', String(c.seat === instructor.selected));
     el.dataset.selected = c.seat === instructor.selected ? '1' : '0';
@@ -2701,9 +2757,9 @@ function paintInstructor(force = false, now = performance.now()) {
   const canTarget = run && !ended;
   // A placing ends with the run, or with the target she was for.
   const pl = instructor.placing;
-  if (pl && (!canTarget || (pl.what === 'move' && !targets.some((t) => t.id === pl.id)))) {
+  if (pl && (!canTarget || (pl.what === 'move' && !targets.some((t) => t.id === pl.id)) || (pl.what === 'ship' && !cards.some((c) => c.seat === pl.seat)))) {
     instructor.placing = null;
-    if (canTarget) status('That target has left the exercise.', 'warning');
+    if (canTarget) status(pl.what === 'ship' ? 'That ship has left the exercise.' : 'That target has left the exercise.', 'warning');
   }
   for (const b of document.querySelectorAll('#ov-target button, #ov-targets button')) b.disabled = !canTarget;
   const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
@@ -2769,10 +2825,12 @@ function bindInstructor() {
   const targetOrder = () => ({ type: tf.elements.type.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
   tf.elements.type.addEventListener('change', () => { tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value)); });
   tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value));
+  $('#pov-back').addEventListener('click', () => { watchShip(null); setLayout('instructor'); });
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !instructor.placing && instructor.pov !== null && !document.querySelector('dialog[open]')) { watchShip(null); setLayout('instructor'); return; }
     if (ev.key !== 'Escape' || !instructor.placing) return;
+    status(instructor.placing.what === 'ship' ? 'Not moved.' : 'No target placed.');
     instructor.placing = null;
-    status('No target placed.');
     paintInstructor(true);
   });
   tf.addEventListener('submit', (ev) => {
@@ -2797,7 +2855,22 @@ function bindInstructor() {
         else status(b.dataset.tgt === 'steer' ? `${name}: course ${String(o.course).padStart(3, '0')}°, ${o.kn} kn.` : `${name} is out of the exercise.`);
       }
     } else if (b.dataset.ov) order(b.dataset.ov);
-    else if (b.dataset.mob) {
+    else if (b.dataset.move) {
+      const seat = Number(b.dataset.move);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      instructor.placing = { what: 'ship', seat };
+      status(`Click the overview where ${name} should be (Esc: not now).`);
+    } else if (b.dataset.respawn) {
+      const seat = Number(b.dataset.respawn);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      const r = host.move(seat, {}, { respawn: true });
+      if (!r.ok) status(r.why, 'warning');
+      else { status(`${name} is back at a start, stopped, on the autopilot.`); if (host.cards().find((c) => c.seat === seat)?.mine) runGoesOn(app.net); }
+    } else if (b.dataset.pov) {
+      const seat = Number(b.dataset.pov);
+      if (instructor.pov === seat) watchShip(null);
+      else watchShip(seat);
+    } else if (b.dataset.mob) {
       const seat = Number(b.dataset.mob), side = Number(b.dataset.side) < 0 ? -1 : 1;
       const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
       if (host.mob(seat, side)) status(`Man overboard from ${name}, ${side < 0 ? 'port' : 'starboard'} side: her bridge has the alarm.`, 'warning');
@@ -2838,8 +2911,12 @@ function bindInstructor() {
     if (p && host) {
       const at = app.overview?.toWorld(ev.clientX - r.left, ev.clientY - r.top);
       const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
+        : p.what === 'ship' ? host.move(p.seat, at)
         : p.what === 'add' ? host.target('add', { type: p.type, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
-      if (res.ok) {
+      if (res.ok && p.what === 'ship') {
+        instructor.placing = null;
+        status(`${host.cards().find((c) => c.seat === p.seat)?.name ?? 'She'} is where you put her, on the autopilot.`);
+      } else if (res.ok) {
         instructor.placing = null;
         const name = host.targets().find((t) => t.id === res.id)?.name ?? 'The target';
         status(p.what === 'add' ? `${name} is in the exercise: ${String(p.course).padStart(3, '0')}°, ${p.kn} kn.` : `${name} is where you put her.`);

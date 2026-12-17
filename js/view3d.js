@@ -72,7 +72,7 @@ function softwareRenderer(renderer) {
 export async function createView3d({ host, entries, lite = false, models: modelsWanted = null }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
-    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, closeUp() { return false; }, binocular: false, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
+    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, closeUp() { return false; }, watch() {}, watching: null, binocular: false, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
   }
   const { THREE, camera, renderer } = scene;
   scene.vesselAnchor.visible = false;
@@ -778,7 +778,7 @@ export async function createView3d({ host, entries, lite = false, models: models
    * wheelhouse to look round.
    */
   function closeUp(which) {
-    if (!session || !ownVisual?.cabin || mobCinematic?.active || (which !== 'ecdis' && which !== 'radar')) return false;
+    if (!session || !ownVisual?.cabin || mobCinematic?.active || watchedVisual() || (which !== 'ecdis' && which !== 'radar')) return false;
     const v = ownVisual, m = v.cabin.instruments.mesh;
     const x = which === 'ecdis' ? -FACE_X : FACE_X;
     lean = null;
@@ -809,14 +809,22 @@ export async function createView3d({ host, entries, lite = false, models: models
     return true;
   }
 
+  /** The ship whose bridge the window is from (the instructor's view, `watch`): her visual, or null for own ship's. */
+  function watchedVisual() {
+    if (watched === null) return null;
+    const v = visuals.get(watched);
+    return v && v.mark === mark ? v : null;
+  }
+
   function updateCamera() {
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
       return;
     }
-    const v = ownVisual;
-    if (lean) tmp.copy(lean.at);
-    else tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
+    const away = watchedVisual();
+    const v = away ?? ownVisual;
+    if (lean && !away) tmp.copy(lean.at);
+    else tmp.fromArray(v.built.mounts.eye ?? [0, (v.ship?.spec ?? session.own.spec).D + 10, 0]);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
     camera.rotation.order = 'YXZ';
@@ -849,6 +857,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     return g;
   }
   let mobCinematic = null;
+  /** The id of the ship the instructor sees from (her traffic's), or null: own ship's bridge. */
+  let watched = null;
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
@@ -946,7 +956,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
-    const outside = !!mobCinematic?.active;
+    // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
+    const outside = !!mobCinematic?.active || !!watchedVisual();
     ownVisual.built.group.visible = outside || !ownVisual.decked;
     ownVisual.near.group.visible = !outside;
     ownVisual.cabin.group.visible = !outside && !binocularLook(look);
@@ -1777,6 +1788,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       return { active: lamps3d.activeCount, ownLit: lamps3d.ownLit };
     },
     get mobCinematic() { return mobCinematic; },
+    /** The id of the ship the window is from (the instructor's view), when she is in sight; else null. */
+    get watching() { return watchedVisual() ? watched : null; },
+    /** The window from the bridge of traffic ship `id` (the instructor's view of a trainee's), or null: own ship's. */
+    watch(id) {
+      watched = id ?? null;
+      lean = null;
+      if (session) updateCamera();
+    },
     get renderOffset() { return { e: renderOffset.e, n: renderOffset.n }; },
     get horizon() {
       return {
@@ -1799,6 +1818,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     setSession(s) {
       mobCinematic?.cancel();
       lean = null;
+      watched = null;
       finishTerrainFade();
       deferRev = -1;
       deferSince = -1;

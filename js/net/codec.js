@@ -31,7 +31,7 @@ import { REGION_GUIDE } from './regions.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 16;
+export const NET_VERSION = 17;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -468,7 +468,7 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault']);
 /** The most a spoofed fix is put off her, each way (m). */
 export const SPOOF_MAX_M = 20000;
-export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false }) {
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false, move = null }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
   // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
   if (kind === 'mob') m.side = side < 0 ? -1 : 1;
@@ -481,6 +481,8 @@ export function encodeCmd({ kind, with: withId = 0, text = '', state = null, sid
   }
   // Her state: the host's step, her pose and motion as a trainee's snapshot row, and her telegraph.
   if (kind === 'take' && state) m.state = [state.k, ...encodePose({ ...state, status: 'underway' }, true), Number.isInteger(state.telegraph) ? state.telegraph : null];
+  // The instructor has moved her (1), or put her back at a start with her run going on again (2).
+  if (kind === 'take' && (move === 'move' || move === 'respawn')) m.r = move === 'respawn' ? 2 : 1;
   return m;
 }
 
@@ -509,6 +511,8 @@ export function decodeCmd(m) {
     const pose = decodePose(s.slice(1, 9), true);
     if (!pose) return null;
     out.state = { k: s[0], e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed, rot: pose.rot, drift: pose.drift, telegraph: s[9] };
+    if (m.r !== undefined && m.r !== 1 && m.r !== 2) return null;
+    if (m.r) out.move = m.r === 2 ? 'respawn' : 'move';
   }
   return out;
 }

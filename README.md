@@ -808,6 +808,16 @@ trainee on her own bridge and every ship in the others' traffic.
   **fault** on her (see [Faults](#faults)); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
+- **A trainee's ship in the instructor's hands.** On her card, *View* shows the
+  3D window from her bridge (a bar names her; *Back* or Esc returns to the
+  instructor station; his own radar, ECDIS and conning stay his). *Move*, then
+  a click on the overview, puts her there (in water deep enough and clear of
+  other ships, as a target is placed) on the heading and at the speed she had,
+  on the autopilot. *Respawn* puts her back at a start, stopped, on the
+  autopilot; after a grounding, a collision or leaving the area her run goes
+  on from there (her debrief put away until it ends again), while a run ended
+  by the exercise's end or her own *End* stays over. The instructor's own ship
+  has *Move* and *Respawn* too.
 - **Target ships.** On the instructor station, *Place a target* with a type,
   a course and a speed, then a click on the overview puts her there (in water
   deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
