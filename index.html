@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.35.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.36.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.35.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.36.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -342,6 +342,16 @@
         </div>
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
+        <div id="bridge-team" class="bridge-team" role="group" aria-label="Bridge team" hidden>
+          <p id="bridge-role" class="bridge-role"></p>
+          <p id="bridge-standing" class="bridge-standing" role="status" hidden></p>
+          <ul id="bridge-log" class="bridge-log" aria-live="polite"></ul>
+          <form id="bridge-say" class="bridge-say">
+            <input name="say" maxlength="120" autocomplete="off" placeholder="Say on the bridge" aria-label="Say on the bridge">
+            <button type="submit">Say</button>
+            <button type="button" data-bridge-report hidden title="Report the target picked on the radar or the ECDIS to the master">Report target</button>
+          </form>
+        </div>
         <div id="warp-ask" class="warp-ask" role="group" aria-label="Time warp asked for" hidden>
           <span id="warp-ask-text"></span>
           <button type="button" data-warp-answer="yes">Agree</button>
@@ -603,6 +613,7 @@
         <div class="play-net">
           <label data-net hidden>Connection <select name="net"></select></label>
           <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
+          <label data-join hidden title="Come aboard a ship already in the exercise as her helmsman or her officer of the watch">Join as <select name="crew"><option value="">Master of my own ship</option><option value="helm">Helmsman</option><option value="oow">Officer of the watch</option></select></label>
           <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
         </div>
       </div>

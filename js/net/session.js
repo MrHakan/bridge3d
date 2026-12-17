@@ -11,8 +11,9 @@ import {
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
-  encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam
+  encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder
 } from './codec.js';
+import { crewMay, CREW_TEXT } from './crew.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
 import { createWireFrame, wireFrameFrom } from './frame.js';
@@ -93,6 +94,10 @@ export const SOUND_BURST = 8, SOUND_GAP_MS = 1500, SOUND_WINDOW_S = 20;
 export const LAMP_BURST = 60, LAMP_GAP_MS = 100;
 /** A station reports an order at once, but not more often than this (s). */
 const ORDER_GAP_S = 0.2;
+/** How often the host passes its own ship's state to her crew (s): a trainee master's goes on with each report. */
+export const CREW_GAP_S = 0.25;
+/** How long a helmsman's own wheel stands over her master's reports (ms): his station has her order by then. */
+export const CREW_HOLD_MS = 1500;
 /** The fastest time warp of an exercise: on a direct link, and through the relays. */
 export const MAX_WARP = Object.freeze({ direct: 8, relays: 4 });
 /** How long a station waits for a host gone quiet before her run is over (s). */
@@ -224,13 +229,18 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   // (`debriefed`: her debrief is the host's, the word her station stops sending it on.)
   const wireSeats = () => seats.public().map((s) => ({
     ...s, ...(s.start ? { start: frame.out(s.start) } : {}), ...(debriefs.has(s.seat) && !regrade.has(s.seat) ? { debriefed: true } : {}),
-    ...(s.state === 'out' && struck.has(s.seat) ? { hit: struck.get(s.seat) } : {})
+    ...(s.state === 'out' && struck.has(s.seat) ? { hit: struck.get(s.seat) } : {}),
+    ...(crewRoles(s.seat).length ? { crew: crewRoles(s.seat) } : {})
   }));
+  /** The stations aboard a trainee's ship beyond her master (peer → { seat, role }: js/net/crew.js). */
+  const crew = new Map();
+  const crewRoles = (seatNo) => [...crew.values()].filter((c) => c.seat === seatNo).map((c) => c.role).sort();
+  const crewPeers = (seatNo) => [...crew].filter(([, c]) => c.seat === seatNo).map(([peer]) => peer);
   /** The end, with the host's verdicts on the ships out. */
   const endMsg = (text) => encodeEnd({ text, hits: [...struck].map(([seat, h]) => [seat, h.with, h.text]) });
   const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
-  let sendClock = 0, acc = 0;
+  let sendClock = 0, acc = 0, crewClock = 0, crewN = 0;
   const lastFull = new Map();
   const hostK = () => (world ? Math.round(world.time / STEP) : 0);
   // The host's own clock, in ms since it began (pause, time warp and a stalled frame aside): each
@@ -239,11 +249,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const wallT = () => Math.min(WALL_MAX_MS, Math.max(0, Math.round(now() - born)));
   const offs = [];
 
-  const setupFor = (seat) => encodeSetup({
+  const setupFor = (seat, crewRole) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
     w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
     // (The exercise's day on every set-up: her GMDSS sets' and voyage log's calendar the host's.)
-    d0: date0, ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {})
+    d0: date0, ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {}), crew: crewRole
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -392,7 +402,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   function tellSeats() {
     link.send(MSG.seats, encodeSeats(wireSeats()));
-    ev.emit('seats', seats.public());
+    ev.emit('seats', seats.public().map((s) => (crewRoles(s.seat).length ? { ...s, crew: crewRoles(s.seat) } : s)));
   }
   function sendFull(peer) {
     const now = world?.time ?? 0;
@@ -417,6 +427,64 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     wxTo(seat.peer);
     link.send(MSG.setup, setupFor(seat), seat.peer);
     sendFull(seat.peer);
+    crewSetups(seat);
+    return true;
+  }
+  /** The set-up (and the traffic, in the run) to the stations aboard her ship as her crew. */
+  function crewSetups(seat) {
+    for (const peer of crewPeers(seat.seat)) {
+      wxTo(peer);
+      link.send(MSG.setup, setupFor(seat, crew.get(peer).role), peer);
+      if (phase === 'run') sendFull(peer);
+    }
+  }
+  /**
+   * A station comes aboard a ship in the exercise as one of her crew (`h.crew`): the ship named in her hello
+   * (any with that place free, for none) whose master is a person, the instructor's ship too.
+   */
+  function crewJoin(peer, h) {
+    if (ended) { say(peer, 'off', END_TEXT); return; }
+    const had = crew.get(peer);
+    if (had) { const seat = seats.get(had.seat); if (seat) { wxTo(peer); link.send(MSG.setup, setupFor(seat, had.role), peer); } return; }
+    const role = CREW_TEXT[h.crew].toLowerCase();
+    const free = (x) => x.state === 'human' && !crewRoles(x.seat).includes(h.crew);
+    const want = h.name || '';
+    // Left blank: a trainee's ship first, the instructor's last.
+    const seat = want ? seats.list.find((x) => free(x) && x.name === want) : seats.list.find((x) => free(x) && x !== mine) ?? (free(mine) ? mine : null);
+    if (!seat) {
+      say(peer, 'full', want ? `${want} is not in this exercise, or has a ${role} already.` : `No ship in this exercise has a place for a ${role}.`);
+      return;
+    }
+    crew.set(peer, { seat: seat.seat, role: h.crew });
+    wxTo(peer);
+    link.send(MSG.setup, setupFor(seat, h.crew), peer);
+    if (phase === 'run' && world) {
+      // Her ship as the host has her now: the crew's run begins where she is.
+      const o = session?.own;
+      const state = world.takeState(seat) ?? (seat === mine && o ? frame.out({ k: hostK(), e: o.e, n: o.n, heading: o.heading, speed: o.speed, rot: o.rot ?? 0, drift: [...(o.drift ?? [0, 0])], telegraph: o.telegraph }) : null);
+      if (state) link.send(MSG.cmd, encodeCmd({ kind: 'take', text: `Aboard ${seat.name} as ${role}.`, state }), peer);
+      sendFull(peer);
+    }
+    tellSeats();
+    ev.emit('note', `${seat.name}: a ${role} has come aboard.`);
+  }
+  /**
+   * A word on a ship's bridge from `role` aboard her: an order of the master's to the helmsman, the
+   * helmsman's wheel to the master's station (where the ship is run), and any word to everyone else aboard.
+   * The host's own ship's bridge hears it here (`bridge`).
+   */
+  function bridgeWord(seat, role, o, fromPeer = null) {
+    if (o.kind !== 'word' && !crewMay(role, o.kind) && role !== 'master') return false;
+    const m = encodeOrder({ ...o, from: role });
+    const aboard = crewPeers(seat.seat);
+    let to;
+    if (o.kind === 'word') to = [seat === mine ? null : seat.peer, ...aboard].filter((p) => p !== fromPeer);
+    else if (role === 'master') to = aboard.filter((p) => crew.get(p).role === 'helm');
+    else to = [seat === mine ? null : seat.peer];
+    for (const peer of to) {
+      if (peer === null) { const heard = decodeOrder(JSON.parse(JSON.stringify(m))); if (heard) ev.emit('bridge', heard); }
+      else if (peer) link.send(MSG.bridge, m, peer);
+    }
     return true;
   }
   /** The weather as it is (its regions too) to one station, ahead of her set-up: her run begins in it. */
@@ -525,6 +593,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!h) return;
     if (h.mismatch) { say(from.id, 'full', 'This exercise runs another version of bridge3d: reload the page.'); return; }
     if (seats.barred(from.id)) { say(from.id, 'off', 'The host has taken your ship from you in this exercise.'); return; }
+    if (h.crew) { crewJoin(from.id, h); return; }
     const had = seats.byPeer(from.id);
     if (had && ended) { if (!debriefs.has(had.seat)) endAgain(from.id); return; }
     if (had) { heard(from.id); resend(had, from.id); return; }
@@ -555,6 +624,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (seat.state === 'out') { tellOut(peer); return; }
     const v = world.report(seat, msg);
     if (v === 'ok' && due.has(peer)) due.set(peer, realT + QUIET_S);
+    // Her crew's bridges show her as her master's station has her.
+    if (v === 'ok') for (const p of crewPeers(seat.seat)) link.send(MSG.crew, data, p);
     else if (v === 'retake') retake(seat);
     else if (v === 'bot') {
       say(peer, 'off', 'Your reports went beyond what your ship can do: the host steers her from now.');
@@ -591,6 +662,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!what || !from || from.id === link.id) return;
     // A station with no seat here (netplay took her for gone in the muster): she is told so, and says
     // hello again.
+    const c = !seat && crew.get(from.id);
+    if (c) { const ship = seats.get(c.seat); if (what === 'setup' && ship) link.send(MSG.setup, setupFor(ship, c.role), from.id); else if (world) sendFull(from.id); return; }
     if (!seat) { if (what === 'setup') link.send(MSG.setup, setupFor(null), from.id); return; }
     heard(from.id);
     if (ended && !debriefs.has(seat.seat)) endAgain(from.id);
@@ -742,6 +815,16 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (session && !session.result && !heard.dsc && heard.ch === undefined) session.record.event(session.time, 'note', `VHF, ${heard.from}: ${heard.text}`);
     ev.emit('vhf', heard);
   }
+  // A word on a ship's bridge, from her master or her crew (js/net/crew.js).
+  offs.push(link.on(MSG.order, (data, from) => {
+    if (!from || from.id === link.id || phase !== 'run' || ended) return;
+    const o = decodeOrder(data);
+    if (!o) return;
+    const c = crew.get(from.id), seat = c ? seats.get(c.seat) : seatOf(from);
+    if (!seat || seat.state !== 'human' || (!c && seat === mine)) return;
+    if (!c) heard(from.id);
+    bridgeWord(seat, c ? c.role : 'master', o, from.id);
+  }));
   offs.push(link.on(MSG.talk, (data, from) => {
     const seat = seatOf(from);
     const m = decodeTalk(data);
@@ -797,6 +880,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   offs.push(link.on('player-leave', (p) => {
     if (!p || p.id === link.id) return;
     offLink.delete(p.id);
+    const c = crew.get(p.id);
+    if (c) {
+      crew.delete(p.id);
+      tellSeats();
+      ev.emit('note', `${seats.get(c.seat)?.name ?? 'A ship'}: the ${CREW_TEXT[c.role].toLowerCase()} has left the bridge.`);
+      return;
+    }
     if (phase === 'muster') { if (seats.leave(p.id)) tellSeats(); return; }
     const seat = seats.release(p.id);
     if (seat) drop(seat, 'her station has gone quiet');
@@ -826,6 +916,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       else ev.emit('warp-ask', null);
       return true;
     },
+    /** The roles aboard ship `seatNo` beyond her master (js/net/crew.js). */
+    crewOf: (seatNo) => crewRoles(seatNo),
+    /** A word or an order on the instructor's own ship's bridge, as her master (js/net/crew.js). */
+    order(o) { return phase === 'run' && !ended && !!o && bridgeWord(mine, 'master', o); },
     /** The instructor's ship's session options (`net`), from the world; call `begin` with her session. */
     prepare() {
       world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats, frame });
@@ -850,6 +944,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         say(seat.peer, 'full', 'There is no clear water left for another ship in this exercise.');
         seats.leave(seat.peer);
       }
+      crewSetups(mine);
       tellSeats();
     },
     /**
@@ -929,6 +1024,17 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         if (realT < m.next) continue;
         m.next = realT + MOB_GAP_S;
         link.send(MSG.cmd, m.cmd, seat.peer);
+      }
+      // Her own crew's bridges (the instructor's ship's): her state as her session has it.
+      crewClock += dt;
+      if (crewClock >= CREW_GAP_S) {
+        crewClock = 0;
+        const aboard = mine && session ? crewPeers(mine.seat) : [];
+        if (aboard.length) {
+          const s = session, flags = ownFlags({ mob: s.mob?.state, over: !!s.result, faults: s.faults?.active });
+          const m = encodeOwn({ n: ++crewN, k: hostK(), own: frame.out(s.own), steerMode: s.steering.mode, setHeading: s.steering.setHeading ?? 0, flags, sees: s.vis?.nm });
+          for (const p of aboard) link.send(MSG.crew, m, p);
+        }
       }
       sendClock += dt;
       const gap = 1 / rates(link).snap;
@@ -1152,6 +1258,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     endTaken = true;
     endT = Number.isFinite(hostOff) ? Math.max(0, ms + hostOff) : null;
   };
+  // `crewRole`: she is aboard her seat's ship as one of her crew (js/net/crew.js), not her master: her ship
+  // is run on her master's station and shown here as the host passes it on; her wheel goes to him.
+  // `crewHeld`: until when (ms) her own wheel stands here over his reports (they lag her orders).
+  let crewRole = null, crewHeld = -Infinity, crewEnd = false;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
@@ -1197,7 +1307,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       warpAsked = v.id;
       // A new ask (not hers) wants her leave; with none standing, the question goes (once).
       // Only a ship on her run has a say: one whose run is over is not asked.
-      const asked = v.id && v.by !== seat?.seat && session && !session.result && seat?.state === 'human';
+      const asked = v.id && v.by !== seat?.seat && session && !session.result && seat?.state === 'human' && !crewRole;
       if (asked || askShown) ev.emit('warp-ask', asked ? { id: v.id, want: v.want, by: seatList.find((x) => x.seat === v.by)?.name ?? 'A ship' } : null);
       askShown = !!asked;
     }
@@ -1274,6 +1384,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   function tellResult() {
     if (told || !session?.result) return;
     told = true;
+    // A crew's run is her master's: his station's debrief is the ship's.
+    if (crewRole) return;
     let sum = null;
     try { sum = summary?.() ?? null; } catch (err) { console.warn('[net] debrief summary', err); }
     debriefMsg = encodeDebrief(session.result, sum, endT, { regrades: true });
@@ -1305,6 +1417,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // The room's frame is the room's for its life: a set-up that says otherwise is not his.
     if (!first && String(m.fr) !== String(setup.fr)) return;
     seatList = m.seats;
+    if (first) crewRole = m.crew ?? null;
     const mineNow = m.you >= 0 ? m.seats.find((x) => x.seat === m.you) : null;
     if (first) frame = wireFrameFrom(m.fr);
     setup = m;
@@ -1337,7 +1450,7 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
         setup: m, seat,
         // `at`: where her run begins in the wire's frame, the ship she takes over under way if the host said (js/net/frame.js chartAt).
         // `start`: the ship she takes over under way if the host has said so by the time her run is made.
-      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start }
+      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start, crew: crewRole }
       });
     }
   }
@@ -1360,6 +1473,21 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (seat.hit) { endAt(now()); session.strike(seat.hit.with, seat.hit.text); }
       end(`The run of ${seat.name} in this exercise is over.`);
     }
+  }));
+  // Her ship as her master's station has her (a crew's): her wheel, the order she gave last, stands over his
+  // reports until he has had it.
+  offs.push(link.on(MSG.crew, (data, from) => {
+    if (!fromHost(from) || closed || !crewRole) return;
+    const m = decodeOwn(data);
+    if (!m) return;
+    if (m.controls.over) crewEnd = true;
+    if (!session || session.result || takeWait || !clock) return;
+    session.follow(frame.in(m.pose), m.controls, { keepWheel: now() < crewHeld });
+  }));
+  offs.push(link.on(MSG.bridge, (data, from) => {
+    if (!fromHost(from) || closed) return;
+    const o = decodeOrder(data);
+    if (o) ev.emit('bridge', o);
   }));
   offs.push(link.on(MSG.ships, (data, from) => {
     if (!fromHost(from) || !mirror) return;
@@ -1590,6 +1718,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       }
       // Her reports: at the link's rate (twice it through the relays at a time warp, where a second of
       // the host's is a fraction of one), and at once when she gives an order.
+      if (crewRole) {
+        // Her master's run over (his report says so): hers with it.
+        if (crewEnd && !session.result) end(`The run of ${seat.name} is over.`);
+        return steps;
+      }
       ownClock += dt;
       const gap = 1 / (rates(link).own * (onRelays(link) && clock.warp > 1 ? 2 : 1));
       const orders = `${session.own.telegraph}|${session.steering.mode}|${session.steering.setHeading ?? ''}`;
@@ -1632,6 +1765,21 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     },
     /** Whether VHF voice works on this exercise's link (a direct one). */
     get voice() { return voiceOn(link); },
+    /** Her role aboard her seat's ship as one of her crew ('helm', 'oow'), or null: her master's. */
+    get crew() { return crewRole; },
+    /** A helmsman's hand on her wheel: it stands over her master's reports for CREW_HOLD_MS. */
+    holdWheel() { if (crewRole === 'helm') crewHeld = now() + CREW_HOLD_MS; },
+    /**
+     * A word or an order on her ship's bridge (js/net/crew.js): the host passes it to the others aboard. A
+     * helmsman's wheel stands on her own bridge over her master's reports for CREW_HOLD_MS.
+     */
+    order(o) {
+      const m = encodeOrder(o ?? {});
+      if (!decodeOrder(m) || !seat || closed || !session || session.result) return false;
+      if (crewRole === 'helm' && o.kind !== 'word') crewHeld = now() + CREW_HOLD_MS;
+      link.sendToHost(MSG.order, m);
+      return true;
+    },
     /** Her signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): the host passes it on to every station. */
     lamp(x) {
       const m = encodeLamp(x ?? {});

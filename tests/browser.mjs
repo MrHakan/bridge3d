@@ -1117,6 +1117,92 @@ try {
     }
   });
 
+  await step('multiplayer: a bridge team: a helmsman and an OOW aboard her ship; the master\'s orders, the wheel and the reports go round', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    // A wait that says what it saw when it gives up.
+    const until = async (p, fn, arg, what) => {
+      try { await p.waitForFunction(fn, arg, { timeout: T(20000) }); }
+      catch (err) { throw new Error(`${what}: ${await p.evaluate(() => JSON.stringify({ log: document.querySelector('#bridge-log')?.textContent, standing: document.querySelector('#bridge-standing')?.textContent, status: document.querySelector('#status')?.textContent, helm: bridge3d.session?.own.helm, mode: bridge3d.session?.steering.mode }))}\n${err.message}`); }
+    };
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const pages = {};
+      for (const [role, q] of [['master', ''], ['helm', '&crew=helm'], ['oow', '&crew=oow']]) {
+        const p = pages[role] = watch(await ctx.newPage());
+        await open(p, `${srv.url}?play=join&room=${code}&net=local&name=Sea%20Cat${q}&no3d=1&fx=lite`);
+        await p.waitForSelector('#setup[open]');
+        if (q) assert.equal(await p.inputValue('select[name="crew"]'), role);
+        await p.click('#setup-submit');
+        await p.waitForSelector('#muster[open]');
+        if (role === 'master') await host.waitForFunction(() => document.querySelectorAll('#muster-roster tr').length === 2, null, { timeout: T(20000) });
+      }
+      const { master, helm, oow } = pages;
+      await host.waitForFunction(() => /Helmsman, Officer of the watch/.test(document.querySelector('#muster-roster').textContent), null, { timeout: T(20000) });
+      assert.equal(await host.evaluate(() => document.querySelectorAll('#muster-roster tr').length), 2, 'a crew takes no seat');
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      for (const p of [master, helm, oow]) await p.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
+      // Each role's displays: the master and the helmsman at the windows, the OOW at the radar and the ECDIS too.
+      await master.waitForSelector('#bridge-team:not([hidden])');
+      assert.equal(await helm.evaluate(() => bridge3d.layout), 'window');
+      assert.equal(await helm.isDisabled('[data-layout-btn="radar"]'), true);
+      assert.equal(await master.evaluate(() => bridge3d.layout), 'window');
+      assert.equal(await master.isDisabled('[data-layout-btn="ecdis"]'), true);
+      assert.equal(await oow.isDisabled('[data-layout-btn="radar"]'), false);
+      assert.equal(await oow.isVisible('[data-bridge-report]'), true);
+      assert.equal(await master.isVisible('[data-bridge-report]'), false);
+
+      // The master orders hand steering, then port 5: words to the helmsman, his own wheel untouched.
+      for (const p of [master, helm]) await p.evaluate(() => document.activeElement?.blur());
+      const helmBefore = await master.evaluate(() => bridge3d.session.own.helm);
+      await master.keyboard.press('h');
+      await until(helm, () => /Order: Hand steering/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has the order');
+      await helm.keyboard.press('h');
+      await until(master, () => /Hand steering on/.test(document.querySelector('#bridge-log').textContent) && bridge3d.session.steering.mode === 'hand', null, 'the master hears it done');
+      await master.keyboard.press('a');
+      await until(helm, () => /Order: Port 5/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has port 5');
+      assert.equal(await master.evaluate(() => bridge3d.session.own.helm), helmBefore, 'the master\'s key moves no wheel');
+      // The helmsman puts the wheel over: her ship, run on the master's station, answers; he reports it.
+      const want = Math.max(-35, Math.round(helmBefore) - 5);
+      await helm.evaluate((v) => { bridge3d.session.setHelm(v); }, want);
+      await until(master, (v) => bridge3d.session.own.helm === v, want, 'her wheel on the master\'s station');
+      if (want === -5) await until(master, () => /Wheel port 5/.test(document.querySelector('#bridge-log').textContent), null, 'his report');
+      // The engines are the master's: the helmsman's key is refused.
+      const tg = await master.evaluate(() => bridge3d.session.own.telegraph);
+      await helm.keyboard.press('w');
+      assert.match(await helm.textContent('#status'), /engines are the master's/);
+      await master.waitForTimeout(500);
+      assert.equal(await master.evaluate(() => bridge3d.session.own.telegraph), tg);
+      // The OOW reports; the master hears it, and so does the helmsman.
+      await oow.fill('#bridge-say input[name="say"]', 'Vessel fine on the port bow, closing');
+      await oow.click('#bridge-say button[type="submit"]');
+      await until(master, () => /Officer of the watch Vessel fine on the port bow/.test(document.querySelector('#bridge-log').textContent), null, 'the OOW\'s report');
+      await until(helm, () => /Vessel fine on the port bow/.test(document.querySelector('#bridge-log').textContent), null, 'heard by the helmsman');
+      // The crew's bridges are where her master's is.
+      const at = await master.evaluate(() => [bridge3d.session.own.e, bridge3d.session.own.n]);
+      const gap = await oow.evaluate(([e, n]) => Math.hypot(bridge3d.session.own.e - e, bridge3d.session.own.n - n), at);
+      assert.ok(gap < 60, `the OOW's bridge is aboard her (${gap.toFixed(1)} m)`);
+      await shot(helm, 'crew-helm.png');
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
