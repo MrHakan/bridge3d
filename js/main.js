@@ -21,7 +21,7 @@ import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { createTelegraphLever } from './telegraph-lever.js';
-import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE } from './flotsam.js';
+import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE, FLOTSAM_GROUPS } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
@@ -69,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.45.0';
+export const APP_VERSION = '0.46.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2084,6 +2084,24 @@ function loop() {
 }
 
 /** One frame; driven by the page, or by a panel's window while the page is hidden. */
+/** A fishing fleet the instructor puts in: `n` trawlers, trawling or fishing, on a course, spread round a spot. */
+const FLEET = Object.freeze({ n: 4, trawlKn: 3, fishKn: 2, spreadM: 600 });
+/** Puts the fleet in round `at` on `course`: {ok, n} (how many went in) or {ok: false, why}. */
+function addFleet(host, at, { course }) {
+  let n = 0, why = null;
+  for (let i = 0; i < FLEET.n; i++) {
+    const a = (course + 90 * i + 45) * Math.PI / 180, r = i === 0 ? 0 : FLEET.spreadM * (0.7 + 0.15 * i);
+    const status = i % 2 ? 'fishing' : 'trawling';
+    const res = host.target('add', {
+      type: 'trawler', status, e: at.e + Math.sin(a) * r, n: at.n + Math.cos(a) * r,
+      course: (course + (i - 1.5) * 8 + 360) % 360, kn: status === 'trawling' ? FLEET.trawlKn : FLEET.fishKn
+    });
+    if (res.ok) n++;
+    else why ??= res.why;
+  }
+  return n ? { ok: true, n } : { ok: false, why };
+}
+
 /** The instructor's orders to a ship's pilot boat (the card's menu): PILOT_ORDERS with their labels. */
 const PILOT_ORDER_MENU = Object.freeze([
   ['call', 'Send the pilot boat'], ['port', 'Ladder to port'], ['starboard', 'Ladder to starboard'],
@@ -2963,7 +2981,7 @@ function paintInstructor(force = false, now = performance.now()) {
     const v = `${(Math.hypot(o.e - s.own.e, o.n - s.own.n) / 1852).toFixed(1)} NM from you`;
     if (el && el.textContent !== v) el.textContent = v;
   }
-  if (pl?.what === 'object' && !canTarget) instructor.placing = null;
+  if ((pl?.what === 'object' || pl?.what === 'fleet') && !canTarget) instructor.placing = null;
   for (const b of document.querySelectorAll('#ov-target button, #ov-targets button, #ov-object button, #ov-objects button')) b.disabled = !canTarget;
   const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
     : `${targets.length} of ${MAX_TARGETS} · ${objs.length} of ${FLOTSAM_GUIDE.max} objects`;
@@ -3045,12 +3063,20 @@ function bindInstructor() {
     paintInstructor(true);
   });
   const of = $('#ov-object');
-  of.elements.kind.innerHTML = Object.entries(FLOTSAM_KINDS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  of.elements.kind.innerHTML = [...Object.entries(FLOTSAM_KINDS), ...Object.entries(FLOTSAM_GROUPS)].map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
   of.addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (!app.net?.host) return;
     instructor.placing = { what: 'object', kind: of.elements.kind.value };
-    status(`Click the overview where the ${FLOTSAM_KINDS[of.elements.kind.value].label.toLowerCase()} should drift from (Esc: not now).`);
+    const what = (FLOTSAM_KINDS[of.elements.kind.value] ?? FLOTSAM_GROUPS[of.elements.kind.value]).label.replace(/ \(.*\)$/, '').toLowerCase();
+    status(`Click the overview where the ${what} should drift from (Esc: not now).`);
+    paintInstructor(true);
+  });
+  // A fishing fleet: trawlers on the target form's course, at the click.
+  $('#ov-fleet').addEventListener('click', () => {
+    if (!app.net?.host || !tf.elements.course.reportValidity()) return;
+    instructor.placing = { what: 'fleet', course: Number(tf.elements.course.value) || 0 };
+    status(`Click the overview where the fishing fleet should be: ${FLEET.n} trawlers (Esc: not now).`);
     paintInstructor(true);
   });
   tf.addEventListener('submit', (ev) => {
@@ -3144,10 +3170,15 @@ function bindInstructor() {
       const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
         : p.what === 'ship' ? host.move(p.seat, at)
         : p.what === 'object' ? host.object('add', { kind: p.kind, e: at.e, n: at.n, heading: Math.random() * 360 })
+        : p.what === 'fleet' ? addFleet(host, at, p)
         : p.what === 'add' ? host.target('add', { type: p.type, status: p.status, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
       if (res.ok && p.what === 'object') {
         instructor.placing = null;
-        status(`The ${FLOTSAM_KINDS[p.kind].label.toLowerCase()} is in the sea: the current and the wind drift it.`);
+        const g = FLOTSAM_GROUPS[p.kind];
+        status(g ? `${res.n} pieces of wreckage are in the sea: the current and the wind drift them.` : `The ${FLOTSAM_KINDS[p.kind].label.toLowerCase()} is in the sea: the current and the wind drift it.`);
+      } else if (res.ok && p.what === 'fleet') {
+        instructor.placing = null;
+        status(`A fishing fleet of ${res.n} is in the exercise, ${String(p.course).padStart(3, '0')}° (trawling ${FLEET.trawlKn} kn, fishing ${FLEET.fishKn} kn).`);
       } else if (res.ok && p.what === 'ship') {
         instructor.placing = null;
         status(`${host.cards().find((c) => c.seat === p.seat)?.name ?? 'She'} is where you put her, on the autopilot.`);
@@ -3449,6 +3480,7 @@ function withContainer(s, buoys) {
   return [...buoys, { e: hz.e, n: hz.n, rcs: 0.2 * (0.5 + Math.random()), size: 12, height: 1 }];
 }
 /** The instructor's drifting objects (js/flotsam.js): weak, low echoes besides the buoys. */
+const NO_SARTS = Object.freeze([]);
 function withFlotsam(s, buoys) {
   return s.flotsam?.length ? buoys.concat(flotsamEchoes(s.flotsam)) : buoys;
 }
@@ -3485,6 +3517,8 @@ function radarEnv(s) {
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
     bridges: fixed.bridges, buoys: withFlotsam(s, withContainer(s, withMarkers(s, fixed))),
+    // Rafts with a SART switched on: their replies (js/radar.js).
+    sarts: s.flotsam?.length ? s.flotsam.filter((o) => FLOTSAM_KINDS[o.kind]?.sart) : NO_SARTS,
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };

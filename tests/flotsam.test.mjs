@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { NM } from '../js/colreg/sim-core.js';
-import { FLOTSAM_GUIDE, FLOTSAM_KINDS, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
+import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
 import { assess } from '../js/exercise.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -41,7 +41,7 @@ test('flotsam: drifts with the current and its leeway downwind, stops at the lan
   assert.match(f.add({ kind: 'raft', e: 0, n: -1000 }, [{ e: 0, n: -1100, spec: { L: 100 } }]).why, /within 150 m of a ship/);
   assert.match(f.add({ kind: 'piano', e: 0, n: 0 }).why, /No such object/);
   while (f.list.length < FLOTSAM_GUIDE.max) assert.ok(f.add({ kind: 'wreckage', e: -f.list.length * 100, n: -500 }).ok);
-  assert.match(f.add({ kind: 'raft', e: -2000, n: 0 }).why, /At most 8/);
+  assert.match(f.add({ kind: 'raft', e: -2000, n: 0 }).why, /At most 16/);
   assert.ok(f.remove(raft.id));
   assert.equal(f.remove(raft.id), false);
 });
@@ -54,7 +54,7 @@ test('flotsam: on the wire to a decimetre, and a bad row refused', () => {
   assert.ok(back[0].heading < 360);
   assert.equal(decodeFlotsam([[1, 9, 0, 0, 0]]), null);
   assert.equal(decodeFlotsam([[1, 0, 0.5, 0, 0]]), null);
-  assert.equal(decodeFlotsam(Array.from({ length: 9 }, (_, i) => [i + 1, 0, 0, 0, 0])), null);
+  assert.equal(decodeFlotsam(Array.from({ length: FLOTSAM_GUIDE.max + 1 }, (_, i) => [i + 1, 0, 0, 0, 0])), null);
   // The radar: one weak, low point target each.
   const echoes = flotsamEchoes(list, () => 0.5);
   assert.equal(echoes.length, 2);
@@ -129,4 +129,24 @@ test('flotsam: over the net, from the instructor station to a trainee\'s ship, s
   assert.deepEqual([row.pass, row.value], [false, 'Struck drifting wreckage']);
   assert.ok(host.end());
   assert.match(host.object('add', { kind: 'raft', ...at(NM) }).why, /while the exercise runs/);
+});
+
+test('a debris field: its pieces of wreckage round the spot, in water only, within the limit', () => {
+  const water = (e) => e < 100;
+  const f = createFlotsam({ water });
+  const r = f.add({ kind: 'debris', e: 0, n: 0, heading: 30 });
+  assert.ok(r.ok);
+  const g = FLOTSAM_GROUPS.debris;
+  assert.ok(r.objs.length >= 2 && r.objs.length <= g.n, `${r.objs.length}`);
+  assert.ok(r.objs.every((o) => o.kind === 'wreckage' && o.e < 100 && Math.hypot(o.e, o.n) <= g.spreadM + 1));
+  assert.equal(new Set(r.objs.map((o) => `${Math.round(o.e)},${Math.round(o.n)}`)).size, r.objs.length, 'spread, not stacked');
+  // In open water every piece; over the limit none.
+  const all = createFlotsam();
+  assert.equal(all.add({ kind: 'debris', e: 0, n: 0 }).objs.length, g.n);
+  for (let i = all.list.length; i < FLOTSAM_GUIDE.max - 2; i++) assert.ok(all.add({ kind: 'raft', e: 1000 * i, n: 5000 }).ok);
+  const over = all.add({ kind: 'debris', e: 9000, n: 9000 });
+  assert.equal(over.ok, false);
+  assert.match(over.why, /^At most 16 objects at once: take 3 out first\.$/);
+  // Wholly on land: why.
+  assert.match(createFlotsam({ water: () => false }).add({ kind: 'debris', e: 0, n: 0 }).why, /land/);
 });

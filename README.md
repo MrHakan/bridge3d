@@ -874,13 +874,21 @@ trainee on her own bridge and every ship in the others' traffic.
   to another ship, and steered at the shore she stops short of it (her row
   then shows what she is making). *Steer* gives her a new course and speed,
   *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
+  *Fishing fleet* puts four trawlers in round the next click, on the form's
+  course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
 - **Drifting objects.** Under the targets, *Put in the sea* a floating
-  container awash, a life raft or drifting wreckage, where the next click on
-  the overview says (in water, 150 m from every ship; at most eight). The
+  container awash, a life raft, a life raft with its radar SART switched on,
+  drifting wreckage or a debris field (five pieces of wreckage within 120 m),
+  where the next click on the overview
+  says (in water, 150 m from every ship; at most sixteen). The
   host drifts each with the current and, by how much of it stands out of the
   water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
   IAMSAR Vol II leeway). Every ship has it with the snapshots: a weak, low
   echo on the radar and the object in the 3D window; no AIS, not on the chart.
+  A SART answers every X-band radar within its reach (its radio horizon from
+  a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
+  its bearing, the first just beyond it; within about a mile its replies come
+  as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
   A ship that strikes one has it in her record, and her debrief has a row:
   clear of it by 50 m or more. *Remove* takes it out.
 - **VHF.** The exercise's channel, as text: a call goes under the caller's

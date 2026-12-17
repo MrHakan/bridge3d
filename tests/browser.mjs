@@ -1481,6 +1481,33 @@ try {
       await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 1 && bridge3d.session.flotsam[0].kind === 'raft', null, { timeout: T(15000) });
       await host.click('#ov-objects [data-obj="remove"]');
       await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 0, null, { timeout: T(15000) });
+      // A debris field there: its pieces of wreckage drift on her bridge too; then out of the sea.
+      await host.selectOption('#ov-object select[name="kind"]', 'debris');
+      await host.click('#ov-object button[type="submit"]');
+      await host.click('#overview', { position: spot2 });
+      await host.waitForFunction(() => bridge3d.net.host.objects().length >= 2, null, { timeout: T(5000) })
+        .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
+      assert.match(await host.textContent('#status'), /^\d pieces of wreckage are in the sea/);
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.length >= 2 && bridge3d.session.flotsam.every((o) => o.kind === 'wreckage'), null, { timeout: T(15000) });
+      await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 0, null, { timeout: T(15000) });
+      // A life raft with its SART on: on her bridge too (its twelve dots on her radar: tests/radar.test.mjs).
+      assert.ok(await host.evaluate(() => [...document.querySelectorAll('#ov-object select[name="kind"] option')].some((o) => o.value === 'sart')));
+      await host.evaluate((p) => { const a = bridge3d.overview.toWorld(p.x, p.y); return bridge3d.net.host.object('add', { kind: 'sart', e: a.e, n: a.n }); }, spot2);
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'sart'), null, { timeout: T(15000) });
+      await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
+      // A fishing fleet: trawlers, trawling and fishing, in her traffic.
+      const before = await host.evaluate(() => bridge3d.net.host.targets().length);
+      await host.fill('#ov-target input[name="course"]', '200');
+      await host.click('#ov-fleet');
+      assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
+      await host.click('#overview', { position: spot2 });
+      await host.waitForFunction((b) => bridge3d.net.host.targets().length > b, before, { timeout: T(5000) })
+        .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
+      assert.match(await host.textContent('#status'), /^A fishing fleet of \d is in the exercise, 200°/);
+      const fleet = await host.evaluate((b) => bridge3d.net.host.targets().slice(b).map((t) => [t.type, t.status]), before);
+      assert.ok(fleet.every(([t, s]) => t === 'trawler' && (s === 'trawling' || s === 'fishing')), JSON.stringify(fleet));
+      await guest.waitForFunction(() => bridge3d.session.traffic.ships.some((s) => s.status === 'trawling'), null, { timeout: T(15000) });
 
       // VHF: her call with an SMCP phrase, heard by the instructor; his, heard by her.
       await guest.click('#btn-vhf');

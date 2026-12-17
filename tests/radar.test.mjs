@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE, PI_LINES, piOffsetThrough } from '../js/radar.js';
+import { echoRay, SART_GUIDE, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE, PI_LINES, piOffsetThrough } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -461,4 +461,27 @@ test('parallel index: the PPI draws each line on its bearing at its offset, carr
   radar.state.pi.on = false;
   draw(own);
   assert.equal(piLines().length, 0);
+});
+
+test('a radar SART: twelve dots outward on its bearing, arcs within a mile, rings close to it, none past its horizon', () => {
+  const rangeM = 12 * NM, cell = rangeM / CELLS;
+  const env = { ...quiet, heightAt: () => -50, antenna: 20, sarts: [{ e: 0, n: 3 * NM }] };
+  const out = echoRay(ray(), 0, rangeM, env);
+  // Runs of lit cells: twelve, 0.64 NM apart, the first just beyond it.
+  const runs = [];
+  for (let c = 0; c < CELLS; c++) if (out[c] > 0 && !(c > 0 && out[c - 1] > 0)) runs.push(c * cell);
+  assert.equal(runs.length, SART_GUIDE.dots, runs.map((m) => (m / NM).toFixed(2)).join(' '));
+  assert.ok(Math.abs(runs[0] - 3 * NM - SART_GUIDE.firstM) < 2 * cell);
+  assert.ok(Math.abs(runs[1] - runs[0] - 0.64 * NM) < 2 * cell);
+  // Off its bearing nothing at 3 NM; within a mile an arc reaches a few degrees off; close, a ring all round.
+  const lit = (brg, n) => echoRay(ray(), brg, rangeM, { ...env, sarts: [{ e: 0, n }] }).some((v) => v > 0);
+  assert.equal(lit(5, 3 * NM), false);
+  assert.equal(lit(10, 0.6 * NM), true);
+  assert.equal(lit(180, 0.15 * NM), true);
+  assert.equal(lit(180, 0.6 * NM), false);
+  // Past its range (the radio horizon of a SART a metre up, or the exercise's 8 NM) and behind land: none.
+  assert.equal(echoRay(ray(), 0, 24 * NM, { ...env, sarts: [{ e: 0, n: 10 * NM }] }).some((v) => v > 0), false);
+  const isle = (e, n) => (n > 1.5 * NM && n < 2 * NM ? 80 : -50);
+  const behind = echoRay(ray(), 0, rangeM, { ...env, heightAt: isle });
+  assert.ok(!behind.slice(Math.floor(3 * NM / cell)).some((v) => v > 0), 'hidden by the island');
 });

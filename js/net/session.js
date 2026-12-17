@@ -1114,7 +1114,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (phase !== 'run' || ended || !world) return { ok: false, why: 'Objects go in while the exercise runs.' };
       if (what === 'remove') return world.removeObject(o) ? { ok: true, id: o } : { ok: false, why: 'That object is gone.' };
       const r = what === 'add' ? world.addObject(o) : { ok: false, why: 'No such order.' };
-      return r.ok ? { ok: true, id: r.obj.id } : r;
+      return r.ok ? { ok: true, id: r.obj.id, n: r.objs?.length ?? 1 } : r;
     },
     /**
      * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a

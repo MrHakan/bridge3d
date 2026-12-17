@@ -24,13 +24,19 @@ const RAD = Math.PI / 180;
 export const FLOTSAM_KINDS = Object.freeze({
   container: { code: 0, label: 'Floating container', L: 12.2, B: 2.4, height: 0.5, rcs: 0.18, leeway: 0.012, struck: 'a drifting container' },
   raft: { code: 1, label: 'Life raft', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft' },
-  wreckage: { code: 2, label: 'Drifting wreckage', L: 9, B: 4, height: 0.4, rcs: 0.1, leeway: 0.02, struck: 'drifting wreckage' }
+  wreckage: { code: 2, label: 'Drifting wreckage', L: 9, B: 4, height: 0.4, rcs: 0.1, leeway: 0.02, struck: 'drifting wreckage' },
+  // A life raft with its radar SART switched on: twelve dots on every X-band radar in reach (js/radar.js).
+  sart: { code: 3, label: 'Life raft with a SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', sart: true }
 });
 export const FLOTSAM_CODES = Object.freeze(Object.keys(FLOTSAM_KINDS));
+/** Groups put in at once: `n` of `kind` spread within `spreadM` of the spot. */
+export const FLOTSAM_GROUPS = Object.freeze({
+  debris: { label: 'Debris field (5 pieces of wreckage)', kind: 'wreckage', n: 5, spreadM: 120 }
+});
 
 export const FLOTSAM_GUIDE = Object.freeze({
   /** At most this many in the sea at once. */
-  max: 8,
+  max: 16,
   /** Placed this far (m) from a ship at least. */
   clearM: 150,
   /** Struck when her hull comes within this (m) of it (its own half-size added). */
@@ -47,6 +53,20 @@ export function createFlotsam({ water = () => true } = {}) {
     list,
     /** One in at (e, n): {ok, obj} or {ok: false, why} (a sentence for the instructor). */
     add({ kind, e, n, heading = 0 }, ships = []) {
+      // A group: its pieces round the spot (a ring at uneven radii), those in water; {ok, obj, objs}.
+      const g = FLOTSAM_GROUPS[kind];
+      if (g) {
+        if (list.length + g.n > FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take ${list.length + g.n - FLOTSAM_GUIDE.max} out first.` };
+        const objs = [];
+        let why = null;
+        for (let i = 0; i < g.n; i++) {
+          const a = (heading + i * 360 / g.n + 23 * i) * RAD, r = g.spreadM * (0.25 + 0.75 * ((i * 0.618) % 1));
+          const one = this.add({ kind: g.kind, e: e + Math.sin(a) * r, n: n + Math.cos(a) * r, heading: heading + 71 * i }, ships);
+          if (one.ok) objs.push(one.obj);
+          else why ??= one.why;
+        }
+        return objs.length ? { ok: true, obj: objs[0], objs } : { ok: false, why };
+      }
       const k = FLOTSAM_KINDS[kind];
       if (!k) return { ok: false, why: 'No such object.' };
       if (list.length >= FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take one out first.` };

@@ -900,8 +900,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   function buildFlotsam(kind) {
     if (kind === 'container') return buildContainer();
     const g = new THREE.Group();
-    if (kind === 'raft') {
-      // An inflated life raft: an orange tube ring and its canopy.
+    if (kind === 'raft' || kind === 'sart') {
+      // An inflated life raft (with its SART: the same raft): an orange tube ring and its canopy.
       const orange = new THREE.MeshStandardMaterial({ color: 0xd2561f, roughness: 0.7 });
       const tube = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.28, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }));
       tube.rotation.x = Math.PI / 2;
@@ -935,7 +935,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       let g = flotsamVis.get(o.id);
       if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
-      const k = o.id * 1.7, h = o.kind === 'raft' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
+      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
       g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
       g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
     }
