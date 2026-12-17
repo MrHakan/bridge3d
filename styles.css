@@ -26,6 +26,9 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   color-scheme: dark;
 }
+/* An element marked hidden is hidden, whatever display its class gives it (a bridge team's line once showed in a
+   single-ship run, and its form loaded the page again). */
+[hidden] { display: none !important; }
 
 html[data-daylight="night"] {
   --bg: #08090b;

@@ -50,7 +50,13 @@ the **Instructor** station; keys 1–5. **FPS** is the bridge window alone, seen
 as the officer on watch: a click locks the mouse to the look (Esc frees it), a
 display under the pointer or the centre dot is outlined with its name, and a
 click on it steps up to the console and opens that display's own panel over
-the view, every control working; Esc or *Back* steps back. In the bridge layout the
+the view, every control working; Esc or *Back* steps back to where you were looking, the mouse locked
+again if it was. Overhead hang the repeaters: rate of turn (full scale 30°/min on ships of 150 m and
+more, 60 down to 50 m, 120 below), rudder angle with the helm order marked, the echo sounder (depth,
+under-keel clearance and its trace) and the wind as she feels it, an arrow round a ship. On the
+console between the two displays are the gyro repeater (the heading, the autopilot's set course
+marked) and the engine telegraph: aim at it and click the top half for one order ahead, the bottom
+half for astern, or hold to go on through the detents, rung when you let go. In the bridge layout the
 dividers between the panes resize them (drag, or arrows on a focused divider;
 a double-click resets), and the split is kept. **POP OUT** opens the ECDIS,
 the radar or the conning panel in its own window, for a second screen; the
@@ -73,8 +79,8 @@ own.
 
 The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
 Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore within about 2 km
-(simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph, chart table and
-overhead repeaters. Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
+(simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table.
+Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
 ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
 its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full
 FX, none in Lite; `?models=hd|std|none` overrides it. Cargo decks are drawn as plain geometry
