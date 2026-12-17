@@ -607,6 +607,39 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1');
   });
 
+  await step('ECDIS SAR: the LKP picked on the chart, the datum and the search worked, a pattern loaded as the route', async () => {
+    await page.click('#c-hdg');
+    await page.keyboard.press('2');
+    await page.evaluate(() => { globalThis._laneRoute = bridge3d.ecdis.state.plan.route; });
+    await page.click('#ecdis-panel .ec-mode[data-act="sar"]');
+    assert.ok(await page.isVisible('#ecdis-panel [data-out="sar"]'));
+    assert.equal(await page.getAttribute('#ecdis-panel .ec-mode[data-act="sar"]', 'aria-pressed'), 'true');
+    await page.click('#ecdis-panel [data-act="sarPick"]');
+    assert.equal(await page.getAttribute('#ecdis-panel [data-act="sarPick"]', 'aria-pressed'), 'true');
+    const box = await page.locator('#ecdis-panel .ec-chart > canvas').boundingBox();
+    const at = [box.x + 40, box.y + box.height / 2];
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).matches('.ec-chart > canvas'), at), true, 'the pick is on the chart');
+    await page.mouse.click(...at);
+    const sar = () => page.evaluate(() => { const s = bridge3d.ecdis.state.sar; return { lkp: !!s.lkp, picking: s.picking, n: s.plan?.waypoints.length ?? 0, S: s.plan?.spacing.S ?? null }; });
+    let s = await sar();
+    assert.ok(s.lkp && !s.picking && s.n > 2, JSON.stringify(s));
+    assert.match(await page.textContent('#ecdis-panel [data-sar="datum"]'), /°.*N.*°.*E/);
+    assert.match(await page.textContent('#ecdis-panel [data-sar="s"]'), /NM/);
+    // A sector search: nine legs through the datum; loaded as the route.
+    await page.selectOption('#ecdis-panel [name="sarPattern"]', 'VS');
+    s = await sar();
+    assert.equal(s.n, 10, JSON.stringify(s));
+    await page.click('#ecdis-panel [data-act="sarRoute"]');
+    assert.deepEqual(await page.evaluate(() => [bridge3d.ecdis.state.plan.route.name, bridge3d.ecdis.state.plan.route.waypoints.length]), ['SAR VS', 10]);
+    await page.click('#ecdis-panel [data-act="sarClear"]');
+    assert.equal((await sar()).lkp, false);
+    await page.focus('#ecdis-panel [data-out="sar"]');
+    await page.keyboard.press('Escape');
+    assert.ok(!(await page.isVisible('#ecdis-panel [data-out="sar"]')));
+    assert.equal(await page.getAttribute('#ecdis-panel .ec-mode[data-act="sar"]', 'aria-pressed'), 'false');
+    await page.evaluate(() => { bridge3d.ecdis.setRoute(globalThis._laneRoute); delete globalThis._laneRoute; });
+  });
+
   await step('route: lane plan, route check, editing on the chart, monitoring and BAM alerts', async () => {
     await page.evaluate(() => { bridge3d.ecdis.state.settings.safetyContour = 10; bridge3d.session.setTelegraph(0); });
     await page.click('#c-hdg');

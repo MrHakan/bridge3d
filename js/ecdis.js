@@ -16,6 +16,7 @@ import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_G
 import { autoObjects, checkObjects, watchObjects, abortsPassed, shiftObjects, nearestOnTrack, clearingThrough, objectLabel } from './passage.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
+import { SEARCH_OBJECTS, SAR_PATTERNS, SAR_GUIDE, planSearch, patternRoute } from './sar.js';
 
 
 /** A chart's notice without its "not for navigation" ("…, approximate. Not for navigation." and "Approximate — not for navigation."). */
@@ -63,6 +64,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <button type="button" class="ec-mode" data-act="charts" aria-pressed="false" title="Chart display settings">CHARTS</button>
       <button type="button" class="ec-mode" data-act="chart1" aria-pressed="false" title="Chart 1: the symbols for buoys, beacons and lights">CHART 1</button>
       <button type="button" class="ec-mode" data-act="plan" aria-pressed="false" title="Route planning: waypoints, XTD limits, turn radii and the route check">PLAN</button>
+      <button type="button" class="ec-mode" data-act="sar" aria-pressed="false" title="Search and rescue: the datum from the last known position, the area to search and a search pattern as the route">SAR</button>
       <button type="button" class="ec-toggle" data-act="chartOnly" aria-pressed="false" title="Hide own ship, targets and tools">CHART ONLY</button>
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
       <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO ALL</button>
@@ -173,6 +175,30 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           </div>
           <p class="ec-note ec-plan-note">XTD limits and turn radii are this exercise's planning guides. The wheel-over bar marks where the turn begins.</p>
         </section>
+        <form class="ec-settings ec-disp ec-sar" data-out="sar" hidden aria-label="Search and rescue" tabindex="-1">
+          <header class="ec-dlg-head">
+            <h3>Search and rescue</h3>
+            <button type="button" class="ec-dlg-close" data-act="sar">Close</button>
+          </header>
+          <div class="ec-dlg-body">
+            <label>Object <span class="ec-field"><select name="sarObject">${Object.entries(SEARCH_OBJECTS).map(([k, o]) => `<option value="${k}" title="${o.label}">${o.label}</option>`).join('')}</select></span></label>
+            <div class="ec-plan-tools" role="toolbar" aria-label="Last known position">
+              <button type="button" data-act="sarOwn" title="Last known position: where own ship was when it was last seen (Seen before), from her track">OWN SHIP</button>
+              <button type="button" data-act="sarMob" title="Last known position: the MOB mark, when it was made">MOB</button>
+              <button type="button" data-act="sarPick" aria-pressed="false" title="Click the chart where it was last seen">PICK</button>
+            </div>
+            <label title="How long before it was set the position was seen (own ship and PICK)">Seen before <span class="ec-field"><input name="sarAgo" type="number" min="0" max="1440" step="5" value="0"><span class="ec-u">min</span></span></label>
+            <label title="When the search starts: the datum is worked for then">Search in <span class="ec-field"><input name="sarIn" type="number" min="0" max="1440" step="5" value="0"><span class="ec-u">min</span></span></label>
+            <label>Pattern <span class="ec-field"><select name="sarPattern">${Object.entries(SAR_PATTERNS).map(([k, v]) => `<option value="${k}">${k} ${v}</option>`).join('')}</select></span></label>
+            <label title="A sector search's radius: 2 to 5 NM for ships">Sector radius <span class="ec-field"><input name="sarRadius" type="number" min="0.5" max="5" step="0.5" value="${SAR_GUIDE.vsRadiusNm}"><span class="ec-u">NM</span></span></label>
+            <div class="ec-plan-tools" role="toolbar" aria-label="Search">
+              <button type="button" data-act="sarRoute" title="Replace the route with the search pattern">LOAD AS ROUTE</button>
+              <button type="button" data-act="sarClear" title="Clear the last known position and the search">CLEAR</button>
+            </div>
+            <dl class="ec-sar-out" data-out="sarOut"></dl>
+            <p class="ec-note">Track spacing: IAMSAR Vol. III, merchant vessels, by the visibility, times the weather factor. Leeway, drift error and fix errors are this exercise's guides.</p>
+          </div>
+        </form>
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
         <section class="ec-box ec-sensor" aria-label="Sensor box">
@@ -267,7 +293,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     view: { ce: 0, cn: 0, scale: 10, rot: 0 }, cursor: null, area: null, targets: [],
     plan: { route: null, samples: [], monitor: null, info: null, selected: 0, editing: false, checks: [] },
     // Mariner's objects (js/passage.js): by hand, and AUTO's from the route and the safety contour.
-    objects: { auto: true, list: [], drawn: [], tool: null, draft: [], mark: null, count: { nogo: 0, abort: 0, clearing: 0 }, along: null }
+    objects: { auto: true, list: [], drawn: [], tool: null, draft: [], mark: null, count: { nogo: 0, abort: 0, clearing: 0 }, along: null },
+    // The search (js/sar.js): the last known position {e, n, t}, the panel's choices and the plan worked from them.
+    sar: { lkp: null, picking: false, object: 'piw', pattern: 'SS', agoMin: 0, inMin: 0, radiusNm: SAR_GUIDE.vsRadiusNm, plan: null, clock: 0 }
   };
   let session = null;
   let textClock = 0;
@@ -294,6 +322,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   function setSession(s) {
     session = s;
+    // A new run: no search carried over.
+    Object.assign(st.sar, { lkp: null, plan: null, picking: false });
     if (!s) return;
     const T = s.own.spec.T;
     const levels = Object.keys(st.area.chart.contours).map(Number).sort((a, b) => a - b);
@@ -325,6 +355,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     O.list = shiftObjects(O.list, T);
     O.draft = O.draft.map(([e, n]) => [T.e(e), T.n(n)]);
     if (O.mark) O.mark = { ...O.mark, e: T.e(O.mark.e), n: T.n(O.mark.n) };
+    if (st.sar.lkp) { st.sar.lkp = { ...st.sar.lkp, e: T.e(st.sar.lkp.e), n: T.n(st.sar.lkp.n) }; sarPlan(); }
     const p = st.plan, r = p.route;
     if (!r) { paintObjects(); return; }
     const was = p.monitor, selected = p.selected, checked = out.check.innerHTML !== '', info = p.info;
@@ -359,6 +390,68 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     drawObjects();
     paintPlan();
   }
+
+  /* ── Search and rescue (js/sar.js) ──────────────────────────────────── */
+
+  /** Own ship's position at time t: from her past track (the oldest point it keeps, if t is older), or now. */
+  function ownAt(t) {
+    const tr = session.track ?? [];
+    if (t >= session.time - 1 || !tr.length) return session.own;
+    let best = tr[0];
+    for (const p of tr) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    return best;
+  }
+  function setLkp(e, n, t) {
+    st.sar.lkp = { e, n, t };
+    sarPlan();
+  }
+  /** The plan again from the last known position, the panel's choices and the weather now. */
+  function sarPlan() {
+    const S = st.sar;
+    S.plan = null;
+    if (S.lkp && session) {
+      const env = session.own.env ?? {};
+      S.plan = planSearch({
+        lkp: S.lkp, hours: Math.max(0, session.time + S.inMin * 60 - S.lkp.t) / 3600, object: S.object,
+        windKn: env.windKn ?? 0, windFrom: env.windFrom ?? 0, current: env.current ?? null,
+        visNm: session.vis?.nm ?? 10, pattern: S.pattern, vsRadiusNm: S.radiusNm, from: session.own
+      });
+    }
+    paintSar();
+  }
+  function paintSar() {
+    if (out.sar.hidden) return;
+    const S = st.sar, p = S.plan, f = out.sar.elements;
+    f.sarObject.value = S.object; f.sarPattern.value = S.pattern;
+    buttons.sarMob.disabled = !session?.mob?.mark;
+    f.sarRadius.disabled = S.pattern !== 'VS';
+    if (!p || !session) { put(out.sarOut, '<dt>LKP</dt><dd>OWN SHIP, MOB or PICK</dd>'); return; }
+    const P = session.projection ?? st.area.projection;
+    const ll = (q) => { const [la, lo] = P.toLatLon(q.e, q.n); return `${formatLat(la)}<br>${formatLon(lo)}`; };
+    const hrs = Math.max(0, session.time - S.lkp.t) / 3600;
+    const env = session.own.env ?? {};
+    const sog = session.sensors().sog;
+    put(out.sarOut, [
+      ['LKP', `${ll(S.lkp)}<br>${Math.floor(hrs)} h ${String(Math.floor((hrs * 60) % 60)).padStart(2, '0')} min`],
+      ['WIND', `${pad3(env.windFrom ?? 0)}${unit('°')} ${Math.round(env.windKn ?? 0)}${unit(' kn')} · VIS ${(session.vis?.nm ?? 10).toFixed(1)}${unit(' NM')}`],
+      ['LEEWAY', `${p.drift.leewayKn.toFixed(2)}${unit(' kn')} ${pad3(p.drift.dirs.left)}${unit('°')}–${pad3(p.drift.dirs.right)}${unit('°')}`],
+      ['DATUM', ll(p.drift.datum)],
+      ['DRIFT', `${p.drift.driftNm.toFixed(2)}${unit(' NM')} · E ${p.E.toFixed(2)}${unit(' NM')}`],
+      ['AREA', `${p.area.lengthNm.toFixed(1)} × ${p.area.widthNm.toFixed(1)}${unit(' NM')}`],
+      ['S', `${p.spacing.S.toFixed(2)}${unit(' NM')} (${p.spacing.Su.toFixed(2)} × ${p.spacing.fw})`],
+      ['TRACK', `${p.lengthNm.toFixed(1)}${unit(' NM')}${sog > 0.5 ? ` · ${Math.round((p.lengthNm / sog) * 60)}${unit(` min at ${sog.toFixed(1)} kn`)}` : ''}`]
+    ].map(([k, v]) => `<dt>${k}</dt><dd data-sar="${k.toLowerCase()}">${v}</dd>`).join(''));
+  }
+  out.sar.addEventListener('change', () => {
+    const S = st.sar, f = out.sar.elements, num = (el, lo, hi, d) => { const v = Number(el.value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+    S.object = SEARCH_OBJECTS[f.sarObject.value] ? f.sarObject.value : S.object;
+    S.pattern = SAR_PATTERNS[f.sarPattern.value] ? f.sarPattern.value : S.pattern;
+    S.agoMin = num(f.sarAgo, 0, 1440, 0);
+    S.inMin = num(f.sarIn, 0, 1440, 0);
+    S.radiusNm = num(f.sarRadius, 0.5, 5, SAR_GUIDE.vsRadiusNm);
+    sarPlan();
+  });
+  out.sar.addEventListener('submit', (ev) => ev.preventDefault());
 
   /* ── Mariner's objects ──────────────────────────────────────────────── */
 
@@ -551,6 +644,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     press(buttons.chart1, !out.chart1.hidden);
     press(buttons.plan, !out.plan.hidden);
     press(buttons.planEdit, st.plan.editing);
+    press(buttons.sar, !out.sar.hidden);
+    press(buttons.sarPick, st.sar.picking);
     root.classList.toggle('is-editing', st.plan.editing);
     root.dataset.palette = S.palette;
     if (!out.chart1.hidden) paintChart1();
@@ -645,13 +740,15 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       const a = d.activeElement;
       panelOpener = a && a.nodeType === 1 && a !== d.body && !out[name].contains(a) ? a : buttons[name === 'settings' ? 'charts' : name];
     }
-    for (const k of ['settings', 'chart1', 'plan', 'filter']) out[k].hidden = true;
+    for (const k of ['settings', 'chart1', 'plan', 'filter', 'sar']) out[k].hidden = true;
     panel.hidden = !open;
     // Chart 1 focuses its scrolling list, so the arrow and page keys scroll it; the settings
     // take the focus too, so a key pressed next goes to them and does not steer the ship.
     if (open) (name === 'chart1' ? out.chart1List : panel).focus({ preventScroll: true });
     // Editing is armed only while PLAN is on screen: a click on the chart must not add a waypoint unseen.
     if (out.plan.hidden) st.plan.editing = false;
+    if (out.sar.hidden) st.sar.picking = false;
+    if (name === 'sar' && open) paintSar();
     if (name === 'plan' && open) paintPlan();
     syncForm();
     if (!open && name !== 'settings') {
@@ -666,6 +763,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     chart1() { togglePanel('chart1'); },
     chart1Close() { if (!out.chart1.hidden) togglePanel('chart1'); },
     plan() { togglePanel('plan'); },
+    sar() { togglePanel('sar'); },
+    sarOwn() { if (session) { const t = session.time - st.sar.agoMin * 60, p = ownAt(t); setLkp(p.e, p.n, t); } },
+    sarMob() { const m = session?.mob?.mark; if (m) setLkp(m.e, m.n, m.t); },
+    sarPick() { st.sar.picking = !st.sar.picking; if (st.sar.picking) { st.plan.editing = false; objectTool(null); } syncForm(); },
+    sarRoute() { const p = st.sar.plan; if (p?.waypoints.length > 1) setRoute(patternRoute(p.waypoints, { name: `SAR ${p.pattern}`, spacingM: p.spacing.S * NM })); },
+    sarClear() { st.sar.lkp = null; st.sar.picking = false; sarPlan(); syncForm(); },
     planEdit() { st.plan.editing = !st.plan.editing; if (st.plan.editing) objectTool(null); syncForm(); },
     objTool(b) { objectTool(st.objects.tool === b.dataset.tool ? null : b.dataset.tool); },
     objDelete(b) { st.objects.list = st.objects.list.filter((o) => o.id !== b.dataset.id); paintObjects(); if (out.check.childElementCount) runCheck(); },
@@ -705,7 +808,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const b = ev.target.closest('[data-act]');
     if (b && root.contains(b)) actions[b.dataset.act]?.(b);
   });
-  for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan'], ['filter', 'filter']]) {
+  for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan'], ['filter', 'filter'], ['sar', 'sar']]) {
     out[panel].addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
@@ -766,6 +869,16 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     syncForm();
   });
   canvas.addEventListener('pointerup', (ev) => {
+    if (drag && !drag.moved && st.sar.picking && session) {
+      // The last known position, clicked on the chart.
+      const r = canvas.getBoundingClientRect();
+      const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
+      st.sar.picking = false;
+      setLkp(e, n, session.time - st.sar.agoMin * 60);
+      syncForm();
+      drag = null;
+      return;
+    }
     if (drag && !drag.moved && st.objects.tool) {
       const r = canvas.getBoundingClientRect();
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
@@ -893,7 +1006,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         route: st.plan.route, samples: st.plan.samples, active: st.plan.info?.wp ?? -1,
         selected: st.plan.selected, editing: st.plan.editing, checks: st.plan.checks
       } : null,
-      objects: st.chartOnly ? null : objects(), objDraft: st.objects.tool ? st.objects : null
+      objects: st.chartOnly ? null : objects(), objDraft: st.objects.tool ? st.objects : null,
+      sar: st.chartOnly || !st.sar.lkp ? null : st.sar
     });
     if (chart1 && !out.chart1.hidden) paintChart1(session.time);
     textClock -= dt;
@@ -933,6 +1047,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       put(out.cbrg, `${pad3(Math.atan2(e - pe, n - pn) * 180 / Math.PI)}${unit('°T')}`);
       put(out.crng, `${(Math.hypot(e - pe, n - pn) / NM).toFixed(2)}${unit(' NM')}`);
     }
+    // The datum moves on with the clock: the search worked again once a second.
+    if (st.sar.lkp && (st.sar.clock -= 0.25) <= 0) { st.sar.clock = 1; sarPlan(); }
     paintRouteBox(st.plan.info);
     paintTarget(st.targets.find((t) => t.id === extra.selected) ?? null);
     const alerts = extra.alerts ?? [];

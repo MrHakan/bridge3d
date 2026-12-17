@@ -74,3 +74,28 @@ water. **The exercise's guide** works out the reach the same way as for any AIS:
   both circles, with its long side along the line between the datums. This follows the way IAMSAR
   Vol. II joins leeway-divergence datums into one search area. Choosing the optimal search factor for
   the available effort (Vol. II 4.6–4.7) is left to the exercise (#121 step 4).
+
+## Track spacing and the patterns
+
+- **Track spacing.** Source: IAMSAR Vol. III (2016), Section 3, "Recommended track spacings for
+  merchant vessels" (uncorrected S_u, NM, at a meteorological visibility of 3, 5, 10, 15 and 20 NM).
+  The rows `TRACK_SPACING` uses are a person in the water, liferafts for 4, 6, 15 and 25 persons, and
+  boats of 5, 7, 12 and 24 m.
+  - **The exercise's guide** interpolates between the columns. Below 3 NM it scales the 3 NM figure in
+    proportion to the visibility, and it never lays legs closer than 0.1 NM.
+  - Each search object uses the closest row: a liferaft of 4–6 persons uses the 4-person row, a life
+    capsule the 15-person row, a fishing vessel the 12 m boat and a cabin cruiser the 7 m boat.
+- **Weather correction factor f_w.** Same section. For a person in the water it is 1, 0.5 or 0.25;
+  for other search objects it is 1, 0.9 or 0.6. The three bands are wind 0–15, 15–25 and over 25 kn,
+  or sea 0–1, 1–1.5 and over 1.5 m, whichever is worse. S = S_u × f_w.
+- **Expanding square (SS).** Same section, "Search patterns". The commence search point is always
+  the datum, and the first leg usually goes into the wind. The leg lengths go S, S, 2S, 2S, 3S, …
+- **Sector (VS).** It covers a circle round the datum: 2–5 NM for ships, with each turn 120°. A
+  second search is turned 30°.
+- **Parallel sweep (PS).** The legs are parallel to the area's long sides, and the commence search
+  point is half a track space inside the corner. **The exercise's guide** starts from the corner
+  nearest the ship.
+- **Navigation.** Volume III advises a ship searching for a person in the water by SS or VS to use
+  dead reckoning, or to search relative to a smoke float dropped at the datum, so the pattern drifts
+  with the person. The ECDIS lays the pattern over the ground from the datum at the time the search
+  starts.

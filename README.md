@@ -386,6 +386,29 @@ it, the alarm sounds and the **Man overboard** panel opens:
   15 s, the turn, and the recovery within 30 minutes. These times, the
   leeway and the hour after which the person is lost are this exercise's guide.
 
+### Search planning on the ECDIS
+
+**SAR** on the ECDIS status bar opens the search planner (IAMSAR Vol. III).
+
+- **Last known position (LKP).** Pick one of three:
+  - **OWN SHIP**: where she was *Seen before* minutes ago, taken from her track.
+  - **MOB**: the MOB mark, at the time it was put in.
+  - **PICK**: a click on the chart.
+- **Datum.** It is worked out for the start of the search (*Search in* minutes from now).
+  - The search object's leeway runs to both sides of downwind.
+  - The area's current applies where each datum drifts.
+  - Each datum gets a circle of probable error, and the area to search is the rectangle round both
+    circles.
+- **Track spacing.** S is the IAMSAR Vol. III figure for merchant vessels, by the object and the
+  visibility, times the weather factor for the wind.
+- **Patterns.** Each is drawn on the chart, and **LOAD AS ROUTE** makes it the route to follow.
+  - **SS, expanding square.** It starts at the datum. The legs are S, S, 2S, 2S, … with each turn
+    90° to starboard, and the first leg points into the wind.
+  - **VS, sector.** Three triangles of 2–5 NM through the datum, each turn 120° to starboard.
+  - **PS, parallel sweep.** Tracks run along the area's long side, S apart. The first starts half a
+    track space in from the area's corner nearest her.
+- **Live update.** The plan is worked out again every second, so the datum moves on with the clock.
+
 ## Mariner's objects
 
 The passage plan's no-go areas, abort points and clearing bearings (IMO
@@ -1183,7 +1206,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
 | `js/rewind.js` | Rewind: the bridge's inputs logged, and a run made again from its seed up to a moment (no DOM) |
-| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search; sources in `docs/SAR.md` (no DOM) |
+| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search, the track spacing and the SS, VS and PS patterns; sources in `docs/SAR.md` (no DOM) |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
