@@ -2913,7 +2913,10 @@ try {
     await run(130);
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
-    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) });
+    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) }).catch(async (e) => {
+      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
+      throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+    });
     // The last broadcast's messages and the container warning, unread.
     assert.ok(Number(await page.textContent('#navtex .navtex-unread')) >= 3);
     const warn = await page.evaluate(() => bridge3d.session.navtex.messages.find((m) => m.kind === 'container').uid);
@@ -3684,7 +3687,7 @@ try {
     await page.evaluate(() => { localStorage.removeItem('bridge3d.input'); delete navigator.getGamepads; });
   });
 
-  await step('signal lamp: hold Y to key AA in Morse, read back; the ship ahead in its beam answers with her name', async () => {
+  await step('signal lamp: Y lights it and its flash is read back; AA keyed, the ship ahead in its beam answers with her name', async () => {
     await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
     await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1&daylight=night&mode=training`);
     await ready(page);
@@ -3697,22 +3700,22 @@ try {
       for (const x of s.traffic.ships) if (x !== t && Math.hypot(x.e - s.own.e, x.n - s.own.n) < 6000) { x.e = s.own.e - 9000 - 300 * (x.id % 10); x.n = s.own.n - 9000; }
       return t.spec.name;
     });
-    // A A: dot dash, dot dash, at 0.4 s a unit (slow enough for a busy page).
-    const U = 400;
-    const keyed = [[1, 3], [1, 3]];
-    for (const [li, letter] of keyed.entries()) {
-      for (const [si, units] of [letter[0], letter[1]].entries()) {
-        await page.keyboard.down('y');
-        if (li === 0 && si === 0) assert.equal(await page.evaluate(() => document.querySelector('#btn-lamp').hasAttribute('data-lit')), true);
-        await page.waitForTimeout(units * U);
-        await page.keyboard.up('y');
-        await page.waitForTimeout(si === 0 ? U : 3 * U);
-      }
-    }
+    // Y held lights the lamp and the button; let go, the flash is read back.
+    await page.keyboard.down('y');
+    assert.equal(await page.evaluate(() => document.querySelector('#btn-lamp').hasAttribute('data-lit')), true);
+    await page.waitForTimeout(400);
+    await page.keyboard.up('y');
     assert.equal(await page.evaluate(() => document.querySelector('#btn-lamp').hasAttribute('data-lit')), false);
     await page.waitForFunction(() => document.querySelector('#lamp-rx').textContent.startsWith('Lamp sent'), null, { timeout: T(10000) })
       .catch(async (e) => { throw new Error(`${e.message}; seen: ${await page.textContent('#lamp-rx')}`); });
-    assert.equal(await page.textContent('#lamp-rx'), 'Lamp sent: AA');
+    // A A (dot dash, dot dash) keyed at 0.4 s a unit on the page's clock, ending now: a busy runner's late
+    // key events once read it as B. The reader's timing is tests/lamp.test.mjs's.
+    await page.evaluate(() => {
+      const U = 0.4, t0 = performance.now() / 1000 - 13 * U - 0.05;
+      for (const [a, b] of [[0, 1], [2, 5], [8, 9], [10, 13]]) { bridge3d.lamps.key(true, t0 + a * U); bridge3d.lamps.key(false, t0 + b * U); }
+    });
+    await page.waitForFunction(() => document.querySelector('#lamp-rx').textContent === 'Lamp sent: AA', null, { timeout: T(10000) })
+      .catch(async (e) => { throw new Error(`${e.message}; seen: ${await page.textContent('#lamp-rx')}`); });
     // She answers DE and her name, read off her flashes.
     const letters = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
     await page.waitForFunction(() => document.querySelector('#lamp-rx').dataset.kind === 'seen', null, { timeout: T(60000) })
@@ -3930,7 +3933,10 @@ try {
       await host.click('#muster-start');
       await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
       // (Her ship is in the host's world from the start; a 3D host on a slow CPU may be given up for gone by her station.)
-      await host.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed && bridge3d.view3d.renders > 2 && bridge3d.net.host.cards().some((c) => !c.mine && Number.isFinite(c.e)), null, { timeout: T(60000) });
+      await host.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed && bridge3d.view3d.renders > 2 && bridge3d.net.host.cards().some((c) => !c.mine && Number.isFinite(c.e)), null, { timeout: T(60000) }).catch(async (e) => {
+        const saw = await host.evaluate(() => ({ view3d: !!bridge3d.view3d, failed: bridge3d.view3d?.failed ?? null, renders: bridge3d.view3d?.renders ?? null, cards: bridge3d.net.host.cards().map((c) => ({ mine: !!c.mine, e: c.e })) }));
+        throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+      });
       const card = await host.evaluate(() => `#ov-cards [data-seat="${bridge3d.net.host.cards().find((c) => !c.mine).seat}"]`);
       await host.evaluate(() => document.activeElement?.blur());
       await host.keyboard.press('5');
