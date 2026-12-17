@@ -37,6 +37,8 @@ export const VOICE_GUIDE = Object.freeze({
 export function createVoice({ send, onState = () => {}, workletUrl = new URL('./voice-worklet.js', import.meta.url).href, random = Math.random }) {
   let ctx = null, mic = null, node = null, sink = null, input = null, opening = null, keyed = false, call = null;
   let txTimer = 0, idleTimer = 0, noise = null, closed = false, presses = 0;
+  // A call let go whose last block is still to come back from the audio thread (the worklet keeps order).
+  let tail = null, live = false;
   const streams = new Map();
   // blocks: sent; heard: heard; level: the loudest sample of her call (0–1).
   const state = { tx: false, rx: null, error: null, blocks: 0, heard: 0, level: 0 };
@@ -92,14 +94,18 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
   }
 
   function block({ pcm, end }) {
-    if (!call) return;
-    const bytes = encodeBlock(pcm, call.enc);
+    // Blocks come back in order: a let-go call's, up to its end, before the next call's.
+    const c = tail ?? call;
+    if (!c) return;
+    const bytes = encodeBlock(pcm, c.enc);
     let peak = 0;
     for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
     state.level = Math.max(state.level, peak / 32768);
-    send({ ch: call.ch, n: call.n++, a: toBase64(bytes), pw: call.pw, e: !!end });
+    send({ ch: c.ch, n: c.n++, a: toBase64(bytes), pw: c.pw, e: !!end });
     state.blocks++;
-    if (end) call = null;
+    if (!end) return;
+    if (c === tail) tail = null;
+    else call = null;
   }
 
   /** The key pressed: her set transmits on channel `ch` at `pw` W until `release`. Resolves false if it cannot. */
@@ -130,6 +136,7 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     if (closed || seq !== presses) return false;
     if (!keyed) { call = null; idle(); return false; }
     node.port.postMessage({ on: true });
+    live = true;
     clearTimeout(txTimer);
     txTimer = setTimeout(release, VOICE_GUIDE.txMaxS * 1000);
     return true;
@@ -146,7 +153,10 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     keyed = false;
     clearTimeout(txTimer);
     node?.port.postMessage({ on: false });
-    if (!node) call = null;
+    // On the air, its last block is to come; never on (the microphone still opening), it is done.
+    if (live && node) tail = call;
+    live = false;
+    call = null;
     state.tx = false;
     tell();
     idle();
@@ -299,7 +309,7 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     clearTimeout(idleTimer);
     clearTimeout(txTimer);
     letMicGo();
-    call = null;
+    call = tail = null;
     node?.disconnect();
     sink?.disconnect();
     // The tails have had their time: the page's audio for the voice goes.

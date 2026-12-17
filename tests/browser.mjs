@@ -971,7 +971,10 @@ try {
       const heard = await host.evaluate(() => { bridge3d.session.dsc.setChannel(12); return bridge3d.net.talk.state.heard; });
       const sent = await guest.evaluate(() => bridge3d.net.talk.state.blocks);
       await guest.dispatchEvent('#vhf-ptt', 'pointerdown', { button: 0, pointerId: 1, isPrimary: true });
-      await guest.waitForFunction((n) => bridge3d.net.talk.state.blocks >= n + 4, sent, { timeout: T(15000) });
+      await guest.waitForFunction((n) => bridge3d.net.talk.state.blocks >= n + 4, sent, { timeout: T(15000) }).catch(async (e) => {
+        const saw = await guest.evaluate(() => { const { blocks, tx, error } = bridge3d.net.talk.state; return { keyed: bridge3d.net.talk.keyed, blocks, tx, error }; });
+        throw new Error(`${e.message}; sent ${sent}, saw ${JSON.stringify(saw)}`);
+      });
       await guest.dispatchEvent('#vhf-ptt', 'pointerup', { button: 0, pointerId: 1, isPrimary: true });
       await guest.waitForFunction(() => !bridge3d.net.talk.keyed);
       await host.waitForTimeout(600);

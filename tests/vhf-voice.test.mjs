@@ -348,6 +348,32 @@ test('VHF voice in the page: a set that only listens plays nothing before a gest
   } finally { log.restore(); }
 });
 
+test('VHF voice in the page: pressed again before the last call\'s tail is back from the audio thread, the new call still goes', async () => {
+  const log = fakeAudio();
+  try {
+    const sent = [];
+    const v = createVoice({ send: (b) => sent.push(b), workletUrl: 'x' });
+    const block = (end, n = VOICE_BLOCK) => log.worklet.port.onmessage({ data: { pcm: new Int16Array(n).fill(4000), end } });
+    const p1 = v.press({ ch: 16, pw: 25 });
+    await new Promise((r) => setImmediate(r));
+    log.gum[0]();
+    assert.equal(await p1, true);
+    block(false); block(false);
+    v.release();
+    // Pressed again on 12 at once: the audio thread has not yet sent the first call's last block.
+    assert.equal(await v.press({ ch: 12, pw: 25 }), true);
+    block(true, 120);
+    block(false); block(false); block(false);
+    v.release();
+    block(true, 60);
+    const on = (ch) => sent.filter((b) => b.ch === ch).map((b) => `${b.n}${b.e ? 'e' : ''}`);
+    assert.deepEqual(on(16), ['0', '1', '2e'], 'the first call and its tail on 16');
+    assert.deepEqual(on(12), ['0', '1', '2', '3e'], 'the second call, whole, on 12');
+    assert.equal(v.state.blocks, 7);
+    v.close();
+  } finally { log.restore(); }
+});
+
 test('multiplayer VHF window: a call goes out from where her ship is; a ship out of her reach does not have it in her debrief', () => {
   const x = exercise();
   const a = x.join('a', 'ferry'), b = x.join('b', 'motorboat');
