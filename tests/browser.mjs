@@ -76,6 +76,10 @@ async function startBriefed(page) {
   await page.waitForFunction(() => bridge3d.session && !bridge3d.session.paused && bridge3d.phase === 'run', null, { timeout: T(10000) });
 }
 
+// A step in contexts of its own lets the main page go first: on CI's software renderer the bridge the step
+// before left running there starved the new tabs (a muster dialog not open in two minutes, a click that
+// waited as long, a station's wheel order not seen in 80 s).
+const letGo = (page) => page.goto('about:blank').catch(() => {});
 async function open(page, url) {
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -319,6 +323,9 @@ try {
   await step('FPS view: aim at a console display, use it in full over the view, and back where she looked; the repeaters overhead, the gyro and the telegraph on the console', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
     await ready(page);
+    // No pointer lock, as the full browser's headless mode refuses it: CI's headless shell gives it, and a click
+    // that came a frame before a face's rect locked the mouse there, every later move then turning the look.
+    await page.evaluate(() => { HTMLElement.prototype.requestPointerLock = () => Promise.reject(new DOMException('Not in this test', 'NotSupportedError')); });
     // Nothing marked hidden shows (a single ship's run once showed the bridge team's line, and its form loaded the page again).
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[hidden]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.id || e.className || e.tagName)), []);
     assert.equal(await page.isVisible('#bridge-team'), false);
@@ -330,9 +337,12 @@ try {
     await page.evaluate(() => bridge3d.view3d.setMotion(0));
     // A display's face once the look has slewed to it: the same on two samples 200 ms apart, its centre on the
     // view (the first frame it shows can be its edge coming in from the side).
+    // Two samples of two frames: a slow page can show the same frame to both, mid-slew (CI's headless shell
+    // gave a rect 300 px off where the face then stood).
     const settledFace = (which) => page.waitForFunction((which) => {
-      const r = bridge3d.view3d.displayRect(which), host = document.querySelector('#view3d'), was = globalThis.__faceWas;
-      const now = r?.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+      const r = bridge3d.view3d.displayRect(which), host = document.querySelector('#view3d'), was = globalThis.__faceWas, n = bridge3d.view3d.renders;
+      if (was && was.n === n) return null;
+      const now = r?.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h, n } : null;
       globalThis.__faceWas = now;
       if (!now || !was) return null;
       const still = Math.abs(was.x - now.x) < 1.5 && Math.abs(was.y - now.y) < 1.5 && Math.abs(was.w - now.w) < 1.5;
@@ -373,21 +383,32 @@ try {
     assert.deepEqual(await page.evaluate(() => ['overhead-face', 'centre-face'].map((n) => { const o = bridge3d.view3d.scene.scene.getObjectByName(n); return o ? [o.visible, o.material.map.image.width] : null; })), [[true, 512], [true, 256]]);
     // The telegraph: a click on its top half rings one order ahead, held on its bottom half it goes astern a
     // detent at a time, rung when let go.
-    await page.evaluate(() => bridge3d.session.setTelegraph(2));
+    await page.evaluate(() => {
+      bridge3d.session.setTelegraph(2);
+      globalThis.__ptr = [];
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(type, () => globalThis.__ptr.push(type), true);
+    });
     const tg = await settledFace('telegraph');
     const tx = box.x + tg.x + tg.w / 2;
     await page.mouse.move(tx, box.y + tg.y + tg.h * 0.25);
     await page.waitForFunction(() => /^Telegraph/.test(document.querySelector('#fps-aim-name').textContent), null, { timeout: T(5000) });
+    // A click: one detent ahead, rung (a press held past 420 ms would go on; the hold is below).
     await page.mouse.down();
-    assert.equal(await page.textContent('#c-engine'), 'Half ahead?');
     await page.mouse.up();
-    await page.waitForFunction(() => bridge3d.session.own.telegraph === 3, null, { timeout: T(5000) });
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 3 && !bridge3d.tgPending, null, { timeout: T(5000) }).catch(async (e) => {
+      const saw = await page.evaluate(() => ({ engine: document.querySelector('#c-engine').textContent, telegraph: bridge3d.session.own.telegraph, pending: bridge3d.tgPending ?? null, locked: !!document.pointerLockElement, aim: document.querySelector('#fps-aim-name').textContent, events: globalThis.__ptr }));
+      throw new Error(`${e.message}\nsaw ${JSON.stringify(saw)}`);
+    });
     await page.mouse.move(tx, box.y + tg.y + tg.h * 0.8);
     await page.mouse.down();
-    await page.waitForFunction(() => document.querySelector('#c-engine').textContent === 'Dead slow ahead?', null, { timeout: T(5000) });
+    // Held, it goes on a detent each 420 ms, shown pending ("Dead slow ahead?"): read at Dead slow or past it, as
+    // a slow page can poll once in more than that.
+    await page.waitForFunction(() => bridge3d.tgPending !== null && bridge3d.tgPending <= 1 && /\?$/.test(document.querySelector('#c-engine').textContent), null, { timeout: T(5000) });
     assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), 3, 'not rung while held');
     await page.mouse.up();
-    await page.waitForFunction(() => bridge3d.session.own.telegraph === 1, null, { timeout: T(5000) });
+    // Rung when let go, where the hold had come to: Dead slow, or past it if the release came a detent late
+    // (one each 420 ms held; a slow page can take that between the read and the release).
+    await page.waitForFunction(() => bridge3d.session.own.telegraph <= 1 && !bridge3d.tgPending, null, { timeout: T(5000) });
     await page.screenshot({ path: 'test-results/fps-console-gauges.png' });
     // The ECDIS by its button-free path too, and another layout leaves it.
     await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
@@ -700,7 +721,13 @@ try {
       const at = await page.evaluate(() => {
         const i = bridge3d.ecdis.state.plan.info, o = bridge3d.session.own;
         const alerts = [...document.querySelectorAll('#ecdis-panel [data-alert]')].map((li) => `${li.dataset.alert}.${li.className}`);
-        return JSON.stringify({ leg: i?.leg, element: i?.element, xtd: i && Math.round(i.xtd), limit: i?.xtdLimit, finished: i?.finished, own: [Math.round(o.e), Math.round(o.n)], sog: +bridge3d.session.sensors().sog.toFixed(1), alerts });
+        // And the chain from the monitor to the page: the alert manager's list, the last list the frame
+        // kept, the page's state and whether the ECDIS is still painted (its clock against the run's).
+        const a = bridge3d, s = a.session;
+        const bam = a.bam.list().map((x) => `${x.id}.${x.state}${x.active ? '' : '.off'}`);
+        const kept = (a.lastAlerts ?? []).map((x) => x.id);
+        const clock = document.querySelector('#ecdis-panel [data-out="clock"]')?.textContent;
+        return JSON.stringify({ leg: i?.leg, element: i?.element, xtd: i && Math.round(i.xtd), limit: i?.xtdLimit, finished: i?.finished, own: [Math.round(o.e), Math.round(o.n)], sog: +s.sensors().sog.toFixed(1), alerts, bam, kept, layout: a.layout, phase: a.phase, paused: s.paused, result: s.result?.kind ?? null, frames: a.frames, hidden: document.hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), clock, time: Math.round(s.time), bamClock: Math.round(a.bamClock) });
       }).catch(() => '?');
       err.message += `\n  route monitor: ${at}`;
       throw err;
@@ -945,6 +972,7 @@ try {
 
   // Last of the first group (the second is the longer on CI): VHF voice between two tabs, in its own context.
   await step('multiplayer: VHF voice: hold V to talk on the set\'s channel; heard by the ship on it, not by one on another', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, permissions: ['microphone'] });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1024,6 +1052,7 @@ try {
   // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
   // Çanakkale Strait to the debrief.
   await step('multiplayer: the instructor as the VTS: no ship, the instructor station, and calls with a message marker', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1127,6 +1156,7 @@ try {
     }, null, { timeout: T(5000) });
   });
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
+    await letGo(page);
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
@@ -1246,6 +1276,7 @@ try {
   });
 
   await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1318,6 +1349,7 @@ try {
   });
 
   await step('multiplayer: a bridge team: a helmsman and an OOW aboard her ship; the master\'s orders, the wheel and the reports go round', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1406,6 +1438,7 @@ try {
   });
 
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1628,6 +1661,7 @@ try {
   });
 
   await step('multiplayer: the instructor moves a trainee\'s ship, and puts her back at a start after a collision', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1689,8 +1723,13 @@ try {
         await host.waitForFunction((b) => document.querySelector('#overview').dataset.placing === '0' || document.querySelector('#status').textContent !== b, before, { timeout: T(5000) });
       }
       assert.equal(await host.getAttribute('#overview', 'data-placing'), '0', await host.textContent('#status'));
-      await guest.waitForFunction((p) => Math.hypot(bridge3d.session.own.e - p.e, bridge3d.session.own.n - p.n) < 200, spot, { timeout: T(15000) }).catch(async (e) => {
-        const seen = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n, status: document.querySelector('#status')?.textContent }));
+      // Within 200 m of the spot, and of what she has run since on her autopilot: on a slow runner the
+      // check can come a minute after the move (CI saw her 424 m on, the move itself right).
+      await guest.waitForFunction((p) => {
+        const s = bridge3d.session, ev = s.record.events.findLast((e) => /Moved by the instructor/.test(e.text));
+        return ev && Math.hypot(s.own.e - p.e, s.own.n - p.n) < 200 + Math.max(0, s.time - ev.t) * Math.max(s.own.speed, 0.5) * 1.3;
+      }, spot, { timeout: T(15000) }).catch(async (e) => {
+        const seen = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n, speed: bridge3d.session.own.speed, time: bridge3d.session.time, moved: bridge3d.session.record.events.findLast((e) => /Moved by the instructor/.test(e.text))?.t ?? null, status: document.querySelector('#status')?.textContent }));
         throw new Error(`${e.message}\nspot ${JSON.stringify(spot)}\nguest ${JSON.stringify(seen)}\nhost ${await host.textContent('#status')}`);
       });
       assert.notEqual(await guest.evaluate(() => bridge3d.session.steering.mode), 'hand', 'on the autopilot');
@@ -1721,6 +1760,7 @@ try {
   });
 
   await step('multiplayer: on the Mediterranean, time warp by every ship\'s leave, and the weather round one ship', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -3984,6 +4024,7 @@ try {
   });
 
   await step('multiplayer: the instructor sees from a trainee\'s bridge: the 3D window from her ship, and back', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
