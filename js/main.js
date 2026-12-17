@@ -12,7 +12,7 @@
 import { MED_VOYAGES, MED_PORTS, findVoyage } from './areas/med.js';
 import { createVoyageLog, idbStore, pruneVoyages, voyageId } from './voyage.js';
 import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
-import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS } from './sim.js';
+import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS, HULL_MODELS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
 import { AIS_GUIDE } from './ais.js';
 import { MOB_GUIDE } from './mob.js';
@@ -68,8 +68,9 @@ import { createChoices } from './setup-choices.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
+import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.56.0';
+export const APP_VERSION = '0.61.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -240,6 +241,7 @@ function buildSetup() {
   f.elements.sea.innerHTML = Object.entries(SEA_STATES).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.precip.innerHTML = Object.entries(PRECIP).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
   f.elements.loading.innerHTML = Object.entries(LOADINGS).map(([id, v]) => `<option value="${id}">${esc(v.label)}</option>`).join('');
+  f.elements.hull.innerHTML = Object.entries(HULL_MODELS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.pilot.innerHTML = Object.entries(PILOT_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -330,7 +332,7 @@ function newRouteStats() {
  * station's exercise may end, or be left for another, while it loads); when not, nothing is touched
  * and null is returned.
  */
-async function startSession(opts, { brief = false, net = null, area: given = null, still = () => true } = {}) {
+async function startSession(opts, { brief = false, net = null, area: given = null, still = () => true, rewind = null } = {}) {
   status('Loading chart…');
   // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js). A
   // shared sea's host gives the one its world is in (`given`): the two move together.
@@ -358,7 +360,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.area = area;
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, mob: opts.mob, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -438,7 +440,18 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   buildTelegraph();
   if (session.anchorDrillNote) status(session.anchorDrillNote, 'warning');
   else status(`${area.label}: ${area.scenario.objective ?? ''}`);
-  if (net) { setPhase('run'); pause(false); }
+  // What the bridge does from here is logged, for a rewind (js/rewind.js): a single-player run's only.
+  if (!net && !session.familiarise) recordInputs(session);
+  if (rewind && session.inputs) {
+    // The same run again up to the moment, with the same orders: she, the traffic, the judges and the record as they were.
+    replayInputs(session, rewind.log, rewind.step);
+    session.runs = rewind.runs;
+    session.branchAt = session.time;
+    session.record.event(session.time, 'note', `Rewound to ${clock(session.time)}: the run goes on from here.`);
+    setPhase('run');
+    pause(true);
+    status(`Rewound to ${clock(session.time)}, paused: you have the conn. Resume when ready.`, 'warning');
+  } else if (net) { setPhase('run'); pause(false); }
   else if (session.familiarise) { setPhase('familiarise'); pause(false); }
   else if (brief) { setPhase('planning'); pause(true); showBriefing(); }
   else { setPhase('run'); pause(false); }
@@ -530,6 +543,7 @@ function bindExercise() {
   for (const b of document.querySelectorAll('[data-voyage-export]')) b.addEventListener('click', () => exportVoyage(b.dataset.voyageExport));
   for (const b of document.querySelectorAll('[data-vdr-export]')) b.addEventListener('click', () => exportVdr(b.dataset.vdrExport));
   $('#btn-again').addEventListener('click', async () => { if (app.net) return; app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
+  $('#btn-rewind').addEventListener('click', () => rewindRun());
   bindReplay();
 }
 
@@ -1903,6 +1917,10 @@ function conditions(session, targets) {
     if (t.announce) {
       out.push({ id: `new-tt${t.kind === 'tt' ? t.number : t.tt}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
+    // An AIS-SART received: survivors within VHF reach. A warning while it is received.
+    if (t.sart && t.state !== 'lost') {
+      out.push({ id: `sart-${t.mmsi}`, level: 'warning', text: `AIS-SART active: MMSI ${t.mmsi}, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
+    }
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
       out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
@@ -2296,7 +2314,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3733,6 +3751,21 @@ async function exportVoyage(kind) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/** A single-player run can go back: not the Mediterranean's, whose chart tiles come over the network as she nears them. */
+const canRewind = (s) => !!s?.inputs && !app.net && !s.familiarise && s.area.id !== 'med' && (s.result?.time ?? s.time) > 0;
+
+/** Rewind (js/rewind.js): the same run made again up to `backS` before its end, and on live from there. */
+async function rewindRun(backS = REWIND_GUIDE.backS) {
+  const s = app.session;
+  if (!canRewind(s)) return;
+  const step = rewindStep(s.result?.time ?? s.time, backS);
+  const runs = keepRuns(s, s.branchAt == null ? 'First run' : `Rewound at ${clock(s.branchAt)}`);
+  app.debriefPaused = null;
+  $('#result').close();
+  status('Rewinding…');
+  await startSession(app.opts, { rewind: { log: s.inputs.log, step, runs } });
+}
+
 /** The debrief: what happened, the criteria, the encounters, and the replay to go back over it. */
 function showDebrief() {
   const s = app.session;
@@ -3774,6 +3807,13 @@ function showDebrief() {
   slider.min = String(Math.floor(kept));
   slider.max = String(Math.ceil(s.record.duration));
   showVoyageLog(s);
+  // The runs before a rewind, each with how it ended, and this one.
+  const runs = s.runs ?? [];
+  $('#runs-sec').hidden = !runs.length;
+  const runRow = (r, label, i) => `<tr data-run="${i}"><td><span class="run-swatch" data-run="${i}"></span></td><th scope="row">${esc(label)}</th><td>${esc(!r.result ? 'Under way' : r.result.kind === 'success' ? 'Made it' : r.result.kind[0].toUpperCase() + r.result.kind.slice(1))}</td><td>${Number.isFinite(r.stats.closest) ? `${(r.stats.closest / NM).toFixed(2)} NM` : '—'}</td></tr>`;
+  $('#runs tbody').innerHTML = runs.length ? [...runs.map((r, i) => runRow(r, r.label, i)), runRow(s, `This run, from ${clock(s.branchAt ?? 0)}`, 'now')].join('') : '';
+  $('#btn-rewind').hidden = !canRewind(s);
+  $('#btn-rewind').textContent = `Rewind ${Math.round(REWIND_GUIDE.backS / 60)} min`;
   if (!dlg.open) dlg.showModal();
   replay.view = null;
   setReplayTime(s.record.duration);
@@ -3792,7 +3832,7 @@ function setReplayTime(t) {
   $('#replay-time').value = String(Math.round(v));
   $('#replay-clock').textContent = clock(v);
   replay.t = v;
-  replay.view = drawReplay($('#replay-canvas'), { area: s.area, record: s.record, t: v, route: app.ecdis.state.plan.route, view: replay.view, own: s.own.spec });
+  replay.view = drawReplay($('#replay-canvas'), { area: s.area, record: s.record, t: v, route: app.ecdis.state.plan.route, view: replay.view, own: s.own.spec, runs: s.runs ?? null });
 }
 
 function playReplay(on) {

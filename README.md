@@ -129,6 +129,23 @@ stream sets her bow and her stern by different amounts, as across a strait's cur
 the water. The turn the wind and the stream give her is held to a quarter of her rate of turn at full
 rudder, so the helm can always hold her at speed. At anchor, the anchor's own model takes over.
 
+New session's **Hull model** puts a ship of 80 m and over on a 3-DOF MMG model (`js/mmg.js`, after
+Yasukawa & Yoshimura 2015). Surge, sway and yaw come from the hull's forces, the screw's thrust and the
+rudder's lift, with the published KVLCC2 coefficients scaled to her length, beam, draught and block
+coefficient. In a hard-over turn she drifts with her stern outside her track and loses about half her
+speed. A kick ahead steers her from rest through the screw race, and with no way and no engine the
+rudder does nothing. A full tanker answers slower and overshoots more on a zig-zag than a container
+ship. The wind and the stream act as forces on the same model. The wheelhouse poster and the stopping
+distance are run on the model she is on. Smaller craft, and the default, keep the steering model.
+
+The sea comes from the wind (`js/sea-waves.js`). A Pierson–Moskowitz spectrum for the wind speed gives
+the significant height and the peak period of a fully developed sea: about 0.2 m in 6 kn, 1.5 m in
+16 kn and 4.7 m with an 11 s peak in 28 kn. The spectrum is cut into four bands of equal energy, one
+wave each, spread about the wind's direction, so the crests come from windward and the longest swell
+runs with the wind. The water, her pitch, heave and roll, the floats and buoys, and the rain's veil and
+spray all ride the same four waves. Lite FX draws the two longest. Bands too short for the water's grid
+are lengthened to 30 m, their height kept.
+
 ## Controls
 
 | Key | Action |
@@ -770,6 +787,16 @@ A-I/12 asks of simulator training.
   the run: scrub the timeline, play it back, or jump to an alert, the closest
   approach, the least clearance or the end. **Run again** repeats the run with
   the same seed.
+- **Rewind.** In a single-player run, **Rewind 3 min** in the debrief takes
+  the run back three minutes before its end (or before now) and gives you the
+  conn there, paused. The run is made again from its seed with every order
+  and action the bridge gave up to that moment (`js/rewind.js`), so she, the
+  traffic, the judges and the record stand exactly as they stood. The run
+  before is kept: the debrief lists each run with how it ended and its
+  closest ship, and the replay draws the earlier tracks under this one, each
+  ending at a cross. Not in multiplayer, where the other ships run on the
+  host's clock, nor in the Mediterranean passage, whose chart tiles come over
+  the network as she nears them.
 - **VDR and bell book.** In the debrief, **Export VDR (JSON)** saves the run
   the way a voyage data recorder would keep it, in UTC: position, heading, STW
   and SOG, helm order and rudder, steering mode, engine order, UKC, the ships
@@ -909,18 +936,27 @@ trainee on her own bridge and every ship in the others' traffic.
   course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
 - **Drifting objects.** Under the targets, *Put in the sea* a floating
   container awash, a life raft, a life raft with its radar SART switched on,
-  drifting wreckage, a debris field (five pieces of wreckage within 120 m),
+  a life raft with an AIS-SART switched on, drifting wreckage, a debris field (five pieces of wreckage within 120 m),
   an oil slick, a new wreck with its emergency wreck marking buoy, a fog bank
   or a squall, where the next click on the overview
   says (in water, 150 m from every ship; at most sixteen). The
   host drifts each with the current and, by how much of it stands out of the
   water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
   IAMSAR Vol II leeway). Every ship has it with the snapshots: a weak, low
-  echo on the radar and the object in the 3D window; no AIS, not on the chart.
+  echo on the radar and the object in the 3D window. None is on the chart, and
+  none has AIS except an AIS-SART.
   A SART answers every X-band radar within its reach (its radio horizon from
   a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
   its bearing, the first just beyond it; within about a mile its replies come
   as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
+  An AIS-SART does not answer the radar. Once a minute it sends a position
+  report with the status "AIS-SART active" and the text SART ACTIVE
+  (IEC 61097-14), from an antenna about a metre up. Every AIS in VHF reach
+  receives it under its own MMSI (970…). It is shown activated from the first
+  report and cannot be put to sleep. On the radar and the ECDIS its symbol is
+  a red circle with a cross in it, and its course and speed are its drift.
+  While it is received, it raises the warning "AIS-SART active" with its
+  bearing and range. Five minutes without a report and it is lost.
   The wreck lies on the bottom with 6 m of water over it: no echo, nothing
   to see, and only a ship drawing more strikes it. Its buoy (IALA) is a
   pillar in blue and yellow vertical stripes with a yellow upright cross,
@@ -1146,6 +1182,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/sim.js` | Session: fixed 0.25 s steps, own ship, traffic, results, the run's recording (no DOM) |
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
+| `js/rewind.js` | Rewind: the bridge's inputs logged, and a run made again from its seed up to a moment (no DOM) |
+| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search; sources in `docs/SAR.md` (no DOM) |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |

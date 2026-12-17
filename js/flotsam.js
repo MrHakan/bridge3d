@@ -5,11 +5,12 @@
    stands out of the water, the wind (leeway); every station has them with
    the snapshots. On each station: a weak, low echo on the radar, the object
    in the 3D window, and a strike on her own hull in the record and the
-   debrief. No AIS, not on the chart. DOM-free.
+   debrief. Not on the chart, and no AIS but an AIS-SART's. DOM-free.
 
    · FLOTSAM_KINDS / FLOTSAM_GUIDE
    · createFlotsam()      – the host's list: add, remove, step
    · flotsamEchoes()      – radar point targets
+   · createAisSarts()     – the AIS-SARTs among them as transmitters for js/ais.js
    · createFlotsamWatch() – a station's strikes on her own hull
    · flotsamRows()        – the debrief row
    ========================================================================== */
@@ -41,7 +42,11 @@ export const FLOTSAM_KINDS = Object.freeze({
   // move with the wind alone (`air`: no current). A fog bank: fog, about 0.3 nm. A squall: heavy rain
   // (0.8 nm, rain clutter all through it on the radar) and gusts of `gustKn` more wind.
   fogbank: { code: 7, label: 'Fog bank (2 nm by 1.5 nm)', L: 3704, B: 2778, height: 0, rcs: 0, leeway: 0.6, air: true, cell: { visibility: 'fog', name: 'a fog bank' } },
-  squall: { code: 8, label: 'Squall (1.5 nm across)', L: 2778, B: 2400, height: 0, rcs: 0, leeway: 0.8, air: true, cell: { precip: 'heavy', gustKn: 20, name: 'a squall' } }
+  squall: { code: 8, label: 'Squall (1.5 nm across)', L: 2778, B: 2400, height: 0, rcs: 0, leeway: 0.8, air: true, cell: { precip: 'heavy', gustKn: 20, name: 'a squall' } },
+  // A life raft with an AIS-SART switched on: position reports with the status "AIS-SART active" and the
+  // text SART ACTIVE once a minute (IEC 61097-14), its own symbol on every AIS display in reach. No reply
+  // to the radar: the 12 dots are a radar SART's.
+  aissart: { code: 9, label: 'Life raft with an AIS-SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', aisSart: true }
 });
 /**
  * The weather cell (fog bank or squall) round (e, n), the squall first where they overlap; null. Each
@@ -155,6 +160,52 @@ export function createFlotsam({ water = () => true } = {}) {
         // A slow yaw, so a container's long side turns about (not a slick or a weather cell).
         if (k.L < 50) o.heading = (o.heading + dt * 0.4) % 360;
       }
+    }
+  };
+}
+
+/** An AIS-SART's MMSI: 970, the maker's two digits (the exercise's 01), and a number of four (ITU-R M.585). */
+export const aisSartMmsi = (id) => 970010000 + (id % 10000);
+
+/**
+ * The AIS-SARTs among the objects as transmitters for js/ais.js: no hull, an antenna about a metre up,
+ * their course and speed over the ground from their own GNSS (the last minute's drift; a station has
+ * only the positions the snapshots bring). `with(ships, list, time)`: the ships, and the AIS-SARTs
+ * after them (the same array when there are none).
+ */
+export function createAisSarts() {
+  const units = new Map(), out = [];
+  return {
+    /** Each AIS-SART's transmitter, by the object's id (positions to move when the frame moves). */
+    units,
+    with(ships, list, time) {
+      if (!list?.length || !list.some((o) => FLOTSAM_KINDS[o.kind]?.aisSart)) return ships;
+      out.length = 0;
+      for (const s of ships) out.push(s);
+      for (const o of list) {
+        if (!FLOTSAM_KINDS[o.kind]?.aisSart) continue;
+        let u = units.get(o.id);
+        if (!u) {
+          const mmsi = aisSartMmsi(o.id);
+          u = {
+            id: 4e9 + o.id, e: o.e, n: o.n, heading: 0, speed: 0, alive: true, status: 'sart', aisSart: true,
+            spec: { type: 'SART', name: 'SART ACTIVE', L: 1, B: 1, D: 1, T: 0, antennaM: 1 },
+            ais: { mmsi, cls: 'SART', callsign: '', name: 'SART ACTIVE', type: 'SART', dims: { a: 0.5, b: 0.5, c: 0.5, d: 0.5 }, length: 1, beam: 1, draught: null, hasHeading: false, hasRot: false, sart: true },
+            fix: { e: o.e, n: o.n, t: time }
+          };
+          units.set(o.id, u);
+        }
+        u.e = o.e; u.n = o.n;
+        const dt = time - u.fix.t;
+        if (dt >= 60) {
+          const ve = (o.e - u.fix.e) / dt, vn = (o.n - u.fix.n) / dt;
+          u.speed = Math.hypot(ve, vn);
+          u.heading = u.speed > 0.01 ? ((Math.atan2(ve, vn) / RAD) + 360) % 360 : u.heading;
+          u.fix = { e: o.e, n: o.n, t: time };
+        }
+        out.push(u);
+      }
+      return out;
     }
   };
 }

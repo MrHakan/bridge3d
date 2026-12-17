@@ -17,6 +17,7 @@ import { insideRings } from './chart/grid.js';
 import { laneRoute } from './route.js';
 import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createWindage } from './windage.js';
+import { createMmg, mmgApplies } from './mmg.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
@@ -32,7 +33,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
-import { createFlotsamWatch, cellAt, FLOTSAM_KINDS } from './flotsam.js';
+import { createFlotsamWatch, createAisSarts, cellAt, FLOTSAM_KINDS } from './flotsam.js';
 import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
@@ -82,7 +83,10 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+/** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
+ *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
+export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
 /** The man overboard drill: off, or someone goes over the side during the run (js/mob.js). */
 export const MOB_DRILLS = Object.freeze({ off: 'Off', drill: 'On: someone goes over the side during the run' });
 /** The anchoring drill: off (the anchors are still there to use), or bring her up in a berth (js/anchor.js). */
@@ -202,6 +206,7 @@ export function createSession(area, opts = {}) {
   if (o.net?.seat) Object.assign(o, { ship: o.net.seat.ship, loading: o.net.seat.loading, familiarise: false });
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
+  if (!Object.hasOwn(HULL_MODELS, o.hull)) o.hull = SESSION_DEFAULTS.hull;
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   const scenario = area.scenario;
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
@@ -258,6 +263,10 @@ export function createSession(area, opts = {}) {
   };
   const windOn = scenario.leeway !== false;
   const windage = createWindage(spec, keel);
+  // Her hull model (HULL_MODELS); `trial` makes a fresh one for a trial on a copy of her (the poster, the
+  // stopping distance).
+  const mmg = o.hull === 'mmg' && mmgApplies(spec) ? createMmg(spec, keel) : null;
+  const hull = { model: mmg ? 'mmg' : 'steering', mmg, trial: mmg ? () => createMmg(spec, keel).step : null };
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
   // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
   // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
@@ -302,7 +311,7 @@ export function createSession(area, opts = {}) {
   const s = {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull,
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -552,6 +561,7 @@ export function createSession(area, opts = {}) {
   // snapshots, or the host's own world's; her watch on her hull.
   s.flotsam = [];
   s.flotsamWatch = createFlotsamWatch({ record: s.familiarise ? null : s.record });
+  const aisSarts = createAisSarts();
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
     hazard: navWarn ? besideRoute(area, scenario, own, navAhead, seed) : null,
@@ -709,8 +719,14 @@ export function createSession(area, opts = {}) {
     s.faults.before(dt);
     const anchored = s.anchors.anchors.port.state !== 'stowed' || s.anchors.anchors.stbd.state !== 'stowed';
     own.env.leeway = windOn && anchored;
-    stepOwnShip(own, dt);
-    if (windOn && !anchored) windage.step(dt, own, own.env, own.handling);
+    if (mmg) {
+      // The wind and the stream's shear as forces on the hull model (at anchor js/anchor.js has her).
+      own.external = windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null;
+      mmg.step(own, dt);
+    } else {
+      stepOwnShip(own, dt);
+      if (windOn && !anchored) windage.step(dt, own, own.env, own.handling);
+    }
     s.faults.after(dt);
     s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
@@ -732,13 +748,13 @@ export function createSession(area, opts = {}) {
       if (!s.familiarise) s.record.event(s.time, 'note', s.vis.restricted ? `Visibility closing in: under ${FOG_GUIDE.restrictedNm} nm.` : 'Visibility clear again.');
     }
     s.fog.step(dt, {
-      time: s.time, own, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM, bridged: net?.bridged,
+      time: s.time, own, trial: hull.trial, ships: traffic.ships, restricted: s.vis.restricted, visM: s.vis.nm * NM, bridged: net?.bridged,
       riskCpa: s.vis.restricted && (scenario.narrowAt ? scenario.narrowAt(own.e, own.n) : scenario.narrow) ? 250 : 926
     });
     // The fleet's craft beyond the traffic (Tier B) carry AIS and show on the radar like any other.
     const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
-    // The stow nets' marker buoys on AIS show as craft: Class B, no hull.
-    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
+    // The stow nets' marker buoys on AIS show as craft: Class B, no hull; the AIS-SARTs in the sea after them.
+    ais.step(s.time, own, aisSarts.with(agents ? agents.withMarkers(seen) : seen, s.flotsam, s.time));
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
@@ -860,7 +876,7 @@ export function createSession(area, opts = {}) {
     tideClock.t = s.time + (net?.t0 ?? 0);
     s.vis.step(s.time);
     const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
-    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
+    ais.step(s.time, own, aisSarts.with(agents ? agents.withMarkers(seen) : seen, s.flotsam, s.time));
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
@@ -1015,7 +1031,7 @@ export function createSession(area, opts = {}) {
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, aisSarts.units, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     s.faults.rebase(T);
     scenario.rebase?.(T, to);

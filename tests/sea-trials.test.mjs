@@ -7,27 +7,29 @@ import assert from 'node:assert/strict';
 import { OWN_SHIPS } from '../js/fleet.js';
 import { makeShipSpec, createOwnShip, stepOwnShip, mulberry32 } from '../js/colreg/sim-core.js';
 import { loadingCondition, rollPeriod } from '../js/keel.js';
+import { createMmg, mmgApplies } from '../js/mmg.js';
 
 const DT = 0.25;
 const norm180 = (d) => ((d % 360) + 540) % 360 - 180;
 
-/** Her own ship at a steady full ahead on 000°, at the origin. */
-function approach(def) {
+/** Her own ship at a steady full ahead on 000°, at the origin, on the steering model or the MMG one (`trial`). */
+function approach(def, model = 'steering') {
   const spec = makeShipSpec(def.type, mulberry32(7), { L: def.L });
   const st = createOwnShip(spec, { e: 0, n: 0, heading: 0, telegraph: 4 });
   st.helm = 0;
-  for (let t = 0; t < 900; t += DT) stepOwnShip(st, DT);
+  st.trial = model === 'mmg' ? createMmg(spec, loadingCondition(spec, 'loaded')).step : stepOwnShip;
+  for (let t = 0; t < 1500; t += DT) st.trial(st, DT);
   Object.assign(st, { e: 0, n: 0, heading: 0 });
   return st;
 }
 
 /** 35° to starboard: advance at 90° of turn and tactical diameter at 180°, in her lengths. */
-function turningCircle(def) {
-  const st = approach(def), L = st.spec.L;
+function turningCircle(def, model) {
+  const st = approach(def, model), L = st.spec.L;
   st.helm = 35;
   let advance = null, tactical = null, turned = 0, last = 0;
   for (let t = 0; t < 3600 && tactical === null; t += DT) {
-    stepOwnShip(st, DT);
+    st.trial(st, DT);
     turned += norm180(st.heading - last);
     last = st.heading;
     if (advance === null && turned >= 90) advance = st.n / L;
@@ -37,12 +39,12 @@ function turningCircle(def) {
 }
 
 /** Full astern from full ahead: the track reach (her lengths) until she stops. */
-function crashStop(def) {
-  const st = approach(def), L = st.spec.L;
+function crashStop(def, model) {
+  const st = approach(def, model), L = st.spec.L;
   st.telegraph = -3;
   let reach = 0, e = st.e, n = st.n;
   for (let t = 0; t < 7200 && st.speed > 0; t += DT) {
-    stepOwnShip(st, DT);
+    st.trial(st, DT);
     reach += Math.hypot(st.e - e, st.n - n);
     e = st.e; n = st.n;
   }
@@ -50,13 +52,13 @@ function crashStop(def) {
 }
 
 /** A zig-zag of `a`° rudder at `a`° of heading: the first two overshoots (°) and her L/V (s). */
-function zigZag(def, a) {
-  const st = approach(def), LV = st.spec.L / st.speed;
+function zigZag(def, a, model) {
+  const st = approach(def, model), LV = st.spec.L / st.speed;
   const over = [];
   let side = 1, checks = 0, hd = 0, peak = 0, last = 0;
   st.helm = a;
   for (let t = 0; t < 3600 && over.length < 2; t += DT) {
-    stepOwnShip(st, DT);
+    st.trial(st, DT);
     hd += norm180(st.heading - last);
     last = st.heading;
     if (checks > 0) peak = side < 0 ? Math.max(peak, hd) : Math.min(peak, hd);
@@ -74,10 +76,12 @@ function zigZag(def, a) {
 const firstOver10 = (LV) => (LV < 10 ? 10 : LV >= 30 ? 20 : 5 + LV / 2);
 const secondOver10 = (LV) => (LV < 10 ? 25 : LV >= 30 ? 40 : 17.5 + 0.75 * LV);
 
-for (const [id, def] of Object.entries(OWN_SHIPS)) {
+const TRIALS = Object.entries(OWN_SHIPS).flatMap(([id, def]) => [[id, def, 'steering'],
+  ...(mmgApplies(makeShipSpec(def.type, mulberry32(7), { L: def.L })) ? [[id, def, 'mmg']] : [])]);
+for (const [id, def, model] of TRIALS) {
   const imo = def.L >= 100;
-  test(`sea trials: ${id} (${def.L} m)${imo ? ', within the IMO manoeuvring standards' : ', turns and stops'}`, () => {
-    const turn = turningCircle(def), stop = crashStop(def), z10 = zigZag(def, 10), z20 = zigZag(def, 20);
+  test(`sea trials: ${id} (${def.L} m${model === 'mmg' ? ', MMG' : ''})${imo ? ', within the IMO manoeuvring standards' : ', turns and stops'}`, () => {
+    const turn = turningCircle(def, model), stop = crashStop(def, model), z10 = zigZag(def, 10, model), z20 = zigZag(def, 20, model);
     const told = `advance ${turn.advance?.toFixed(2)} L, tactical ${turn.tactical?.toFixed(2)} L, stop ${stop.toFixed(1)} L, L/V ${z10.LV.toFixed(1)} s, 10/10 ${z10.over.map((v) => v.toFixed(1)).join('/')}°, 20/20 ${z20.over.map((v) => v.toFixed(1)).join('/')}°`;
     assert.ok(turn.tactical !== null && z10.over.length === 2 && z20.over.length === 2, told);
     // Every ship overshoots a little: the rudder takes her past the check before the counter-rudder bites.
