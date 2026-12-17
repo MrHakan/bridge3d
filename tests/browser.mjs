@@ -1036,6 +1036,47 @@ try {
   });
 
   group = 2;
+
+  await step('telegraph handle: held and pulled it goes one detent at a time; let go, the order is set; a short pull stays', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
+    await ready(page);
+    await page.evaluate(() => bridge3d.session.setTelegraph(0));
+    const lever = page.locator('#tg-lever');
+    await lever.scrollIntoViewIfNeeded();
+    const r = await lever.boundingBox();
+    const x = (i) => r.x + 9 + (r.width - 18) * i / 7, y = r.y + r.height / 2;
+    await page.evaluate(() => {
+      const el = document.querySelector('#tg-lever');
+      window.tgSeen = [];
+      new MutationObserver(() => { if (window.tgSeen.at(-1) !== el.dataset.order) window.tgSeen.push(el.dataset.order); })
+        .observe(el, { attributes: true, attributeFilter: ['data-order'] });
+    });
+    // From STOP, pulled at once to the far right: it goes through every ahead order, one at a time.
+    await page.mouse.move(x(3), y);
+    await page.mouse.down();
+    await page.mouse.move(x(7) + 30, y, { steps: 2 });
+    await page.waitForFunction(() => window.tgSeen.at(-1) === '4', null, { timeout: T(5000) })
+      .catch(async (e) => { throw new Error(`${e.message}; seen ${await page.evaluate(() => window.tgSeen.join(','))}`); });
+    assert.deepEqual(await page.evaluate(() => window.tgSeen), ['0', '1', '2', '3', '4']);
+    assert.equal(await page.textContent('#c-engine'), 'Full ahead?');
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), 0, 'not set while held');
+    await page.mouse.up();
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 4 && document.querySelector('#c-engine').textContent === 'Full ahead', null, { timeout: T(5000) });
+    // A short pull (under the detent's hold) and let go: still full ahead.
+    await page.waitForFunction(() => !document.querySelector('#tg-lever').classList.contains('tg-held'), null, { timeout: T(2000) });
+    await page.mouse.move(x(7), y);
+    await page.mouse.down();
+    await page.mouse.move(x(6.6), y, { steps: 3 });
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), 4);
+    // The buttons still set it, and the handle follows.
+    await page.click('#telegraph [data-order="-2"]');
+    await page.waitForFunction(() => {
+      const h = document.querySelector('#tg-lever .tg-handle').getBoundingClientRect(), l = document.querySelector('#tg-lever').getBoundingClientRect();
+      return Math.abs(h.left + h.width / 2 - (l.left + 9 + (l.width - 18) * 1 / 7)) < 2;
+    }, null, { timeout: T(5000) });
+  });
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });

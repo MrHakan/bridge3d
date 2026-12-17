@@ -20,6 +20,7 @@ import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
+import { createTelegraphLever } from './telegraph-lever.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
@@ -67,7 +68,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.40.0';
+export const APP_VERSION = '0.41.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -762,6 +763,16 @@ function setLayout(name) {
 function buildTelegraph() {
   const box = $('#telegraph');
   box.innerHTML = [...TELEGRAPH].reverse().map((t) => `<button type="button" data-order="${t.order}" aria-pressed="false" title="${esc(t.label)}">${esc(t.short)}</button>`).join('');
+  // The handle: astern to the left, ahead to the right. While it is held, the label shows the order it is in.
+  app.lever = createTelegraphLever($('#tg-lever'), {
+    orders: TELEGRAPH,
+    current: () => app.session?.own.telegraph ?? 0,
+    set: (order) => { if (crewGate('engine')) app.session?.setTelegraph(order); },
+    pending: (order) => {
+      $('#tg-lever').dataset.order = order ?? '';
+      if (order !== null) $('#c-engine').textContent = `${telegraphEntry(order).label}?`;
+    }
+  });
 }
 
 function bindConning() {
@@ -3416,13 +3427,14 @@ function updateConning(s, list) {
   set('c-draft', `${sen.draftFwd.toFixed(1)}/${sen.draftAft.toFixed(1)} m`);
   set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
-  set('c-engine', telegraphEntry(sen.telegraph).label);
+  if (!app.lever?.held) set('c-engine', telegraphEntry(sen.telegraph).label);
   set('c-fog', PROGRAMMES[s.fog.programme].label);
   for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
   updateSoundRx(s);
   set('sim-time', clock(s.time));
   set('btn-warp', `×${WARPS[s.warpIndex]}`);
   for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
+  app.lever?.sync();
   const helm = $('#helm');
   if (helm.ownerDocument.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
   $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));

@@ -2199,6 +2199,45 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 /* Engine Order Telegraph */
 .telegraph-block { display: flex; flex-direction: column; }
 
+/* The telegraph handle (js/telegraph-lever.js): a slot with a detent per order, astern left, ahead right. */
+.tg-lever {
+  position: relative;
+  height: 26px;
+  margin-top: 5px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.tg-lever.tg-held { cursor: grabbing; }
+.tg-slot {
+  position: absolute;
+  left: 6px; right: 6px; top: 11px;
+  height: 4px;
+  background: #050607;
+  border: 1px solid #2d2e30;
+  border-radius: 2px;
+}
+.tg-tick {
+  position: absolute;
+  top: 4px;
+  width: 1px; height: 18px;
+  margin-left: -0.5px;
+  background: #3a3b3e;
+}
+.tg-tick.tg-stop { width: 2px; margin-left: -1px; background: #b58934; }
+.tg-handle {
+  position: absolute;
+  top: 1px;
+  width: 14px; height: 24px;
+  margin-left: -7px;
+  background: #4a4c50;
+  border: 1px solid #6b6e73;
+  border-top-color: #8c9096;
+  border-radius: 3px;
+  will-change: left;
+}
+.tg-lever.tg-held .tg-handle { background: #5a5d62; border-color: var(--caution); }
+
 /* Fog signals and sound reception (M10): a narrow column after the telegraph */
 .fog-block {
   background: var(--well);
