@@ -285,6 +285,15 @@ propeller off him. The boat picks him up and takes him ashore, and the debrief
 marks the lee, the pilot embarked and the stop. The ladder goes on the lee side
 (SOLAS V/23, IMO A.1045(27)); the speeds and the times are the exercise's.
 
+The boat is a pilot vessel in the traffic (on the radar, the AIS and in the 3D
+window) and finds its own way: it runs for where it meets her (a lead point
+from her course and speed), round land and water under 3 m deep with 30 m to
+spare (a path over the chart, pulled into straight legs), and when the ladder
+moves to her other side it goes down its side and round her stern, never across
+her bow. While it stands by, closes or lies alongside, it is not a collision and
+not an encounter in the debrief; elsewhere it is a ship like any other. (In a
+multiplayer exercise the boat stays each station's own.)
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)

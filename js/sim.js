@@ -6,7 +6,7 @@
    ========================================================================== */
 
 import {
-  KN, NM, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName,
+  KN, NM, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName, entity,
   colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
@@ -76,6 +76,8 @@ export const DENSITIES = Object.freeze(['light', 'moderate', 'heavy']);
 export const AREA_GUIDE = Object.freeze({ offChartS: 180, laneM: 1200 });
 /** The ends of a run the instructor can put her back from, at a start (a multiplayer respawn). */
 export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
+/** The pilot boat's water: this deep (m) and more, this far (m) off land and shallows (a launch's draught and room). */
+export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' });
@@ -576,10 +578,35 @@ export function createSession(area, opts = {}) {
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result
   });
   // Pilot boarding: the pilot boat comes out to her (the drill) and calls on the channel her set is on.
+  // The boat finds its way through water this deep (m) and more, this far (m) off land and shallows.
+  const boatWet = (e, n) => !scenario.isLand(e, n) && seabed(e, n) < -PILOT_BOAT_DEPTH_M;
+  const R = PILOT_BOAT_CLEAR_M;
   s.pilot = createPilot({
     seed, drill: o.pilot === 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time,
-    say: (text) => { s.dsc.hear('PILOT BOAT', text, { ch: s.dsc.channel }); }
+    say: (text) => { s.dsc.hear('PILOT BOAT', text, { ch: s.dsc.channel }); },
+    water: (e, n) => boatWet(e, n) && boatWet(e + R, n) && boatWet(e - R, n) && boatWet(e, n + R) && boatWet(e, n - R)
   });
+  // The pilot boat in the traffic while it is out, so the radar, the AIS and the 3D window have it: a
+  // vessel the drill steers ('helmed'). (In a multiplayer exercise the host's traffic is everyone's: the
+  // boat stays the drill's own there.)
+  let pilotShip = null;
+  function pilotBoatSync() {
+    const b = s.pilot.boat;
+    if (net || !b.shown) {
+      if (pilotShip) { traffic.remove(pilotShip.id); pilotShip = null; }
+      return;
+    }
+    if (!pilotShip) {
+      pilotShip = traffic.add(entity('pilot', mulberry32(seed ^ 0x9b07), { mode: 'helmed', status: 'pilot', e: b.e, n: b.n, heading: b.heading, speedKn: b.speed / KN }));
+      Object.assign(pilotShip, { route: null, avoid: null, rot: 0, drift: [0, 0], pilotBoat: true });
+    }
+    pilotShip.rot = (((b.heading - pilotShip.heading) % 360 + 540) % 360 - 180) / Math.max(dtLast, 1e-3);
+    pilotShip.e = b.e; pilotShip.n = b.n; pilotShip.heading = b.heading;
+    pilotShip.speed = pilotShip.targetSpeed = b.speed;
+  }
+  let dtLast = 0.1;
+  /** The pilot boat by her side (standing by, closing or alongside, or by the pilot in the water): not a collision. */
+  const boatWorking = (t) => t.pilotBoat && (s.pilot.boat.by || s.pilot.state === 'alongside' || s.pilot.state === 'fell');
   let wasRestricted = s.vis.restricted;
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
@@ -687,11 +714,14 @@ export function createSession(area, opts = {}) {
       // At anchor she is neither the give-way nor the stand-on vessel: no encounter opens, and those
       // open when she was brought up close ungraded.
       if (own.status === 'anchored') closeAtAnchor(s.encounters, s.record, s.time);
-      else trackEncounters(s.encounters, own, traffic.ships, s.time, assessContext());
+      // (The pilot boat works with her: no encounter.)
+      else trackEncounters(s.encounters, own, pilotShip ? traffic.ships.filter((t) => t !== pilotShip) : traffic.ships, s.time, assessContext());
     }
     s.record.sample(s, overGround(own)[1] / KN);
     s.fleetRules?.step(dt, own, seen, s.time, { restricted: s.vis.restricted });
     for (const t of traffic.ships) {
+      // The pilot boat comes alongside on purpose: no closest approach, and no collision while it works by her.
+      if (t.pilotBoat && (boatWorking(t) || !shipsCollide(own, t))) continue;
       const d = distance(own, t);
       if (d < s.stats.closest) { s.stats.closest = d; s.stats.closestAt = s.time; s.stats.closestName = t.spec.name; }
       // In a multiplayer exercise the host judges collisions between ships (s.strike), so two stations
@@ -748,6 +778,8 @@ export function createSession(area, opts = {}) {
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
     s.pilot.step(dt, s.time, { windFrom: own.env.windFrom, sea: o.sea });
+    dtLast = dt;
+    pilotBoatSync();
     const mob = s.mob.step(dt, s.time, own.env);
     if (mob) return finish(mob.kind, mob.text);
     // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost; not

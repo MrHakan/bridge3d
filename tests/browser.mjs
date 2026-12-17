@@ -3571,6 +3571,8 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.pilot.call()), true);
     await page.waitForFunction(() => /^Pilot boat: PILOT LADDER ON YOUR (PORT|STARBOARD) SIDE/.test(document.querySelector('#status').textContent), null, { timeout: T(10000) })
       .catch(async (e) => { throw new Error(`${e.message}; status: ${await page.textContent('#status')}`); });
+    // Out, it is a pilot vessel in the traffic (the radar and the AIS have it).
+    await page.waitForFunction(() => bridge3d.session.traffic.ships.some((t) => t.pilotBoat && t.spec.type === 'pilot' && t.status === 'pilot'), null, { timeout: T(5000) });
     // On the ladder with the sea on that side for longer than a moderate sea allows: at the speed asked, steady.
     await page.evaluate(() => {
       const s = bridge3d.session, p = s.pilot;

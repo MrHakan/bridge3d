@@ -10,9 +10,14 @@
    · seaOnSide()    – where the sea is for a side of her (−1 a full lee … 1 full on it)
    · createPilot()  – the drill, stepped on simulation time
    · pilotRows()    – the debrief's rows
+
+   The boat finds its own way (js/pilot-path.js): it runs for where it meets
+   her (a lead point from her course and speed), round land and shallows,
+   and changes side round her stern, never across her bow.
    ========================================================================== */
 
 import { mulberry32 } from './colreg/sim-core.js';
+import { interceptPoint, planPath, clearLine } from './pilot-path.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -59,7 +64,13 @@ export const PILOT_GUIDE = Object.freeze({
   /** Ready for the boat within this long of its call (s), or the debrief says she kept it waiting. */
   readyByS: 420,
   /** The boat runs off this long (s) once done, and is gone. */
-  leaveS: 150
+  leaveS: 150,
+  /** Its path: planned again this often (s) or when where it runs for moves this far (m); a waypoint is
+   *  passed this near (m). */
+  replanS: 12, replanM: 200, wpM: 40,
+  /** To change side it goes round her stern, this far (m) clear astern of her and off her side; within this
+   *  distance of her (m), never across her bow. */
+  sternM: 150, sternOffM: 60, bowRuleM: 1852
 });
 
 /**
@@ -85,11 +96,11 @@ export function seaWords(heading, seaFrom) {
  * the boat's call on the radio. `step(dt, time, env)` each tick: env { windFrom, sea } (the sea runs with the
  * wind; `sea` the setup's calm|moderate|rough).
  */
-export function createPilot({ seed, drill = false, own, record = null, clock = () => 0, say = () => {} }) {
+export function createPilot({ seed, drill = false, own, record = null, clock = () => 0, say = () => {}, water = null }) {
   const rng = mulberry32((seed ^ 0x9a1) >>> 0);
   const G = PILOT_GUIDE;
   const callAt = drill ? G.callS[0] + (G.callS[1] - G.callS[0]) * rng() : null;
-  const side = rng() < 0.5 ? 1 : -1;
+  let side = rng() < 0.5 ? 1 : -1;
   const note = (time, text) => record?.event(time, 'note', text);
   const p = {
     drill, callAt, side,
@@ -113,6 +124,8 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
     alongKn: null,
     lastSay: null,
     said: [],
+    /** The boat's planned way (waypoints, the last where it runs for), or null on a straight leg. */
+    path: null, pathAt: -Infinity, pathTo: null,
     /** The boat comes out now (an instructor's inject, or the drill's time). */
     call(time = clock()) {
       if (p.state !== 'idle') return false;
@@ -126,6 +139,23 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       b.speed = G.boatKn * KN;
       b.shown = true;
       speak(time, `${'PILOT BOAT'}: PILOT LADDER ON YOUR ${sideName(side).toUpperCase()} SIDE, ONE POINT FIVE METRES ABOVE THE WATER. MAKE A LEE ON YOUR ${sideName(side).toUpperCase()} SIDE, SPEED ${G.askKn} KNOTS, STEADY COURSE. COMING ALONGSIDE.`);
+      return true;
+    },
+    /**
+     * The ladder to her other side (the instructor's change, or the station's): a climb under way is
+     * stopped, and the boat goes round her stern to it.
+     */
+    setSide(to, time = clock()) {
+      to = to >= 0 ? 1 : -1;
+      if (to === side || p.state === 'idle' || p.state === 'aboard' || p.state === 'bridge' || p.state === 'fell' || p.state === 'picked') return false;
+      side = p.side = to;
+      if (p.state === 'alongside') { p.state = 'coming'; p.climb = 0; }
+      const b = p.boat;
+      b.by = false;
+      b.off = G.standM;
+      p.path = null;
+      note(time, `The pilot ladder moved to her ${sideName(side)} side.`);
+      speak(time, `PILOT BOAT: PILOT LADDER ON YOUR ${sideName(side).toUpperCase()} SIDE NOW. WE ARE COMING ROUND YOUR STERN.`);
       return true;
     },
     step(dt, time, env = {}) {
@@ -142,8 +172,8 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
         const stand = spot(G.standM);
         if (!b.by) {
           const d = Math.hypot(stand.e - b.e, stand.n - b.n);
-          if (d < 25) b.by = true;
-          else run(dt, stand, G.boatKn * KN);
+          if (d < 25) { b.by = true; p.path = null; }
+          else head(dt, approach(stand), G.boatKn * KN, time);
         }
         if (b.by) {
           b.off = ready ? Math.max(G.gapM, b.off - G.closeMs * dt) : Math.min(G.standM, b.off + G.closeMs * dt);
@@ -212,7 +242,15 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       }
       if (b.leaving !== null) {
         if (time - b.leaving >= G.leaveS) { b.gone = true; b.shown = false; }
-        else run(dt, null, G.boatKn * KN);
+        else {
+          // Off and away, turning from land or shallows ahead of it.
+          if (water && !clearLine(b, ahead(b.heading, 250), water)) {
+            for (const d of [30, -30, 60, -60, 90, -90, 135, -135, 180]) {
+              if (clearLine(b, ahead(b.heading + d, 250), water)) { b.heading = norm360(b.heading + Math.sign(d) * Math.min(Math.abs(d), 12 * dt)); break; }
+            }
+          }
+          run(dt, null, G.boatKn * KN);
+        }
       }
     }
   };
@@ -227,15 +265,62 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
     const b = p.boat, at = spot(b.off);
     b.e = at.e; b.n = at.n; b.heading = own.heading; b.speed = own.speed;
   }
-  /** The boat running towards `to` (or on its heading), turning at most 12°/s. */
-  function run(dt, to, v) {
+  /** A point `m` metres from the boat on bearing `brg`. */
+  function ahead(brg, m) {
+    const b = p.boat;
+    return { e: b.e + Math.sin(brg * RAD) * m, n: b.n + Math.cos(brg * RAD) * m };
+  }
+  /**
+   * Where the boat runs for, on its way to `stand` (off her ladder side): where it meets that point as she
+   * moves on; or, from her other side within a mile of her, down that side and round her stern first.
+   */
+  function approach(stand) {
+    const b = p.boat, h = own.heading * RAD, sh = Math.sin(h), ch = Math.cos(h);
+    const re = b.e - own.e, rn = b.n - own.n;
+    const along = re * sh + rn * ch, lat = re * ch - rn * sh, L = own.spec.L;
+    if (Math.sign(lat) !== side && Math.hypot(re, rn) < G.bowRuleM) {
+      // Down her side to clear astern of her, then across her wake there to the ladder side.
+      const back = -(L / 2 + G.sternM), clear = along < -(L / 2 + G.sternM * 0.8);
+      const out = (clear ? side : Math.sign(lat || -side)) * (own.spec.B / 2 + G.sternOffM);
+      // (Turning short, it turns away from her: `away` her side it is on.)
+      return { e: own.e + sh * back + ch * out, n: own.n + ch * back - sh * out, away: clear ? 0 : Math.sign(lat || -side) };
+    }
+    return interceptPoint(b, stand, sh * own.speed, ch * own.speed, G.boatKn * KN);
+  }
+  /**
+   * The boat on its way to `to` through the water it may use: on a straight leg while that is clear, else
+   * along a path round land and shallows (planned again as `to` moves).
+   */
+  function head(dt, to, v, time) {
+    if (!water) return run(dt, to, v);
+    const b = p.boat;
+    if (p.pathTo === null || time - p.pathAt >= G.replanS || Math.hypot(to.e - p.pathTo.e, to.n - p.pathTo.n) > G.replanM) {
+      p.path = clearLine(b, to, water) ? null : planPath(b, to, water);
+      p.pathAt = time;
+      p.pathTo = { e: to.e, n: to.n };
+    }
+    const path = p.path;
+    while (path && path.length > 1 && Math.hypot(path[0].e - b.e, path[0].n - b.n) < G.wpM) path.shift();
+    if (path && path.length > 1) run(dt, path[0], v, false);
+    else run(dt, to, v);
+  }
+  /** The turn (deg, signed) from the boat's head to `want`; a long turn (over 90°) made away from her side `away`. */
+  function turnTo(want, away) {
+    const b = p.boat, d = angleDelta(b.heading, want);
+    if (!away || Math.abs(d) <= 90) return d;
+    // Right (+) takes the boat to her own starboard: away from her when that is outboard of her.
+    const out = away * Math.sign(Math.cos((b.heading - own.heading) * RAD)) || away;
+    return Math.sign(d) === out ? d : out * (360 - Math.abs(d));
+  }
+  /** The boat running towards `to` (or on its heading), turning at most 12°/s; easing in near `to` when `ease`. */
+  function run(dt, to, v, ease = true) {
     const b = p.boat;
     if (to) {
       const want = norm360(Math.atan2(to.e - b.e, to.n - b.n) / RAD);
       const d = Math.hypot(to.e - b.e, to.n - b.n);
-      const turn = Math.max(-12 * dt, Math.min(12 * dt, angleDelta(b.heading, want)));
+      const turn = Math.max(-12 * dt, Math.min(12 * dt, turnTo(want, to.away ?? 0)));
       b.heading = norm360(b.heading + turn);
-      v = Math.min(v, Math.max(own.speed, d / 4));
+      if (ease) v = Math.min(v, Math.max(own.speed, d / 4));
     }
     b.speed = v;
     b.e += Math.sin(b.heading * RAD) * v * dt;
