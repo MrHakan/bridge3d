@@ -33,6 +33,7 @@ const APP_SHELL = [
   './js/view3d.js',
   './js/wheelhouse3d.js',
   './js/console-displays.js',
+  './js/bridge-gauges.js',
   './js/poster.js',
   './js/poster-view.js',
   './js/models3d.js',
