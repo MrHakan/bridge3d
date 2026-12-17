@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.37.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.38.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.37.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.38.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -485,6 +485,7 @@
       <header class="vhf-head"><h3>VHF · exercise channel</h3><button type="button" id="vhf-close" aria-label="Close the VHF">×</button></header>
       <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
       <form id="vhf-form" class="vhf-form">
+        <select id="vhf-marker" aria-label="VTS message marker" hidden></select>
         <select id="vhf-phrase" aria-label="SMCP phrase"></select>
         <input id="vhf-text" type="text" maxlength="240" autocomplete="off" placeholder="Your call" aria-label="Your call">
         <button type="submit" id="vhf-send" class="primary">Send</button>
@@ -614,6 +615,8 @@
         <div class="play-net">
           <label data-net hidden>Connection <select name="net"></select></label>
           <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
+          <label data-host hidden title="The instructor runs the exercise from a ship of his own, or as the VTS: a shore station with the traffic picture and the VHF, no ship">Take part as <select name="hostas"><option value="ship">Instructor, with a ship</option><option value="vts">VTS (shore, no ship)</option></select></label>
+          <label data-host-vts hidden title="The service the VTS gives (IMO A.1158(32)): the message markers it may use on the air">VTS service <select name="vtslevel"><option value="ins">Information</option><option value="nas" selected>Navigational assistance</option><option value="tos">Traffic organisation</option></select></label>
           <label data-join hidden title="Come aboard a ship already in the exercise as her helmsman or her officer of the watch">Join as <select name="crew"><option value="">Master of my own ship</option><option value="helm">Helmsman</option><option value="oow">Officer of the watch</option></select></label>
           <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
         </div>

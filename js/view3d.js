@@ -958,7 +958,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!movingFrame) updateCamera();
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
     const outside = !!mobCinematic?.active || !!watchedVisual();
-    ownVisual.built.group.visible = outside || !ownVisual.decked;
+    // (The VTS's shore seat has no ship of her own: only the bridge she looks from is drawn.)
+    ownVisual.built.group.visible = !session.shore && (outside || !ownVisual.decked);
     ownVisual.near.group.visible = !outside;
     ownVisual.cabin.group.visible = !outside && !binocularLook(look);
     if (!outside) ownVisual.near.setDaylight(dayMix);

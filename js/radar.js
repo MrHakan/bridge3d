@@ -907,7 +907,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Fine heading line and dashed stern line.
     const hd = (own.heading - up) * RAD;
     const hdSin = Math.sin(hd), hdCos = Math.cos(hd);
-    if (!state.hlOff) {
+    // (A shore radar, the VTS's, has no heading of her own: info.shore.)
+    if (!state.hlOff && !info.shore) {
       ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + hdSin * R, cy - hdCos * R); ctx.stroke();
       ctx.strokeStyle = P.stern; ctx.setLineDash(dashes.stern); ctx.lineWidth = 0.8 * dpr;

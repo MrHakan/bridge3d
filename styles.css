@@ -6881,6 +6881,8 @@ html[data-daylight="night"] .vhf-unread {
   color: var(--sheet-muted);
   cursor: pointer;
 }
+/* The VTS's shore seat: no ship, no conning (js/net/vts-seat.js). */
+html[data-vts="1"] #conning { display: none; }
 .vhf-form select:hover { border-color: var(--line-hi); color: var(--text); }
 .vhf-form input {
   min-width: 0;

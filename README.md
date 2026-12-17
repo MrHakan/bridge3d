@@ -818,6 +818,18 @@ trainee on her own bridge and every ship in the others' traffic.
   on from there (her debrief put away until it ends again), while a run ended
   by the exercise's end or her own *End* stays over. The instructor's own ship
   has *Move* and *Respawn* too.
+- **The instructor as the VTS.** *Take part as: VTS (shore, no ship)* when
+  hosting: the instructor has no ship (none in the traffic, no card, no crew,
+  no conning) and runs the exercise from the instructor station, the radar
+  and the ECDIS, watched from the middle of the chart (a shore radar: no
+  heading line, no own-ship symbol). On the air he is the area's VTS centre
+  (ISTANBUL VTS, CANAKKALE VTS, TANGIER TRAFFIC, DOVER COASTGUARD, VTIS WEST,
+  or plain VTS elsewhere) from a 60 m mast. *VTS service*
+  sets the message markers his calls may start with (IMO A.1158(32); SMCP
+  A.918(22); IALA G1132): *Information* (INFORMATION, WARNING, QUESTION,
+  ANSWER, REQUEST), *Navigational assistance* (and ADVICE), *Traffic
+  organisation* (and INSTRUCTION). The VHF has a marker list and VTS phrases
+  that say what to achieve, never a helm or engine order (IALA G1089).
 - **Target ships.** On the instructor station, *Place a target* with a type,
   a course and a speed, then a click on the overview puts her there (in water
   deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at

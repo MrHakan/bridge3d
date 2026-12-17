@@ -295,6 +295,8 @@ export function createSession(area, opts = {}) {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
+    /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
+    shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
     // (js/rebase.js). `frameRev` counts the moves; `onRebase` are told of each with its map.
     projection: area.projection, frameRev: 0, onRebase: [],
@@ -630,6 +632,7 @@ export function createSession(area, opts = {}) {
   }
 
   function stepOnce(dt) {
+    if (s.shore) return stepShore(dt);
     if (rebaseM && Math.hypot(own.e, own.n) > rebaseM) s.rebase(...s.projection.toLatLon(own.e, own.n));
     const e0 = own.e, n0 = own.n;
     remember(own);
@@ -758,6 +761,35 @@ export function createSession(area, opts = {}) {
     }
     // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
     if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
+    return null;
+  }
+
+  /**
+   * The VTS's watch from the shore (a multiplayer exercise's shore seat, `net.shore`): her ship stands
+   * where the VTS is, out of the traffic's world and of every rule; the traffic, her AIS and her radar
+   * picture run on, and the run ends only with the exercise.
+   */
+  function stepShore(dt) {
+    remember(own);
+    for (const t of traffic.ships) remember(t);
+    own.speed = 0; own.rot = 0;
+    // (No ship of hers for the traffic to keep clear of: only the trainees' helmed ships.)
+    traffic.step(dt, null, null);
+    agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
+    for (const t of traffic.ships) if (!t.pose0) remember(t);
+    nameShips();
+    s.time += dt;
+    tideClock.t = s.time + (net?.t0 ?? 0);
+    s.vis.step(s.time);
+    const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
+    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
+    s.scanClock += dt;
+    if (s.scanClock >= TT_GUIDE.scanS) {
+      s.scanClock -= TT_GUIDE.scanS;
+      s.plots = s.radarTx ? radarPlots(own, [...seen, ...marks, ...(agents?.markers ?? [])], { heightAt: area.sampleCovered, rng: plotRng, seaState: s.sea.chop / 2.4, rain: s.weather.rain }) : [];
+      tt.scan(s.time, s.plots, own);
+    }
+    s.record.sample(s, 0);
     return null;
   }
 

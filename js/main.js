@@ -58,7 +58,8 @@ import { createSatcPanel } from './gmdss/satc-panel.js';
 import { NAVTEX_DRILLS } from './gmdss/navtex.js';
 import { createNavtexPanel } from './gmdss/navtex-panel.js';
 import { DSC_DRILLS } from './gmdss/dsc.js';
-import { VTS_DRILLS, VTS_AREAS } from './vts.js';
+import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
+import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
@@ -66,10 +67,12 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.37.0';
+export const APP_VERSION = '0.38.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
+/** The VTS's displays (a shore seat, js/net/vts-seat.js). */
+const VTS_LAYOUTS = Object.freeze(['instructor', 'radar', 'ecdis']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = TARGET_GUIDE;
 
@@ -254,6 +257,8 @@ function buildSetup() {
     const play = f.elements.play.value;
     for (const el of f.querySelectorAll('[data-net]')) el.hidden = play === 'solo';
     for (const el of f.querySelectorAll('[data-join]')) el.hidden = play !== 'join';
+    for (const el of f.querySelectorAll('[data-host]')) el.hidden = play !== 'host';
+    $('[data-host-vts]', f).hidden = play !== 'host' || f.elements.hostas.value !== 'vts';
     for (const el of f.querySelectorAll('[data-exercise]')) el.hidden = play === 'join';
     for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
     // The VTS reports only where there is a VTS to report to.
@@ -405,7 +410,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.radar.clear();
   document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
   $('#area-name').textContent = area.label;
-  $('#ship-name').textContent = session.shipLabel;
+  $('#ship-name').textContent = session.shore ? 'VTS: shore station' : session.shipLabel;
   if (app.view3d) {
     app.view3d.setSession(session);
     app.view3d.setDaylight(opts.daylight);
@@ -663,7 +668,8 @@ function paintAnchors(s) {
 
 /** Training mode: one coaching hint at a time, each given once per run. */
 function coach(s, list) {
-  if (!MODES[app.mode].hints || s.paused || s.result) return;
+  // (The VTS's shore seat has no ship to be told how to handle.)
+  if (!MODES[app.mode].hints || s.paused || s.result || s.shore) return;
   // A hint stays up at least 12 s before the next one replaces it.
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
@@ -720,6 +726,13 @@ function setLayout(name) {
     if (app.session) status('The instructor station is the host\'s, in a multiplayer exercise.', 'warning');
     if (app.layout) return;
     name = 'bridge';
+  }
+  // The VTS has no bridge: the instructor station, its radar and its ECDIS (and the window from a
+  // trainee's bridge, while it looks from there).
+  if (app.net?.vtsLevel && !VTS_LAYOUTS.includes(name) && !(name === 'window' && instructor.pov !== null)) {
+    if (app.session && app.layout) status('The VTS has no bridge: the instructor station, the radar and the ECDIS are its.', 'warning');
+    if (app.layout && VTS_LAYOUTS.includes(app.layout)) return;
+    name = 'instructor';
   }
   // On a bridge with a team each role has its own displays (js/net/crew.js).
   const allowed = crewLayouts(crewRole(), crewAboard());
@@ -2009,7 +2022,7 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
+    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore });
   }
   paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
@@ -2172,12 +2185,15 @@ async function hostExercise(data, turn = app.netTurn) {
   // Another session was started while the room opened: this one is not wanted.
   if (turn !== app.netTurn) { unwanted(); try { link.leave(); } catch { /* gone */ } return; }
   const seed = data.seed ? Number(data.seed) >>> 0 : (Math.random() * 2 ** 32) >>> 0;
+  // As the VTS the instructor has no ship: a shore station, named for the area's centre where it has one.
+  const vts = data.hostas === 'vts';
   const host = createNetHost(link, {
     area, areaId: data.area, seed, opts: netConditions(data),
-    me: { ship: data.ship, loading: data.loading, name: data.name || 'Instructor' }
+    me: { ship: data.ship, loading: data.loading, name: data.name || (vts ? vtsName(data.area) ?? 'VTS' : 'Instructor'), vts }
   });
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
+    vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
     opts: { ...data, seed: String(seed), mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
@@ -2208,6 +2224,8 @@ async function startNetExercise() {
   net.session = app.session;
   radioOn(net, app.session);
   net.host.begin(app.session);
+  // The VTS watches the traffic from the instructor station, its radar and its ECDIS.
+  if (net.vtsLevel) setLayout('instructor');
   paintMuster();
 }
 
@@ -2492,12 +2510,15 @@ function showHostClock(s) {
 function paintMuster() {
   const net = app.net, chip = $('#net-chip');
   document.documentElement.dataset.net = net ? (net.host ? 'host' : 'station') : 'off';
+  document.documentElement.dataset.vts = net?.vtsLevel ? '1' : '0';
   for (const b of document.querySelectorAll('[data-layout-btn="instructor"]')) b.hidden = !net?.host;
+  for (const b of document.querySelectorAll('[data-layout-btn]')) if (b.dataset.layoutBtn !== 'instructor') b.hidden = !!net?.vtsLevel && !VTS_LAYOUTS.includes(b.dataset.layoutBtn);
   $('#btn-vhf').hidden = !net?.session;
   paintBridgeTeam();
   chip.hidden = !net;
   if (!net) { if ($('#muster').open) $('#muster').close(); return; }
-  const ships = net.seats.filter((x) => x.state !== 'out').length;
+  // (The VTS's seat is ashore: no ship.)
+  const ships = net.seats.filter((x) => x.state !== 'out' && x.role !== 'vts').length;
   chip.textContent = `${net.code} · ${ships} ${ships === 1 ? 'ship' : 'ships'}`;
   $('#muster-code').textContent = net.code;
   $('#muster-status').textContent = netStatusText(net);
@@ -2505,7 +2526,7 @@ function paintMuster() {
   $('#muster-roster').innerHTML = net.seats.map((x) => `
     <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
       <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ` (you${crewRole() && crewRole() !== 'master' ? `, ${CREW_TEXT[crewRole()].toLowerCase()}` : ''})` : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
-      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
+      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : x.role === 'vts' ? 'VTS' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
       <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
     </tr>`).join('');
   const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
@@ -3067,7 +3088,21 @@ function paintVhfBadge() {
   b.textContent = String(vhf.unread);
 }
 
+/** The VTS's VHF: the message markers its service allows first, and its phrases (js/net/vts-seat.js). */
+function syncVhfVts() {
+  const level = app.net?.vtsLevel ?? null, marker = $('#vhf-marker'), phrase = $('#vhf-phrase');
+  if (marker.dataset.level === (level ?? '')) return;
+  marker.dataset.level = level ?? '';
+  marker.hidden = !level;
+  const said = level ? VTS_PHRASES.filter((p) => VTS_LEVELS[level].markers.includes(p.marker)) : null;
+  marker.innerHTML = level ? `<option value="">No marker</option>${VTS_LEVELS[level].markers.map((m) => `<option>${m}</option>`).join('')}` : '';
+  phrase.innerHTML = level
+    ? `<option value="">VTS phrase…</option>${said.map((p) => `<option value="${esc(p.text)}" data-marker="${p.marker}">${p.marker}: ${esc(p.text)}</option>`).join('')}`
+    : `<option value="">SMCP phrase…</option>${SMCP.map((p) => `<option>${esc(p)}</option>`).join('')}`;
+}
+
 function showVhf(on) {
+  if (on) syncVhfVts();
   $('#vhf').hidden = !on;
   $('#btn-vhf').setAttribute('aria-pressed', String(on));
   if (on) { vhf.unread = 0; $('#vhf-log').scrollTop = $('#vhf-log').scrollHeight; }
@@ -3088,7 +3123,13 @@ function bindVhf() {
   const phrase = $('#vhf-phrase'), text = $('#vhf-text');
   phrase.innerHTML = `<option value="">SMCP phrase…</option>${SMCP.map((p) => `<option>${esc(p)}</option>`).join('')}`;
   phrase.addEventListener('change', () => {
-    if (phrase.value) { text.value = phrase.value; text.focus(); }
+    if (phrase.value) {
+      text.value = phrase.value;
+      // A VTS phrase comes with its marker.
+      const m = phrase.selectedOptions[0]?.dataset.marker;
+      if (m) $('#vhf-marker').value = m;
+      text.focus();
+    }
     phrase.value = '';
   });
   $('#btn-vhf').addEventListener('click', () => showVhf($('#vhf').hidden));
@@ -3114,14 +3155,22 @@ function bindVhf() {
   text.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); showVhf(false); } });
   $('#vhf-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const net = app.net, call = text.value.trim();
+    const net = app.net;
+    let call = text.value.trim();
     if (!net || !call) return;
     const now = performance.now();
     if (now - vhf.sentAt < VHF_GAP_MS) { status('One call a second on the channel: wait a moment.', 'warning'); return; }
+    // The VTS's call: its marker first, one its service allows.
+    if (net.vtsLevel) {
+      const r = vtsCall($('#vhf-marker').value, call, net.vtsLevel);
+      if (!r.ok) { status(r.why, 'warning'); return; }
+      call = r.text;
+    }
     // At her set's power: who hears it is her VHF reach (js/gmdss/vhf.js).
     if (!(net.host ?? net.station).say({ text: call, pw: net.session?.dsc?.power })) { status('The channel is closed: the exercise is not running.', 'warning'); return; }
     vhf.sentAt = now;
     text.value = '';
+    $('#vhf-marker').value = '';
   });
 }
 
@@ -3905,6 +3954,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
     // An invite to come aboard her ship as her helmsman or her OOW (js/net/crew.js).
     if (['helm', 'oow'].includes(params.get('crew'))) f.elements.crew.value = params.get('crew');
+    // The instructor as the VTS (js/net/vts-seat.js).
+    if (params.get('as') === 'vts') f.elements.hostas.value = 'vts';
     app.syncSetup();
     $('#setup').showModal();
   } else if (quick && findArea(quick)) {

@@ -881,8 +881,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const targets = st.ais && !st.chartOnly ? st.targets : null;
     renderer.draw({
       settings: st.settings, view: st.view, time: session.time,
-      own: st.chartOnly ? null : { ...own, e: pe, n: pn, cog: sen.cog, sog: sen.sog },
-      track: st.chartOnly || !st.track ? null : session.track,
+      // (The VTS's shore seat has no ship of her own to show: js/net/vts-seat.js.)
+      own: st.chartOnly || session.shore ? null : { ...own, e: pe, n: pn, cog: sen.cog, sog: sen.sog },
+      track: st.chartOnly || !st.track || session.shore ? null : session.track,
       targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       mob: st.chartOnly ? null : session.mob?.mark ?? null,

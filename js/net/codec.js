@@ -31,7 +31,7 @@ import { REGION_GUIDE } from './regions.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 17;
+export const NET_VERSION = 18;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -353,7 +353,8 @@ export const SETUP_CHOICES = Object.freeze({
   precip: (v) => own(PRECIP, v), ais: (v) => own(AIS_FITS, v), daylight: (v) => v === 'day' || v === 'night',
   mode: (v) => v === 'training' || v === 'assessment', drill: (v) => IMAZU_CASE_NUMBERS.includes(v)
 });
-const ROLES = ['ship', 'instructor'];
+// (The instructor as the VTS has no ship: js/net/vts-seat.js.)
+const ROLES = ['ship', 'instructor', 'vts'];
 /** A ship's bridge team beyond her master (js/net/crew.js): the helmsman and the officer of the watch. */
 export const CREW_ROLES = Object.freeze(['helm', 'oow']);
 const SEAT_STATES = ['human', 'bot', 'out'];

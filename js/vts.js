@@ -127,6 +127,16 @@ const CENTRES = Object.freeze({
 /** The areas with a VTS to report to. */
 export const VTS_AREAS = Object.freeze(Object.keys(CENTRES));
 
+/**
+ * The name the area's VTS centre answers to on the air ('ISTANBUL VTS'; for a reporting system, its
+ * first station's, 'TANGIER TRAFFIC'), or null where there is none.
+ */
+export function vtsName(areaId) {
+  const c = CENTRES[areaId];
+  if (!c) return null;
+  return c.system ? c.sectors.find((x) => x.call)?.call ?? c.name : c.name;
+}
+
 const RAD = Math.PI / 180;
 
 /** Whether a position lies south of a limit (on the left of its nearest segment). */
