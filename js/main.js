@@ -1383,6 +1383,16 @@ function toggleBinoculars() {
   const l = app.view3d?.look;
   if (!l) return;
   look(binoculars() ? { fov: 48 } : { fov: BINO_FOV, pitch: l.pitch <= -10 ? -1.5 : l.pitch });
+  // The field and the button at once, not at the next readout (a slow page may be a while drawing it).
+  if (app.session) paintBino(app.session.sensors().hdg);
+}
+/** Binoculars: the two-circle field with a compass bearing (`hdg` her heading), while the view is narrowed to them. */
+function paintBino(hdg) {
+  const v3 = app.view3d;
+  const bino = !!v3 && !v3.failed && binoculars();
+  const binoEl = readout('bino');
+  if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
+  if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
 async function openPoster() {
@@ -3561,11 +3571,7 @@ function updateConning(s, list) {
   // Bearing of the view's centre.
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
-  // Binoculars: the two-circle field with a compass bearing, while the view is narrowed to them.
-  const bino = !!v3 && !v3.failed && binoculars();
-  const binoEl = readout('bino');
-  if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
-  if (bino) set('bino-brg', `${pad3(Math.round(norm360(sen.hdg + v3.look.yaw)) % 360)}°`);
+  paintBino(sen.hdg);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);
