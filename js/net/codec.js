@@ -31,7 +31,7 @@ import { REGION_GUIDE } from './regions.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 15;
+export const NET_VERSION = 16;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -43,15 +43,16 @@ export const WARP_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
 export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
-  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam'
+  sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam',
+  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge]);
 /**
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -353,6 +354,8 @@ export const SETUP_CHOICES = Object.freeze({
   mode: (v) => v === 'training' || v === 'assessment', drill: (v) => IMAZU_CASE_NUMBERS.includes(v)
 });
 const ROLES = ['ship', 'instructor'];
+/** A ship's bridge team beyond her master (js/net/crew.js): the helmsman and the officer of the watch. */
+export const CREW_ROLES = Object.freeze(['helm', 'oow']);
 const SEAT_STATES = ['human', 'bot', 'out'];
 
 /** A seat as every station knows it (seats.public()), with its ship's start once the exercise is on. */
@@ -364,6 +367,8 @@ function encodeSeat(s) {
   // her station's run ends on it, not on a bare end.
   if (s.hit && isId(s.hit.with)) out.hit = { w: s.hit.with, t: plain(s.hit.text, 120) };
   if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
+  // Her bridge team beyond her master (the crew's roles aboard: js/net/crew.js).
+  if (s.crew?.length) out.cr = s.crew.filter((r) => CREW_ROLES.includes(r)).slice(0, CREW_ROLES.length);
   return out;
 }
 
@@ -382,6 +387,10 @@ function decodeSeat(m) {
     const p = decodePose(m.start);
     if (!p) return null;
     seat.start = { e: p.e, n: p.n, heading: p.heading, speed: p.speed };
+  }
+  if (m.cr !== undefined) {
+    if (!Array.isArray(m.cr) || m.cr.length > CREW_ROLES.length || m.cr.some((r) => !CREW_ROLES.includes(r)) || new Set(m.cr).size !== m.cr.length) return null;
+    seat.crew = [...m.cr];
   }
   return seat;
 }
@@ -402,13 +411,15 @@ export function decodeSeats(m) {
  * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is, and the
  * exercise's date (`d0`, YYYY-MM-DD: every bridge's voyage log on the one calendar).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0 }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0, crew }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
   const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
   if (typeof vy === 'string') m.vy = vy;
   if (fr) m.fr = [fr[0], fr[1]];
   if (isDay(d0)) m.d0 = d0;
+  // `cr`: the station is on the bridge of ship `you` as one of her crew (js/net/crew.js), not her master.
+  if (CREW_ROLES.includes(crew)) m.cr = crew;
   return m;
 }
 
@@ -432,10 +443,12 @@ export function decodeSetup(m) {
   if (m.vy !== undefined && (typeof m.vy !== 'string' || !VOYAGE_RE.test(m.vy))) return null;
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
   if (m.d0 !== undefined && !isDay(m.d0)) return null;
+  if (m.cr !== undefined && (!CREW_ROLES.includes(m.cr) || m.you < 0)) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
   if (m.vy !== undefined) out.vy = m.vy;
   if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];
   if (m.d0 !== undefined) out.d0 = m.d0;
+  if (m.cr !== undefined) out.crew = m.cr;
   return out;
 }
 
@@ -723,8 +736,10 @@ const HEX32 = /^[0-9a-f]{32}$/;
  * A station asks for a seat: her ship's type, loading and name; `rejoin`, the hash of the key she will
  * keep for this exercise; and, back after a reload, `proof`: the key whose hash the host holds for her.
  */
-export function encodeHello({ ship, loading, name, rejoin = null, proof = null }) {
-  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}), ...(proof ? { proof } : {}) };
+export function encodeHello({ ship, loading, name, rejoin = null, proof = null, crew = null }) {
+  // `crew`: she comes aboard a ship already in the exercise as one of her crew (`name`: that ship's, or
+  // any ship's for none), not as the master of a ship of her own.
+  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}), ...(proof ? { proof } : {}), ...(CREW_ROLES.includes(crew) ? { cr: crew } : {}) };
 }
 
 /** The inverse of encodeHello: null for anything malformed, `{mismatch: true}` for another version. */
@@ -735,7 +750,45 @@ export function decodeHello(m) {
   if (typeof m.loading !== 'string' || !Object.hasOwn(LOADINGS, m.loading)) return null;
   if (typeof m.name !== 'string' || (m.rejoin !== undefined && (typeof m.rejoin !== 'string' || !HEX64.test(m.rejoin)))) return null;
   if (m.proof !== undefined && (typeof m.proof !== 'string' || !HEX32.test(m.proof))) return null;
-  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null };
+  if (m.cr !== undefined && !CREW_ROLES.includes(m.cr)) return null;
+  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null, ...(m.cr !== undefined ? { crew: m.cr } : {}) };
+}
+
+/**
+ * A word on one ship's bridge (js/net/crew.js): from a station on it to the host (`b3d:order`), and from the
+ * host to the others on that bridge (`b3d:bridge`, with `from`, the role that said it). Kinds: `helm` (a
+ * helm order, ° to starboard), `mode` (steering mode), `set` (the autopilot's set heading, °), `tiller`
+ * (NFU: −1, 0 or +1) and `word` (`text`: an order or a report, said aloud on the bridge).
+ */
+export const ORDER_KINDS = Object.freeze(['helm', 'mode', 'set', 'tiller', 'word']);
+export function encodeOrder({ kind, v = 0, text = '', from = null }) {
+  const m = { k: ORDER_KINDS.indexOf(kind) };
+  if (kind === 'word') m.t = plain(String(text ?? '').trim(), 120);
+  else if (kind === 'mode') m.v = Math.max(0, STEER_CODES.indexOf(v));
+  else m.v = Math.round(Number.isFinite(v) ? v : 0);
+  if (from && (from === 'master' || CREW_ROLES.includes(from))) m.f = from;
+  return m;
+}
+export function decodeOrder(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.k, 0, ORDER_KINDS.length - 1)) return null;
+  const kind = ORDER_KINDS[m.k];
+  const out = { kind };
+  if (kind === 'word') {
+    if (typeof m.t !== 'string' || !m.t.trim()) return null;
+    out.text = plain(m.t.trim(), 120);
+  } else if (kind === 'mode') {
+    if (!isInt(m.v, 0, STEER_CODES.length - 1)) return null;
+    out.v = STEER_CODES[m.v];
+  } else {
+    const [lo, hi] = kind === 'helm' ? [-45, 45] : kind === 'set' ? [0, 359] : [-1, 1];
+    if (!isInt(m.v, lo, hi)) return null;
+    out.v = m.v;
+  }
+  if (m.f !== undefined) {
+    if (m.f !== 'master' && !CREW_ROLES.includes(m.f)) return null;
+    out.from = m.f;
+  }
+  return out;
 }
 
 /**

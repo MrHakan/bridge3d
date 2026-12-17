@@ -755,7 +755,7 @@ export function createSession(area, opts = {}) {
       }
     }
     // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
-    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) finish('success', `${area.label}: transit complete.`).passage = true;
+    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
     return null;
   }
 
@@ -821,6 +821,33 @@ export function createSession(area, opts = {}) {
    * Takes her back from the host, which steered her while her station was away: her pose and engine as
    * the host left them, and the autopilot on her present heading.
    */
+  /**
+   * A crew's bridge (js/net/crew.js): her ship as her master's station has her (his report `p`, `c` its
+   * controls). Her own wheel (`keepWheel`: a helmsman's order he has not had yet) stands over his.
+   */
+  s.follow = (p, c, { keepWheel = false } = {}) => {
+    if (s.result || !p || ![p.e, p.n, p.heading, p.speed].every(Number.isFinite)) return false;
+    const jump = Math.hypot(p.e - own.e, p.n - own.n);
+    Object.assign(own, { e: p.e, n: p.n, heading: p.heading, speed: p.speed, rot: p.rot ?? 0 });
+    if (p.drift) own.drift = [p.drift[0], p.drift[1]];
+    if (c) {
+      own.telegraph = c.telegraph;
+      own.engine = c.engine;
+      if (!keepWheel) {
+        // Counted, so her wheel as her master's report put it is not taken for her own order (js/main.js).
+        s.followN = (s.followN ?? 0) + 1;
+        own.rudder = c.rudder;
+        if (c.steerMode !== s.steering.mode) followMode(c.steerMode);
+        if (c.steerMode === 'auto') s.steering.setHeading = c.setHeading;
+        else if (c.steerMode === 'hand') own.helm = c.helm;
+      }
+    }
+    // A jump, not a passage (a first report, or one after a stall): no streak in the 3D view.
+    if (jump > 50) remember(own);
+    return true;
+  };
+  const followMode = s.steering.setMode;
+
   s.adopt = ({ e, n, heading, speed, rot = 0, drift = [0, 0], telegraph }) => {
     if (s.result) return false;
     if (![e, n, heading, speed, rot, drift[0], drift[1]].every(Number.isFinite)) return false;
@@ -880,6 +907,9 @@ export function createSession(area, opts = {}) {
   s.end = (text) => s.result ?? finish('ended', text);
 
   function finish(kind, text) {
+    // A crew's bridge (js/net/crew.js): her ship's verdicts are her master's station's (and the host's), not
+    // this one's, which shows her a report behind.
+    if (net?.crew && kind !== 'ended') return null;
     s.result = { kind, text, time: s.time };
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'result', text, { level: kind === 'success' || kind === 'ended' ? 'info' : 'alarm' });

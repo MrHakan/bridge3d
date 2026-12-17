@@ -749,6 +749,16 @@ trainee on her own bridge and every ship in the others' traffic.
 - **Join.** *Join a multiplayer exercise* with the code (or open the invite
   link), your ship and its name. The area and the conditions are the
   instructor's.
+- **A bridge team.** *Join as* *Helmsman* or *Officer of the watch* comes
+  aboard a ship already in the exercise (her name in *Ship's name*; blank: any
+  ship with that place free), not with a ship of your own. The master keeps the
+  windows and the engines; with a helmsman aboard his helm keys and buttons give
+  SMCP orders ("Port 10", "Steer 090") that show on the helmsman's station, and
+  the helmsman reports each one carried out ("Wheel port 10"). The helmsman has
+  the wheel alone; the OOW has the radar and the ECDIS, keeps the lookout and
+  reports to the master (*Report target* reads out the target picked).
+  Everyone aboard can *Say* a word on the bridge. `?crew=helm` or `?crew=oow` on
+  an invite link picks the place.
 - **Open lobbies.** The instructor of an Internet exercise can tick *List it in
   the site's open lobbies* in the muster: the exercise shows on the open lobby
   list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's

@@ -64,8 +64,9 @@ import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-cha
 import { createChoices } from './setup-choices.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
+import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.35.0';
+export const APP_VERSION = '0.36.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -370,6 +371,9 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#coach').hidden = true;
   app.selected = null;
   app.sensorTargets = [];
+  app.crewOrdered = {};
+  app.helmSent = null;
+  app.helmOrders = createHelmOrders();
   app.bam.reset();
   app.lastAlerts = [];
   app.ecdis.setArea(area);
@@ -717,6 +721,13 @@ function setLayout(name) {
     if (app.layout) return;
     name = 'bridge';
   }
+  // On a bridge with a team each role has its own displays (js/net/crew.js).
+  const allowed = crewLayouts(crewRole(), crewAboard());
+  if (allowed && !allowed.includes(name)) {
+    if (app.session && app.layout) status(`The ${name === 'window' ? 'window' : name.toUpperCase()} is not the ${CREW_TEXT[crewRole()].toLowerCase()}'s on this bridge.`, 'warning');
+    if (app.layout && allowed.includes(app.layout)) return;
+    name = allowed[0];
+  }
   app.layout = name;
   $('#instructor-panel').hidden = name !== 'instructor';
   $('#gmdss-panel').hidden = name !== 'gmdss';
@@ -758,7 +769,7 @@ function bindConning() {
   const helm = $('#helm');
   helm.min = String(-RUDDER_MAX);
   helm.max = String(RUDDER_MAX);
-  helm.addEventListener('input', () => app.session?.setHelm(Number(helm.value)));
+  helm.addEventListener('input', () => { const v = Number(helm.value); if (crewGate('helm', v)) app.session?.setHelm(v); });
   $('#c-alerts').addEventListener('click', (ev) => {
     const li = ev.target.closest('[data-alert]');
     if (li) acknowledge(li.dataset.alert);
@@ -766,7 +777,7 @@ function bindConning() {
   // Graded helm orders (the MID button is one of them); in NFU or AUTO they take over in hand steering.
   $('#helm-steps').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-helm]');
-    if (b && app.session) { app.session.setHelm(Number(b.dataset.helm)); helm.value = b.dataset.helm; readoutClock = 0; }
+    if (b && app.session && crewGate('helm', Number(b.dataset.helm))) { app.session.setHelm(Number(b.dataset.helm)); helm.value = b.dataset.helm; readoutClock = 0; }
   });
   $('#steer-mode').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-steer]');
@@ -801,7 +812,7 @@ function bindConning() {
   lampBtn.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); lampKey(false); } });
   $('#autopilot').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ap]');
-    if (b && app.session && !app.session.result) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
+    if (b && app.session && !app.session.result && crewGate('turn', Number(b.dataset.ap))) { app.session.steering.turnBy(Number(b.dataset.ap)); readoutClock = 0; }
   });
   $('#ap-limit').addEventListener('click', () => {
     const st = app.session?.steering;
@@ -822,7 +833,7 @@ function bindConning() {
   $('#btn-controls').addEventListener('click', () => { $('#help').close(); controls.open(); });
   $('#telegraph').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-order]');
-    if (b) app.session?.setTelegraph(Number(b.dataset.order));
+    if (b && crewGate('engine')) app.session?.setTelegraph(Number(b.dataset.order));
   });
   $('#btn-pause').addEventListener('click', () => pause(!app.session?.paused));
   for (const b of document.querySelectorAll('[data-warp-answer]')) b.addEventListener('click', () => {
@@ -851,7 +862,7 @@ function bindConning() {
 
 function steerMode(mode) {
   const s = app.session;
-  if (!s || s.result || !STEER_MODES[mode]) return;
+  if (!s || s.result || !STEER_MODES[mode] || !crewGate('mode', mode)) return;
   s.steering.setMode(mode);
   status(mode === 'auto' ? `Autopilot: steering ${pad3(s.steering.setHeading)}°, rudder limit ${s.steering.rudderLimit}°` : STEER_MODES[mode].title);
   readoutClock = 0;
@@ -1094,6 +1105,8 @@ function order(action, { fine = false, all = false } = {}) {
   // After the result the ship takes no more orders; looking round, layouts and alerts still work.
   if (s.result && SHIP_ORDERS.has(action)) { status('The run is over: Debrief to review it, Run again or New session.', 'warning'); return true; }
   const step = fine ? 1 : 5;
+  // On a bridge with a team, the wheel and the engines are some one's (js/net/crew.js).
+  if (!s.result && !crewKeyGate(action, step)) return true;
   const side = action === 'port' ? -1 : action === 'stbd' ? 1 : 0;
   const mode = s.steering.mode;
   if (side && mode === 'auto') s.steering.turnBy(side * step);
@@ -1879,13 +1892,13 @@ function pollPad(s) {
     if (padLast.helm === null) padLast.helm = h;
     else if (h !== padLast.helm && (s.steering.mode === 'hand' || Math.abs(v * RUDDER_MAX - padLast.helm) >= WHEEL_TAKEOVER)) {
       padLast.helm = h;
-      if (live) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; markUsed(); }
+      if (live && crewGate('helm', h)) { s.setHelm(h); $('#helm').value = String(h); readoutClock = 0; markUsed(); }
     }
   }
   if (p.engineAxis >= 0 && p.engineAxis < pad.axes.length) {
     const v = axisValue(pad.axes[p.engineAxis], p.deadZone, p.engineInvert);
     const e = steadyStep(telegraphFromAxis, v, padLast.engine, ENGINE_MARGIN);
-    if (padLast.engine !== null && e !== padLast.engine && live) { s.setTelegraph(e); readoutClock = 0; markUsed(); }
+    if (padLast.engine !== null && e !== padLast.engine && live && crewGate('engine')) { s.setTelegraph(e); readoutClock = 0; markUsed(); }
     padLast.engine = e;
   }
   const n = pad.buttons.length;
@@ -1948,6 +1961,7 @@ function frame() {
   if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
   app.frames++;
   pollPad(s);
+  crewTick(s);
   // A station's clock is the host's; the host's world, referee and snapshots follow its own run.
   if (net?.station && net.session === s) { net.station.tick(dt, now); showHostClock(s); }
   else s.advance(dt);
@@ -2161,6 +2175,7 @@ async function hostExercise(data, turn = app.netTurn) {
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
+  net.offs.push(host.on('bridge', onBridge));
   net.offs.push(host.on('warp-ask', showWarpAsk));
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
   net.offs.push(host.on('vhf', (m) => hearVhf(m)));
@@ -2201,13 +2216,16 @@ async function joinExercise(data, turn = app.netTurn) {
   try { keys = await rejoinKeys(code); } catch (err) { console.warn('[net] rejoin key', err); }
   // Another session was started while she joined: this one is not wanted.
   if (turn !== app.netTurn) { try { link.leave(); } catch { /* gone */ } return; }
-  const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: data.name || 'Trainee', ...keys });
+  // Aboard a ship already in the exercise as one of her crew: `name` is hers (or any's, left blank).
+  const crew = data.crew === 'helm' || data.crew === 'oow' ? data.crew : null;
+  const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: crew ? data.name ?? '' : data.name || 'Trainee', crew, ...keys });
   const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
   net.offs.push(station.on('seats', (list) => { net.seats = list; paintMuster(); }));
   net.offs.push(station.on('setup', (m) => { net.setup = m; paintMuster(); }));
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
+  net.offs.push(station.on('bridge', onBridge));
   net.offs.push(station.on('warp-ask', showWarpAsk));
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
@@ -2246,6 +2264,187 @@ async function stationStart(net, { setup, seat, net: n }) {
   setPhase('run');
   if ($('#muster').open) $('#muster').close();
   paintMuster();
+}
+
+// ---- A bridge team (js/net/crew.js): the master, the helmsman and the officer of the watch ----
+
+/** This station's role on her ship's bridge ('master', 'helm', 'oow'), or null out of a multiplayer exercise. */
+function crewRole() {
+  const n = app.net;
+  if (!n || (!n.host && !n.station)) return null;
+  return n.station?.crew ?? 'master';
+}
+
+/** The roles aboard this station's ship beyond her master. */
+function crewAboard() {
+  const n = app.net;
+  if (!n) return [];
+  const mine = n.host ? n.host.mine?.seat : n.station?.seat?.seat;
+  return n.seats.find((x) => x.seat === mine)?.crew ?? [];
+}
+
+/** A word or an order on this ship's bridge, through the host. */
+function bridgeSend(o) {
+  const n = app.net;
+  return !!(n && (n.host ? n.host.order(o) : n.station.order(o)));
+}
+
+/**
+ * Whether this station may move the wheel or the engines itself (`kind`: 'helm', 'mode', 'turn', 'tiller',
+ * 'limit' or 'engine'). A master with a helmsman aboard gives the order instead; what is not her role's is
+ * refused, with a word why.
+ */
+function crewGate(kind, v) {
+  const role = crewRole();
+  if (!role) return true;
+  const aboard = crewAboard();
+  if (kind === 'engine') {
+    if (role === 'master') return true;
+    status('The engines are the master\'s: report to him.', 'warning');
+    return false;
+  }
+  if (role === 'helm') { app.net.station?.holdWheel(); return true; }
+  if (role === 'master' && !aboard.includes('helm')) return true;
+  if (role === 'master') {
+    const s = app.session, o = app.crewOrdered ?? {};
+    let order = null;
+    if (kind === 'helm') order = { kind: 'helm', v: Math.max(-RUDDER_MAX, Math.min(RUDDER_MAX, Math.round(v))) };
+    else if (kind === 'mode') order = { kind: 'mode', v };
+    else if (kind === 'turn' && s) order = { kind: 'set', v: Math.round(norm360((o.set ?? s.steering.setHeading) + v)) % 360 };
+    if (order) giveOrder(order);
+    else status('The helmsman has the wheel: give him a helm order.', 'warning');
+    return false;
+  }
+  status(aboard.includes('helm') ? 'The wheel is the helmsman\'s.' : 'The wheel is the master\'s.', 'warning');
+  return false;
+}
+
+/** A key's order on a bridge with a team: whether it goes on to the ship here (see `crewGate`). */
+function crewKeyGate(action, step) {
+  const role = crewRole();
+  if (!role || (!HELM_ACTIONS.includes(action) && !ENGINE_ACTIONS.includes(action))) return true;
+  if (ENGINE_ACTIONS.includes(action)) return crewGate('engine');
+  if (action === 'hand' || action === 'nfu' || action === 'auto') return true;   // steerMode() asks
+  const s = app.session, o = app.crewOrdered ?? {};
+  const side = action === 'port' ? -1 : action === 'stbd' ? 1 : 0;
+  const ordering = role === 'master' && crewAboard().includes('helm');
+  const mode = ordering ? (o.mode ?? s.steering.mode) : s.steering.mode;
+  if (side && mode === 'auto') return crewGate('turn', side * step);
+  if (side && mode === 'nfu' && !ordering) return crewGate('tiller', side);
+  if (side) return crewGate('helm', (ordering ? o.helm ?? Math.round(s.own.helm ?? 0) : s.own.helm ?? 0) + side * step);
+  if (action === 'midships') return crewGate('helm', 0);
+  if (action === 'hardPort') return crewGate('helm', -RUDDER_MAX);
+  if (action === 'hardStbd') return crewGate('helm', RUDDER_MAX);
+  return crewGate('limit');
+}
+
+/** The master's order to the helmsman: keys held or a slider dragged give the one it comes to. */
+function giveOrder(order) {
+  const o = app.crewOrdered ??= {};
+  o[order.kind] = order.v;
+  o.mode = order.kind === 'helm' ? 'hand' : order.kind === 'set' ? 'auto' : order.v;
+  const text = orderWords(order, RUDDER_MAX);
+  status(`To the helmsman: ${text}`);
+  clearTimeout(app.crewOrderTimer);
+  app.crewOrderTimer = setTimeout(() => { if (bridgeSend(order)) bridgeLog('master', text); }, 250);
+}
+
+/** A word heard on this ship's bridge: the helmsman's wheel (run here, on the master's station), an order, or a report. */
+function onBridge(o) {
+  const s = app.session, role = crewRole();
+  if (o.kind === 'word') { bridgeLog(o.from, o.text); return; }
+  if (!s || s.result) return;
+  if (o.from === 'helm' && role === 'master') {
+    const st = s.steering;
+    if (o.kind === 'mode') { if (st.mode !== o.v) st.setMode(o.v); }
+    else if (o.kind === 'helm') { if (st.mode !== 'hand') st.setMode('hand'); s.setHelm(o.v); $('#helm').value = String(o.v); }
+    else if (o.kind === 'set') { if (st.mode !== 'auto') st.setMode('auto'); st.turnBy(((o.v - st.setHeading + 540) % 360) - 180); }
+    else if (o.kind === 'tiller') st.tiller = o.v;
+    readoutClock = 0;
+    return;
+  }
+  if (o.from === 'master' && role === 'helm') {
+    app.helmOrders.give(o, s.time);
+    bridgeLog('master', orderWords(o, RUDDER_MAX));
+    paintBridgeTeam();
+  }
+}
+
+/**
+ * Each frame, on a helmsman's station: her wheel goes to her master's (where the ship is run), and an order
+ * of his she has carried out is reported back.
+ */
+function crewTick(s) {
+  if (crewRole() !== 'helm' || s.result) return;
+  const st = s.steering, was = app.helmSent;
+  const now = { mode: st.mode, helm: Math.round(s.own.helm ?? 0), set: Math.round(st.setHeading ?? 0) % 360, tiller: st.tiller };
+  // Her wheel as her master's report put it (his already): nothing to send back.
+  const followed = s.followN !== app.followN;
+  app.followN = s.followN;
+  if (was && !followed) {
+    if (now.mode !== was.mode) bridgeSend({ kind: 'mode', v: now.mode });
+    if (now.mode === 'hand' && (now.helm !== was.helm || now.mode !== was.mode)) bridgeSend({ kind: 'helm', v: now.helm });
+    if (now.mode === 'auto' && (now.set !== was.set || now.mode !== was.mode)) bridgeSend({ kind: 'set', v: now.set });
+    if (now.mode === 'nfu' && now.tiller !== was.tiller) bridgeSend({ kind: 'tiller', v: now.tiller });
+  }
+  app.helmSent = now;
+  const done = app.helmOrders?.check(s.own, st, s.time);
+  if (done) {
+    const said = reportWords(done, RUDDER_MAX);
+    bridgeSend({ kind: 'word', text: said });
+    bridgeLog('helm', said);
+    paintBridgeTeam();
+  }
+}
+
+/** The OOW's report on the target picked on the radar or the ECDIS: who, where and how close she comes. */
+function reportTarget() {
+  const t = app.sensorTargets.find((x) => x.id === app.selected) ?? app.sensorTargets.find((x) => x.ttId === app.selected);
+  if (!t) { status('Pick a target on the radar or the ECDIS first.', 'warning'); return; }
+  const rows = Object.fromEntries(targetData(t));
+  const who = rows.NAME && rows.NAME !== '—' ? rows.NAME : rows.TT ? `Target ${rows.TT}` : 'Target';
+  const text = [who, rows.BRG && `bearing ${rows.BRG}`, rows.RNG && `range ${rows.RNG}`, rows.CPA && `CPA ${rows.CPA}`, rows.TCPA && `TCPA ${rows.TCPA}`].filter(Boolean).join(', ');
+  if (bridgeSend({ kind: 'word', text })) bridgeLog(crewRole(), text);
+}
+
+/** The bridge's words, last few: who said what. */
+function bridgeLog(from, text) {
+  const log = app.bridgeWords ??= [];
+  log.push({ from: from ?? 'master', text });
+  if (log.length > 5) log.shift();
+  paintBridgeTeam();
+}
+
+/** The bridge team's strip: shown on a bridge with a team, with the helmsman's order standing. */
+function paintBridgeTeam() {
+  const box = $('#bridge-team');
+  if (!box) return;
+  const role = crewRole(), aboard = crewAboard();
+  const on = !!role && (role !== 'master' || aboard.length > 0);
+  box.hidden = !on;
+  if (!box.dataset.wired) {
+    box.dataset.wired = '1';
+    $('#bridge-say').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const input = ev.target.elements.say, text = input.value.trim();
+      if (text && bridgeSend({ kind: 'word', text })) { bridgeLog(crewRole(), text); input.value = ''; }
+    });
+    $('[data-bridge-report]').addEventListener('click', reportTarget);
+  }
+  // Displays not the role's are off; the one shown is one of hers.
+  const allowed = on ? crewLayouts(role, aboard) : null;
+  for (const b of document.querySelectorAll('[data-layout-btn]')) b.disabled = !!allowed && !allowed.includes(b.dataset.layoutBtn);
+  if (!on) return;
+  if (allowed && app.layout && !allowed.includes(app.layout)) setLayout(allowed[0]);
+  box.dataset.role = role;
+  $('#bridge-role').textContent = `${CREW_TEXT[role]}${aboard.length ? ` · aboard: ${['master', ...aboard].filter((r) => r !== role).map((r) => CREW_TEXT[r]).join(', ')}` : ''}`;
+  $('[data-bridge-report]').hidden = role !== 'oow';
+  const standing = role === 'helm' ? app.helmOrders?.standing : null;
+  $('#bridge-standing').hidden = !standing;
+  if (standing) $('#bridge-standing').textContent = `Order: ${standing.text}`;
+  const html = (app.bridgeWords ?? []).map((w) => `<li><b>${esc(CREW_TEXT[w.from] ?? w.from)}</b> ${esc(w.text)}</li>`).join('');
+  const log = $('#bridge-log');
+  if (log.innerHTML !== html) { log.innerHTML = html; log.scrollTop = log.scrollHeight; }
 }
 
 /** Leaves the multiplayer exercise (the host's leaving ends it for every station). */
@@ -2287,6 +2486,7 @@ function paintMuster() {
   document.documentElement.dataset.net = net ? (net.host ? 'host' : 'station') : 'off';
   for (const b of document.querySelectorAll('[data-layout-btn="instructor"]')) b.hidden = !net?.host;
   $('#btn-vhf').hidden = !net?.session;
+  paintBridgeTeam();
   chip.hidden = !net;
   if (!net) { if ($('#muster').open) $('#muster').close(); return; }
   const ships = net.seats.filter((x) => x.state !== 'out').length;
@@ -2296,8 +2496,8 @@ function paintMuster() {
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
   $('#muster-roster').innerHTML = net.seats.map((x) => `
     <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
-      <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ' (you)' : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
-      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : 'Trainee'}</td>
+      <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ` (you${crewRole() && crewRole() !== 'master' ? `, ${CREW_TEXT[crewRole()].toLowerCase()}` : ''})` : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
+      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
       <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
     </tr>`).join('');
   const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
@@ -3626,6 +3826,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     if (room) f.elements.room.value = room;
     if (Object.hasOwn(NET_MODES, params.get('net') ?? '')) f.elements.net.value = params.get('net');
     if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
+    // An invite to come aboard her ship as her helmsman or her OOW (js/net/crew.js).
+    if (['helm', 'oow'].includes(params.get('crew'))) f.elements.crew.value = params.get('crew');
     app.syncSetup();
     $('#setup').showModal();
   } else if (quick && findArea(quick)) {

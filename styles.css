@@ -2544,6 +2544,18 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
 }
 .status[data-kind="error"] { color: var(--alarm); font-weight: 600; }
 
+/* A bridge team (js/net/crew.js) */
+.bridge-team { display: grid; gap: 3px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 10.5px; }
+.bridge-role { margin: 0; color: var(--muted); }
+.bridge-standing { margin: 0; font-weight: 600; color: var(--caution); }
+.bridge-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; max-height: 72px; overflow: auto; }
+.bridge-log b { font-weight: 600; margin-right: 4px; }
+.bridge-say { display: flex; gap: 4px; }
+.bridge-say input { flex: 1; min-width: 0; font-size: 10.5px; }
+.bridge-say button { font-size: 10.5px; padding: 1px 6px; }
+/* A display not this role's on a bridge with a team. */
+[data-layout-btn]:disabled { opacity: 0.4; cursor: not-allowed; }
+
 /* Dialogs */
 dialog {
   background: #161719;
