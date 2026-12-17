@@ -117,6 +117,18 @@ sea a loaded container ship rolls 2–3°, a tug or a pilot boat about 11°. **S
 her bridge's roll, pitch and heave to a fifth for those the motion upsets; it is kept for the next
 visit, and is on from the start where the system asks for reduced motion.
 
+The wind and the stream act on her as forces (`js/windage.js`). The apparent wind, the true wind
+less her own way, pushes on her areas above water, which come from her loading: a ship in ballast
+shows more side to the wind. A head wind takes way off her. Across her, she sags to leeward until the
+hull's resistance balances the push. That resistance grows with her way, so in a 28 kn beam wind a
+loaded container ship makes about 2° of leeway at full speed and drifts about 1.4 kn stopped. The push
+acts at the centre of her windage and the water's resistance at her pivot point. With way on and the
+accommodation aft, her bow comes up into the wind, so the helm or the autopilot has to hold her: with
+the helm amidships she turns a few degrees a minute. Going astern, her stern seeks the wind. Where the
+stream sets her bow and her stern by different amounts, as across a strait's current, she turns with
+the water. The turn the wind and the stream give her is held to a quarter of her rate of turn at full
+rudder, so the helm can always hold her at speed. At anchor, the anchor's own model takes over.
+
 ## Controls
 
 | Key | Action |

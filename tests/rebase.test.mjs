@@ -189,7 +189,7 @@ const rows = (s) => summariseEncounters(s.encounters).map((r) => [r.id, r.outcom
 test('ocean: a northbound passage with the guide\'s moves ends as one without them; distances by the new frame\'s scale', async () => {
   const area = await loadArea('ocean');
   const run = (moves) => {
-    const s = createSession(area, { seed: 11, density: 'heavy', rebaseM: moves ? undefined : 1e9 });
+    const s = createSession(area, { seed: 11, density: 'heavy', sea: 'calm', rebaseM: moves ? undefined : 1e9 });
     s.tt.auto = true;
     for (let i = 0; i < 4 * 60 * 90 && !s.result; i++) {
       if (i === 40) s.setHelm(-25);
@@ -225,9 +225,12 @@ test('ocean: the frame follows her on a long passage, with no jump in her track 
   const shipsNow = () => s.traffic.ships.map((t) => t.id).join();
   s.onRebase.push(() => { assert.equal(shipsNow(), ids); kept++; });
   let last = s.projection.toLatLon(s.own.e, s.own.n), worst = 0;
+  // On the autopilot, but for a turn by hand (with the helm amidships the wind would turn her).
+  const auto = () => { s.steering.setMode('auto'); s.steering.setTo(s.own.heading); };
+  auto();
   for (let i = 0; i < 4 * 60 * 30 && !s.result; i++) {
     if (i === 2000) s.setHelm(10);
-    if (i === 2600) s.setHelm(0);
+    if (i === 2600) { s.setHelm(0); auto(); }
     ids = shipsNow();
     s.step();
     const now = s.projection.toLatLon(s.own.e, s.own.n);

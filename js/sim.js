@@ -16,6 +16,7 @@ import { TOWER_RADIUS } from './chart/geo.js';
 import { insideRings } from './chart/grid.js';
 import { laneRoute } from './route.js';
 import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
+import { createWindage } from './windage.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
@@ -249,10 +250,14 @@ export function createSession(area, opts = {}) {
     current: tide ? (e, n) => { const [ce, cn] = scenario.current(e, n), k = -tide.stream(tideClock.t); return [ce * k, cn * k]; } : scenario.current ?? null,
     windFrom: Math.round(mulberry32(seed ^ 0x3d1)() * 36) * 10 % 360,
     windKn: SEA_STATES[o.sea]?.windKn ?? 0,
-    leeway: scenario.leeway !== false,
+    // The steering model's own leeway only at anchor (js/anchor.js models the rest there); under way
+    // js/windage.js puts the wind and the stream's shear on her as forces.
+    leeway: false,
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
+  const windOn = scenario.leeway !== false;
+  const windage = createWindage(spec, keel);
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
   // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
   // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
@@ -297,7 +302,7 @@ export function createSession(area, opts = {}) {
   const s = {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage,
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -702,7 +707,10 @@ export function createSession(area, opts = {}) {
     s.faults.mark();
     s.steering.step(dt);
     s.faults.before(dt);
+    const anchored = s.anchors.anchors.port.state !== 'stowed' || s.anchors.anchors.stbd.state !== 'stowed';
+    own.env.leeway = windOn && anchored;
     stepOwnShip(own, dt);
+    if (windOn && !anchored) windage.step(dt, own, own.env, own.handling);
     s.faults.after(dt);
     s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
