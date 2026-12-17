@@ -1,0 +1,76 @@
+# Search and rescue: the figures behind `js/sar.js`
+
+The SAR exercise (#121) follows IAMSAR. This page lists where each figure in `js/sar.js` comes from.
+Where the exercise picks a value itself, it is marked as the exercise's guide.
+
+## Leeway
+
+Leeway speed (kn) = multiplier × wind speed (kn) + modifier, towards downwind. Each object also has a
+divergence angle either side of downwind. `SEARCH_OBJECTS` is a subset of the leeway taxonomy in
+Allen, A. A. and Plourde, J. V. (1999), *Review of Leeway: Field Experiments and Implementation*,
+USCG Research and Development Center, Report CG-D-08-99. IAMSAR Vol. II and the national SAR manuals
+table it. The values here were read from:
+
+- AMSA, *National Search and Rescue Manual*, February 2026, Appendix D-5, Table D-5:1 (leeway tables)
+  and Table D-5:2 (maritime liferafts with deep ballast and canopies):
+  <https://amsa.gov.au/sites/default/files/2026-03/NATSAR-Manual-February-2026-Appendices.pdf>
+- NZSAR, *NATSAR Leeway Tables* (2022) and their addendum:
+  <https://www.nzsar.govt.nz/assets/Downloadable-Files/NATSAR-2022-Leeway-Tables.pdf>,
+  <https://www.nzsar.govt.nz/assets/Downloadable-Files/NATSAR-2022-Leeway-Tables-Addendum.pdf>
+
+| `js/sar.js` | Taxonomy entry | Multiplier | Modifier (kn) | Divergence (°) |
+|---|---|---|---|---|
+| `piw` | Person in water, mean | 0.011 | 0.07 | 30 |
+| `piw-lifejacket` | PIW vertical, PFD | 0.005 | 0.07 | 18 |
+| `piw-suit` | PIW, survival suit | 0.014 | 0.10 | 30 |
+| `raft` | Maritime liferaft, no ballast systems, mean | 0.042 | 0.03 | 28 |
+| `raft-drogue` | No ballast, canopy, with drogue | 0.030 | 0.00 | 28 |
+| `raft-ballast` | Deep ballast and canopy, 4–6 person, no drogue | 0.038 | −0.04 | 15 |
+| `raft-ballast-drogue` | Deep ballast and canopy, 4–6 person, with drogue | 0.018 | 0.03 | 12 |
+| `capsule` | Maritime life capsule | 0.038 | −0.08 | 22 |
+| `fishing` | Fishing vessel, mean | 0.037 | 0.02 | 48 |
+| `cruiser` | Sport boat, cuddy cabin, modified V-hull | 0.069 | −0.08 | 19 |
+
+The manual's own worked example: a person in the water in 20 kn of wind has a leeway of
+0.011 × 20 + 0.07 = 0.29 kn (AMSA NATSAR Manual 3.5.50). `tests/sar.test.mjs` checks this case.
+A negative modifier in light air would give a leeway into the wind, so `leewayKn` never returns less
+than 0.
+
+IAMSAR Vol. III, the shipboard volume, simplifies this. It gives a liferaft leeway graph and treats a
+person in the water as having no leeway. `js/sar.js` uses the Vol. II taxonomy for every object.
+
+## Datum
+
+IAMSAR Vol. II 4.4.7: in the first drift interval, leeway gives two datums. One uses the leeway left of
+downwind and the other the leeway right of it, and each keeps its own side afterwards. Each datum
+moves with the vector sum of the total water current and its leeway (Vol. II 4.4, Vol. III Section 2,
+"Datum"). `driftDatum` moves the two datums a step at a time (5 minutes, the exercise's guide). At each
+step it uses the current where the datum is at the step's middle, because the exercise's currents vary
+along a strait.
+
+## AIS-SART
+
+`js/flotsam.js` (`aissart`) and `js/ais.js` follow IEC 61097-14 and ITU-R M.1371. Once a minute, an
+AIS-SART sends a burst of position reports (message 1). The navigational status is 14,
+"AIS-SART active", and the safety text (message 14) is SART ACTIVE. Its MMSI is 970 followed by a
+two-digit maker's number and a four-digit sequence (ITU-R M.585); the exercise uses maker 01.
+Course and speed come from its own GNSS. The exercise takes them from the last minute's drift.
+IAMSAR Vol. III (2016) Section 4 lists it beside the radar SART as one of the SOLAS survival craft
+locating devices, and asks that a ship which receives one report it to the nearest RCC. The
+symbol is a circle with a cross inside (IMO SN.1/Circ.243/Rev.2). Its antenna is about 1 m above the
+water. **The exercise's guide** works out the reach the same way as for any AIS:
+2.5 × (√ own antenna height + √ 1 m) NM.
+
+## Probable error and the area
+
+- **Drift error (De).** The drift distance times a confidence factor: 0.3, or 0.125 when the drift is
+  well known. Source: CAMSAR (the Canadian IAMSAR supplement) 4.07.5 and the US Joint Pub 3-50
+  glossary ("confidence factor, normally 0.3"). IAMSAR Vol. II 4.4.8 also gives a second method,
+  a drift velocity error rate times the time, with 0.3 kn per component when nothing better is known.
+- **Total probable error.** E = √(De² + X² + Y²) (IAMSAR Vol. II 4.5.3). X is the error of the distress
+  position and Y is the search ship's own position error. **The exercise's guide** takes both as
+  0.1 NM, as for GNSS fixes.
+- **Area.** Two datums each have a circle of radius E. `searchArea` returns the rectangle that holds
+  both circles, with its long side along the line between the datums. This follows the way IAMSAR
+  Vol. II joins leeway-divergence datums into one search area. Choosing the optimal search factor for
+  the available effort (Vol. II 4.6–4.7) is left to the exercise (#121 step 4).

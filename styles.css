@@ -4344,6 +4344,17 @@ dialog.debrief #result-stats dd {
   color: var(--sheet-val);
 }
 .criteria td:nth-child(4) { width: 1%; text-align: right; white-space: nowrap; padding-right: 7px; }
+/* The debrief's runs (a rewind's): each swatch the colour of its track on the replay. */
+.run-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--rp-own);
+}
+.run-swatch[data-run="0"] { background: var(--rp-alarm); }
+.run-swatch[data-run="1"] { background: var(--rp-warning); }
 .crit-ok,
 .crit-no,
 .crit-na {

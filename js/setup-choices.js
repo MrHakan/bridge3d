@@ -19,6 +19,7 @@ export const SHORT = Object.freeze({
   'precip:none': 'None', 'precip:rain': 'Rain', 'precip:heavy': 'Heavy',
   'daylight:day': 'Day', 'daylight:night': 'Night',
   'loading:loaded': 'Loaded', 'loading:part': 'Part', 'loading:ballast': 'Ballast',
+  'hull:steering': 'Steering', 'hull:mmg': 'MMG',
   'ais:required': 'AIS', 'ais:none': 'Radar only',
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
   'mob:drill': 'Drill', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'sounder:drill': 'Set it up',

@@ -17,6 +17,7 @@
    ========================================================================== */
 
 import { mulberry32, KN } from './colreg/sim-core.js';
+import { SEA_WAVES_GLSL, syncWaveVectors } from './sea-waves.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -28,37 +29,8 @@ const wrapMod = (v, m) => ((v % m) + m) % m;
 
 /* ── Shared GLSL wave height & seabed depth (matches colreg/scene.js) ──── */
 
-const WAVE_HEIGHT_GLSL = /* glsl */`
-  float seaWaveHeight(vec2 xz, vec2 camXZ, float t, float chop, float isLite) {
-    float fadeAmp = 1.0 - smoothstep(651.0, 1050.0, length(xz - camXZ));
-    if (fadeAmp <= 0.001 || chop <= 0.001) return 0.0;
-    float h = 0.0;
-    // Matches uWaves[0..3] in js/colreg/scene.js (dir, amp, wavelength).
-    {
-      vec2 d = vec2(0.9701425, 0.2425356);
-      float k = 0.05324733;
-      h += (0.62 * chop * fadeAmp) * sin(k * dot(d, xz) + t * 0.722742);
-    }
-    {
-      vec2 d = vec2(0.7071068, -0.7071068);
-      float k = 0.09377889;
-      h += (0.34 * chop * fadeAmp) * sin(k * dot(d, xz) + t * 0.959151);
-    }
-    if (isLite < 0.5) {
-      {
-        vec2 d = vec2(-0.3624380, 0.9320079);
-        float k = 0.15324842;
-        h += (0.19 * chop * fadeAmp) * sin(k * dot(d, xz) + t * 1.226119);
-      }
-      {
-        vec2 d = vec2(0.1483405, 0.9889364);
-        float k = 0.27318197;
-        h += (0.09 * chop * fadeAmp) * sin(k * dot(d, xz) + t * 1.637045);
-      }
-    }
-    return h;
-  }
-`;
+// The sea's height for the veil and the spray: js/sea-waves.js's live components (uSeaWaves).
+const WAVE_HEIGHT_GLSL = SEA_WAVES_GLSL;
 
 const SEABED_DEPTH_GLSL = /* glsl */`
   uniform sampler2D uSeabed;
@@ -270,6 +242,7 @@ function createSkyAndWaterVeil(THREE, lite, fallbackSeabed) {
   const veilUniforms = {
     uTime: { value: 0 },
     uChop: { value: 1 },
+    uSeaWaves: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
     uRain: { value: 0 },
     uDayMix: { value: 0 },
     uFogNear: { value: 1500 },
@@ -366,6 +339,7 @@ function createSkyAndWaterVeil(THREE, lite, fallbackSeabed) {
       if (waterVeil.visible) {
         veilUniforms.uTime.value = info.elapsed;
         veilUniforms.uChop.value = info.chop;
+        syncWaveVectors(veilUniforms.uSeaWaves.value);
         veilUniforms.uRain.value = info.rain;
         veilUniforms.uDayMix.value = info.dayMix;
         veilUniforms.uFogNear.value = info.fogNear;
@@ -687,6 +661,7 @@ function createWhitecapsLayer(THREE, lite, fallbackSeabed) {
 
   const uniforms = {
     uTime: { value: 0 },
+    uSeaWaves: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) },
     uChop: { value: 1 },
     uRain: { value: 0 },
     uDayMix: { value: 0 },
@@ -859,6 +834,7 @@ function createWhitecapsLayer(THREE, lite, fallbackSeabed) {
 
       uniforms.uTime.value = info.elapsed;
       uniforms.uChop.value = info.chop;
+      syncWaveVectors(uniforms.uSeaWaves.value);
       uniforms.uRain.value = info.rain;
       uniforms.uDayMix.value = info.dayMix;
       uniforms.uFogNear.value = info.fogNear;

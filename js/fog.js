@@ -199,15 +199,17 @@ export function createVisibility(def, to = null, seed = 0, from = 0) {
 
 /**
  * How far she runs before she stops (m) on a crash stop from now: full astern, the helm as it is,
- * no wind or current. A copy of her is stepped on colreg3d's own-ship model.
+ * no wind or current. A copy of her is stepped on colreg3d's own-ship model, or on a fresh hull model from
+ * `trial` (js/sim.js `hull.trial`, the MMG model).
  */
-export function stopDistance(own, maxS = 1800) {
+export function stopDistance(own, maxS = 1800, trial = null) {
   if (!(own.speed > 0)) return 0;
-  const st = { ...own, env: null, drift: [0, 0], telegraph: TELEGRAPH[0].order };
+  const st = { ...own, env: null, external: null, drift: [0, 0], telegraph: TELEGRAPH[0].order };
+  const step = trial ? trial() : stepOwnShip;
   const dt = 1;
   let run = 0;
   for (let t = 0; t < maxS && st.speed > 0; t += dt) {
-    stepOwnShip(st, dt);
+    step(st, dt);
     run += Math.max(0, st.speed) * dt;
   }
   return run;
@@ -481,7 +483,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       log.stopClock -= dt;
       if (log.stopClock <= 0) {
         log.stopClock = FOG_GUIDE.stopEveryS;
-        const m = stopDistance(own);
+        const m = stopDistance(own, undefined, ctx.trial);
         log.lastStop = m;
         if (m > ctx.visM) log.over = true; else log.over = false;
         if (!log.worst || m - ctx.visM > log.worst.m - log.worst.vis) log.worst = { m, vis: ctx.visM, t: time, kn: own.speed / KN };

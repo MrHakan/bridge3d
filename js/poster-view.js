@@ -15,9 +15,12 @@ const mmss = (s) => {
 /** Metres, with cables and ship lengths. */
 const dist = (m, L) => (m === null ? '—' : `${Math.round(m)} m <span class="poster-unit">${f1(cables(m))} cbl · ${f1(m / L)} L</span>`);
 
-// The trials depend only on the ship: one set per spec.
+// The trials depend only on the ship and her hull model: one set per spec and model.
 const trials = new WeakMap();
-const posterOf = (spec) => trials.get(spec) ?? trials.set(spec, wheelhousePoster(spec)).get(spec);
+const posterOf = (spec, hull) => {
+  const key = hull?.trial ? 'mmg' : 'steering', set = trials.get(spec) ?? trials.set(spec, {}).get(spec);
+  return set[key] ??= wheelhousePoster(spec, hull?.trial ?? null);
+};
 
 /** An SVG plot of tracks ([lateral, ahead] m) on a square grid in cables, with her hull to scale at the start. */
 function plot(tracks, { L, B, w = 300, h = 300, label }) {
@@ -45,10 +48,10 @@ function plot(tracks, { L, B, w = 300, h = 300, label }) {
 /** Fills and opens the #poster dialog for the run's own ship. */
 export function showPoster(session, $ = (q) => document.querySelector(q)) {
   const s = session, spec = s.own.spec, c = s.keel, id = s.dsc?.id ?? {};
-  const p = posterOf(spec);
+  const p = posterOf(spec, s.hull);
   const L = spec.L;
   const tackle = groundTackle(spec, c.cb);
-  $('#poster-text').textContent = `${s.shipLabel}, ${c.label.toLowerCase()}. Trials on this simulator's ship model in deep, calm water: no wind, current, squat or bank effect.`;
+  $('#poster-text').textContent = `${s.shipLabel}, ${c.label.toLowerCase()}. Trials on this simulator's ${s.hull?.model === 'mmg' ? 'MMG hull model' : 'ship model'} in deep, calm water: no wind, current, squat or bank effect.`;
   $('#poster-ship').innerHTML = `
     <dt>Name / call sign</dt><dd>${esc(id.name ?? spec.name)} / ${esc(id.callSign ?? '—')}</dd>
     <dt>MMSI / IMO</dt><dd>${esc(id.mmsi ?? '—')} / ${esc(id.imo ?? '—')}</dd>

@@ -52,7 +52,8 @@ test('flotsam: on the wire to a decimetre, and a bad row refused', () => {
   assert.deepEqual(back.map((o) => [o.id, o.kind]), [[3, 'raft'], [4, 'wreckage']]);
   assert.ok(Math.abs(back[0].e - 1234.6) < 1e-9 && Math.abs(back[0].n + 987.6) < 1e-9);
   assert.ok(back[0].heading < 360);
-  assert.equal(decodeFlotsam([[1, 9, 0, 0, 0]]), null);
+  // A code past the last kind is refused.
+  assert.equal(decodeFlotsam([[1, Object.keys(FLOTSAM_KINDS).length, 0, 0, 0]]), null);
   assert.equal(decodeFlotsam([[1, 0, 0.5, 0, 0]]), null);
   assert.equal(decodeFlotsam(Array.from({ length: FLOTSAM_GUIDE.max + 1 }, (_, i) => [i + 1, 0, 0, 0, 0])), null);
   // The radar: one weak, low point target each.

@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.56.1</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.61.1</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.56.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.61.1</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -664,6 +664,7 @@
         <label data-med-only>Voyage <select name="voyage"></select></label>
         <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
         <div class="setup-choice"  data-choice="loading"><span class="setup-choice-label">Loading</span><select name="loading"></select></div>
+        <div class="setup-choice"  data-choice="hull"><span class="setup-choice-label">Hull model</span><select name="hull"></select></div>
         <div class="setup-choice" data-exercise data-choice="density"><span class="setup-choice-label">Traffic</span><select name="density"></select></div>
         <div class="setup-choice" data-exercise data-choice="visibility"><span class="setup-choice-label">Visibility</span><select name="visibility"></select></div>
         <div class="setup-choice" data-exercise data-choice="sea"><span class="setup-choice-label">Sea</span><select name="sea"></select></div>
@@ -876,6 +877,10 @@
       </figure>
       <div class="debrief-side">
         <dl id="result-stats" class="result-stats"></dl>
+        <section class="debrief-sec" id="runs-sec" hidden>
+          <h3>Runs</h3>
+          <table id="runs" class="criteria runs"><tbody></tbody></table>
+        </section>
         <section class="debrief-sec">
           <h3>Performance criteria</h3>
           <table id="criteria" class="criteria"><tbody></tbody></table>
@@ -911,6 +916,7 @@
       <p class="fine">Formative feedback against this exercise's guides, not a validated assessment. Encounters are scored with colreg3d's rubric; the thresholds are the exercise's, not COLREG numbers.</p>
       <div class="actions">
         <form method="dialog"><button type="submit">Close</button></form>
+        <button type="button" id="btn-rewind" title="The same run, back a few minutes before its end, and on live from there with the conn yours" hidden>Rewind 3 min</button>
         <button type="button" id="btn-again">Run again</button>
         <button type="button" id="btn-restart" class="primary">New session</button>
       </div>

@@ -246,7 +246,7 @@ function hudLayout(ctx, now, v) {
  * @param {{area:object, record:object, t:number, route?:object, view?:object, own?:{L:number, B:number}}} o own ship's size, for its symbol
  * @returns the view used, to reuse for the next draw
  */
-export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null }) {
+export function drawReplay(canvas, { area, record, t, route = null, view = null, own = null, runs = null }) {
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -284,6 +284,23 @@ export function drawReplay(canvas, { area, record, t, route = null, view = null,
   const lay = hudLayout(ctx, now, v);
   const placed = [{ x: cw - 34.5, y: 8.5, w: 26, h: 38 }, { x: 8.5, y: ch - 29.5, w: lay.sBoxW, h: 21 }];
   if (lay.hud) placed.push({ x: 8.5, y: 8.5, w: lay.hw, h: 20 });
+
+  // The runs before a rewind (js/rewind.js): each one's track as it went, the oldest in the alarm colour,
+  // the next in the warning's, under this run's; a cross where it ended.
+  if (runs) {
+    for (let i = 0; i < runs.length; i++) {
+      const R = runs[i].record.samples;
+      if (R.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(X(R[0].e), Y(R[0].n));
+      for (let j = 1; j < R.length; j++) ctx.lineTo(X(R[j].e), Y(R[j].n));
+      const end = R[R.length - 1], ex = X(end.e), ey = Y(end.n);
+      ctx.moveTo(ex - 4, ey - 4); ctx.lineTo(ex + 4, ey + 4);
+      ctx.moveTo(ex - 4, ey + 4); ctx.lineTo(ex + 4, ey - 4);
+      ctx.strokeStyle = i === 0 ? C.alarm : C.warning; ctx.globalAlpha = 0.75; ctx.lineWidth = 1.6;
+      ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  }
 
   // Own track: faint dashed ahead, bold solid where sailed, plus time ticks.
   if (S.length > 1) {
