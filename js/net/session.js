@@ -11,7 +11,7 @@ import {
   encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
-  encodeTalk, decodeTalk, encodeVoice, decodeVoice
+  encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam
 } from './codec.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -86,6 +86,11 @@ const END_TEXT = 'The instructor has ended the exercise.';
  * SOUND_GAP_MS; and only from within SOUND_WINDOW_S of the host's time (a whistle's blasts queue a little ahead).
  */
 export const SOUND_BURST = 8, SOUND_GAP_MS = 1500, SOUND_WINDOW_S = 20;
+/**
+ * A bridge's signal lamp edges, as the host passes them on: a burst of LAMP_BURST, then one each LAMP_GAP_MS
+ * (Morse at 12 words a minute is some 8 a second at most). A lamp put out always goes.
+ */
+export const LAMP_BURST = 60, LAMP_GAP_MS = 100;
 /** A station reports an order at once, but not more often than this (s). */
 const ORDER_GAP_S = 0.2;
 /** The fastest time warp of an exercise: on a direct link, and through the relays. */
@@ -192,7 +197,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const lastCall = new Map(), lastDsc = new Map();
   // VHF voice: who has each channel (seat, until when: ms), and each seat's budget of blocks.
   const onAir = new Map(), voiceBudget = new Map(), voiceRest = new Map();
-  const soundBudget = new Map();
+  const soundBudget = new Map(), lampBudget = new Map();
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
   let wk = 0, vk = 0, wxClock = 0;
@@ -682,6 +687,31 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (Math.abs(m.k - hostK()) * STEP > SOUND_WINDOW_S || !soundOk(seat.seat)) return;
     signal(seat, m.pattern, m.k);
   }));
+  offs.push(link.on(MSG.lamp, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeLamp(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || seat === mine || seat.state !== 'human' || phase !== 'run' || ended) return;
+    if (m.on && !lampOk(seat.seat)) return;
+    beam(seat, m);
+  }));
+  /** A bridge's budget of lamp edges: false when she keys faster than a hand can. */
+  function lampOk(seatNo) {
+    const t = now();
+    const b = lampBudget.get(seatNo) ?? { n: LAMP_BURST, t };
+    b.n = Math.min(LAMP_BURST, b.n + (t - b.t) / LAMP_GAP_MS);
+    b.t = t;
+    lampBudget.set(seatNo, b);
+    if (b.n < 1) return false;
+    b.n -= 1;
+    return true;
+  }
+  /** A bridge's lamp keyed on or off: every station sees it (where it reaches), and so does the instructor's. */
+  function beam(seat, m) {
+    link.send(MSG.beam, encodeBeam({ id: seatId(seat.seat), ...m }));
+    const ship = seat === mine ? null : world?.shipOf(seat.seat);
+    if (ship && session && !session.result) ev.emit('lamp', { ship, ...m });
+  }
   /** A bridge's budget of sound signals: false when she has given too many too fast. */
   function soundOk(seatNo) {
     const t = now();
@@ -1016,6 +1046,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     },
     /** Whether VHF voice works on this exercise's link (a direct one). */
     get voice() { return voiceOn(link); },
+    /** The instructor's ship's signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): every station sees it. */
+    lamp(x) {
+      const m = decodeLamp(encodeLamp(x ?? {}));
+      if (!m || !session || session.result || phase !== 'run' || ended) return false;
+      beam(mine, m);
+      return true;
+    },
     /**
      * A block of the instructor's voice on her set's RT ({ ch, n, a, pw, e }), from where her ship is (`at`):
      * false when another ship has the channel, or the exercise is not running.
@@ -1436,6 +1473,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const m = decodeVoice(data);
     if (m && m.seat !== seat?.seat) ev.emit('voice', m);
   }));
+  offs.push(link.on(MSG.beam, (data, from) => {
+    if (!fromHost(from) || closed || !session || session.result) return;
+    const m = decodeBeam(data);
+    if (!m || m.id === seat?.id) return;
+    const ship = mirror?.byId(m.id);
+    if (ship) ev.emit('lamp', { ship, ...m });
+  }));
   offs.push(link.on(MSG.sig, (data, from) => {
     if (!fromHost(from) || closed || !session || !clock || session.result) return;
     const m = decodeSig(data);
@@ -1588,6 +1632,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     },
     /** Whether VHF voice works on this exercise's link (a direct one). */
     get voice() { return voiceOn(link); },
+    /** Her signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): the host passes it on to every station. */
+    lamp(x) {
+      const m = encodeLamp(x ?? {});
+      if (!decodeLamp(m) || !seat || closed || !session || session.result) return false;
+      link.sendToHost(MSG.lamp, m);
+      return true;
+    },
     /** A block of her voice on her set's RT ({ ch, n, a, pw, e }): the host passes it on to every station. */
     talk(x) {
       const m = encodeTalk(x ?? {});

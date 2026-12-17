@@ -29,6 +29,7 @@ import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
+import { createLamp3d } from './lamp3d.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -724,6 +725,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (aids) for (const sp of aids.sprites) take(sp);
     for (const sp of gear.sprites) take(sp);
     for (const sp of fishing.sprites) take(sp);
+    for (const sp of lamps3d.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -859,6 +861,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     markers: null, markerStamp: 0, offsetE: 0, offsetN: 0
   };
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
+  const lamps3d = createLamp3d(THREE, root, { glowTexture, dotTexture, lite: !!scene.lite });
+  const lampOpts = {
+    camera, dayMix: 0, dt: 0, lineOfSight, glowScale, ownVisual: null
+  };
   const fishingOpts = {
     camera, lite: !!scene.lite, dayMix: 0, restricted: false, fogFar: 14000,
     pixelRatio: 1, viewHeight: 768, lineOfSight, glowScale, elapsed: 0,
@@ -991,6 +997,10 @@ export async function createView3d({ host, entries, lite = false, models: models
       );
     }
     updateShipLights();
+    lampOpts.dayMix = dayMix;
+    lampOpts.dt = f.dt;
+    lampOpts.ownVisual = ownVisual;
+    lamps3d.update(session, visuals, lampOpts);
     fishingOpts.lite = !!scene.lite;
     fishingOpts.dayMix = dayMix;
     fishingOpts.restricted = !!session.vis.restricted;
@@ -1699,6 +1709,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function clearShips() {
+    lamps3d.clear();
     gear.clear();
     fishing.clear();
     for (const v of visuals.values()) disposeVisual(v);
@@ -1762,6 +1773,9 @@ export async function createView3d({ host, entries, lite = false, models: models
         stowStakes: gear.stowStakeCount, stowFlags: gear.stowFlagCount, markers: gear.markerCount
       };
     },
+    get lamps() {
+      return { active: lamps3d.activeCount, ownLit: lamps3d.ownLit };
+    },
     get mobCinematic() { return mobCinematic; },
     get renderOffset() { return { e: renderOffset.e, n: renderOffset.n }; },
     get horizon() {
@@ -1800,6 +1814,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
+      lamps3d.attachOwn(ownVisual.cabin?.group, s.own.spec);
       lastSimTime = s.time;
       look.yaw = 0; look.pitch = -1.5; look.fov = 48;
       weather.reset();
@@ -1840,6 +1855,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (container) { root.remove(container); container.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
       mobCinematic?.dispose();
       gear.dispose();
+      lamps3d.dispose();
       fishing.dispose();
       aids?.dispose();
       cityLights?.dispose();

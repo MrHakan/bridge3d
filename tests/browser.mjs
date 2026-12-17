@@ -3237,6 +3237,44 @@ try {
     await page.evaluate(() => { localStorage.removeItem('bridge3d.input'); delete navigator.getGamepads; });
   });
 
+  await step('signal lamp: hold Y to key AA in Morse, read back; the ship ahead in its beam answers with her name', async () => {
+    await page.evaluate(() => localStorage.removeItem('bridge3d.input')).catch(() => {});
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1&daylight=night&mode=training`);
+    await ready(page);
+    assert.equal(await page.textContent('#lamp-rx'), 'Lamp: nothing seen');
+    // A lane ship 800 m dead ahead, the rest well away.
+    const name = await page.evaluate(() => {
+      const s = bridge3d.session, h = s.own.heading * Math.PI / 180;
+      const t = s.traffic.ships.find((x) => x.status === 'underway' && !x.crossing && x.spec?.name);
+      t.e = s.own.e + 800 * Math.sin(h); t.n = s.own.n + 800 * Math.cos(h); t.heading = (s.own.heading + 180) % 360;
+      for (const x of s.traffic.ships) if (x !== t && Math.hypot(x.e - s.own.e, x.n - s.own.n) < 6000) { x.e = s.own.e - 9000 - 300 * (x.id % 10); x.n = s.own.n - 9000; }
+      return t.spec.name;
+    });
+    // A A: dot dash, dot dash, at 0.4 s a unit (slow enough for a busy page).
+    const U = 400;
+    const keyed = [[1, 3], [1, 3]];
+    for (const [li, letter] of keyed.entries()) {
+      for (const [si, units] of [letter[0], letter[1]].entries()) {
+        await page.keyboard.down('y');
+        if (li === 0 && si === 0) assert.equal(await page.evaluate(() => document.querySelector('#btn-lamp').hasAttribute('data-lit')), true);
+        await page.waitForTimeout(units * U);
+        await page.keyboard.up('y');
+        await page.waitForTimeout(si === 0 ? U : 3 * U);
+      }
+    }
+    assert.equal(await page.evaluate(() => document.querySelector('#btn-lamp').hasAttribute('data-lit')), false);
+    await page.waitForFunction(() => document.querySelector('#lamp-rx').textContent.startsWith('Lamp sent'), null, { timeout: T(10000) })
+      .catch(async (e) => { throw new Error(`${e.message}; seen: ${await page.textContent('#lamp-rx')}`); });
+    assert.equal(await page.textContent('#lamp-rx'), 'Lamp sent: AA');
+    // She answers DE and her name, read off her flashes.
+    const letters = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+    await page.waitForFunction(() => document.querySelector('#lamp-rx').dataset.kind === 'seen', null, { timeout: T(60000) })
+      .catch(async (e) => { throw new Error(`${e.message}; seen: ${await page.textContent('#lamp-rx')}`); });
+    assert.equal(await page.textContent('#lamp-rx'), await page.evaluate(() => document.querySelector('#lamp-rx').textContent));
+    assert.match(await page.textContent('#lamp-rx'), new RegExp(`^Lamp seen bearing \\d{3}° \\((ahead|\\d+° to (port|starboard))\\): DE ${letters}$`));
+    assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => e.text === 'Lamp sent: AA')));
+  });
+
   await step('restricted visibility: fog signal programme, whistle, a signal heard and the debrief', async () => {
     // The default keys, even if the step before failed with its own keys kept (run alone, the page is
     // still blank and has none).

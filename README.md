@@ -247,6 +247,22 @@ between the two and for 2 minutes after that changes, the 100 s programme, the
 bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 8 sectors — is this exercise's guide.
 
+## Signal lamp
+
+The daylight signalling lamp (SOLAS V/19, IMO MSC.95(72)): hold **Y** or the
+**LAMP** button on the conning panel to key it, in Morse. It is aimed where the
+bridge looks (the 3D view's direction; ahead without it) and seen in its beam
+(half as bright 4.5° off its axis, a tenth 7° off: the widest the standard
+allows), at least 2 nm by day and 6 nm at night, no further than the visibility. Held over 4 s it is a light
+to attract attention (Rule 36).
+
+What she keyed is read back under the panel at her own speed (a dot one unit,
+a dash three); what she sees of another ship's lamp is read the same way, with
+its bearing, and both go in the record. Call **AA** (or WHAT SHIP) at a ship of
+the traffic in the beam and she answers with **DE** and her name. In a
+multiplayer exercise every bridge sees the others' lamps as they are keyed:
+a way to say who is who without the radio.
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
