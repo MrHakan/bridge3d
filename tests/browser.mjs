@@ -1504,6 +1504,13 @@ try {
         .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
       assert.match(await host.textContent('#status'), /^The wreck is on the bottom, 6 m of water over it/);
       await guest.waitForFunction(() => ['wreck', 'ewmb'].every((k) => bridge3d.session.flotsam?.some((o) => o.kind === k)), null, { timeout: T(15000) });
+      // An oil slick, from the same list.
+      await host.selectOption('#ov-object select[name="kind"]', 'oil');
+      await host.click('#ov-object button[type="submit"]');
+      await host.click('#overview', { position: spot });
+      await host.waitForFunction(() => bridge3d.net.host.objects().length === 3, null, { timeout: T(5000) })
+        .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'oil'), null, { timeout: T(15000) });
       await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
       // A fishing fleet: trawlers, trawling and fishing, in her traffic.
       const before = await host.evaluate(() => bridge3d.net.host.targets().length);

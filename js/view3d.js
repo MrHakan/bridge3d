@@ -913,6 +913,20 @@ export async function createView3d({ host, entries, lite = false, models: models
       const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
       canopy.position.y = 0.2;
       g.add(tube, canopy);
+    } else if (kind === 'oil') {
+      // An oil slick: a thin dark sheen, long downwind, its edge broken (a flat ellipse of uneven radius).
+      const sh = new THREE.Shape(), n = 40;
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2, r = 1 + 0.12 * Math.sin(a * 5 + 1) + 0.07 * Math.sin(a * 9);
+        const x = Math.cos(a) * 70 * r, z = Math.sin(a) * 180 * r;
+        if (i) sh.lineTo(x, z); else sh.moveTo(x, z);
+      }
+      const geo = new THREE.ShapeGeometry(sh);
+      geo.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x17130d, roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      m.renderOrder = 2;
+      g.add(m);
+      g.userData.flat = true;
     } else if (kind === 'wreck') {
       // On the bottom, 6 m down: nothing shows above the water.
     } else if (kind === 'ewmb') {
@@ -982,6 +996,12 @@ export async function createView3d({ host, entries, lite = false, models: models
           if (lit) { g.userData.light.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); g.userData.glow.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); }
         }
         g.userData.glow.visible = !!lit && flotsamNight;
+      }
+      if (g.userData.flat) {
+        // On the water as it is, not rocked: a sheen lies on the surface.
+        g.position.set(worldX(o.e), 0.12, worldZ(o.n));
+        g.rotation.set(0, o.heading * RAD, 0);
+        continue;
       }
       g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
       g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);

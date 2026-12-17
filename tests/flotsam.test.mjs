@@ -182,3 +182,19 @@ test('a wreck and its emergency wreck marking buoy: set together, fixed, the buo
   assert.equal(no.ok, false);
   assert.equal(g.list.length, 0);
 });
+
+test('an oil slick: no echo, drifts with the current and 3 % of the wind, and a ship that goes through it has it in her record', () => {
+  const f = createFlotsam();
+  const r = f.add({ kind: 'oil', e: 0, n: 0, heading: 0 });
+  assert.ok(r.ok);
+  assert.equal(flotsamEchoes(f.list, () => 0.5).length, 0);
+  // 20 kn of wind from the north, no current: 0.6 kn south.
+  f.step(600, { current: () => [0, 0], windFrom: 0, windKn: 20 });
+  const kn = 0.5144;
+  assert.ok(Math.abs(f.list[0].n + 600 * 20 * 0.03 * kn) < 1, `${f.list[0].n}`);
+  const events = [];
+  const watch = createFlotsamWatch({ record: { event: (t, kind, text) => events.push(text) } });
+  watch.step(f.list, { e: 0, n: f.list[0].n + 150, heading: 0, spec: { L: 100, B: 16, T: 6 } }, 9);
+  assert.deepEqual(events, ['Went through an oil slick.']);
+  assert.equal(flotsamRows(watch)[0].value, 'Went through an oil slick');
+});

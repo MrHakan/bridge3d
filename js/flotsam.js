@@ -33,7 +33,10 @@ export const FLOTSAM_KINDS = Object.freeze({
   // An emergency wreck marking buoy (IALA): a pillar in blue and yellow vertical stripes (4 to 8), a
   // yellow upright cross on top, a light alternating blue and yellow (Al.Bu.Y: 1 s blue, 0.5 s dark,
   // 1 s yellow, 0.5 s dark). Moored: it stays.
-  ewmb: { code: 5, label: 'Emergency wreck marking buoy', L: 2.4, B: 2.4, height: 4, rcs: 0.45, leeway: 0, fixed: true, struck: 'a buoy' }
+  ewmb: { code: 5, label: 'Emergency wreck marking buoy', L: 2.4, B: 2.4, height: 4, rcs: 0.45, leeway: 0, fixed: true, struck: 'a buoy' },
+  // An oil slick, long downwind: it drifts with the current and 3 % of the wind (ITOPF), has no echo of
+  // its own, and a ship that goes through it has that in her record.
+  oil: { code: 6, label: 'Oil slick', L: 360, B: 140, height: 0, rcs: 0, leeway: 0.03, struck: 'an oil slick', hit: 'Went through an oil slick' }
 });
 export const FLOTSAM_CODES = Object.freeze(Object.keys(FLOTSAM_KINDS));
 /** Groups put in at once: `n` of `kind` spread within `spreadM` of the spot. */
@@ -169,7 +172,7 @@ export function createFlotsamWatch({ record = null } = {}) {
         if (g <= FLOTSAM_GUIDE.touchM && deep && x.struckAt === null) {
           x.struckAt = t;
           const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
-          record?.event(t, 'warning', `Struck ${k.struck}.`);
+          record?.event(t, 'warning', `${k.hit ?? `Struck ${k.struck}`}.`);
         }
       }
     }
@@ -187,7 +190,7 @@ export function flotsamRows(watch) {
     id: 'flotsam-clear',
     label: `Clear of drifting objects (guide: ${FLOTSAM_GUIDE.clearPassM} m and more)`,
     pass: hit.length ? false : least.minGap >= FLOTSAM_GUIDE.clearPassM,
-    value: hit.length ? `Struck ${hit.map((x) => FLOTSAM_KINDS[x.kind]?.struck ?? 'an object').join(', ')}`
+    value: hit.length ? hit.map((x, i) => { const k = FLOTSAM_KINDS[x.kind]; return k?.hit ? (i ? k.hit.toLowerCase() : k.hit) : `${i ? 'struck' : 'Struck'} ${k?.struck ?? 'an object'}`; }).join(', ')
       : `Closest ${Math.max(0, Math.round(least.minGap))} m (${FLOTSAM_KINDS[least.kind]?.label.toLowerCase() ?? 'an object'})`,
     at: hit[0]?.struckAt ?? least.at
   }];
