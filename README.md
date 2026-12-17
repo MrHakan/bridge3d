@@ -408,6 +408,34 @@ it, the alarm sounds and the **Man overboard** panel opens:
   - **PS, parallel sweep.** Tracks run along the area's long side, S apart. The first starts half a
     track space in from the area's corner nearest her.
 - **Live update.** The plan is worked out again every second, so the datum moves on with the clock.
+- **ALERT** takes the last known position and the search object from a search and rescue drill's relay.
+
+### Search and rescue drill
+
+**Search and rescue** on the set-up (solo) puts something to find in the sea ahead of her:
+
+| Scenario | Object | Set-up it brings |
+| --- | --- | --- |
+| Life raft with a SART, by day | 4 persons, SART on, 6.5–8 NM off | Daylight |
+| Person in the water, at night | Lifejacket and its light, 3–5 NM off | Night, clear |
+| Disabled boat in fog | 9 m cruiser, 3 persons, no light, 3–5 NM off | Fog |
+
+- **The alert.** 20 s into the run the MRCC's MAYDAY RELAY gives what to look for and a last known
+  position with its UTC time. The incident was 30–60 min before, and the position is a fix up to
+  0.3 NM off where it really was. The relay stays on the alert list until she finds it.
+- **The drift.** The object drifts with the area's current and its own leeway (IAMSAR's, within
+  20 % either way and to one side of downwind), as the planner assumes.
+- **Detection.** Each sensor finds it by chance, by Koopman's inverse cube law with its own sweep
+  width:
+  - the lookout: IAMSAR's track spacing by day, the light's luminous range by night;
+  - the radar: a SART's dots within 5 NM; a small craft's echo within its 2 NM sweep width; nothing
+    off a person.
+- **Recovery.** Alongside (within 30 m of her hull), making 1.5 kn or less, for 60 s.
+- **Called off.** 4 h after the alert, not recovered.
+- **Debrief.** When it was found and by what, the lookout's coverage of the probable area (mean
+  probability of detection over a 0.1 NM grid), and the recovery time against a 90 min guide.
+
+Formulas and figures: [docs/SAR.md](docs/SAR.md#the-drill).
 
 ## Mariner's objects
 

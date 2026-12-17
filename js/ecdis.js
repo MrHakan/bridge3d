@@ -183,6 +183,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           <div class="ec-dlg-body">
             <label>Object <span class="ec-field"><select name="sarObject">${Object.entries(SEARCH_OBJECTS).map(([k, o]) => `<option value="${k}" title="${o.label}">${o.label}</option>`).join('')}</select></span></label>
             <div class="ec-plan-tools" role="toolbar" aria-label="Last known position">
+              <button type="button" data-act="sarAlert" title="Last known position: the MRCC's distress relay, its search object too">ALERT</button>
               <button type="button" data-act="sarOwn" title="Last known position: where own ship was when it was last seen (Seen before), from her track">OWN SHIP</button>
               <button type="button" data-act="sarMob" title="Last known position: the MOB mark, when it was made">MOB</button>
               <button type="button" data-act="sarPick" aria-pressed="false" title="Click the chart where it was last seen">PICK</button>
@@ -424,6 +425,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const S = st.sar, p = S.plan, f = out.sar.elements;
     f.sarObject.value = S.object; f.sarPattern.value = S.pattern;
     buttons.sarMob.disabled = !session?.mob?.mark;
+    buttons.sarAlert.disabled = !session?.sarDrill?.alert;
     f.sarRadius.disabled = S.pattern !== 'VS';
     if (!p || !session) { put(out.sarOut, '<dt>LKP</dt><dd>OWN SHIP, MOB or PICK</dd>'); return; }
     const P = session.projection ?? st.area.projection;
@@ -433,8 +435,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const sog = session.sensors().sog;
     put(out.sarOut, [
       ['LKP', `${ll(S.lkp)}<br>${Math.floor(hrs)} h ${String(Math.floor((hrs * 60) % 60)).padStart(2, '0')} min`],
-      ['WIND', `${pad3(env.windFrom ?? 0)}${unit('°')} ${Math.round(env.windKn ?? 0)}${unit(' kn')} · VIS ${(session.vis?.nm ?? 10).toFixed(1)}${unit(' NM')}`],
-      ['LEEWAY', `${p.drift.leewayKn.toFixed(2)}${unit(' kn')} ${pad3(p.drift.dirs.left)}${unit('°')}–${pad3(p.drift.dirs.right)}${unit('°')}`],
+      ['WIND', `${pad3(Math.round(env.windFrom ?? 0) % 360)}${unit('°')} ${Math.round(env.windKn ?? 0)}${unit(' kn')} · VIS ${(session.vis?.nm ?? 10).toFixed(1)}${unit(' NM')}`],
+      ['LEEWAY', `${p.drift.leewayKn.toFixed(2)}${unit(' kn')} ${pad3(Math.round(p.drift.dirs.left) % 360)}${unit('°')}–${pad3(Math.round(p.drift.dirs.right) % 360)}${unit('°')}`],
       ['DATUM', ll(p.drift.datum)],
       ['DRIFT', `${p.drift.driftNm.toFixed(2)}${unit(' NM')} · E ${p.E.toFixed(2)}${unit(' NM')}`],
       ['AREA', `${p.area.lengthNm.toFixed(1)} × ${p.area.widthNm.toFixed(1)}${unit(' NM')}`],
@@ -766,6 +768,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     sar() { togglePanel('sar'); },
     sarOwn() { if (session) { const t = session.time - st.sar.agoMin * 60, p = ownAt(t); setLkp(p.e, p.n, t); } },
     sarMob() { const m = session?.mob?.mark; if (m) setLkp(m.e, m.n, m.t); },
+    sarAlert() { const d = session?.sarDrill; if (d?.alert) { st.sar.object = d.sc.object; setLkp(d.alert.lkp.e, d.alert.lkp.n, d.alert.lkp.t); } },
     sarPick() { st.sar.picking = !st.sar.picking; if (st.sar.picking) { st.plan.editing = false; objectTool(null); } syncForm(); },
     sarRoute() { const p = st.sar.plan; if (p?.waypoints.length > 1) setRoute(patternRoute(p.waypoints, { name: `SAR ${p.pattern}`, spacingM: p.spacing.S * NM })); },
     sarClear() { st.sar.lkp = null; st.sar.picking = false; sarPlan(); syncForm(); },

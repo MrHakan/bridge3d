@@ -99,3 +99,58 @@ water. **The exercise's guide** works out the reach the same way as for any AIS:
   dead reckoning, or to search relative to a smoke float dropped at the datum, so the pattern drifts
   with the person. The ECDIS lays the pattern over the ground from the datum at the time the search
   starts.
+
+## The drill
+
+`js/sar-drill.js`. Three scenarios, seeded by the run's seed.
+
+### Placing it
+
+- It is placed 3–5 NM (the SART's raft 6.5–8 NM) ahead of her, within 40° of her heading, in water
+  with no land within 0.6 NM. If that spot is not clear, nearby ranges and bearings are tried.
+- The incident time is 30–60 min before the alert. The true LKP is found by running its drift
+  backwards from where it is. The alert's LKP is that point moved by up to 0.3 NM, uniform over a disc.
+- Its leeway is the table's × (1 ± 0.2), to one side of downwind by 40–100 % of the divergence angle.
+
+### Detection: the inverse cube law
+
+For a sensor of sweep width W, at range r, she sweeping at v (at least 3 kn: a lookout still sweeps
+round), the detection rate is
+
+```
+λ(r) = v · W² / (8π r³)            (r ≥ 5 m)
+```
+
+A straight pass at lateral range x then detects with probability
+
+```
+p(x) = 1 − exp(−W² / (4π x²))
+```
+
+and ∫ p(x) dx = W. Each sensor draws one exponential threshold and finds the object when its
+accumulated hazard ∫ λ dt passes it.
+
+| Sensor | W |
+| --- | --- |
+| Eye, day | IAMSAR merchant track spacing S_u × f_w |
+| Eye, night | Luminous range of the object's light (IALA nominal range from its candela) |
+| Radar, SART | 10 NM: definite, within 5 NM |
+| Radar, disabled boat | 2 NM |
+| Radar, person | 0 |
+
+The eye sees nothing past the visibility.
+
+Lights: a liferaft canopy light 4.3 cd (SOLAS LSA Code 4.1.3.3: 4.3 cd), a lifejacket light 0.75 cd
+(LSA Code 2.2.3: 0.75 cd). Their nominal ranges are about 2 NM and 1 NM.
+
+### Coverage
+
+A 0.1 NM grid covers the probable area of the alert's datum plus 0.5 NM, capped at 120 × 120 cells.
+Every second the eye's hazard is added to the cells within 3 W of her. The debrief gives the mean POD
+(1 − e^−H) over the cells inside the area, and the share of cells at 50 % or better.
+
+### Recovered or called off
+
+- Recovered: within 30 m of her hull, 1.5 kn or less, for 60 s. Guide: within 90 min of the alert.
+- Called off: 4 h after the alert.
+- Her flotsam watch does not count the survivors she goes alongside, unless she strikes them.

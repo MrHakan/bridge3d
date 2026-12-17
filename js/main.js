@@ -17,7 +17,8 @@ import { AGENT_GUIDE } from './fleet-agents.js';
 import { AIS_GUIDE } from './ais.js';
 import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
-import { TOWER_RADIUS } from './chart/geo.js';
+import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
+import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { createTelegraphLever } from './telegraph-lever.js';
@@ -70,7 +71,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.62.0';
+export const APP_VERSION = '0.63.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -244,6 +245,7 @@ function buildSetup() {
   f.elements.hull.innerHTML = Object.entries(HULL_MODELS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.ais.innerHTML = Object.entries(AIS_FITS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.mob.innerHTML = Object.entries(MOB_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.sar.innerHTML = Object.entries(SAR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.pilot.innerHTML = Object.entries(PILOT_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.satc.innerHTML = Object.entries(SATC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -358,9 +360,12 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
   if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
   app.area = area;
+  // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
+  const sarSc = !net && SAR_SCENARIOS[opts.sar];
+  if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -1864,6 +1869,8 @@ function conditions(session, targets) {
   // Man overboard: an alarm until the person is recovered (or lost).
   // The pilot in the water off the ladder: an alarm until the pilot boat has him.
   if (session.pilot?.state === 'fell') out.push({ id: 'pilot-water', level: 'alarm', category: 'A', text: `Pilot in the water, ${session.pilot.side > 0 ? 'starboard' : 'port'} side: stop the engine` });
+  // The search and rescue drill: the MRCC's relay stands until what she is searching for is found.
+  if (session.sarDrill?.state === 'searching' && !session.sarDrill.firstDetection) out.push({ id: 'sar', level: 'warning', category: 'B', text: `MAYDAY RELAY: ${session.sarDrill.sc.what}; last known ${sarLkpText(session)}` });
   if (session.mob?.state === 'overboard') out.push({ id: 'mob', level: 'alarm', category: 'A', text: `Man overboard, ${session.mob.side > 0 ? 'starboard' : 'port'} side${session.mob.mark ? '' : ': put in the MOB mark'}` });
   // Anchor watch: the anchor dragging, or the ship outside her swinging circle.
   const A = session.anchors;
@@ -2276,7 +2283,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
   if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
@@ -2314,7 +2321,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -2415,7 +2422,7 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -2492,7 +2499,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
-    ship: seat.ship, loading: seat.loading, mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
+    ship: seat.ship, loading: seat.loading, mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
   await startSession(opts, { net: n, still: () => app.net === net });
@@ -2652,6 +2659,33 @@ function reportTarget() {
   const who = rows.NAME && rows.NAME !== '—' ? rows.NAME : rows.TT ? `Target ${rows.TT}` : 'Target';
   const text = [who, rows.BRG && `bearing ${rows.BRG}`, rows.RNG && `range ${rows.RNG}`, rows.CPA && `CPA ${rows.CPA}`, rows.TCPA && `TCPA ${rows.TCPA}`].filter(Boolean).join(', ');
   if (bridgeSend({ kind: 'word', text })) bridgeLog(crewRole(), text);
+}
+
+/** The search and rescue drill's last known position, as the MRCC's relay gives it: where and when (UTC). */
+function sarLkpText(s) {
+  const a = s.sarDrill?.alert;
+  if (!a) return '';
+  const [lat, lon] = s.projection.toLatLon(a.lkp.e, a.lkp.n);
+  return `${formatLat(lat, 1)} ${formatLon(lon, 1)} at ${utcText((s.utc0 ?? 0) + a.lkp.t).slice(0, 5)} UTC`;
+}
+
+/** The search and rescue drill's news (js/sar-drill.js): the MRCC's relay, and what found it first. */
+function sarNews(s) {
+  const d = s.sarDrill;
+  if (!d?.news.length) return;
+  for (const n of d.news.splice(0)) {
+    if (n.kind === 'alert') {
+      const text = `MAYDAY RELAY from the MRCC: ${d.sc.what}, last known position ${sarLkpText(s)}. All ships in the vicinity keep a sharp lookout, assist and report.`;
+      if (!s.familiarise) s.record.event(s.time, 'note', text);
+      status(app.mode === 'training' ? `${text} The ECDIS's SAR planner takes the relay's position (ALERT).` : text, 'warning');
+    } else if (n.kind === 'detected') {
+      const where = `bearing ${String(Math.round(n.brg) % 360).padStart(3, '0')}°, ${n.rangeNm.toFixed(1)} NM`;
+      const text = n.sensor === 'eye' ? `Lookout: ${d.sc.label} in sight, ${where}.` : d.sc.kind === 'sart' ? `Radar: a SART's twelve dots, ${where}.` : `Radar: a small echo, ${where}: ${d.sc.label}?`;
+      if (!s.familiarise) s.record.event(s.time, 'note', text);
+      // The lookout reports; the radar is hers to watch, told only in training.
+      if (n.sensor === 'eye' || app.mode === 'training') status(text, 'warning');
+    } else if (n.text) status(n.text, 'info');
+  }
 }
 
 /** The bridge's words, last few: who said what. */
@@ -3773,7 +3807,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.sarDrill?.state === 'recovered' ? (s.sarDrill.sc.persons === 1 ? 'Person recovered' : 'Survivors recovered') : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'sar-lost' ? 'Search called off' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';

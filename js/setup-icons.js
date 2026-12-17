@@ -51,6 +51,10 @@ export const CHOICE_ICONS = Object.freeze({
   'mode:training': '<path d="M4 6.5c3-1 5.5-.6 8 1 2.5-1.6 5-2 8-1v11c-3-1-5.5-.6-8 1-2.5-1.6-5-2-8-1z"/><path d="M12 7.5v11"/>',
   'mode:assessment': '<rect x="6" y="4.5" width="12" height="16" rx="1.5"/><path d="M9.5 4.5v-1h5v1"/><path d="M9 13l2 2 4-4.5"/>',
   'mob:drill': '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4.5v4M12 15.5v4M4.5 12h4M15.5 12h4"/>',
+  // The search and rescue drill's three: a liferaft under its canopy, a person in a lifejacket in the sea, a small boat.
+  'sar:raft': '<path d="M3.5 16.5h17"/><path d="M5.5 16.5a6.5 6 0 0 1 13 0"/><path d="M12 10.5V6.5"/><circle class="f" cx="12" cy="5.5" r="1.2"/>',
+  'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',
+  'sar:boat': '<path d="M3 14h18l-3.5 5h-11z"/><path d="M8 14V9.5h5.5L16 14"/>',
   'pilot:drill': '<path d="M8 3.5v17M16 3.5v17"/><path d="M8 7h8M8 11h8M8 15h8M8 19h8"/>',
   'anchor:drill': '<circle cx="12" cy="5.5" r="1.8"/><path d="M12 7.3V20M8.5 10.5h7"/><path d="M5 14c.5 3.5 3.5 6 7 6s6.5-2.5 7-6"/><path d="M5 14l-1.5 1.5M19 14l1.5 1.5"/>',
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',

@@ -34,7 +34,8 @@ import { decodeFlotsam } from '../flotsam.js';
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
 // 22: a wandering gyro among the faults (FAULT_CODES 'gyro', `b3d:own`'s flag bit 8).
 // 23: a life raft with an AIS-SART among the flotsam (js/flotsam.js kind code 9).
-export const NET_VERSION = 23;
+// 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11).
+export const NET_VERSION = 24;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */

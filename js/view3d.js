@@ -948,6 +948,22 @@ export async function createView3d({ host, entries, lite = false, models: models
       const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
       canopy.position.y = 0.2;
       g.add(tube, canopy);
+    } else if (kind === 'piw') {
+      // A person in the water in a lifejacket: a head over an orange collar (its light and a finer model
+      // are the visual pass's, #121 step 6).
+      const jacket = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.12, 6, 12), new THREE.MeshStandardMaterial({ color: 0xe8561a, roughness: 0.7 }));
+      jacket.rotation.x = Math.PI / 2;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ color: 0x8a5a3c, roughness: 0.8 }));
+      head.position.y = 0.22;
+      g.add(jacket, head);
+    } else if (kind === 'boat') {
+      // A 9 m motor cruiser lying stopped: a white hull and its cabin.
+      const white = new THREE.MeshStandardMaterial({ color: 0xe4e2da, roughness: 0.6 });
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(3, 1.2, 9), white);
+      hull.position.y = 0.3;
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 3.2), white);
+      cabin.position.set(0, 1.45, -0.6);
+      g.add(hull, cabin);
     } else if (kind === 'oil') {
       // An oil slick: a thin dark sheen, long downwind, its edge broken (a flat ellipse of uneven radius).
       const sh = new THREE.Shape(), n = 40;

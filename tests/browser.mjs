@@ -3988,6 +3988,48 @@ try {
     assert.equal(pal[1], pal[0] === 'day' ? 'day' : 'night');
   });
 
+  await step('SAR drill: the MRCC\'s relay at night, the ECDIS planner takes its position, the lookout finds the person, recovered alongside', async () => {
+    await open(page, `${srv.url}?area=imazu&seed=21&no3d=1&sar=piw&mode=training`);
+    await ready(page);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.daylight), 'night', 'the scenario\'s night');
+    await page.evaluate(() => { const s = bridge3d.session; while (s.time < 21 && !s.result) s.step(); });
+    assert.equal(await page.evaluate(() => bridge3d.session.sarDrill.state), 'searching');
+    await page.waitForFunction(() => /MAYDAY RELAY from the MRCC: a person in the water/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: T(10000) });
+    await page.waitForFunction(() => (bridge3d.lastAlerts ?? []).some((a) => a.id === 'sar'), null, { timeout: T(10000) });
+    // The ECDIS's planner: the relay's position and its object.
+    await page.click('[data-layout-btn="ecdis"]');
+    await page.click('#ecdis-panel .ec-mode[data-act="sar"]');
+    await page.click('#ecdis-panel [data-act="sarAlert"]');
+    assert.deepEqual(await page.evaluate(() => { const S = bridge3d.ecdis.state.sar, a = bridge3d.session.sarDrill.alert.lkp; return [S.object, Math.round(S.lkp.e - a.e), Math.round(S.lkp.n - a.n)]; }), ['piw-lifejacket', 0, 0]);
+    assert.match(await page.textContent('#ecdis-panel [data-sar="datum"]'), /°/);
+    await page.focus('#ecdis-panel [data-out="sar"]');
+    await page.keyboard.press('Escape');
+    // Up to it: the lookout sees the light; alongside and stopped, the person recovered.
+    const found = await page.evaluate(() => {
+      const s = bridge3d.session, d = s.sarDrill, o = d.object, own = s.own;
+      Object.assign(own, { e: o.e - 0.25 * 1852, n: o.n, heading: 90 });
+      for (let k = 0; k < 4000 && !d.detected.eye; k++) { Object.assign(own, { e: o.e - 0.25 * 1852, n: o.n }); s.step(); }
+      return d.detected.eye ? { sensor: d.firstDetection.sensor, nm: d.detected.eye.rangeNm } : null;
+    });
+    assert.ok(found && found.sensor === 'eye' && found.nm < 0.3, JSON.stringify(found));
+    await page.waitForFunction(() => /Lookout: the person in the water in sight/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: T(10000) });
+    const res = await page.evaluate(() => {
+      const s = bridge3d.session, o = s.sarDrill.object, own = s.own;
+      s.setTelegraph(0);
+      for (let k = 0; k < 2000 && !s.result; k++) { Object.assign(own, { e: o.e - own.spec.B / 2 - 10, n: o.n, heading: 0, speed: 0 }); s.step(); }
+      return s.result;
+    });
+    assert.equal(res?.kind, 'success', JSON.stringify(res));
+    assert.match(res.text, /^The person in the water recovered/);
+    assert.ok(!(await page.evaluate(() => bridge3d.session.flotsamWatch.struck.length)), 'alongside, not struck');
+    // The run over: its debrief opens by itself.
+    await page.waitForSelector('#result[open]', { timeout: T(15000) });
+    assert.equal((await page.textContent('#result-title')).trim(), 'Person recovered');
+    assert.match(await page.textContent('#result'), /found[\s\S]*by the lookout[\s\S]*Recovered/);
+    await shot(page, 'sar-drill-debrief.png');
+    await page.keyboard.press('Escape');
+  });
+
   await step('multiplayer: the instructor sees from a trainee\'s bridge: the 3D window from her ship, and back', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
