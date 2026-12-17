@@ -45,8 +45,12 @@ exercise goes through the site's netplay (see *Multiplayer*).
 *Conning panel: helm, steering modes, telegraph, fog signals and ship readouts.*
 
 Layouts: the full **Bridge** (all four) or one station full screen
-(**ECDIS**, **Radar**, **Window**), and for the host of a multiplayer exercise
-the **Instructor** station; keys 1–5. In the bridge layout the
+(**ECDIS**, **Radar**, **FPS**), and for the host of a multiplayer exercise
+the **Instructor** station; keys 1–5. **FPS** is the bridge window alone, seen
+as the officer on watch: a click locks the mouse to the look (Esc frees it), a
+display under the pointer or the centre dot is outlined with its name, and a
+click on it steps up to the console and opens that display's own panel over
+the view, every control working; Esc or *Back* steps back. In the bridge layout the
 dividers between the panes resize them (drag, or arrows on a focused divider;
 a double-click resets), and the split is kept. **POP OUT** opens the ECDIS,
 the radar or the conning panel in its own window, for a second screen; the

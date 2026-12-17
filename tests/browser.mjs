@@ -315,6 +315,55 @@ try {
     }
   });
 
+  await step('FPS view: aim at a console display, use it in full over the view, and back', async () => {
+    await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
+    assert.match(await page.textContent('[data-layout-btn="window"]'), /FPS/);
+    await page.click('#look-bar [data-look="console"]');
+    // The radar's face on the window, and the pointer over it: a frame and its name.
+    const face = await page.waitForFunction(() => {
+      const r = bridge3d.view3d.displayRect('radar');
+      return r.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+    }, null, { timeout: T(10000) }).then((h) => h.jsonValue());
+    const box = await page.locator('#view3d').boundingBox();
+    const at = { x: box.x + face.x + face.w / 2, y: box.y + face.y + face.h / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.waitForFunction(() => !document.querySelector('#fps-aim').hidden, null, { timeout: T(5000) }).catch(async (e) => {
+      throw new Error(`${e.message}\nface ${JSON.stringify(face)} at ${JSON.stringify(at)} box ${JSON.stringify(box)}`);
+    });
+    assert.match(await page.textContent('#fps-aim-name'), /^Radar/);
+    // A click: the radar's own panel over the view, its controls hers; the ECDIS stays away.
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'radar', null, { timeout: T(5000) });
+    assert.equal(await page.isVisible('#radar-panel'), true);
+    assert.equal(await page.isVisible('#ecdis-panel'), false);
+    assert.equal(await page.isVisible('#fps-focus'), true);
+    assert.equal(await page.isVisible('#fps-aim'), false);
+    const range = await page.evaluate(() => bridge3d.radar.state.range);
+    await page.click('#radar-panel [data-radar="out"]');
+    assert.ok(await page.evaluate(() => bridge3d.radar.state.range) > range, 'the range out on the focused radar');
+    await page.screenshot({ path: 'test-results/fps-radar.png' });
+    // Esc: the view again, the radar's panel away.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#stations').dataset.focus, null, { timeout: T(5000) });
+    assert.equal(await page.isVisible('#radar-panel'), false);
+    assert.equal(await page.isVisible('#fps-focus'), false);
+    assert.equal(await page.evaluate(() => bridge3d.layout), 'window');
+    // The ECDIS by its button-free path too, and another layout leaves it.
+    await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
+    const ec = await page.waitForFunction(() => {
+      const r = bridge3d.view3d.displayRect('ecdis');
+      return r.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+    }, null, { timeout: T(10000) }).then((h) => h.jsonValue());
+    await page.mouse.click(box.x + ec.x + ec.w / 2, box.y + ec.y + ec.h / 2);
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'ecdis', null, { timeout: T(5000) });
+    assert.equal(await page.isVisible('#ecdis-panel'), true);
+    await page.click('[data-layout-btn="bridge"]');
+    assert.equal(await page.evaluate(() => document.querySelector('#stations').dataset.focus ?? null), null);
+    assert.equal(await page.evaluate(() => document.querySelector('#ecdis-panel').style.width), '');
+  });
+
   await step('3D window: HD models in full FX; the standard set in Lite, HD in the binoculars', async () => {
     const asked = [];
     const onRequest = (r) => { const p = new URL(r.url()).pathname; if (p.endsWith('.glb')) asked.push(p); };

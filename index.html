@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.38.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.39.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.38.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.39.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -84,7 +84,7 @@
       <button type="button" data-layout-btn="bridge" aria-pressed="true" title="Window, ECDIS, radar and conning (1)">Bridge</button>
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
-      <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
+      <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge view: mouse look, click a console to use it (4)">FPS</button>
       <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C, NAVTEX and VHF DSC (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
@@ -120,6 +120,9 @@
   <main id="stations" data-layout="bridge">
     <section id="window-panel" class="panel" aria-label="Bridge window">
       <div id="view3d" class="view3d"></div>
+      <div id="fps-aim" class="fps-aim" hidden aria-hidden="true"><span id="fps-aim-name" class="fps-aim-name"></span></div>
+      <div id="fps-cross" class="fps-cross" hidden aria-hidden="true"></div>
+      <div id="fps-focus" class="fps-focus" hidden><span id="fps-focus-name"></span><button type="button" id="fps-back" title="Back to the view (Esc)">Back</button></div>
       <div id="pov-bar" class="pov-bar" hidden><span id="pov-name"></span><button type="button" id="pov-back" title="Back to your own bridge and the instructor station (Esc)">Back</button></div>
       <div id="bino" class="bino" hidden aria-hidden="true">
         <div class="bino-scale"></div>

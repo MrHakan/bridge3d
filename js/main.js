@@ -67,7 +67,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.38.0';
+export const APP_VERSION = '0.39.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -745,6 +745,8 @@ function setLayout(name) {
   $('#instructor-panel').hidden = name !== 'instructor';
   $('#gmdss-panel').hidden = name !== 'gmdss';
   if (name === 'gmdss') { app.satcPanel?.paint(true); app.navtexPanel?.paint(true); app.dscPanel?.paint(true); app.satcPanel?.focus(); }
+  // Off the FPS view: no display in use over it, the mouse given back.
+  if (name !== 'window') { unfocusConsole(); if (fpsLocked()) document.exitPointerLock?.(); }
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
@@ -1022,7 +1024,7 @@ function keyHints() {
     ['[data-layout-btn="bridge"]', () => `Window, ECDIS, radar and conning (${keysIn('layoutBridge')})`],
     ['[data-layout-btn="ecdis"]', () => `ECDIS full screen (${keysIn('layoutEcdis')})`],
     ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
-    ['[data-layout-btn="window"]', () => `Bridge window full screen (${keysIn('layoutWindow')})`],
+    ['[data-layout-btn="window"]', () => `Bridge view: mouse look, click a console to use it (${keysIn('layoutWindow')})`],
     ['[data-layout-btn="instructor"]', () => `Instructor station: every ship, the weather, a man overboard, the debriefs (${keysIn('layoutInstructor')})`],
     ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
     ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
@@ -1270,6 +1272,76 @@ function bindPanelWindow(w) {
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
+
+/* ── FPS view (the window layout): mouse look, and a console's display used in full ─────────────── */
+
+/** Degrees of look per pixel of mouse, as a share of the field over the window's height. */
+const FPS_LOOK = 0.6;
+/** The FPS view's state: the display aimed at (the cross when locked, else the pointer), the one in use. */
+const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false };
+const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar' });
+
+function fpsOn() { return app.layout === 'window' && !!app.session && !!app.view3d && !app.view3d.failed && !fps.focus; }
+function fpsLocked() { return !!document.pointerLockElement && document.pointerLockElement === $('#view3d'); }
+function lockPointer(host) {
+  // (A browser may refuse it: then the mouse drags the view as before.)
+  try { const p = host.requestPointerLock?.(); p?.catch?.(() => {}); } catch { /* refused */ }
+}
+
+/** The thin frame round the display aimed at, with its name; written only when it changes. */
+function paintFpsAim() {
+  const on = fpsOn(), locked = on && fpsLocked(), host = $('#view3d');
+  let which = null;
+  if (on) which = locked ? app.view3d.displayAt(host.clientWidth / 2, host.clientHeight / 2) : fps.mx >= 0 ? app.view3d.displayAt(fps.mx, fps.my) : null;
+  const r = which ? app.view3d.displayRect(which) : null;
+  const x = r ? Math.round(r.x) : 0, y = r ? Math.round(r.y) : 0, w = r ? Math.round(r.w) : 0, h = r ? Math.round(r.h) : 0;
+  if (which !== fps.aim || x !== fps.ax || y !== fps.ay || w !== fps.aw || h !== fps.ah) {
+    const el = $('#fps-aim');
+    if (which !== fps.aim) {
+      el.hidden = !which;
+      host.classList.toggle('fps-pick', !!which);
+      if (which) $('#fps-aim-name').textContent = `${CONSOLE_NAMES[which]} · click to use`;
+    }
+    if (which) { el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.width = `${w}px`; el.style.height = `${h}px`; }
+    fps.aim = which; fps.ax = x; fps.ay = y; fps.aw = w; fps.ah = h;
+  }
+  if (locked !== fps.cross) { fps.cross = locked; $('#fps-cross').hidden = !locked; }
+}
+
+/** The focused display's panel over the window, inside its box (on a focus and a resize). */
+function placeFocus() {
+  const p = $(`#${fps.focus}-panel`), w = $('#window-panel');
+  if (!p || !w) return;
+  p.style.left = `${w.offsetLeft + Math.round(w.offsetWidth * 0.04)}px`;
+  p.style.top = `${w.offsetTop + 40}px`;
+  p.style.width = `${Math.round(w.offsetWidth * 0.92)}px`;
+  p.style.height = `${Math.max(120, w.offsetHeight - 48)}px`;
+}
+
+/** A click on a console's display: she steps up to it, and its own panel is used in full over the view. */
+function focusConsole(which) {
+  if (!CONSOLE_NAMES[which] || fps.focus === which) return;
+  if (fps.focus) unfocusConsole();
+  fps.focus = which;
+  app.view3d?.closeUp?.(which);
+  $('#stations').dataset.focus = which;
+  placeFocus();
+  $('#fps-focus-name').textContent = CONSOLE_NAMES[which];
+  $('#fps-focus').hidden = false;
+  paintFpsAim();
+  status(`${CONSOLE_NAMES[which]} in full: its controls are yours. Esc or Back: the view again.`);
+}
+
+/** Back from a display to the view (Esc, Back, another layout). */
+function unfocusConsole() {
+  if (!fps.focus) return;
+  const p = $(`#${fps.focus}-panel`);
+  for (const k of ['left', 'top', 'width', 'height']) p.style.removeProperty(k);
+  fps.focus = null;
+  delete $('#stations').dataset.focus;
+  $('#fps-focus').hidden = true;
+  app.view3d?.stepBack?.();
+}
 /** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
 const BINO_FOV = 9;
 // The Console look's pitch (°): the displays on the console fill the lower half of the window.
@@ -1300,15 +1372,38 @@ async function init3d() {
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
-  // Drag to look round, wheel to zoom.
+  // Drag to look round, wheel to zoom. In the FPS view the mouse looks round (pointer lock), and a click
+  // on a console's display uses it.
   let drag = null;
-  host.addEventListener('pointerdown', (ev) => { drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look }; host.setPointerCapture(ev.pointerId); });
+  host.addEventListener('pointerdown', (ev) => {
+    if (fpsOn() && ev.button === 0) {
+      const which = fpsLocked() ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
+      if (which) { if (fpsLocked()) document.exitPointerLock?.(); focusConsole(which); return; }
+      // A mouse is locked to the look; a finger drags it as before.
+      if (!fpsLocked() && ev.pointerType === 'mouse') lockPointer(host);
+    }
+    if (fpsLocked()) return;
+    drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look };
+    host.setPointerCapture(ev.pointerId);
+  });
   host.addEventListener('pointermove', (ev) => {
+    if (fpsLocked()) {
+      const k = FPS_LOOK * app.view3d.look.fov / host.clientHeight, l = app.view3d.look;
+      look({ yaw: l.yaw + ev.movementX * k, pitch: l.pitch - ev.movementY * k });
+      return;
+    }
+    fps.mx = ev.offsetX; fps.my = ev.offsetY;
     if (!drag) return;
     const k = app.view3d.look.fov / host.clientHeight;
     look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
   });
   host.addEventListener('pointerup', () => { drag = null; });
+  host.addEventListener('pointerleave', () => { fps.mx = -1; });
+  $('#fps-back').addEventListener('click', () => unfocusConsole());
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole(); }
+  });
+  window.addEventListener('resize', () => { if (fps.focus) placeFocus(); });
   host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
@@ -1971,6 +2066,7 @@ function frame() {
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
+  if (app.layout === 'window' || fps.aim || fps.cross) paintFpsAim();
   // A station says hello, and hears the set-up, before her session is made.
   if (net?.station && net.session !== s) net.station.tick(dt, now);
   if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
@@ -1988,8 +2084,8 @@ function frame() {
   const radarDt = app.radarSession === s ? Math.max(0, simNow - app.radarTime) : 0;
   app.radarSession = s; app.radarTime = simNow;
   // A panel in its own window is drawn whatever the page shows.
-  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis' || !!app.panes?.isOut('ecdis');
-  const showRadar = app.layout === 'bridge' || app.layout === 'radar' || !!app.panes?.isOut('radar');
+  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis' || fps.focus === 'ecdis' || !!app.panes?.isOut('ecdis');
+  const showRadar = app.layout === 'bridge' || app.layout === 'radar' || fps.focus === 'radar' || !!app.panes?.isOut('radar');
   const targets = s.sensorTargets();
   app.sensorTargets = targets;
   // A selected track that has been associated with an AIS target is selected on the fused target.

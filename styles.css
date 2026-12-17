@@ -220,8 +220,8 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 #stations[data-layout="radar"] { grid-template: "radar" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
 #stations[data-layout="window"] { grid-template: "window" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
 #stations[data-layout="instructor"] { grid-template: "instructor" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
-#stations:not([data-layout="bridge"]):not([data-layout="ecdis"]):not([data-popout]) #ecdis-panel,
-#stations:not([data-layout="bridge"]):not([data-layout="radar"]):not([data-popout]) #radar-panel,
+#stations:not([data-layout="bridge"]):not([data-layout="ecdis"]):not([data-popout]):not([data-focus="ecdis"]) #ecdis-panel,
+#stations:not([data-layout="bridge"]):not([data-layout="radar"]):not([data-popout]):not([data-focus="radar"]) #radar-panel,
 #stations:not([data-layout="bridge"]):not([data-layout="window"]) #window-panel { display: none; }
 
 .panel {
@@ -8967,3 +8967,60 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .warp-ask[hidden] { display: none; }
 .warp-ask span { flex: 1 1 100%; color: var(--text); font-weight: 600; }
 .warp-ask button { width: auto; padding: 2.5px 10px; font-size: 10.5px; }
+
+/* ── FPS view (the window layout): the display aimed at, the cross, a display in use over the view ── */
+.fps-aim {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.fps-aim-name {
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  margin-bottom: 3px;
+  padding: 1px 6px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.fps-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 3;
+}
+#view3d.fps-pick { cursor: pointer; }
+.fps-focus {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 12px;
+  color: var(--text);
+}
+.fps-focus[hidden] { display: none; }
+#stations[data-layout="window"][data-focus] > #ecdis-panel,
+#stations[data-layout="window"][data-focus] > #radar-panel {
+  position: absolute;
+  z-index: 6;
+  border-color: var(--accent);
+}

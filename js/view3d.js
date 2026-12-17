@@ -52,6 +52,7 @@ const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
 /** The most a close-up raises her eye (m): under every wheelhouse's deckhead (0.78 m above it on the yacht). */
 const LEAN_RISE_M = 0.45;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
+const DISPLAYS = Object.freeze(['ecdis', 'radar']);
 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
@@ -769,6 +770,44 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (d > bestDot) { bestDot = d; best = i ? 'radar' : 'ecdis'; }
     }
     return best;
+  }
+
+  /** Each display's outline on the window (CSS px, the host's box), for the FPS view's aim (js/main.js). */
+  const rects = { ecdis: { x: 0, y: 0, w: 0, h: 0, on: false }, radar: { x: 0, y: 0, w: 0, h: 0, on: false } };
+  /**
+   * Where the console display `which` is on the window: its bounding box in CSS px of the host, `on`
+   * false when it is not on screen (behind her, the wheelhouse hidden). The same object every call.
+   */
+  function displayRect(which) {
+    const r = rects[which];
+    if (!r) return null;
+    r.on = false;
+    if (!session || !visible || !ownVisual?.cabin?.group.visible || mobCinematic?.active || binocularLook(look)) return r;
+    const m = ownVisual.cabin.instruments.mesh;
+    m.updateWorldMatrix(true, false);
+    const sx = which === 'ecdis' ? -1 : 1, w = host.clientWidth, h = host.clientHeight;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < 4; i++) {
+      const p = m.localToWorld(faceAt[i].set(sx * (i & 1 ? DISPLAY.outer : DISPLAY.inner), i & 2 ? DISPLAY.top : DISPLAY.bottom, 0)).project(camera);
+      if (p.z > 1 || p.z < -1) return r;
+      const px = (p.x + 1) / 2 * w, py = (1 - p.y) / 2 * h;
+      if (px < x0) x0 = px;
+      if (px > x1) x1 = px;
+      if (py < y0) y0 = py;
+      if (py > y1) y1 = py;
+    }
+    if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return r;
+    r.x = x0; r.y = y0; r.w = x1 - x0; r.h = y1 - y0; r.on = true;
+    return r;
+  }
+
+  /** The console display at (x, y) on the window (CSS px of the host): 'ecdis', 'radar', or null. */
+  function displayAt(x, y) {
+    for (const which of DISPLAYS) {
+      const r = displayRect(which);
+      if (r.on && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return which;
+    }
+    return null;
   }
 
   /**
@@ -1852,6 +1891,14 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     setConsoleFeed(fn) { consoleFeed = fn; },
     closeUp,
+    displayRect,
+    displayAt,
+    /** Back from a console's close-up to where she stood, the field as wide as at the start. */
+    stepBack() {
+      lean = null;
+      look.fov = 48;
+      if (session) updateCamera();
+    },
     /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
     get binocular() { return !this.failed && binocularLook(look); },
     /** The console display painted in detail ('ecdis', 'radar'), or none. */
