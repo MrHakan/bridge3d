@@ -33,6 +33,7 @@ import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
 import { rollPeriod } from './keel.js';
+import { createSeakeeping } from './seakeeping.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -558,7 +559,7 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   let ownRollOf = null, ownRollT = 0;
   // Her own bridge's sea motion (roll, pitch, heave and heel): 1, or less for those it upsets.
-  let ownMotion = 1;
+  let ownMotion = 1, ownSea = null, ownSeaOf = null;
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -577,10 +578,20 @@ export async function createView3d({ host, entries, lite = false, models: models
     const rollT = s === session.own && ownRollOf ? ownRollT : 6 + L * 0.035;
     const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
-    const k = s === session.own ? ownMotion : 1;
-    v.holder.position.set(worldX(at.e), heave * k, worldZ(at.n));
-    v.holder.rotation.set(pitch * k, -at.heading * RAD, roll * k, 'YXZ');
-    v.roll = roll * k;
+    if (s === session.own) {
+      // Her own ship rides the rendered sea (js/seakeeping.js), at her natural roll period.
+      if (!ownSea || ownSeaOf !== session.keel) { ownSeaOf = session.keel; ownSea = createSeakeeping({ L, B: s.spec.B, rollT: ownRollT || 6 + L * 0.035 }); }
+      const hd = at.heading * RAD, x = worldX(at.e), z = worldZ(at.n);
+      const m = ownSea.step(x, z, -Math.sin(hd), Math.cos(hd), t, chop, !!scene.lite);
+      const k = ownMotion, r = (m.roll + heel) * k;
+      v.holder.position.set(x, m.heave * k, z);
+      v.holder.rotation.set(m.pitch * k, -hd, r, 'YXZ');
+      v.roll = r;
+      return;
+    }
+    v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
+    v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
+    v.roll = roll;
   }
 
   /* ── Light visibility ──────────────────────────────────────────────── */
@@ -1969,6 +1980,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   return {
     failed: false,
     scene, look,
+    /** Her own ship's roll now (rad), for tests. */
+    get ownRoll() { return ownVisual?.roll ?? 0; },
     /** Her own bridge's sea motion: 1 as the sea gives it, down to 0 (level). */
     get motion() { return ownMotion; },
     setMotion(k) { ownMotion = clamp(Number(k) || 0, 0, 1); },
