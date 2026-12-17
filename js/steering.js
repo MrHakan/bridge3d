@@ -43,6 +43,8 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
  *   told just before and just after each change of mode, and of each new set heading
  */
 export function createSteering(own, { beforeMode = null, onMode = null, onOrder = null } = {}) {
+  // Her heading as the gyro gives it: the autopilot steers by it (a wandering gyro, js/faults.js).
+  const gyro = () => own.heading + (own.gyroErr ?? 0);
   const st = {
     mode: 'hand',
     /** Autopilot: set heading (°) and rudder limit (°). */
@@ -55,12 +57,12 @@ export function createSteering(own, { beforeMode = null, onMode = null, onOrder 
     /** A commanded turn: from a new set heading until she first comes within the limit of it. */
     turning: false,
     get offHeading() { return st.mode === 'auto' && st.offClock >= STEERING_GUIDE.offHeadingS; },
-    get error() { return norm180(st.setHeading - own.heading); },
+    get error() { return norm180(st.setHeading - gyro()); },
 
     setMode(mode) {
       if (!STEER_MODES[mode] || mode === st.mode) return;
       beforeMode?.();
-      if (mode === 'auto') { st.setHeading = Math.round(norm360(own.heading)); st.offClock = 0; st.turning = false; }
+      if (mode === 'auto') { st.setHeading = Math.round(norm360(gyro())); st.offClock = 0; st.turning = false; }
       // Back to hand: the helm order takes the rudder angle she has, so nothing jumps.
       if (mode === 'hand') own.helm = Math.round(clamp(own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX));
       if (mode === 'nfu') st.tiller = 0;
@@ -84,7 +86,7 @@ export function createSteering(own, { beforeMode = null, onMode = null, onOrder 
       // she already has. The gains scale with how quickly the hull answers (her
       // tactical-diameter rate of turn), so a big ship is not over-driven.
       const rotMax = own.handling?.rotMax ?? 0.5;
-      const err = norm180(st.setHeading - own.heading);
+      const err = norm180(st.setHeading - gyro());
       const rot = own.rot ?? 0;
       const wantRot = clamp(err * 0.06, -0.55 * rotMax, 0.55 * rotMax);
       const order = clamp((wantRot - rot) / rotMax * RUDDER_MAX * 2.2 + err * 0.4, -st.rudderLimit, st.rudderLimit);

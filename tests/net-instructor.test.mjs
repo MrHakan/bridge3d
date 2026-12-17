@@ -283,7 +283,7 @@ test('instructor: a fault on a trainee\'s ship or her own; her report carries it
   const seatB = x.host.seats.list.find((s) => s.state === 'bot')?.seat;
   assert.equal(x.host.fault(seatB, 'jam'), false);
   assert.equal(canFault(x.host.cards().find((c) => c.seat === seatB)), false);
-  assert.ok(FAULT_MENU.every((f) => ['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof'].includes(f.fault)));
+  assert.ok(FAULT_MENU.every((f) => ['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof', 'gyro'].includes(f.fault)));
 });
 
 test('instructor wire: a fault command and her faults in her report\'s flags, checked as they come', () => {

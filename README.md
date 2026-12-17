@@ -391,6 +391,7 @@ her debrief record.
 | Blackout | Alarm. The main engine stops (the telegraph keeps its order) and the steering gear has no power. After 45 s the emergency generator runs one steering pump: the rudder moves at half its rate. After 3 min the main engine answers again. | Steer on the one pump, keep her clear, call by VHF. |
 | GNSS lost | Warning. The ECDIS position goes on by dead reckoning (heading and speed through the water: no current). | Fix her by bearings and ranges, **FIX** on the ECDIS and a click where she is. |
 | GNSS spoofed | Nothing. The fix walks off at 12 kn to about 1.2 NM (or jumps 2.4 NM) and stays there. | Notice the radar overlay (**RAD**) off the coast on the chart, or the bearings not fitting, and go to **DR**. |
+| Gyro drifting | Nothing: a slow drift trips no alarm. The gyro heading wanders off hers at 2°/min to 10° and stays there. Her heading readouts, DR and the bearings from the bridge window show the gyro's heading, and the autopilot steers by it, so she turns off by the error. | Notice COG against HDG, the track off the route, or a transit bearing that does not fit; steer by hand on a known mark and tell the instructor. |
 
 The ECDIS shows the position's source under the SENSOR position: **GNSS**,
 **DR**, or **DR · GNSS LOST**. **DR** switches to dead reckoning from the

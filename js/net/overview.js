@@ -157,7 +157,8 @@ export const FAULT_MENU = Object.freeze([
   Object.freeze({ value: 'blackout', fault: 'blackout', label: 'Blackout' }),
   Object.freeze({ value: 'gnssLost', fault: 'gnssLost', label: 'GNSS lost' }),
   Object.freeze({ value: 'gnssSpoof', fault: 'gnssSpoof', label: 'GNSS spoofed: walks off 1.2 NM' }),
-  Object.freeze({ value: 'gnssJump', fault: 'gnssSpoof', label: 'GNSS spoofed: jumps 2.4 NM', opts: Object.freeze({ offset: Object.freeze([-1800, 4100]), jump: true }) })
+  Object.freeze({ value: 'gnssJump', fault: 'gnssSpoof', label: 'GNSS spoofed: jumps 2.4 NM', opts: Object.freeze({ offset: Object.freeze([-1800, 4100]), jump: true }) }),
+  Object.freeze({ value: 'gyro', fault: 'gyro', label: 'Gyro drifting: 10° off at 2°/min' })
 ]);
 
 /** A man overboard can be called on her ship: on the bridge (the instructor's own, or a trainee's), in the run. */

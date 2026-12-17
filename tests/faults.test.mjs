@@ -20,7 +20,7 @@ function rig({ telegraph = 3, heading = 0 } = {}) {
 }
 
 test('faults: each has a label and a text for the record', () => {
-  for (const [k, v] of Object.entries(FAULTS)) assert.ok(v.label && v.short && (v.text || k === 'gnssSpoof'), k);
+  for (const [k, v] of Object.entries(FAULTS)) assert.ok(v.label && v.short && (v.text || k === 'gnssSpoof' || k === 'gyro'), k);
   const { faults } = rig();
   assert.equal(faults.inject('nonsense'), false);
   assert.deepEqual(faults.active, []);
@@ -168,4 +168,32 @@ test('a rebase moves the fix and DR with the frame, and scales the spoofed offse
   faults.rebase({ e: (e) => e - 5000, n: (n) => n + 3000, sx: 1.01, sy: 0.99 });
   assert.deepEqual(faults.fix, [fix[0] - 5000, fix[1] + 3000]);
   assert.deepEqual(faults.offset, [101, 198]);
+});
+
+test('a wandering gyro: drifts at its rate to its error and stays; the autopilot steers by it, so she turns off by it; DR and the readout follow it', () => {
+  const { own, steering, faults, notes, run } = rig({ heading: 90 });
+  steering.setMode('auto');
+  steering.setTo(90);
+  run(60);
+  faults.inject('gyro');
+  assert.deepEqual(faults.active, ['gyro']);
+  assert.equal(notes.length, 0, 'a slow drift trips no alarm');
+  run(120);
+  assert.ok(Math.abs(faults.gyroErr - 4) < 0.05, `2°/min for 2 min: ${faults.gyroErr}`);
+  run(600);
+  assert.equal(faults.gyroErr, FAULT_GUIDE.gyroMax);
+  // The gyro says 090: she heads 080.
+  assert.ok(Math.abs(own.heading - (90 - FAULT_GUIDE.gyroMax)) < 0.5, `heading ${own.heading}`);
+  assert.ok(Math.abs(steering.error) < 0.5);
+  faults.clear('gyro');
+  assert.equal(faults.gyroErr, 0);
+  assert.match(notes.at(-1), /^Gyro: settled again\. Its heading had wandered up to 10\.0° off hers\.$/);
+  run(300);
+  assert.ok(Math.abs(own.heading - 90) < 0.5, `back on 090: ${own.heading}`);
+  // To port, and DR on the gyro heading: a DR from a gyro 20° off goes off her track.
+  faults.inject('gyro', { to: -20 });
+  faults.setSource('dr');
+  run(900);
+  const across = faults.fix[1] - own.n;
+  assert.ok(across > 200, `DR runs to port of her track (north of an easterly one): ${across.toFixed(0)} m`);
 });

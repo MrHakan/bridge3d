@@ -385,7 +385,7 @@ export function createSession(area, opts = {}) {
       const [cog, sog] = overGround(own);
       const [ce, cn] = own.env.current?.(own.e, own.n) ?? [0, 0];
       return {
-        hdg: own.heading, cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
+        hdg: norm360(own.heading + (own.gyroErr ?? 0)), cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
         engineOrder: telegraphEntry(own.telegraph).frac, steerMode: s.steering.mode, setHeading: s.steering.setHeading,
         depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,

@@ -1421,6 +1421,13 @@ try {
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'JAM', card, { timeout: T(15000) });
       await host.click(`${card} [data-fault-clear]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
+      // A wandering gyro: no alarm on her bridge, but her card says so (from her report's flag).
+      await host.selectOption(`${card} [data-fault-pick]`, 'gyro');
+      await host.click(`${card} [data-fault]`);
+      await guest.waitForFunction(() => bridge3d.session.faults.active.includes('gyro'), null, { timeout: T(15000) });
+      await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'GYRO', card, { timeout: T(15000) });
+      await host.click(`${card} [data-fault-clear]`);
+      await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
 
       // Her pilot boat, sent by the instructor: it calls her, and her bridge's ladder panel shows what it asks.
       await host.selectOption(`${card} [data-pilot-pick]`, 'call');
