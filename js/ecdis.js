@@ -104,9 +104,10 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
             <label>Depth shades <select name="shades"><option value="4">4 shades</option><option value="2">2 shades</option></select></label>
             <label class="ec-chk"><input name="shallowPattern" type="checkbox"> <span>Shallow pattern</span></label>
             <label class="ec-chk"><input name="graticule" type="checkbox"> <span>Graticule</span></label>
+            <label class="ec-chk" title="SCAMIN: chart objects leave the display when zoomed out past their minimum scale"><input name="scamin" type="checkbox"> <span>SCAMIN</span></label>
             <label>Vector time <span class="ec-field"><select name="vectorMin"><option>3</option><option>6</option><option>12</option><option>24</option></select><span class="ec-u">min</span></span></label>
             <label title="Anti-grounding: how far ahead along COG the safety contour is watched">Look-ahead <span class="ec-field"><select name="lookAheadMin"><option>1</option><option>2</option><option>3</option><option>6</option><option>12</option></select><span class="ec-u">min</span></span></label>
-            <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one.</p>
+            <p class="ec-note">The safety contour drawn is the chosen depth if the chart has that contour, otherwise the next deeper one. With SCAMIN on, cables, obstructions, buoys and other objects leave the chart as it zooms out past their scale.</p>
           </div>
         </form>
         <section class="ec-settings ec-filter" id="ec-filter" data-out="filter" hidden aria-label="Target filter" tabindex="-1">
@@ -529,6 +530,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     for (const k of ['safetyContour', 'shallowContour', 'deepContour', 'safetyDepth', 'shades']) form.elements[k].value = String(S[k]);
     form.elements.shallowPattern.checked = !!S.shallowPattern;
     form.elements.graticule.checked = !!S.graticule;
+    form.elements.scamin.checked = S.scamin !== false;
     form.elements.vectorMin.value = String(st.vectorMin);
     form.elements.lookAheadMin.value = String(st.lookAheadMin);
     buttons.category.textContent = CATEGORY_LABEL[S.category];
@@ -624,6 +626,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     S.shades = Number(f.shades.value);
     S.shallowPattern = f.shallowPattern.checked;
     S.graticule = f.graticule.checked;
+    S.scamin = f.scamin.checked;
     st.vectorMin = Number(f.vectorMin.value);
     st.lookAheadMin = Number(f.lookAheadMin.value);
     // AUTO's objects and a route check shown against the old safety contour no longer hold: again.
@@ -922,7 +925,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (out.sbScale.textContent !== ratioTxt) out.sbScale.textContent = ratioTxt;
     paintMotion();
     put(out.safety, `${st.settings.safetyContour}${unit(' m')}`);
-    out.scale.textContent = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2 ? 'OVERSCALE' : '';
+    // With SCAMIN off every object shows at every scale, which the chart says while it lasts.
+    const over = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2, all = st.settings.scamin === false;
+    out.scale.textContent = over && all ? 'OVERSCALE · SCAMIN OFF' : over ? 'OVERSCALE' : all ? 'SCAMIN OFF' : '';
     out.scale.hidden = !out.scale.textContent;
     const hrs = Math.floor(session.time / 3600), min = Math.floor(session.time / 60) % 60, sec = Math.floor(session.time) % 60;
     out.clock.textContent = `${String(hrs).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;

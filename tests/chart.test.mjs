@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createProjection, metresPerDegree, formatLat, formatLon } from '../js/chart/geo.js';
 import { isoRings, ringArea } from '../js/chart/grid.js';
-import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
+import { PALETTES, layerVisible, scaminVisible, SCAMIN, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
 import { worldToScreen, screenToWorld, scaleForRange, scaleRatio, RANGES_NM, SMALL_RANGES_NM, rangesFor } from '../js/chart/render.js';
 
 test('projection round-trips and keeps scale within 0.5 % over the Istanbul area', () => {
@@ -77,6 +77,24 @@ test('display categories add layers: Base ⊂ Standard ⊂ All', () => {
   // The chart opens on IMO ALL.
   assert.equal(DEFAULT_SETTINGS.category, 'all');
   assert.ok(layerVisible('soundings', DEFAULT_SETTINGS));
+});
+
+test('SCAMIN: an object leaves the chart zoomed out past its scale, unless SCAMIN is off', () => {
+  const S = DEFAULT_SETTINGS;
+  assert.equal(S.scamin, true);
+  // Cables to the approach scales, buoys to the coastal ones; at 1:120 000 the buoys stay and the cables go.
+  assert.ok(scaminVisible('cables', 90000, S) && !scaminVisible('cables', 120000, S));
+  assert.ok(scaminVisible('aids', 120000, S) && !scaminVisible('aids', 240000, S));
+  // Display Base, the TSS and the soundings (thinned by scale on their own) carry none.
+  for (const layer of ['depthAreas', 'coastline', 'safetyContour', 'dangers', 'tss', 'soundings', 'contours']) {
+    assert.equal(SCAMIN[layer], undefined, layer);
+    assert.ok(scaminVisible(layer, 5e6, S), layer);
+  }
+  // An object's own SCAMIN wins over its class's; SCAMIN off shows everything.
+  assert.ok(scaminVisible('cables', 200000, S, 350000) && !scaminVisible('aids', 50000, S, 45000));
+  assert.ok(scaminVisible('cables', 5e6, { ...S, scamin: false }));
+  // Each class's value is one of S-65's scales, from the approach scale (1:22 000) out.
+  for (const [layer, v] of Object.entries(SCAMIN)) assert.ok([45000, 90000, 180000, 350000, 700000].includes(v), `${layer} ${v}`);
 });
 
 test('view transform round-trips in every orientation', () => {

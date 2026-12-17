@@ -572,6 +572,33 @@ try {
     await page.selectOption('#ecdis-panel select[name="safetyContour"]', '30');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
     await page.waitForFunction(() => document.querySelector('#ecdis-panel [data-out="safety"]').textContent === '30 m', null, { timeout: T(5000) });
+    // SCAMIN: off, every object at every scale, which the chart says; on again by default.
+    const scaleNote = (x) => page.waitForFunction((x) => document.querySelector('#ecdis-panel [data-out="scale"]').textContent.includes('SCAMIN OFF') === x, x, { timeout: T(5000) });
+    assert.equal(await page.isChecked('#ecdis-panel input[name="scamin"]'), true);
+    await page.uncheck('#ecdis-panel input[name="scamin"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.scamin), false);
+    await scaleNote(true);
+    await page.check('#ecdis-panel input[name="scamin"]');
+    await scaleNote(false);
+    // Drawn both ways at once: at 12 NM SCAMIN takes the buoys, cables and the like off the chart; at 0.75 NM,
+    // larger than every object's scale, it changes nothing. (The first draw at a new range differs from the next
+    // on its own, so one is thrown away; on, off and on again, the two ons the same.)
+    const scaminDiff = await page.evaluate(() => {
+      const e = bridge3d.ecdis, S = e.state.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = e.state.rangeIndex;
+      const grab = (on) => { S.scamin = on; e.update(0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+      const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+      const differ = (index) => {
+        e.state.rangeIndex = index;
+        grab(true);
+        const on = grab(true), off = grab(false), again = grab(true);
+        return { off: count(on, off), again: count(on, again) };
+      };
+      const out = { far: differ(6), near: differ(2) };
+      S.scamin = true; e.state.rangeIndex = r0; e.update(0);
+      return out;
+    });
+    const { far, near } = scaminDiff;
+    assert.ok(far.off > 200 && far.again === 0 && near.off === 0 && near.again === 0, `pixels SCAMIN changes: ${JSON.stringify(scaminDiff)}`);
     await page.click('#ecdis-panel .ec-settings [data-act="charts"]');
     // The standard display restores layers, not the mariner's safety settings.
     await page.evaluate(() => { bridge3d.ecdis.state.settings.shades = 2; });

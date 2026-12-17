@@ -4,8 +4,8 @@
    Colour tokens for the three day/dusk/night tables, the depth-area shading
    (two or four shades about the mariner's safety contour), the safety-contour
    choice (the next deeper contour available in the data when the chosen
-   value is not), and the IMO display categories. The colour values are the
-   S-52 Presentation Library tables (DAY_BRIGHT, DUSK, NIGHT); see
+   value is not), the IMO display categories and SCAMIN. The colour values
+   are the S-52 Presentation Library tables (DAY_BRIGHT, DUSK, NIGHT); see
    THIRD_PARTY_NOTICES for where they were read from.
    ========================================================================== */
 
@@ -51,9 +51,30 @@ export function layerVisible(layer, settings) {
   return CATEGORIES.indexOf(settings.category) >= CATEGORIES.indexOf(need);
 }
 
+/**
+ * SCAMIN (S-57): the smallest scale, as its denominator, at which an object still shows; zoomed out past it, the
+ * object leaves the display. The open data carries none, so each class gets one of the scales in S-65's table
+ * (1:22 000, 45 000, 90 000, 180 000, 350 000 …, the 1.5, 3, 6, 12, 24 NM ranges) for a chart compiled at approach
+ * scale (render.js COMPILATION_SCALE): what a ship coming in needs stays to the coastal scales, the fine detail to
+ * the approach ones. Display Base, the TSS, contours and soundings (thinned by scale on their own) have none. An
+ * object's own `scamin` wins over its class's.
+ */
+export const SCAMIN = Object.freeze({
+  anchorages: 350000, cautions: 350000, bridges: 350000, pilots: 350000,
+  aids: 180000, restricted: 180000, routeing: 180000,
+  obstructions: 90000, cables: 90000
+});
+
+/** Whether an object of `layer` shows at the scale 1:`ratio`; with SCAMIN off in the settings, every one does. */
+export function scaminVisible(layer, ratio, settings, own) {
+  if (settings.scamin === false) return true;
+  const min = own ?? SCAMIN[layer];
+  return min == null || ratio <= min;
+}
+
 // The chart opens on IMO ALL; STND DISP (js/ecdis.js) still returns to the IMO Standard Display.
 export const DEFAULT_SETTINGS = Object.freeze({
-  palette: 'day', category: 'all', custom: null,
+  palette: 'day', category: 'all', custom: null, scamin: true,
   shades: 4, shallowPattern: false,
   shallowContour: 2, safetyContour: 30, deepContour: 30, safetyDepth: 30
 });

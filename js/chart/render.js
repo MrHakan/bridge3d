@@ -14,7 +14,7 @@
    per CSS pixel, `rot` the true direction that points up the screen.
    ========================================================================== */
 
-import { PALETTES, layerVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
+import { PALETTES, layerVisible, scaminVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
@@ -185,10 +185,13 @@ export function createChartRenderer(canvas) {
     ctx.stroke(pp.coast ?? pp.land);
   }
 
-  /** Lit aids' symbols: on the overview ranges the major lights only, each a flare (25 mm sectors would cover the sea). */
-  function drawLights(aids, P, view, ws, onScreen, overview, describe) {
+  /**
+   * Lit aids' symbols: on the overview ranges the major lights only, each a flare (25 mm sectors would cover the sea);
+   * a minor light goes with its aid's SCAMIN (`keep`).
+   */
+  function drawLights(aids, P, view, ws, onScreen, overview, describe, keep) {
     for (const l of aids) {
-      if (overview && !l.major) continue;
+      if (!l.major && (overview || !keep(l))) continue;
       const p = ws(l.e, l.n);
       const sectors = !overview && l.light.sectors.length;
       if (!onScreen(p, sectors ? 25 * MM : 30)) continue;
@@ -481,7 +484,10 @@ export function createChartRenderer(canvas) {
     }
     const S = st.settings, view = st.view;
     const P = PALETTES[S.palette] ?? PALETTES.day;
-    const show = (layer) => layerVisible(layer, S);
+    // A layer by its display category and its class's SCAMIN; a point object also by its own (`at`).
+    const ratio = scaleRatio(view.scale);
+    const at = (layer, o) => scaminVisible(layer, ratio, S, o?.scamin);
+    const cat = (layer) => layerVisible(layer, S), show = (layer) => cat(layer) && at(layer);
     const ws = (e, n) => worldToScreen(view, w, h, e, n);
     const onScreen = ([x, y], m = 30) => x > -m && y > -m && x < w + m && y < h + m;
     const px = (v) => v * view.scale;   // CSS px → world units under the world transform
@@ -588,8 +594,9 @@ export function createChartRenderer(canvas) {
         }
       }
     }
-    if (show('anchorages')) {
+    if (cat('anchorages')) {
       for (const a of chart.anchorages ?? []) {
+        if (!at('anchorages', a)) continue;
         const r = a.ring; let se = 0, sn = 0;
         for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
         const p = ws(se / (r.length / 2), sn / (r.length / 2));
@@ -597,8 +604,9 @@ export function createChartRenderer(canvas) {
       }
     }
     // A caution area's '!' at its centre, and its name when the chart is close enough to read it.
-    if (show('cautions')) {
+    if (cat('cautions')) {
       for (const c of chart.cautions ?? []) {
+        if (!at('cautions', c)) continue;
         const r = c.ring; let se = 0, sn = 0;
         for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
         const p = ws(se / (r.length / 2), sn / (r.length / 2));
@@ -608,8 +616,9 @@ export function createChartRenderer(canvas) {
       }
     }
     const objects = chart.objects;
-    if (objects && show('restricted') && view.scale < 60) {
+    if (objects && cat('restricted') && view.scale < 60) {
       for (const a of objects.restricted ?? []) {
+        if (!at('restricted', a)) continue;
         const r = a.ring; let se = 0, sn = 0;
         for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
         const p = ws(se / (r.length / 2), sn / (r.length / 2));
@@ -617,10 +626,10 @@ export function createChartRenderer(canvas) {
       }
     }
     // Pilot boarding places: a magenta circle round a P.
-    if (objects && show('pilots')) {
+    if (objects && cat('pilots')) {
       for (const o of objects.pilots ?? []) {
         const p = ws(o.e, o.n);
-        if (!onScreen(p)) continue;
+        if (!onScreen(p) || !at('pilots', o)) continue;
         ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.arc(p[0], p[1], 8, 0, Math.PI * 2); ctx.stroke();
         text('P', p[0], p[1] + 0.5, P.CHMGD, { size: 10, align: 'center', base: 'middle', weight: 'bold' });
@@ -628,10 +637,10 @@ export function createChartRenderer(canvas) {
       }
     }
     // Obstructions: a dotted danger line round the spot, its depth inside where it is charted.
-    if (objects && show('obstructions')) {
+    if (objects && cat('obstructions')) {
       for (const o of objects.obstructions ?? []) {
         const p = ws(o.e, o.n);
-        if (!onScreen(p)) continue;
+        if (!onScreen(p) || !at('obstructions', o)) continue;
         ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 1.2; ctx.setLineDash([1.5, 2.5]);
         ctx.beginPath(); ctx.arc(p[0], p[1], 7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
         text(o.depth != null ? String(Math.round(o.depth)) : 'Obstn', p[0], p[1], P.CHBLK, { size: o.depth != null ? 10 : 8, align: 'center', base: 'middle' });
@@ -665,17 +674,18 @@ export function createChartRenderer(canvas) {
     if (show('dangers')) {
       for (const wk of chart.wrecks ?? []) { const p = ws(wk.e, wk.n); if (onScreen(p)) wreckSymbol(p[0], p[1], P); }
     }
-    if (show('aids')) {
-      for (const bc of chart.beacons ?? []) { const p = ws(bc.e, bc.n); if (onScreen(p)) beaconSymbol(p[0], p[1], bc, P); }
-      for (const bu of chart.buoys ?? []) { const p = ws(bu.e, bu.n); if (onScreen(p)) buoySymbol(p[0], p[1], bu, P); }
-      for (const lm of chart.landmarks ?? []) { const p = ws(lm.e, lm.n); if (onScreen(p)) landmarkSymbol(p[0], p[1], P); }
+    if (cat('aids')) {
+      for (const bc of chart.beacons ?? []) { const p = ws(bc.e, bc.n); if (onScreen(p) && at('aids', bc)) beaconSymbol(p[0], p[1], bc, P); }
+      for (const bu of chart.buoys ?? []) { const p = ws(bu.e, bu.n); if (onScreen(p) && at('aids', bu)) buoySymbol(p[0], p[1], bu, P); }
+      for (const lm of chart.landmarks ?? []) { const p = ws(lm.e, lm.n); if (onScreen(p) && at('aids', lm)) landmarkSymbol(p[0], p[1], P); }
     }
     const rangeNm = viewRangeNm(view, w, h);
     if (show('lights') && rangeNm <= NO_LIGHTS_NM + 1e-6) {
       const describe = show('lightDescriptions') && view.scale < 25;
       const overview = rangeNm > OVERVIEW_NM + 1e-6;
-      if (wide) drawLights(wideAids, P, view, ws, onScreen, overview, describe);
-      drawLights(litAids, P, view, ws, onScreen, overview, describe);
+      const keep = (l) => at('aids', l);
+      if (wide) drawLights(wideAids, P, view, ws, onScreen, overview, describe, keep);
+      drawLights(litAids, P, view, ws, onScreen, overview, describe, keep);
     }
     if (show('names') && view.scale < 30) {
       for (const l of chart.lights ?? []) {
