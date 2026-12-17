@@ -3275,6 +3275,30 @@ try {
     assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => e.text === 'Lamp sent: AA')));
   });
 
+  await step('pilot boarding: the boat calls; a ladder to weather throws the pilot off it, an alarm, and the engine stopped for him', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1&daylight=day&mode=training&pilot=drill`);
+    await ready(page);
+    assert.equal(await page.evaluate(() => bridge3d.session.pilot.drill), true, 'pilot=drill taken');
+    assert.equal(await page.evaluate(() => bridge3d.session.pilot.call()), true);
+    await page.waitForFunction(() => /^Pilot boat: PILOT LADDER ON YOUR (PORT|STARBOARD) SIDE/.test(document.querySelector('#status').textContent), null, { timeout: T(10000) })
+      .catch(async (e) => { throw new Error(`${e.message}; status: ${await page.textContent('#status')}`); });
+    // On the ladder with the sea on that side for longer than a moderate sea allows: at the speed asked, steady.
+    await page.evaluate(() => {
+      const s = bridge3d.session, p = s.pilot;
+      Object.assign(p, { state: 'alongside', climb: 0, wet: 99 });
+      Object.assign(p.boat, { by: true, off: 1, e: s.own.e, n: s.own.n });
+      s.own.env.windFrom = (s.own.heading + p.side * 45 + 360) % 360;
+      s.own.speed = 7 * 1852 / 3600;
+      s.own.rot = 0;
+    });
+    await page.waitForFunction(() => document.querySelector('[data-alert="pilot-water"]'), null, { timeout: T(10000) })
+      .catch(async (e) => { throw new Error(`${e.message}; pilot: ${await page.evaluate(() => bridge3d.session.pilot.state)}`); });
+    assert.match(await page.textContent('#status'), /THE PILOT IS IN THE WATER/);
+    await page.click('#telegraph [data-order="0"]');
+    await page.waitForFunction(() => bridge3d.session.pilot.stoppedAt !== null, null, { timeout: T(20000) });
+    assert.ok(await page.evaluate(() => bridge3d.session.record.events.some((e) => /^The pilot fell from the ladder, (port|starboard) side/.test(e.text))));
+  });
+
   await step('restricted visibility: fog signal programme, whistle, a signal heard and the debrief', async () => {
     // The default keys, even if the step before failed with its own keys kept (run alone, the page is
     // still blank and has none).

@@ -263,6 +263,24 @@ the traffic in the beam and she answers with **DE** and her name. In a
 multiplayer exercise every bridge sees the others' lamps as they are keyed:
 a way to say who is who without the radio.
 
+## Pilot boarding
+
+Choose **Pilot boarding: On** in the setup (or `&pilot=drill` in a link): a
+minute or two into the run the pilot boat calls (on the channel the VHF set is
+on, and on the status line) and asks for the pilot ladder on one side, a lee on
+that side and 7 kn. Make the lee by bringing the sea (it runs with the wind)
+onto her other bow, slow to between 4 and 9 kn through the water and hold her
+steady: the boat stands by off her side until she is, then comes alongside and
+the pilot climbs for 40 s. Speed up or swing on the climb and he steps back
+onto the boat.
+
+With the ladder side to weather in a moderate sea (14 s on the ladder) or a
+rough one (6 s), the pilot is thrown off it into the water between the boat and
+her side: an alarm, and the engine must be stopped within 30 s to keep the
+propeller off him. The boat picks him up and takes him ashore, and the debrief
+marks the lee, the pilot embarked and the stop. The ladder goes on the lee side
+(SOLAS V/23, IMO A.1045(27)); the speeds and the times are the exercise's.
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
