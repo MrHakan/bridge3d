@@ -68,19 +68,7 @@ export function createWindage(spec, keel, guide = WINDAGE_GUIDE) {
      * @param {{yawTau: number, rotMax: number}} hd her handling (js/colreg/sim-core.js `handlingOf`)
      */
     step(dt, own, env, hd = { yawTau: 10, rotMax: 1 }) {
-      const h = own.heading * RAD, sh = Math.sin(h), ch = Math.cos(h);
-      const U = own.speed;
-      // Her velocity through the water, east/north: way ahead plus her sag to starboard.
-      const ve = sh * U + ch * st.vLat, vn = ch * U - sh * st.vLat;
-      const to = ((env.windFrom ?? 0) + 180) * RAD, W = (env.windKn ?? 0) * KN;
-      const ae = Math.sin(to) * W - ve, an = Math.cos(to) * W - vn;
-      // The air over her deck along (+ from astern) and across (+ towards starboard) her.
-      const ua = ae * sh + an * ch, va = ae * ch - an * sh;
-      const q = 0.5 * RHO_AIR * (ua * ua + va * va);
-      const gamma = Math.atan2(-va, -ua);   // where the apparent wind comes from, off the bow (+ starboard)
-      st.apparent[0] = Math.hypot(ua, va) / KN; st.apparent[1] = ((gamma / RAD) + 360) % 360;
-      st.fx = -guide.cx * Math.cos(gamma) * q * AT;
-      st.fy = -guide.cy * Math.sin(gamma) * q * AL;
+      const { U, sh, ch } = air(own, env);
       // About the pivot point (forward with headway, at midships stopped, aft with sternway).
       const way = clamp(U / (2 * KN), -1, 1);
       st.n = st.fy * (xw - PIVOT_AHEAD * L * way);
@@ -101,14 +89,7 @@ export function createWindage(spec, keel, guide = WINDAGE_GUIDE) {
       const b = 0.5 * RHO_W * guide.cdYaw * T * L ** 4 / 32;
       const N = Math.abs(st.n);
       const r = ((-a + Math.sqrt(a * a + 4 * b * N)) / (2 * b)) * Math.sign(st.n);
-      // The stream's shear: the bow and the stern set across her by different amounts.
-      let shear = 0;
-      if (env.current) {
-        const [fe, fn] = env.current(own.e + sh * L / 2, own.n + ch * L / 2);
-        const [ae2, an2] = env.current(own.e - sh * L / 2, own.n - ch * L / 2);
-        shear = ((fe * ch - fn * sh) - (ae2 * ch - an2 * sh)) / L;
-      }
-      st.shear = shear / RAD;
+      const shear = shearOf(own, env, sh, ch);
       const most = Math.min(guide.rotMax, guide.rotShare * (hd.rotMax ?? 1));
       st.rot = clamp((r + shear) / RAD, -most, most);
       own.rot += st.rot * (1 - Math.exp(-dt / Math.max(1e-6, hd.yawTau ?? 10)));
@@ -119,6 +100,49 @@ export function createWindage(spec, keel, guide = WINDAGE_GUIDE) {
       const drift = own.drift ?? (own.drift = [0, 0]);
       drift[0] += de; drift[1] += dn;
       return st;
+    },
+
+    /**
+     * The same wind and stream as forces for the MMG model (js/mmg.js): along X and across Y (N) and the
+     * turning moment about midships N (N·m), and the stream's shear (rad/s, the rate the water turns her
+     * at). Her sway through the water is the MMG model's own `sway` (m/s, + to starboard).
+     */
+    forces(own, env, sway = 0) {
+      st.vLat = sway;
+      const { sh, ch } = air(own, env);
+      st.n = st.fy * xw;
+      st.rot = 0;
+      return { X: st.fx, Y: st.fy, N: st.n, shear: shearOf(own, env, sh, ch) };
     }
   };
+
+  /** The apparent wind on her and its forces (st.fx, st.fy, st.apparent). */
+  function air(own, env) {
+    const h = own.heading * RAD, sh = Math.sin(h), ch = Math.cos(h);
+    const U = own.speed;
+    // Her velocity through the water, east/north: way ahead plus her sag to starboard.
+    const ve = sh * U + ch * st.vLat, vn = ch * U - sh * st.vLat;
+    const to = ((env.windFrom ?? 0) + 180) * RAD, W = (env.windKn ?? 0) * KN;
+    const ae = Math.sin(to) * W - ve, an = Math.cos(to) * W - vn;
+    // The air over her deck along (+ from astern) and across (+ towards starboard) her.
+    const ua = ae * sh + an * ch, va = ae * ch - an * sh;
+    const q = 0.5 * RHO_AIR * (ua * ua + va * va);
+    const gamma = Math.atan2(-va, -ua);   // where the apparent wind comes from, off the bow (+ starboard)
+    st.apparent[0] = Math.hypot(ua, va) / KN; st.apparent[1] = ((gamma / RAD) + 360) % 360;
+    st.fx = -guide.cx * Math.cos(gamma) * q * AT;
+    st.fy = -guide.cy * Math.sin(gamma) * q * AL;
+    return { U, sh, ch };
+  }
+
+  /** The stream's shear: the bow and the stern set across her by different amounts (rad/s). */
+  function shearOf(own, env, sh, ch) {
+    let shear = 0;
+    if (env.current) {
+      const [fe, fn] = env.current(own.e + sh * L / 2, own.n + ch * L / 2);
+      const [ae2, an2] = env.current(own.e - sh * L / 2, own.n - ch * L / 2);
+      shear = ((fe * ch - fn * sh) - (ae2 * ch - an2 * sh)) / L;
+    }
+    st.shear = shear / RAD;
+    return shear;
+  }
 }

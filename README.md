@@ -129,6 +129,15 @@ stream sets her bow and her stern by different amounts, as across a strait's cur
 the water. The turn the wind and the stream give her is held to a quarter of her rate of turn at full
 rudder, so the helm can always hold her at speed. At anchor, the anchor's own model takes over.
 
+New session's **Hull model** puts a ship of 80 m and over on a 3-DOF MMG model (`js/mmg.js`, after
+Yasukawa & Yoshimura 2015). Surge, sway and yaw come from the hull's forces, the screw's thrust and the
+rudder's lift, with the published KVLCC2 coefficients scaled to her length, beam, draught and block
+coefficient. In a hard-over turn she drifts with her stern outside her track and loses about half her
+speed. A kick ahead steers her from rest through the screw race, and with no way and no engine the
+rudder does nothing. A full tanker answers slower and overshoots more on a zig-zag than a container
+ship. The wind and the stream act as forces on the same model. The wheelhouse poster and the stopping
+distance are run on the model she is on. Smaller craft, and the default, keep the steering model.
+
 ## Controls
 
 | Key | Action |

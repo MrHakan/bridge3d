@@ -43,6 +43,9 @@ export const CHOICE_ICONS = Object.freeze({
   'loading:loaded': loadingHull(13),
   'loading:part': loadingHull(15.2),
   'loading:ballast': loadingHull(17.5),
+  // Her plan view: the steering model a wheel, the MMG model her hull with the forces on it.
+  'hull:steering': '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 5v5M12 14v5M5 12h5M14 12h5"/>',
+  'hull:mmg': '<path d="M12 3c2.6 2.4 3 5 3 7.5V20H9v-9.5C9 8 9.4 5.4 12 3z"/><path d="M12 20v1.5"/><path d="M4 8h3.5M6 6.5L7.5 8 6 9.5M20 16h-3.5M18 14.5L16.5 16l1.5 1.5"/>',
   'ais:required': '<path d="M12 4l5 14-5-3-5 3z"/>',
   'ais:none': '<circle cx="12" cy="12" r="8"/><path d="M12 12L17.6 6.4"/><circle class="f" cx="12" cy="12" r="1.2"/>',
   'mode:training': '<path d="M4 6.5c3-1 5.5-.6 8 1 2.5-1.6 5-2 8-1v11c-3-1-5.5-.6-8 1-2.5-1.6-5-2-8-1z"/><path d="M12 7.5v11"/>',
