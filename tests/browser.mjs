@@ -2913,7 +2913,10 @@ try {
     await run(130);
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
-    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) });
+    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) }).catch(async (e) => {
+      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
+      throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+    });
     // The last broadcast's messages and the container warning, unread.
     assert.ok(Number(await page.textContent('#navtex .navtex-unread')) >= 3);
     const warn = await page.evaluate(() => bridge3d.session.navtex.messages.find((m) => m.kind === 'container').uid);
@@ -3930,7 +3933,10 @@ try {
       await host.click('#muster-start');
       await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
       // (Her ship is in the host's world from the start; a 3D host on a slow CPU may be given up for gone by her station.)
-      await host.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed && bridge3d.view3d.renders > 2 && bridge3d.net.host.cards().some((c) => !c.mine && Number.isFinite(c.e)), null, { timeout: T(60000) });
+      await host.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed && bridge3d.view3d.renders > 2 && bridge3d.net.host.cards().some((c) => !c.mine && Number.isFinite(c.e)), null, { timeout: T(60000) }).catch(async (e) => {
+        const saw = await host.evaluate(() => ({ view3d: !!bridge3d.view3d, failed: bridge3d.view3d?.failed ?? null, renders: bridge3d.view3d?.renders ?? null, cards: bridge3d.net.host.cards().map((c) => ({ mine: !!c.mine, e: c.e })) }));
+        throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+      });
       const card = await host.evaluate(() => `#ov-cards [data-seat="${bridge3d.net.host.cards().find((c) => !c.mine).seat}"]`);
       await host.evaluate(() => document.activeElement?.blur());
       await host.keyboard.press('5');
