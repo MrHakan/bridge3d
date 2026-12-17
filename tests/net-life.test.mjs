@@ -1177,6 +1177,8 @@ test('net life: her clock runs fast against the host\'s over a long run: her end
   x.host.on('debrief', (d) => told.push(d));
   x.begin();
   a.session.setTelegraph(3);
+  // On the autopilot: the wind's turning moment would set her ashore with the helm left amidships.
+  a.session.steering.setMode('auto');
   x.run(600);
   const seat = a.st.seat;
   // Her link down; her run ended by her 1 s after, the host's verdict on her ship (his to steer) 2 s after that.

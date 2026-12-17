@@ -108,8 +108,26 @@ the bow, 10° either side.
 Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
 zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
 (advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
-turn and stop. Her bridge rolls at her natural period from the loading's GM (IS Code 2008, 2.3.4:
-T = 2 C B / √GM), so a ship in ballast, stiffer, rolls quicker than the same ship loaded.
+turn and stop. Her own ship rides the sea the 3D window draws: she heaves on the mean height of the
+sea along her length and across her beam (a long ship rides through waves a small craft rides over),
+pitches with its slope along her, and rolls at her natural period from the loading's GM (IS Code
+2008, 2.3.4: T = 2 C B / √GM), driven by the slope across her and damped. A ship in ballast, stiffer,
+rolls quicker than the same ship loaded, and harder where her period meets the swell's; in a rough
+sea a loaded container ship rolls 2–3°, a tug or a pilot boat about 11°. **Steady bridge** (a switch at the top of New session) cuts
+her bridge's roll, pitch and heave to a fifth for those the motion upsets; it is kept for the next
+visit, and is on from the start where the system asks for reduced motion.
+
+The wind and the stream act on her as forces (`js/windage.js`). The apparent wind, the true wind
+less her own way, pushes on her areas above water, which come from her loading: a ship in ballast
+shows more side to the wind. A head wind takes way off her. Across her, she sags to leeward until the
+hull's resistance balances the push. That resistance grows with her way, so in a 28 kn beam wind a
+loaded container ship makes about 2° of leeway at full speed and drifts about 1.4 kn stopped. The push
+acts at the centre of her windage and the water's resistance at her pivot point. With way on and the
+accommodation aft, her bow comes up into the wind, so the helm or the autopilot has to hold her: with
+the helm amidships she turns a few degrees a minute. Going astern, her stern seeks the wind. Where the
+stream sets her bow and her stern by different amounts, as across a strait's current, she turns with
+the water. The turn the wind and the stream give her is held to a quarter of her rate of turn at full
+rudder, so the helm can always hold her at speed. At anchor, the anchor's own model takes over.
 
 ## Controls
 

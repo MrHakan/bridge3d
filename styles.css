@@ -8859,6 +8859,7 @@ html[data-daylight="night"] .dsc-hold { background: rgba(212, 120, 96, 0.28); bo
 
 /* Setup dialog: the short choices as icon buttons (js/setup-choices.js), the spoken-alerts switch */
 .setup-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.setup-switches { display: flex; align-items: center; gap: 18px; }
 .setup-switch {
   position: relative;
   display: inline-flex;

@@ -474,8 +474,9 @@ test('net session: the host judges collisions between ships; a verdict and a tak
 test('net: without a multiplayer exercise a session runs exactly as before', () => {
   // Own ship and every traffic ship after 300 s, hashed: pinned to the values main gave before M15
   // (0.14.1), and pinned anew in 0.15.48, when she began to start on her passage plan's track and
-  // course. A change here is a change to the single-ship simulation; pin anew only on purpose.
-  const PINNED = { istanbul: '3a7f86504d62ee8e', canakkale: 'b26cb0bf93e4bd30' };
+  // course, and in 0.55.0, when the wind and the stream's shear began to act on her as forces.
+  // A change here is a change to the single-ship simulation; pin anew only on purpose.
+  const PINNED = { istanbul: 'a83fc7fb4536580e', canakkale: 'd93578be0cf8f19a' };
   for (const [id, want] of Object.entries(PINNED)) {
     const s = createSession(id === 'istanbul' ? istanbul : load(id), { seed: 7, density: 'heavy' });
     s.own.telegraph = 3;
