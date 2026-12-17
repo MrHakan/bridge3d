@@ -26,13 +26,27 @@ export const FLOTSAM_KINDS = Object.freeze({
   raft: { code: 1, label: 'Life raft', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft' },
   wreckage: { code: 2, label: 'Drifting wreckage', L: 9, B: 4, height: 0.4, rcs: 0.1, leeway: 0.02, struck: 'drifting wreckage' },
   // A life raft with its radar SART switched on: twelve dots on every X-band radar in reach (js/radar.js).
-  sart: { code: 3, label: 'Life raft with a SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', sart: true }
+  sart: { code: 3, label: 'Life raft with a SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', sart: true },
+  // A new wreck on the bottom (`overM` of water over it): no echo, nothing above the water; a ship
+  // drawing more than that strikes it. Fixed where it sank.
+  wreck: { code: 4, label: 'Wreck (new danger, 6 m over it)', L: 60, B: 12, height: 0, rcs: 0, leeway: 0, fixed: true, overM: 6, struck: 'a wreck' },
+  // An emergency wreck marking buoy (IALA): a pillar in blue and yellow vertical stripes (4 to 8), a
+  // yellow upright cross on top, a light alternating blue and yellow (Al.Bu.Y: 1 s blue, 0.5 s dark,
+  // 1 s yellow, 0.5 s dark). Moored: it stays.
+  ewmb: { code: 5, label: 'Emergency wreck marking buoy', L: 2.4, B: 2.4, height: 4, rcs: 0.45, leeway: 0, fixed: true, struck: 'a buoy' }
 });
 export const FLOTSAM_CODES = Object.freeze(Object.keys(FLOTSAM_KINDS));
 /** Groups put in at once: `n` of `kind` spread within `spreadM` of the spot. */
 export const FLOTSAM_GROUPS = Object.freeze({
-  debris: { label: 'Debris field (5 pieces of wreckage)', kind: 'wreckage', n: 5, spreadM: 120 }
+  debris: { label: 'Debris field (5 pieces of wreckage)', kind: 'wreckage', n: 5, spreadM: 120 },
+  // A wreck with its emergency wreck marking buoy just off it, up-current of nothing: on its north side.
+  marked: { label: 'Wreck with an emergency wreck marking buoy', parts: [['wreck', 0, 0], ['ewmb', 0, 45]] }
 });
+/** The light of an emergency wreck marking buoy at time `t` (s): 'blue', 'yellow' or null (dark). */
+export function ewmbLight(t, phase = 0) {
+  const k = (((t + phase) % 3) + 3) % 3;
+  return k < 1 ? 'blue' : k < 1.5 ? null : k < 2.5 ? 'yellow' : null;
+}
 
 export const FLOTSAM_GUIDE = Object.freeze({
   /** At most this many in the sea at once. */
@@ -49,12 +63,25 @@ export const FLOTSAM_GUIDE = Object.freeze({
 export function createFlotsam({ water = () => true } = {}) {
   const list = [];
   let next = 1;
+  /** Why an object may not go in at (e, n), or null. */
+  const whyNot = (e, n, ships) => (!Number.isFinite(e) || !Number.isFinite(n) ? 'Choose a spot on the overview.'
+    : !water(e, n) ? 'Not there: that is land.'
+    : ships.some((s) => Math.hypot(s.e - e, s.n - n) < FLOTSAM_GUIDE.clearM + (s.spec?.L ?? 0) / 2) ? `Not there: within ${FLOTSAM_GUIDE.clearM} m of a ship.` : null);
   return {
     list,
     /** One in at (e, n): {ok, obj} or {ok: false, why} (a sentence for the instructor). */
     add({ kind, e, n, heading = 0 }, ships = []) {
       // A group: its pieces round the spot (a ring at uneven radii), those in water; {ok, obj, objs}.
       const g = FLOTSAM_GROUPS[kind];
+      if (g?.parts) {
+        // Set pieces (a wreck and its buoy): all of them or none, each at its offset turned by `heading`.
+        if (list.length + g.parts.length > FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take ${list.length + g.parts.length - FLOTSAM_GUIDE.max} out first.` };
+        const hd = heading * RAD, at = g.parts.map(([k, de, dn]) => ({ kind: k, e: e + de * Math.cos(hd) + dn * Math.sin(hd), n: n - de * Math.sin(hd) + dn * Math.cos(hd), heading }));
+        const why = at.map((p) => whyNot(p.e, p.n, ships)).find(Boolean);
+        if (why) return { ok: false, why };
+        const objs = at.map((p) => this.add(p, ships).obj);
+        return { ok: true, obj: objs[0], objs };
+      }
       if (g) {
         if (list.length + g.n > FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take ${list.length + g.n - FLOTSAM_GUIDE.max} out first.` };
         const objs = [];
@@ -70,9 +97,8 @@ export function createFlotsam({ water = () => true } = {}) {
       const k = FLOTSAM_KINDS[kind];
       if (!k) return { ok: false, why: 'No such object.' };
       if (list.length >= FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take one out first.` };
-      if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
-      if (!water(e, n)) return { ok: false, why: 'Not there: that is land.' };
-      if (ships.some((s) => Math.hypot(s.e - e, s.n - n) < FLOTSAM_GUIDE.clearM + (s.spec?.L ?? 0) / 2)) return { ok: false, why: `Not there: within ${FLOTSAM_GUIDE.clearM} m of a ship.` };
+      const why = whyNot(e, n, ships);
+      if (why) return { ok: false, why };
       const obj = { id: next++, kind, e, n, heading: ((heading % 360) + 360) % 360 };
       list.push(obj);
       return { ok: true, obj };
@@ -91,6 +117,7 @@ export function createFlotsam({ water = () => true } = {}) {
       const wd = (windFrom + 180) * RAD, ws = windKn * 1852 / 3600;
       for (const o of list) {
         const [ce, cn] = current?.(o.e, o.n) ?? [0, 0];
+        if (FLOTSAM_KINDS[o.kind].fixed) continue;
         const lw = ws * FLOTSAM_KINDS[o.kind].leeway;
         const e = o.e + (ce + Math.sin(wd) * lw) * dt, n = o.n + (cn + Math.cos(wd) * lw) * dt;
         if (water(e, n)) { o.e = e; o.n = n; }
@@ -103,10 +130,12 @@ export function createFlotsam({ water = () => true } = {}) {
 
 /** The radar's point targets for `list` (weak, low echoes; a little different each sweep, as a buoy's). */
 export function flotsamEchoes(list, rnd = Math.random) {
-  return (list ?? []).map((o) => {
+  const out = [];
+  for (const o of list ?? []) {
     const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
-    return { e: o.e, n: o.n, rcs: k.rcs * (0.6 + 0.8 * rnd()), size: k.L, height: k.height };
-  });
+    if (k.rcs > 0) out.push({ e: o.e, n: o.n, rcs: k.rcs * (0.6 + 0.8 * rnd()), size: k.L, height: k.height });
+  }
+  return out;
 }
 
 /** The gap (m) from her hull (a box L×B at `heading`) to the object, its own half-size taken off. */
@@ -135,7 +164,9 @@ export function createFlotsamWatch({ record = null } = {}) {
         if (!x) seen.set(o.id, x = { kind: o.kind, minGap: Infinity, at: null, struckAt: null });
         const g = gapTo(own, o);
         if (g < x.minGap) { x.minGap = g; x.at = t; }
-        if (g <= FLOTSAM_GUIDE.touchM && x.struckAt === null) {
+        // A wreck only under a ship drawing more than the water over it.
+        const deep = !(FLOTSAM_KINDS[o.kind]?.overM > 0) || (own.spec?.T ?? 0) > FLOTSAM_KINDS[o.kind].overM;
+        if (g <= FLOTSAM_GUIDE.touchM && deep && x.struckAt === null) {
           x.struckAt = t;
           const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
           record?.event(t, 'warning', `Struck ${k.struck}.`);

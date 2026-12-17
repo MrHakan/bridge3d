@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { NM } from '../js/colreg/sim-core.js';
-import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
+import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, ewmbLight, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
 import { assess } from '../js/exercise.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -149,4 +149,36 @@ test('a debris field: its pieces of wreckage round the spot, in water only, with
   assert.match(over.why, /^At most 16 objects at once: take 3 out first\.$/);
   // Wholly on land: why.
   assert.match(createFlotsam({ water: () => false }).add({ kind: 'debris', e: 0, n: 0 }).why, /land/);
+});
+
+test('a wreck and its emergency wreck marking buoy: set together, fixed, the buoy an echo, the wreck only under a deep ship', () => {
+  const f = createFlotsam();
+  const r = f.add({ kind: 'marked', e: 0, n: 0, heading: 90 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.objs.map((o) => o.kind), ['wreck', 'ewmb']);
+  const [w, b] = r.objs;
+  assert.ok(Math.abs(b.e - 45) < 1e-6 && Math.abs(b.n) < 1e-6, 'off it on the turned side');
+  // Neither drifts in a current and a gale.
+  f.step(600, { current: () => [1, 1], windFrom: 0, windKn: 40 });
+  assert.deepEqual([w.e, w.n, b.e], [0, 0, r.objs[1].e]);
+  assert.ok(Math.abs(b.n) < 1e-6);
+  // The radar sees the buoy, not the wreck.
+  const echoes = flotsamEchoes(f.list, () => 0.5);
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].e, b.e);
+  // Al.Bu.Y: blue 1 s, dark 0.5 s, yellow 1 s, dark 0.5 s.
+  assert.deepEqual([0.2, 1.2, 1.7, 2.7, 3.2].map((t) => ewmbLight(t)), ['blue', null, 'yellow', null, 'blue']);
+  // Over the wreck: a coaster drawing 4 m passes; a tanker drawing 12 m strikes it.
+  const over = (T) => {
+    const watch = createFlotsamWatch();
+    watch.step([w], { e: 0, n: 0, heading: 0, spec: { L: 100, B: 16, T } }, 5);
+    return watch.struck.length;
+  };
+  assert.equal(over(4), 0);
+  assert.equal(over(12), 1);
+  // On land, or both not at all.
+  const g = createFlotsam({ water: (e, n) => n < 20 });
+  const no = g.add({ kind: 'marked', e: 0, n: 0 });
+  assert.equal(no.ok, false);
+  assert.equal(g.list.length, 0);
 });

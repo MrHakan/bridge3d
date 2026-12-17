@@ -69,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.47.0';
+export const APP_VERSION = '0.48.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -3079,7 +3079,8 @@ function bindInstructor() {
     if (!app.net?.host) return;
     instructor.placing = { what: 'object', kind: of.elements.kind.value };
     const what = (FLOTSAM_KINDS[of.elements.kind.value] ?? FLOTSAM_GROUPS[of.elements.kind.value]).label.replace(/ \(.*\)$/, '').toLowerCase();
-    status(`Click the overview where the ${what} should drift from (Esc: not now).`);
+    const fixed = FLOTSAM_GROUPS[of.elements.kind.value]?.parts || FLOTSAM_KINDS[of.elements.kind.value]?.fixed;
+    status(`Click the overview where the ${what} should ${fixed ? 'be' : 'drift from'} (Esc: not now).`);
     paintInstructor(true);
   });
   // A fishing fleet: trawlers on the target form's course, at the click.
@@ -3185,7 +3186,11 @@ function bindInstructor() {
       if (res.ok && p.what === 'object') {
         instructor.placing = null;
         const g = FLOTSAM_GROUPS[p.kind];
-        status(g ? `${res.n} pieces of wreckage are in the sea: the current and the wind drift them.` : `The ${FLOTSAM_KINDS[p.kind].label.toLowerCase()} is in the sea: the current and the wind drift it.`);
+        const k = FLOTSAM_KINDS[p.kind];
+        status(g?.parts ? `The wreck is on the bottom, ${FLOTSAM_KINDS.wreck.overM} m of water over it; its emergency wreck marking buoy is moored by it (Al.Bu.Y).`
+          : g ? `${res.n} pieces of wreckage are in the sea: the current and the wind drift them.`
+          : k.fixed ? `The ${k.label.replace(/ \(.*\)$/, '').toLowerCase()} is in place.`
+          : `The ${k.label.toLowerCase()} is in the sea: the current and the wind drift it.`);
       } else if (res.ok && p.what === 'fleet') {
         instructor.placing = null;
         status(`A fishing fleet of ${res.n} is in the exercise, ${String(p.course).padStart(3, '0')}° (trawling ${FLEET.trawlKn} kn, fishing ${FLEET.fishKn} kn).`);

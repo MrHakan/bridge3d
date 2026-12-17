@@ -884,8 +884,8 @@ trainee on her own bridge and every ship in the others' traffic.
   course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
 - **Drifting objects.** Under the targets, *Put in the sea* a floating
   container awash, a life raft, a life raft with its radar SART switched on,
-  drifting wreckage or a debris field (five pieces of wreckage within 120 m),
-  where the next click on the overview
+  drifting wreckage, a debris field (five pieces of wreckage within 120 m) or
+  a new wreck with its emergency wreck marking buoy, where the next click on the overview
   says (in water, 150 m from every ship; at most sixteen). The
   host drifts each with the current and, by how much of it stands out of the
   water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
@@ -895,6 +895,10 @@ trainee on her own bridge and every ship in the others' traffic.
   a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
   its bearing, the first just beyond it; within about a mile its replies come
   as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
+  The wreck lies on the bottom with 6 m of water over it: no echo, nothing
+  to see, and only a ship drawing more strikes it. Its buoy (IALA) is a
+  pillar in blue and yellow vertical stripes with a yellow upright cross,
+  its light alternating blue and yellow (Al.Bu.Y 3 s); neither drifts.
   A ship that strikes one has it in her record, and her debrief has a row:
   clear of it by 50 m or more. *Remove* takes it out.
 - **VHF.** The exercise's channel, as text: a call goes under the caller's

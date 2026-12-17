@@ -31,6 +31,7 @@ import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
+import { ewmbLight } from './flotsam.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -912,6 +913,38 @@ export async function createView3d({ host, entries, lite = false, models: models
       const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
       canopy.position.y = 0.2;
       g.add(tube, canopy);
+    } else if (kind === 'wreck') {
+      // On the bottom, 6 m down: nothing shows above the water.
+    } else if (kind === 'ewmb') {
+      // An emergency wreck marking buoy: a float, a pillar in blue and yellow vertical stripes, a yellow
+      // upright cross on top and its light (Al.Bu.Y, switched in placeFlotsam).
+      const pillar = new THREE.CylinderGeometry(0.45, 0.6, 2.6, 8, 1).toNonIndexed();
+      const pos = pillar.attributes.position, col = new Float32Array(pos.count * 3);
+      const blue = new THREE.Color(0x1d4fb8), yellow = new THREE.Color(0xf0c419);
+      for (let i = 0; i < pos.count; i += 3) {
+        const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3, z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+        const c = Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * 8) % 2 ? yellow : blue;
+        for (let j = 0; j < 3; j++) c.toArray(col, (i + j) * 3);
+      }
+      pillar.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const striped = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+      const yel = new THREE.MeshStandardMaterial({ color: 0xf0c419, roughness: 0.6 });
+      const float = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.1, 1.0, 16), striped.clone());
+      float.material.vertexColors = false; float.material.color.setHex(0x1d4fb8);
+      float.position.y = 0.2;
+      const p = new THREE.Mesh(pillar, striped);
+      p.position.y = 2.0;
+      const bar = new THREE.BoxGeometry(0.9, 0.16, 0.16);
+      const c1 = new THREE.Mesh(bar, yel), c2 = new THREE.Mesh(bar, yel);
+      c1.position.y = c2.position.y = 3.75; c2.rotation.z = Math.PI / 2;
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0x3b6cff }));
+      light.position.y = 3.35;
+      const glow = new THREE.Sprite(nearGlow(new THREE.SpriteMaterial({ map: glowTexture, color: 0x3b6cff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })));
+      glow.renderOrder = 11;
+      glow.scale.setScalar(6);
+      glow.position.y = 3.35;
+      g.add(float, p, c1, c2, light, glow);
+      g.userData.light = light; g.userData.glow = glow; g.userData.lit = '';
     } else {
       // Wreckage: a few dark planks and a hatch board, awash.
       const wood = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 0.95 });
@@ -925,7 +958,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     root.add(g);
     return g;
   }
-  let flotsamStamp = 0;
+  let flotsamStamp = 0, flotsamNight = false;
   const dropFlotsam = (g, id) => {
     if (g.userData.stamp === flotsamStamp) return;
     root.remove(g);
@@ -939,7 +972,17 @@ export async function createView3d({ host, entries, lite = false, models: models
       let g = flotsamVis.get(o.id);
       if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
-      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
+      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
+      if (g.userData.light) {
+        // Al.Bu.Y; the glow by night only (by day the lantern alone).
+        const lit = ewmbLight(t, o.id * 0.37) ?? '';
+        if (lit !== g.userData.lit) {
+          g.userData.lit = lit;
+          g.userData.light.visible = !!lit;
+          if (lit) { g.userData.light.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); g.userData.glow.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); }
+        }
+        g.userData.glow.visible = !!lit && flotsamNight;
+      }
       g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
       g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
     }
@@ -1052,6 +1095,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
+    flotsamNight = dayMix < 0.5;
     placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop);
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
@@ -1893,6 +1937,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     get mobCinematic() { return mobCinematic; },
     /** The id of the ship the window is from (the instructor's view), when she is in sight; else null. */
     get watching() { return watchedVisual() ? watched : null; },
+    /** The drifting objects in the window (for tests): [{id, lit, glow}] (lit: a buoy's light now, glow: its glow shown). */
+    get objects() {
+      const out = [];
+      flotsamVis.forEach((g, id) => out.push({ id, lit: g.userData.lit ?? null, glow: !!g.userData.glow?.visible, night: flotsamNight }));
+      return out;
+    },
     /** The pilot drill in the window (for tests): {ladder, man} shown, and the pilot's parent ('own', 'boat', 'sea'). */
     get pilot() {
       if (!pilotVisual) return null;
