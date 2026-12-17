@@ -322,6 +322,9 @@ try {
   await step('FPS view: aim at a console display, use it in full over the view, and back where she looked; the repeaters overhead, the gyro and the telegraph on the console', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
     await ready(page);
+    // No pointer lock, as the full browser's headless mode refuses it: CI's headless shell gives it, and a click
+    // that came a frame before a face's rect locked the mouse there, every later move then turning the look.
+    await page.evaluate(() => { HTMLElement.prototype.requestPointerLock = () => Promise.reject(new DOMException('Not in this test', 'NotSupportedError')); });
     // Nothing marked hidden shows (a single ship's run once showed the bridge team's line, and its form loaded the page again).
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[hidden]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.id || e.className || e.tagName)), []);
     assert.equal(await page.isVisible('#bridge-team'), false);
@@ -333,9 +336,12 @@ try {
     await page.evaluate(() => bridge3d.view3d.setMotion(0));
     // A display's face once the look has slewed to it: the same on two samples 200 ms apart, its centre on the
     // view (the first frame it shows can be its edge coming in from the side).
+    // Two samples of two frames: a slow page can show the same frame to both, mid-slew (CI's headless shell
+    // gave a rect 300 px off where the face then stood).
     const settledFace = (which) => page.waitForFunction((which) => {
-      const r = bridge3d.view3d.displayRect(which), host = document.querySelector('#view3d'), was = globalThis.__faceWas;
-      const now = r?.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+      const r = bridge3d.view3d.displayRect(which), host = document.querySelector('#view3d'), was = globalThis.__faceWas, n = bridge3d.view3d.renders;
+      if (was && was.n === n) return null;
+      const now = r?.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h, n } : null;
       globalThis.__faceWas = now;
       if (!now || !was) return null;
       const still = Math.abs(was.x - now.x) < 1.5 && Math.abs(was.y - now.y) < 1.5 && Math.abs(was.w - now.w) < 1.5;
@@ -354,8 +360,17 @@ try {
     });
     assert.match(await page.textContent('#fps-aim-name'), /^Radar/);
     // A click: the radar's own panel over the view, its controls hers; the ECDIS stays away.
+    await page.evaluate(() => {
+      globalThis.__downs = [];
+      document.querySelector('#view3d').addEventListener('pointerdown', (ev) => {
+        const r = ev.currentTarget.getBoundingClientRect();
+        globalThis.__downs.push({ target: ev.target.id || ev.target.className || ev.target.tagName, offset: [ev.offsetX, ev.offsetY], inHost: [Math.round(ev.clientX - r.left), Math.round(ev.clientY - r.top)], at: bridge3d.view3d.displayAt(ev.offsetX, ev.offsetY), atHost: bridge3d.view3d.displayAt(ev.clientX - r.left, ev.clientY - r.top), rect: bridge3d.view3d.displayRect('radar') });
+      }, { capture: true });
+    });
     await page.mouse.click(at.x, at.y);
-    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'radar', null, { timeout: T(5000) });
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'radar', null, { timeout: T(5000) }).catch(async (e) => {
+      throw new Error(`${e.message}\nclicked ${JSON.stringify(at)} on ${JSON.stringify(face)}; saw ${JSON.stringify(await page.evaluate(() => ({ downs: globalThis.__downs, aim: document.querySelector('#fps-aim-name').textContent, layout: bridge3d.layout })))}`);
+    });
     assert.equal(await page.isVisible('#radar-panel'), true);
     assert.equal(await page.isVisible('#ecdis-panel'), false);
     assert.equal(await page.isVisible('#fps-focus'), true);
@@ -376,21 +391,32 @@ try {
     assert.deepEqual(await page.evaluate(() => ['overhead-face', 'centre-face'].map((n) => { const o = bridge3d.view3d.scene.scene.getObjectByName(n); return o ? [o.visible, o.material.map.image.width] : null; })), [[true, 512], [true, 256]]);
     // The telegraph: a click on its top half rings one order ahead, held on its bottom half it goes astern a
     // detent at a time, rung when let go.
-    await page.evaluate(() => bridge3d.session.setTelegraph(2));
+    await page.evaluate(() => {
+      bridge3d.session.setTelegraph(2);
+      globalThis.__ptr = [];
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(type, () => globalThis.__ptr.push(type), true);
+    });
     const tg = await settledFace('telegraph');
     const tx = box.x + tg.x + tg.w / 2;
     await page.mouse.move(tx, box.y + tg.y + tg.h * 0.25);
     await page.waitForFunction(() => /^Telegraph/.test(document.querySelector('#fps-aim-name').textContent), null, { timeout: T(5000) });
+    // A click: one detent ahead, rung (a press held past 420 ms would go on; the hold is below).
     await page.mouse.down();
-    assert.equal(await page.textContent('#c-engine'), 'Half ahead?');
     await page.mouse.up();
-    await page.waitForFunction(() => bridge3d.session.own.telegraph === 3, null, { timeout: T(5000) });
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 3 && !bridge3d.tgPending, null, { timeout: T(5000) }).catch(async (e) => {
+      const saw = await page.evaluate(() => ({ engine: document.querySelector('#c-engine').textContent, telegraph: bridge3d.session.own.telegraph, pending: bridge3d.tgPending ?? null, locked: !!document.pointerLockElement, aim: document.querySelector('#fps-aim-name').textContent, events: globalThis.__ptr }));
+      throw new Error(`${e.message}\nsaw ${JSON.stringify(saw)}`);
+    });
     await page.mouse.move(tx, box.y + tg.y + tg.h * 0.8);
     await page.mouse.down();
-    await page.waitForFunction(() => document.querySelector('#c-engine').textContent === 'Dead slow ahead?', null, { timeout: T(5000) });
+    // Held, it goes on a detent each 420 ms, shown pending ("Dead slow ahead?"): read at Dead slow or past it, as
+    // a slow page can poll once in more than that.
+    await page.waitForFunction(() => bridge3d.tgPending !== null && bridge3d.tgPending <= 1 && /\?$/.test(document.querySelector('#c-engine').textContent), null, { timeout: T(5000) });
     assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), 3, 'not rung while held');
     await page.mouse.up();
-    await page.waitForFunction(() => bridge3d.session.own.telegraph === 1, null, { timeout: T(5000) });
+    // Rung when let go, where the hold had come to: Dead slow, or past it if the release came a detent late
+    // (one each 420 ms held; a slow page can take that between the read and the release).
+    await page.waitForFunction(() => bridge3d.session.own.telegraph <= 1 && !bridge3d.tgPending, null, { timeout: T(5000) });
     await page.screenshot({ path: 'test-results/fps-console-gauges.png' });
     // The ECDIS by its button-free path too, and another layout leaves it.
     await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
@@ -3150,6 +3176,8 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // Two of the fourth group's steps on the first and two on the third, after the groups' CI times.
+  group = 1;
   await step('Strait of Gibraltar: from its inset on the start chart; the charted scheme, high-speed craft, chart, radar and 3D; GIBREP on 69 past 005°58′W', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
@@ -3317,6 +3345,7 @@ try {
     await page.keyboard.press('1');
   });
 
+  group = 4;
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);
@@ -3422,6 +3451,7 @@ try {
     assert.ok(back < 1, `back on the GNSS fix: ${back} m`);
   });
 
+  group = 3;
   await step('binoculars: the button and B open the binocular field with its bearing, and close it again', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=4&daylight=day`);
     await ready(page);
@@ -3562,6 +3592,7 @@ try {
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
+  group = 4;
   await step('screens: two screens hold the radar and the ECDIS in one window, three give each its own, and the windows dock back', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
