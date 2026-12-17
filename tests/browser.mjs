@@ -34,8 +34,10 @@ const errors = [];
 // short waits that suit a desktop are stretched there (BROWSER_TIMEOUT_SCALE overrides).
 const SLOW = Number(process.env.BROWSER_TIMEOUT_SCALE ?? (process.env.CI ? 4 : 1)) || 1;
 const T = (ms) => ms * SLOW;
-// BROWSER_GROUP=1, 2 or 3 runs one third of the steps (CI runs them side by side, each well inside the
-// job's timeout); unset, every step. Groups 2 and 3 each start with a step that opens its own page.
+// BROWSER_GROUP=1–4 runs one of four groups of steps (CI runs them side by side, each well inside the
+// job's timeout); unset, every step. A `group = n;` before a step puts it and the steps after it in group n:
+// the groups are cut from CI's own step times (about 16 minutes each), every group's first step opens its own
+// page, and the steps that go on on the page before them stay with it.
 const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 let group = 1;
 
@@ -316,6 +318,7 @@ try {
     }
   });
 
+  group = 3;
   await step('FPS view: aim at a console display, use it in full over the view, and back where she looked; the repeaters overhead, the gyro and the telegraph on the console', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
     await ready(page);
@@ -400,6 +403,7 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('#ecdis-panel').style.width), '');
   });
 
+  group = 1;
   await step('3D window: HD models in full FX; the standard set in Lite, HD in the binoculars', async () => {
     const asked = [];
     const onRequest = (r) => { const p = new URL(r.url()).pathname; if (p.endsWith('.glb')) asked.push(p); };
@@ -467,6 +471,7 @@ try {
     }
   });
 
+  group = 3;
   await step('quick start: an area from the URL', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=4&daylight=night`);
     await ready(page);
@@ -961,6 +966,7 @@ try {
     assert.equal(await page.textContent('#btn-warp'), '×2');
   });
 
+  group = 1;
   await step('own ships: the set-up\'s list in three groups; a Moss LNG carrier seen from her own bridge over her spheres', async () => {
     // On the main page: a second tab's first 3D frames starve on a CI runner while this one renders.
     const own = page;
@@ -976,7 +982,7 @@ try {
     assert.deepEqual(seen, { type: 'lng', L: 290, near: true, cabin: true });
   });
 
-  // Last of the first group (the second is the longer on CI): VHF voice between two tabs, in its own context.
+  // VHF voice between two tabs, in its own context.
   await step('multiplayer: VHF voice: hold V to talk on the set\'s channel; heard by the ship on it, not by one on another', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, permissions: ['microphone'] });
     ctx.setDefaultTimeout(T(30000));
@@ -1054,8 +1060,6 @@ try {
     }
   });
 
-  // Second group: the multiplayer exercises in their own tabs (about 100 s on CI), then below the
-  // Çanakkale Strait to the debrief.
   await step('multiplayer: the instructor as the VTS: no ship, the instructor station, and calls with a message marker', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
@@ -1117,7 +1121,6 @@ try {
     }
   });
 
-  group = 2;
 
   await step('telegraph handle: held and pulled it goes one detent at a time; let go, the order is set; a short pull stays', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
@@ -1302,6 +1305,7 @@ try {
     }
   });
 
+  group = 2;
   await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
@@ -2101,8 +2105,6 @@ try {
     }
   });
 
-  // The second group goes on: Çanakkale, offline, targets and the drills (about 420 s of CI's
-  // 1500 s with the multiplayer steps above).
   await step('Çanakkale Strait: opens from the link; chart, radar and 3D render; the notice names the exercise\'s scheme', async () => {
     await open(page, `${srv.url}?area=canakkale&seed=2`);
     await ready(page);
@@ -2297,6 +2299,7 @@ try {
     assert.equal(await page.isVisible('#result'), false, 'setup is not covered by the old result');
   });
 
+  group = 3;
   await step('targets: an Imazu case on AIS and radar, target data, acquisition and the dangerous-target alarm', async () => {
     await open(page, `${srv.url}?area=imazu&drill=5&seed=3&daylight=night&no3d=1`);
     await ready(page);
@@ -2564,10 +2567,6 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  // Third group, from the drills from a link (man overboard to the VTS reports) and the 3D recovery
-  // cinematic on; the Singapore step runs at the end of the second and the Zhoushan and Dover steps at
-  // the start of the third, to keep the three groups near 12 minutes each on a slow CI runner. Each group starts with a step that opens its page.
-  group = 3;
   await step('Zhoushan fishing grounds: from its inset on the start chart; the fishing fleet in the briefing, the collision warning zones on the chart, pairs, trawlers and drift-netters', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
@@ -2643,6 +2642,7 @@ try {
     }
   });
 
+  group = 4;
   await step('Mediterranean: from its inset on the start chart; a voyage, the chart drawn round her from the tiles, the frame moved, and the 3D', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
@@ -2791,6 +2791,7 @@ try {
     await page.click('#result form[method="dialog"] button');
   });
 
+  group = 2;
   await step('Dover Strait: from its inset on the start chart; the tide in the briefing, the stream turning with it, CALDOVREP to Dover Coastguard on 11', async () => {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
@@ -2824,6 +2825,7 @@ try {
     await shot(page, 'dover-bridge.png');
   });
 
+  group = 4;
   await step('man overboard: the drill from a link, the MOB mark, the rescue boat and the debrief', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&mode=assessment&mob=drill`);
     await ready(page);
