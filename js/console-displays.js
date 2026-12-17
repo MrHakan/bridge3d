@@ -10,7 +10,7 @@ export const DISPLAY = Object.freeze({ inner: 0.44, outer: 1.44, top: 0.28, bott
 // looked at close up (`setDetail`) is painted at DETAIL times that, the other not at all meanwhile.
 const TH = 576, HALF = 1024, DETAIL = 2;
 const STRIP = 46, PAD = 10, BODY_Y = STRIP + 14, BODY_H = TH - BODY_Y - PAD;
-const PALETTE = {
+export const PALETTE = {
   day: {
     chassis: '#151b23', box: '#1b232d', head: '#26313e', line: '#364352', label: '#8fb4d9',
     value: '#f1f5f9', unit: '#95a3b3', glass: '#05080c', caution: '#f5d442', chart: 1, ppi: 1

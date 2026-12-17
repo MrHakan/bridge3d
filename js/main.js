@@ -20,7 +20,8 @@ import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
-import { createTelegraphLever } from './telegraph-lever.js';
+import { createTelegraphLever, createKnock, LEVER_GUIDE } from './telegraph-lever.js';
+import { rotScale } from './bridge-gauges.js';
 import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE, FLOTSAM_GROUPS } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
@@ -70,7 +71,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.61.0';
+export const APP_VERSION = '0.61.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -800,7 +801,10 @@ function buildTelegraph() {
     orders: TELEGRAPH,
     current: () => app.session?.own.telegraph ?? 0,
     set: (order) => { if (crewGate('engine')) app.session?.setTelegraph(order); },
+    knock: tgKnock,
     pending: (order) => {
+      app.tgPending = order;
+      app.view3d?.touchGauges?.();
       $('#tg-lever').dataset.order = order ?? '';
       if (order !== null) $('#c-engine').textContent = `${telegraphEntry(order).label}?`;
     }
@@ -808,6 +812,8 @@ function buildTelegraph() {
 }
 
 function bindConning() {
+  // Never a page load from the bridge team's line, whatever shows it (the words go only on a bridge with a team).
+  $('#bridge-say').addEventListener('submit', (ev) => ev.preventDefault());
   app.satcPanel = createSatcPanel(document.getElementById('satc'), {
     status: (text, level) => status(text, level),
     onAck: () => acknowledge('egc-distress', { at: 'gmdss' })
@@ -1338,8 +1344,15 @@ function look(change) { app.view3d?.setLook?.(change); }
 /** Degrees of look per pixel of mouse, as a share of the field over the window's height. */
 const FPS_LOOK = 0.6;
 /** The FPS view's state: the display aimed at (the cross when locked, else the pointer), the one in use. */
-const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false };
+// `back`: the look before a display was used, and whether the mouse was locked to it (Esc and Back return there).
+const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false, back: null };
 const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar' });
+const AIM_NAMES = Object.freeze({ ecdis: 'ECDIS · click to use', radar: 'Radar · click to use', telegraph: 'Telegraph · click the top half: ahead, the bottom: astern' });
+/** The telegraph's knock at each detent (js/telegraph-lever.js), the conning panel's handle's and the 3D one's. */
+const tgKnock = createKnock();
+/** The 3D telegraph's handle in the FPS view: one detent a click, more while held (each HOLD_MS); set when let go. */
+const pull = { dir: 0, order: 0, at: 0, timer: 0 };
+const PULL_HOLD_MS = 420;
 
 function fpsOn() { return app.layout === 'window' && !!app.session && !!app.view3d && !app.view3d.failed && !fps.focus; }
 function fpsLocked() { return !!document.pointerLockElement && document.pointerLockElement === $('#view3d'); }
@@ -1360,7 +1373,7 @@ function paintFpsAim() {
     if (which !== fps.aim) {
       el.hidden = !which;
       host.classList.toggle('fps-pick', !!which);
-      if (which) $('#fps-aim-name').textContent = `${CONSOLE_NAMES[which]} · click to use`;
+      if (which) $('#fps-aim-name').textContent = AIM_NAMES[which];
     }
     if (which) { el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.width = `${w}px`; el.style.height = `${h}px`; }
     fps.aim = which; fps.ax = x; fps.ay = y; fps.aw = w; fps.ah = h;
@@ -1379,9 +1392,11 @@ function placeFocus() {
 }
 
 /** A click on a console's display: she steps up to it, and its own panel is used in full over the view. */
-function focusConsole(which) {
+function focusConsole(which, locked = false) {
   if (!CONSOLE_NAMES[which] || fps.focus === which) return;
   if (fps.focus) unfocusConsole();
+  const l = app.view3d?.look;
+  fps.back = l ? { yaw: l.yaw, pitch: l.pitch, fov: l.fov, locked } : null;
   fps.focus = which;
   app.view3d?.closeUp?.(which);
   $('#stations').dataset.focus = which;
@@ -1392,8 +1407,11 @@ function focusConsole(which) {
   status(`${CONSOLE_NAMES[which]} in full: its controls are yours. Esc or Back: the view again.`);
 }
 
-/** Back from a display to the view (Esc, Back, another layout). */
-function unfocusConsole() {
+/**
+ * Back from a display to the view (Esc, Back, another layout): looking where she looked before it. From Esc and
+ * Back (`relock`), the mouse is locked to the look again if it was (no click needed to go on looking round).
+ */
+function unfocusConsole({ relock = false } = {}) {
   if (!fps.focus) return;
   const p = $(`#${fps.focus}-panel`);
   for (const k of ['left', 'top', 'width', 'height']) p.style.removeProperty(k);
@@ -1401,6 +1419,42 @@ function unfocusConsole() {
   delete $('#stations').dataset.focus;
   $('#fps-focus').hidden = true;
   app.view3d?.stepBack?.();
+  const back = fps.back;
+  fps.back = null;
+  if (back) look({ yaw: back.yaw, pitch: back.pitch, fov: back.fov });
+  // (Allowed without a click: the page let go of the lock itself when the display was used.)
+  if (relock && back?.locked && fpsOn()) lockPointer($('#view3d'));
+}
+
+/** The 3D telegraph pulled one detent towards `dir` (+1 ahead, -1 astern), with its knock; set when let go. */
+function pullTelegraph(dir) {
+  const s = app.session;
+  if (!s || s.result || !crewGate('engine')) return;
+  const now = performance.now();
+  if (!pull.dir) { pull.order = s.own.telegraph; tgKnock.unlock(); }
+  else if (now - pull.at < LEVER_GUIDE.stepMs) return;
+  const i = TELEGRAPH.findIndex((t) => t.order === pull.order) + dir;
+  pull.dir = dir;
+  if (i < 0 || i >= TELEGRAPH.length) return;
+  pull.order = TELEGRAPH[i].order;
+  pull.at = now;
+  tgKnock.play();
+  app.tgPending = pull.order;
+  $('#c-engine').textContent = `${telegraphEntry(pull.order).label}?`;
+  app.view3d?.touchGauges?.();
+  clearTimeout(pull.timer);
+  pull.timer = setTimeout(() => { if (pull.dir) pullTelegraph(pull.dir); }, PULL_HOLD_MS);
+}
+/** The 3D telegraph let go: the order it is in is rung. */
+function releaseTelegraph() {
+  if (!pull.dir) return;
+  clearTimeout(pull.timer);
+  pull.dir = 0;
+  app.tgPending = null;
+  const s = app.session;
+  if (s && !s.result && pull.order !== s.own.telegraph && crewGate('engine')) s.setTelegraph(pull.order);
+  app.view3d?.touchGauges?.();
+  readoutClock = 0;
 }
 /** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
 const BINO_FOV = 9;
@@ -1448,14 +1502,21 @@ async function init3d() {
   let drag = null;
   host.addEventListener('pointerdown', (ev) => {
     if (fpsOn() && ev.button === 0) {
-      const which = fpsLocked() ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
-      if (which) { if (fpsLocked()) document.exitPointerLock?.(); focusConsole(which); return; }
+      const locked = fpsLocked(), which = locked ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
+      // The telegraph: its top half pulls ahead, its bottom half astern; the look stays.
+      if (which === 'telegraph') {
+        const r = app.view3d.displayRect('telegraph'), y = locked ? host.clientHeight / 2 : ev.offsetY;
+        pullTelegraph(y < r.y + r.h / 2 ? 1 : -1);
+        return;
+      }
+      if (which) { if (locked) document.exitPointerLock?.(); focusConsole(which, locked); return; }
       // A mouse is locked to the look; a finger drags it as before.
       if (!fpsLocked() && ev.pointerType === 'mouse') lockPointer(host);
     }
     if (fpsLocked()) return;
     drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look };
-    host.setPointerCapture(ev.pointerId);
+    // (Refused while a lock asked for is pending: the drag goes on without it.)
+    try { host.setPointerCapture(ev.pointerId); } catch { /* the lock's */ }
   });
   host.addEventListener('pointermove', (ev) => {
     if (fpsLocked()) {
@@ -1469,10 +1530,13 @@ async function init3d() {
     look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
   });
   host.addEventListener('pointerup', () => { drag = null; });
+  // The handle let go anywhere (a locked mouse's button comes up on the window's view, a finger's maybe elsewhere).
+  document.addEventListener('pointerup', releaseTelegraph);
+  document.addEventListener('pointercancel', releaseTelegraph);
   host.addEventListener('pointerleave', () => { fps.mx = -1; });
-  $('#fps-back').addEventListener('click', () => unfocusConsole());
+  $('#fps-back').addEventListener('click', () => unfocusConsole({ relock: true }));
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole(); }
+    if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole({ relock: true }); }
   });
   window.addEventListener('resize', () => { if (fps.focus) placeFocus(); });
   host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
@@ -1505,6 +1569,10 @@ function consoleFeed() {
   return {
     ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
+    // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js).
+    rot: sen.rot, rotFs: rotScale(s.own.spec?.L), rudder: sen.rudder, helm: sen.helm, rudderMax: RUDDER_MAX, ukc: sen.ukc,
+    windFrom: sen.windFrom, windKn: sen.windKn, steerMode: sen.steerMode, setHeading: sen.setHeading,
+    telegraph: sen.telegraph, engine: sen.engine, pending: app.tgPending ?? null,
     range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
     route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
@@ -3620,7 +3688,7 @@ function updateConning(s, list) {
   set('c-draft', `${sen.draftFwd.toFixed(1)}/${sen.draftAft.toFixed(1)} m`);
   set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
-  if (!app.lever?.held) set('c-engine', telegraphEntry(sen.telegraph).label);
+  if (!app.lever?.held && !pull.dir) set('c-engine', telegraphEntry(sen.telegraph).label);
   set('c-fog', PROGRAMMES[s.fog.programme].label);
   for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
   updateSoundRx(s);

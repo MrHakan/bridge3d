@@ -206,7 +206,8 @@ try {
           light.sprite.position.copy(origin).addScaledVector(i ? aim(0, -0.18) : ray.ray.direction, 100);
           light.sight = -1;
         }
-        const triangles = (group) => group.children.reduce((n, m) => n + m.geometry.index.count / 3, 0);
+        // (The model's own meshes: the overhead repeaters' group is the same in both.)
+        const triangles = (group) => group.children.reduce((n, m) => n + (m.geometry?.index?.count ?? 0) / 3, 0);
         return { layout: bridge3d.layout, lite: v.scene.lite, atEye: cabin.getWorldPosition(new THREE.Vector3()).distanceTo(origin) < 0.001,
           hitsFrame: ray.intersectObject(cabin).length > 0, cabin: triangles(cabin), hull: triangles(hull) };
       });
@@ -315,9 +316,14 @@ try {
     }
   });
 
-  await step('FPS view: aim at a console display, use it in full over the view, and back', async () => {
+  await step('FPS view: aim at a console display, use it in full over the view, and back where she looked; the repeaters overhead, the gyro and the telegraph on the console', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
     await ready(page);
+    // Nothing marked hidden shows (a single ship's run once showed the bridge team's line, and its form loaded the page again).
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[hidden]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.id || e.className || e.tagName)), []);
+    assert.equal(await page.isVisible('#bridge-team'), false);
+    await page.evaluate(() => { globalThis.__stayed = true; document.querySelector('#bridge-say input').value = 'hey'; document.querySelector('#bridge-say').requestSubmit(); });
+    assert.equal(await page.evaluate(() => globalThis.__stayed === true && !location.search.includes('say=')), true, 'no page load from the bridge team\'s line');
     await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
     assert.match(await page.textContent('[data-layout-btn="window"]'), /FPS/);
     // Her own motion held still: a rolling bridge moves the faces under the pointer.
@@ -355,12 +361,34 @@ try {
     await page.click('#radar-panel [data-radar="out"]');
     assert.ok(await page.evaluate(() => bridge3d.radar.state.range) > range, 'the range out on the focused radar');
     await page.screenshot({ path: 'test-results/fps-radar.png' });
-    // Esc: the view again, the radar's panel away.
+    // Esc: the view again, the radar's panel away, looking where she looked before (down at the console).
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('#stations').dataset.focus, null, { timeout: T(5000) });
     assert.equal(await page.isVisible('#radar-panel'), false);
     assert.equal(await page.isVisible('#fps-focus'), false);
     assert.equal(await page.evaluate(() => bridge3d.layout), 'window');
+    const back = await page.evaluate(() => ({ ...bridge3d.view3d.look }));
+    assert.ok(Math.abs(back.yaw) < 0.01 && Math.abs(back.pitch + 22) < 0.01 && back.fov === 48, `the look before the radar: ${JSON.stringify(back)}`);
+    // The repeaters overhead and the gyro and telegraph on the console, painted (Lite: half size).
+    assert.deepEqual(await page.evaluate(() => ['overhead-face', 'centre-face'].map((n) => { const o = bridge3d.view3d.scene.scene.getObjectByName(n); return o ? [o.visible, o.material.map.image.width] : null; })), [[true, 512], [true, 256]]);
+    // The telegraph: a click on its top half rings one order ahead, held on its bottom half it goes astern a
+    // detent at a time, rung when let go.
+    await page.evaluate(() => bridge3d.session.setTelegraph(2));
+    const tg = await settledFace('telegraph');
+    const tx = box.x + tg.x + tg.w / 2;
+    await page.mouse.move(tx, box.y + tg.y + tg.h * 0.25);
+    await page.waitForFunction(() => /^Telegraph/.test(document.querySelector('#fps-aim-name').textContent), null, { timeout: T(5000) });
+    await page.mouse.down();
+    assert.equal(await page.textContent('#c-engine'), 'Half ahead?');
+    await page.mouse.up();
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 3, null, { timeout: T(5000) });
+    await page.mouse.move(tx, box.y + tg.y + tg.h * 0.8);
+    await page.mouse.down();
+    await page.waitForFunction(() => document.querySelector('#c-engine').textContent === 'Dead slow ahead?', null, { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), 3, 'not rung while held');
+    await page.mouse.up();
+    await page.waitForFunction(() => bridge3d.session.own.telegraph === 1, null, { timeout: T(5000) });
+    await page.screenshot({ path: 'test-results/fps-console-gauges.png' });
     // The ECDIS by its button-free path too, and another layout leaves it.
     await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
     const ec = await settledFace('ecdis');
@@ -428,7 +456,7 @@ try {
       // Every ship, the own one (for the recovery camera) too, wears its model instead of the procedural hull.
       assert.equal(got.ships, got.traffic + 1, JSON.stringify(got));
       assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));
-      assert.equal(got.props, 6);
+      assert.equal(got.props, 5);
       // Every cleaned cargo deck gets its gear back, within a budget a few ships of a type can carry.
       assert.deepEqual(Object.keys(got.decks).sort(), manifest.filter((m) => m.deck).map((m) => m.key).sort());
       for (const [key, n] of Object.entries(got.decks)) assert.ok(n > 500 && n < 12000, `${key}: ${n} deck triangles`);

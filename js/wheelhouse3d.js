@@ -2,6 +2,7 @@
    The panes are openings, not tinted quads over the lookout's view. */
 import { createPartBuilder } from './colreg/ship-models.js';
 import { consoleDisplays, DISPLAY } from './console-displays.js';
+import { bridgeGauges } from './bridge-gauges.js';
 
 const SIDES = [-1, 1];
 const GASKET = 0x141b20, EDGE = 0x889399, LINER = 0x68747a, TRIM = 0x37444c;
@@ -374,6 +375,17 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
   const aft = yacht ? 1.95 : pilot ? 2.25 : trawler ? 2.55 : type === 'tug' ? 2.72 : 3.68;
   const instruments = consoleDisplays(THREE, lite);
+  // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js): the centre unit in the
+  // console's frame, between its displays; the overhead one hung ahead of her eye, square on to it.
+  const gauges = bridgeGauges(THREE, lite);
+  instruments.mesh.add(gauges.centre);
+  const hang = yacht ? null : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
+  if (hang) {
+    const [y, z, s] = hang;
+    gauges.overhead.position.set(0, y, z);
+    gauges.overhead.rotation.set(Math.atan2(y, z), Math.PI, 0, 'YXZ');
+    gauges.overhead.scale.setScalar(s);
+  }
   // The forward windows' pane (metres in the cabin; +z ahead): where rain and wipers show (js/weather3d.js).
   let glass;
   if (yacht) {
@@ -399,17 +411,20 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
   const night = new THREE.Color(0x242838), day = new THREE.Color(0xf7fcff);
   group.add(new THREE.Mesh(paint, material), instruments.mesh);
+  if (hang) group.add(gauges.overhead);
   const props = [];
   return {
     group,
     /** The console's displays (js/console-displays.js): a close-up paints the one looked at in detail. */
     instruments,
+    /** The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js). */
+    gauges,
     glass: Object.freeze(glass),
     get props() { return props.length; },
     /**
      * Textured furniture from the model library (models3d.js), unlit like the cabin and
      * tinted with it: the steering stand behind the conning position, two chairs, the
-     * telegraph to starboard, the chart table aft to port and the overhead repeaters.
+     * telegraph to starboard and the chart table aft to port (the overhead repeaters are live: js/bridge-gauges.js).
      */
     furnish(models) {
       if (lite || props.length || yacht) return;
@@ -422,15 +437,13 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
         ['bridge_chair', 1.15, floor, 0.25, 0],
         ['bridge_chair', -1.15, floor, 0.25, 0],
         ['engine_telegraph', -1.65, floor, 0.55, Math.PI],
-        ['chart_table', w - 1.05, floor, 0.55 - aft, 0],
-        ['overhead_panel', 0, 0.68, 1.62, Math.PI]
+        ['chart_table', w - 1.05, floor, 0.55 - aft, 0]
       ] : [
         ['helm_stand', 0, floor, -0.8, Math.PI],
         ['bridge_chair', 1.3, floor, 0.45, 0],
         ['bridge_chair', -1.3, floor, 0.45, 0],
         ['engine_telegraph', -side, floor, 0.8, Math.PI],
-        ['chart_table', w - 1.15, floor, 0.55 - aft, 0],
-        ['overhead_panel', 0, 0.58, 1.82, Math.PI]
+        ['chart_table', w - 1.15, floor, 0.55 - aft, 0]
       ];
       for (const [key, x, y, z, rot] of place) {
         const m = models.get(key);
@@ -450,9 +463,10 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
       material.color.copy(night).lerp(day, t);
       for (const p of props) p.material.color.copy(material.color);
       instruments.update(t, ship, elapsed, feed);
+      gauges.update(t, ship, elapsed, feed);
     },
     dispose() {
-      paint.dispose(); material.dispose(); instruments.dispose();
+      paint.dispose(); material.dispose(); instruments.dispose(); gauges.dispose();
       for (const p of props) p.material.dispose();
       group.removeFromParent();
     }

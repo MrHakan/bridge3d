@@ -26,7 +26,7 @@ export const LEVER_GUIDE = Object.freeze({
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 /** A short low clunk, as a heavy handle drops into a detent (Web Audio, made on the first press). */
-function createKnock() {
+export function createKnock() {
   let ctx = null, noise = null;
   return {
     unlock() {
