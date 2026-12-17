@@ -168,7 +168,7 @@ export const canMob = (c, { run = true, ended = false } = {}) =>
 const clock = (t) => [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t) % 60].map((v) => String(v).padStart(2, '0')).join(':');
 const RESULT_WORDS = Object.freeze({
   success: 'Completed', collision: 'Collision', grounding: 'Grounding', aground: 'Grounding', left: 'Left the area',
-  ended: 'Ended', 'mob-lost': 'Person lost', 'anchor-lost': 'Anchor lost'
+  ended: 'Ended', 'mob-lost': 'Person lost', 'sar-lost': 'Search called off', 'anchor-lost': 'Anchor lost'
 });
 
 /**

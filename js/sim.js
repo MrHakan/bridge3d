@@ -28,6 +28,7 @@ import { createEncounterLog, trackEncounters, recordCollision, overtakingView } 
 import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
+import { createSarDrill } from './sar-drill.js';
 import { createPilot } from './pilot.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
@@ -83,7 +84,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -561,6 +562,13 @@ export function createSession(area, opts = {}) {
   // snapshots, or the host's own world's; her watch on her hull.
   s.flotsam = [];
   s.flotsamWatch = createFlotsamWatch({ record: s.familiarise ? null : s.record });
+  // The search and rescue drill (js/sar-drill.js): solo, and one drill a run (not with the MOB or the
+  // anchoring drill). Its object is her flotsam: the radar, AIS, the 3D view and her watch take it.
+  s.sarDrill = createSarDrill({
+    seed, scenario: !net && !s.familiarise && o.mob !== 'drill' && o.anchor !== 'drill' ? o.sar ?? 'off' : 'off', own,
+    water: (e, n) => !scenario.isLand(e, n), current: own.env.current,
+    env: () => ({ windKn: own.env.windKn ?? 0, windFrom: own.env.windFrom ?? 0, visNm: s.vis?.nm ?? 10, day: o.daylight !== 'night' })
+  });
   const aisSarts = createAisSarts();
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
@@ -708,6 +716,7 @@ export function createSession(area, opts = {}) {
   function stepOnce(dt) {
     // The instructor's drifting objects (a multiplayer exercise's): the host's world drifts them.
     if (net?.flotsam) s.flotsam = net.flotsam();
+    else if (s.sarDrill.state !== 'off') s.flotsam = s.sarDrill.flotsam();
     if (s.shore) return stepShore(dt);
     if (rebaseM && Math.hypot(own.e, own.n) > rebaseM) s.rebase(...s.projection.toLatLon(own.e, own.n));
     const e0 = own.e, n0 = own.n;
@@ -844,6 +853,8 @@ export function createSession(area, opts = {}) {
     pilotBoatSync();
     const mob = s.mob.step(dt, s.time, own.env);
     if (mob) return finish(mob.kind, mob.text);
+    const sar = s.sarDrill.step(dt, s.time);
+    if (sar) return finish(sar.kind, sar.text);
     // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost; not
     // while someone is in the water.
     if (s.anchorBerth && s.mob.state !== 'overboard') {
@@ -854,7 +865,7 @@ export function createSession(area, opts = {}) {
       }
     }
     // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
-    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
+    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && s.sarDrill.state === 'off' && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
     return null;
   }
 
@@ -1031,7 +1042,7 @@ export function createSession(area, opts = {}) {
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, aisSarts.units, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, aisSarts.units, s.sarDrill, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     s.faults.rebase(T);
     scenario.rebase?.(T, to);
@@ -1060,7 +1071,7 @@ export function createSession(area, opts = {}) {
     s.result = { kind, text, time: s.time };
     s.record.sample(s, overGround(own)[1] / KN, true);
     s.record.event(s.time, 'result', text, { level: kind === 'success' || kind === 'ended' ? 'info' : 'alarm' });
-    if (kind !== 'success' && kind !== 'mob-lost' && kind !== 'anchor-lost' && kind !== 'ended') { own.speed = 0; own.rot = 0; }
+    if (kind !== 'success' && kind !== 'mob-lost' && kind !== 'sar-lost' && kind !== 'anchor-lost' && kind !== 'ended') { own.speed = 0; own.rot = 0; }
     return s.result;
   }
 

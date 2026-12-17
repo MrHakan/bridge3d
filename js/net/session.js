@@ -11,7 +11,8 @@ import {
   encodeCmd, decodeCmd, PILOT_ORDERS, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
-  encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder
+  encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder,
+  encodeSarPlan, decodeSarPlan
 } from './codec.js';
 import { crewMay, CREW_TEXT } from './crew.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
@@ -93,6 +94,8 @@ export const SOUND_BURST = 8, SOUND_GAP_MS = 1500, SOUND_WINDOW_S = 20;
  * (Morse at 12 words a minute is some 8 a second at most). A lamp put out always goes.
  */
 export const LAMP_BURST = 60, LAMP_GAP_MS = 100;
+/** An On-Scene Coordinator's search assignments: one every this long (ms) a bridge. */
+export const SAR_GAP_MS = 2000;
 /** A station reports an order at once, but not more often than this (s). */
 const ORDER_GAP_S = 0.2;
 /** How often the host passes its own ship's state to her crew (s): a trainee master's goes on with each report. */
@@ -203,7 +206,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const lastCall = new Map(), lastDsc = new Map();
   // VHF voice: who has each channel (seat, until when: ms), and each seat's budget of blocks.
   const onAir = new Map(), voiceBudget = new Map(), voiceRest = new Map();
-  const soundBudget = new Map(), lampBudget = new Map();
+  const soundBudget = new Map(), lampBudget = new Map(), sarAt = new Map();
+  /** The On-Scene Coordinator's assignments sent on so far: their number. */
+  let sarNo = 0;
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
   let wk = 0, vk = 0, wxClock = 0;
@@ -773,6 +778,29 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (m.on && !lampOk(seat.seat)) return;
     beam(seat, m);
   }));
+  offs.push(link.on(MSG.sar, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeSarPlan(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || seat.state !== 'human' || phase !== 'run' || ended || !world?.shipOf(seat.seat)) return;
+    osc(seat, m);
+  }));
+  /**
+   * A bridge's search assignment as On-Scene Coordinator (#121 step 5): she is the OSC from now, and every
+   * station has it. One every SAR_GAP_MS a bridge; only ships in the exercise.
+   */
+  function osc(seat, m) {
+    const t = now();
+    if (t - (sarAt.get(seat.seat) ?? -Infinity) < SAR_GAP_MS) return false;
+    const live = new Set(seats.list.filter((s) => s.state === 'human' && (s === mine ? !!session && !vtsSeat : !!world?.shipOf(s.seat))).map((s) => seatId(s.seat)));
+    if (!m.ids.every((id) => live.has(id))) return false;
+    sarAt.set(seat.seat, t);
+    const out = { ...m, osc: seatId(seat.seat), no: ++sarNo };
+    link.send(MSG.sar, encodeSarPlan(out));
+    ev.emit('sar', out);
+    ev.emit('note', `${seat.name}: On-Scene Coordinator, search assignment ${out.no} to ${m.ids.length} ship${m.ids.length === 1 ? '' : 's'}.`);
+    return true;
+  }
   /** A bridge's budget of lamp edges: false when she keys faster than a hand can. */
   function lampOk(seatNo) {
     const t = now();
@@ -1233,6 +1261,12 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     },
     /** Whether VHF voice works on this exercise's link (a direct one). */
     get voice() { return voiceOn(link); },
+    /** The instructor's ship's search assignment as On-Scene Coordinator ({ area, spacingM, object, ids }). */
+    sar(x) {
+      const m = decodeSarPlan(encodeSarPlan(x ?? {}));
+      if (!m || !session || session.result || phase !== 'run' || ended || vtsSeat) return false;
+      return osc(mine, m);
+    },
     /** The instructor's ship's signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): every station sees it. */
     lamp(x) {
       const m = decodeLamp(encodeLamp(x ?? {}));
@@ -1719,6 +1753,11 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     const m = decodeVoice(data);
     if (m && m.seat !== seat?.seat) ev.emit('voice', m);
   }));
+  offs.push(link.on(MSG.sar, (data, from) => {
+    if (!fromHost(from) || closed || !session || session.result) return;
+    const m = decodeSarPlan(data);
+    if (m && m.osc !== undefined) ev.emit('sar', m);
+  }));
   offs.push(link.on(MSG.beam, (data, from) => {
     if (!fromHost(from) || closed || !session || session.result) return;
     const m = decodeBeam(data);
@@ -1896,6 +1935,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       if (!decodeOrder(m) || !seat || closed || !session || session.result) return false;
       if (crewRole === 'helm' && o.kind !== 'word') crewHeld = now() + CREW_HOLD_MS;
       link.sendToHost(MSG.order, m);
+      return true;
+    },
+    /** Her search assignment as On-Scene Coordinator ({ area, spacingM, object, ids }): the host passes it on. */
+    sar(x) {
+      const m = encodeSarPlan(x ?? {});
+      if (!decodeSarPlan(m) || !seat || closed || !session || session.result) return false;
+      link.sendToHost(MSG.sar, m);
       return true;
     },
     /** Her signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): the host passes it on to every station. */
