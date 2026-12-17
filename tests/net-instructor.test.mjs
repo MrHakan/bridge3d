@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { KN } from '../js/colreg/sim-core.js';
-import { encodeCmd, decodeCmd, encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn, NET_VERSION, decodeHello } from '../js/net/codec.js';
+import { encodeCmd, decodeCmd, PILOT_ORDERS, encodeDebrief, decodeDebrief, encodeWx, decodeWx, encodeSay, decodeSay, encodeVhf, decodeVhf, MAX_CRITERIA, VHF_MAX, MSG, ownFlags, decodeOwn, encodeOwn, NET_VERSION, decodeHello } from '../js/net/codec.js';
 import { createNetHost, createNetStation, passageMade } from '../js/net/session.js';
 import { fitView, holds, cardReadout, canMob, canFault, FAULT_MENU, debriefTable, EDGE, MIN_SPAN_M } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -603,4 +603,38 @@ test('instructor: VHF calls a second apart at her station both reach the channel
   assert.ok(a.st.say('Second call.'));
   x.hub.flush();
   assert.deepEqual(x.heard.map((m) => m.text), ['First call.', 'Second call.']);
+});
+
+test('instructor: orders to a trainee\'s pilot boat (send, the ladder side, late, recall) on her bridge, and on the wire', () => {
+  const x = exercise();
+  const a = x.join('g0'), b = x.join('g1');
+  x.begin();
+  x.run(2);
+  const seatA = a.st.seat.seat;
+  assert.ok(x.host.pilot(seatA, 'call'));
+  x.run(1);
+  assert.equal(a.session.pilot.state, 'coming', 'her boat comes out');
+  assert.equal(b.session.pilot.state, 'idle', 'not another ship\'s');
+  assert.ok(a.session.pilot.ask, 'and asks for the ladder');
+  const side = a.session.pilot.side;
+  assert.ok(x.host.pilot(seatA, side > 0 ? 'port' : 'starboard'));
+  x.run(1);
+  assert.equal(a.session.pilot.side, -side);
+  assert.equal(a.session.pilot.ask.side, -side, 'the ladder asked there now');
+  assert.ok(x.host.pilot(seatA, 'late'));
+  x.run(1);
+  assert.ok(a.session.pilot.lateUntil > a.session.time);
+  assert.ok(x.host.pilot(seatA, 'recall'));
+  x.run(1);
+  assert.equal(a.session.pilot.state, 'recalled');
+  // The instructor's own ship, at once; and no order where there is no one to tell.
+  assert.ok(x.host.pilot(x.host.mine.seat, 'call'));
+  assert.equal(x.hs.pilot.state, 'coming');
+  assert.equal(x.host.pilot(x.host.mine.seat, 'call'), false, 'out already');
+  assert.equal(x.host.pilot(seatA, 'nonsense'), false);
+  assert.equal(x.host.pilot(99, 'call'), false);
+  // On the wire.
+  for (const order of PILOT_ORDERS) assert.equal(decodeCmd(wire(encodeCmd({ kind: 'pilot', order, text: 'x' }))).order, order);
+  assert.equal(decodeCmd({ kind: 'pilot', text: 'x', p: 9 }), null);
+  assert.equal(decodeCmd({ kind: 'pilot', text: 'x' }), null);
 });

@@ -20,6 +20,8 @@ import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
+import { createTelegraphLever } from './telegraph-lever.js';
+import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE, FLOTSAM_GROUPS } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
@@ -46,7 +48,7 @@ import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } fro
 import { createVoice } from './net/voice.js';
 import { vhfRangeNm } from './gmdss/vhf.js';
 import { createOverview, cardReadout, canMob, canFault, FAULT_MENU, debriefTable } from './net/overview.js';
-import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
+import { TARGET_TYPES, TARGET_SIGNALS, targetMaxKn, targetLabel, signalLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { chartAt } from './net/frame.js';
 import { REGION_GUIDE } from './net/regions.js';
@@ -58,18 +60,21 @@ import { createSatcPanel } from './gmdss/satc-panel.js';
 import { NAVTEX_DRILLS } from './gmdss/navtex.js';
 import { createNavtexPanel } from './gmdss/navtex-panel.js';
 import { DSC_DRILLS } from './gmdss/dsc.js';
-import { VTS_DRILLS, VTS_AREAS } from './vts.js';
+import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
+import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
-import { PILOT_DRILLS } from './pilot.js';
+import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.36.0';
+export const APP_VERSION = '0.47.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
+/** The VTS's displays (a shore seat, js/net/vts-seat.js). */
+const VTS_LAYOUTS = Object.freeze(['instructor', 'radar', 'ecdis']);
 // Exercise guides for the alert box — this simulator's thresholds, not COLREG or IMO numbers.
 const GUIDE = TARGET_GUIDE;
 
@@ -254,6 +259,8 @@ function buildSetup() {
     const play = f.elements.play.value;
     for (const el of f.querySelectorAll('[data-net]')) el.hidden = play === 'solo';
     for (const el of f.querySelectorAll('[data-join]')) el.hidden = play !== 'join';
+    for (const el of f.querySelectorAll('[data-host]')) el.hidden = play !== 'host';
+    $('[data-host-vts]', f).hidden = play !== 'host' || f.elements.hostas.value !== 'vts';
     for (const el of f.querySelectorAll('[data-exercise]')) el.hidden = play === 'join';
     for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
     // The VTS reports only where there is a VTS to report to.
@@ -361,6 +368,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.voice = opts.voice !== false && opts.voice !== 'off';
   app.coach = createCoach();
   app.pilotSaid = 0;
+  app.ladderSide = null; app.ladderKey = null;
   lampKey(false);
   app.lamps = createLamps({ onRead: lampRead });
   // The 3D view shows the lamps from the session's (js/view3d.js).
@@ -405,7 +413,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.radar.clear();
   document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
   $('#area-name').textContent = area.label;
-  $('#ship-name').textContent = session.shipLabel;
+  $('#ship-name').textContent = session.shore ? 'VTS: shore station' : session.shipLabel;
   if (app.view3d) {
     app.view3d.setSession(session);
     app.view3d.setDaylight(opts.daylight);
@@ -663,7 +671,8 @@ function paintAnchors(s) {
 
 /** Training mode: one coaching hint at a time, each given once per run. */
 function coach(s, list) {
-  if (!MODES[app.mode].hints || s.paused || s.result) return;
+  // (The VTS's shore seat has no ship to be told how to handle.)
+  if (!MODES[app.mode].hints || s.paused || s.result || s.shore) return;
   // A hint stays up at least 12 s before the next one replaces it.
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
@@ -721,6 +730,13 @@ function setLayout(name) {
     if (app.layout) return;
     name = 'bridge';
   }
+  // The VTS has no bridge: the instructor station, its radar and its ECDIS (and the window from a
+  // trainee's bridge, while it looks from there).
+  if (app.net?.vtsLevel && !VTS_LAYOUTS.includes(name) && !(name === 'window' && instructor.pov !== null)) {
+    if (app.session && app.layout) status('The VTS has no bridge: the instructor station, the radar and the ECDIS are its.', 'warning');
+    if (app.layout && VTS_LAYOUTS.includes(app.layout)) return;
+    name = 'instructor';
+  }
   // On a bridge with a team each role has its own displays (js/net/crew.js).
   const allowed = crewLayouts(crewRole(), crewAboard());
   if (allowed && !allowed.includes(name)) {
@@ -732,10 +748,14 @@ function setLayout(name) {
   $('#instructor-panel').hidden = name !== 'instructor';
   $('#gmdss-panel').hidden = name !== 'gmdss';
   if (name === 'gmdss') { app.satcPanel?.paint(true); app.navtexPanel?.paint(true); app.dscPanel?.paint(true); app.satcPanel?.focus(); }
+  // Off the FPS view: no display in use over it, the mouse given back.
+  if (name !== 'window') { unfocusConsole(); if (fpsLocked()) document.exitPointerLock?.(); }
   $('#stations').dataset.layout = name;
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.setAttribute('aria-pressed', String(b.dataset.layoutBtn === name));
   app.panes?.setLayout(name);
   app.view3d?.setVisible(name === 'bridge' || name === 'window');
+  // The view from a trainee's bridge is the 3D window's: gone with it.
+  if (instructor.pov !== null && name !== 'bridge' && name !== 'window') watchShip(null);
   app.radar?.clear();
   if (name === 'instructor') { app.overview?.reset(); fillWeather(); paintInstructor(true); }
 }
@@ -745,6 +765,16 @@ function setLayout(name) {
 function buildTelegraph() {
   const box = $('#telegraph');
   box.innerHTML = [...TELEGRAPH].reverse().map((t) => `<button type="button" data-order="${t.order}" aria-pressed="false" title="${esc(t.label)}">${esc(t.short)}</button>`).join('');
+  // The handle: astern to the left, ahead to the right. While it is held, the label shows the order it is in.
+  app.lever = createTelegraphLever($('#tg-lever'), {
+    orders: TELEGRAPH,
+    current: () => app.session?.own.telegraph ?? 0,
+    set: (order) => { if (crewGate('engine')) app.session?.setTelegraph(order); },
+    pending: (order) => {
+      $('#tg-lever').dataset.order = order ?? '';
+      if (order !== null) $('#c-engine').textContent = `${telegraphEntry(order).label}?`;
+    }
+  });
 }
 
 function bindConning() {
@@ -858,6 +888,23 @@ function bindConning() {
   });
   $('#btn-condition').addEventListener('click', () => { if (app.session) { pause(true); showCondition(); } });
   $('#btn-poster').addEventListener('click', openPoster);
+  // The pilot ladder: the bridge picks its side, the height of its foot and the arrangement, and rigs it.
+  $('#ladder-height').innerHTML = PILOT_GUIDE.rigHeightsM.map((h) => `<option value="${h}">${h} m above water</option>`).join('');
+  $('#ladder-arr').innerHTML = Object.entries(LADDER_ARRANGEMENTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+  $('#ladder').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'), p = app.session?.pilot;
+    if (!b || !p || b.disabled) return;
+    if (b.dataset.ladderSide) {
+      app.ladderSide = Number(b.dataset.ladderSide);
+      paintLadder(app.session, true);
+      return;
+    }
+    const r = b.id === 'ladder-in' ? p.rigLadder(null)
+      : p.rigLadder({ side: app.ladderSide ?? p.side, heightM: Number($('#ladder-height').value), arrangement: $('#ladder-arr').value });
+    if (!r.ok) status(r.why, 'warning');
+    else status(b.id === 'ladder-in' ? 'Pilot ladder taken in.' : 'Pilot ladder rigged.');
+    paintLadder(app.session, true);
+  });
 }
 
 function steerMode(mode) {
@@ -1007,7 +1054,7 @@ function keyHints() {
     ['[data-layout-btn="bridge"]', () => `Window, ECDIS, radar and conning (${keysIn('layoutBridge')})`],
     ['[data-layout-btn="ecdis"]', () => `ECDIS full screen (${keysIn('layoutEcdis')})`],
     ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
-    ['[data-layout-btn="window"]', () => `Bridge window full screen (${keysIn('layoutWindow')})`],
+    ['[data-layout-btn="window"]', () => `Bridge view: mouse look, click a console to use it (${keysIn('layoutWindow')})`],
     ['[data-layout-btn="instructor"]', () => `Instructor station: every ship, the weather, a man overboard, the debriefs (${keysIn('layoutInstructor')})`],
     ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
     ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
@@ -1255,6 +1302,76 @@ function bindPanelWindow(w) {
 }
 
 function look(change) { app.view3d?.setLook?.(change); }
+
+/* ── FPS view (the window layout): mouse look, and a console's display used in full ─────────────── */
+
+/** Degrees of look per pixel of mouse, as a share of the field over the window's height. */
+const FPS_LOOK = 0.6;
+/** The FPS view's state: the display aimed at (the cross when locked, else the pointer), the one in use. */
+const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false };
+const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar' });
+
+function fpsOn() { return app.layout === 'window' && !!app.session && !!app.view3d && !app.view3d.failed && !fps.focus; }
+function fpsLocked() { return !!document.pointerLockElement && document.pointerLockElement === $('#view3d'); }
+function lockPointer(host) {
+  // (A browser may refuse it: then the mouse drags the view as before.)
+  try { const p = host.requestPointerLock?.(); p?.catch?.(() => {}); } catch { /* refused */ }
+}
+
+/** The thin frame round the display aimed at, with its name; written only when it changes. */
+function paintFpsAim() {
+  const on = fpsOn(), locked = on && fpsLocked(), host = $('#view3d');
+  let which = null;
+  if (on) which = locked ? app.view3d.displayAt(host.clientWidth / 2, host.clientHeight / 2) : fps.mx >= 0 ? app.view3d.displayAt(fps.mx, fps.my) : null;
+  const r = which ? app.view3d.displayRect(which) : null;
+  const x = r ? Math.round(r.x) : 0, y = r ? Math.round(r.y) : 0, w = r ? Math.round(r.w) : 0, h = r ? Math.round(r.h) : 0;
+  if (which !== fps.aim || x !== fps.ax || y !== fps.ay || w !== fps.aw || h !== fps.ah) {
+    const el = $('#fps-aim');
+    if (which !== fps.aim) {
+      el.hidden = !which;
+      host.classList.toggle('fps-pick', !!which);
+      if (which) $('#fps-aim-name').textContent = `${CONSOLE_NAMES[which]} · click to use`;
+    }
+    if (which) { el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.width = `${w}px`; el.style.height = `${h}px`; }
+    fps.aim = which; fps.ax = x; fps.ay = y; fps.aw = w; fps.ah = h;
+  }
+  if (locked !== fps.cross) { fps.cross = locked; $('#fps-cross').hidden = !locked; }
+}
+
+/** The focused display's panel over the window, inside its box (on a focus and a resize). */
+function placeFocus() {
+  const p = $(`#${fps.focus}-panel`), w = $('#window-panel');
+  if (!p || !w) return;
+  p.style.left = `${w.offsetLeft + Math.round(w.offsetWidth * 0.04)}px`;
+  p.style.top = `${w.offsetTop + 40}px`;
+  p.style.width = `${Math.round(w.offsetWidth * 0.92)}px`;
+  p.style.height = `${Math.max(120, w.offsetHeight - 48)}px`;
+}
+
+/** A click on a console's display: she steps up to it, and its own panel is used in full over the view. */
+function focusConsole(which) {
+  if (!CONSOLE_NAMES[which] || fps.focus === which) return;
+  if (fps.focus) unfocusConsole();
+  fps.focus = which;
+  app.view3d?.closeUp?.(which);
+  $('#stations').dataset.focus = which;
+  placeFocus();
+  $('#fps-focus-name').textContent = CONSOLE_NAMES[which];
+  $('#fps-focus').hidden = false;
+  paintFpsAim();
+  status(`${CONSOLE_NAMES[which]} in full: its controls are yours. Esc or Back: the view again.`);
+}
+
+/** Back from a display to the view (Esc, Back, another layout). */
+function unfocusConsole() {
+  if (!fps.focus) return;
+  const p = $(`#${fps.focus}-panel`);
+  for (const k of ['left', 'top', 'width', 'height']) p.style.removeProperty(k);
+  fps.focus = null;
+  delete $('#stations').dataset.focus;
+  $('#fps-focus').hidden = true;
+  app.view3d?.stepBack?.();
+}
 /** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
 const BINO_FOV = 9;
 // The Console look's pitch (°): the displays on the console fill the lower half of the window.
@@ -1266,6 +1383,16 @@ function toggleBinoculars() {
   const l = app.view3d?.look;
   if (!l) return;
   look(binoculars() ? { fov: 48 } : { fov: BINO_FOV, pitch: l.pitch <= -10 ? -1.5 : l.pitch });
+  // The field and the button at once, not at the next readout (a slow page may be a while drawing it).
+  if (app.session) paintBino(app.session.sensors().hdg);
+}
+/** Binoculars: the two-circle field with a compass bearing (`hdg` her heading), while the view is narrowed to them. */
+function paintBino(hdg) {
+  const v3 = app.view3d;
+  const bino = !!v3 && !v3.failed && binoculars();
+  const binoEl = readout('bino');
+  if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
+  if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
 async function openPoster() {
@@ -1285,15 +1412,38 @@ async function init3d() {
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
-  // Drag to look round, wheel to zoom.
+  // Drag to look round, wheel to zoom. In the FPS view the mouse looks round (pointer lock), and a click
+  // on a console's display uses it.
   let drag = null;
-  host.addEventListener('pointerdown', (ev) => { drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look }; host.setPointerCapture(ev.pointerId); });
+  host.addEventListener('pointerdown', (ev) => {
+    if (fpsOn() && ev.button === 0) {
+      const which = fpsLocked() ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
+      if (which) { if (fpsLocked()) document.exitPointerLock?.(); focusConsole(which); return; }
+      // A mouse is locked to the look; a finger drags it as before.
+      if (!fpsLocked() && ev.pointerType === 'mouse') lockPointer(host);
+    }
+    if (fpsLocked()) return;
+    drag = { x: ev.clientX, y: ev.clientY, ...app.view3d.look };
+    host.setPointerCapture(ev.pointerId);
+  });
   host.addEventListener('pointermove', (ev) => {
+    if (fpsLocked()) {
+      const k = FPS_LOOK * app.view3d.look.fov / host.clientHeight, l = app.view3d.look;
+      look({ yaw: l.yaw + ev.movementX * k, pitch: l.pitch - ev.movementY * k });
+      return;
+    }
+    fps.mx = ev.offsetX; fps.my = ev.offsetY;
     if (!drag) return;
     const k = app.view3d.look.fov / host.clientHeight;
     look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
   });
   host.addEventListener('pointerup', () => { drag = null; });
+  host.addEventListener('pointerleave', () => { fps.mx = -1; });
+  $('#fps-back').addEventListener('click', () => unfocusConsole());
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole(); }
+  });
+  window.addEventListener('resize', () => { if (fps.focus) placeFocus(); });
   host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
@@ -1944,6 +2094,55 @@ function loop() {
 }
 
 /** One frame; driven by the page, or by a panel's window while the page is hidden. */
+/** A fishing fleet the instructor puts in: `n` trawlers, trawling or fishing, on a course, spread round a spot. */
+const FLEET = Object.freeze({ n: 4, trawlKn: 3, fishKn: 2, spreadM: 600 });
+/** Puts the fleet in round `at` on `course`: {ok, n} (how many went in) or {ok: false, why}. */
+function addFleet(host, at, { course }) {
+  let n = 0, why = null;
+  for (let i = 0; i < FLEET.n; i++) {
+    const a = (course + 90 * i + 45) * Math.PI / 180, r = i === 0 ? 0 : FLEET.spreadM * (0.7 + 0.15 * i);
+    const status = i % 2 ? 'fishing' : 'trawling';
+    const res = host.target('add', {
+      type: 'trawler', status, e: at.e + Math.sin(a) * r, n: at.n + Math.cos(a) * r,
+      course: (course + (i - 1.5) * 8 + 360) % 360, kn: status === 'trawling' ? FLEET.trawlKn : FLEET.fishKn
+    });
+    if (res.ok) n++;
+    else why ??= res.why;
+  }
+  return n ? { ok: true, n } : { ok: false, why };
+}
+
+/** The instructor's orders to a ship's pilot boat (the card's menu): PILOT_ORDERS with their labels. */
+const PILOT_ORDER_MENU = Object.freeze([
+  ['call', 'Send the pilot boat'], ['port', 'Ladder to port'], ['starboard', 'Ladder to starboard'],
+  ['late', 'Pilot late (5 min)'], ['recall', 'Recall the boat']
+]);
+
+/**
+ * The pilot ladder panel (a pilot drill rigged from the bridge): what the boat asked for, her freeboard,
+ * the side, height and arrangement to rig, and what is rigged. Shown once the boat calls.
+ */
+function paintLadder(s, force = false) {
+  const p = s?.pilot, box = $('#ladder');
+  const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked', 'recalled'].includes(p.state);
+  if (box.hidden === show) box.hidden = !show;
+  if (!show) return;
+  const r = p.rig, fb = freeboardM(s.own.spec);
+  const key = `${p.side}|${r ? `${r.side}${r.heightM}${r.arrangement}` : '-'}|${p.rigFaults.length}|${app.ladderSide ?? ''}|${p.state}`;
+  if (!force && key === app.ladderKey) return;
+  app.ladderKey = key;
+  const sideName = (x) => (x > 0 ? 'starboard' : 'port');
+  const a = p.ask;
+  $('#ladder-ask').textContent = `Pilot asks: ${sideName(p.side)} side, ${a.heightM} m above water, ${LADDER_ARRANGEMENTS[a.arrangement].toLowerCase()} · freeboard ${fb.toFixed(1)} m`;
+  const pick = app.ladderSide ?? r?.side ?? p.side;
+  for (const b of box.querySelectorAll('[data-ladder-side]')) b.setAttribute('aria-pressed', String(Number(b.dataset.ladderSide) === pick));
+  $('#ladder-in').disabled = !r;
+  const fault = p.rigFault();
+  const note = $('#ladder-note');
+  note.textContent = !r ? 'Not rigged.' : `Rigged: ${sideName(r.side)} side, ${r.heightM} m, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()} (a climb of ${(fb - r.heightM).toFixed(1)} m)${fault ? ` · ${plainWords(fault)}` : ''}`;
+  note.classList.toggle('ladder-bad', !!fault);
+}
+
 function frame() {
   const now = performance.now();
   // Two drivers at once (in a hand-over) give one frame.
@@ -1956,6 +2155,7 @@ function frame() {
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
+  if (app.layout === 'window' || fps.aim || fps.cross) paintFpsAim();
   // A station says hello, and hears the set-up, before her session is made.
   if (net?.station && net.session !== s) net.station.tick(dt, now);
   if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
@@ -1973,8 +2173,8 @@ function frame() {
   const radarDt = app.radarSession === s ? Math.max(0, simNow - app.radarTime) : 0;
   app.radarSession = s; app.radarTime = simNow;
   // A panel in its own window is drawn whatever the page shows.
-  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis' || !!app.panes?.isOut('ecdis');
-  const showRadar = app.layout === 'bridge' || app.layout === 'radar' || !!app.panes?.isOut('radar');
+  const showEcdis = app.layout === 'bridge' || app.layout === 'ecdis' || fps.focus === 'ecdis' || !!app.panes?.isOut('ecdis');
+  const showRadar = app.layout === 'bridge' || app.layout === 'radar' || fps.focus === 'radar' || !!app.panes?.isOut('radar');
   const targets = s.sensorTargets();
   app.sensorTargets = targets;
   // A selected track that has been associated with an AIS target is selected on the fused target.
@@ -2007,7 +2207,7 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial });
+    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore });
   }
   paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
@@ -2032,6 +2232,7 @@ function frame() {
     if (said.length > (app.pilotSaid ?? 0)) status(said.at(-1).text.replace(/^PILOT BOAT: /, 'Pilot boat: '), s.pilot.state === 'fell' ? 'warning' : 'info');
     app.pilotSaid = said.length;
   }
+  paintLadder(s);
   if (app.lamps) {
     if (app.lamps.own.on) app.lamps.aim(lampAim());
     app.lamps.step(now / 1000, { own: s.own, day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
@@ -2042,6 +2243,11 @@ function frame() {
   if (list) app.lastAlerts = list;
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
+  // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
+  if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
+    app.povClock = 0;
+    if (!net.host.cards().some((c) => c.seat === instructor.pov && Number.isFinite(c.e))) watchShip(null);
+  }
   // Each result is shown once; closing the dialog leaves the session as it ended.
   if (s.result && app.shownResult !== s.result) {
     app.shownResult = s.result;
@@ -2165,12 +2371,15 @@ async function hostExercise(data, turn = app.netTurn) {
   // Another session was started while the room opened: this one is not wanted.
   if (turn !== app.netTurn) { unwanted(); try { link.leave(); } catch { /* gone */ } return; }
   const seed = data.seed ? Number(data.seed) >>> 0 : (Math.random() * 2 ** 32) >>> 0;
+  // As the VTS the instructor has no ship: a shore station, named for the area's centre where it has one.
+  const vts = data.hostas === 'vts';
   const host = createNetHost(link, {
     area, areaId: data.area, seed, opts: netConditions(data),
-    me: { ship: data.ship, loading: data.loading, name: data.name || 'Instructor' }
+    me: { ship: data.ship, loading: data.loading, name: data.name || (vts ? vtsName(data.area) ?? 'VTS' : 'Instructor'), vts }
   });
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
+    vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
     opts: { ...data, seed: String(seed), mob: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
@@ -2201,6 +2410,8 @@ async function startNetExercise() {
   net.session = app.session;
   radioOn(net, app.session);
   net.host.begin(app.session);
+  // The VTS watches the traffic from the instructor station, its radar and its ECDIS.
+  if (net.vtsLevel) setLayout('instructor');
   paintMuster();
 }
 
@@ -2230,6 +2441,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
   net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
+  net.offs.push(station.on('revived', () => runGoesOn(net)));
   net.offs.push(station.on('down', (text) => {
     net.status = `the instructor's station is not answering (${text})`;
     status(`Multiplayer: ${net.status}.`, 'warning');
@@ -2484,12 +2696,15 @@ function showHostClock(s) {
 function paintMuster() {
   const net = app.net, chip = $('#net-chip');
   document.documentElement.dataset.net = net ? (net.host ? 'host' : 'station') : 'off';
+  document.documentElement.dataset.vts = net?.vtsLevel ? '1' : '0';
   for (const b of document.querySelectorAll('[data-layout-btn="instructor"]')) b.hidden = !net?.host;
+  for (const b of document.querySelectorAll('[data-layout-btn]')) if (b.dataset.layoutBtn !== 'instructor') b.hidden = !!net?.vtsLevel && !VTS_LAYOUTS.includes(b.dataset.layoutBtn);
   $('#btn-vhf').hidden = !net?.session;
   paintBridgeTeam();
   chip.hidden = !net;
   if (!net) { if ($('#muster').open) $('#muster').close(); return; }
-  const ships = net.seats.filter((x) => x.state !== 'out').length;
+  // (The VTS's seat is ashore: no ship.)
+  const ships = net.seats.filter((x) => x.state !== 'out' && x.role !== 'vts').length;
   chip.textContent = `${net.code} · ${ships} ${ships === 1 ? 'ship' : 'ships'}`;
   $('#muster-code').textContent = net.code;
   $('#muster-status').textContent = netStatusText(net);
@@ -2497,7 +2712,7 @@ function paintMuster() {
   $('#muster-roster').innerHTML = net.seats.map((x) => `
     <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
       <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ` (you${crewRole() && crewRole() !== 'master' ? `, ${CREW_TEXT[crewRole()].toLowerCase()}` : ''})` : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
-      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
+      <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : x.role === 'vts' ? 'VTS' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
       <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
     </tr>`).join('');
   const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
@@ -2587,7 +2802,43 @@ function bindMuster() {
 
 /* ── Instructor station ───────────────────────────────────────────────── */
 
-const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null, placing: null, targetsKey: '' };
+const instructor = { mapAt: -Infinity, panelAt: -Infinity, selected: null, cardsKey: '', tableKey: '', own: null, placing: null, targetsKey: '', pov: null };
+
+/**
+ * The instructor's eye on a trainee's bridge (`seat`, or null for his own): the 3D window from her ship,
+ * with a bar that says whose it is. His radar, ECDIS and conning stay his own ship's.
+ */
+function watchShip(seat) {
+  const host = app.net?.host;
+  const card = seat === null || !host ? null : host.cards().find((c) => c.seat === seat && !c.mine);
+  if (seat !== null && (!card || !app.view3d || app.view3d.failed)) {
+    status(!card ? 'She is not in the exercise.' : 'The 3D window is off on this station: no view from her bridge.', 'warning');
+    return;
+  }
+  instructor.pov = card ? card.seat : null;
+  // (Her ship has the traffic's own id in the host's world; her seat's is the wire's.)
+  app.view3d?.watch(card ? host.world.shipOf(card.seat)?.id ?? null : null);
+  $('#pov-bar').hidden = !card;
+  if (card) {
+    $('#pov-name').textContent = `From the bridge of ${card.name}`;
+    if (app.layout !== 'window' && app.layout !== 'bridge') setLayout('window');
+    status(`You see what ${card.name}'s bridge sees. Esc or Back: your own station.`);
+  }
+  paintInstructor(true);
+}
+
+/** The instructor has put her ship back at a start (a respawn): her run goes on, its debrief put away. */
+function runGoesOn(net) {
+  const s = app.session;
+  if (app.net !== net || !s || s.result) return;
+  app.shownResult = null;
+  if ($('#result').open) $('#result').close();
+  setPhase('run');
+  status('The instructor has put you back at a start: your run goes on, on the autopilot.', 'warning');
+  // A station's set closed with her run (the host's only lost its microphone): on the air again.
+  if (net.station) radioOn(net, s);
+  paintAir();
+}
 
 /**
  * The instructor's station (layout 5, the host's): the overview at 10 Hz and the panel at 4 Hz, or at
@@ -2602,7 +2853,7 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.mapAt = now;
     cards = host.cards();
     app.overview ??= createOverview($('#overview'));
-    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], targets: host.targets(), selected: instructor.selected });
+    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], targets: host.targets(), objects: host.objects(), selected: instructor.selected });
   }
   if (!force && now - instructor.panelAt < 250) return;
   instructor.panelAt = now;
@@ -2642,6 +2893,11 @@ function paintInstructor(force = false, now = performance.now()) {
           <dt>UKC</dt><dd data-k="ukc"></dd>${voyaging ? '<dt>Passage</dt><dd data-k="made"></dd>' : ''}
           <dt>Faults</dt><dd data-k="faults"></dd>
         </dl>
+        <div class="ov-ship">
+          <button type="button" data-pov="${c.seat}" title="See what her bridge sees: the 3D window from her bridge"${c.mine ? ' hidden' : ''}>View</button>
+          <button type="button" data-move="${c.seat}" title="Then click the overview where she should be: on her heading, at her speed, on the autopilot">Move</button>
+          <button type="button" data-respawn="${c.seat}" title="Back to a start, stopped; a run a grounding, a collision or leaving the area ended goes on">Respawn</button>
+        </div>
         <div class="ov-mob">
           <button type="button" data-mob="${c.seat}" data-side="-1" title="Man overboard from her port side">MOB port</button>
           <button type="button" data-mob="${c.seat}" data-side="1" title="Man overboard from her starboard side">MOB stbd</button>
@@ -2650,6 +2906,10 @@ function paintInstructor(force = false, now = performance.now()) {
           <select data-fault-pick="${c.seat}" aria-label="Fault to inject on ${esc(c.name)}">${FAULT_MENU.map((f) => `<option value="${f.value}">${esc(f.label)}</option>`).join('')}</select>
           <button type="button" data-fault="${c.seat}" title="Put the fault on her: her bridge has its alarm (a spoofed fix gives none)">Inject</button>
           <button type="button" data-fault-clear="${c.seat}" title="Clear every fault on her (a blackout restores itself)">Clear</button>
+        </div>
+        <div class="ov-fault ov-pilot">
+          <select data-pilot-pick="${c.seat}" aria-label="Order to ${esc(c.name)}'s pilot boat">${PILOT_ORDER_MENU.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+          <button type="button" data-pilot="${c.seat}" title="Give the order to her pilot boat: her bridge hears it on the VHF">Order</button>
         </div>
       </li>`).join('') || '<li class="ov-none">No ships yet.</li>';
   }
@@ -2663,6 +2923,14 @@ function paintInstructor(force = false, now = performance.now()) {
     const can = canFault(c, { run, ended });
     for (const b of el.querySelectorAll('[data-fault], [data-fault-clear], [data-fault-pick]')) b.disabled = !can;
     el.querySelector('[data-fault-clear]').disabled = !can || !c.faults?.length;
+    for (const b of el.querySelectorAll('[data-pilot], [data-pilot-pick]')) b.disabled = !can && !(c.mine && run && !ended);
+    // Moved while her run goes on, put back at a start once it is over; seen from her bridge while she sails.
+    const live = run && !ended && (c.mine || c.state === 'human' || c.state === 'out');
+    el.querySelector('[data-move]').disabled = !live || !!c.over;
+    el.querySelector('[data-respawn]').disabled = !live;
+    const pov = el.querySelector('[data-pov]');
+    pov.disabled = !run || c.mine || !Number.isFinite(c.e);
+    pov.setAttribute('aria-pressed', String(instructor.pov === c.seat));
     const pick = el.querySelector('[data-pick]');
     pick.setAttribute('aria-pressed', String(c.seat === instructor.selected));
     el.dataset.selected = c.seat === instructor.selected ? '1' : '0';
@@ -2676,7 +2944,7 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.targetsKey = tkey0;
     tlist.innerHTML = targets.map((t) => `
       <li class="ov-target" data-target="${t.id}">
-        <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}</span>
+        <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}${t.status === TARGET_SIGNALS[t.type]?.[0] ? '' : ` · ${esc(signalLabel(t.status))}`}</span>
         <span class="mono" data-k="order"></span>
         <span class="mono ov-target-now" data-k="now"></span>
         <span class="ov-target-act">
@@ -2701,13 +2969,32 @@ function paintInstructor(force = false, now = performance.now()) {
   const canTarget = run && !ended;
   // A placing ends with the run, or with the target she was for.
   const pl = instructor.placing;
-  if (pl && (!canTarget || (pl.what === 'move' && !targets.some((t) => t.id === pl.id)))) {
+  if (pl && (!canTarget || (pl.what === 'move' && !targets.some((t) => t.id === pl.id)) || (pl.what === 'ship' && !cards.some((c) => c.seat === pl.seat)))) {
     instructor.placing = null;
-    if (canTarget) status('That target has left the exercise.', 'warning');
+    if (canTarget) status(pl.what === 'ship' ? 'That ship has left the exercise.' : 'That target has left the exercise.', 'warning');
   }
-  for (const b of document.querySelectorAll('#ov-target button, #ov-targets button')) b.disabled = !canTarget;
+  // The drifting objects: one row each, with where it is now.
+  const objs = host.objects();
+  const olist = $('#ov-objects');
+  const okey = objs.map((o) => o.id).join('|');
+  if (okey !== instructor.objectsKey) {
+    instructor.objectsKey = okey;
+    olist.innerHTML = objs.map((o) => `
+      <li class="ov-target" data-object="${o.id}">
+        <span class="ov-target-name">${esc(FLOTSAM_KINDS[o.kind].label)}</span>
+        <span class="mono" data-k="at"></span>
+        <span class="ov-target-act"><button type="button" data-obj="remove" data-id="${o.id}">Remove</button></span>
+      </li>`).join('');
+  }
+  for (const o of objs) {
+    const el = olist.querySelector(`[data-object="${o.id}"] [data-k="at"]`);
+    const v = `${(Math.hypot(o.e - s.own.e, o.n - s.own.n) / 1852).toFixed(1)} NM from you`;
+    if (el && el.textContent !== v) el.textContent = v;
+  }
+  if ((pl?.what === 'object' || pl?.what === 'fleet') && !canTarget) instructor.placing = null;
+  for (const b of document.querySelectorAll('#ov-target button, #ov-targets button, #ov-object button, #ov-objects button')) b.disabled = !canTarget;
   const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
-    : `${targets.length} of ${MAX_TARGETS}`;
+    : `${targets.length} of ${MAX_TARGETS} · ${objs.length} of ${FLOTSAM_GUIDE.max} objects`;
   if ($('#ov-target-note').textContent !== note) $('#ov-target-note').textContent = note;
   $('#overview').dataset.placing = instructor.placing ? '1' : '0';
 
@@ -2766,13 +3053,40 @@ function bindInstructor() {
   });
   const tf = $('#ov-target');
   tf.elements.type.innerHTML = TARGET_TYPES.map((t) => `<option value="${t}">${esc(targetLabel(t))}</option>`).join('');
-  const targetOrder = () => ({ type: tf.elements.type.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
-  tf.elements.type.addEventListener('change', () => { tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value)); });
-  tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value));
+  const targetOrder = () => ({ type: tf.elements.type.value, status: tf.elements.status.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
+  // Her signals by her type; not under command or restricted, a slow top speed.
+  const signals = () => {
+    const type = tf.elements.type.value, was = tf.elements.status.value;
+    tf.elements.status.innerHTML = TARGET_SIGNALS[type].map((st) => `<option value="${st}">${esc(signalLabel(st))}</option>`).join('');
+    if (TARGET_SIGNALS[type].includes(was)) tf.elements.status.value = was;
+    tf.elements.kn.max = String(targetMaxKn(type, tf.elements.status.value));
+  };
+  tf.elements.type.addEventListener('change', signals);
+  tf.elements.status.addEventListener('change', signals);
+  signals();
+  $('#pov-back').addEventListener('click', () => { watchShip(null); setLayout('instructor'); });
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !instructor.placing && instructor.pov !== null && !document.querySelector('dialog[open]')) { watchShip(null); setLayout('instructor'); return; }
     if (ev.key !== 'Escape' || !instructor.placing) return;
+    status(instructor.placing.what === 'ship' ? 'Not moved.' : instructor.placing.what === 'object' ? 'Nothing put in the sea.' : 'No target placed.');
     instructor.placing = null;
-    status('No target placed.');
+    paintInstructor(true);
+  });
+  const of = $('#ov-object');
+  of.elements.kind.innerHTML = [...Object.entries(FLOTSAM_KINDS), ...Object.entries(FLOTSAM_GROUPS)].map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  of.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!app.net?.host) return;
+    instructor.placing = { what: 'object', kind: of.elements.kind.value };
+    const what = (FLOTSAM_KINDS[of.elements.kind.value] ?? FLOTSAM_GROUPS[of.elements.kind.value]).label.replace(/ \(.*\)$/, '').toLowerCase();
+    status(`Click the overview where the ${what} should drift from (Esc: not now).`);
+    paintInstructor(true);
+  });
+  // A fishing fleet: trawlers on the target form's course, at the click.
+  $('#ov-fleet').addEventListener('click', () => {
+    if (!app.net?.host || !tf.elements.course.reportValidity()) return;
+    instructor.placing = { what: 'fleet', course: Number(tf.elements.course.value) || 0 };
+    status(`Click the overview where the fishing fleet should be: ${FLEET.n} trawlers (Esc: not now).`);
     paintInstructor(true);
   });
   tf.addEventListener('submit', (ev) => {
@@ -2786,7 +3100,11 @@ function bindInstructor() {
     const b = ev.target.closest('button');
     const host = app.net?.host;
     if (!b || !host || b.disabled) return;
-    if (b.dataset.tgt) {
+    if (b.dataset.obj) {
+      const r = host.object('remove', Number(b.dataset.id));
+      if (!r.ok) status(r.why, 'warning');
+      else status('The object is out of the sea.');
+    } else if (b.dataset.tgt) {
       const id = Number(b.dataset.id), name = host.targets().find((t) => t.id === id)?.name ?? 'The target';
       if (b.dataset.tgt === 'move') { instructor.placing = { what: 'move', id }; status(`Click the overview where ${name} should be (Esc: not now).`); }
       else if (b.dataset.tgt === 'steer' && !tf.reportValidity()) return;
@@ -2797,7 +3115,22 @@ function bindInstructor() {
         else status(b.dataset.tgt === 'steer' ? `${name}: course ${String(o.course).padStart(3, '0')}°, ${o.kn} kn.` : `${name} is out of the exercise.`);
       }
     } else if (b.dataset.ov) order(b.dataset.ov);
-    else if (b.dataset.mob) {
+    else if (b.dataset.move) {
+      const seat = Number(b.dataset.move);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      instructor.placing = { what: 'ship', seat };
+      status(`Click the overview where ${name} should be (Esc: not now).`);
+    } else if (b.dataset.respawn) {
+      const seat = Number(b.dataset.respawn);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      const r = host.move(seat, {}, { respawn: true });
+      if (!r.ok) status(r.why, 'warning');
+      else { status(`${name} is back at a start, stopped, on the autopilot.`); if (host.cards().find((c) => c.seat === seat)?.mine) runGoesOn(app.net); }
+    } else if (b.dataset.pov) {
+      const seat = Number(b.dataset.pov);
+      if (instructor.pov === seat) watchShip(null);
+      else watchShip(seat);
+    } else if (b.dataset.mob) {
       const seat = Number(b.dataset.mob), side = Number(b.dataset.side) < 0 ? -1 : 1;
       const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
       if (host.mob(seat, side)) status(`Man overboard from ${name}, ${side < 0 ? 'port' : 'starboard'} side: her bridge has the alarm.`, 'warning');
@@ -2813,6 +3146,13 @@ function bindInstructor() {
         if (host.fault(seat, pick.fault, { ...pick.opts })) status(`${pick.label} on ${name}.`, 'warning');
         else status(`No fault on ${name} now: her run is over.`, 'warning');
       }
+    } else if (b.dataset.pilot) {
+      const seat = Number(b.dataset.pilot);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      const order = b.parentElement.querySelector('[data-pilot-pick]')?.value;
+      const label = PILOT_ORDER_MENU.find(([v]) => v === order)?.[1] ?? order;
+      if (host.pilot(seat, order)) status(`Pilot boat for ${name}: ${label.toLowerCase()}.`);
+      else status(`The pilot boat for ${name} cannot take that now.`, 'warning');
     } else if (b.dataset.pick) {
       const seat = Number(b.dataset.pick);
       const focused = app.overview?.focusIfOffscreen?.(seat);
@@ -2838,8 +3178,21 @@ function bindInstructor() {
     if (p && host) {
       const at = app.overview?.toWorld(ev.clientX - r.left, ev.clientY - r.top);
       const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
-        : p.what === 'add' ? host.target('add', { type: p.type, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
-      if (res.ok) {
+        : p.what === 'ship' ? host.move(p.seat, at)
+        : p.what === 'object' ? host.object('add', { kind: p.kind, e: at.e, n: at.n, heading: Math.random() * 360 })
+        : p.what === 'fleet' ? addFleet(host, at, p)
+        : p.what === 'add' ? host.target('add', { type: p.type, status: p.status, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
+      if (res.ok && p.what === 'object') {
+        instructor.placing = null;
+        const g = FLOTSAM_GROUPS[p.kind];
+        status(g ? `${res.n} pieces of wreckage are in the sea: the current and the wind drift them.` : `The ${FLOTSAM_KINDS[p.kind].label.toLowerCase()} is in the sea: the current and the wind drift it.`);
+      } else if (res.ok && p.what === 'fleet') {
+        instructor.placing = null;
+        status(`A fishing fleet of ${res.n} is in the exercise, ${String(p.course).padStart(3, '0')}° (trawling ${FLEET.trawlKn} kn, fishing ${FLEET.fishKn} kn).`);
+      } else if (res.ok && p.what === 'ship') {
+        instructor.placing = null;
+        status(`${host.cards().find((c) => c.seat === p.seat)?.name ?? 'She'} is where you put her, on the autopilot.`);
+      } else if (res.ok) {
         instructor.placing = null;
         const name = host.targets().find((t) => t.id === res.id)?.name ?? 'The target';
         status(p.what === 'add' ? `${name} is in the exercise: ${String(p.course).padStart(3, '0')}°, ${p.kn} kn.` : `${name} is where you put her.`);
@@ -2990,7 +3343,21 @@ function paintVhfBadge() {
   b.textContent = String(vhf.unread);
 }
 
+/** The VTS's VHF: the message markers its service allows first, and its phrases (js/net/vts-seat.js). */
+function syncVhfVts() {
+  const level = app.net?.vtsLevel ?? null, marker = $('#vhf-marker'), phrase = $('#vhf-phrase');
+  if (marker.dataset.level === (level ?? '')) return;
+  marker.dataset.level = level ?? '';
+  marker.hidden = !level;
+  const said = level ? VTS_PHRASES.filter((p) => VTS_LEVELS[level].markers.includes(p.marker)) : null;
+  marker.innerHTML = level ? `<option value="">No marker</option>${VTS_LEVELS[level].markers.map((m) => `<option>${m}</option>`).join('')}` : '';
+  phrase.innerHTML = level
+    ? `<option value="">VTS phrase…</option>${said.map((p) => `<option value="${esc(p.text)}" data-marker="${p.marker}">${p.marker}: ${esc(p.text)}</option>`).join('')}`
+    : `<option value="">SMCP phrase…</option>${SMCP.map((p) => `<option>${esc(p)}</option>`).join('')}`;
+}
+
 function showVhf(on) {
+  if (on) syncVhfVts();
   $('#vhf').hidden = !on;
   $('#btn-vhf').setAttribute('aria-pressed', String(on));
   if (on) { vhf.unread = 0; $('#vhf-log').scrollTop = $('#vhf-log').scrollHeight; }
@@ -3011,7 +3378,13 @@ function bindVhf() {
   const phrase = $('#vhf-phrase'), text = $('#vhf-text');
   phrase.innerHTML = `<option value="">SMCP phrase…</option>${SMCP.map((p) => `<option>${esc(p)}</option>`).join('')}`;
   phrase.addEventListener('change', () => {
-    if (phrase.value) { text.value = phrase.value; text.focus(); }
+    if (phrase.value) {
+      text.value = phrase.value;
+      // A VTS phrase comes with its marker.
+      const m = phrase.selectedOptions[0]?.dataset.marker;
+      if (m) $('#vhf-marker').value = m;
+      text.focus();
+    }
     phrase.value = '';
   });
   $('#btn-vhf').addEventListener('click', () => showVhf($('#vhf').hidden));
@@ -3037,14 +3410,22 @@ function bindVhf() {
   text.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); showVhf(false); } });
   $('#vhf-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    const net = app.net, call = text.value.trim();
+    const net = app.net;
+    let call = text.value.trim();
     if (!net || !call) return;
     const now = performance.now();
     if (now - vhf.sentAt < VHF_GAP_MS) { status('One call a second on the channel: wait a moment.', 'warning'); return; }
+    // The VTS's call: its marker first, one its service allows.
+    if (net.vtsLevel) {
+      const r = vtsCall($('#vhf-marker').value, call, net.vtsLevel);
+      if (!r.ok) { status(r.why, 'warning'); return; }
+      call = r.text;
+    }
     // At her set's power: who hears it is her VHF reach (js/gmdss/vhf.js).
     if (!(net.host ?? net.station).say({ text: call, pw: net.session?.dsc?.power })) { status('The channel is closed: the exercise is not running.', 'warning'); return; }
     vhf.sentAt = now;
     text.value = '';
+    $('#vhf-marker').value = '';
   });
 }
 
@@ -3108,6 +3489,11 @@ function withContainer(s, buoys) {
   if (d > reach || Math.random() > 0.95 - 0.55 * (d / reach)) return buoys;
   return [...buoys, { e: hz.e, n: hz.n, rcs: 0.2 * (0.5 + Math.random()), size: 12, height: 1 }];
 }
+/** The instructor's drifting objects (js/flotsam.js): weak, low echoes besides the buoys. */
+const NO_SARTS = Object.freeze([]);
+function withFlotsam(s, buoys) {
+  return s.flotsam?.length ? buoys.concat(flotsamEchoes(s.flotsam)) : buoys;
+}
 /** The chart's buoys and the stow nets' marker buoys (weak, low echoes), made anew once a second. */
 function withMarkers(s, fixed) {
   const a = s.agents;
@@ -3140,7 +3526,9 @@ function radarEnv(s) {
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
-    bridges: fixed.bridges, buoys: withContainer(s, withMarkers(s, fixed)),
+    bridges: fixed.bridges, buoys: withFlotsam(s, withContainer(s, withMarkers(s, fixed))),
+    // Rafts with a SART switched on: their replies (js/radar.js).
+    sarts: s.flotsam?.length ? s.flotsam.filter((o) => FLOTSAM_KINDS[o.kind]?.sart) : NO_SARTS,
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };
@@ -3183,24 +3571,21 @@ function updateConning(s, list) {
   // Bearing of the view's centre.
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
-  // Binoculars: the two-circle field with a compass bearing, while the view is narrowed to them.
-  const bino = !!v3 && !v3.failed && binoculars();
-  const binoEl = readout('bino');
-  if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
-  if (bino) set('bino-brg', `${pad3(Math.round(norm360(sen.hdg + v3.look.yaw)) % 360)}°`);
+  paintBino(sen.hdg);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);
   set('c-draft', `${sen.draftFwd.toFixed(1)}/${sen.draftAft.toFixed(1)} m`);
   set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
-  set('c-engine', telegraphEntry(sen.telegraph).label);
+  if (!app.lever?.held) set('c-engine', telegraphEntry(sen.telegraph).label);
   set('c-fog', PROGRAMMES[s.fog.programme].label);
   for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
   updateSoundRx(s);
   set('sim-time', clock(s.time));
   set('btn-warp', `×${WARPS[s.warpIndex]}`);
   for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
+  app.lever?.sync();
   const helm = $('#helm');
   if (helm.ownerDocument.activeElement !== helm && helm.value !== String(s.own.helm)) helm.value = String(s.own.helm);
   $('#rudder-needle').style.setProperty('--rudder', String(sen.rudder / RUDDER_MAX));
@@ -3828,6 +4213,8 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     if (params.get('name')) f.elements.name.value = params.get('name').slice(0, 20);
     // An invite to come aboard her ship as her helmsman or her OOW (js/net/crew.js).
     if (['helm', 'oow'].includes(params.get('crew'))) f.elements.crew.value = params.get('crew');
+    // The instructor as the VTS (js/net/vts-seat.js).
+    if (params.get('as') === 'vts') f.elements.hostas.value = 'vts';
     app.syncSetup();
     $('#setup').showModal();
   } else if (quick && findArea(quick)) {

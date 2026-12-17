@@ -29,7 +29,7 @@ exercise goes through the site's netplay (see *Multiplayer*).
 | Window | The view ahead from inside an enclosed wheelhouse (framed raked windows, a console with live speed, heading and rudder repeaters, wing doors) over her own foredeck, with look-round (drag, Port/Ahead/Stbd/Astern), the console's ECDIS and radar (Console, or **ECDIS** / **Radar** to step up to one and read it square on, painted at twice the detail) and binoculars (B or the Binoculars button: a 7×50 field with a mil scale and the compass bearing of its centre; wheel to zoom). **Poster** opens the wheelhouse poster. Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait; the land is textured from CC0 Poly Haven materials (procedural fallback in Lite FX). |
 | ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, Base/Standard/All display categories, safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain, sea and rain clutter (RAIN: the rain control, FTC), EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ between 3 and 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. **PI**: up to four parallel index lines, each on a bearing (°T) at an offset from own ship (+ starboard, − port) and carried with her: LEG lays the selected line along the route's present leg (Shift: the next leg), SET then a click on an echo (a headland's edge) runs it through that point, CLR clears it. An echo that keeps sliding along its line says she is on her track without GNSS; one that drifts off it shows how far she is set. |
-| Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output, the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures; **Wheelhouse poster** her manoeuvring characteristics (IMO A.601(15)): particulars, the telegraph's speeds, turning circles from full and half ahead to both sides, crash stops and the engine stopped, trialled on her own ship model in deep, calm water. |
+| Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output (the order buttons, or the handle under them: press it and pull it astern or ahead; it is heavy, goes one order at a time with a knock at each, and sets the order when you let go), the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures; **Wheelhouse poster** her manoeuvring characteristics (IMO A.601(15)): particulars, the telegraph's speeds, turning circles from full and half ahead to both sides, crash stops and the engine stopped, trialled on her own ship model in deep, calm water. |
 
 <p>
   <img src="docs/readme/night-lights.webp" width="49%" alt="Night view from the wheelhouse on the Istanbul Strait: shore lights, a green light and its reflection on the water, and the lit console repeaters">
@@ -45,8 +45,12 @@ exercise goes through the site's netplay (see *Multiplayer*).
 *Conning panel: helm, steering modes, telegraph, fog signals and ship readouts.*
 
 Layouts: the full **Bridge** (all four) or one station full screen
-(**ECDIS**, **Radar**, **Window**), and for the host of a multiplayer exercise
-the **Instructor** station; keys 1–5. In the bridge layout the
+(**ECDIS**, **Radar**, **FPS**), and for the host of a multiplayer exercise
+the **Instructor** station; keys 1–5. **FPS** is the bridge window alone, seen
+as the officer on watch: a click locks the mouse to the look (Esc frees it), a
+display under the pointer or the centre dot is outlined with its name, and a
+click on it steps up to the console and opens that display's own panel over
+the view, every control working; Esc or *Back* steps back. In the bridge layout the
 dividers between the panes resize them (drag, or arrows on a focused divider;
 a double-click resets), and the split is kept. **POP OUT** opens the ECDIS,
 the radar or the conning panel in its own window, for a second screen; the
@@ -280,6 +284,34 @@ her side: an alarm, and the engine must be stopped within 30 s to keep the
 propeller off him. The boat picks him up and takes him ashore, and the debrief
 marks the lee, the pilot embarked and the stop. The ladder goes on the lee side
 (SOLAS V/23, IMO A.1045(27)); the speeds and the times are the exercise's.
+
+The boat is a pilot vessel in the traffic (on the radar, the AIS and in the 3D
+window) and finds its own way: it runs for where it meets her (a lead point
+from her course and speed), round land and water under 3 m deep with 30 m to
+spare (a path over the chart, pulled into straight legs), and when the ladder
+moves to her other side it goes down its side and round her stern, never across
+her bow. While it stands by, closes or lies alongside, it is not a collision and
+not an encounter in the debrief; elsewhere it is a ship like any other. (In a
+multiplayer exercise the boat stays each station's own.)
+
+The bridge rigs the ladder. The boat's call names the side, the height of the
+ladder's foot above the water (its deck: 1.5 to 3 m) and, from her freeboard
+(her depth less her draught at the loading condition), the arrangement: a
+pilot ladder alone for a climb of up to 9 m, a combination arrangement (an
+accommodation ladder and the pilot ladder) over that (SOLAS V/23.3.3.2,
+MSC.576(110)). The **Pilot ladder** panel under the conning shows what was
+asked and her freeboard; pick the side, the height and the arrangement and
+*Rig* it (*In* takes it in). The boat closes only to a ladder it can use:
+none, on the other side, a pilot ladder alone for a climb over 9 m, or its
+foot more than 0.5 m off the height asked, and it stands by and says what is
+wrong. Rigged on her other side, the boat comes round her stern to it. The
+debrief has a row: rigged as asked at the first go.
+
+In the 3D window the ladder hangs on her side where it was rigged, its foot
+at the height set, a wider spreader step every fifth; a combination
+arrangement runs up to a platform and on up the accommodation ladder to her
+deck. The pilot stands on the boat's foredeck as it comes, climbs as it lies
+alongside, steps over her rail at the top, and is in the water if he falls.
 
 ## Man overboard
 
@@ -805,18 +837,66 @@ trainee on her own bridge and every ship in the others' traffic.
   clearance, who has her); the clock; a **weather** change for every ship (or,
   on the Mediterranean, round one);
   a **man overboard** from a ship on her bridge (port or starboard); a
-  **fault** on her (see [Faults](#faults)); **End
+  **fault** on her (see [Faults](#faults)); an **order to her pilot boat**
+  (send it, the ladder to port or starboard, the pilot 5 min late, or recall
+  it: her bridge hears the boat on the VHF and rigs the ladder; see
+  [Pilot boarding](#pilot-boarding)); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
+- **A trainee's ship in the instructor's hands.** On her card, *View* shows the
+  3D window from her bridge (a bar names her; *Back* or Esc returns to the
+  instructor station; his own radar, ECDIS and conning stay his). *Move*, then
+  a click on the overview, puts her there (in water deep enough and clear of
+  other ships, as a target is placed) on the heading and at the speed she had,
+  on the autopilot. *Respawn* puts her back at a start, stopped, on the
+  autopilot; after a grounding, a collision or leaving the area her run goes
+  on from there (her debrief put away until it ends again), while a run ended
+  by the exercise's end or her own *End* stays over. The instructor's own ship
+  has *Move* and *Respawn* too.
+- **The instructor as the VTS.** *Take part as: VTS (shore, no ship)* when
+  hosting: the instructor has no ship (none in the traffic, no card, no crew,
+  no conning) and runs the exercise from the instructor station, the radar
+  and the ECDIS, watched from the middle of the chart (a shore radar: no
+  heading line, no own-ship symbol). On the air he is the area's VTS centre
+  (ISTANBUL VTS, CANAKKALE VTS, TANGIER TRAFFIC, DOVER COASTGUARD, VTIS WEST,
+  or plain VTS elsewhere) from a 60 m mast. *VTS service*
+  sets the message markers his calls may start with (IMO A.1158(32); SMCP
+  A.918(22); IALA G1132): *Information* (INFORMATION, WARNING, QUESTION,
+  ANSWER, REQUEST), *Navigational assistance* (and ADVICE), *Traffic
+  organisation* (and INSTRUCTION). The VHF has a marker list and VTS phrases
+  that say what to achieve, never a helm or engine order (IALA G1089). A
+  trainee's debrief has a row for the INSTRUCTIONs that name her: each
+  answered on the VHF within 3 minutes, that she complies or why she cannot
+  (IMO A.1158(32) 6.1, 6.3; "Unable" alone, or no answer, fails).
 - **Target ships.** On the instructor station, *Place a target* with a type,
-  a course and a speed, then a click on the overview puts her there (in water
-  deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
+  her signals (her own; not under command, restricted in her ability to
+  manoeuvre, constrained by her draught for a deep ship, towing for a tug,
+  fishing for a trawler: her lights, shapes and AIS status; not under command
+  or restricted, 5 kn at the most), a course and a speed, then a click on the
+  overview puts her there (in water deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
   most eight at once). She is in every ship's traffic, AIS and radar like any
   other ship and holds that course and speed: the rules never make her give
   way, though the traffic's own last-moment action may turn or slow her close
   to another ship, and steered at the shore she stops short of it (her row
   then shows what she is making). *Steer* gives her a new course and speed,
   *Move* puts her elsewhere, *Remove* takes her out. Esc leaves a placing.
+  *Fishing fleet* puts four trawlers in round the next click, on the form's
+  course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
+- **Drifting objects.** Under the targets, *Put in the sea* a floating
+  container awash, a life raft, a life raft with its radar SART switched on,
+  drifting wreckage or a debris field (five pieces of wreckage within 120 m),
+  where the next click on the overview
+  says (in water, 150 m from every ship; at most sixteen). The
+  host drifts each with the current and, by how much of it stands out of the
+  water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
+  IAMSAR Vol II leeway). Every ship has it with the snapshots: a weak, low
+  echo on the radar and the object in the 3D window; no AIS, not on the chart.
+  A SART answers every X-band radar within its reach (its radio horizon from
+  a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
+  its bearing, the first just beyond it; within about a mile its replies come
+  as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
+  A ship that strikes one has it in her record, and her debrief has a row:
+  clear of it by 50 m or more. *Remove* takes it out.
 - **VHF.** The exercise's channel, as text: a call goes under the caller's
   AIS name (at most one a second), with a choice of IMO SMCP phrases, to
   every ship within her VHF reach (marked *weak* near its edge), and into the

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createPilot, pilotRows, seaOnSide, seaWords, PILOT_GUIDE } from '../js/pilot.js';
+import { createPilot, pilotRows, seaOnSide, seaWords, freeboardM, ladderArrangement, PILOT_GUIDE } from '../js/pilot.js';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { assess } from '../js/exercise.js';
@@ -12,11 +12,11 @@ const KN = 1852 / 3600;
 const RAD = Math.PI / 180;
 
 /** Her ship on a steady course; `drive(t)` may change her speed, rate of turn or telegraph. */
-function bench({ seed = 4, heading = 0, kn = 7, seaFrom, sea = 'moderate', drive = null, seconds = 600 } = {}) {
-  const own = { e: 0, n: 0, heading, speed: kn * KN, rot: 0, telegraph: 2, spec: { L: 180, B: 28 } };
+function bench({ seed = 4, heading = 0, kn = 7, seaFrom, sea = 'moderate', drive = null, seconds = 600, crew = true, spec = { L: 180, B: 28 } } = {}) {
+  const own = { e: 0, n: 0, heading, speed: kn * KN, rot: 0, telegraph: 2, spec };
   const events = [];
   const said = [];
-  const p = createPilot({ seed, drill: true, own, record: { event: (t, kind, text) => events.push({ t, kind, text }) }, say: (t) => said.push(t) });
+  const p = createPilot({ seed, drill: true, own, crew, record: { event: (t, kind, text) => events.push({ t, kind, text }) }, say: (t) => said.push(t) });
   const dt = 0.1;
   let t = 0;
   const run = (s) => {
@@ -135,5 +135,108 @@ test('in a session: pilot=drill sets it, familiarisation does not; the boat call
   assert.deepEqual(assess(s).filter((r) => r.id.startsWith('pilot')), []);
   for (let i = 0; i < 30 * 160 && s.pilot.state === 'idle'; i++) s.advance(1 / 30);
   assert.equal(s.pilot.state, 'coming');
-  assert.deepEqual(assess(s).filter((r) => r.id.startsWith('pilot')).map((r) => [r.id, r.pass]), [['pilot-ready', null], ['pilot-lee', null], ['pilot-aboard', null]]);
+  assert.deepEqual(assess(s).filter((r) => r.id.startsWith('pilot')).map((r) => [r.id, r.pass]), [['pilot-ready', null], ['pilot-ladder', null], ['pilot-lee', null], ['pilot-aboard', null]]);
+  // The bridge rigs it: no ladder until then.
+  assert.equal(s.pilot.crew, false);
+  assert.equal(s.pilot.rig, null);
+  assert.equal(s.pilot.ask.arrangement, ladderArrangement(s.own.spec, s.pilot.ask.heightM));
+  assert.ok(s.pilot.rigLadder({ side: s.pilot.ask.side, heightM: s.pilot.ask.heightM, arrangement: s.pilot.ask.arrangement }).ok);
+  assert.equal(s.pilot.rigFault(), null);
+});
+
+test('the ladder from the bridge: the boat asks, the freeboard sets the arrangement, and it uses only a ladder rigged as asked', () => {
+  // Freeboard: depth less draught; a climb over 9 m asks for a combination arrangement.
+  assert.equal(freeboardM({ L: 200, D: 18, T: 11 }), 7);
+  assert.equal(ladderArrangement({ L: 200, D: 18, T: 11 }, 2), 'pilot');
+  assert.equal(ladderArrangement({ L: 280, D: 28, T: 11.8 }, 2), 'combination');
+  // Not rigged: the boat stands by and says what it wants; the bridge rigs it too high, then right.
+  const tall = { L: 280, B: 44, D: 28, T: 11.8 };
+  const x = bench({ seaFrom: lee, crew: false, spec: tall, seconds: 0 });
+  x.run(x.p.callAt + 1);
+  assert.equal(x.p.state, 'coming');
+  assert.equal(x.p.ask.arrangement, 'combination');
+  assert.match(x.said[0], /^PILOT BOAT: COMBINATION ARRANGEMENT ON YOUR (PORT|STARBOARD) SIDE, (1\.5|2|2\.5|3) METRES ABOVE THE WATER/);
+  x.run(240);
+  assert.equal(x.p.state, 'coming', 'not alongside without a ladder');
+  assert.ok(x.p.boat.by, 'standing by');
+  assert.match(x.p.rigFaults[0].why, /^NO LADDER\. COMBINATION ARRANGEMENT ON YOUR/);
+  // A pilot ladder alone for a climb over 9 m: refused.
+  assert.ok(x.p.rigLadder({ side: x.p.side, heightM: x.p.ask.heightM, arrangement: 'pilot' }).ok);
+  x.run(30);
+  assert.match(x.p.rigFaults.at(-1).why, /FREEBOARD IS 16 METRES: A CLIMB OVER 9 METRES\. RIG A COMBINATION ARRANGEMENT/);
+  // Too high.
+  assert.ok(x.p.rigLadder({ side: x.p.side, heightM: x.p.ask.heightM + 2, arrangement: 'combination' }).ok);
+  x.run(30);
+  assert.match(x.p.rigFaults.at(-1).why, /TOO HIGH\. LOWER IT TO/);
+  assert.equal(x.p.state, 'coming');
+  // As asked: alongside, and the pilot climbs.
+  assert.ok(x.p.rigLadder({ side: x.p.side, heightM: x.p.ask.heightM, arrangement: 'combination' }).ok);
+  x.run(400);
+  assert.equal(x.p.state, 'bridge', x.events.map((e) => e.text).join(' | '));
+  const row = pilotRows(x.p, { over: true }).find((r) => r.id === 'pilot-ladder');
+  assert.equal(row.pass, false, 'not at the first go');
+  assert.match(row.value, /^The boat found: No ladder\./);
+  // Rigged as asked before the boat is by: the row passes; on her other side, the boat comes round to it.
+  const y = bench({ seaFrom: lee, crew: false, seconds: 0 });
+  y.run(y.p.callAt + 1);
+  const asked = y.p.side;
+  assert.ok(y.p.rigLadder({ side: -asked, heightM: y.p.ask.heightM, arrangement: 'pilot' }).ok);
+  assert.equal(y.p.side, -asked, 'the boat comes to the side rigged');
+  y.run(600);
+  assert.equal(y.p.state, 'bridge', y.events.map((e) => e.text).join(' | '));
+  const ok = pilotRows(y.p, { over: true }).find((r) => r.id === 'pilot-ladder');
+  assert.equal(ok.pass, true, ok.value);
+  assert.match(ok.value, /^(Port|Starboard) side, (1\.5|2|2\.5|3) m above the water, pilot ladder \(a climb of \d+\.\d m\)$/);
+  // Bad heights and arrangements are refused; crew-rigged drills have no ladder row.
+  assert.match(y.p.rigLadder({ side: 1, heightM: 7, arrangement: 'pilot' }).why, /height/);
+  assert.match(y.p.rigLadder({ side: 1, heightM: 2, arrangement: 'rope' }).why, /combination/);
+  assert.ok(!pilotRows(bench({ seaFrom: lee }).p, { over: true }).some((r) => r.id === 'pilot-ladder'));
+  // The instructor asks for her other side after it was rigged as asked: the boat says so, the bridge moves
+  // it, and that is not held against her.
+  const z = bench({ seaFrom: (p) => (p.side > 0 ? 270 : 90), crew: false, seconds: 0 });
+  z.run(z.p.callAt + 1);
+  assert.ok(z.p.rigLadder({ side: z.p.side, heightM: z.p.ask.heightM, arrangement: z.p.ask.arrangement }).ok);
+  z.run(5);
+  assert.ok(z.p.setSide(-z.p.side, z.p.callAt + 6));
+  z.run(400);
+  assert.equal(z.p.state, 'coming', 'not alongside to a ladder on her other side');
+  assert.match(z.p.rigFaults.at(-1)?.why ?? '', /^THE LADDER IS ON YOUR/);
+  assert.ok(z.p.rigLadder({ side: z.p.side, heightM: z.p.ask.heightM, arrangement: z.p.ask.arrangement }).ok);
+  z.run(600);
+  assert.equal(z.p.state, 'bridge', z.events.map((e) => e.text).join(' | '));
+  assert.equal(pilotRows(z.p, { over: true }).find((r) => r.id === 'pilot-ladder').pass, true);
+});
+
+test('the instructor\'s orders to the boat: late (it holds off, then comes), recalled (it goes; sent again it comes back)', () => {
+  const x = bench({ seaFrom: lee, seconds: 0 });
+  x.run(x.p.callAt + 1);
+  assert.equal(x.p.state, 'coming');
+  const t0 = x.p.callAt + 1;
+  assert.ok(x.p.order('late', t0));
+  assert.match(x.said.at(-1), /^PILOT BOAT: THE PILOT IS DELAYED ABOUT 5 MINUTES/);
+  x.run(PILOT_GUIDE.lateS - 20);
+  assert.equal(x.p.state, 'coming', 'held off while late');
+  assert.equal(x.p.alongsideAt, null);
+  x.run(200);
+  assert.ok(x.said.some((s) => /THE PILOT IS READY\. COMING ALONGSIDE/.test(s)));
+  assert.ok(x.p.alongsideAt >= t0 + PILOT_GUIDE.lateS, 'alongside only after');
+  // Recalled while it climbs: it goes, no rows; sent again once gone, it comes back and he boards.
+  const y = bench({ seaFrom: lee, seconds: 0 });
+  y.run(y.p.callAt + 1);
+  assert.equal(y.p.order('recall'), true);
+  assert.equal(y.p.state, 'recalled');
+  assert.deepEqual(pilotRows(y.p, { over: true }), []);
+  assert.equal(y.p.call(), false, 'not while it is still on its way off');
+  y.run(PILOT_GUIDE.leaveS + 1);
+  assert.ok(y.p.boat.gone);
+  assert.equal(y.p.order('recall'), false);
+  assert.equal(y.p.call(y.p.callAt + PILOT_GUIDE.leaveS + 2), true);
+  y.run(600);
+  assert.equal(y.p.state, 'bridge', y.events.map((e) => e.text).join(' | '));
+  // Late before the call: it calls that much later.
+  const z = createPilot({ seed: 4, drill: true, own: { e: 0, n: 0, heading: 0, speed: 0, spec: { L: 180, B: 28 } } });
+  const at = z.callAt;
+  assert.ok(z.order('late', 1));
+  assert.equal(z.callAt, at + PILOT_GUIDE.lateS);
+  assert.equal(createPilot({ seed: 4, own: { e: 0, n: 0, heading: 0, speed: 0, spec: { L: 180, B: 28 } } }).order('late', 1), false);
 });

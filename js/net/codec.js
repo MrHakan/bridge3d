@@ -10,6 +10,7 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 import { isRoomFrame } from './frame.js';
 import { WARP_WHY } from './warp.js';
 import { REGION_GUIDE } from './regions.js';
+import { decodeFlotsam } from '../flotsam.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
@@ -31,7 +32,7 @@ import { REGION_GUIDE } from './regions.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 16;
+export const NET_VERSION = 20;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -101,9 +102,9 @@ export function decodePose(row, human = false, withId = false) {
  * The host's snapshot: host step `k` (STEP each), warp factor `w`, paused `p`, every trainee's ship
  * (`humans`, with ids) and the moving traffic (`ai`). Ships at anchor or alongside come in `b3d:ships`.
  */
-export function encodeSnap({ k, w, p, r = 0, t, humans = [], ai = [] }) {
+export function encodeSnap({ k, w, p, r = 0, t, humans = [], ai = [], o }) {
   return cutOff({
-    k, w, p: p ? 1 : 0, r, ...(t !== undefined ? { t } : {}),
+    k, w, p: p ? 1 : 0, r, ...(t !== undefined ? { t } : {}), ...(o ? { o } : {}),
     h: humans.slice(0, MAX_SEATS).map((s) => [s.id, ...encodePose(s, true)]),
     a: ai.slice(0, MAX_SHIPS).map((s) => [s.id, ...encodePose(s)])
   }, Math.max(0, humans.length - MAX_SEATS) + Math.max(0, ai.length - MAX_SHIPS));
@@ -135,6 +136,12 @@ export function decodeSnap(m) {
     const v = decodeWarpState(m.v);
     if (!v) return null;
     out.v = v;
+  }
+  // The instructor's drifting objects (js/flotsam.js), when there are any.
+  if (m.o !== undefined) {
+    const o = decodeFlotsam(m.o);
+    if (!o) return null;
+    out.o = o;
   }
   return out;
 }
@@ -353,7 +360,8 @@ export const SETUP_CHOICES = Object.freeze({
   precip: (v) => own(PRECIP, v), ais: (v) => own(AIS_FITS, v), daylight: (v) => v === 'day' || v === 'night',
   mode: (v) => v === 'training' || v === 'assessment', drill: (v) => IMAZU_CASE_NUMBERS.includes(v)
 });
-const ROLES = ['ship', 'instructor'];
+// (The instructor as the VTS has no ship: js/net/vts-seat.js.)
+const ROLES = ['ship', 'instructor', 'vts'];
 /** A ship's bridge team beyond her master (js/net/crew.js): the helmsman and the officer of the watch. */
 export const CREW_ROLES = Object.freeze(['helm', 'oow']);
 const SEAT_STATES = ['human', 'bot', 'out'];
@@ -465,13 +473,16 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
 // (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
 // a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault']);
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot']);
+/** The instructor's orders to a ship's pilot boat (append only): send it, the ladder to port or starboard, late, recall. */
+export const PILOT_ORDERS = Object.freeze(['call', 'port', 'starboard', 'late', 'recall']);
 /** The most a spoofed fix is put off her, each way (m). */
 export const SPOOF_MAX_M = 20000;
-export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false }) {
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false, move = null, order = null }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
   // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
   if (kind === 'mob') m.side = side < 0 ? -1 : 1;
+  if (kind === 'pilot') m.p = PILOT_ORDERS.indexOf(order);
   if (kind === 'fault') {
     m.f = fault === 'all' ? -1 : FAULT_CODES.indexOf(fault);
     m.x = clear ? 1 : 0;
@@ -481,6 +492,8 @@ export function encodeCmd({ kind, with: withId = 0, text = '', state = null, sid
   }
   // Her state: the host's step, her pose and motion as a trainee's snapshot row, and her telegraph.
   if (kind === 'take' && state) m.state = [state.k, ...encodePose({ ...state, status: 'underway' }, true), Number.isInteger(state.telegraph) ? state.telegraph : null];
+  // The instructor has moved her (1), or put her back at a start with her run going on again (2).
+  if (kind === 'take' && (move === 'move' || move === 'respawn')) m.r = move === 'respawn' ? 2 : 1;
   return m;
 }
 
@@ -488,6 +501,7 @@ export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
   if ((m.kind === 'strike' || m.kind === 'verdict') && !isId(m.with)) return null;
   if (m.kind === 'mob' && m.side !== -1 && m.side !== 1) return null;
+  if (m.kind === 'pilot' && !isInt(m.p, 0, PILOT_ORDERS.length - 1)) return null;
   if (m.kind === 'fault') {
     if (!isInt(m.f, -1, FAULT_CODES.length - 1) || (m.x !== 0 && m.x !== 1) || (m.f === -1 && m.x !== 1)) return null;
     if (m.a !== undefined && !isInt(m.a, -35, 35)) return null;
@@ -496,6 +510,7 @@ export function decodeCmd(m) {
   }
   const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
   if (m.kind === 'mob') out.side = m.side;
+  if (m.kind === 'pilot') out.order = PILOT_ORDERS[m.p];
   if (m.kind === 'fault') {
     out.fault = m.f === -1 ? 'all' : FAULT_CODES[m.f];
     out.clear = m.x === 1;
@@ -509,6 +524,8 @@ export function decodeCmd(m) {
     const pose = decodePose(s.slice(1, 9), true);
     if (!pose) return null;
     out.state = { k: s[0], e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed, rot: pose.rot, drift: pose.drift, telegraph: s[9] };
+    if (m.r !== undefined && m.r !== 1 && m.r !== 2) return null;
+    if (m.r) out.move = m.r === 2 ? 'respawn' : 'move';
   }
   return out;
 }

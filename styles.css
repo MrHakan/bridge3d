@@ -220,8 +220,8 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 #stations[data-layout="radar"] { grid-template: "radar" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
 #stations[data-layout="window"] { grid-template: "window" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
 #stations[data-layout="instructor"] { grid-template: "instructor" minmax(0, 1fr) "conning" auto / minmax(0, 1fr); }
-#stations:not([data-layout="bridge"]):not([data-layout="ecdis"]):not([data-popout]) #ecdis-panel,
-#stations:not([data-layout="bridge"]):not([data-layout="radar"]):not([data-popout]) #radar-panel,
+#stations:not([data-layout="bridge"]):not([data-layout="ecdis"]):not([data-popout]):not([data-focus="ecdis"]) #ecdis-panel,
+#stations:not([data-layout="bridge"]):not([data-layout="radar"]):not([data-popout]):not([data-focus="radar"]) #radar-panel,
 #stations:not([data-layout="bridge"]):not([data-layout="window"]) #window-panel { display: none; }
 
 .panel {
@@ -2198,6 +2198,45 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 
 /* Engine Order Telegraph */
 .telegraph-block { display: flex; flex-direction: column; }
+
+/* The telegraph handle (js/telegraph-lever.js): a slot with a detent per order, astern left, ahead right. */
+.tg-lever {
+  position: relative;
+  height: 26px;
+  margin-top: 5px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.tg-lever.tg-held { cursor: grabbing; }
+.tg-slot {
+  position: absolute;
+  left: 6px; right: 6px; top: 11px;
+  height: 4px;
+  background: #050607;
+  border: 1px solid #2d2e30;
+  border-radius: 2px;
+}
+.tg-tick {
+  position: absolute;
+  top: 4px;
+  width: 1px; height: 18px;
+  margin-left: -0.5px;
+  background: #3a3b3e;
+}
+.tg-tick.tg-stop { width: 2px; margin-left: -1px; background: #b58934; }
+.tg-handle {
+  position: absolute;
+  top: 1px;
+  width: 14px; height: 24px;
+  margin-left: -7px;
+  background: #4a4c50;
+  border: 1px solid #6b6e73;
+  border-top-color: #8c9096;
+  border-radius: 3px;
+  will-change: left;
+}
+.tg-lever.tg-held .tg-handle { background: #5a5d62; border-color: var(--caution); }
 
 /* Fog signals and sound reception (M10): a narrow column after the telegraph */
 .fog-block {
@@ -6467,6 +6506,32 @@ html[data-daylight="night"] .ov-read dd[data-k="ukc"] { color: #5da48b; }
 .ov-read dd[data-k="faults"] { color: var(--sheet-no); }
 
 /* MOB buttons: deliberate alarm-class action without shouting */
+.ov-ship {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 5px;
+}
+.ov-ship button { padding: 3px 7px; font-size: 10px; }
+.ov-ship button[aria-pressed="true"] { border-color: var(--caution); color: var(--caution); }
+/* Whose bridge the 3D window is from, while the instructor watches a trainee's. */
+.pov-bar {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--caution);
+  background: rgb(7 11 18 / 78%);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.pov-bar[hidden] { display: none; }
+.pov-bar button { padding: 2px 10px; font-size: 11px; }
 .ov-mob {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6855,6 +6920,8 @@ html[data-daylight="night"] .vhf-unread {
   color: var(--sheet-muted);
   cursor: pointer;
 }
+/* The VTS's shore seat: no ship, no conning (js/net/vts-seat.js). */
+html[data-vts="1"] #conning { display: none; }
 .vhf-form select:hover { border-color: var(--line-hi); color: var(--text); }
 .vhf-form input {
   min-width: 0;
@@ -8939,3 +9006,78 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .warp-ask[hidden] { display: none; }
 .warp-ask span { flex: 1 1 100%; color: var(--text); font-weight: 600; }
 .warp-ask button { width: auto; padding: 2.5px 10px; font-size: 10.5px; }
+
+/* ── Pilot ladder (the bridge rigs it: side, its foot above the water, the arrangement) ── */
+.ladder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 5px;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+.ladder[hidden] { display: none; }
+.ladder-ask { flex: 1 1 100%; color: var(--text); font-weight: 600; }
+.ladder-note { flex: 1 1 100%; color: var(--muted, var(--text)); opacity: 0.85; }
+.ladder-note.ladder-bad { color: var(--caution); opacity: 1; }
+.ladder-side { display: inline-flex; gap: 2px; }
+.ladder button, .ladder select { width: auto; padding: 2.5px 8px; font-size: 10.5px; }
+.ladder button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+/* ── FPS view (the window layout): the display aimed at, the cross, a display in use over the view ── */
+.fps-aim {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.fps-aim-name {
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  margin-bottom: 3px;
+  padding: 1px 6px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.fps-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 3;
+}
+#view3d.fps-pick { cursor: pointer; }
+.fps-focus {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 12px;
+  color: var(--text);
+}
+.fps-focus[hidden] { display: none; }
+#stations[data-layout="window"][data-focus] > #ecdis-panel,
+#stations[data-layout="window"][data-focus] > #radar-panel {
+  position: absolute;
+  z-index: 6;
+  border-color: var(--accent);
+}

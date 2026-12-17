@@ -30,6 +30,12 @@ export const CELLS = 512;
 const RPM = 24;
 const BEAM_DEG = 1.2;
 /**
+ * A radar SART's reply on the display: `dots` dots `gapM` apart (0.64 NM), the first `firstM` beyond it;
+ * seen out to its radio horizon from `heightM` above the water (the exercise holds it to `maxM`); arcs
+ * within `arcM` (widening up to `arcRad` either side), rings within `ringM`; each dot `dotM` long.
+ */
+export const SART_GUIDE = Object.freeze({ dots: 12, gapM: 0.64 * 1852, firstM: 100, heightM: 1, maxM: 8 * 1852, arcM: 1852, ringM: 350, arcRad: 0.6, dotM: 250 });
+/**
  * Bearing sectors a turn is cut into for the echoes: each ray looks only at the targets and buoys
  * that can reach its own sector, so a fishing fleet of hundreds costs a sweep little more than a
  * strait's traffic.
@@ -270,6 +276,30 @@ export function echoRay(out, brg, rangeM, env) {
     if (strength * (0.4 + gain) < 0.12) continue;
     const span = Math.max(1, Math.ceil((t.size * 0.5 + pulseM) / cell));
     for (let c = c0; c < Math.min(CELLS, c0 + span); c++) out[c] = Math.max(out[c], strength);
+  }
+  // A radar SART (search and rescue transponder) answers the X-band pulse: a line of 12 dots outward from
+  // it on its bearing; within about a mile its replies come in the side lobes too, as arcs, and close to
+  // it as rings (IMO A.802(19), IEC 61097-1). Above the gain's floor, as the set's own echoes are not.
+  const sarts = env.sarts;
+  if (sarts?.length) {
+    const reach = Math.min(SART_GUIDE.maxM, horizonOwn + Math.sqrt(2 * EARTH_K) * Math.sqrt(SART_GUIDE.heightM));
+    const dot = Math.max(1, Math.ceil(SART_GUIDE.dotM / cell));
+    for (const t of sarts) {
+      const de = t.e - own.e, dn = t.n - own.n, r = Math.hypot(de, dn);
+      if (r > reach || r > rangeM) continue;
+      const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
+      if (!visibleTop(SART_GUIDE.heightM, Math.max(r, 1), c0)) continue;
+      let d = brg * RAD - Math.atan2(de, dn);
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      const spread = r < SART_GUIDE.ringM ? Math.PI
+        : r < SART_GUIDE.arcM ? beam + SART_GUIDE.arcRad * (SART_GUIDE.arcM - r) / (SART_GUIDE.arcM - SART_GUIDE.ringM) : beam;
+      if (Math.abs(d) > spread) continue;
+      for (let k = 0; k < SART_GUIDE.dots; k++) {
+        const c = Math.floor((r + SART_GUIDE.firstM + k * SART_GUIDE.gapM) / cell);
+        if (c >= CELLS) break;
+        for (let j = c; j < Math.min(CELLS, c + dot); j++) out[j] = Math.max(out[j], 0.95);
+      }
+    }
   }
   // Gain scales everything; below the threshold an echo is not painted.
   for (let c = 0; c < CELLS; c++) {
@@ -907,7 +937,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Fine heading line and dashed stern line.
     const hd = (own.heading - up) * RAD;
     const hdSin = Math.sin(hd), hdCos = Math.cos(hd);
-    if (!state.hlOff) {
+    // (A shore radar, the VTS's, has no heading of her own: info.shore.)
+    if (!state.hlOff && !info.shore) {
       ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + hdSin * R, cy - hdCos * R); ctx.stroke();
       ctx.strokeStyle = P.stern; ctx.setLineDash(dashes.stern); ctx.lineWidth = 0.8 * dpr;

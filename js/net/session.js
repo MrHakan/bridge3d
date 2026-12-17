@@ -2,13 +2,13 @@
 // referee and what it sends) and a ship's station's side (its seat, the mirror of the traffic, the
 // clock and its reports). Both take a netplay Session (`link`: on, send, sendToHost, id, hostId,
 // transport) and never touch the page; js/main.js shows what they say.
-import { STEP, WARPS, VISIBILITY, PRECIP, SEA_STATES, airDraught } from '../sim.js';
+import { STEP, WARPS, VISIBILITY, PRECIP, SEA_STATES, RESPAWN_KINDS, airDraught } from '../sim.js';
 import { createVisibility } from '../fog.js';
 import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
 import { KN, mulberry32 } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
-  encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
+  encodeCmd, decodeCmd, PILOT_ORDERS, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
   encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder
@@ -22,6 +22,7 @@ import { BUBBLE_GUIDE } from './bubbles.js';
 import { createClock, LEAD_S } from './clock.js';
 import { createWarpVote, warpStop, WARP_TEXT } from './warp.js';
 import { weatherAt, addRegion, REGION_GUIDE } from './regions.js';
+import { vtsSite, VTS_AERIAL_M } from './vts-seat.js';
 
 /** How often (Hz) the host sends the snapshot and a station its own ship: direct links, and the relays. */
 export const RATES = Object.freeze({ direct: { snap: 4, own: 4 }, relays: { snap: 2, own: 1 } });
@@ -238,7 +239,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const crewPeers = (seatNo) => [...crew].filter(([, c]) => c.seat === seatNo).map(([peer]) => peer);
   /** The end, with the host's verdicts on the ships out. */
   const endMsg = (text) => encodeEnd({ text, hits: [...struck].map(([seat, h]) => [seat, h.with, h.text]) });
-  const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, 'instructor');
+  // As the VTS (`me.vts`) the instructor has a seat but no ship: none in the world, no card, no crew.
+  const vtsSeat = !!me.vts;
+  /** The height of the instructor's VHF aerial: her ship's mast, or the VTS's on the shore. */
+  const aerial = () => (vtsSeat ? VTS_AERIAL_M : airDraught(session.own.spec));
+  const mine = seats.claim(link.id, { ship: me.ship, loading: me.loading, name: me.name }, vtsSeat ? 'vts' : 'instructor');
   let world = null, session = null, phase = 'muster', closed = false;
   let sendClock = 0, acc = 0, crewClock = 0, crewN = 0;
   const lastFull = new Map();
@@ -447,7 +452,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const had = crew.get(peer);
     if (had) { const seat = seats.get(had.seat); if (seat) { wxTo(peer); link.send(MSG.setup, setupFor(seat, had.role), peer); } return; }
     const role = CREW_TEXT[h.crew].toLowerCase();
-    const free = (x) => x.state === 'human' && !crewRoles(x.seat).includes(h.crew);
+    const free = (x) => x.state === 'human' && !crewRoles(x.seat).includes(h.crew) && !(vtsSeat && x === mine);
     const want = h.name || '';
     // Left blank: a trainee's ship first, the instructor's last.
     const seat = want ? seats.list.find((x) => free(x) && x.name === want) : seats.list.find((x) => free(x) && x !== mine) ?? (free(mine) ? mine : null);
@@ -898,6 +903,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     seats,
     mine,
     get phase() { return phase; },
+    /** The instructor is the VTS: a shore seat, no ship of his own. */
+    get vts() { return vtsSeat; },
     get world() { return world; },
     /** The highest time warp (an index of WARPS) on this link. */
     maxWarp: () => maxWarpIndex(link),
@@ -923,21 +930,25 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     /** The instructor's ship's session options (`net`), from the world; call `begin` with her session. */
     prepare() {
       world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats, frame });
-      const pose = world.startFor(world.seatSpec(mine));
+      // The VTS watches from the shore: her session's ship stands there, out of the world (sim.js `shore`).
+      const pose = vtsSeat ? { ...vtsSite(area), heading: 0, speed: 0 } : world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
       return {
         traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0, date0,
         // Her frame moves with her where the sea's does, and the world's every position with it (sim.js `rebase`).
         frame, rebaseRoots: world.rebaseRoots,
+        // The instructor's drifting objects, as the world drifts them.
+        flotsam: () => world.flotsam,
         // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
-        bridged: (ship) => ship.seat !== undefined && seats.get(ship.seat)?.state === 'human'
+        bridged: (ship) => ship.seat !== undefined && seats.get(ship.seat)?.state === 'human',
+        ...(vtsSeat ? { shore: true } : {})
       };
     },
     /** The exercise is on: the instructor's ship is `s`; every mustered trainee's ship joins. */
     begin(s) {
       session = s;
       soundCursor = s.fog.soundsTotal;
-      world.setHostShip(mine, s.own);
+      if (!vtsSeat) world.setHostShip(mine, s.own);
       phase = 'run';
       for (const seat of seats.list) {
         if (seat.state !== 'human' || seat === mine || launch(seat)) continue;
@@ -1083,7 +1094,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (!world) return [];
       return world.targets().map((s) => ({
         id: s.id, type: s.spec.type, name: s.ais?.name ?? s.spec.name, e: s.e, n: s.n, heading: s.heading,
-        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B
+        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B, status: s.status
       }));
     },
     /**
@@ -1096,13 +1107,22 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         : what === 'move' ? world.moveTarget(id, o) : what === 'remove' ? { ok: world.removeTarget(id) } : { ok: false, why: 'No such order.' };
       return r.ok ? { ok: true, id: r.ship?.id ?? id } : { ok: false, why: r.why ?? 'That target has left the exercise.' };
     },
+    /** The instructor's drifting objects (js/flotsam.js), in his frame. */
+    objects() { return world ? world.flotsam.map((o) => ({ ...o })) : []; },
+    /** Puts a drifting object in at {kind, e, n}, or takes one out (`remove`, id): {ok, id?, why?}. */
+    object(what, o) {
+      if (phase !== 'run' || ended || !world) return { ok: false, why: 'Objects go in while the exercise runs.' };
+      if (what === 'remove') return world.removeObject(o) ? { ok: true, id: o } : { ok: false, why: 'That object is gone.' };
+      const r = what === 'add' ? world.addObject(o) : { ok: false, why: 'No such order.' };
+      return r.ok ? { ok: true, id: r.obj.id, n: r.objs?.length ?? 1 } : r;
+    },
     /**
      * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
      * trainee's on the bridge. False when there is no one to tell, or her run is over.
      */
     mob(seatNo, side = 1) {
       const seat = seats.get(seatNo);
-      if (!seat || phase !== 'run' || ended) return false;
+      if (!seat || phase !== 'run' || ended || (vtsSeat && seat === mine)) return false;
       if (seat === mine) {
         if (!session || session.result || session.mob.state !== 'idle') return false;
         session.mob.start({ side: side < 0 ? -1 : 1 });
@@ -1117,6 +1137,20 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       return true;
     },
     /**
+     * An order to ship `seatNo`'s pilot boat (PILOT_ORDERS): the instructor's own ship's at once, a
+     * trainee's on her bridge. False when there is no one to tell, or her run is over (or, on his own
+     * ship, the boat could not take it).
+     */
+    pilot(seatNo, order) {
+      const seat = seats.get(seatNo);
+      if (!seat || phase !== 'run' || ended || !PILOT_ORDERS.includes(order) || (vtsSeat && seat === mine)) return false;
+      if (seat === mine) return !!session && !session.result && applyPilotOrder(session, order, session.time);
+      const c = world.shipOf(seat.seat)?.controls;
+      if (seat.state !== 'human' || !seat.peer || c?.over) return false;
+      link.send(MSG.cmd, encodeCmd({ kind: 'pilot', order, text: PILOT_ORDER_TEXT[order] }), seat.peer);
+      return true;
+    },
+    /**
      * A fault on ship `seatNo` (FAULT_CODES), or cleared (`clear`; 'all' clears every one): the
      * instructor's own ship, or a trainee's on her bridge, again until her reports show it. Options: a
      * jam's `angle` (°), a spoofed fix's `offset` ([m east, m north]) and `jump`. False when there is no
@@ -1124,7 +1158,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
      */
     fault(seatNo, fault, { clear = false, angle = null, offset = null, jump = false } = {}) {
       const seat = seats.get(seatNo);
-      if (!seat || phase !== 'run' || ended) return false;
+      if (!seat || phase !== 'run' || ended || (vtsSeat && seat === mine)) return false;
       if (fault === 'all' ? !clear : !FAULT_CODES.includes(fault)) return false;
       if (seat === mine) {
         if (!session || session.result) return false;
@@ -1139,13 +1173,60 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       link.send(MSG.cmd, cmd, seat.peer);
       return true;
     },
+    /**
+     * The instructor moves ship `seatNo` (a trainee's with her station on the link, or her own) to the
+     * overview's (e, n), on the heading she had, at her speed: her station has her there with the take, on
+     * the autopilot. `respawn`: to a start (the area's, or beside the fleet's lead), stopped; a run a
+     * grounding, a collision or leaving the area ended goes on from there (RESPAWN_KINDS). Returns
+     * {ok, why?}.
+     */
+    move(seatNo, at = {}, { respawn = false } = {}) {
+      const seat = seats.get(seatNo);
+      if (!seat || phase !== 'run' || ended || !world) return { ok: false, why: 'Ships are moved while the exercise runs.' };
+      if (vtsSeat && seat === mine) return { ok: false, why: 'The VTS has no ship.' };
+      const own = seat === mine;
+      const ship = own ? session?.own : world.shipOf(seat.seat);
+      if (!ship) return { ok: false, why: `${seat.name} is not in the exercise.` };
+      if (!own && !seat.peer) return { ok: false, why: `${seat.name} has no trainee on her bridge just now.` };
+      const over = own ? !!session.result : seat.state === 'out' || !!ship.controls?.over;
+      const result = own ? session.result : debriefs.get(seat.seat)?.result ?? null;
+      if (over && !respawn) return { ok: false, why: `The run of ${seat.name} is over: Respawn puts her back at a start.` };
+      if (over && !result) return { ok: false, why: `The result of ${seat.name} is not in yet: a moment.` };
+      if (over && !RESPAWN_KINDS.includes(result.kind)) return { ok: false, why: `The run of ${seat.name} cannot go on: ${result.text}` };
+      const pose = respawn ? world.startFor(ship.spec)
+        : { e: at.e, n: at.n, heading: Number.isFinite(at.heading) ? at.heading : ship.heading, speed: Math.max(0, ship.speed ?? 0), telegraph: own ? ship.telegraph : ship.controls?.telegraph ?? ship.telegraph };
+      if (!pose) return { ok: false, why: 'No clear water at the start just now.' };
+      if (respawn) Object.assign(pose, { speed: 0, telegraph: 0 });
+      const r = world.moveSeat(seat, pose, { revive: over });
+      if (!r.ok) return r;
+      if (over) {
+        // Her run goes on: the result the host had of it goes, and the roster says so before the take.
+        debriefs.delete(seat.seat);
+        struck.delete(seat.seat);
+        regrade.delete(seat.seat);
+        if (seat.peer) heardEnd.delete(seat.peer);
+        tellSeats();
+        ev.emit('debrief', { seat: seat.seat, gone: true });
+      }
+      const hdg = String(Math.round(pose.heading) % 360).padStart(3, '0');
+      if (own) {
+        if (!session.relocate(pose, over ? { revive: true, note: 'Put back at a start: the run goes on, on the autopilot.' } : {})) return { ok: false, why: 'She could not be moved.' };
+        return { ok: true };
+      }
+      const text = respawn ? `The instructor has put ${seat.name} back at a start${over ? ': your run goes on' : ''}, stopped, on the autopilot.`
+        : `The instructor has moved ${seat.name}: on the autopilot, heading ${hdg}.`;
+      if (r.state) link.send(MSG.cmd, encodeCmd({ kind: 'take', text, state: r.state, move: respawn ? 'respawn' : 'move' }), seat.peer);
+      seat.retakeAt = realT;
+      ev.emit('note', respawn ? `${seat.name}: back at a start.` : `${seat.name}: moved.`);
+      return { ok: true };
+    },
     /** The instructor's VHF call (a string), or her ship's GMDSS set's ({ text, ch, dsc, at }). */
     say(x) {
       const m = decodeSay(encodeSay(x));
       if (!m || phase !== 'run' || ended) return false;
       if (session) {
         m.at ??= latLonOf(session.own);
-        m.ah = airDraught(session.own.spec);
+        m.ah = aerial();
       }
       call(mine, m);
       return true;
@@ -1155,7 +1236,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     /** The instructor's ship's signal lamp keyed on or off ({ on, w, a }: js/lamp.js `key`): every station sees it. */
     lamp(x) {
       const m = decodeLamp(encodeLamp(x ?? {}));
-      if (!m || !session || session.result || phase !== 'run' || ended) return false;
+      if (!m || !session || session.result || phase !== 'run' || ended || vtsSeat) return false;
       beam(mine, m);
       return true;
     },
@@ -1167,7 +1248,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const m = decodeTalk(encodeTalk(x ?? {}));
       if (!m || !session || session.result || phase !== 'run' || ended || !voiceOn(link)) return false;
       const at = Array.isArray(x.at) && x.at.length === 2 && x.at.every(Number.isFinite) && Math.abs(x.at[0]) <= 90 && Math.abs(x.at[1]) <= 180 ? x.at : latLonOf(session.own);
-      return talked(mine, { ...m, at, ah: airDraught(session.own.spec) });
+      return talked(mine, { ...m, at, ah: aerial() });
     },
     /**
      * The instructor ends the exercise for every station: each run is over and its debrief comes back;
@@ -1189,7 +1270,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
      * the bridge's controls as last reported, and her under-keel clearance from the chart.
      */
     cards() {
-      return seats.list.map((seat) => {
+      return seats.list.filter((seat) => !(vtsSeat && seat === mine)).map((seat) => {
         const base = { seat: seat.seat, id: seat.id, name: seat.name, ship: seat.ship, role: seat.role, state: seat.state, mine: seat === mine };
         const ship = !world ? null : seat === mine ? session?.own : world.shipOf(seat.seat);
         if (!ship) return base;
@@ -1238,6 +1319,23 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
  */
 /** The same visibility, sea and rain. */
 const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea && a.precip === b.precip;
+
+/** What a trainee's bridge is told of the instructor's order to her pilot boat. */
+const PILOT_ORDER_TEXT = Object.freeze({
+  call: 'The pilot station has sent the pilot boat to you.', port: 'The pilot boat asks for the ladder on your port side.',
+  starboard: 'The pilot boat asks for the ladder on your starboard side.', late: 'The pilot station says the pilot is late.',
+  recall: 'The pilot station has recalled the pilot boat.'
+});
+/** The instructor's order to a session's pilot boat (js/pilot.js); true when the boat took it. */
+export function applyPilotOrder(session, order, time) {
+  const p = session.pilot;
+  if (!p) return false;
+  if (order === 'call') return p.call(time);
+  if (order === 'port' || order === 'starboard') return p.setSide(order === 'port' ? -1 : 1, time);
+  return p.order(order, time);
+}
+/** A station's drifting objects when the host has none. */
+const NO_FLOTSAM = Object.freeze([]);
 
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
@@ -1329,24 +1427,38 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
    * that place is here: adopted far off on the overview alone she would be aground in deep water. If it
    * never comes she stays as she is; the host sees her reports elsewhere and gives the take again.
    */
-  function adoptTake(state) {
+  function adoptTake(state, how = null) {
     if (!session) { take = state; return; }
-    if (!frame.moves || !prepare) { adopted(state); return; }
+    if (!frame.moves || !prepare) { adopted(state, how); return; }
     const [lat, lon] = frame.room.toLatLon(state.e, state.n), ready = prepare(lat, lon);
-    if (ready === true) { takeWait = null; adopted(state); return; }
+    if (ready === true) { takeWait = null; adopted(state, how); return; }
     // Her run waits (no steps, no reports) until it is: then her ship as the host had her, run on to now.
     const mine = takeWait = Promise.resolve(ready).catch(() => false);
     mine.then((ok) => {
-      if (takeWait !== mine || !session || session.result || closed) return;
+      if (takeWait !== mine || !session || (session.result && how !== 'respawn') || closed) return;
       takeWait = null;
-      if (ok) adopted(state);
+      if (ok) adopted(state, how);
       else end('The chart where the host has your ship could not be loaded: the exercise is over for this station.');
     });
   }
   /** Her ship where the host has her: in the weather there as it began there (not one she sails into). */
-  function adopted(state) {
-    session.adopt(frame.in(state));
+  function adopted(state, how = null) {
+    const p = frame.in(state);
+    if (!how) session.adopt(p);
+    else if (session.relocate(p, how === 'respawn' ? { revive: true, note: 'Put back at a start by the instructor: the run goes on, on the autopilot.' } : {}) && how === 'respawn') revived();
     weatherHere(false, true);
+  }
+  /**
+   * The instructor has put her back at a start (a respawn) and her run goes on: its end is to be told
+   * again when it comes, and the host's time she was out of it is skipped, not run through.
+   */
+  function revived() {
+    told = false;
+    debriefMsg = null;
+    endTaken = false;
+    endT = null;
+    clock?.skipTo(session.time, now());
+    ev.emit('revived');
   }
   let soundCursor = 0;
   /** The wire's frame (js/net/frame.js), from the first set-up: her session follows her own frame with it. */
@@ -1529,6 +1641,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (m.v && m.k >= warpK) { warpK = m.k; warpState(m.v); }
     const hostT = clock.onSnap(m.k, m.w, m.p, now());
     if (hostT === null) return;
+    // The instructor's drifting objects, where the host has them now (none in the snapshot: none).
+    if (session) session.flotsam = m.o ? inFrame(m.o) : NO_FLOTSAM;
     if (mirror.applySnap({ ...m, humans: inFrame(m.humans), ai: inFrame(m.ai) }, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
   }));
   offs.push(link.on(MSG.cmd, (data, from) => {
@@ -1550,6 +1664,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (c.kind === 'strike') { if (session && !session.result) { endAt(now()); session.strike(c.with, c.text); } }
     else if (c.kind === 'mob') {
       if (session && !session.result && session.mob.state === 'idle') { session.mob.start({ side: c.side }); ev.emit('note', c.text); }
+    } else if (c.kind === 'pilot') {
+      // The instructor's order to her pilot boat (js/pilot.js); her bridge rigs the ladder.
+      if (session && !session.result && applyPilotOrder(session, c.order, session.time)) ev.emit('note', c.text);
     } else if (c.kind === 'fault') {
       // The instructor's fault: its alarm says what it is (a spoofed fix says nothing). Once: the same
       // command again (until her report reaches the host) changes nothing.
@@ -1558,7 +1675,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       else if (f && !f.active.includes(c.fault)) f.inject(c.fault, { angle: c.angle, offset: c.offset, jump: c.jump });
     } else if (c.kind === 'take') {
       // Her ship as the host has her now: at once (her chart ready there), or once her session is made.
-      adoptTake(c.state);
+      // (The instructor's move or respawn: `c.move`.)
+      adoptTake(c.state, c.move ?? null);
       ev.emit('note', c.text);
     } else if (session) end(c.text);
     else { closed = true; ev.emit('refused', c.text); }

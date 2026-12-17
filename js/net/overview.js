@@ -553,7 +553,7 @@ export function createOverview(canvas) {
      * @param {{area:object, cards:object[], traffic?:object[], route?:object, selected?:number|null}} o
      *   traffic: the host's ships (those of the seats are drawn from their cards)
      */
-    draw({ area: a, cards, traffic = [], targets = [], route: r = null, selected = null }) {
+    draw({ area: a, cards, traffic = [], targets = [], objects = [], route: r = null, selected = null }) {
       const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
       const cw = canvas.clientWidth || canvas.width, ch = canvas.clientHeight || canvas.height;
       if (!cw || !ch) return false;
@@ -620,6 +620,18 @@ export function createOverview(canvas) {
         drawHull(ctx, v, x, y, t.heading ?? 0, t.spec?.L ?? DEFAULT_SIZE.L, t.spec?.B ?? DEFAULT_SIZE.B, C.shipFill, C.ship);
       }
       ctx.globalAlpha = 1;
+
+      // Pass 0: the instructor's drifting objects — a small cased diamond each.
+      for (let i = 0; i < objects.length; i++) {
+        const o = objects[i];
+        const x = X(o.e), y = Y(o.n);
+        if (x < -20 || y < -20 || x > cw + 20 || y > ch + 20) continue;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
+        ctx.strokeStyle = C.sea; ctx.lineWidth = 3; ctx.globalAlpha = 0.6; ctx.stroke();
+        ctx.strokeStyle = C.caution; ctx.lineWidth = 1.3; ctx.globalAlpha = 0.95; ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
 
       // Pass 1a: the instructor's targets — cased dotted vector with chevron tip, corner target brackets, hollow hull.
       usedTargets = 0;

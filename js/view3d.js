@@ -30,6 +30,7 @@ import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
+import { createPilotVisual } from './pilot3d.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -52,6 +53,7 @@ const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
 /** The most a close-up raises her eye (m): under every wheelhouse's deckhead (0.78 m above it on the yacht). */
 const LEAN_RISE_M = 0.45;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
+const DISPLAYS = Object.freeze(['ecdis', 'radar']);
 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
@@ -72,7 +74,7 @@ function softwareRenderer(renderer) {
 export async function createView3d({ host, entries, lite = false, models: modelsWanted = null }) {
   const scene = await initScene({ host, prefs: { perf: lite ? 'lite' : 'full' } });
   if (!scene || scene.pending) {
-    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, closeUp() { return false; }, binocular: false, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
+    return { failed: true, setSession() {}, setVisible() {}, setDaylight() {}, setConditions() {}, playRecovery() { return Promise.resolve(); }, closeUp() { return false; }, watch() {}, watching: null, binocular: false, look: { yaw: 0, pitch: 0, fov: DEFAULT_FOV }, dispose() {} };
   }
   const { THREE, camera, renderer } = scene;
   scene.vesselAnchor.visible = false;
@@ -771,6 +773,44 @@ export async function createView3d({ host, entries, lite = false, models: models
     return best;
   }
 
+  /** Each display's outline on the window (CSS px, the host's box), for the FPS view's aim (js/main.js). */
+  const rects = { ecdis: { x: 0, y: 0, w: 0, h: 0, on: false }, radar: { x: 0, y: 0, w: 0, h: 0, on: false } };
+  /**
+   * Where the console display `which` is on the window: its bounding box in CSS px of the host, `on`
+   * false when it is not on screen (behind her, the wheelhouse hidden). The same object every call.
+   */
+  function displayRect(which) {
+    const r = rects[which];
+    if (!r) return null;
+    r.on = false;
+    if (!session || !visible || !ownVisual?.cabin?.group.visible || mobCinematic?.active || binocularLook(look)) return r;
+    const m = ownVisual.cabin.instruments.mesh;
+    m.updateWorldMatrix(true, false);
+    const sx = which === 'ecdis' ? -1 : 1, w = host.clientWidth, h = host.clientHeight;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < 4; i++) {
+      const p = m.localToWorld(faceAt[i].set(sx * (i & 1 ? DISPLAY.outer : DISPLAY.inner), i & 2 ? DISPLAY.top : DISPLAY.bottom, 0)).project(camera);
+      if (p.z > 1 || p.z < -1) return r;
+      const px = (p.x + 1) / 2 * w, py = (1 - p.y) / 2 * h;
+      if (px < x0) x0 = px;
+      if (px > x1) x1 = px;
+      if (py < y0) y0 = py;
+      if (py > y1) y1 = py;
+    }
+    if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return r;
+    r.x = x0; r.y = y0; r.w = x1 - x0; r.h = y1 - y0; r.on = true;
+    return r;
+  }
+
+  /** The console display at (x, y) on the window (CSS px of the host): 'ecdis', 'radar', or null. */
+  function displayAt(x, y) {
+    for (const which of DISPLAYS) {
+      const r = displayRect(which);
+      if (r.on && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return which;
+    }
+    return null;
+  }
+
   /**
    * A close-up on one of the console's displays ('ecdis' to port, 'radar' to starboard): she steps up to
    * it and looks square on, the field narrowed until it fills the window. The eye stays LEAN_MIN_M off
@@ -778,7 +818,7 @@ export async function createView3d({ host, entries, lite = false, models: models
    * wheelhouse to look round.
    */
   function closeUp(which) {
-    if (!session || !ownVisual?.cabin || mobCinematic?.active || (which !== 'ecdis' && which !== 'radar')) return false;
+    if (!session || !ownVisual?.cabin || mobCinematic?.active || watchedVisual() || (which !== 'ecdis' && which !== 'radar')) return false;
     const v = ownVisual, m = v.cabin.instruments.mesh;
     const x = which === 'ecdis' ? -FACE_X : FACE_X;
     lean = null;
@@ -809,14 +849,22 @@ export async function createView3d({ host, entries, lite = false, models: models
     return true;
   }
 
+  /** The ship whose bridge the window is from (the instructor's view, `watch`): her visual, or null for own ship's. */
+  function watchedVisual() {
+    if (watched === null) return null;
+    const v = visuals.get(watched);
+    return v && v.mark === mark ? v : null;
+  }
+
   function updateCamera() {
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
       return;
     }
-    const v = ownVisual;
-    if (lean) tmp.copy(lean.at);
-    else tmp.fromArray(v.built.mounts.eye ?? [0, session.own.spec.D + 10, 0]);
+    const away = watchedVisual();
+    const v = away ?? ownVisual;
+    if (lean && !away) tmp.copy(lean.at);
+    else tmp.fromArray(v.built.mounts.eye ?? [0, (v.ship?.spec ?? session.own.spec).D + 10, 0]);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
     camera.rotation.order = 'YXZ';
@@ -837,6 +885,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     restricted: false, lookYaw: 0, lookPitch: 0, lookFov: DEFAULT_FOV, ownVisual: null
   };
   let mobVisual = null;
+  /** The pilot ladder on her side and the pilot (js/pilot3d.js): built when a ladder is first rigged. */
+  let pilotVisual = null, pilotBoatVis = null;
+  const pilotWater = { x: 0, z: 0 };
   let container = null;
   /** A 40 ft box, dented and faded, most of it under water. */
   function buildContainer() {
@@ -848,7 +899,56 @@ export async function createView3d({ host, entries, lite = false, models: models
     root.add(g);
     return g;
   }
+  /** The instructor's drifting objects (js/flotsam.js), one group each by id, built once. */
+  const flotsamVis = new Map();
+  function buildFlotsam(kind) {
+    if (kind === 'container') return buildContainer();
+    const g = new THREE.Group();
+    if (kind === 'raft' || kind === 'sart') {
+      // An inflated life raft (with its SART: the same raft): an orange tube ring and its canopy.
+      const orange = new THREE.MeshStandardMaterial({ color: 0xd2561f, roughness: 0.7 });
+      const tube = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.28, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }));
+      tube.rotation.x = Math.PI / 2;
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
+      canopy.position.y = 0.2;
+      g.add(tube, canopy);
+    } else {
+      // Wreckage: a few dark planks and a hatch board, awash.
+      const wood = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 0.95 });
+      const spots = [[0, 0, 0, 6, 0.3], [1.4, 0.4, 2, 4, -0.6], [-1.2, 0.1, -1.6, 5, 1.1], [0.6, -0.2, -3, 2.5, 0.2]];
+      for (const [x, yy, z, len, rot] of spots) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.25, len), wood);
+        p.position.set(x, yy * 0.2, z); p.rotation.y = rot;
+        g.add(p);
+      }
+    }
+    root.add(g);
+    return g;
+  }
+  let flotsamStamp = 0;
+  const dropFlotsam = (g, id) => {
+    if (g.userData.stamp === flotsamStamp) return;
+    root.remove(g);
+    flotsamVis.delete(id);
+  };
+  function placeFlotsam(list, t, chop) {
+    if (!list?.length && !flotsamVis.size) return;
+    flotsamStamp++;
+    for (let i = 0; i < (list?.length ?? 0); i++) {
+      const o = list[i];
+      let g = flotsamVis.get(o.id);
+      if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
+      g.userData.stamp = flotsamStamp;
+      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
+      g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
+      g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
+    }
+    // Taken out of the sea: gone from the scene.
+    flotsamVis.forEach(dropFlotsam);
+  }
   let mobCinematic = null;
+  /** The id of the ship the instructor sees from (her traffic's), or null: own ship's bridge. */
+  let watched = null;
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
@@ -891,6 +991,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (v.entryId !== eid) setConfiguration(v, eid);
       v.mark = mark;
       place(v, s, f.elapsed, simDt, alpha);
+      if (s.pilotBoat) pilotBoatVis = v;
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
@@ -934,6 +1035,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.offsetN = renderOffset.n;
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
     }
+    // The pilot drill: the ladder the bridge rigged, and the pilot on the boat or on the ladder.
+    const pd = session.pilot;
+    if (pd?.rig || pilotVisual) {
+      pilotVisual ??= createPilotVisual(THREE, root);
+      const bv = pilotBoatVis?.mark === mark ? pilotBoatVis : null;
+      if (pd.man) { pilotWater.x = worldX(pd.man.e); pilotWater.z = worldZ(pd.man.n); }
+      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null);
+    }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
     if (container) container.visible = !!hz;
@@ -943,11 +1052,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
+    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop);
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
-    const outside = !!mobCinematic?.active;
-    ownVisual.built.group.visible = outside || !ownVisual.decked;
+    // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
+    const outside = !!mobCinematic?.active || !!watchedVisual();
+    // (The VTS's shore seat has no ship of her own: only the bridge she looks from is drawn.)
+    ownVisual.built.group.visible = !session.shore && (outside || !ownVisual.decked);
     ownVisual.near.group.visible = !outside;
     ownVisual.cabin.group.visible = !outside && !binocularLook(look);
     if (!outside) ownVisual.near.setDaylight(dayMix);
@@ -1718,6 +1830,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     agentProxies.clear();
     agentList.length = 0;
     owners.length = 0;
+    pilotVisual?.dispose();
+    pilotVisual = null; pilotBoatVis = null;
     if (ownVisual) disposeVisual(ownVisual);
     ownVisual = null;
   }
@@ -1777,6 +1891,20 @@ export async function createView3d({ host, entries, lite = false, models: models
       return { active: lamps3d.activeCount, ownLit: lamps3d.ownLit };
     },
     get mobCinematic() { return mobCinematic; },
+    /** The id of the ship the window is from (the instructor's view), when she is in sight; else null. */
+    get watching() { return watchedVisual() ? watched : null; },
+    /** The pilot drill in the window (for tests): {ladder, man} shown, and the pilot's parent ('own', 'boat', 'sea'). */
+    get pilot() {
+      if (!pilotVisual) return null;
+      const m = pilotVisual.man, at = !m.visible ? null : m.parent === ownVisual?.holder ? 'own' : m.parent === root ? 'sea' : 'boat';
+      return { ladder: pilotVisual.ladder.visible && !!pilotVisual.ladder.parent, man: at, ladderObj: pilotVisual.ladder };
+    },
+    /** The window from the bridge of traffic ship `id` (the instructor's view of a trainee's), or null: own ship's. */
+    watch(id) {
+      watched = id ?? null;
+      lean = null;
+      if (session) updateCamera();
+    },
     get renderOffset() { return { e: renderOffset.e, n: renderOffset.n }; },
     get horizon() {
       return {
@@ -1799,6 +1927,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     setSession(s) {
       mobCinematic?.cancel();
       lean = null;
+      watched = null;
       finishTerrainFade();
       deferRev = -1;
       deferSince = -1;
@@ -1831,6 +1960,14 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     setConsoleFeed(fn) { consoleFeed = fn; },
     closeUp,
+    displayRect,
+    displayAt,
+    /** Back from a console's close-up to where she stood, the field as wide as at the start. */
+    stepBack() {
+      lean = null;
+      look.fov = 48;
+      if (session) updateCamera();
+    },
     /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
     get binocular() { return !this.failed && binocularLook(look); },
     /** The console display painted in detail ('ecdis', 'radar'), or none. */

@@ -8,7 +8,9 @@ import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { NM, KN } from '../js/colreg/sim-core.js';
 import { createSeats } from '../js/net/seats.js';
-import { createWorld, MAX_TARGETS, TARGET_TYPES, TARGET_SPACING_M, targetMaxKn } from '../js/net/world.js';
+import { createWorld, MAX_TARGETS, TARGET_TYPES, TARGET_SIGNALS, TARGET_SLOW_KN, TARGET_SPACING_M, targetMaxKn } from '../js/net/world.js';
+import { colregEntryId } from '../js/colreg/sim-core.js';
+import { encodePose, decodePose } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createOverview } from '../js/net/overview.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -71,6 +73,29 @@ test('targets: not on land, in shallow water, on another ship, of an unknown typ
   }
   assert.equal(placed, MAX_TARGETS);
   assert.match(w.addTarget({ ...ok, n: start.n - 3 * NM }).why, /At most 8 targets/);
+});
+
+test('targets: her signals by her type (NUC, RAM, CBD, towing, fishing), her lights with them, slow when not under command', () => {
+  const { w, start } = world();
+  for (const type of TARGET_TYPES) assert.ok(TARGET_SIGNALS[type]?.length >= 1, type);
+  const at = (k) => ({ e: start.e + (k - 1) * 0.3 * NM, n: start.n + 1.5 * NM, course: 180 });
+  // Her own by default: a trawler trawls.
+  const tr = w.addTarget({ type: 'trawler', ...at(0), kn: 3 });
+  assert.ok(tr.ok, tr.why);
+  assert.equal(tr.ship.status, 'trawling');
+  // Not under command: her lights, and no more than 5 kn.
+  assert.match(w.addTarget({ type: 'bulk', status: 'nuc', ...at(1), kn: 12 }).why, new RegExp(`0 to ${TARGET_SLOW_KN} kn`));
+  const nuc = w.addTarget({ type: 'bulk', status: 'nuc', ...at(1), kn: 4 });
+  assert.ok(nuc.ok, nuc.why);
+  assert.deepEqual([nuc.ship.status, nuc.ship.entryId], ['nuc', colregEntryId(nuc.ship.spec, 'nuc')]);
+  assert.match(w.steerTarget(nuc.ship.id, { course: 90, kn: 10 }).why, /0 to 5 kn/);
+  const cbd = w.addTarget({ type: 'tanker', status: 'cbd', ...at(2), kn: 12 });
+  assert.deepEqual([cbd.ok, cbd.ship?.entryId], [true, 'constrained-by-draught']);
+  // Not hers to show.
+  assert.match(w.addTarget({ type: 'sailboat', status: 'nuc', ...at(3), kn: 4 }).why, /does not show that/);
+  assert.match(w.addTarget({ type: 'ferry', status: 'cbd', ...at(3), kn: 4 }).why, /does not show that/);
+  // On the wire as in the traffic: the stations see her signals.
+  assert.deepEqual([nuc.ship, cbd.ship].map((s) => decodePose(encodePose(s)).status), ['nuc', 'cbd']);
 });
 
 test('targets: steered, she turns and slows as a ship does; moved, she is where she was put; removed, the stations hear she is gone', () => {

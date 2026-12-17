@@ -15,6 +15,7 @@ import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
 import { encodePose, encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
 import { createWireFrame } from './frame.js';
+import { createFlotsam, encodeFlotsam } from '../flotsam.js';
 import { BUBBLE_GUIDE, createBubbles } from './bubbles.js';
 import { STALE_S } from './mirror.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
@@ -49,12 +50,27 @@ export const OFFSHORE_M = NM;
  */
 export const MAX_TARGETS = 8, TARGET_SPACING_M = 0.2 * NM;
 export const TARGET_TYPES = Object.freeze(['container', 'bulk', 'tanker', 'coaster', 'ferry', 'tug', 'trawler', 'sailboat', 'motorboat']);
-/** A target's top speed (kn): her type's fastest, and a little more. */
-export const targetMaxKn = (type) => Math.ceil((SHIP_TYPES[type]?.speed?.[1] ?? 0) * 1.25);
+/**
+ * The signals (lights and shapes, the AIS status) a target can show, by her type: her own first, then
+ * not under command, restricted in her ability to manoeuvre, and constrained by her draught for a deep one.
+ */
+export const TARGET_SIGNALS = Object.freeze({
+  container: ['underway', 'nuc', 'ram', 'cbd'], bulk: ['underway', 'nuc', 'ram', 'cbd'], tanker: ['underway', 'nuc', 'ram', 'cbd'],
+  coaster: ['underway', 'nuc', 'ram'], ferry: ['underway', 'nuc', 'ram'], tug: ['underway', 'towing', 'nuc', 'ram'],
+  trawler: ['trawling', 'fishing', 'nuc'], sailboat: ['sailing'], motorboat: ['underway', 'nuc']
+});
+const SIGNAL_LABELS = Object.freeze({
+  underway: 'Under way', towing: 'Towing', trawling: 'Trawling', fishing: 'Fishing, not trawling', sailing: 'Sailing',
+  nuc: 'Not under command (NUC)', ram: 'Restricted (RAM)', cbd: 'Constrained by draught (CBD)'
+});
+/** A target's signals as the instructor reads them. */
+export const signalLabel = (status) => SIGNAL_LABELS[status] ?? status;
+/** Not under command or restricted, a target makes no more than this (kn), as one in the traffic. */
+export const TARGET_SLOW_KN = 5;
+/** A target's top speed (kn): her type's fastest, and a little more; not under command or restricted, slow. */
+export const targetMaxKn = (type, status) => (status === 'nuc' || status === 'ram' ? TARGET_SLOW_KN : Math.ceil((SHIP_TYPES[type]?.speed?.[1] ?? 0) * 1.25));
 /** A target type as the instructor reads it. */
 export const targetLabel = (type) => SHIP_TYPES[type]?.label ?? type;
-/** A target's status by her type: a trawler trawls and a sailing vessel sails (their lights and shapes). */
-const TARGET_STATUS = Object.freeze({ trawler: 'trawling', sailboat: 'sailing' });
 /** A target's track runs this far ahead of her (m): she keeps on it the whole exercise. */
 const TARGET_RUN_M = 60000;
 /** A ship the host steers for her trainee keeps to the traffic lane she is in, at no more than this. */
@@ -110,6 +126,8 @@ function keepAfloat(ship) {
  */
 export function createWorld({ area, seed, density = 'moderate', drill = 1, seats, frame = createWireFrame() }) {
   const scenario = area.scenario;
+  // The instructor's drifting objects: afloat wherever it is not land.
+  const flotsam = createFlotsam({ water: (e, n) => !scenario.isLand(e, n) });
   const rho = area.waterDensity ?? scenario.waterDensity ?? RHO_SW;
   // The traffic is placed for a ship at the area's start, as a single-ship exercise places it.
   const refSpec = makeShipSpec('container', mulberry32(seed ^ 0x51f15e), { L: OWN_SHIPS.container.L, name: 'Own ship' });
@@ -263,9 +281,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     s.avoid = null;
   }
   /** A target's course (°) and speed (kn), or a word why not. */
-  function targetOrder(type, course, kn) {
+  function targetOrder(type, course, kn, status) {
     if (!Number.isFinite(course) || course < 0 || course >= 360) return 'Give a course from 0 to 359°.';
-    const max = targetMaxKn(type);
+    const max = targetMaxKn(type, status);
     if (!Number.isFinite(kn) || kn < 0 || kn > max) return `Give a speed from 0 to ${max} kn for her.`;
     return null;
   }
@@ -342,6 +360,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     remove: inner.remove,
     get time() { return inner.time; },
     step(dt, own = null, overtaking = null) {
+      // (The wind and current where the instructor is: his ship's, or the shore's.)
+      const env = (host?.own ?? own)?.env;
+      flotsam.step(dt, { current: env?.current ?? scenario.current ?? null, windFrom: env?.windFrom ?? 0, windKn: env?.windKn ?? 0 });
       for (const ship of helmed.values()) reckon(ship, dt);
       for (const s of targets.values()) { s.held.e = s.e; s.held.n = s.n; }
       inner.step(dt, own, overtaking);
@@ -425,7 +446,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
      * What the host's session carries into its new frame besides her own ship and the traffic's (sim.js
      * `rebase`): the seats' starts, the seats' and targets' ships wherever they are, and the reference ship.
      */
-    rebaseRoots: () => [ref, seats.list, [...helmed.values()], [...targets.values()], seatShips],
+    rebaseRoots: () => [ref, seats.list, [...helmed.values()], [...targets.values()], seatShips, flotsam.list],
+    /** The instructor's drifting objects (js/flotsam.js): the list itself, in the host's frame. */
+    get flotsam() { return flotsam.list; },
+    /** A drifting object in at (e, n): {ok, obj} or {ok: false, why}. Clear of every ship. */
+    addObject(o) {
+      const ships = [...inner.ships.filter((s) => s.alive !== false), ...(host ? [host.own] : [])];
+      return flotsam.add(o ?? {}, ships);
+    },
+    removeObject: (id) => flotsam.remove(id),
     setHostShip(seat, own) {
       host = { seat, own };
       own.seat = seat.seat;
@@ -457,13 +486,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
      * Puts a target ship in the traffic at (e, n) on `course` (°) at `kn`. Returns {ok, ship} or {ok: false,
      * why} (a sentence for the instructor).
      */
-    addTarget({ type, e, n, course, kn }) {
+    addTarget({ type, e, n, course, kn, status }) {
       if (!TARGET_TYPES.includes(type)) return { ok: false, why: 'No such target type.' };
-      const why = targetOrder(type, course, kn);
+      status ??= TARGET_SIGNALS[type][0];
+      if (!TARGET_SIGNALS[type].includes(status)) return { ok: false, why: `A ${targetLabel(type).toLowerCase()} does not show that.` };
+      const why = targetOrder(type, course, kn, status);
       if (why) return { ok: false, why };
       if (world.targets().length >= MAX_TARGETS) return { ok: false, why: `At most ${MAX_TARGETS} targets at once: take one out first.` };
       if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
-      const s = entity(type, targetRng, { status: TARGET_STATUS[type] ?? 'underway', mode: 'route', loop: 'once', route: [[e, n], [e, n + 1]], speedKn: kn, heading: course });
+      const s = entity(type, targetRng, { status, mode: 'route', loop: 'once', route: [[e, n], [e, n + 1]], speedKn: kn, heading: course });
       if (!afloatAt(s.spec, s)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
       if (!clearOf(s, TARGET_SPACING_M, null, START_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship (0.5 NM from a trainee\'s, 0.2 NM from the rest).' };
       setTrack(s, course, kn);
@@ -480,7 +511,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     steerTarget(id, { course, kn }) {
       const s = targets.get(id);
       if (!s || s.alive === false) return { ok: false, why: 'That target has left the exercise.' };
-      const why = targetOrder(s.spec.type, course, kn);
+      const why = targetOrder(s.spec.type, course, kn, s.status);
       if (why) return { ok: false, why };
       setTrack(s, course, kn);
       return { ok: true, ship: s };
@@ -496,6 +527,29 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       s.e = e; s.n = n;
       setTrack(s, s.course, s.cruiseSpeed / KN);
       return { ok: true, ship: s };
+    },
+    /**
+     * The instructor moves a seat's ship (the instructor's own too) to `pose` ({e, n, heading, speed,
+     * telegraph}): afloat there and clear of every other vessel, as a target is placed. `revive`: her run
+     * was over (a respawn): her seat sails again, under way. Returns {ok, state} (the take's state for her
+     * station; null for the instructor's own, moved on her own session) or {ok: false, why}.
+     */
+    moveSeat(seat, pose, { revive = false } = {}) {
+      const ownShip = host?.seat === seat ? host.own : null;
+      const ship = ownShip ?? helmed.get(seat.seat);
+      if (!ship) return { ok: false, why: `${seat.name} is not in the exercise.` };
+      if (![pose.e, pose.n, pose.heading].every(Number.isFinite)) return { ok: false, why: 'Choose a spot on the overview.' };
+      if (!afloatAt(ship.spec, pose)) return { ok: false, why: 'Not there: that is land or water too shallow for her.' };
+      if (!clearOf(pose, TARGET_SPACING_M, ship, START_SPACING_M)) return { ok: false, why: 'Not there: too close to another ship (0.5 NM from a trainee\'s, 0.2 NM from the rest).' };
+      if (revive) {
+        seat.state = 'human';
+        ship.status = 'underway';
+        ship.entryId = colregEntryId(ship.spec, 'underway');
+      }
+      if (ownShip) return { ok: true, state: null };
+      Object.assign(ship, { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? ship.speed, rot: 0, drift: [0, 0] });
+      if (Number.isInteger(pose.telegraph)) ship.telegraph = pose.telegraph;
+      return { ok: true, state: world.take(seat) };
     },
     /** A target out of the exercise. */
     removeTarget(id) {
@@ -598,7 +652,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
       let ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
       if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: [] })).length);
-      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out) });
+      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out), o: flotsam.list.length ? encodeFlotsam(flotsam.list.map(frame.out)) : undefined });
     },
     /** The bubbles of the people's ships as the traffic was last topped up (null where there are none). */
     get bubbles() { return bubbles; },

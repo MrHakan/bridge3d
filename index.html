@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.36.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.47.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.36.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.47.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -84,7 +84,7 @@
       <button type="button" data-layout-btn="bridge" aria-pressed="true" title="Window, ECDIS, radar and conning (1)">Bridge</button>
       <button type="button" data-layout-btn="ecdis" aria-pressed="false" title="ECDIS full screen (2)">ECDIS</button>
       <button type="button" data-layout-btn="radar" aria-pressed="false" title="Radar full screen (3)">Radar</button>
-      <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge window full screen (4)">Window</button>
+      <button type="button" data-layout-btn="window" aria-pressed="false" title="Bridge view: mouse look, click a console to use it (4)">FPS</button>
       <button type="button" data-layout-btn="gmdss" aria-pressed="false" title="GMDSS station: Inmarsat-C, NAVTEX and VHF DSC (6)">GMDSS <span id="gmdss-pip" class="gmdss-pip" hidden></span></button>
       <button type="button" data-layout-btn="instructor" aria-pressed="false" title="Instructor station: every ship, the weather, a man overboard, the debriefs (5)" hidden>Instructor</button>
     </nav>
@@ -120,6 +120,10 @@
   <main id="stations" data-layout="bridge">
     <section id="window-panel" class="panel" aria-label="Bridge window">
       <div id="view3d" class="view3d"></div>
+      <div id="fps-aim" class="fps-aim" hidden aria-hidden="true"><span id="fps-aim-name" class="fps-aim-name"></span></div>
+      <div id="fps-cross" class="fps-cross" hidden aria-hidden="true"></div>
+      <div id="fps-focus" class="fps-focus" hidden><span id="fps-focus-name"></span><button type="button" id="fps-back" title="Back to the view (Esc)">Back</button></div>
+      <div id="pov-bar" class="pov-bar" hidden><span id="pov-name"></span><button type="button" id="pov-back" title="Back to your own bridge and the instructor station (Esc)">Back</button></div>
       <div id="bino" class="bino" hidden aria-hidden="true">
         <div class="bino-scale"></div>
         <output id="bino-brg" class="bino-brg">—</output>
@@ -298,6 +302,7 @@
       <div class="telegraph-block">
         <span class="clabel">Engine <b id="c-engine">Stop</b></span>
         <div id="telegraph" class="telegraph" role="group" aria-label="Engine telegraph"></div>
+        <div id="tg-lever" class="tg-lever" aria-hidden="true" title="Telegraph handle: press, pull astern or ahead, let go"></div>
         <div class="engine-io" aria-label="Engine order and output">
           <div class="eio"><span>ORDER</span><i class="eio-bar"><i id="eng-order-bar"></i></i><b id="eng-order">0%</b></div>
           <div class="eio"><span>OUTPUT</span><i class="eio-bar"><i id="eng-out-bar"></i></i><b id="eng-out">0%</b></div>
@@ -356,6 +361,18 @@
           <span id="warp-ask-text"></span>
           <button type="button" data-warp-answer="yes">Agree</button>
           <button type="button" data-warp-answer="no">Refuse</button>
+        </div>
+        <div id="ladder" class="ladder" role="group" aria-label="Pilot ladder" hidden>
+          <span id="ladder-ask" class="ladder-ask"></span>
+          <span class="ladder-side">
+            <button type="button" data-ladder-side="-1" aria-pressed="false">Port</button>
+            <button type="button" data-ladder-side="1" aria-pressed="false">Stbd</button>
+          </span>
+          <select id="ladder-height" aria-label="Its foot above the water"></select>
+          <select id="ladder-arr" aria-label="Arrangement"></select>
+          <button type="button" id="ladder-rig">Rig</button>
+          <button type="button" id="ladder-in" title="Take the ladder in">In</button>
+          <span id="ladder-note" class="ladder-note"></span>
         </div>
         <div class="condition-btns">
           <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
@@ -458,11 +475,18 @@
           </div>
           <form id="ov-target" class="ov-target-grid">
             <label><span>Type</span><select name="type"></select></label>
+            <label><span>Signals</span><select name="status"></select></label>
             <label><span>Course °</span><input name="course" type="number" min="0" max="359" step="1" value="0" required></label>
             <label><span>Speed kn</span><input name="kn" type="number" min="0" max="40" step="0.5" value="10" required></label>
             <button type="submit">Place a target</button>
+            <button type="button" id="ov-fleet" title="Four trawlers on this course, trawling and fishing; then click the overview">Fishing fleet</button>
           </form>
           <ul id="ov-targets" class="ov-target-list"></ul>
+          <form id="ov-object" class="ov-target-grid">
+            <label><span>Object</span><select name="kind"></select></label>
+            <button type="submit" title="Then click the overview where it should drift from">Put in the sea</button>
+          </form>
+          <ul id="ov-objects" class="ov-target-list"></ul>
         </section>
         <section class="ov-block ov-end" aria-label="End of the exercise">
           <div class="ov-block-head">
@@ -484,6 +508,7 @@
       <header class="vhf-head"><h3>VHF · exercise channel</h3><button type="button" id="vhf-close" aria-label="Close the VHF">×</button></header>
       <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
       <form id="vhf-form" class="vhf-form">
+        <select id="vhf-marker" aria-label="VTS message marker" hidden></select>
         <select id="vhf-phrase" aria-label="SMCP phrase"></select>
         <input id="vhf-text" type="text" maxlength="240" autocomplete="off" placeholder="Your call" aria-label="Your call">
         <button type="submit" id="vhf-send" class="primary">Send</button>
@@ -613,6 +638,8 @@
         <div class="play-net">
           <label data-net hidden>Connection <select name="net"></select></label>
           <label data-join hidden>Exercise code <input name="room" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5" pattern="[A-Za-z0-9]{4,5}" placeholder="ABCDE"></label>
+          <label data-host hidden title="The instructor runs the exercise from a ship of his own, or as the VTS: a shore station with the traffic picture and the VHF, no ship">Take part as <select name="hostas"><option value="ship">Instructor, with a ship</option><option value="vts">VTS (shore, no ship)</option></select></label>
+          <label data-host-vts hidden title="The service the VTS gives (IMO A.1158(32)): the message markers it may use on the air">VTS service <select name="vtslevel"><option value="ins">Information</option><option value="nas" selected>Navigational assistance</option><option value="tos">Traffic organisation</option></select></label>
           <label data-join hidden title="Come aboard a ship already in the exercise as her helmsman or her officer of the watch">Join as <select name="crew"><option value="">Master of my own ship</option><option value="helm">Helmsman</option><option value="oow">Officer of the watch</option></select></label>
           <label data-net hidden>Ship's name <input name="name" autocomplete="off" maxlength="20" placeholder="for AIS"></label>
         </div>

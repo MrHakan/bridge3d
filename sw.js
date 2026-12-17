@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.36.0';
+const APP_VERSION = '0.47.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -99,6 +99,10 @@ const APP_SHELL = [
   './js/lamp.js',
   './js/lamp3d.js',
   './js/pilot.js',
+  './js/pilot3d.js',
+  './js/pilot-path.js',
+  './js/flotsam.js',
+  './js/telegraph-lever.js',
   './js/ais.js',
   './js/arpa.js',
   './js/target-symbols.js',
@@ -108,6 +112,7 @@ const APP_SHELL = [
   './js/net/frame.js',
   './js/net/mirror.js',
   './js/net/clock.js',
+  './js/net/vts-seat.js',
   './js/net/seats.js',
   './js/net/crew.js',
   './js/net/world.js',
