@@ -32,6 +32,54 @@ const round = (v, k = 1) => Math.round(v / k) * k;
 const flat = (ring) => ring.map((v) => Math.round(v));
 /** [e0, n0, e1, n1, …] in reverse point order. */
 
+/* ── Chart objects ──────────────────────────────────────────────────────
+   OSM seamark type → [the area JSON's `objects` key, its S-57 class, its geometry]. */
+export const CHART_OBJECTS = Object.freeze({
+  cable_submarine: ['cables', 'CBLSUB', 'line'],
+  cable_area: ['cableAreas', 'CBLARE', 'area'],
+  pipeline_submarine: ['pipelines', 'PIPSOL', 'line'],
+  restricted_area: ['restricted', 'RESARE', 'area'],
+  inshore_traffic_zone: ['itz', 'ISTZNE', 'area'],
+  dredged_area: ['dredged', 'DRGARE', 'area'],
+  fairway: ['fairways', 'FAIRWY', 'area'],
+  marine_farm: ['farms', 'MARCUL', 'area'],
+  pilot_boarding: ['pilots', 'PILBOP', 'point'],
+  obstruction: ['obstructions', 'OBSTRN', 'point']
+});
+const tagList = (v) => (v ? v.split(';').map((s) => s.trim().replace(/_/g, ' ')).filter(Boolean) : []);
+const tagNumber = (v) => (v != null && Number.isFinite(Number.parseFloat(v)) ? Number.parseFloat(v) : null);
+/** One seamark into `objects`: a line or a closed area with a point of it inside the chart, or a point inside it. */
+function chartObject(objects, el, t, type, { line, centreOf, inside, nameOf }) {
+  const [key, , shape] = CHART_OBJECTS[type];
+  const k = `seamark:${type}`, name = nameOf(t);
+  const category = tagList(t[`${k}:category`]);
+  const extra = {};
+  if (category.length) extra.category = category;
+  if (type === 'pipeline_submarine') { const p = tagList(t[`${k}:product`] ?? t[`${k}:substance`]); if (p.length) extra.product = p; }
+  if (type === 'restricted_area' || type === 'marine_farm') { const r = tagList(t['seamark:restricted_area:restriction']); if (r.length) extra.restriction = r; }
+  if (type === 'pilot_boarding' && t[`${k}:channel`]) extra.channel = t[`${k}:channel`];
+  for (const d of ['minimum_depth', 'depth', 'valsou']) {
+    const v = tagNumber(t[`${k}:${d}`]);
+    if (v !== null) { extra.depth = v; break; }
+  }
+  if (shape === 'point') {
+    const at = centreOf(el);
+    if (!inside(at)) return;
+    const [e, n] = at.map(Math.round);
+    objects[key].push({ name, e, n, ...extra });
+    return;
+  }
+  // Relations (multipolygons) carry their geometry on their members: left out.
+  if (!el.geometry || el.geometry.length < 2) return;
+  const pts = line(el);
+  let any = false;
+  for (let i = 0; i < pts.length && !any; i += 2) any = inside([pts[i], pts[i + 1]]);
+  if (!any) return;
+  if (shape === 'line') { objects[key].push({ name, line: pts, ...extra }); return; }
+  const g = el.geometry, closed = g.length >= 4 && g[0].lat === g.at(-1).lat && g[0].lon === g.at(-1).lon;
+  if (closed) objects[key].push({ name, ring: pts.slice(0, -2), ...extra });
+}
+
 /* ── Shared chart stage ─────────────────────────────────────────────────
    Input: a 25 m node grid with `seabed` (m; negative under water) and `land`
    (signed distance in metres, negative on land). Output: the chart JSON. */
@@ -758,11 +806,13 @@ function buildStrait(src, cfg) {
   const nameOf = (t) => t['seamark:name'] && !/^(adsız|unknown)$/i.test(t['seamark:name']) ? t['seamark:name'] : (t.name ?? null);
   const lights = [], buoys = [], beacons = [], wrecks = [], anchorages = [];
   const tss = { zones: [], boundaries: [], lanes: [], lines: [] };
+  const objects = Object.fromEntries(Object.values(CHART_OBJECTS).map(([key]) => [key, []]));
   for (const el of seamarks) {
     const t = el.tags ?? {};
     const type = t['seamark:type'];
     const at = centreOf(el);
     if (!type) continue;
+    if (CHART_OBJECTS[type]) { chartObject(objects, el, t, type, { line, centreOf, inside, nameOf }); continue; }
     if (type.startsWith('separation_') || type === 'recommended_track') {
       if (!el.geometry || cfg.tss !== 'charted') continue;
       const pts = line(el);
@@ -902,6 +952,11 @@ function buildStrait(src, cfg) {
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
     lights, buoys, beacons, wrecks, anchorages, ...(cautions.length ? { cautions } : {}), ...(cfg.mid ? { mid: cfg.mid } : {}), landmarks, tss, bridges, axis
   };
+  // The other chart objects OSM's seamarks carry (cables, pipelines, restricted areas, pilot boarding places…):
+  // only the kinds there are some of.
+  const found = Object.fromEntries(Object.entries(objects).filter(([, v]) => v.length));
+  if (Object.keys(found).length) json.objects = found;
+  for (const [k, v] of Object.entries(found)) console.log(`${id}: ${v.length} ${k}`);
   write(id, json, runtimeGrid({ grid, seabed, step }, cfg.gridFactor));
 }
 

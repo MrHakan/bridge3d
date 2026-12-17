@@ -38,7 +38,10 @@ export const CATEGORY_LABEL = Object.freeze({ base: 'IMO BASE', standard: 'IMO S
 export const LAYER_CATEGORY = Object.freeze({
   depthAreas: 'base', land: 'base', coastline: 'base', safetyContour: 'base', dangers: 'base',
   aids: 'standard', bridges: 'standard', anchorages: 'standard', cautions: 'standard', lights: 'standard', tss: 'standard',
-  contours: 'all', soundings: 'all', lightDescriptions: 'all', names: 'all', graticule: 'all'
+  // Chart objects from the seamarks (data/areas/*.json `objects`): IMO's Standard Display has the prohibited and
+  // restricted areas, the limits of fairways and channels and the routeing; cables and pipelines are Other (ALL).
+  restricted: 'standard', routeing: 'standard', pilots: 'standard', obstructions: 'standard',
+  contours: 'all', soundings: 'all', cables: 'all', lightDescriptions: 'all', names: 'all', graticule: 'all'
 });
 
 export function layerVisible(layer, settings) {
