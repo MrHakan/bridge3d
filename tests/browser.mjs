@@ -3864,6 +3864,47 @@ try {
     assert.equal(await page.isDisabled('#helm'), false);
   });
 
+  await step('rewind: back 3 minutes from the debrief, the run as it stood then, the conn hers again; both runs in the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=training`);
+    await ready(page);
+    // A watch: slow ahead, 5° to starboard for half a minute; where she and the traffic were at 3 min 40 s kept.
+    const kept = await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.paused = true;
+      const run = (until) => { while (s.time < until - 1e-9 && !s.result) s.step(); };
+      s.setTelegraph(1);
+      run(60); s.setHelm(5); run(90); s.setHelm(0);
+      run(220);
+      const at = JSON.stringify([s.own.e, s.own.n, s.own.heading, s.traffic.ships.map((t) => [t.id, t.e, t.n])]);
+      run(400);
+      return { at, end: s.time, result: s.result?.kind ?? null, inputs: s.inputs.log.length };
+    });
+    assert.deepEqual([kept.end, kept.result], [400, null]);
+    assert.ok(kept.inputs < 40, `${kept.inputs} inputs logged`);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open] #btn-rewind:not([hidden])');
+    assert.equal(await page.textContent('#btn-rewind'), 'Rewind 3 min');
+    assert.equal(await page.isHidden('#runs-sec'), true);
+    await page.click('#btn-rewind');
+    await page.waitForFunction(() => bridge3d.session?.branchAt === 220, null, { timeout: T(20000) });
+    const now = await page.evaluate(() => {
+      const s = bridge3d.session;
+      return { at: JSON.stringify([s.own.e, s.own.n, s.own.heading, s.traffic.ships.map((t) => [t.id, t.e, t.n])]), paused: s.paused, phase: document.documentElement.dataset.phase, runs: s.runs.length, debrief: document.querySelector('#result').open };
+    });
+    assert.equal(now.at, kept.at, 'she and every ship where they were');
+    assert.deepEqual([now.paused, now.phase, now.runs, now.debrief], [true, 'run', 1, false]);
+    assert.match(await page.textContent('#status'), /Rewound to 00:03:40, paused/);
+    // Another order from there: the debrief has both runs, and their tracks.
+    await page.evaluate(() => { const s = bridge3d.session; s.setHelm(-10); while (s.time < 330 && !s.result) s.step(); });
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open] #runs-sec:not([hidden])');
+    assert.equal(await page.locator('#runs tbody tr').count(), 2);
+    assert.match(await page.textContent('#runs tbody tr >> nth=0'), /First run\s*Under way/);
+    assert.match(await page.textContent('#runs tbody tr >> nth=1'), /This run, from 00:03:40/);
+    await shot(page, 'rewind-debrief.png');
+    await page.keyboard.press('Escape');
+  });
+
   await step('keys after a mouse click, the palette for both displays, a link with unknown options', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=abc&visibility=foggy&precip=snow&no3d=1`);
     await ready(page);

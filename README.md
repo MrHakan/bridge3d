@@ -787,6 +787,16 @@ A-I/12 asks of simulator training.
   the run: scrub the timeline, play it back, or jump to an alert, the closest
   approach, the least clearance or the end. **Run again** repeats the run with
   the same seed.
+- **Rewind.** In a single-player run, **Rewind 3 min** in the debrief takes
+  the run back three minutes before its end (or before now) and gives you the
+  conn there, paused. The run is made again from its seed with every order
+  and action the bridge gave up to that moment (`js/rewind.js`), so she, the
+  traffic, the judges and the record stand exactly as they stood. The run
+  before is kept: the debrief lists each run with how it ended and its
+  closest ship, and the replay draws the earlier tracks under this one, each
+  ending at a cross. Not in multiplayer, where the other ships run on the
+  host's clock, nor in the Mediterranean passage, whose chart tiles come over
+  the network as she nears them.
 - **VDR and bell book.** In the debrief, **Export VDR (JSON)** saves the run
   the way a voyage data recorder would keep it, in UTC: position, heading, STW
   and SOG, helm order and rudder, steering mode, engine order, UKC, the ships
@@ -1163,6 +1173,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/sim.js` | Session: fixed 0.25 s steps, own ship, traffic, results, the run's recording (no DOM) |
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
+| `js/rewind.js` | Rewind: the bridge's inputs logged, and a run made again from its seed up to a moment (no DOM) |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
