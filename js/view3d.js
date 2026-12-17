@@ -940,7 +940,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   function buildFlotsam(kind) {
     if (kind === 'container') return buildContainer();
     const g = new THREE.Group();
-    if (kind === 'raft' || kind === 'sart') {
+    if (kind === 'raft' || kind === 'sart' || kind === 'aissart') {
       // An inflated life raft (with its SART: the same raft): an orange tube ring and its canopy.
       const orange = new THREE.MeshStandardMaterial({ color: 0xd2561f, roughness: 0.7 });
       const tube = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.28, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }));
@@ -1040,7 +1040,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       let g = flotsamVis.get(o.id);
       if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
-      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
+      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' || o.kind === 'aissart' ? 0.4 : o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
       if (g.userData.light) {
         // Al.Bu.Y; the glow by night only (by day the lantern alone).
         const lit = ewmbLight(t, o.id * 0.37) ?? '';

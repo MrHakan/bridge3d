@@ -70,7 +70,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.60.0';
+export const APP_VERSION = '0.61.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1916,6 +1916,10 @@ function conditions(session, targets) {
     // The alert follows the track, also once it is shown as the AIS target it is paired with.
     if (t.announce) {
       out.push({ id: `new-tt${t.kind === 'tt' ? t.number : t.tt}`, level: 'warning', text: `New target ${name} acquired automatically, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
+    }
+    // An AIS-SART received: survivors within VHF reach. A warning while it is received.
+    if (t.sart && t.state !== 'lost') {
+      out.push({ id: `sart-${t.mmsi}`, level: 'warning', text: `AIS-SART active: MMSI ${t.mmsi}, brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });
     }
     if (t.state === 'lost' && (t.kind === 'tt' || t.activated)) {
       out.push({ id: `lost-${t.id}`, level: 'warning', text: `Lost target ${name}: last seen brg ${pad3(t.bearing)}° ${(t.range / NM).toFixed(2)} NM` });

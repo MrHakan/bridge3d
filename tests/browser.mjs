@@ -1524,6 +1524,11 @@ try {
       await host.evaluate((p) => { const a = bridge3d.overview.toWorld(p.x, p.y); return bridge3d.net.host.object('add', { kind: 'sart', e: a.e, n: a.n }); }, spot2);
       await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'sart'), null, { timeout: T(15000) });
       await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
+      // One with an AIS-SART: on her bridge too (on her AIS once it reports: tests/ais-sart.test.mjs).
+      assert.ok(await host.evaluate(() => [...document.querySelectorAll('#ov-object select[name="kind"] option')].some((o) => o.value === 'aissart')));
+      await host.evaluate((p) => { const a = bridge3d.overview.toWorld(p.x, p.y); return bridge3d.net.host.object('add', { kind: 'aissart', e: a.e, n: a.n }); }, spot2);
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'aissart'), null, { timeout: T(15000) });
+      await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
       // A wreck with its emergency wreck marking buoy, from the list: both on her bridge, fixed.
       await host.selectOption('#ov-object select[name="kind"]', 'marked');
       await host.click('#ov-object button[type="submit"]');

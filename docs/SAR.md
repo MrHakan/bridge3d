@@ -48,6 +48,19 @@ moves with the vector sum of the total water current and its leeway (Vol. II 4.4
 step it uses the current where the datum is at the step's middle, because the exercise's currents vary
 along a strait.
 
+## AIS-SART
+
+`js/flotsam.js` (`aissart`) and `js/ais.js` follow IEC 61097-14 and ITU-R M.1371. Once a minute, an
+AIS-SART sends a burst of position reports (message 1). The navigational status is 14,
+"AIS-SART active", and the safety text (message 14) is SART ACTIVE. Its MMSI is 970 followed by a
+two-digit maker's number and a four-digit sequence (ITU-R M.585); the exercise uses maker 01.
+Course and speed come from its own GNSS. The exercise takes them from the last minute's drift.
+IAMSAR Vol. III (2016) Section 4 lists it beside the radar SART as one of the SOLAS survival craft
+locating devices, and asks that a ship which receives one report it to the nearest RCC. The
+symbol is a circle with a cross inside (IMO SN.1/Circ.243/Rev.2). Its antenna is about 1 m above the
+water. **The exercise's guide** works out the reach the same way as for any AIS:
+2.5 × (√ own antenna height + √ 1 m) NM.
+
 ## Probable error and the area
 
 - **Drift error (De).** The drift distance times a confidence factor: 0.3, or 0.125 when the drift is

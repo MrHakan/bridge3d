@@ -19,6 +19,8 @@ import { KN, NM, TARGET_GUIDE, approach, velocity, isDangerous } from './targets
  * (class A; class B "CS"). `turning`: changing course.
  */
 export function reportInterval(cls, { sogKn = 0, turning = false, status = 'underway' } = {}) {
+  // An AIS-SART sends a burst of eight messages once a minute (IEC 61097-14).
+  if (cls === 'SART') return 60;
   if (cls === 'B') return sogKn > 2 ? 30 : 180;
   if (status === 'anchored' || status === 'moored') return sogKn > 3 ? 10 : 180;
   if (sogKn > 23) return 2;
@@ -59,7 +61,8 @@ export const NAV_STATUS = Object.freeze({
   underway: [0, 'Under way using engine'], pilot: [0, 'Under way using engine'], towing: [0, 'Under way using engine'],
   anchored: [1, 'At anchor'], nuc: [2, 'Not under command'], ram: [3, 'Restricted manoeuvrability'],
   cbd: [4, 'Constrained by her draught'], moored: [5, 'Moored'], trawling: [7, 'Engaged in fishing'],
-  fishing: [7, 'Engaged in fishing'], sailing: [8, 'Under way sailing'], towed: [15, 'Not defined']
+  fishing: [7, 'Engaged in fishing'], sailing: [8, 'Under way sailing'], towed: [15, 'Not defined'],
+  sart: [14, 'AIS-SART active']
 });
 
 /** Ship type text as AIS carries it (message 5 type codes, by meaning). */
@@ -140,8 +143,8 @@ function antennaPosition(ship, dims) {
   return [ship.e - Math.sin(h) * back + Math.cos(h) * side, ship.n - Math.cos(h) * back - Math.sin(h) * side];
 }
 
-/** Antenna height above the waterline (m): the exercise's estimate from the hull. */
-export const aisAntennaHeight = (spec) => Math.max(3, spec.D - spec.T + Math.min(40, spec.L * 0.12));
+/** Antenna height above the waterline (m): the exercise's estimate from the hull, or the set's own (an AIS-SART's). */
+export const aisAntennaHeight = (spec) => spec.antennaM ?? Math.max(3, spec.D - spec.T + Math.min(40, spec.L * 0.12));
 
 /**
  * Own ship's AIS: the traffic's transponders and the receiver.
@@ -163,7 +166,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
   let pruneAt = 60;
   /** Received and presented at the last `list`, against the capacity. */
   const load = { received: 0, shown: 0, capacity: guide.capacity ?? Infinity };
-  const rank = (t) => (t.dangerous ? 0 : t.activated && t.state !== 'lost' ? 1 : t.activated ? 2 : 3);
+  const rank = (t) => (t.dangerous || t.sart ? 0 : t.activated && t.state !== 'lost' ? 1 : t.activated ? 2 : 3);
   /** Where a sleeping target is activated by its range (m). */
   const activateRange = (tgt) => {
     if (tgt.netBuoy) return -Infinity;
@@ -176,7 +179,8 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     // A multiplayer exercise's ships come with the host's particulars (`ais`, null for none), so every
     // station reads the same MMSI for her.
     const given = ship.ais !== undefined;
-    const cls = given ? (fit === 'none' ? null : ship.ais?.cls ?? null) : transponderClass(ship.spec.type, ship.spec.L, rng, fit);
+    // An AIS-SART transmits whatever the traffic carries.
+    const cls = ship.aisSart ? 'SART' : given ? (fit === 'none' ? null : ship.ais?.cls ?? null) : transponderClass(ship.spec.type, ship.spec.L, rng, fit);
     // Transponders start at a random point in their cycle.
     const u = cls ? { static: given ? ship.ais : staticData(ship, cls, rng, localMid), next: null, ship, rot: 0, hdg: null, t: null } : null;
     // Two transmitters on one MMSI would show as one target jumping between them: the later one in
@@ -205,7 +209,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
       cog: (Math.round(cog * 10) / 10) % 360, sog: Math.round((sog / KN) * 10) / 10,
       hdg: st.hasHeading ? Math.round(ship.heading) % 360 : null,
       rot: st.hasRot ? Math.round(rot) : null,
-      nav: st.cls === 'A' ? nav : null, navText: st.cls === 'A' ? navText : null, status: ship.status
+      nav: st.cls === 'A' || st.sart ? nav : null, navText: st.cls === 'A' || st.sart ? navText : null, status: ship.status
     };
   }
 
@@ -252,7 +256,9 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         if (range > vhf || rng() < guide.lossRate) continue;
         let tgt = targets.get(u.static.mmsi);
         if (!tgt) {
-          tgt = { mmsi: u.static.mmsi, static: u.static, report: null, interval: 10, activated: false, manual: false, lostAt: null, firstAt: time, netBuoy: looksLikeNetBuoy(u.static),
+          // An AIS-SART is shown activated from its first report, and is never put to sleep by the display.
+          const sart = !!u.static.sart;
+          tgt = { mmsi: u.static.mmsi, static: u.static, report: null, interval: 10, activated: sart, manual: false, lostAt: null, firstAt: time, netBuoy: looksLikeNetBuoy(u.static), sart,
             // A ship with a trainee on her bridge (a seat's: js/net/codec.js seatId).
             player: ship.seat != null || ship.id <= -10 };
           targets.set(tgt.mmsi, tgt);
@@ -290,7 +296,8 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
     /** Activates or puts to sleep a target (the user's choice). */
     activate(mmsi, on = true) {
       const t = targets.get(mmsi);
-      if (t) { t.activated = on; t.manual = on; }
+      // An AIS-SART is not put to sleep.
+      if (t) { t.activated = on || t.sart; t.manual = on; }
       return !!t;
     },
     /**
@@ -315,7 +322,7 @@ export function createAis({ seed = 1, fit = 'required', localMid = 271, guide = 
         // craft nearer, a net buoy only when dangerous.
         if (!lost && !tgt.activated && (dangerous || a.range < activateRange(tgt))) tgt.activated = true;
         out.push({
-          kind: 'ais', id: `ais${tgt.mmsi}`, mmsi: tgt.mmsi, static: tgt.static, report: rep, age: time - rep.t, netBuoy: tgt.netBuoy, player: tgt.player,
+          kind: 'ais', id: `ais${tgt.mmsi}`, mmsi: tgt.mmsi, static: tgt.static, report: rep, age: time - rep.t, netBuoy: tgt.netBuoy, sart: tgt.sart, player: tgt.player,
           e, n, cog: rep.cog, sog: rep.sog, hdg: rep.hdg, rot: rep.rot, ve, vn,
           state: lost ? 'lost' : tgt.activated ? 'activated' : 'sleeping', activated: tgt.activated, manual: tgt.manual, dangerous, ...a
         });

@@ -936,18 +936,27 @@ trainee on her own bridge and every ship in the others' traffic.
   course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
 - **Drifting objects.** Under the targets, *Put in the sea* a floating
   container awash, a life raft, a life raft with its radar SART switched on,
-  drifting wreckage, a debris field (five pieces of wreckage within 120 m),
+  a life raft with an AIS-SART switched on, drifting wreckage, a debris field (five pieces of wreckage within 120 m),
   an oil slick, a new wreck with its emergency wreck marking buoy, a fog bank
   or a squall, where the next click on the overview
   says (in water, 150 m from every ship; at most sixteen). The
   host drifts each with the current and, by how much of it stands out of the
   water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
   IAMSAR Vol II leeway). Every ship has it with the snapshots: a weak, low
-  echo on the radar and the object in the 3D window; no AIS, not on the chart.
+  echo on the radar and the object in the 3D window. None is on the chart, and
+  none has AIS except an AIS-SART.
   A SART answers every X-band radar within its reach (its radio horizon from
   a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
   its bearing, the first just beyond it; within about a mile its replies come
   as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
+  An AIS-SART does not answer the radar. Once a minute it sends a position
+  report with the status "AIS-SART active" and the text SART ACTIVE
+  (IEC 61097-14), from an antenna about a metre up. Every AIS in VHF reach
+  receives it under its own MMSI (970…). It is shown activated from the first
+  report and cannot be put to sleep. On the radar and the ECDIS its symbol is
+  a red circle with a cross in it, and its course and speed are its drift.
+  While it is received, it raises the warning "AIS-SART active" with its
+  bearing and range. Five minutes without a report and it is lost.
   The wreck lies on the bottom with 6 m of water over it: no echo, nothing
   to see, and only a ship drawing more strikes it. Its buoy (IALA) is a
   pillar in blue and yellow vertical stripes with a yellow upright cross,

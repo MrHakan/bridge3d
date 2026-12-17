@@ -33,7 +33,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
-import { createFlotsamWatch, cellAt, FLOTSAM_KINDS } from './flotsam.js';
+import { createFlotsamWatch, createAisSarts, cellAt, FLOTSAM_KINDS } from './flotsam.js';
 import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
@@ -561,6 +561,7 @@ export function createSession(area, opts = {}) {
   // snapshots, or the host's own world's; her watch on her hull.
   s.flotsam = [];
   s.flotsamWatch = createFlotsamWatch({ record: s.familiarise ? null : s.record });
+  const aisSarts = createAisSarts();
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
     hazard: navWarn ? besideRoute(area, scenario, own, navAhead, seed) : null,
@@ -752,8 +753,8 @@ export function createSession(area, opts = {}) {
     });
     // The fleet's craft beyond the traffic (Tier B) carry AIS and show on the radar like any other.
     const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
-    // The stow nets' marker buoys on AIS show as craft: Class B, no hull.
-    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
+    // The stow nets' marker buoys on AIS show as craft: Class B, no hull; the AIS-SARTs in the sea after them.
+    ais.step(s.time, own, aisSarts.with(agents ? agents.withMarkers(seen) : seen, s.flotsam, s.time));
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
@@ -875,7 +876,7 @@ export function createSession(area, opts = {}) {
     tideClock.t = s.time + (net?.t0 ?? 0);
     s.vis.step(s.time);
     const seen = agents ? agents.withTraffic(traffic.ships) : traffic.ships;
-    ais.step(s.time, own, agents ? agents.withMarkers(seen) : seen);
+    ais.step(s.time, own, aisSarts.with(agents ? agents.withMarkers(seen) : seen, s.flotsam, s.time));
     s.scanClock += dt;
     if (s.scanClock >= TT_GUIDE.scanS) {
       s.scanClock -= TT_GUIDE.scanS;
@@ -1030,7 +1031,7 @@ export function createSession(area, opts = {}) {
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, aisSarts.units, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     s.faults.rebase(T);
     scenario.rebase?.(T, to);

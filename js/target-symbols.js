@@ -4,6 +4,7 @@
    The radar and the ECDIS draw AIS targets and tracked radar targets with
    the same symbols, after IEC 62288 (SN/Circ.243):
      AIS net buoy   AtoN diamond with a centre dot, no vector
+     AIS-SART       a circle with a cross inside, in the danger colour, no vector
      AIS sleeping   small triangle on heading (COG when HDG is missing)
      AIS activated  triangle, heading line with a turn flag, dashed COG/SOG vector
      TT acquiring   broken circle; acquired automatically: bold, red, flashing until acknowledged
@@ -66,7 +67,26 @@ export function drawTargetSymbol(ctx, t, o) {
   const vecLen = Math.hypot(ve, vn) * 60 * o.vectorMin * o.pxPerM;
 
   let half;
-  if (t.netBuoy) {
+  if (t.sart) {
+    // An AIS-SART (SN.1/Circ.243/Rev.2): a circle with a cross in it, red; no heading, no vector.
+    // Lost: crossed through again, beyond the circle.
+    const r = 7 * dpr;
+    half = r;
+    ctx.strokeStyle = ctx.fillStyle = o.colours.danger;
+    ctx.lineWidth = 1.8 * dpr;
+    if (lost) ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    cross(ctx, x, y, r * 0.7071, 1.5 * dpr);
+    if (lost) { ctx.globalAlpha = 1; cross(ctx, x, y, r * 1.45, 1.6 * dpr); }
+    if (o.selected) {
+      ctx.font = labelFont;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('SART', x + 14 * dpr, y);
+    }
+  } else if (t.netBuoy) {
     // A net marker reports a position, not a ship's heading or motion.
     half = 5 * dpr;
     ctx.lineWidth = 1.2 * dpr;
@@ -306,7 +326,8 @@ export function targetData(t) {
   const rows = [];
   if (t.kind === 'ais') {
     rows.push(['NAME', t.static.name || '—'], ['MMSI', String(t.mmsi)], ['CALL', t.static.callsign || '—'],
-      ['AIS', `Class ${t.static.cls}${t.tt ? ` · TT ${t.tt}` : ''} · ${Math.round(t.age)} s`]);
+      ['AIS', `${t.sart ? 'AIS-SART' : `Class ${t.static.cls}`}${t.tt ? ` · TT ${t.tt}` : ''} · ${Math.round(t.age)} s`]);
+    if (t.sart) rows.push(['TYPE', 'AIS-SART: survivors, SART ACTIVE']);
     if (t.netBuoy) rows.push(['TYPE', 'AIS net buoy (from its particulars)']);
   } else rows.push(['TT', `No. ${t.number}`]);
   rows.push(['BRG', `${pad3(t.bearing)}°T`], ['RNG', nm(t.range)]);
@@ -323,7 +344,7 @@ export function targetData(t) {
   if (t.kind === 'ais') {
     rows.push(['HDG', t.hdg === null ? '***' : `${pad3(t.hdg)}°`], ['ROT', t.rot === null ? '***' : `${t.rot >= 0 ? '+' : '−'}${Math.abs(t.rot)}°/min`]);
     if (t.report.navText) rows.push(['NAV', t.report.navText]);
-    rows.push(['SIZE', `${t.static.length} × ${t.static.beam} m`]);
+    if (!t.sart) rows.push(['SIZE', `${t.static.length} × ${t.static.beam} m`]);
     if (t.static.draught !== null) rows.push(['DRAUGHT', `${t.static.draught.toFixed(1)} m`]);
   }
   rows.push(['STATE', targetState(t)]);
