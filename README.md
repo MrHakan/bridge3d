@@ -109,7 +109,9 @@ Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle,
 zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
 (advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
 turn and stop. Her bridge rolls at her natural period from the loading's GM (IS Code 2008, 2.3.4:
-T = 2 C B / √GM), so a ship in ballast, stiffer, rolls quicker than the same ship loaded.
+T = 2 C B / √GM), so a ship in ballast, stiffer, rolls quicker than the same ship loaded. **Steady bridge** (a switch at the top of New session) cuts
+her bridge's roll, pitch and heave to a fifth for those the motion upsets; it is kept for the next
+visit, and is on from the start where the system asks for reduced motion.
 
 ## Controls
 

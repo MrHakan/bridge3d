@@ -557,6 +557,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   let ownRollOf = null, ownRollT = 0;
+  // Her own bridge's sea motion (roll, pitch, heave and heel): 1, or less for those it upsets.
+  let ownMotion = 1;
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -575,9 +577,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     const rollT = s === session.own && ownRollOf ? ownRollT : 6 + L * 0.035;
     const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
-    v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
-    v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
-    v.roll = roll;
+    const k = s === session.own ? ownMotion : 1;
+    v.holder.position.set(worldX(at.e), heave * k, worldZ(at.n));
+    v.holder.rotation.set(pitch * k, -at.heading * RAD, roll * k, 'YXZ');
+    v.roll = roll * k;
   }
 
   /* ── Light visibility ──────────────────────────────────────────────── */
@@ -1966,6 +1969,9 @@ export async function createView3d({ host, entries, lite = false, models: models
   return {
     failed: false,
     scene, look,
+    /** Her own bridge's sea motion: 1 as the sea gives it, down to 0 (level). */
+    get motion() { return ownMotion; },
+    setMotion(k) { ownMotion = clamp(Number(k) || 0, 0, 1); },
     get fps() { return scene.fps; },
     get world() { return world; },
     get aids() { return aids; },

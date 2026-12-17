@@ -69,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.52.0';
+export const APP_VERSION = '0.53.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -214,6 +214,15 @@ const VOICE_STORE = 'bridge3d.voice';
 function voicePref() {
   try { return localStorage.getItem(VOICE_STORE) !== 'off'; } catch { return true; }
 }
+/** Her bridge's sea motion with Steady bridge on: a fifth of it, enough to feel the sea, not to upset. */
+const STEADY_MOTION = 0.2;
+const STEADY_STORE = 'bridge3d.motion';
+/** Steady bridge: the mariner's choice in this browser, or else the system's reduced-motion setting. */
+function steadyPref() {
+  let kept = null;
+  try { kept = localStorage.getItem(STEADY_STORE); } catch { /* storage off */ }
+  return kept ? kept === 'less' : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 function buildSetup() {
   const dlg = $('#setup');
@@ -248,6 +257,13 @@ function buildSetup() {
   // Spoken alerts: a preference of this browser, on until turned off.
   f.elements.voice.checked = voicePref();
   f.elements.voice.addEventListener('change', () => { try { localStorage.setItem(VOICE_STORE, f.elements.voice.checked ? 'on' : 'off'); } catch { /* storage off */ } });
+  // Steady bridge: less sea motion in the 3D window, at once.
+  f.elements.steady.checked = steadyPref();
+  f.elements.steady.addEventListener('change', () => {
+    app.steady = f.elements.steady.checked;
+    try { localStorage.setItem(STEADY_STORE, app.steady ? 'less' : 'full'); } catch { /* storage off: for this visit */ }
+    app.view3d?.setMotion?.(app.steady ? STEADY_MOTION : 1);
+  });
   // The short choices as rows of icon buttons; they follow values set in code when the dialog opens.
   const choices = app.setupChoices = createChoices(f);
   new MutationObserver(() => { if (dlg.open) choices.paint(); }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
@@ -1408,6 +1424,7 @@ async function init3d() {
   const host = $('#view3d');
   const { createView3d } = await import('./view3d.js');
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
+  app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
   app.view3d.setConsoleFeed(consoleFeed);
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
@@ -4165,6 +4182,8 @@ async function boot() {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');
     location.reload();
   });
+  // Less motion on her bridge: the mariner's choice, kept; or the system's reduced-motion setting.
+  app.steady = steadyPref();
   try {
     const rules = await (await fetch('./data/colreg-rules.json')).json();
     app.entries = rules.entries;

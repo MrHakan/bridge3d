@@ -375,6 +375,16 @@ try {
       await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&fx=lite&models=std`);
       await ready(page);
       await page.waitForFunction((n) => bridge3d.view3d?.models?.loaded === n, manifest.length, { timeout: T(60000) });
+      // Steady bridge (the setup's switch): her bridge's sea motion down to a fifth, kept for the next visit; and back.
+      const steady = (on) => page.evaluate((v) => {
+        const c = document.querySelector('#setup-form [name="steady"]');
+        c.checked = v;
+        c.dispatchEvent(new Event('change'));
+        return [bridge3d.view3d.motion, localStorage.getItem('bridge3d.motion')].join();
+      }, on);
+      assert.equal(await page.evaluate(() => bridge3d.view3d.motion), 1);
+      assert.equal(await steady(true), '0.2,less');
+      assert.equal(await steady(false), '1,full');
       assert.equal(await page.evaluate(() => bridge3d.view3d.models.hdSet), false);
       assert.ok(asked.length && asked.every((p) => !p.includes('/models/hd/')), `Lite FX loads the standard set: ${asked.filter((p) => p.includes('/models/hd/'))}`);
       // A ship 1.5 km dead ahead, in the binoculars: it wears its HD file, and gives it back after.
