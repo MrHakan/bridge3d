@@ -100,6 +100,9 @@ function preparePaths(chart) {
     tssLines: linePath(tss.lines ?? []),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
     cautions: ringsPath((chart.cautions ?? []).map((a) => a.ring)),
+    // Chart objects from the seamarks (scripts/build-areas.mjs CHART_OBJECTS).
+    ...Object.fromEntries(['cables', 'pipelines'].map((k) => [k, linePath((chart.objects?.[k] ?? []).map((o) => o.line))])),
+    ...Object.fromEntries(['cableAreas', 'restricted', 'farms', 'dredged', 'fairways', 'itz'].map((k) => [k, ringsPath((chart.objects?.[k] ?? []).map((o) => o.ring))])),
     bridges: linePath((chart.bridges ?? []).map((b) => b.line)),
     towers: ringsPath((chart.bridges ?? []).flatMap((b) => (b.foundations ?? []).map(([e, n]) =>
       Array.from({ length: 16 }, (_, i) => [e + TOWER_RADIUS * Math.sin(i * Math.PI / 8), n + TOWER_RADIUS * Math.cos(i * Math.PI / 8)]).flat())))
@@ -524,6 +527,27 @@ export function createChartRenderer(canvas) {
     if (show('cautions')) {
       ctx.strokeStyle = P.CHMGD; ctx.lineWidth = px(1.3); ctx.setLineDash([px(10), px(3), px(2), px(3)]); ctx.stroke(paths.cautions); ctx.setLineDash([]);
     }
+    // Limits of fairways and dredged channels, inshore traffic zones (Standard).
+    if (show('routeing')) {
+      ctx.lineWidth = px(1.2);
+      ctx.strokeStyle = P.CHGRD; ctx.setLineDash([px(10), px(5)]); ctx.stroke(paths.fairways);
+      ctx.setLineDash([px(2), px(3)]); ctx.stroke(paths.dredged);
+      ctx.strokeStyle = P.TRFCD; ctx.setLineDash([px(8), px(5)]); ctx.stroke(paths.itz);
+      ctx.setLineDash([]);
+    }
+    // Restricted areas and marine farms: a magenta boundary with ticks inward read as a short dash here.
+    if (show('restricted')) {
+      ctx.strokeStyle = P.CHMGD; ctx.lineWidth = px(1.3); ctx.setLineDash([px(6), px(3)]);
+      ctx.stroke(paths.restricted); ctx.stroke(paths.farms); ctx.setLineDash([]);
+    }
+    // Submarine cables (a magenta dash-dot), pipelines (a long magenta dash) and cable areas (Other).
+    if (show('cables')) {
+      ctx.strokeStyle = P.CHMGD; ctx.lineWidth = px(1.2);
+      ctx.setLineDash([px(7), px(2), px(1.5), px(2)]); ctx.stroke(paths.cables);
+      ctx.setLineDash([px(12), px(4)]); ctx.stroke(paths.pipelines);
+      ctx.setLineDash([px(10), px(3), px(1.5), px(3)]); ctx.stroke(paths.cableAreas);
+      ctx.setLineDash([]);
+    }
     if (show('bridges')) {
       ctx.strokeStyle = P.CHGRD; ctx.lineWidth = px(4); ctx.lineCap = 'round'; ctx.stroke(paths.bridges); ctx.lineCap = 'butt';
       // Suspension towers in the water: their foundations, filled like land and outlined as an obstruction.
@@ -581,6 +605,36 @@ export function createChartRenderer(canvas) {
         if (!onScreen(p)) continue;
         text('!', p[0], p[1], P.CHMGD, { size: 15, align: 'center', base: 'middle', weight: 'bold' });
         if (view.scale < 60) text(c.name, p[0], p[1] + 14, P.CHMGD, { size: 10, align: 'center', base: 'top' });
+      }
+    }
+    const objects = chart.objects;
+    if (objects && show('restricted') && view.scale < 60) {
+      for (const a of objects.restricted ?? []) {
+        const r = a.ring; let se = 0, sn = 0;
+        for (let i = 0; i < r.length; i += 2) { se += r[i]; sn += r[i + 1]; }
+        const p = ws(se / (r.length / 2), sn / (r.length / 2));
+        if (onScreen(p)) text(a.name ?? 'Restricted area', p[0], p[1], P.CHMGD, { size: 10, align: 'center', base: 'middle' });
+      }
+    }
+    // Pilot boarding places: a magenta circle round a P.
+    if (objects && show('pilots')) {
+      for (const o of objects.pilots ?? []) {
+        const p = ws(o.e, o.n);
+        if (!onScreen(p)) continue;
+        ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 8, 0, Math.PI * 2); ctx.stroke();
+        text('P', p[0], p[1] + 0.5, P.CHMGD, { size: 10, align: 'center', base: 'middle', weight: 'bold' });
+        if (view.scale < 40 && o.name) text(o.name, p[0] + 11, p[1] + 4, P.CHMGD, { size: 10 });
+      }
+    }
+    // Obstructions: a dotted danger line round the spot, its depth inside where it is charted.
+    if (objects && show('obstructions')) {
+      for (const o of objects.obstructions ?? []) {
+        const p = ws(o.e, o.n);
+        if (!onScreen(p)) continue;
+        ctx.strokeStyle = P.CHBLK; ctx.lineWidth = 1.2; ctx.setLineDash([1.5, 2.5]);
+        ctx.beginPath(); ctx.arc(p[0], p[1], 7, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        text(o.depth != null ? String(Math.round(o.depth)) : 'Obstn', p[0], p[1], P.CHBLK, { size: o.depth != null ? 10 : 8, align: 'center', base: 'middle' });
       }
     }
     if (show('bridges') && view.scale < 40) {
@@ -1473,6 +1527,38 @@ export function createChartRenderer(canvas) {
     for (const b of chart.beacons ?? []) add(near(b.e, b.n), { kind: 'Beacon', name: b.name ?? '', detail: markDetail(b, 'beacon') });
     for (const wk of chart.wrecks ?? []) add(near(wk.e, wk.n), { kind: 'Wreck', name: 'Dangerous wreck', detail: wk.category });
     for (const lm of chart.landmarks ?? []) add(near(lm.e, lm.n), { kind: 'Landmark', name: lm.name, detail: lm.kind });
+    // Chart objects: the points by their symbol, the lines within a few pixels, the areas the point is in.
+    const objects = chart.objects ?? {};
+    const join = (o, ...more) => [...more, ...(o.category ?? []), ...(o.product ?? []), ...(o.restriction ?? []),
+      o.depth != null ? `depth ${o.depth} m` : '', o.channel ? `VHF ${o.channel}` : ''].filter(Boolean).join('; ');
+    for (const o of objects.pilots ?? []) add(near(o.e, o.n, 12), { kind: 'Pilot boarding place', name: o.name ?? '', detail: join(o) });
+    for (const o of objects.obstructions ?? []) add(near(o.e, o.n, 12), { kind: 'Obstruction', name: o.name ?? '', detail: join(o) });
+    const nearLine = (L, r = 8) => {
+      let best = null, [ax, ay] = ws(L[0], L[1]);
+      for (let i = 2; i < L.length; i += 2) {
+        const [bx, by] = ws(L[i], L[i + 1]), dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+        const t = len ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+        const d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+        if (d < r && (best === null || d < best)) best = d;
+        ax = bx; ay = by;
+      }
+      return best;
+    };
+    for (const o of objects.cables ?? []) add(nearLine(o.line), { kind: 'Submarine cable', name: o.name ?? '', detail: join(o) });
+    for (const o of objects.pipelines ?? []) add(nearLine(o.line), { kind: 'Submarine pipeline', name: o.name ?? '', detail: join(o) });
+    const [pe, pn] = screenToWorld(view, w, h, x, y);
+    const within = (r) => {
+      let inside = false;
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+        if ((r[i + 1] > pn) !== (r[j + 1] > pn) && pe < ((r[j] - r[i]) * (pn - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) inside = !inside;
+      }
+      return inside;
+    };
+    // An area the point is in: after what is near it.
+    for (const [key, kind] of [['restricted', 'Restricted area'], ['farms', 'Marine farm'], ['cableAreas', 'Cable area'], ['itz', 'Inshore traffic zone'],
+      ['fairways', 'Fairway'], ['dredged', 'Dredged area']]) {
+      for (const o of objects[key] ?? []) if (within(o.ring)) add(15, { kind, name: o.name ?? '', detail: join(o) });
+    }
     // Soundings only where they are drawn (thinned by scale, none past the sparsest).
     if (view.scale * 55 <= 2400) for (const s of chart.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });
     out.sort((a, b) => a.d - b.d);

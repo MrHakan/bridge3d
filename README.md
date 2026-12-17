@@ -1005,6 +1005,16 @@ and, in the Singapore Strait and off Zhoushan, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
 the mid-channel axis, not the charted one.
 
+Besides the aids, the wrecks and the routeing, the chart carries the other
+objects OSM's seamarks hold in each area (`scripts/build-areas.mjs`
+`CHART_OBJECTS`): submarine cables and pipelines and cable areas (Other, IMO
+ALL), restricted areas and marine farms, fairways, dredged areas and inshore
+traffic zones, pilot boarding places and obstructions (Standard). Names come up
+as the chart closes in, and the pick report names what is under the cursor,
+with the cable's or pipeline's kind, the area's restrictions, the pilot's VHF
+channel and the charted depth where there is one. Dover and the Singapore
+Strait have the most of them; the Turkish Straits have none charted in OSM.
+
 The **Strait of Gibraltar** is an eastbound transit from the Atlantic past
 Tarifa to Europa Point in the charted scheme, with the east-going current
 behind her, across the high-speed craft from Tarifa and Algeciras to Tangier
