@@ -1453,6 +1453,26 @@ try {
       assert.match(await host.textContent('#ov-targets'), new RegExp(`${target.name}[\\s\\S]*Restricted \\(RAM\\)[\\s\\S]*090° 4\\.0 kn`));
       await guest.waitForFunction((name) => bridge3d.session.traffic.ships.some((s) => (s.spec?.name?.toUpperCase() === name || s.ais?.name === name) && s.status === 'ram'), target.name, { timeout: T(15000) });
 
+      // A drifting life raft from the spawn list: put in the sea by a click, in her sea with the next snapshot.
+      await host.selectOption('#ov-object select[name="kind"]', 'raft');
+      await host.click('#ov-object button[type="submit"]');
+      assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
+      const spot2 = await host.evaluate((s0) => {
+        const net = bridge3d.net, ov = bridge3d.overview, a = ov.toWorld(s0.x, s0.y);
+        for (const [dx, dy] of [[60, 0], [-60, 0], [0, 60], [0, -60], [90, 45], [-90, 45]]) {
+          const p = ov.toWorld(s0.x + dx, s0.y + dy);
+          if (!net.area.scenario.isLand(p.e, p.n) && Math.hypot(p.e - a.e, p.n - a.n) > 400) return { x: s0.x + dx, y: s0.y + dy };
+        }
+        return null;
+      }, spot);
+      assert.ok(spot2, 'water for the raft');
+      await host.click('#overview', { position: spot2 });
+      await host.waitForFunction(() => bridge3d.net.host.objects().length === 1, null, { timeout: T(5000) });
+      assert.match(await host.textContent('#ov-objects'), /Life raft[\s\S]*NM from you/);
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 1 && bridge3d.session.flotsam[0].kind === 'raft', null, { timeout: T(15000) });
+      await host.click('#ov-objects [data-obj="remove"]');
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 0, null, { timeout: T(15000) });
+
       // VHF: her call with an SMCP phrase, heard by the instructor; his, heard by her.
       await guest.click('#btn-vhf');
       await guest.selectOption('#vhf-phrase', 'What are your intentions? Over.');

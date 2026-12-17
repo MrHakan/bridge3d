@@ -15,6 +15,7 @@ import { staticData, transponderClass } from '../ais.js';
 import { STEP } from '../sim.js';
 import { encodePose, encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
 import { createWireFrame } from './frame.js';
+import { createFlotsam, encodeFlotsam } from '../flotsam.js';
 import { BUBBLE_GUIDE, createBubbles } from './bubbles.js';
 import { STALE_S } from './mirror.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
@@ -125,6 +126,8 @@ function keepAfloat(ship) {
  */
 export function createWorld({ area, seed, density = 'moderate', drill = 1, seats, frame = createWireFrame() }) {
   const scenario = area.scenario;
+  // The instructor's drifting objects: afloat wherever it is not land.
+  const flotsam = createFlotsam({ water: (e, n) => !scenario.isLand(e, n) });
   const rho = area.waterDensity ?? scenario.waterDensity ?? RHO_SW;
   // The traffic is placed for a ship at the area's start, as a single-ship exercise places it.
   const refSpec = makeShipSpec('container', mulberry32(seed ^ 0x51f15e), { L: OWN_SHIPS.container.L, name: 'Own ship' });
@@ -357,6 +360,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
     remove: inner.remove,
     get time() { return inner.time; },
     step(dt, own = null, overtaking = null) {
+      // (The wind and current where the instructor is: his ship's, or the shore's.)
+      const env = (host?.own ?? own)?.env;
+      flotsam.step(dt, { current: env?.current ?? scenario.current ?? null, windFrom: env?.windFrom ?? 0, windKn: env?.windKn ?? 0 });
       for (const ship of helmed.values()) reckon(ship, dt);
       for (const s of targets.values()) { s.held.e = s.e; s.held.n = s.n; }
       inner.step(dt, own, overtaking);
@@ -440,7 +446,15 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
      * What the host's session carries into its new frame besides her own ship and the traffic's (sim.js
      * `rebase`): the seats' starts, the seats' and targets' ships wherever they are, and the reference ship.
      */
-    rebaseRoots: () => [ref, seats.list, [...helmed.values()], [...targets.values()], seatShips],
+    rebaseRoots: () => [ref, seats.list, [...helmed.values()], [...targets.values()], seatShips, flotsam.list],
+    /** The instructor's drifting objects (js/flotsam.js): the list itself, in the host's frame. */
+    get flotsam() { return flotsam.list; },
+    /** A drifting object in at (e, n): {ok, obj} or {ok: false, why}. Clear of every ship. */
+    addObject(o) {
+      const ships = [...inner.ships.filter((s) => s.alive !== false), ...(host ? [host.own] : [])];
+      return flotsam.add(o ?? {}, ships);
+    },
+    removeObject: (id) => flotsam.remove(id),
     setHostShip(seat, own) {
       host = { seat, own };
       own.seat = seat.seat;
@@ -638,7 +652,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
       let ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
       if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: [] })).length);
-      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out) });
+      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out), o: flotsam.list.length ? encodeFlotsam(flotsam.list.map(frame.out)) : undefined });
     },
     /** The bubbles of the people's ships as the traffic was last topped up (null where there are none). */
     get bubbles() { return bubbles; },

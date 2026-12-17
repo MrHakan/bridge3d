@@ -937,6 +937,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         traffic: world.traffic, specSeed: seatSpecSeed(seed, mine.seat), name: mine.name, start: pose, seat: mine, t0: 0, date0,
         // Her frame moves with her where the sea's does, and the world's every position with it (sim.js `rebase`).
         frame, rebaseRoots: world.rebaseRoots,
+        // The instructor's drifting objects, as the world drifts them.
+        flotsam: () => world.flotsam,
         // A trainee's ship sounds what her bridge sounds (MSG.sound); the host's fog log gives her none of its own.
         bridged: (ship) => ship.seat !== undefined && seats.get(ship.seat)?.state === 'human',
         ...(vtsSeat ? { shore: true } : {})
@@ -1104,6 +1106,15 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       const r = what === 'add' ? world.addTarget(id ?? {}) : what === 'steer' ? world.steerTarget(id, o)
         : what === 'move' ? world.moveTarget(id, o) : what === 'remove' ? { ok: world.removeTarget(id) } : { ok: false, why: 'No such order.' };
       return r.ok ? { ok: true, id: r.ship?.id ?? id } : { ok: false, why: r.why ?? 'That target has left the exercise.' };
+    },
+    /** The instructor's drifting objects (js/flotsam.js), in his frame. */
+    objects() { return world ? world.flotsam.map((o) => ({ ...o })) : []; },
+    /** Puts a drifting object in at {kind, e, n}, or takes one out (`remove`, id): {ok, id?, why?}. */
+    object(what, o) {
+      if (phase !== 'run' || ended || !world) return { ok: false, why: 'Objects go in while the exercise runs.' };
+      if (what === 'remove') return world.removeObject(o) ? { ok: true, id: o } : { ok: false, why: 'That object is gone.' };
+      const r = what === 'add' ? world.addObject(o) : { ok: false, why: 'No such order.' };
+      return r.ok ? { ok: true, id: r.obj.id } : r;
     },
     /**
      * A man overboard from ship `seatNo` (side −1 port, 1 starboard): the instructor's own ship, or a
@@ -1294,6 +1305,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
  */
 /** The same visibility, sea and rain. */
 const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea && a.precip === b.precip;
+
+/** A station's drifting objects when the host has none. */
+const NO_FLOTSAM = Object.freeze([]);
 
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
@@ -1599,6 +1613,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (m.v && m.k >= warpK) { warpK = m.k; warpState(m.v); }
     const hostT = clock.onSnap(m.k, m.w, m.p, now());
     if (hostT === null) return;
+    // The instructor's drifting objects, where the host has them now (none in the snapshot: none).
+    if (session) session.flotsam = m.o ? inFrame(m.o) : NO_FLOTSAM;
     if (mirror.applySnap({ ...m, humans: inFrame(m.humans), ai: inFrame(m.ai) }, clock.local(hostT)).length || mirror.missed(m)) ask('ships');
   }));
   offs.push(link.on(MSG.cmd, (data, from) => {

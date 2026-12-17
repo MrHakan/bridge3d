@@ -31,6 +31,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
+import { createFlotsamWatch } from './flotsam.js';
 import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
@@ -540,6 +541,10 @@ export function createSession(area, opts = {}) {
   // In open water the container lies ahead on her heading.
   const navAhead = navWarn ? hazardAhead({ scenario, own, seed })
     ?? { e: own.e + Math.sin(own.heading * RAD) * NAVTEX_GUIDE.aheadM, n: own.n + Math.cos(own.heading * RAD) * NAVTEX_GUIDE.aheadM } : null;
+  // Drifting objects the instructor put in the sea (js/flotsam.js): the list a station has from the host's
+  // snapshots, or the host's own world's; her watch on her hull.
+  s.flotsam = [];
+  s.flotsamWatch = createFlotsamWatch({ record: s.familiarise ? null : s.record });
   s.navtex = createNavtex({
     seed, mode: navWarn ? 'warning' : 'off', at: { lat: lat0, lon: lon0 }, areaId: area.id, waters: NAVTEX_WATERS[area.id] ?? 'THE STRAIT',
     hazard: navWarn ? besideRoute(area, scenario, own, navAhead, seed) : null,
@@ -659,6 +664,8 @@ export function createSession(area, opts = {}) {
   }
 
   function stepOnce(dt) {
+    // The instructor's drifting objects (a multiplayer exercise's): the host's world drifts them.
+    if (net?.flotsam) s.flotsam = net.flotsam();
     if (s.shore) return stepShore(dt);
     if (rebaseM && Math.hypot(own.e, own.n) > rebaseM) s.rebase(...s.projection.toLatLon(own.e, own.n));
     const e0 = own.e, n0 = own.n;
@@ -774,6 +781,7 @@ export function createSession(area, opts = {}) {
     stepSounder(dt, k, charted);
     stepSatC(dt);
     s.navtex.step(dt, { own, current: own.env.current });
+    s.flotsamWatch.step(s.flotsam, own, s.time);
     s.warnClock += dt;
     if (s.warnClock >= 1) { s.warnClock = 0; s.warnings = [...(scenario.warnings(own) ?? []), ...markWarnings(area.chart, own)]; }
     // Man overboard: the drill ends the run with the person recovered or lost; no transit ends it meanwhile.
@@ -969,7 +977,7 @@ export function createSession(area, opts = {}) {
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
-    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
+    for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);
     s.faults.rebase(T);
     scenario.rebase?.(T, to);

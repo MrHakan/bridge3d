@@ -1,0 +1,157 @@
+/* ==========================================================================
+   Drifting objects the instructor puts in the sea (the admin panel's spawn
+   list, #131): a floating container awash, a life raft, drifting wreckage.
+   The host's world drifts them with the current and, by how much of each
+   stands out of the water, the wind (leeway); every station has them with
+   the snapshots. On each station: a weak, low echo on the radar, the object
+   in the 3D window, and a strike on her own hull in the record and the
+   debrief. No AIS, not on the chart. DOM-free.
+
+   · FLOTSAM_KINDS / FLOTSAM_GUIDE
+   · createFlotsam()      – the host's list: add, remove, step
+   · flotsamEchoes()      – radar point targets
+   · createFlotsamWatch() – a station's strikes on her own hull
+   · flotsamRows()        – the debrief row
+   ========================================================================== */
+
+const RAD = Math.PI / 180;
+
+/**
+ * The kinds, by wire code (append only). `L`×`B` the footprint (m), `height` out of the water (m),
+ * `rcs` the radar's relative echo (a buoy is 0.45), `leeway` the share of the wind speed it drifts
+ * downwind at (IAMSAR Vol II: a 4–6 person life raft with drogue about 3–4 %, a swamped container ~1 %).
+ */
+export const FLOTSAM_KINDS = Object.freeze({
+  container: { code: 0, label: 'Floating container', L: 12.2, B: 2.4, height: 0.5, rcs: 0.18, leeway: 0.012, struck: 'a drifting container' },
+  raft: { code: 1, label: 'Life raft', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft' },
+  wreckage: { code: 2, label: 'Drifting wreckage', L: 9, B: 4, height: 0.4, rcs: 0.1, leeway: 0.02, struck: 'drifting wreckage' }
+});
+export const FLOTSAM_CODES = Object.freeze(Object.keys(FLOTSAM_KINDS));
+
+export const FLOTSAM_GUIDE = Object.freeze({
+  /** At most this many in the sea at once. */
+  max: 8,
+  /** Placed this far (m) from a ship at least. */
+  clearM: 150,
+  /** Struck when her hull comes within this (m) of it (its own half-size added). */
+  touchM: 2,
+  /** Passed clear: at least this far (m), hull to object. */
+  clearPassM: 50
+});
+
+/** The host's objects: `water(e, n)` true where one may float. */
+export function createFlotsam({ water = () => true } = {}) {
+  const list = [];
+  let next = 1;
+  return {
+    list,
+    /** One in at (e, n): {ok, obj} or {ok: false, why} (a sentence for the instructor). */
+    add({ kind, e, n, heading = 0 }, ships = []) {
+      const k = FLOTSAM_KINDS[kind];
+      if (!k) return { ok: false, why: 'No such object.' };
+      if (list.length >= FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take one out first.` };
+      if (!Number.isFinite(e) || !Number.isFinite(n)) return { ok: false, why: 'Choose a spot on the overview.' };
+      if (!water(e, n)) return { ok: false, why: 'Not there: that is land.' };
+      if (ships.some((s) => Math.hypot(s.e - e, s.n - n) < FLOTSAM_GUIDE.clearM + (s.spec?.L ?? 0) / 2)) return { ok: false, why: `Not there: within ${FLOTSAM_GUIDE.clearM} m of a ship.` };
+      const obj = { id: next++, kind, e, n, heading: ((heading % 360) + 360) % 360 };
+      list.push(obj);
+      return { ok: true, obj };
+    },
+    remove(id) {
+      const i = list.findIndex((o) => o.id === id);
+      if (i < 0) return false;
+      list.splice(i, 1);
+      return true;
+    },
+    /**
+     * Drifts each for `dt` s: the current at it (`current(e, n)` → [e, n] m/s) and its leeway downwind of
+     * `windFrom` (°) at `windKn`. One that drifts onto land stays where it was.
+     */
+    step(dt, { current = null, windFrom = 0, windKn = 0 } = {}) {
+      const wd = (windFrom + 180) * RAD, ws = windKn * 1852 / 3600;
+      for (const o of list) {
+        const [ce, cn] = current?.(o.e, o.n) ?? [0, 0];
+        const lw = ws * FLOTSAM_KINDS[o.kind].leeway;
+        const e = o.e + (ce + Math.sin(wd) * lw) * dt, n = o.n + (cn + Math.cos(wd) * lw) * dt;
+        if (water(e, n)) { o.e = e; o.n = n; }
+        // A slow yaw, so a container's long side turns about.
+        o.heading = (o.heading + dt * 0.4) % 360;
+      }
+    }
+  };
+}
+
+/** The radar's point targets for `list` (weak, low echoes; a little different each sweep, as a buoy's). */
+export function flotsamEchoes(list, rnd = Math.random) {
+  return (list ?? []).map((o) => {
+    const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
+    return { e: o.e, n: o.n, rcs: k.rcs * (0.6 + 0.8 * rnd()), size: k.L, height: k.height };
+  });
+}
+
+/** The gap (m) from her hull (a box L×B at `heading`) to the object, its own half-size taken off. */
+function gapTo(own, o) {
+  const L = own.spec?.L ?? 100, B = own.spec?.B ?? L * 0.16, hd = (own.heading ?? 0) * RAD;
+  const dx = o.e - own.e, dy = o.n - own.n;
+  const along = dx * Math.sin(hd) + dy * Math.cos(hd), across = dx * Math.cos(hd) - dy * Math.sin(hd);
+  const c = Math.max(-L / 2, Math.min(L / 2, along));
+  const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
+  return Math.hypot(along - c, Math.max(0, Math.abs(across) - B / 2)) - Math.max(k.L, k.B) / 2;
+}
+
+/**
+ * A station's watch on the objects round her: each one's closest gap to her hull, and a strike (once an
+ * object) in her record. `step(list, own, t)` after each of her steps.
+ */
+export function createFlotsamWatch({ record = null } = {}) {
+  const seen = new Map();
+  return {
+    seen,
+    get struck() { return [...seen.values()].filter((x) => x.struckAt !== null); },
+    step(list, own, t) {
+      if (!list?.length || !own) return;
+      for (const o of list) {
+        let x = seen.get(o.id);
+        if (!x) seen.set(o.id, x = { kind: o.kind, minGap: Infinity, at: null, struckAt: null });
+        const g = gapTo(own, o);
+        if (g < x.minGap) { x.minGap = g; x.at = t; }
+        if (g <= FLOTSAM_GUIDE.touchM && x.struckAt === null) {
+          x.struckAt = t;
+          const k = FLOTSAM_KINDS[o.kind] ?? FLOTSAM_KINDS.container;
+          record?.event(t, 'warning', `Struck ${k.struck}.`);
+        }
+      }
+    }
+  };
+}
+
+/** The debrief row: clear of the drifting objects that came near her (none near, no row). */
+export function flotsamRows(watch) {
+  if (!watch) return [];
+  const near = [...watch.seen.values()].filter((x) => x.minGap < 1852);
+  if (!near.length) return [];
+  const hit = near.filter((x) => x.struckAt !== null);
+  const least = near.reduce((a, x) => (x.minGap < a.minGap ? x : a));
+  return [{
+    id: 'flotsam-clear',
+    label: `Clear of drifting objects (guide: ${FLOTSAM_GUIDE.clearPassM} m and more)`,
+    pass: hit.length ? false : least.minGap >= FLOTSAM_GUIDE.clearPassM,
+    value: hit.length ? `Struck ${hit.map((x) => FLOTSAM_KINDS[x.kind]?.struck ?? 'an object').join(', ')}`
+      : `Closest ${Math.max(0, Math.round(least.minGap))} m (${FLOTSAM_KINDS[least.kind]?.label.toLowerCase() ?? 'an object'})`,
+    at: hit[0]?.struckAt ?? least.at
+  }];
+}
+
+/** On the wire: [id, kind code, e×10, n×10, heading×10]. */
+export const encodeFlotsam = (list) => (list ?? []).slice(0, FLOTSAM_GUIDE.max).map((o) => [o.id, FLOTSAM_KINDS[o.kind]?.code ?? 0, Math.round(o.e * 10), Math.round(o.n * 10), Math.round(o.heading * 10) % 3600]);
+export function decodeFlotsam(rows) {
+  if (!Array.isArray(rows) || rows.length > FLOTSAM_GUIDE.max) return null;
+  const out = [];
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length !== 5 || !r.every(Number.isInteger)) return null;
+    const kind = FLOTSAM_CODES[r[1]];
+    if (!kind || r[0] <= 0 || Math.abs(r[2]) > 1e8 || Math.abs(r[3]) > 1e8 || r[4] < 0 || r[4] >= 3600) return null;
+    out.push({ id: r[0], kind, e: r[2] / 10, n: r[3] / 10, heading: r[4] / 10 });
+  }
+  return out;
+}

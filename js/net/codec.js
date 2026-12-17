@@ -10,6 +10,7 @@ import { VISIBILITY, SEA_STATES, PRECIP, DENSITIES, AIS_FITS } from '../sim.js';
 import { isRoomFrame } from './frame.js';
 import { WARP_WHY } from './warp.js';
 import { REGION_GUIDE } from './regions.js';
+import { decodeFlotsam } from '../flotsam.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
@@ -31,7 +32,7 @@ import { REGION_GUIDE } from './regions.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 18;
+export const NET_VERSION = 19;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -101,9 +102,9 @@ export function decodePose(row, human = false, withId = false) {
  * The host's snapshot: host step `k` (STEP each), warp factor `w`, paused `p`, every trainee's ship
  * (`humans`, with ids) and the moving traffic (`ai`). Ships at anchor or alongside come in `b3d:ships`.
  */
-export function encodeSnap({ k, w, p, r = 0, t, humans = [], ai = [] }) {
+export function encodeSnap({ k, w, p, r = 0, t, humans = [], ai = [], o }) {
   return cutOff({
-    k, w, p: p ? 1 : 0, r, ...(t !== undefined ? { t } : {}),
+    k, w, p: p ? 1 : 0, r, ...(t !== undefined ? { t } : {}), ...(o ? { o } : {}),
     h: humans.slice(0, MAX_SEATS).map((s) => [s.id, ...encodePose(s, true)]),
     a: ai.slice(0, MAX_SHIPS).map((s) => [s.id, ...encodePose(s)])
   }, Math.max(0, humans.length - MAX_SEATS) + Math.max(0, ai.length - MAX_SHIPS));
@@ -135,6 +136,12 @@ export function decodeSnap(m) {
     const v = decodeWarpState(m.v);
     if (!v) return null;
     out.v = v;
+  }
+  // The instructor's drifting objects (js/flotsam.js), when there are any.
+  if (m.o !== undefined) {
+    const o = decodeFlotsam(m.o);
+    if (!o) return null;
+    out.o = o;
   }
   return out;
 }

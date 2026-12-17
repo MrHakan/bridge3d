@@ -895,6 +895,53 @@ export async function createView3d({ host, entries, lite = false, models: models
     root.add(g);
     return g;
   }
+  /** The instructor's drifting objects (js/flotsam.js), one group each by id, built once. */
+  const flotsamVis = new Map();
+  function buildFlotsam(kind) {
+    if (kind === 'container') return buildContainer();
+    const g = new THREE.Group();
+    if (kind === 'raft') {
+      // An inflated life raft: an orange tube ring and its canopy.
+      const orange = new THREE.MeshStandardMaterial({ color: 0xd2561f, roughness: 0.7 });
+      const tube = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.28, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }));
+      tube.rotation.x = Math.PI / 2;
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
+      canopy.position.y = 0.2;
+      g.add(tube, canopy);
+    } else {
+      // Wreckage: a few dark planks and a hatch board, awash.
+      const wood = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 0.95 });
+      const spots = [[0, 0, 0, 6, 0.3], [1.4, 0.4, 2, 4, -0.6], [-1.2, 0.1, -1.6, 5, 1.1], [0.6, -0.2, -3, 2.5, 0.2]];
+      for (const [x, yy, z, len, rot] of spots) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.25, len), wood);
+        p.position.set(x, yy * 0.2, z); p.rotation.y = rot;
+        g.add(p);
+      }
+    }
+    root.add(g);
+    return g;
+  }
+  let flotsamStamp = 0;
+  const dropFlotsam = (g, id) => {
+    if (g.userData.stamp === flotsamStamp) return;
+    root.remove(g);
+    flotsamVis.delete(id);
+  };
+  function placeFlotsam(list, t, chop) {
+    if (!list?.length && !flotsamVis.size) return;
+    flotsamStamp++;
+    for (let i = 0; i < (list?.length ?? 0); i++) {
+      const o = list[i];
+      let g = flotsamVis.get(o.id);
+      if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
+      g.userData.stamp = flotsamStamp;
+      const k = o.id * 1.7, h = o.kind === 'raft' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
+      g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
+      g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
+    }
+    // Taken out of the sea: gone from the scene.
+    flotsamVis.forEach(dropFlotsam);
+  }
   let mobCinematic = null;
   /** The id of the ship the instructor sees from (her traffic's), or null: own ship's bridge. */
   let watched = null;
@@ -992,6 +1039,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
+    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop);
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();

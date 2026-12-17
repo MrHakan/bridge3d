@@ -21,6 +21,7 @@ import { TOWER_RADIUS } from './chart/geo.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { createTelegraphLever } from './telegraph-lever.js';
+import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
@@ -68,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.42.0';
+export const APP_VERSION = '0.43.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2774,7 +2775,7 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.mapAt = now;
     cards = host.cards();
     app.overview ??= createOverview($('#overview'));
-    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], targets: host.targets(), selected: instructor.selected });
+    app.overview.draw({ area: net.area, cards, traffic: net.session ? s?.traffic?.ships ?? [] : [], targets: host.targets(), objects: host.objects(), selected: instructor.selected });
   }
   if (!force && now - instructor.panelAt < 250) return;
   instructor.panelAt = now;
@@ -2889,9 +2890,28 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.placing = null;
     if (canTarget) status(pl.what === 'ship' ? 'That ship has left the exercise.' : 'That target has left the exercise.', 'warning');
   }
-  for (const b of document.querySelectorAll('#ov-target button, #ov-targets button')) b.disabled = !canTarget;
+  // The drifting objects: one row each, with where it is now.
+  const objs = host.objects();
+  const olist = $('#ov-objects');
+  const okey = objs.map((o) => o.id).join('|');
+  if (okey !== instructor.objectsKey) {
+    instructor.objectsKey = okey;
+    olist.innerHTML = objs.map((o) => `
+      <li class="ov-target" data-object="${o.id}">
+        <span class="ov-target-name">${esc(FLOTSAM_KINDS[o.kind].label)}</span>
+        <span class="mono" data-k="at"></span>
+        <span class="ov-target-act"><button type="button" data-obj="remove" data-id="${o.id}">Remove</button></span>
+      </li>`).join('');
+  }
+  for (const o of objs) {
+    const el = olist.querySelector(`[data-object="${o.id}"] [data-k="at"]`);
+    const v = `${(Math.hypot(o.e - s.own.e, o.n - s.own.n) / 1852).toFixed(1)} NM from you`;
+    if (el && el.textContent !== v) el.textContent = v;
+  }
+  if (pl?.what === 'object' && !canTarget) instructor.placing = null;
+  for (const b of document.querySelectorAll('#ov-target button, #ov-targets button, #ov-object button, #ov-objects button')) b.disabled = !canTarget;
   const note = instructor.placing ? (instructor.placing.id ? 'Click where she should be.' : 'Click the overview where she should be.')
-    : `${targets.length} of ${MAX_TARGETS}`;
+    : `${targets.length} of ${MAX_TARGETS} · ${objs.length} of ${FLOTSAM_GUIDE.max} objects`;
   if ($('#ov-target-note').textContent !== note) $('#ov-target-note').textContent = note;
   $('#overview').dataset.placing = instructor.placing ? '1' : '0';
 
@@ -2965,8 +2985,17 @@ function bindInstructor() {
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !instructor.placing && instructor.pov !== null && !document.querySelector('dialog[open]')) { watchShip(null); setLayout('instructor'); return; }
     if (ev.key !== 'Escape' || !instructor.placing) return;
-    status(instructor.placing.what === 'ship' ? 'Not moved.' : 'No target placed.');
+    status(instructor.placing.what === 'ship' ? 'Not moved.' : instructor.placing.what === 'object' ? 'Nothing put in the sea.' : 'No target placed.');
     instructor.placing = null;
+    paintInstructor(true);
+  });
+  const of = $('#ov-object');
+  of.elements.kind.innerHTML = Object.entries(FLOTSAM_KINDS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  of.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (!app.net?.host) return;
+    instructor.placing = { what: 'object', kind: of.elements.kind.value };
+    status(`Click the overview where the ${FLOTSAM_KINDS[of.elements.kind.value].label.toLowerCase()} should drift from (Esc: not now).`);
     paintInstructor(true);
   });
   tf.addEventListener('submit', (ev) => {
@@ -2980,7 +3009,11 @@ function bindInstructor() {
     const b = ev.target.closest('button');
     const host = app.net?.host;
     if (!b || !host || b.disabled) return;
-    if (b.dataset.tgt) {
+    if (b.dataset.obj) {
+      const r = host.object('remove', Number(b.dataset.id));
+      if (!r.ok) status(r.why, 'warning');
+      else status('The object is out of the sea.');
+    } else if (b.dataset.tgt) {
       const id = Number(b.dataset.id), name = host.targets().find((t) => t.id === id)?.name ?? 'The target';
       if (b.dataset.tgt === 'move') { instructor.placing = { what: 'move', id }; status(`Click the overview where ${name} should be (Esc: not now).`); }
       else if (b.dataset.tgt === 'steer' && !tf.reportValidity()) return;
@@ -3048,8 +3081,12 @@ function bindInstructor() {
       const at = app.overview?.toWorld(ev.clientX - r.left, ev.clientY - r.top);
       const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
         : p.what === 'ship' ? host.move(p.seat, at)
+        : p.what === 'object' ? host.object('add', { kind: p.kind, e: at.e, n: at.n, heading: Math.random() * 360 })
         : p.what === 'add' ? host.target('add', { type: p.type, status: p.status, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
-      if (res.ok && p.what === 'ship') {
+      if (res.ok && p.what === 'object') {
+        instructor.placing = null;
+        status(`The ${FLOTSAM_KINDS[p.kind].label.toLowerCase()} is in the sea: the current and the wind drift it.`);
+      } else if (res.ok && p.what === 'ship') {
         instructor.placing = null;
         status(`${host.cards().find((c) => c.seat === p.seat)?.name ?? 'She'} is where you put her, on the autopilot.`);
       } else if (res.ok) {
@@ -3349,6 +3386,10 @@ function withContainer(s, buoys) {
   if (d > reach || Math.random() > 0.95 - 0.55 * (d / reach)) return buoys;
   return [...buoys, { e: hz.e, n: hz.n, rcs: 0.2 * (0.5 + Math.random()), size: 12, height: 1 }];
 }
+/** The instructor's drifting objects (js/flotsam.js): weak, low echoes besides the buoys. */
+function withFlotsam(s, buoys) {
+  return s.flotsam?.length ? buoys.concat(flotsamEchoes(s.flotsam)) : buoys;
+}
 /** The chart's buoys and the stow nets' marker buoys (weak, low echoes), made anew once a second. */
 function withMarkers(s, fixed) {
   const a = s.agents;
@@ -3381,7 +3422,7 @@ function radarEnv(s) {
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
-    bridges: fixed.bridges, buoys: withContainer(s, withMarkers(s, fixed)),
+    bridges: fixed.bridges, buoys: withFlotsam(s, withContainer(s, withMarkers(s, fixed))),
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };

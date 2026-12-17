@@ -32,6 +32,7 @@ import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
 import { vtsRows, vtsTask } from './vts.js';
 import { vtsInstructionRows } from './net/vts-seat.js';
+import { flotsamRows } from './flotsam.js';
 import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
 import { pilotRows, PILOT_GUIDE } from './pilot.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
@@ -430,6 +431,7 @@ export function assess(session, ctx = {}) {
   rows.push(...vtsInstructionRows(session.record?.events, session.options?.net?.seat?.name ?? session.options?.net?.name ?? null, { over: !!session.result, time: session.time }));
   rows.push(...fleetRows(session.fleetRules, { over: !!session.result }));
   rows.push(...pilotRows(session.pilot, { over: !!session.result }));
+  rows.push(...flotsamRows(session.flotsamWatch));
   rows.push(...bankRows(session.bank));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
