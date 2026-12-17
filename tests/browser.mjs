@@ -320,12 +320,23 @@ try {
     await ready(page);
     await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
     assert.match(await page.textContent('[data-layout-btn="window"]'), /FPS/);
+    // Her own motion held still: a rolling bridge moves the faces under the pointer.
+    await page.evaluate(() => bridge3d.view3d.setMotion(0));
+    // A display's face once the look has slewed to it: the same on two samples 200 ms apart, its centre on the
+    // view (the first frame it shows can be its edge coming in from the side).
+    const settledFace = (which) => page.waitForFunction((which) => {
+      const r = bridge3d.view3d.displayRect(which), host = document.querySelector('#view3d'), was = globalThis.__faceWas;
+      const now = r?.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+      globalThis.__faceWas = now;
+      if (!now || !was) return null;
+      const still = Math.abs(was.x - now.x) < 1.5 && Math.abs(was.y - now.y) < 1.5 && Math.abs(was.w - now.w) < 1.5;
+      const cx = now.x + now.w / 2, cy = now.y + now.h / 2;
+      return still && cx > 0 && cy > 0 && cx < host.clientWidth && cy < host.clientHeight ? now : null;
+    }, which, { timeout: T(10000), polling: 200 }).then((h) => h.jsonValue())
+      .catch(async (e) => { throw new Error(`${e.message}\n${which} face ${JSON.stringify(await page.evaluate(() => globalThis.__faceWas))}`); });
     await page.click('#look-bar [data-look="console"]');
     // The radar's face on the window, and the pointer over it: a frame and its name.
-    const face = await page.waitForFunction(() => {
-      const r = bridge3d.view3d.displayRect('radar');
-      return r.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
-    }, null, { timeout: T(10000) }).then((h) => h.jsonValue());
+    const face = await settledFace('radar');
     const box = await page.locator('#view3d').boundingBox();
     const at = { x: box.x + face.x + face.w / 2, y: box.y + face.y + face.h / 2 };
     await page.mouse.move(at.x, at.y);
@@ -352,10 +363,7 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.layout), 'window');
     // The ECDIS by its button-free path too, and another layout leaves it.
     await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
-    const ec = await page.waitForFunction(() => {
-      const r = bridge3d.view3d.displayRect('ecdis');
-      return r.on && r.w > 20 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
-    }, null, { timeout: T(10000) }).then((h) => h.jsonValue());
+    const ec = await settledFace('ecdis');
     await page.mouse.click(box.x + ec.x + ec.w / 2, box.y + ec.y + ec.h / 2);
     await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'ecdis', null, { timeout: T(5000) });
     assert.equal(await page.isVisible('#ecdis-panel'), true);
