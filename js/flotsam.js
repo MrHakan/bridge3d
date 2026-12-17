@@ -36,8 +36,32 @@ export const FLOTSAM_KINDS = Object.freeze({
   ewmb: { code: 5, label: 'Emergency wreck marking buoy', L: 2.4, B: 2.4, height: 4, rcs: 0.45, leeway: 0, fixed: true, struck: 'a buoy' },
   // An oil slick, long downwind: it drifts with the current and 3 % of the wind (ITOPF), has no echo of
   // its own, and a ship that goes through it has that in her record.
-  oil: { code: 6, label: 'Oil slick', L: 360, B: 140, height: 0, rcs: 0, leeway: 0.03, struck: 'an oil slick', hit: 'Went through an oil slick' }
+  oil: { code: 6, label: 'Oil slick', L: 360, B: 140, height: 0, rcs: 0, leeway: 0.03, struck: 'an oil slick', hit: 'Went through an oil slick' },
+  // Weather cells, long along the form's course: a ship inside has their weather (js/sim.js), and they
+  // move with the wind alone (`air`: no current). A fog bank: fog, about 0.3 nm. A squall: heavy rain
+  // (0.8 nm, rain clutter all through it on the radar) and gusts of `gustKn` more wind.
+  fogbank: { code: 7, label: 'Fog bank (2 nm by 1.5 nm)', L: 3704, B: 2778, height: 0, rcs: 0, leeway: 0.6, air: true, cell: { visibility: 'fog', name: 'a fog bank' } },
+  squall: { code: 8, label: 'Squall (1.5 nm across)', L: 2778, B: 2400, height: 0, rcs: 0, leeway: 0.8, air: true, cell: { precip: 'heavy', gustKn: 20, name: 'a squall' } }
 });
+/**
+ * The weather cell (fog bank or squall) round (e, n), the squall first where they overlap; null. Each
+ * is an ellipse of its L along its heading by its B.
+ */
+export function cellAt(list, e, n) {
+  let found = null;
+  for (const o of list ?? []) {
+    const k = FLOTSAM_KINDS[o.kind];
+    if (!k?.cell || (found && found.kind === 'squall')) continue;
+    if (inEllipse(o, k, e, n)) found = o;
+  }
+  return found;
+}
+/** Whether (e, n) is inside object `o` (kind `k`), an ellipse of k.L along its heading by k.B. */
+export function inEllipse(o, k, e, n) {
+  const hd = o.heading * RAD, dx = e - o.e, dy = n - o.n;
+  const along = dx * Math.sin(hd) + dy * Math.cos(hd), across = dx * Math.cos(hd) - dy * Math.sin(hd);
+  return (along / (k.L / 2)) ** 2 + (across / (k.B / 2)) ** 2 <= 1;
+}
 export const FLOTSAM_CODES = Object.freeze(Object.keys(FLOTSAM_KINDS));
 /** Groups put in at once: `n` of `kind` spread within `spreadM` of the spot. */
 export const FLOTSAM_GROUPS = Object.freeze({
@@ -67,7 +91,8 @@ export function createFlotsam({ water = () => true } = {}) {
   const list = [];
   let next = 1;
   /** Why an object may not go in at (e, n), or null. */
-  const whyNot = (e, n, ships) => (!Number.isFinite(e) || !Number.isFinite(n) ? 'Choose a spot on the overview.'
+  const whyNot = (e, n, ships, air = false) => (!Number.isFinite(e) || !Number.isFinite(n) ? 'Choose a spot on the overview.'
+    : air ? null
     : !water(e, n) ? 'Not there: that is land.'
     : ships.some((s) => Math.hypot(s.e - e, s.n - n) < FLOTSAM_GUIDE.clearM + (s.spec?.L ?? 0) / 2) ? `Not there: within ${FLOTSAM_GUIDE.clearM} m of a ship.` : null);
   return {
@@ -100,7 +125,8 @@ export function createFlotsam({ water = () => true } = {}) {
       const k = FLOTSAM_KINDS[kind];
       if (!k) return { ok: false, why: 'No such object.' };
       if (list.length >= FLOTSAM_GUIDE.max) return { ok: false, why: `At most ${FLOTSAM_GUIDE.max} objects at once: take one out first.` };
-      const why = whyNot(e, n, ships);
+      // Weather may go anywhere, over a ship as over the land.
+      const why = whyNot(e, n, ships, !!FLOTSAM_KINDS[kind]?.air);
       if (why) return { ok: false, why };
       const obj = { id: next++, kind, e, n, heading: ((heading % 360) + 360) % 360 };
       list.push(obj);
@@ -119,13 +145,15 @@ export function createFlotsam({ water = () => true } = {}) {
     step(dt, { current = null, windFrom = 0, windKn = 0 } = {}) {
       const wd = (windFrom + 180) * RAD, ws = windKn * 1852 / 3600;
       for (const o of list) {
-        const [ce, cn] = current?.(o.e, o.n) ?? [0, 0];
-        if (FLOTSAM_KINDS[o.kind].fixed) continue;
-        const lw = ws * FLOTSAM_KINDS[o.kind].leeway;
+        const k = FLOTSAM_KINDS[o.kind];
+        if (k.fixed) continue;
+        // Weather moves with the wind alone, over land as over the sea.
+        const [ce, cn] = k.air ? [0, 0] : current?.(o.e, o.n) ?? [0, 0];
+        const lw = ws * k.leeway;
         const e = o.e + (ce + Math.sin(wd) * lw) * dt, n = o.n + (cn + Math.cos(wd) * lw) * dt;
-        if (water(e, n)) { o.e = e; o.n = n; }
-        // A slow yaw, so a container's long side turns about.
-        o.heading = (o.heading + dt * 0.4) % 360;
+        if (k.air || water(e, n)) { o.e = e; o.n = n; }
+        // A slow yaw, so a container's long side turns about (not a slick or a weather cell).
+        if (k.L < 50) o.heading = (o.heading + dt * 0.4) % 360;
       }
     }
   };
@@ -163,6 +191,7 @@ export function createFlotsamWatch({ record = null } = {}) {
     step(list, own, t) {
       if (!list?.length || !own) return;
       for (const o of list) {
+        if (FLOTSAM_KINDS[o.kind]?.cell) continue;
         let x = seen.get(o.id);
         if (!x) seen.set(o.id, x = { kind: o.kind, minGap: Infinity, at: null, struckAt: null });
         const g = gapTo(own, o);

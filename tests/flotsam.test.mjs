@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { NM } from '../js/colreg/sim-core.js';
-import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, ewmbLight, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
+import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, ewmbLight, cellAt, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
 import { assess } from '../js/exercise.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -197,4 +197,41 @@ test('an oil slick: no echo, drifts with the current and 3 % of the wind, and a 
   watch.step(f.list, { e: 0, n: f.list[0].n + 150, heading: 0, spec: { L: 100, B: 16, T: 6 } }, 9);
   assert.deepEqual(events, ['Went through an oil slick.']);
   assert.equal(flotsamRows(watch)[0].value, 'Went through an oil slick');
+});
+
+test('a fog bank and a squall: a ship inside has their weather, out of them the exercise\'s again; they move with the wind alone', () => {
+  const f = createFlotsam({ water: () => false });
+  // Over land too, and over a ship.
+  assert.ok(f.add({ kind: 'fogbank', e: 0, n: 0, heading: 0 }, [{ e: 0, n: 0, spec: { L: 200 } }]).ok);
+  f.step(600, { current: () => [5, 5], windFrom: 270, windKn: 10 });
+  const kn = 0.5144;
+  assert.ok(Math.abs(f.list[0].e - 600 * 10 * 0.6 * kn) < 1 && Math.abs(f.list[0].n) < 1e-6, `${f.list[0].e} ${f.list[0].n}`);
+  assert.equal(f.list[0].heading, 0, 'it does not turn');
+  assert.equal(cellAt(f.list, f.list[0].e, f.list[0].n + 1800).kind, 'fogbank', '2 nm along its course');
+  assert.equal(cellAt(f.list, f.list[0].e + 1500, f.list[0].n), null, '1.5 nm across it');
+
+  const s = createSession(istanbul, { seed: 3, ...OPTS, sea: 'calm', familiarise: false });
+  const own = s.own, wind = own.env.windKn;
+  s.flotsam = [{ id: 1, kind: 'squall', e: own.e, n: own.n, heading: 0 }];
+  s.step();
+  assert.equal(s.cell, 'squall');
+  assert.equal(s.weather.rain, 1);
+  assert.ok(s.vis.restricted && s.vis.nm === 0.8, s.vis.label);
+  assert.equal(own.env.windKn, wind + 20);
+  // A fog bank over the squall: the squall has her.
+  s.flotsam.push({ id: 2, kind: 'fogbank', e: own.e, n: own.n, heading: 0 });
+  s.step();
+  assert.equal(s.cell, 'squall');
+  s.flotsam.shift();
+  s.step();
+  assert.equal(s.cell, 'fogbank');
+  assert.equal(s.vis.nm, 0.3);
+  assert.equal(s.weather.rain, 0);
+  assert.equal(own.env.windKn, wind);
+  s.flotsam.length = 0;
+  s.step();
+  assert.equal(s.cell, null);
+  assert.equal(s.vis.restricted, false);
+  const notes = s.record.events.filter((e) => /squall|fog bank/.test(e.text)).map((e) => e.text);
+  assert.deepEqual(notes, ['In a squall: heavy rain — about 0.8 nm, wind gusting ' + (wind + 20) + ' kn.', 'In a fog bank: fog — about 0.3 nm.', 'Out of a fog bank: clear.']);
 });

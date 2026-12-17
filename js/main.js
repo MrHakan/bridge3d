@@ -69,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.49.0';
+export const APP_VERSION = '0.50.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -3190,6 +3190,7 @@ function bindInstructor() {
         status(g?.parts ? `The wreck is on the bottom, ${FLOTSAM_KINDS.wreck.overM} m of water over it; its emergency wreck marking buoy is moored by it (Al.Bu.Y).`
           : g ? `${res.n} pieces of wreckage are in the sea: the current and the wind drift them.`
           : k.fixed ? `The ${k.label.replace(/ \(.*\)$/, '').toLowerCase()} is in place.`
+          : k.cell ? `The ${k.label.replace(/ \(.*\)$/, '').toLowerCase()} is out: the wind moves it, and a ship in it has its ${k.cell.visibility ? 'fog' : 'heavy rain and gusts'}.`
           : `The ${k.label.toLowerCase()} is in the sea: the current and the wind drift it.`);
       } else if (res.ok && p.what === 'fleet') {
         instructor.placing = null;
@@ -3534,6 +3535,7 @@ function radarEnv(s) {
     bridges: fixed.bridges, buoys: withFlotsam(s, withContainer(s, withMarkers(s, fixed))),
     // Rafts with a SART switched on: their replies (js/radar.js).
     sarts: s.flotsam?.length ? s.flotsam.filter((o) => FLOTSAM_KINDS[o.kind]?.sart) : NO_SARTS,
+    squalls: s.flotsam?.length ? s.flotsam.filter((o) => o.kind === 'squall') : NO_SARTS,
     seaState: s.sea.chop / 2.4, rain: s.weather.rain,
     rng: Math.random
   };

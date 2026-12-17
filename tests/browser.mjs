@@ -1511,6 +1511,14 @@ try {
       await host.waitForFunction(() => bridge3d.net.host.objects().length === 3, null, { timeout: T(5000) })
         .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
       await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'oil'), null, { timeout: T(15000) });
+      // A squall, from the same list (its weather on a bridge in it: tests/flotsam.test.mjs).
+      await host.selectOption('#ov-object select[name="kind"]', 'squall');
+      await host.click('#ov-object button[type="submit"]');
+      await host.click('#overview', { position: spot });
+      await host.waitForFunction(() => bridge3d.net.host.objects().length === 4, null, { timeout: T(5000) })
+        .catch(async (e) => { throw new Error(`${e.message}; status: ${await host.textContent('#status')}`); });
+      assert.match(await host.textContent('#status'), /^The squall is out: the wind moves it/);
+      await guest.waitForFunction(() => bridge3d.session.flotsam?.some((o) => o.kind === 'squall'), null, { timeout: T(15000) });
       await host.evaluate(() => { for (const o of bridge3d.net.host.objects()) bridge3d.net.host.object('remove', o.id); });
       // A fishing fleet: trawlers, trawling and fishing, in her traffic.
       const before = await host.evaluate(() => bridge3d.net.host.targets().length);
