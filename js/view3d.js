@@ -36,6 +36,7 @@ import { rollPeriod } from './keel.js';
 import { createSeakeeping } from './seakeeping.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
+import { seaSpectrum, spectrumWaves, setSeaWaves, syncWaveVectors } from './sea-waves.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -1962,6 +1963,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     const rain = session.weather?.rain ?? 0;
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
+    // The sea from the wind (js/sea-waves.js): the water, her motion, the floats and the spray ride it.
+    setSeaWaves(spectrumWaves(seaSpectrum({ windKn: session.sea.windKn, windFrom: session.own.env?.windFrom ?? 0 }), session.sea.chop));
+    if (waterUniforms?.uWaves) syncWaveVectors(waterUniforms.uWaves.value);
     scene.setHaze?.(session.vis.haze ?? 0);
     scene.setClouds?.(rainClouds(session.sea.clouds, rain));
     syncSeabed();

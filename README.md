@@ -138,6 +138,14 @@ rudder does nothing. A full tanker answers slower and overshoots more on a zig-z
 ship. The wind and the stream act as forces on the same model. The wheelhouse poster and the stopping
 distance are run on the model she is on. Smaller craft, and the default, keep the steering model.
 
+The sea comes from the wind (`js/sea-waves.js`). A Pierson–Moskowitz spectrum for the wind speed gives
+the significant height and the peak period of a fully developed sea: about 0.2 m in 6 kn, 1.5 m in
+16 kn and 4.7 m with an 11 s peak in 28 kn. The spectrum is cut into four bands of equal energy, one
+wave each, spread about the wind's direction, so the crests come from windward and the longest swell
+runs with the wind. The water, her pitch, heave and roll, the floats and buoys, and the rain's veil and
+spray all ride the same four waves. Lite FX draws the two longest. Bands too short for the water's grid
+are lengthened to 30 m, their height kept.
+
 ## Controls
 
 | Key | Action |

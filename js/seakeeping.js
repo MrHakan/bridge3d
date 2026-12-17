@@ -1,6 +1,6 @@
 /**
- * Her own ship's motion on the rendered sea: the four wave components of js/colreg/scene.js's water
- * (as js/mob3d.js rides them), sampled along her length and across her beam.
+ * Her own ship's motion on the rendered sea: the four wave components the water draws (js/sea-waves.js,
+ * as js/mob3d.js rides them), sampled along her length and across her beam.
  *
  *   · heave – the mean height of the sea under her: a long ship rides through waves shorter than she is.
  *   · pitch – the sea's slope along her, fitted over her length.
@@ -11,19 +11,11 @@
  * Kept free of the DOM so node tests can run it.
  */
 
-const TAU = Math.PI * 2;
-const G = 9.81;
+import { SEA_WAVES, seaHeight } from './sea-waves.js';
 
-/** js/colreg/scene.js's `uWaves`: direction (x, z), amplitude (m at chop 1), wavelength (m). */
-export const SEA_WAVES = Object.freeze([
-  [1.0, 0.25, 0.62, 118],
-  [0.7, -0.7, 0.34, 67],
-  [-0.35, 0.9, 0.19, 41],
-  [0.15, 1.0, 0.09, 23]
-].map(([dx, dz, amp, len]) => {
-  const m = Math.hypot(dx, dz), k = TAU / len;
-  return Object.freeze({ dx: dx / m, dz: dz / m, amp, k, w: Math.sqrt(G * k) });
-}));
+export { SEA_WAVES, seaHeight };
+
+const TAU = Math.PI * 2;
 
 export const SEAKEEPING_GUIDE = Object.freeze({
   /** Roll damping: linear, as a share of critical, and quadratic (bilge keels and eddies, per rad), which
@@ -37,17 +29,6 @@ export const SEAKEEPING_GUIDE = Object.freeze({
   along: Object.freeze([-0.45, -0.225, 0, 0.225, 0.45]),
   across: Object.freeze([-0.5, 0.5])
 });
-
-/** The rendered sea's height (m) at world (x, z) at scene time t; Lite FX draws the first two swells only. */
-export function seaHeight(x, z, t, chop, lite = false) {
-  let h = 0;
-  const n = lite ? 2 : 4;
-  for (let i = 0; i < n; i++) {
-    const w = SEA_WAVES[i];
-    h += w.amp * chop * Math.sin(w.k * (w.dx * x + w.dz * z) + t * w.w);
-  }
-  return h;
-}
 
 /**
  * @param {{L: number, B: number, rollT: number, guide?: typeof SEAKEEPING_GUIDE}} o her length and beam (m)

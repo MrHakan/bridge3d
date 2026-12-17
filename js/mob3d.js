@@ -20,6 +20,7 @@
 import { createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture } from './colreg/lights.js';
 import { MOB_GUIDE } from './mob.js';
+import { SEA_WAVES } from './sea-waves.js';
 
 /** Holding on the falls (the ship too fast to let go): the boat hangs this share of the way up. */
 const FALLS_HOLD = 0.12;
@@ -35,17 +36,8 @@ const SPRAY_FULL = 18;
 const SPRAY_LITE = 8;
 const WAVE_FADE = 1050;
 
-// Exact wave components from js/colreg/scene.js so floating objects ride the rendered sea.
-const WAVES = [
-  [1.0, 0.25, 0.62, 118],
-  [0.7, -0.7, 0.34, 67],
-  [-0.35, 0.9, 0.19, 41],
-  [0.15, 1.0, 0.09, 23]
-].map(([dx, dz, amp, len]) => {
-  const m = Math.hypot(dx, dz);
-  const k = TAU / len;
-  return { dx: dx / m, dz: dz / m, amp, k, w: Math.sqrt(9.81 * k) };
-});
+// The sea's live wave components (js/sea-waves.js), so floating objects ride the rendered sea.
+const WAVES = SEA_WAVES;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (a, b, x) => {
