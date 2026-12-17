@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OWN_SHIPS } from '../js/fleet.js';
 import { makeShipSpec, createOwnShip, stepOwnShip, mulberry32 } from '../js/colreg/sim-core.js';
+import { loadingCondition, rollPeriod } from '../js/keel.js';
 
 const DT = 0.25;
 const norm180 = (d) => ((d % 360) + 540) % 360 - 180;
@@ -94,3 +95,18 @@ for (const [id, def] of Object.entries(OWN_SHIPS)) {
     }
   });
 }
+
+test('her natural roll period from her loading (IS Code 2.3.4): in a seagoing range, and a stiffer ship rolls quicker', () => {
+  for (const [id, def] of Object.entries(OWN_SHIPS)) {
+    const spec = makeShipSpec(def.type, mulberry32(7), { L: def.L });
+    for (const loading of ['loaded', 'ballast']) {
+      const c = loadingCondition(spec, loading);
+      const T = rollPeriod(c);
+      assert.ok(T > 2.5 && T < 35, `${id} ${loading}: ${T.toFixed(1)} s (GM ${c.gmFluid.toFixed(2)} m)`);
+    }
+  }
+  const c = { B: 32, mean: 12, L: 225, gmFluid: 1 };
+  assert.ok(rollPeriod({ ...c, gmFluid: 4 }) < rollPeriod(c));
+  // C = 0.373 + 0.023·32/12 − 0.043·2.25 = 0.3376…; T = 2·C·32/√1.
+  assert.ok(Math.abs(rollPeriod(c) - 2 * (0.373 + 0.023 * 32 / 12 - 0.043 * 2.25) * 32) < 1e-9);
+});

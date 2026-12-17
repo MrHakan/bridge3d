@@ -108,7 +108,8 @@ the bow, 10° either side.
 Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
 zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
 (advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
-turn and stop.
+turn and stop. Her bridge rolls at her natural period from the loading's GM (IS Code 2008, 2.3.4:
+T = 2 C B / √GM), so a ship in ballast, stiffer, rolls quicker than the same ship loaded.
 
 ## Controls
 

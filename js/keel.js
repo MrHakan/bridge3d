@@ -114,6 +114,15 @@ export function loadingCondition(spec, loading = 'loaded', rho = RHO_SW) {
   };
 }
 
+/**
+ * Natural roll period (s) of condition `c`, after the IS Code 2008 (Part A, 2.3.4):
+ * T = 2 C B / √GM, C = 0.373 + 0.023 (B/d) − 0.043 (L/100), with the free-surface-corrected GM.
+ */
+export function rollPeriod(c) {
+  const C = 0.373 + 0.023 * (c.B / c.mean) - 0.043 * (c.L / 100);
+  return (2 * C * c.B) / Math.sqrt(Math.max(0.05, c.gmFluid));
+}
+
 /** Depth Froude number: speed V (m/s) against the speed of a shallow-water wave in depth h. */
 export const depthFroude = (v, h) => (h > 0 ? Math.abs(v) / Math.sqrt(G * h) : Infinity);
 

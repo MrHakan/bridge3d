@@ -32,6 +32,7 @@ import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
+import { rollPeriod } from './keel.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -555,6 +556,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     return agentList;
   }
 
+  let ownRollOf = null, ownRollT = 0;
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -568,7 +570,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     const kn = Math.max(0, s.speed / KN);
     const heel = -clamp(v.rot * kn * 0.0035, -0.08, 0.08);
     const heave = Math.sin((t * Math.PI * 2) / (5 + L * 0.02) + v.phase) * 0.35 * chop * size;
-    const roll = Math.sin((t * Math.PI * 2) / (6 + L * 0.035) + v.phase * 1.3) * 0.05 * chop * size + heel;
+    // Her own ship rolls at her natural period from her loading's GM (js/keel.js); the traffic, by length.
+    if (s === session.own && session.keel && session.keel !== ownRollOf) { ownRollOf = session.keel; ownRollT = clamp(rollPeriod(session.keel), 5, 40); }
+    const rollT = s === session.own && ownRollOf ? ownRollT : 6 + L * 0.035;
+    const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
     v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
