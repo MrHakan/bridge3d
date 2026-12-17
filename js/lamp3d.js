@@ -112,6 +112,10 @@ export function ownLampMount(spec, aimRelDeg, out = null) {
  * Pooled 3D signal lamp renderer for view3d.js.
  * Reuses existing glowTexture and dotTexture with zero per-frame allocations.
  */
+// The lamps are light, not geometry: rays (sightline tests, picking) pass through them. A sprite's raycast
+// also needs raycaster.camera, which a plain sightline ray doesn't set.
+const noRaycast = () => {};
+
 export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = false } = {}) {
   const POOL_SIZE = lite ? 4 : 8;
   const coreTex = dotTexture ?? glowTexture;
@@ -145,6 +149,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       opacity: 0
     }));
     const halo = new THREE.Sprite(haloMat);
+    halo.raycast = noRaycast;
     halo.renderOrder = 12;
     halo.visible = false;
 
@@ -159,6 +164,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       opacity: 0
     }));
     const core = new THREE.Sprite(coreMat);
+    core.raycast = noRaycast;
     core.renderOrder = 13;
     core.visible = false;
 
@@ -183,8 +189,10 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
   const barrelGeo = new THREE.CylinderGeometry(0.075, 0.068, 0.24, 10);
   barrelGeo.rotateX(Math.PI / 2);
   const barrelMesh = new THREE.Mesh(barrelGeo, housingMat);
+  barrelMesh.raycast = noRaycast;
   const yokeGeo = new THREE.BoxGeometry(0.04, 0.16, 0.04);
   const yokeMesh = new THREE.Mesh(yokeGeo, housingMat);
+  yokeMesh.raycast = noRaycast;
   yokeMesh.position.set(0, -0.10, 0);
   headGroup.add(barrelMesh, yokeMesh);
 
@@ -200,6 +208,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
     opacity: 0
   });
   const ownLens = new THREE.Sprite(ownLensMat);
+  ownLens.raycast = noRaycast;
   ownLens.position.set(0, 0, 0.14);
   ownLens.renderOrder = 12;
   ownLens.visible = false;
@@ -217,6 +226,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
     opacity: 0
   });
   const ownSpill = new THREE.Sprite(ownSpillMat);
+  ownSpill.raycast = noRaycast;
   ownSpill.renderOrder = 11;
   ownSpill.visible = false;
 
@@ -229,6 +239,11 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
   let ownLevel = 0;
   let ownSpec = null;
   let ownParent = null;
+  // Her lamp sits in the wheelhouse's frame but beside it, not in it: the wheelhouse group holds the cabin's
+  // own meshes only (its triangle budget and sightline tests count them).
+  const ownAnchor = new THREE.Group();
+  ownAnchor.name = 'signal-lamp';
+  ownAnchor.add(ownGroup);
 
   // Scratch objects (reused every frame: zero allocations).
   const tmpLocal = [0, 0, 0];
@@ -240,18 +255,21 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
 
   function attachOwn(cabinGroup, spec) {
     detachOwn();
-    if (!cabinGroup) return;
-    ownParent = cabinGroup;
+    if (!cabinGroup?.parent) return;
+    ownParent = cabinGroup.parent;
+    ownAnchor.position.copy(cabinGroup.position);
+    ownAnchor.quaternion.copy(cabinGroup.quaternion);
+    ownAnchor.scale.copy(cabinGroup.scale);
     ownSpec = spec;
     ownLevel = 0;
     ownGroup.visible = false;
     ownLens.visible = false;
     ownSpill.visible = false;
-    cabinGroup.add(ownGroup);
+    ownParent.add(ownAnchor);
   }
 
   function detachOwn() {
-    if (ownParent) ownParent.remove(ownGroup);
+    if (ownParent) ownParent.remove(ownAnchor);
     ownParent = null;
     ownSpec = null;
     ownLevel = 0;
