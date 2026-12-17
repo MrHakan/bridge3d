@@ -32,7 +32,7 @@ import { decodeFlotsam } from '../flotsam.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 19;
+export const NET_VERSION = 20;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -473,13 +473,16 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
 // (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
 // a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault']);
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot']);
+/** The instructor's orders to a ship's pilot boat (append only): send it, the ladder to port or starboard, late, recall. */
+export const PILOT_ORDERS = Object.freeze(['call', 'port', 'starboard', 'late', 'recall']);
 /** The most a spoofed fix is put off her, each way (m). */
 export const SPOOF_MAX_M = 20000;
-export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false, move = null }) {
+export function encodeCmd({ kind, with: withId = 0, text = '', state = null, side = 1, fault = null, clear = false, angle = null, offset = null, jump = false, move = null, order = null }) {
   const m = { kind, with: withId, text: String(text).slice(0, 120) };
   // A man overboard the instructor injects: the side she falls from (−1 port, 1 starboard).
   if (kind === 'mob') m.side = side < 0 ? -1 : 1;
+  if (kind === 'pilot') m.p = PILOT_ORDERS.indexOf(order);
   if (kind === 'fault') {
     m.f = fault === 'all' ? -1 : FAULT_CODES.indexOf(fault);
     m.x = clear ? 1 : 0;
@@ -498,6 +501,7 @@ export function decodeCmd(m) {
   if (!m || typeof m !== 'object' || !CMD_KINDS.includes(m.kind) || typeof m.text !== 'string') return null;
   if ((m.kind === 'strike' || m.kind === 'verdict') && !isId(m.with)) return null;
   if (m.kind === 'mob' && m.side !== -1 && m.side !== 1) return null;
+  if (m.kind === 'pilot' && !isInt(m.p, 0, PILOT_ORDERS.length - 1)) return null;
   if (m.kind === 'fault') {
     if (!isInt(m.f, -1, FAULT_CODES.length - 1) || (m.x !== 0 && m.x !== 1) || (m.f === -1 && m.x !== 1)) return null;
     if (m.a !== undefined && !isInt(m.a, -35, 35)) return null;
@@ -506,6 +510,7 @@ export function decodeCmd(m) {
   }
   const out = { kind: m.kind, with: m.with, text: m.text.slice(0, 120).replace(/[\u0000-\u001f]/g, ' ') };
   if (m.kind === 'mob') out.side = m.side;
+  if (m.kind === 'pilot') out.order = PILOT_ORDERS[m.p];
   if (m.kind === 'fault') {
     out.fault = m.f === -1 ? 'all' : FAULT_CODES[m.f];
     out.clear = m.x === 1;

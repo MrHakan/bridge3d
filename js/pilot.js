@@ -72,6 +72,8 @@ export const PILOT_GUIDE = Object.freeze({
   /** To change side it goes round her stern, this far (m) clear astern of her and off her side; within this
    *  distance of her (m), never across her bow. */
   sternM: 150, sternOffM: 60, bowRuleM: 1852,
+  /** The pilot made late by the instructor: the boat holds off (or calls) this much later (s). */
+  lateS: 300,
   /** The heights above the water the pilot station asks the ladder's foot at (m: the boat's deck), and how
    *  far off it may be rigged (m). */
   askHeightM: Object.freeze([1.5, 2, 2.5, 3]), heightTolM: 0.5,
@@ -151,9 +153,16 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
     said: [],
     /** The boat's planned way (waypoints, the last where it runs for), or null on a straight leg. */
     path: null, pathAt: -Infinity, pathTo: null,
-    /** The boat comes out now (an instructor's inject, or the drill's time). */
+    /** Until this run time (s) the boat holds off (the instructor made the pilot late), or null. */
+    lateUntil: null,
+    /** The boat comes out now (an instructor's inject, or the drill's time); again after a recall. */
     call(time = clock()) {
-      if (p.state !== 'idle') return false;
+      if (p.state === 'recalled' && !p.boat.gone) return false;
+      if (p.state !== 'idle' && p.state !== 'recalled') return false;
+      if (p.state === 'recalled') {
+        Object.assign(p.boat, { by: false, leaving: null, gone: false, off: G.standM });
+        p.path = null; p.pathTo = null; p.climb = 0;
+      }
       p.state = 'coming';
       p.calledAt = time;
       p.ask = { side, heightM: askH, arrangement: ladderArrangement(own.spec, askH) };
@@ -189,6 +198,32 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       if (s !== side && p.state !== 'idle') p.setSide(s, time);
       else if (s !== side) side = p.side = s;
       return { ok: true };
+    },
+    /**
+     * The instructor's orders to the boat: `recall` (it sheers off and goes; it may be sent again once gone),
+     * `late` (it holds off, or calls, G.lateS later). True when it took the order.
+     */
+    order(what, time = clock()) {
+      if (what === 'recall') {
+        if (p.state !== 'coming' && p.state !== 'alongside') return false;
+        p.state = 'recalled';
+        p.climb = 0;
+        p.lateUntil = null;
+        note(time, 'The pilot boat was recalled by the pilot station.');
+        speak(time, 'PILOT BOAT: WE ARE RECALLED BY THE PILOT STATION. NO PILOT FOR YOU NOW; WE WILL CALL AGAIN.');
+        leave(time);
+        return true;
+      }
+      if (what === 'late') {
+        if (p.state === 'idle' && p.callAt !== null) { p.callAt = Math.max(p.callAt, time) + G.lateS; return true; }
+        if (p.state !== 'coming' && p.state !== 'alongside') return false;
+        p.lateUntil = time + G.lateS;
+        if (p.state === 'alongside') { p.state = 'coming'; p.climb = 0; }
+        note(time, `The pilot is late: the boat holds off for ${G.lateS / 60} min.`);
+        speak(time, `PILOT BOAT: THE PILOT IS DELAYED ABOUT ${G.lateS / 60} MINUTES. KEEP YOUR SPEED AND COURSE, WE WILL CALL YOU.`);
+        return true;
+      }
+      return false;
     },
     /** What is wrong with the ladder for the boat, in its words, or null. */
     rigFault() {
@@ -231,9 +266,15 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
       const seaFrom = env.windFrom ?? 0, sea = env.sea ?? 'moderate';
       const kn = own.speed / KN, rotMin = (own.rot ?? 0) * 60;
       const steady = kn >= G.minKn && kn <= G.maxKn && Math.abs(rotMin) <= G.rotMax;
+      // Made late: it stands by off her side until then, and says when it closes.
+      const late = p.lateUntil !== null && time < p.lateUntil;
+      if (p.lateUntil !== null && !late) {
+        p.lateUntil = null;
+        speak(time, `PILOT BOAT: THE PILOT IS READY. COMING ALONGSIDE YOUR ${sideName(side).toUpperCase()} SIDE.`);
+      }
       // The boat closes in to a ladder it can use, the side it is on, at the height it asked.
       const fault = p.boat.by || p.state === 'alongside' ? p.rigFault() : null;
-      const ready = steady && !fault;
+      const ready = steady && !fault && !late;
       const b = p.boat;
       if (p.state === 'coming') {
         // Out to where it stands by off her side, then in to the ladder while she is ready for it.
@@ -250,7 +291,7 @@ export function createPilot({ seed, drill = false, own, record = null, clock = (
             p.rigFaults.push({ t: time, why: fault, excused: excused() });
             note(time, `The pilot boat cannot use the ladder. ${plainWords(fault)}.`);
             speak(time, `PILOT BOAT: ${fault}, PLEASE.`);
-          } else if (!ready && (p.lastSay === null || time - p.lastSay >= G.remindS)) {
+          } else if (!ready && !late && (p.lastSay === null || time - p.lastSay >= G.remindS)) {
             const why = fault ?? (kn > G.maxKn ? `REDUCE TO ${G.askKn} KNOTS` : kn < G.minKn ? `KEEP STEERAGE WAY, ${G.askKn} KNOTS` : 'STEADY YOUR HEAD');
             speak(time, `PILOT BOAT: STANDING BY ON YOUR ${sideName(side).toUpperCase()} SIDE. ${why}, PLEASE.`);
           }
@@ -441,7 +482,8 @@ function metres(m) { return `${m} METRE${m === 1 ? '' : 'S'}`; }
 
 /** The debrief's rows for the drill (none when it was not on, or the boat has not called yet). */
 export function pilotRows(p, { over = false } = {}) {
-  if (!p || p.state === 'idle') return [];
+  // (Recalled by the instructor: the pilot station's doing, not hers.)
+  if (!p || p.state === 'idle' || p.state === 'recalled') return [];
   const G = PILOT_GUIDE, rows = [];
   const done = p.state === 'bridge' || p.state === 'aboard';
   const lost = p.state === 'fell' || p.state === 'picked';

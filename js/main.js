@@ -69,7 +69,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.44.0';
+export const APP_VERSION = '0.45.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2084,13 +2084,19 @@ function loop() {
 }
 
 /** One frame; driven by the page, or by a panel's window while the page is hidden. */
+/** The instructor's orders to a ship's pilot boat (the card's menu): PILOT_ORDERS with their labels. */
+const PILOT_ORDER_MENU = Object.freeze([
+  ['call', 'Send the pilot boat'], ['port', 'Ladder to port'], ['starboard', 'Ladder to starboard'],
+  ['late', 'Pilot late (5 min)'], ['recall', 'Recall the boat']
+]);
+
 /**
  * The pilot ladder panel (a pilot drill rigged from the bridge): what the boat asked for, her freeboard,
  * the side, height and arrangement to rig, and what is rigged. Shown once the boat calls.
  */
 function paintLadder(s, force = false) {
   const p = s?.pilot, box = $('#ladder');
-  const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked'].includes(p.state);
+  const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked', 'recalled'].includes(p.state);
   if (box.hidden === show) box.hidden = !show;
   if (!show) return;
   const r = p.rig, fb = freeboardM(s.own.spec);
@@ -2873,6 +2879,10 @@ function paintInstructor(force = false, now = performance.now()) {
           <button type="button" data-fault="${c.seat}" title="Put the fault on her: her bridge has its alarm (a spoofed fix gives none)">Inject</button>
           <button type="button" data-fault-clear="${c.seat}" title="Clear every fault on her (a blackout restores itself)">Clear</button>
         </div>
+        <div class="ov-fault ov-pilot">
+          <select data-pilot-pick="${c.seat}" aria-label="Order to ${esc(c.name)}'s pilot boat">${PILOT_ORDER_MENU.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+          <button type="button" data-pilot="${c.seat}" title="Give the order to her pilot boat: her bridge hears it on the VHF">Order</button>
+        </div>
       </li>`).join('') || '<li class="ov-none">No ships yet.</li>';
   }
   for (const c of cards) {
@@ -2885,6 +2895,7 @@ function paintInstructor(force = false, now = performance.now()) {
     const can = canFault(c, { run, ended });
     for (const b of el.querySelectorAll('[data-fault], [data-fault-clear], [data-fault-pick]')) b.disabled = !can;
     el.querySelector('[data-fault-clear]').disabled = !can || !c.faults?.length;
+    for (const b of el.querySelectorAll('[data-pilot], [data-pilot-pick]')) b.disabled = !can && !(c.mine && run && !ended);
     // Moved while her run goes on, put back at a start once it is over; seen from her bridge while she sails.
     const live = run && !ended && (c.mine || c.state === 'human' || c.state === 'out');
     el.querySelector('[data-move]').disabled = !live || !!c.over;
@@ -3099,6 +3110,13 @@ function bindInstructor() {
         if (host.fault(seat, pick.fault, { ...pick.opts })) status(`${pick.label} on ${name}.`, 'warning');
         else status(`No fault on ${name} now: her run is over.`, 'warning');
       }
+    } else if (b.dataset.pilot) {
+      const seat = Number(b.dataset.pilot);
+      const name = host.cards().find((c) => c.seat === seat)?.name ?? 'her';
+      const order = b.parentElement.querySelector('[data-pilot-pick]')?.value;
+      const label = PILOT_ORDER_MENU.find(([v]) => v === order)?.[1] ?? order;
+      if (host.pilot(seat, order)) status(`Pilot boat for ${name}: ${label.toLowerCase()}.`);
+      else status(`The pilot boat for ${name} cannot take that now.`, 'warning');
     } else if (b.dataset.pick) {
       const seat = Number(b.dataset.pick);
       const focused = app.overview?.focusIfOffscreen?.(seat);

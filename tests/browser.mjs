@@ -1422,6 +1422,15 @@ try {
       await host.click(`${card} [data-fault-clear]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
 
+      // Her pilot boat, sent by the instructor: it calls her, and her bridge's ladder panel shows what it asks.
+      await host.selectOption(`${card} [data-pilot-pick]`, 'call');
+      await host.click(`${card} [data-pilot]`);
+      await guest.waitForFunction(() => bridge3d.session.pilot.state === 'coming' && !document.querySelector('#ladder').hidden, null, { timeout: T(15000) })
+        .catch(async (e) => { throw new Error(`${e.message}; pilot: ${await guest.evaluate(() => bridge3d.session.pilot.state)}`); });
+      await host.selectOption(`${card} [data-pilot-pick]`, 'recall');
+      await host.click(`${card} [data-pilot]`);
+      await guest.waitForFunction(() => bridge3d.session.pilot.state === 'recalled' && document.querySelector('#ladder').hidden, null, { timeout: T(15000) });
+
       // A target ship: where the instructor clicks on the overview (a spot in water clear of the ships),
       // on his course and speed, and then in her traffic.
       await host.selectOption('#ov-target select[name="type"]', 'coaster');

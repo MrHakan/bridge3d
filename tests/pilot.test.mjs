@@ -206,3 +206,37 @@ test('the ladder from the bridge: the boat asks, the freeboard sets the arrangem
   assert.equal(z.p.state, 'bridge', z.events.map((e) => e.text).join(' | '));
   assert.equal(pilotRows(z.p, { over: true }).find((r) => r.id === 'pilot-ladder').pass, true);
 });
+
+test('the instructor\'s orders to the boat: late (it holds off, then comes), recalled (it goes; sent again it comes back)', () => {
+  const x = bench({ seaFrom: lee, seconds: 0 });
+  x.run(x.p.callAt + 1);
+  assert.equal(x.p.state, 'coming');
+  const t0 = x.p.callAt + 1;
+  assert.ok(x.p.order('late', t0));
+  assert.match(x.said.at(-1), /^PILOT BOAT: THE PILOT IS DELAYED ABOUT 5 MINUTES/);
+  x.run(PILOT_GUIDE.lateS - 20);
+  assert.equal(x.p.state, 'coming', 'held off while late');
+  assert.equal(x.p.alongsideAt, null);
+  x.run(200);
+  assert.ok(x.said.some((s) => /THE PILOT IS READY\. COMING ALONGSIDE/.test(s)));
+  assert.ok(x.p.alongsideAt >= t0 + PILOT_GUIDE.lateS, 'alongside only after');
+  // Recalled while it climbs: it goes, no rows; sent again once gone, it comes back and he boards.
+  const y = bench({ seaFrom: lee, seconds: 0 });
+  y.run(y.p.callAt + 1);
+  assert.equal(y.p.order('recall'), true);
+  assert.equal(y.p.state, 'recalled');
+  assert.deepEqual(pilotRows(y.p, { over: true }), []);
+  assert.equal(y.p.call(), false, 'not while it is still on its way off');
+  y.run(PILOT_GUIDE.leaveS + 1);
+  assert.ok(y.p.boat.gone);
+  assert.equal(y.p.order('recall'), false);
+  assert.equal(y.p.call(y.p.callAt + PILOT_GUIDE.leaveS + 2), true);
+  y.run(600);
+  assert.equal(y.p.state, 'bridge', y.events.map((e) => e.text).join(' | '));
+  // Late before the call: it calls that much later.
+  const z = createPilot({ seed: 4, drill: true, own: { e: 0, n: 0, heading: 0, speed: 0, spec: { L: 180, B: 28 } } });
+  const at = z.callAt;
+  assert.ok(z.order('late', 1));
+  assert.equal(z.callAt, at + PILOT_GUIDE.lateS);
+  assert.equal(createPilot({ seed: 4, own: { e: 0, n: 0, heading: 0, speed: 0, spec: { L: 180, B: 28 } } }).order('late', 1), false);
+});

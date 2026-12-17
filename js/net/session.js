@@ -8,7 +8,7 @@ import { loadingCondition, keelClearance, RHO_SW } from '../keel.js';
 import { KN, mulberry32 } from '../colreg/sim-core.js';
 import {
   MSG, encodeSetup, decodeSetup, encodeSeats, decodeSeats, encodeHello, decodeHello, encodeReq, decodeReq,
-  encodeCmd, decodeCmd, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
+  encodeCmd, decodeCmd, PILOT_ORDERS, decodeOwn, encodeOwn, ownFlags, FAULT_CODES, decodeSnap, decodeShips, encodeEnd, decodeEnd, encodeDebrief, decodeDebrief, WARP_FACTORS,
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
   encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder
@@ -1137,6 +1137,20 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       return true;
     },
     /**
+     * An order to ship `seatNo`'s pilot boat (PILOT_ORDERS): the instructor's own ship's at once, a
+     * trainee's on her bridge. False when there is no one to tell, or her run is over (or, on his own
+     * ship, the boat could not take it).
+     */
+    pilot(seatNo, order) {
+      const seat = seats.get(seatNo);
+      if (!seat || phase !== 'run' || ended || !PILOT_ORDERS.includes(order) || (vtsSeat && seat === mine)) return false;
+      if (seat === mine) return !!session && !session.result && applyPilotOrder(session, order, session.time);
+      const c = world.shipOf(seat.seat)?.controls;
+      if (seat.state !== 'human' || !seat.peer || c?.over) return false;
+      link.send(MSG.cmd, encodeCmd({ kind: 'pilot', order, text: PILOT_ORDER_TEXT[order] }), seat.peer);
+      return true;
+    },
+    /**
      * A fault on ship `seatNo` (FAULT_CODES), or cleared (`clear`; 'all' clears every one): the
      * instructor's own ship, or a trainee's on her bridge, again until her reports show it. Options: a
      * jam's `angle` (°), a spoofed fix's `offset` ([m east, m north]) and `jump`. False when there is no
@@ -1306,6 +1320,20 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
 /** The same visibility, sea and rain. */
 const sameWeather = (a, b) => a.visibility === b.visibility && a.sea === b.sea && a.precip === b.precip;
 
+/** What a trainee's bridge is told of the instructor's order to her pilot boat. */
+const PILOT_ORDER_TEXT = Object.freeze({
+  call: 'The pilot station has sent the pilot boat to you.', port: 'The pilot boat asks for the ladder on your port side.',
+  starboard: 'The pilot boat asks for the ladder on your starboard side.', late: 'The pilot station says the pilot is late.',
+  recall: 'The pilot station has recalled the pilot boat.'
+});
+/** The instructor's order to a session's pilot boat (js/pilot.js); true when the boat took it. */
+export function applyPilotOrder(session, order, time) {
+  const p = session.pilot;
+  if (!p) return false;
+  if (order === 'call') return p.call(time);
+  if (order === 'port' || order === 'starboard') return p.setSide(order === 'port' ? -1 : 1, time);
+  return p.order(order, time);
+}
 /** A station's drifting objects when the host has none. */
 const NO_FLOTSAM = Object.freeze([]);
 
@@ -1636,6 +1664,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (c.kind === 'strike') { if (session && !session.result) { endAt(now()); session.strike(c.with, c.text); } }
     else if (c.kind === 'mob') {
       if (session && !session.result && session.mob.state === 'idle') { session.mob.start({ side: c.side }); ev.emit('note', c.text); }
+    } else if (c.kind === 'pilot') {
+      // The instructor's order to her pilot boat (js/pilot.js); her bridge rigs the ladder.
+      if (session && !session.result && applyPilotOrder(session, c.order, session.time)) ev.emit('note', c.text);
     } else if (c.kind === 'fault') {
       // The instructor's fault: its alarm says what it is (a spoofed fix says nothing). Once: the same
       // command again (until her report reaches the host) changes nothing.

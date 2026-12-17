@@ -831,7 +831,10 @@ trainee on her own bridge and every ship in the others' traffic.
   clearance, who has her); the clock; a **weather** change for every ship (or,
   on the Mediterranean, round one);
   a **man overboard** from a ship on her bridge (port or starboard); a
-  **fault** on her (see [Faults](#faults)); **End
+  **fault** on her (see [Faults](#faults)); an **order to her pilot boat**
+  (send it, the ladder to port or starboard, the pilot 5 min late, or recall
+  it: her bridge hears the boat on the VHF and rigs the ladder; see
+  [Pilot boarding](#pilot-boarding)); **End
   exercise**, and a table of each ship's debrief as it comes in: result, time,
   distance run, closest ship, least UKC and the criteria met.
 - **A trainee's ship in the instructor's hands.** On her card, *View* shows the
