@@ -1174,6 +1174,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
 | `js/rewind.js` | Rewind: the bridge's inputs logged, and a run made again from its seed up to a moment (no DOM) |
+| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search; sources in `docs/SAR.md` (no DOM) |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
