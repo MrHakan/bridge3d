@@ -22,6 +22,8 @@ import { TOWER_RADIUS } from './geo.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
+// The search's dashes (drawSar): circles of probable error, the area, the pattern's track; set once, not each frame.
+const SAR_DASH_E = [4, 4], SAR_DASH_AREA = [8, 5], SAR_DASH_TRACK = [3, 4], SAR_SOLID = [];
 const MM = 3.78;   // CSS px per millimetre at 96 dpi
 
 export const RANGES_NM = Object.freeze([0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24]);
@@ -688,6 +690,8 @@ export function createChartRenderer(canvas) {
 
     // Mariner's objects under the route; route, targets, own ship, track and tools.
     if (st.objects?.length || st.objDraft) drawObjects(st.objects ?? [], st.objDraft, P, ws, view);
+    if (st.sar?.lkp) drawSar(st.sar, P, ws, view);
+    if (st.sar?.assigned) drawAssigned(st.sar.assigned, P, ws);
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
     if (st.targets) {
@@ -1351,6 +1355,74 @@ export function createChartRenderer(canvas) {
       }
       ctx.setLineDash([]);
     }
+    ctx.restore();
+  }
+
+  /**
+   * The search (js/sar.js): the last known position (a square), the two datums with their circles of
+   * probable error, the area to search dashed round them, and the pattern's track until it is loaded
+   * as the route. Mariner's colour.
+   */
+  function drawSar(sar, P, ws, view) {
+    const p = sar.plan;
+    const [lx, ly] = ws(sar.lkp.e, sar.lkp.n);
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = P.CHMGD;
+    ctx.lineWidth = 1.5; ctx.setLineDash(SAR_SOLID);
+    ctx.strokeRect(lx - 5, ly - 5, 10, 10);
+    text('LKP', lx + 9, ly - 8, P.CHMGD, { size: 10, weight: 'bold' });
+    if (p) {
+      const rPx = (p.E * NM) / view.scale;
+      for (const d of [p.drift.left, p.drift.right]) {
+        const [x, y] = ws(d.e, d.n);
+        ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.setLineDash(SAR_DASH_E); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(x, y, rPx, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash(SAR_SOLID);
+      }
+      const [dx, dy] = ws(p.drift.datum.e, p.drift.datum.n);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(dx - 7, dy); ctx.lineTo(dx + 7, dy); ctx.moveTo(dx, dy - 7); ctx.lineTo(dx, dy + 7); ctx.stroke();
+      text('DATUM', dx + 9, dy + 12, P.CHMGD, { size: 10, weight: 'bold' });
+      ctx.setLineDash(SAR_DASH_AREA); ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      p.area.corners.forEach((c, i) => { const [x, y] = ws(c.e, c.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.closePath(); ctx.stroke();
+      ctx.setLineDash(SAR_DASH_TRACK); ctx.lineWidth = 1;
+      ctx.beginPath();
+      p.waypoints.forEach((w, i) => { const [x, y] = ws(w.e, w.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.stroke();
+      ctx.setLineDash(SAR_SOLID);
+      if (p.waypoints.length) {
+        const [cx, cy] = ws(p.waypoints[0].e, p.waypoints[0].n);
+        text('CSP', cx - 9, cy - 8, P.CHMGD, { size: 10, weight: 'bold', align: 'right' });
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * The On-Scene Coordinator's assignment (#121 step 5): every ship's sub-area, named, hers drawn solid
+   * with its sweep; the OSC's plot of them all.
+   */
+  function drawAssigned(a, P, ws) {
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = P.CHMGD;
+    for (const s of a.subs) {
+      ctx.setLineDash(s.mine ? SAR_SOLID : SAR_DASH_AREA); ctx.lineWidth = s.mine ? 1.6 : 1;
+      ctx.beginPath();
+      s.area.corners.forEach((c, i) => { const [x, y] = ws(c.e, c.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.closePath(); ctx.stroke();
+      const [cx, cy] = ws(s.area.centre.e, s.area.centre.n);
+      text(s.name, cx, cy, P.CHMGD, { size: 10, weight: s.mine ? 'bold' : '', align: 'center', base: 'middle' });
+      if (s.mine && s.sweep?.length > 1) {
+        ctx.setLineDash(SAR_DASH_TRACK); ctx.lineWidth = 1;
+        ctx.beginPath();
+        s.sweep.forEach((w, i) => { const [x, y] = ws(w.e, w.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash(SAR_SOLID);
     ctx.restore();
   }
 

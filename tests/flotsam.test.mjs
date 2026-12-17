@@ -236,3 +236,16 @@ test('a fog bank and a squall: a ship inside has their weather, out of them the 
   const notes = s.record.events.filter((e) => /squall|fog bank/.test(e.text)).map((e) => e.text);
   assert.deepEqual(notes, ['In a squall: heavy rain — about 0.8 nm, wind gusting ' + (wind + 20) + ' kn.', 'In a fog bank: fog — about 0.3 nm.', 'Out of a fog bank: clear.']);
 });
+
+test('flotsam: a search and rescue drill\'s survivors (js/sar-drill.js) out of the clear-of row unless struck; its kinds on the wire', () => {
+  const w = createFlotsamWatch();
+  const own = { e: 0, n: 0, heading: 0, spec: { L: 100, B: 16 } };
+  w.step([{ id: 900001, kind: 'piw', e: 20, n: 0, sar: true }], own, 1);
+  assert.deepEqual(flotsamRows(w), []);
+  w.step([{ id: 900001, kind: 'piw', e: 8, n: 0, sar: true }], own, 2);
+  assert.equal(flotsamRows(w)[0]?.pass, false);
+  for (const kind of ['piw', 'boat']) {
+    const back = decodeFlotsam(encodeFlotsam([{ id: 3, kind, e: 10, n: -20, heading: 0 }]));
+    assert.equal(back[0].kind, kind);
+  }
+});

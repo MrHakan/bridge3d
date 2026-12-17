@@ -392,6 +392,74 @@ it, the alarm sounds and the **Man overboard** panel opens:
   15 s, the turn, and the recovery within 30 minutes. These times, the
   leeway and the hour after which the person is lost are this exercise's guide.
 
+### Search planning on the ECDIS
+
+**SAR** on the ECDIS status bar opens the search planner (IAMSAR Vol. III).
+
+- **Last known position (LKP).** Pick one of three:
+  - **OWN SHIP**: where she was *Seen before* minutes ago, taken from her track.
+  - **MOB**: the MOB mark, at the time it was put in.
+  - **PICK**: a click on the chart.
+- **Datum.** It is worked out for the start of the search (*Search in* minutes from now).
+  - The search object's leeway runs to both sides of downwind.
+  - The area's current applies where each datum drifts.
+  - Each datum gets a circle of probable error, and the area to search is the rectangle round both
+    circles.
+- **Track spacing.** S is the IAMSAR Vol. III figure for merchant vessels, by the object and the
+  visibility, times the weather factor for the wind.
+- **Patterns.** Each is drawn on the chart, and **LOAD AS ROUTE** makes it the route to follow.
+  - **SS, expanding square.** It starts at the datum. The legs are S, S, 2S, 2S, … with each turn
+    90° to starboard, and the first leg points into the wind.
+  - **VS, sector.** Three triangles of 2–5 NM through the datum, each turn 120° to starboard.
+  - **PS, parallel sweep.** Tracks run along the area's long side, S apart. The first starts half a
+    track space in from the area's corner nearest her.
+- **Live update.** The plan is worked out again every second, so the datum moves on with the clock.
+- **ALERT** takes the last known position and the search object from a search and rescue drill's relay.
+
+### Search and rescue drill
+
+**Search and rescue** on the set-up (solo) puts something to find in the sea ahead of her:
+
+| Scenario | Object | Set-up it brings |
+| --- | --- | --- |
+| Life raft with a SART, by day | 4 persons, SART on, 6.5–8 NM off | Daylight |
+| Person in the water, at night | Lifejacket and its light, 3–5 NM off | Night, clear |
+| Disabled boat in fog | 9 m cruiser, 3 persons, no light, 3–5 NM off | Fog |
+
+- **The alert.** 20 s into the run the MRCC's MAYDAY RELAY gives what to look for and a last known
+  position with its UTC time. The incident was 30–60 min before, and the position is a fix up to
+  0.3 NM off where it really was. The relay stays on the alert list until she finds it.
+- **The drift.** The object drifts with the area's current and its own leeway (IAMSAR's, within
+  20 % either way and to one side of downwind), as the planner assumes.
+- **Detection.** Each sensor finds it by chance, by Koopman's inverse cube law with its own sweep
+  width:
+  - the lookout: IAMSAR's track spacing by day, the light's luminous range by night;
+  - the radar: a SART's dots within 5 NM; a small craft's echo within its 2 NM sweep width; nothing
+    off a person.
+- **Recovery.** Alongside (within 30 m of her hull), making 1.5 kn or less, for 60 s.
+- **Called off.** 4 h after the alert, not recovered.
+- **Debrief.** When it was found and by what, the lookout's coverage of the probable area (mean
+  probability of detection over a 0.1 NM grid), and the recovery time against a 90 min guide.
+
+Formulas and figures: [docs/SAR.md](docs/SAR.md#the-drill).
+
+### On-scene coordination (multiplayer)
+
+The ECDIS's SAR panel has three more buttons in a multiplayer exercise:
+
+- **ASSIGN (OSC)** cuts the planned search area into equal sub-areas along its length, one for each
+  ship in the exercise. Ships are given sub-areas in the order they lie along the area, so their
+  tracks do not cross. The plan goes to every bridge with the track spacing, and the sender becomes
+  the On-Scene Coordinator. The OSC can send one plan every 2 s.
+- Every bridge's ECDIS draws every sub-area with its ship's name. Her own is drawn solid, with its
+  parallel sweep from where she is. **MY AREA** loads that sweep as the route.
+- **SITREP** writes a situation report into the VHF call box, where it can be edited before it is sent.
+  The report gives the object, the datum, the area, the ships, the pattern and spacing, the weather, and
+  the time of the next report.
+
+The instructor's own ship can be the OSC too. As the VTS, the instructor plays the MRCC: a drifting
+object from the drop list and the calls on the VHF.
+
 ## Mariner's objects
 
 The passage plan's no-go areas, abort points and clearing bearings (IMO
@@ -1189,7 +1257,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/exercise.js` | Briefing, recorder, alert events, assessment criteria, training hints (no DOM) |
 | `js/replay.js` | The debrief's bird's-eye replay |
 | `js/rewind.js` | Rewind: the bridge's inputs logged, and a run made again from its seed up to a moment (no DOM) |
-| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search; sources in `docs/SAR.md` (no DOM) |
+| `js/sar.js` | Search and rescue (IAMSAR): search objects and their leeway, the drifted datums, probable error and the area to search, the track spacing and the SS, VS and PS patterns; sources in `docs/SAR.md` (no DOM) |
 | `js/panes.js` | The bridge layout's dividers, and panels in their own windows |
 | `js/screens.js` | One-click layouts over one, two or three screens (Window Management API where allowed) |
 | `js/input.js`, `js/controls.js` | Key map and controller axes (no DOM); the dialog that changes them |
