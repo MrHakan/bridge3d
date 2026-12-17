@@ -105,6 +105,11 @@ The trawler and the pilot boat have a compact wheelhouse, and the yacht a helm s
 the conning position's sightline stays clear (SOLAS V/22): the sea is in view from min(2 L, 500 m) ahead of
 the bow, 10° either side.
 
+Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
+zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
+(advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
+turn and stop.
+
 ## Controls
 
 | Key | Action |
