@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SEARCH_OBJECTS, SAR_GUIDE, leewayKn, leewayDirections, driftDatum, probableError, searchArea, TRACK_SPACING, weatherFactor, trackSpacing, expandingSquare, sectorSearch, parallelSweep, patternRoute, planSearch, SAR_PATTERNS } from '../js/sar.js';
+import { SEARCH_OBJECTS, SAR_GUIDE, leewayKn, leewayDirections, driftDatum, probableError, searchArea, TRACK_SPACING, weatherFactor, trackSpacing, expandingSquare, sectorSearch, parallelSweep, patternRoute, planSearch, SAR_PATTERNS, splitArea, assignSearch } from '../js/sar.js';
 
 // The sim's knot (js/colreg/sim-core.js), to 6 places: worked figures agree to 1e-5.
 const NM = 1852, KN = 0.514444;
@@ -158,4 +158,28 @@ test('SAR plan: datum, error, area, spacing and the pattern worked together; SS 
   assert.equal(planSearch({ ...base, visNm: 0.1 }).spacing.S, SAR_GUIDE.minSpacingNm);
   assert.throws(() => planSearch({ ...base, pattern: 'XX' }), /unknown search pattern/);
   assert.deepEqual(Object.keys(SAR_PATTERNS), ['SS', 'VS', 'PS']);
+});
+
+test('SAR OSC: the area cut among the ships along its length, each sub-area swept the long way, ships kept from crossing', async () => {
+  const { encodeSarPlan, decodeSarPlan } = await import('../js/net/codec.js');
+  const area = { centre: { e: 1000, n: 2000 }, axis: 90, lengthNm: 3, widthNm: 1.2 };
+  const subs = splitArea(area, 3);
+  assert.equal(subs.length, 3);
+  // Each 1 × 1.2 NM: its long side across the area's (axis turned 90°).
+  for (const s of subs) { assert.equal(s.axis, 180); near(s.lengthNm, 1.2, 1e-9, 'L'); near(s.widthNm, 1, 1e-9, 'W'); assert.equal(s.corners.length, 4); }
+  near(subs[0].centre.e, 1000 - 1852, 1e-6, 'west'); near(subs[2].centre.e, 1000 + 1852, 1e-6, 'east');
+  near(subs.reduce((a, s) => a + s.lengthNm * s.widthNm, 0), 3 * 1.2, 1e-9, 'area kept');
+  // Two: each 1.5 × 1.2, along the area's own axis.
+  assert.ok(splitArea(area, 2).every((s) => s.axis === 90 && Math.abs(s.lengthNm - 1.5) < 1e-9));
+  // The westmost ship gets the west sub-area.
+  const order = assignSearch(area, [{ id: -11, e: 9000, n: 0 }, { id: -10, e: -9000, n: 0 }, { id: -12, e: 0, n: 0 }]);
+  assert.deepEqual(order.map((x) => x.id), [-10, -12, -11]);
+  const sweep = parallelSweep({ area: order[0].area, spacingM: 0.25 * 1852 });
+  assert.equal(sweep.length, 8);
+  // On the wire, and what it will not take.
+  const m = decodeSarPlan(JSON.parse(JSON.stringify(encodeSarPlan({ area, spacingM: 463, object: 'raft-ballast', ids: [-10, -12, -11], osc: -10, no: 2 }))));
+  assert.deepEqual(m, { area: { centre: { e: 1000, n: 2000 }, axis: 90, lengthNm: 3, widthNm: 1.2 }, spacingM: 463, object: 'raft-ballast', ids: [-10, -12, -11], osc: -10, no: 2 });
+  const bad = (x) => decodeSarPlan({ ...encodeSarPlan({ area, spacingM: 463, object: 'piw', ids: [-10] }), ...x });
+  assert.ok(decodeSarPlan(encodeSarPlan({ area, spacingM: 463, object: 'piw', ids: [-10] })));
+  for (const x of [{ a: [] }, { a: [-10, -10] }, { a: [5] }, { s: 10 }, { o: '<b>' }, { x: 3600 }, { c: [1, 2, 3] }, { osc: 7 }]) assert.equal(bad(x), null, JSON.stringify(x));
 });

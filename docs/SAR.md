@@ -154,3 +154,20 @@ Every second the eye's hazard is added to the cells within 3 W of her. The debri
 - Recovered: within 30 m of her hull, 1.5 kn or less, for 60 s. Guide: within 90 min of the alert.
 - Called off: 4 h after the alert.
 - Her flotsam watch does not count the survivors she goes alongside, unless she strikes them.
+
+## On-scene coordination
+
+`splitArea` and `assignSearch` in `js/sar.js`, carried by the `b3d:sar` message (`js/net/codec.js`,
+NET_VERSION 24).
+
+- The area is cut into n equal parts along its length. If a part comes out shorter than the area's
+  width, it is turned 90° so that its long side is its axis. The parallel sweep runs that long way.
+- Ships are sorted by where they lie along the axis, which keeps them from crossing to reach their
+  sub-areas.
+- What goes on the wire:
+  - the area's centre (m) and axis (0.1°), its length and width (0.001 NM);
+  - the track spacing (m, 50–20000);
+  - the search object's id;
+  - the ships' seat ids, in sub-area order.
+- The host stamps it with the OSC's seat id and a running number. It drops the plan if it names a seat
+  with no ship in the exercise, and takes one plan every 2 s from each bridge.

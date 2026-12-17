@@ -437,6 +437,23 @@ it, the alarm sounds and the **Man overboard** panel opens:
 
 Formulas and figures: [docs/SAR.md](docs/SAR.md#the-drill).
 
+### On-scene coordination (multiplayer)
+
+The ECDIS's SAR panel has three more buttons in a multiplayer exercise:
+
+- **ASSIGN (OSC)** cuts the planned search area into equal sub-areas along its length, one for each
+  ship in the exercise. Ships are given sub-areas in the order they lie along the area, so their
+  tracks do not cross. The plan goes to every bridge with the track spacing, and the sender becomes
+  the On-Scene Coordinator. The OSC can send one plan every 2 s.
+- Every bridge's ECDIS draws every sub-area with its ship's name. Her own is drawn solid, with its
+  parallel sweep from where she is. **MY AREA** loads that sweep as the route.
+- **SITREP** writes a situation report into the VHF call box, where it can be edited before it is sent.
+  The report gives the object, the datum, the area, the ships, the pattern and spacing, the weather, and
+  the time of the next report.
+
+The instructor's own ship can be the OSC too. As the VTS, the instructor plays the MRCC: a drifting
+object from the drop list and the calls on the VHF.
+
 ## Mariner's objects
 
 The passage plan's no-go areas, abort points and clearing bearings (IMO

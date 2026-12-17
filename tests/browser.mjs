@@ -1204,6 +1204,30 @@ try {
         return Math.hypot(g.e - h.e, g.n - h.n);
       };
       assert.ok(await gap() < 60, `the host has her ship near where she is (${(await gap()).toFixed(1)} m)`);
+      // On-scene coordination (#121 step 5): her ECDIS's search, assigned as OSC to both ships; each has
+      // her sub-area, she sweeps hers, and her SITREP is drafted on the VHF.
+      await guest.click('[data-layout-btn="ecdis"]');
+      await guest.click('#ecdis-panel .ec-mode[data-act="sar"]');
+      await guest.waitForSelector('#ecdis-panel [data-out="sarOsc"]:not([hidden])');
+      await guest.click('#ecdis-panel [data-act="sarOwn"]');
+      await guest.click('#ecdis-panel [data-act="sarAssign"]');
+      const subs = (page) => page.evaluate(() => bridge3d.ecdis.state.sar.assigned?.subs.map((s) => [s.id, s.mine]) ?? null);
+      await host.waitForFunction(() => bridge3d.ecdis.state.sar.assigned?.subs.length === 2, null, { timeout: T(15000) });
+      await guest.waitForFunction(() => bridge3d.ecdis.state.sar.assigned?.subs.length === 2, null, { timeout: T(15000) });
+      assert.deepEqual((await subs(host)).map(([id]) => id).sort(), [seats[0].id, seats[1].id].sort());
+      assert.deepEqual((await subs(host)).filter(([, m]) => m).map(([id]) => id), [seats[0].id], 'the instructor\'s own');
+      assert.deepEqual((await subs(guest)).filter(([, m]) => m).map(([id]) => id), [seats[1].id], 'hers');
+      assert.equal(await host.evaluate(() => bridge3d.ecdis.state.sar.assigned.osc), seats[1].id, 'she is the OSC');
+      assert.match(await guest.textContent('#ecdis-panel [data-sar="osc"]'), /^\S.* · No\. 1$/);
+      await guest.click('#ecdis-panel [data-act="sarMine"]');
+      assert.equal(await guest.evaluate(() => bridge3d.ecdis.state.plan.route?.name), 'SAR area 1');
+      await shot(guest, 'sar-osc.png');
+      await guest.click('#ecdis-panel [data-act="sarSitrep"]');
+      await guest.waitForSelector('#vhf:not([hidden])');
+      assert.match(await guest.inputValue('#vhf-text'), /^SITREP 1\. Search for .+ Area .+ 2 ships, parallel sweep/);
+      await guest.fill('#vhf-text', '');
+      await guest.press('#vhf-text', 'Escape');
+      await guest.click('[data-layout-btn="bridge"]');
       // Pause and time warp are the host's.
       assert.equal(await guest.isDisabled('#btn-pause'), true);
       await host.click('#btn-pause');

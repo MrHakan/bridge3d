@@ -53,7 +53,7 @@ import { TARGET_TYPES, TARGET_SIGNALS, targetMaxKn, targetLabel, signalLabel, MA
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { chartAt } from './net/frame.js';
 import { REGION_GUIDE } from './net/regions.js';
-import { SETUP_CHOICES } from './net/codec.js';
+import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
@@ -71,7 +71,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.63.0';
+export const APP_VERSION = '0.64.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2426,6 +2426,7 @@ async function hostExercise(data, turn = app.netTurn) {
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
+  net.offs.push(host.on('sar', (m) => hearOsc(m)));
   net.offs.push(host.on('bridge', onBridge));
   net.offs.push(host.on('warp-ask', showWarpAsk));
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
@@ -2481,6 +2482,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('bridge', onBridge));
   net.offs.push(station.on('warp-ask', showWarpAsk));
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
+  net.offs.push(station.on('sar', (m) => hearOsc(m)));
   // Her run is over from outside (the host's end, or the host gone): the debrief shows it.
   net.offs.push(station.on('ended', (text) => { net.status = text; paintMuster(); }));
   net.offs.push(station.on('revived', () => runGoesOn(net)));
@@ -2686,6 +2688,37 @@ function sarNews(s) {
       if (n.sensor === 'eye' || app.mode === 'training') status(text, 'warning');
     } else if (n.text) status(n.text, 'info');
   }
+}
+
+/** Her own ship's seat id on the exercise's link (js/net/codec.js `seatId`), or null (the VTS, or none). */
+function mySeatId() {
+  const net = app.net;
+  if (!net || !app.session) return null;
+  if (net.host) return net.host.vts ? null : seatId(net.host.mine.seat);
+  return net.station?.seat ? seatId(net.station.seat.seat) : null;
+}
+
+/** The ships in the exercise for the On-Scene Coordinator's assignment: hers and every bridge's, { id, name, e, n }; null solo. */
+function sarShips() {
+  const s = app.session, me = mySeatId();
+  if (me === null || s.result) return null;
+  const out = [{ id: me, name: s.own.spec.name, e: s.own.e, n: s.own.n }];
+  for (const t of s.targets()) {
+    const id = t.ship.seat !== undefined ? seatId(t.ship.seat) : seatOf(t.id) !== null ? t.id : null;
+    if (id !== null && id !== me) out.push({ id, name: t.ship.spec?.name ?? `Ship ${id}`, e: t.e, n: t.n });
+  }
+  return out;
+}
+
+/** The On-Scene Coordinator's assignment, on her ECDIS: every ship's sub-area, and her own. */
+function hearOsc(m) {
+  const me = mySeatId(), names = new Map((sarShips() ?? []).map((x) => [x.id, x.name]));
+  const name = (id) => names.get(id) ?? (id === m.osc ? 'OSC' : `Ship ${-10 - id + 1}`);
+  app.ecdis.setSarAssigned(m, { name, me });
+  const i = m.ids.indexOf(me);
+  if (m.osc === me) status(`Search assignment ${m.no} sent to ${m.ids.length} ship${m.ids.length === 1 ? '' : 's'}: on the ECDIS's SAR panel.`, 'info');
+  else if (i >= 0) status(`${name(m.osc)}, On-Scene Coordinator: your search area is ${i + 1} of ${m.ids.length}, track spacing ${(m.spacingM / 1852).toFixed(1)} NM. ECDIS SAR: MY AREA loads it as the route.`, 'warning');
+  else status(`${name(m.osc)} is On-Scene Coordinator: search assignment ${m.no}.`, 'info');
 }
 
 /** The bridge's words, last few: who said what. */
@@ -4267,7 +4300,13 @@ async function boot() {
   onFilter: app.setTargetFilter,
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
-  onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); }
+  onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); },
+  // On-scene coordination on the exercise's link (#121 step 5).
+  osc: {
+    ships: () => sarShips(),
+    assign: (x) => { const end = app.net?.host ?? app.net?.station; if (!end?.sar?.(x)) status('The assignment did not go: one every 2 s, ships in the exercise only.', 'warning'); },
+    sitrep: (text) => { if (!text || !app.net) return; showVhf(true); const box = $('#vhf-text'); box.value = text; box.focus(); }
+  }
 });
   app.ecdis.syncFilter(app.targetFilter.settings);
   filterChips = [...$$('.filter-chip')].map((el) => ({ el, radar: !!el.closest('#radar-panel'), count: -2 }));

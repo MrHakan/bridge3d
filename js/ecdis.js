@@ -16,7 +16,7 @@ import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_G
 import { autoObjects, checkObjects, watchObjects, abortsPassed, shiftObjects, nearestOnTrack, clearingThrough, objectLabel } from './passage.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
-import { SEARCH_OBJECTS, SAR_PATTERNS, SAR_GUIDE, planSearch, patternRoute } from './sar.js';
+import { SEARCH_OBJECTS, SAR_PATTERNS, SAR_GUIDE, planSearch, patternRoute, parallelSweep, assignSearch, splitArea } from './sar.js';
 
 
 /** A chart's notice without its "not for navigation" ("…, approximate. Not for navigation." and "Approximate — not for navigation."). */
@@ -57,7 +57,7 @@ function toolButton(act, label, title, icon, attrs = '') {
   return html`<button type="button" data-act="${act}" title="${title}"${attrs}><svg class="ec-ico" viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span class="ec-cap">${label}</span></button>`;
 }
 
-export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette, onFix } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette, onFix, osc = null } = {}) {
   root.innerHTML = html`
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
@@ -196,6 +196,11 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
               <button type="button" data-act="sarRoute" title="Replace the route with the search pattern">LOAD AS ROUTE</button>
               <button type="button" data-act="sarClear" title="Clear the last known position and the search">CLEAR</button>
             </div>
+            <div class="ec-plan-tools" role="toolbar" aria-label="On-scene coordination" data-out="sarOsc" hidden>
+              <button type="button" data-act="sarAssign" title="As On-Scene Coordinator: cut the search area among the ships in the exercise, each her sub-area and this track spacing, sent to every bridge">ASSIGN (OSC)</button>
+              <button type="button" data-act="sarMine" title="Replace the route with a parallel sweep of the sub-area the OSC gave her">MY AREA</button>
+              <button type="button" data-act="sarSitrep" title="A situation report for the VHF, from the search as it stands">SITREP</button>
+            </div>
             <dl class="ec-sar-out" data-out="sarOut"></dl>
             <p class="ec-note">Track spacing: IAMSAR Vol. III, merchant vessels, by the visibility, times the weather factor. Leeway, drift error and fix errors are this exercise's guides.</p>
           </div>
@@ -324,7 +329,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   function setSession(s) {
     session = s;
     // A new run: no search carried over.
-    Object.assign(st.sar, { lkp: null, plan: null, picking: false });
+    Object.assign(st.sar, { lkp: null, plan: null, picking: false, assigned: null, sitreps: 0 });
     if (!s) return;
     const T = s.own.spec.T;
     const levels = Object.keys(st.area.chart.contours).map(Number).sort((a, b) => a - b);
@@ -426,8 +431,17 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     f.sarObject.value = S.object; f.sarPattern.value = S.pattern;
     buttons.sarMob.disabled = !session?.mob?.mark;
     buttons.sarAlert.disabled = !session?.sarDrill?.alert;
+    out.sarOsc.hidden = !osc?.ships();
+    buttons.sarAssign.disabled = !p;
+    buttons.sarMine.disabled = !S.assigned?.subs.some((s) => s.mine);
     f.sarRadius.disabled = S.pattern !== 'VS';
-    if (!p || !session) { put(out.sarOut, '<dt>LKP</dt><dd>OWN SHIP, MOB or PICK</dd>'); return; }
+    const A = S.assigned, mine = A?.subs.find((s) => s.mine);
+    const oscRows = A ? [
+      ['OSC', `${esc(A.oscName)} · No. ${A.no}`],
+      ['MY AREA', mine ? `${mine.area.lengthNm.toFixed(1)} × ${mine.area.widthNm.toFixed(1)}${unit(' NM')} · S ${(A.spacingM / NM).toFixed(2)}${unit(' NM')} · ${mine.index + 1}${unit(` of ${A.subs.length}`)}` : 'None']
+    ] : [];
+    const rows = (list) => list.map(([k, v]) => `<dt>${k}</dt><dd data-sar="${k.toLowerCase().replace(/ /g, '-')}">${v}</dd>`).join('');
+    if (!p || !session) { put(out.sarOut, `<dt>LKP</dt><dd>OWN SHIP, MOB or PICK</dd>${rows(oscRows)}`); return; }
     const P = session.projection ?? st.area.projection;
     const ll = (q) => { const [la, lo] = P.toLatLon(q.e, q.n); return `${formatLat(la)}<br>${formatLon(lo)}`; };
     const hrs = Math.max(0, session.time - S.lkp.t) / 3600;
@@ -441,8 +455,43 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       ['DRIFT', `${p.drift.driftNm.toFixed(2)}${unit(' NM')} · E ${p.E.toFixed(2)}${unit(' NM')}`],
       ['AREA', `${p.area.lengthNm.toFixed(1)} × ${p.area.widthNm.toFixed(1)}${unit(' NM')}`],
       ['S', `${p.spacing.S.toFixed(2)}${unit(' NM')} (${p.spacing.Su.toFixed(2)} × ${p.spacing.fw})`],
-      ['TRACK', `${p.lengthNm.toFixed(1)}${unit(' NM')}${sog > 0.5 ? ` · ${Math.round((p.lengthNm / sog) * 60)}${unit(` min at ${sog.toFixed(1)} kn`)}` : ''}`]
-    ].map(([k, v]) => `<dt>${k}</dt><dd data-sar="${k.toLowerCase()}">${v}</dd>`).join(''));
+      ['TRACK', `${p.lengthNm.toFixed(1)}${unit(' NM')}${sog > 0.5 ? ` · ${Math.round((p.lengthNm / sog) * 60)}${unit(` min at ${sog.toFixed(1)} kn`)}` : ''}`],
+      ...oscRows
+    ].map(([k, v]) => `<dt>${k}</dt><dd data-sar="${k.toLowerCase().replace(/ /g, '-')}">${v}</dd>`).join(''));
+  }
+  /**
+   * The On-Scene Coordinator's assignment as it reached her ({ area, spacingM, object, ids, osc, no }):
+   * every ship's sub-area, named by `name(id)`, hers (`me`) with its parallel sweep from where she is.
+   */
+  function setAssigned(m, { name = (id) => String(id), me = null } = {}) {
+    if (!m) { st.sar.assigned = null; paintSar(); return; }
+    const subs = splitArea(m.area, m.ids.length).map((area, index) => {
+      const id = m.ids[index], mine = id === me;
+      return { id, name: name(id), area, index, mine, sweep: mine ? parallelSweep({ area, spacingM: m.spacingM, from: session?.own ?? null }) : null };
+    });
+    st.sar.assigned = { no: m.no ?? 1, osc: m.osc, oscName: name(m.osc), spacingM: m.spacingM, object: m.object, subs, area: m.area };
+    if (SEARCH_OBJECTS[m.object]) st.sar.object = m.object;
+    paintSar();
+  }
+  /**
+   * A situation report (IAMSAR Vol. III, the SITREP's short form) from the search as it stands: who, what is
+   * searched for, the datum, the area and the ships on it, the weather, and the next report.
+   */
+  function sitrep() {
+    const S = st.sar, p = S.plan, A = S.assigned, env = session?.own.env ?? {};
+    if (!session) return '';
+    S.sitreps = (S.sitreps ?? 0) + 1;
+    const P = session.projection ?? st.area.projection;
+    const pos = (q) => { const [la, lo] = P.toLatLon(q.e, q.n); return `${formatLat(la, 1)} ${formatLon(lo, 1)}`; };
+    const obj = (SEARCH_OBJECTS[A?.object ?? S.object]?.label ?? 'search object').replace(/ \(.*\)$/, '');
+    const parts = [`SITREP ${S.sitreps}.`, `Search for ${obj.toLowerCase()}.`];
+    if (p) parts.push(`Datum ${pos(p.drift.datum)}.`);
+    if (A) parts.push(`Area ${A.area.lengthNm.toFixed(1)} x ${A.area.widthNm.toFixed(1)} miles, ${A.subs.length} ship${A.subs.length === 1 ? '' : 's'}, parallel sweep, spacing ${(A.spacingM / NM).toFixed(1)} miles.`);
+    else if (p) parts.push(`Area ${p.area.lengthNm.toFixed(1)} x ${p.area.widthNm.toFixed(1)} miles, ${SAR_PATTERNS[S.pattern].toLowerCase()}, spacing ${p.spacing.S.toFixed(1)} miles.`);
+    parts.push(`Wind ${pad3(Math.round(env.windFrom ?? 0) % 360)} ${Math.round(env.windKn ?? 0)} knots, visibility ${(session.vis?.nm ?? 10).toFixed(0)} miles.`);
+    parts.push('Nothing found, search continuing. Next SITREP 30 minutes.');
+    // The VHF's call is 240 characters at most (js/net/codec.js VHF_MAX).
+    return parts.join(' ').slice(0, 240);
   }
   out.sar.addEventListener('change', () => {
     const S = st.sar, f = out.sar.elements, num = (el, lo, hi, d) => { const v = Number(el.value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
@@ -772,6 +821,14 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     sarPick() { st.sar.picking = !st.sar.picking; if (st.sar.picking) { st.plan.editing = false; objectTool(null); } syncForm(); },
     sarRoute() { const p = st.sar.plan; if (p?.waypoints.length > 1) setRoute(patternRoute(p.waypoints, { name: `SAR ${p.pattern}`, spacingM: p.spacing.S * NM })); },
     sarClear() { st.sar.lkp = null; st.sar.picking = false; sarPlan(); syncForm(); },
+    sarAssign() {
+      const p = st.sar.plan, ships = osc?.ships();
+      if (!p || !ships?.length) return;
+      const order = assignSearch(p.area, ships);
+      osc.assign({ area: p.area, spacingM: Math.round(p.spacing.S * NM), object: st.sar.object, ids: order.map((x) => x.id) });
+    },
+    sarMine() { const m = st.sar.assigned?.subs.find((s) => s.mine); if (m?.sweep.length > 1) setRoute(patternRoute(m.sweep, { name: `SAR area ${st.sar.assigned.no}`, spacingM: st.sar.assigned.spacingM })); },
+    sarSitrep() { osc?.sitrep(sitrep()); },
     planEdit() { st.plan.editing = !st.plan.editing; if (st.plan.editing) objectTool(null); syncForm(); },
     objTool(b) { objectTool(st.objects.tool === b.dataset.tool ? null : b.dataset.tool); },
     objDelete(b) { st.objects.list = st.objects.list.filter((o) => o.id !== b.dataset.id); paintObjects(); if (out.check.childElementCount) runCheck(); },
@@ -1130,6 +1187,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   return {
     state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, monitorObjects, runCheck, syncFilter,
+    setSarAssigned: setAssigned,
     setRadarImage(img) { radarImage = img; },
     setPalette(p) { st.settings.palette = p; syncForm(); }
   };

@@ -244,6 +244,40 @@ export function parallelSweep({ area, spacingM, from = null }) {
 }
 
 /**
+ * An area (`searchArea`'s { centre, axis, lengthNm, widthNm }) cut into `n` equal sub-areas along its
+ * length, for `n` ships searching together (IAMSAR Vol. III: the OSC's assignment). Each comes back as an
+ * area of its own, its long side the axis: a parallel sweep in it runs the long way.
+ */
+export function splitArea(area, n) {
+  n = Math.max(1, Math.floor(n));
+  const ue = Math.sin(area.axis * RAD), un = Math.cos(area.axis * RAD);
+  const step = area.lengthNm / n, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = (-area.lengthNm / 2 + (i + 0.5) * step) * NM;
+    const centre = { e: area.centre.e + ue * a, n: area.centre.n + un * a };
+    const long = step >= area.widthNm;
+    const sub = { centre, axis: long ? area.axis : (area.axis + 90) % 360, lengthNm: long ? step : area.widthNm, widthNm: long ? area.widthNm : step };
+    const su = Math.sin(sub.axis * RAD), sn = Math.cos(sub.axis * RAD), half = (sub.lengthNm / 2) * NM, r = (sub.widthNm / 2) * NM;
+    const at = (p, q) => ({ e: centre.e + su * p + sn * q, n: centre.n + sn * p - su * q });
+    sub.corners = [at(-half, -r), at(half, -r), at(half, r), at(-half, r)];
+    out.push(sub);
+  }
+  return out;
+}
+
+/**
+ * The OSC's assignment: the area cut among the ships [{ id, e, n }] in the order that keeps them from
+ * crossing (by where each is along the area's length), each her sub-area. → [{ id, area }].
+ */
+export function assignSearch(area, ships) {
+  const ue = Math.sin(area.axis * RAD), un = Math.cos(area.axis * RAD);
+  const along = (s) => (s.e - area.centre.e) * ue + (s.n - area.centre.n) * un;
+  const order = [...ships].sort((a, b) => along(a) - along(b) || a.id - b.id);
+  const subs = splitArea(area, order.length);
+  return order.map((s, i) => ({ id: s.id, area: subs[i] }));
+}
+
+/**
  * A pattern's waypoints as a route the monitor steers her along: turns and the cross-track limit
  * sized to the track space (at most the route guide's), so the legs stay apart.
  */

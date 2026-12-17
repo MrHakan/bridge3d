@@ -34,7 +34,8 @@ import { decodeFlotsam } from '../flotsam.js';
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
 // 22: a wandering gyro among the faults (FAULT_CODES 'gyro', `b3d:own`'s flag bit 8).
 // 23: a life raft with an AIS-SART among the flotsam (js/flotsam.js kind code 9).
-// 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11).
+// 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11); `b3d:sar`, the
+//     On-Scene Coordinator's search assignment.
 export const NET_VERSION = 24;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
@@ -48,7 +49,7 @@ export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
   sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam',
-  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge'
+  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge', sar: 'b3d:sar'
 });
 /** Sent by the host only: a station drops them from anyone else. */
 export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge]);
@@ -56,7 +57,7 @@ export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MS
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order, MSG.sar]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -847,4 +848,28 @@ export function decodeSig(m) {
   if (!m || typeof m !== 'object' || !isId(m.id) || seatOf(m.id) === null) return null;
   const s = decodeSound(m);
   return s && { id: m.id, ...s };
+}
+
+/**
+ * The On-Scene Coordinator's search assignment (#121 step 5, js/sar.js `assignSearch`): the area
+ * { centre {e, n}, axis, lengthNm, widthNm }, the track spacing (m), what is searched for and the ships
+ * (seat ids) in the order of their sub-areas. From her station to the host; the host sends it on to every
+ * station with the OSC's id (`osc`), and a number (`no`).
+ */
+export const SAR_OBJECT_MAX = 24;
+export const encodeSarPlan = ({ area, spacingM, object, ids, osc, no }) => {
+  const m = { c: [Math.round(area.centre.e), Math.round(area.centre.n)], x: Math.round(((area.axis % 360) + 360) % 360 * 10) % 3600, l: Math.round(area.lengthNm * 1000), w: Math.round(area.widthNm * 1000), s: Math.round(spacingM), o: String(object ?? '').slice(0, SAR_OBJECT_MAX), a: [...(ids ?? [])] };
+  if (osc !== undefined) m.osc = osc;
+  if (no !== undefined) m.no = no;
+  return m;
+};
+export function decodeSarPlan(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.c) || m.c.length !== 2 || !m.c.every((v) => isInt(v, -1e8, 1e8))) return null;
+  if (!isInt(m.x, 0, 3599) || !isInt(m.l, 50, 50000) || !isInt(m.w, 50, 50000) || !isInt(m.s, 50, 20000)) return null;
+  if (typeof m.o !== 'string' || m.o.length > SAR_OBJECT_MAX || !/^[a-z0-9-]*$/.test(m.o)) return null;
+  if (!Array.isArray(m.a) || !m.a.length || m.a.length > MAX_SEATS || !m.a.every((id) => isId(id) && seatOf(id) !== null) || new Set(m.a).size !== m.a.length) return null;
+  const out = { area: { centre: { e: m.c[0], n: m.c[1] }, axis: m.x / 10, lengthNm: m.l / 1000, widthNm: m.w / 1000 }, spacingM: m.s, object: m.o, ids: [...m.a] };
+  if (m.osc !== undefined) { if (!isId(m.osc) || seatOf(m.osc) === null) return null; out.osc = m.osc; }
+  if (m.no !== undefined) { if (!isInt(m.no, 1, 9999)) return null; out.no = m.no; }
+  return out;
 }

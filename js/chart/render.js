@@ -691,6 +691,7 @@ export function createChartRenderer(canvas) {
     // Mariner's objects under the route; route, targets, own ship, track and tools.
     if (st.objects?.length || st.objDraft) drawObjects(st.objects ?? [], st.objDraft, P, ws, view);
     if (st.sar?.lkp) drawSar(st.sar, P, ws, view);
+    if (st.sar?.assigned) drawAssigned(st.sar.assigned, P, ws);
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
     if (st.targets) {
@@ -1397,6 +1398,31 @@ export function createChartRenderer(canvas) {
         text('CSP', cx - 9, cy - 8, P.CHMGD, { size: 10, weight: 'bold', align: 'right' });
       }
     }
+    ctx.restore();
+  }
+
+  /**
+   * The On-Scene Coordinator's assignment (#121 step 5): every ship's sub-area, named, hers drawn solid
+   * with its sweep; the OSC's plot of them all.
+   */
+  function drawAssigned(a, P, ws) {
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = P.CHMGD;
+    for (const s of a.subs) {
+      ctx.setLineDash(s.mine ? SAR_SOLID : SAR_DASH_AREA); ctx.lineWidth = s.mine ? 1.6 : 1;
+      ctx.beginPath();
+      s.area.corners.forEach((c, i) => { const [x, y] = ws(c.e, c.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.closePath(); ctx.stroke();
+      const [cx, cy] = ws(s.area.centre.e, s.area.centre.n);
+      text(s.name, cx, cy, P.CHMGD, { size: 10, weight: s.mine ? 'bold' : '', align: 'center', base: 'middle' });
+      if (s.mine && s.sweep?.length > 1) {
+        ctx.setLineDash(SAR_DASH_TRACK); ctx.lineWidth = 1;
+        ctx.beginPath();
+        s.sweep.forEach((w, i) => { const [x, y] = ws(w.e, w.n); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash(SAR_SOLID);
     ctx.restore();
   }
 
