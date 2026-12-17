@@ -12,6 +12,7 @@
    ========================================================================== */
 
 import { drawTargetSymbol } from './target-symbols.js';
+import { FLOTSAM_KINDS, inEllipse } from './flotsam.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -56,7 +57,8 @@ const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation ang
  * full takes `ftcCut` of it and `ftcTargetCut` of a target's echo; echoes fade over `fadeM`/intensity, and
  * the ARPA's chance of a plot for a ship's echo falls off with range up to `plotM` (12 NM).
  */
-export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000, plotM: 22224 });
+export const RAIN_GUIDE = Object.freeze({ clutter: 0.4, reachM: 2200, ftcCut: 0.85, ftcTargetCut: 0.2, fadeM: 40000, plotM: 22224, squall: 0.55 });
+const NONE = Object.freeze([]), SQUALL = FLOTSAM_KINDS.squall;
 const rainFade = (r, rain) => (rain > 0 ? Math.exp(-r * rain / RAIN_GUIDE.fadeM) : 1);
 /**
  * Pulse length (µs) the exercise's radar uses on each range scale, as [scale up to (NM), µs]: short pulse
@@ -165,7 +167,7 @@ export function echoRay(out, brg, rangeM, env) {
   const { own, heightAt, antenna, targets, bridges, buoys, sea, gain, stc, rng } = env;
   // Rain (0…1) fills the air with clutter that the rain control (FTC, 0…1) suppresses, and weakens
   // the echoes behind it (X-band); the strengths are the exercise's training model.
-  const rain = env.rain ?? 0, ftc = env.ftc ?? 0;
+  const rain = env.rain ?? 0, ftc = env.ftc ?? 0, squalls = env.squalls ?? NONE;
   const se = Math.sin(brg * RAD), cn = Math.cos(brg * RAD);
   const cell = rangeM / CELLS;
   // Elevation angles (rad, small-angle) seen from the antenna over the curved
@@ -218,6 +220,12 @@ export function echoRay(out, brg, rangeM, env) {
       const patch = 0.5 + 0.5 * Math.sin(e / 700 + 1.3) * Math.sin(n / 600 - 0.7);
       const p = rain * RAIN_GUIDE.clutter * Math.exp(-r / RAIN_GUIDE.reachM) * (0.15 + 0.85 * patch * patch) * (1 - RAIN_GUIDE.ftcCut * ftc);
       if (rng() < p) v = Math.max(v, 0.25 + 0.3 * rng());
+    }
+    // A squall (js/flotsam.js): heavy rain all through it, a mottled echo the rain control thins.
+    for (let q = 0; q < squalls.length; q++) {
+      if (!inEllipse(squalls[q], SQUALL, e, n)) continue;
+      const patch = 0.55 + 0.45 * Math.sin(e / 260 + q) * Math.sin(n / 230 - q);
+      if (rng() < RAIN_GUIDE.squall * patch * (1 - RAIN_GUIDE.ftcCut * ftc)) v = Math.max(v, 0.3 + 0.4 * rng());
     }
     if (noiseLevel > 0 && rng() < noiseLevel * 0.06) v = Math.max(v, 0.2 + 0.4 * rng());
     out[c] = v;

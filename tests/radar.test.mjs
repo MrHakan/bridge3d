@@ -485,3 +485,18 @@ test('a radar SART: twelve dots outward on its bearing, arcs within a mile, ring
   const behind = echoRay(ray(), 0, rangeM, { ...env, heightAt: isle });
   assert.ok(!behind.slice(Math.floor(3 * NM / cell)).some((v) => v > 0), 'hidden by the island');
 });
+
+test('a squall: rain echo all through it (thinned by the rain control), none outside it', () => {
+  const rangeM = 6 * NM, cell = rangeM / CELLS;
+  let k = 0;
+  const env = { ...quiet, heightAt: () => -50, antenna: 20, rng: () => ((k = (k * 9301 + 49297) % 233280) / 233280), squalls: [{ kind: 'squall', e: 0, n: 3 * NM, heading: 0 }] };
+  const out = echoRay(ray(), 0, rangeM, env);
+  const inside = [], outside = [];
+  for (let c = 0; c < CELLS; c++) (Math.abs((c + 0.5) * cell - 3 * NM) < 0.7 * NM ? inside : Math.abs((c + 0.5) * cell - 3 * NM) > 0.8 * NM ? outside : []).push(out[c]);
+  const share = (a) => a.filter((v) => v > 0).length / a.length;
+  assert.ok(share(inside) > 0.25, `inside ${share(inside)}`);
+  assert.equal(share(outside), 0);
+  const ftc = echoRay(ray(), 0, rangeM, { ...env, ftc: 1 });
+  const lit = (a) => a.filter((v) => v > 0).length;
+  assert.ok(lit(ftc) < lit(out) / 3, `${lit(ftc)} of ${lit(out)}`);
+});

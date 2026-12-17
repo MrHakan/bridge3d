@@ -31,6 +31,8 @@ import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
+import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
+import { rollPeriod } from './keel.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -554,6 +556,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     return agentList;
   }
 
+  let ownRollOf = null, ownRollT = 0;
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -567,7 +570,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     const kn = Math.max(0, s.speed / KN);
     const heel = -clamp(v.rot * kn * 0.0035, -0.08, 0.08);
     const heave = Math.sin((t * Math.PI * 2) / (5 + L * 0.02) + v.phase) * 0.35 * chop * size;
-    const roll = Math.sin((t * Math.PI * 2) / (6 + L * 0.035) + v.phase * 1.3) * 0.05 * chop * size + heel;
+    // Her own ship rolls at her natural period from her loading's GM (js/keel.js); the traffic, by length.
+    if (s === session.own && session.keel && session.keel !== ownRollOf) { ownRollOf = session.keel; ownRollT = clamp(rollPeriod(session.keel), 5, 40); }
+    const rollT = s === session.own && ownRollOf ? ownRollT : 6 + L * 0.035;
+    const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
     const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
     v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
@@ -901,6 +907,21 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
   /** The instructor's drifting objects (js/flotsam.js), one group each by id, built once. */
   const flotsamVis = new Map();
+  // A soft round puff (made once, at the first weather cell) for fog banks and squalls.
+  let puffTex = null;
+  function puffTexture() {
+    if (puffTex) return puffTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.55, 'rgba(255,255,255,0.8)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr;
+    x.fillRect(0, 0, 64, 64);
+    puffTex = new THREE.CanvasTexture(c);
+    return puffTex;
+  }
   function buildFlotsam(kind) {
     if (kind === 'container') return buildContainer();
     const g = new THREE.Group();
@@ -912,6 +933,71 @@ export async function createView3d({ host, entries, lite = false, models: models
       const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
       canopy.position.y = 0.2;
       g.add(tube, canopy);
+    } else if (kind === 'oil') {
+      // An oil slick: a thin dark sheen, long downwind, its edge broken (a flat ellipse of uneven radius).
+      const sh = new THREE.Shape(), n = 40;
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2, r = 1 + 0.12 * Math.sin(a * 5 + 1) + 0.07 * Math.sin(a * 9);
+        const x = Math.cos(a) * 70 * r, z = Math.sin(a) * 180 * r;
+        if (i) sh.lineTo(x, z); else sh.moveTo(x, z);
+      }
+      const geo = new THREE.ShapeGeometry(sh);
+      geo.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x17130d, roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      m.renderOrder = 2;
+      g.add(m);
+      g.userData.flat = true;
+    } else if (FLOTSAM_KINDS[kind]?.cell) {
+      // A weather cell seen from outside, in soft puffs the colour of the fog: a fog bank low on the sea
+      // round its edge; a squall's dark cloud with its rain shafts under it.
+      const k = FLOTSAM_KINDS[kind], fog = kind === 'fogbank', mats = [];
+      const ring = (n, at, y, w, h, opacity, shade) => {
+        const mat = new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false, opacity });
+        mats.push([mat, shade]);
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2, r = at * (0.85 + 0.15 * Math.sin(i * 2.3));
+          const p = new THREE.Sprite(mat);
+          p.scale.set(w * (0.8 + 0.4 * ((i * 0.618) % 1)), h, 1);
+          p.position.set(Math.cos(a) * r * k.B / 2, y, Math.sin(a) * r * k.L / 2);
+          g.add(p);
+        }
+      };
+      if (fog) { ring(26, 0.9, 60, 1000, 170, 1, 1.35); ring(16, 0.6, 90, 1300, 230, 1, 1.35); ring(8, 0.25, 100, 1500, 240, 1, 1.35); }
+      else { ring(10, 0.55, 250, 1000, 520, 0.65, 0.55); ring(5, 0.2, 250, 1100, 520, 0.65, 0.55); ring(14, 0.7, 560, 1700, 380, 0.95, 0.42); ring(6, 0.3, 600, 1800, 360, 0.95, 0.42); }
+      g.userData.flat = true;
+      g.userData.cellMats = mats;
+    } else if (kind === 'wreck') {
+      // On the bottom, 6 m down: nothing shows above the water.
+    } else if (kind === 'ewmb') {
+      // An emergency wreck marking buoy: a float, a pillar in blue and yellow vertical stripes, a yellow
+      // upright cross on top and its light (Al.Bu.Y, switched in placeFlotsam).
+      const pillar = new THREE.CylinderGeometry(0.45, 0.6, 2.6, 8, 1).toNonIndexed();
+      const pos = pillar.attributes.position, col = new Float32Array(pos.count * 3);
+      const blue = new THREE.Color(0x1d4fb8), yellow = new THREE.Color(0xf0c419);
+      for (let i = 0; i < pos.count; i += 3) {
+        const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3, z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+        const c = Math.floor(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * 8) % 2 ? yellow : blue;
+        for (let j = 0; j < 3; j++) c.toArray(col, (i + j) * 3);
+      }
+      pillar.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const striped = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+      const yel = new THREE.MeshStandardMaterial({ color: 0xf0c419, roughness: 0.6 });
+      const float = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.1, 1.0, 16), striped.clone());
+      float.material.vertexColors = false; float.material.color.setHex(0x1d4fb8);
+      float.position.y = 0.2;
+      const p = new THREE.Mesh(pillar, striped);
+      p.position.y = 2.0;
+      const bar = new THREE.BoxGeometry(0.9, 0.16, 0.16);
+      const c1 = new THREE.Mesh(bar, yel), c2 = new THREE.Mesh(bar, yel);
+      c1.position.y = c2.position.y = 3.75; c2.rotation.z = Math.PI / 2;
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0x3b6cff }));
+      light.position.y = 3.35;
+      const glow = new THREE.Sprite(nearGlow(new THREE.SpriteMaterial({ map: glowTexture, color: 0x3b6cff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })));
+      glow.renderOrder = 11;
+      glow.scale.setScalar(6);
+      glow.position.y = 3.35;
+      g.add(float, p, c1, c2, light, glow);
+      g.userData.light = light; g.userData.glow = glow; g.userData.lit = '';
     } else {
       // Wreckage: a few dark planks and a hatch board, awash.
       const wood = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 0.95 });
@@ -925,7 +1011,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     root.add(g);
     return g;
   }
-  let flotsamStamp = 0;
+  let flotsamStamp = 0, flotsamNight = false;
   const dropFlotsam = (g, id) => {
     if (g.userData.stamp === flotsamStamp) return;
     root.remove(g);
@@ -939,7 +1025,25 @@ export async function createView3d({ host, entries, lite = false, models: models
       let g = flotsamVis.get(o.id);
       if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
-      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : -0.05;
+      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' ? 0.4 : o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
+      if (g.userData.light) {
+        // Al.Bu.Y; the glow by night only (by day the lantern alone).
+        const lit = ewmbLight(t, o.id * 0.37) ?? '';
+        if (lit !== g.userData.lit) {
+          g.userData.lit = lit;
+          g.userData.light.visible = !!lit;
+          if (lit) { g.userData.light.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); g.userData.glow.material.color.setHex(lit === 'blue' ? 0x3b6cff : 0xffd21f); }
+        }
+        g.userData.glow.visible = !!lit && flotsamNight;
+      }
+      const cm = g.userData.cellMats;
+      if (cm && scene.scene.fog) for (let j = 0; j < cm.length; j++) cm[j][0].color.copy(scene.scene.fog.color).multiplyScalar(cm[j][1]);
+      if (g.userData.flat) {
+        // On the water as it is, not rocked: a sheen lies on the surface, a weather cell stands on it.
+        g.position.set(worldX(o.e), 0.12, worldZ(o.n));
+        g.rotation.set(0, o.heading * RAD, 0);
+        continue;
+      }
       g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
       g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
     }
@@ -1052,6 +1156,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
+    flotsamNight = dayMix < 0.5;
     placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop);
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
@@ -1893,6 +1998,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     get mobCinematic() { return mobCinematic; },
     /** The id of the ship the window is from (the instructor's view), when she is in sight; else null. */
     get watching() { return watchedVisual() ? watched : null; },
+    /** The drifting objects in the window (for tests): [{id, lit, glow}] (lit: a buoy's light now, glow: its glow shown). */
+    get objects() {
+      const out = [];
+      flotsamVis.forEach((g, id) => out.push({ id, lit: g.userData.lit ?? null, glow: !!g.userData.glow?.visible, night: flotsamNight }));
+      return out;
+    },
     /** The pilot drill in the window (for tests): {ladder, man} shown, and the pilot's parent ('own', 'boat', 'sea'). */
     get pilot() {
       if (!pilotVisual) return null;

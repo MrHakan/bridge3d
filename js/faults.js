@@ -10,6 +10,10 @@
  *   · gnssLost  – no fix: the ECDIS keeps her position by dead reckoning from the last fix.
  *   · gnssSpoof – the fix walks away from her true position at `spoofKn` to an offset, and stays
  *                 there. Nothing on the receiver says so: the radar overlay on the chart does.
+ *   · gyro      – the gyro compass wanders: its heading drifts off hers at `gyroRate` (°/min) to
+ *                 `gyroMax`, and stays there. A slow drift trips no alarm. The autopilot steers by it, so
+ *                 she turns off by the error; her heading readouts, DR and bearings from the bridge show
+ *                 it. Her course over ground against the gyro heading (and the chart) gives it away.
  *
  * The ECDIS's position is `fix` (m east and north): the GNSS fix, or her dead-reckoned position when
  * there is no fix or the mariner chose DR. DR runs on heading and speed through the water from the last
@@ -30,7 +34,10 @@ export const FAULT_GUIDE = Object.freeze({
   /** How fast a spoofed fix walks off her position (kn). */
   spoofKn: 12,
   /** A spoofed fix's offset, when the inject gives none (m east, north): about 1.2 NM to the south-east. */
-  spoofOffset: Object.freeze([1500, -1600])
+  spoofOffset: Object.freeze([1500, -1600]),
+  /** How fast a wandering gyro drifts off her heading (°/min), and how far it goes when the inject gives no `to` (°). */
+  gyroRate: 2,
+  gyroMax: 10
 });
 
 export const FAULTS = Object.freeze({
@@ -39,7 +46,9 @@ export const FAULTS = Object.freeze({
   blackout: Object.freeze({ label: 'Blackout', short: 'BLACKOUT', text: 'Blackout: the main engine has stopped and the steering gear has no power.' }),
   gnssLost: Object.freeze({ label: 'GNSS lost', short: 'GNSS', text: 'GNSS: position lost. The ECDIS is on dead reckoning.' }),
   // Not noted when it begins: her bridge would know. Its end is noted, with how far off the fix was put.
-  gnssSpoof: Object.freeze({ label: 'GNSS spoofed', short: 'SPOOF', text: '' })
+  gnssSpoof: Object.freeze({ label: 'GNSS spoofed', short: 'SPOOF', text: '' }),
+  // Not noted when it begins either: a slow drift trips no alarm. Its end is noted, with how far it went.
+  gyro: Object.freeze({ label: 'Gyro drifting', short: 'GYRO', text: '' })
 });
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -64,20 +73,24 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
     gnss: 'ok',
     offset: [0, 0],
     target: [0, 0],
+    /** A wandering gyro: its error now and where it drifts to (°, + to starboard) and the most it reached; or null. */
+    gyro: null,
+    /** The gyro's error now (°): what her heading readouts and her autopilot add to her heading. */
+    get gyroErr() { return f.gyro?.err ?? 0; },
     /** The ECDIS's position source: 'gnss' or 'dr' (the mariner's choice, or no fix). */
     source: 'gnss',
     /** The ECDIS's position now (m e, n): kept in place, read each frame. */
     fix: [own.e, own.n],
     /** Faults now, by key: for the cards and the readouts. */
     get active() {
-      return [f.steering && 'steering', f.jam && 'jam', f.power !== 'main' && 'blackout', f.gnss === 'lost' && 'gnssLost', f.gnss === 'spoof' && 'gnssSpoof'].filter(Boolean);
+      return [f.steering && 'steering', f.jam && 'jam', f.power !== 'main' && 'blackout', f.gnss === 'lost' && 'gnssLost', f.gnss === 'spoof' && 'gnssSpoof', f.gyro && 'gyro'].filter(Boolean);
     },
     /** True while no position comes from the GNSS (lost, or DR chosen). */
     get dr() { return f.source === 'dr' || f.gnss === 'lost'; },
 
     /**
      * Puts a fault on her. Options: jam `angle` (°, default the rudder's angle now); spoof `offset`
-     * ([m east, m north]) and `jump` (the fix there at once, not walking).
+     * ([m east, m north]) and `jump` (the fix there at once, not walking); gyro `to` (°, + to starboard).
      */
     inject(kind, o = {}) {
       if (!FAULTS[kind]) return false;
@@ -91,6 +104,7 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
         f.target[0] = e; f.target[1] = n;
         if (o.jump) { f.offset[0] = e; f.offset[1] = n; }
       }
+      else if (kind === 'gyro') f.gyro = { err: f.gyro?.err ?? 0, to: Number.isFinite(o.to) ? clamp(o.to, -30, 30) : guide.gyroMax, most: f.gyro?.most ?? 0 };
       if (FAULTS[kind].text) note?.(FAULTS[kind].text);
       return true;
     },
@@ -107,6 +121,10 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
           f.gnss = 'ok'; f.offset[0] = f.offset[1] = f.target[0] = f.target[1] = 0;
           place();
         }
+      }
+      if ((all || kind === 'gyro') && f.gyro) {
+        note?.(`Gyro: settled again. Its heading had wandered up to ${f.gyro.most.toFixed(1)}° off hers.`);
+        f.gyro = null; own.gyroErr = 0;
       }
     },
     /** The mariner's ECDIS position source: 'gnss' or 'dr'. Going to DR starts it from the position shown. */
@@ -158,8 +176,15 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
         if (d <= step) { f.offset[0] = f.target[0]; f.offset[1] = f.target[1]; }
         else { f.offset[0] += de / d * step; f.offset[1] += dn / d * step; }
       }
-      // Dead reckoning: heading and speed through the water, no current.
-      const v = (own.speed ?? 0) * dt, h = own.heading * RAD;
+      // A wandering gyro drifts to its error; the steering reads her heading through it (own.gyroErr).
+      if (f.gyro) {
+        const g = f.gyro, step = (guide.gyroRate / 60) * dt;
+        g.err += clamp(g.to - g.err, -step, step);
+        g.most = Math.max(g.most, Math.abs(g.err));
+        own.gyroErr = g.err;
+      }
+      // Dead reckoning: the gyro heading and speed through the water, no current.
+      const v = (own.speed ?? 0) * dt, h = (own.heading + f.gyroErr) * RAD;
       dr[0] += Math.sin(h) * v; dr[1] += Math.cos(h) * v;
       place();
     },

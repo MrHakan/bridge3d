@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { NM } from '../js/colreg/sim-core.js';
-import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
+import { FLOTSAM_GUIDE, FLOTSAM_KINDS, FLOTSAM_GROUPS, ewmbLight, cellAt, createFlotsam, createFlotsamWatch, flotsamEchoes, flotsamRows, encodeFlotsam, decodeFlotsam } from '../js/flotsam.js';
 import { assess } from '../js/exercise.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
@@ -149,4 +149,89 @@ test('a debris field: its pieces of wreckage round the spot, in water only, with
   assert.match(over.why, /^At most 16 objects at once: take 3 out first\.$/);
   // Wholly on land: why.
   assert.match(createFlotsam({ water: () => false }).add({ kind: 'debris', e: 0, n: 0 }).why, /land/);
+});
+
+test('a wreck and its emergency wreck marking buoy: set together, fixed, the buoy an echo, the wreck only under a deep ship', () => {
+  const f = createFlotsam();
+  const r = f.add({ kind: 'marked', e: 0, n: 0, heading: 90 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.objs.map((o) => o.kind), ['wreck', 'ewmb']);
+  const [w, b] = r.objs;
+  assert.ok(Math.abs(b.e - 45) < 1e-6 && Math.abs(b.n) < 1e-6, 'off it on the turned side');
+  // Neither drifts in a current and a gale.
+  f.step(600, { current: () => [1, 1], windFrom: 0, windKn: 40 });
+  assert.deepEqual([w.e, w.n, b.e], [0, 0, r.objs[1].e]);
+  assert.ok(Math.abs(b.n) < 1e-6);
+  // The radar sees the buoy, not the wreck.
+  const echoes = flotsamEchoes(f.list, () => 0.5);
+  assert.equal(echoes.length, 1);
+  assert.equal(echoes[0].e, b.e);
+  // Al.Bu.Y: blue 1 s, dark 0.5 s, yellow 1 s, dark 0.5 s.
+  assert.deepEqual([0.2, 1.2, 1.7, 2.7, 3.2].map((t) => ewmbLight(t)), ['blue', null, 'yellow', null, 'blue']);
+  // Over the wreck: a coaster drawing 4 m passes; a tanker drawing 12 m strikes it.
+  const over = (T) => {
+    const watch = createFlotsamWatch();
+    watch.step([w], { e: 0, n: 0, heading: 0, spec: { L: 100, B: 16, T } }, 5);
+    return watch.struck.length;
+  };
+  assert.equal(over(4), 0);
+  assert.equal(over(12), 1);
+  // On land, or both not at all.
+  const g = createFlotsam({ water: (e, n) => n < 20 });
+  const no = g.add({ kind: 'marked', e: 0, n: 0 });
+  assert.equal(no.ok, false);
+  assert.equal(g.list.length, 0);
+});
+
+test('an oil slick: no echo, drifts with the current and 3 % of the wind, and a ship that goes through it has it in her record', () => {
+  const f = createFlotsam();
+  const r = f.add({ kind: 'oil', e: 0, n: 0, heading: 0 });
+  assert.ok(r.ok);
+  assert.equal(flotsamEchoes(f.list, () => 0.5).length, 0);
+  // 20 kn of wind from the north, no current: 0.6 kn south.
+  f.step(600, { current: () => [0, 0], windFrom: 0, windKn: 20 });
+  const kn = 0.5144;
+  assert.ok(Math.abs(f.list[0].n + 600 * 20 * 0.03 * kn) < 1, `${f.list[0].n}`);
+  const events = [];
+  const watch = createFlotsamWatch({ record: { event: (t, kind, text) => events.push(text) } });
+  watch.step(f.list, { e: 0, n: f.list[0].n + 150, heading: 0, spec: { L: 100, B: 16, T: 6 } }, 9);
+  assert.deepEqual(events, ['Went through an oil slick.']);
+  assert.equal(flotsamRows(watch)[0].value, 'Went through an oil slick');
+});
+
+test('a fog bank and a squall: a ship inside has their weather, out of them the exercise\'s again; they move with the wind alone', () => {
+  const f = createFlotsam({ water: () => false });
+  // Over land too, and over a ship.
+  assert.ok(f.add({ kind: 'fogbank', e: 0, n: 0, heading: 0 }, [{ e: 0, n: 0, spec: { L: 200 } }]).ok);
+  f.step(600, { current: () => [5, 5], windFrom: 270, windKn: 10 });
+  const kn = 0.5144;
+  assert.ok(Math.abs(f.list[0].e - 600 * 10 * 0.6 * kn) < 1 && Math.abs(f.list[0].n) < 1e-6, `${f.list[0].e} ${f.list[0].n}`);
+  assert.equal(f.list[0].heading, 0, 'it does not turn');
+  assert.equal(cellAt(f.list, f.list[0].e, f.list[0].n + 1800).kind, 'fogbank', '2 nm along its course');
+  assert.equal(cellAt(f.list, f.list[0].e + 1500, f.list[0].n), null, '1.5 nm across it');
+
+  const s = createSession(istanbul, { seed: 3, ...OPTS, sea: 'calm', familiarise: false });
+  const own = s.own, wind = own.env.windKn;
+  s.flotsam = [{ id: 1, kind: 'squall', e: own.e, n: own.n, heading: 0 }];
+  s.step();
+  assert.equal(s.cell, 'squall');
+  assert.equal(s.weather.rain, 1);
+  assert.ok(s.vis.restricted && s.vis.nm === 0.8, s.vis.label);
+  assert.equal(own.env.windKn, wind + 20);
+  // A fog bank over the squall: the squall has her.
+  s.flotsam.push({ id: 2, kind: 'fogbank', e: own.e, n: own.n, heading: 0 });
+  s.step();
+  assert.equal(s.cell, 'squall');
+  s.flotsam.shift();
+  s.step();
+  assert.equal(s.cell, 'fogbank');
+  assert.equal(s.vis.nm, 0.3);
+  assert.equal(s.weather.rain, 0);
+  assert.equal(own.env.windKn, wind);
+  s.flotsam.length = 0;
+  s.step();
+  assert.equal(s.cell, null);
+  assert.equal(s.vis.restricted, false);
+  const notes = s.record.events.filter((e) => /squall|fog bank/.test(e.text)).map((e) => e.text);
+  assert.deepEqual(notes, ['In a squall: heavy rain — about 0.8 nm, wind gusting ' + (wind + 20) + ' kn.', 'In a fog bank: fog — about 0.3 nm.', 'Out of a fog bank: clear.']);
 });

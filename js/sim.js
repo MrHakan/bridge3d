@@ -31,7 +31,7 @@ import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } 
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
 import { createNavtex, hazardAhead, lightAhead, medServiceKey, NAVTEX_GUIDE } from './gmdss/navtex.js';
-import { createFlotsamWatch } from './flotsam.js';
+import { createFlotsamWatch, cellAt, FLOTSAM_KINDS } from './flotsam.js';
 import { medWatch, medWaters } from './gmdss/med-services.js';
 import { createVts, vtsChannel } from './vts.js';
 import { createFleetRules } from './fleet-rules.js';
@@ -344,7 +344,7 @@ export function createSession(area, opts = {}) {
      */
     setWeather(patch = {}, { visFrom: from, fresh = false, quiet = false } = {}) {
       if (s.result) return false;
-      const next = { visibility: o.visibility, sea: o.sea, precip: s.weather.precip, ...patch };
+      const next = { visibility: o.visibility, sea: o.sea, precip: (cellBase?.weather ?? s.weather).precip, ...patch };
       if (!WEATHER_IDS.every(([k, table]) => Object.hasOwn(table, next[k]))) return false;
       const newVisibility = next.visibility !== o.visibility || fresh;
       Object.assign(o, next);
@@ -353,6 +353,8 @@ export function createSession(area, opts = {}) {
       s.vis = visibilityOf(next.visibility, p, visFrom);
       s.vis.step(s.time);
       wasRestricted = s.vis.restricted;
+      // In a weather cell: its weather again over the new, at the next step.
+      cellBase = null; s.cell = null;
       s.sea = SEA_STATES[next.sea];
       own.env.windKn = s.sea.windKn;
       s.anchors?.setSea(next.sea);
@@ -383,7 +385,7 @@ export function createSession(area, opts = {}) {
       const [cog, sog] = overGround(own);
       const [ce, cn] = own.env.current?.(own.e, own.n) ?? [0, 0];
       return {
-        hdg: own.heading, cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
+        hdg: norm360(own.heading + (own.gyroErr ?? 0)), cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
         engineOrder: telegraphEntry(own.telegraph).frac, steerMode: s.steering.mode, setHeading: s.steering.setHeading,
         depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
@@ -615,6 +617,29 @@ export function createSession(area, opts = {}) {
   /** The pilot boat by her side (standing by, closing or alongside, or by the pilot in the water): not a collision. */
   const boatWorking = (t) => t.pilotBoat && (s.pilot.boat.by || s.pilot.state === 'alongside' || s.pilot.state === 'fell');
   let wasRestricted = s.vis.restricted;
+  // A weather cell's weather over the exercise's (`cellBase`: the exercise's, while she is in one).
+  let cellBase = null;
+  s.cell = null;
+  function inCell(kind) {
+    const c = kind ? FLOTSAM_KINDS[kind].cell : null, was = s.cell;
+    if (c && !cellBase) cellBase = { vis: s.vis, weather: s.weather, windKn: own.env.windKn };
+    if (cellBase) {
+      s.vis = cellBase.vis; s.weather = { ...cellBase.weather, rev: s.weather.rev + 1 }; own.env.windKn = cellBase.windKn;
+    }
+    if (c) {
+      const p = PRECIP[c.precip ?? s.weather.precip] ?? PRECIP.none;
+      s.vis = createVisibility(inRain({ ...(VISIBILITY[c.visibility] ?? s.vis), bank: undefined }, p));
+      if (c.visibility) s.vis.label = `In ${c.name}: ${VISIBILITY[c.visibility].label.toLowerCase()}`;
+      else s.vis.label = `In ${c.name}: ${p.label.toLowerCase()}`;
+      if (c.precip) s.weather = { ...s.weather, precip: c.precip, rain: p.rain, label: p.name };
+      own.env.windKn = cellBase.windKn + (c.gustKn ?? 0);
+    } else cellBase = null;
+    s.cell = kind;
+    wasRestricted = s.vis.restricted;
+    if (s.familiarise) return;
+    if (c) s.record.event(s.time, 'note', `${s.vis.label}${c.gustKn ? `, wind gusting ${Math.round(own.env.windKn)} kn` : ''}.`);
+    else if (was) s.record.event(s.time, 'note', `Out of ${FLOTSAM_KINDS[was].cell.name}: ${s.vis.label.toLowerCase()}.`);
+  }
 
   // The pose before the latest step, for the 3D view's interpolation. colreg3d
   // keeps its own `ship.prev`, so this lives in a field of its own.
@@ -691,6 +716,9 @@ export function createSession(area, opts = {}) {
     nameShips();
     s.time += dt;
     tideClock.t = s.time + (net?.t0 ?? 0);
+    // A fog bank or a squall the instructor put in (js/flotsam.js): her weather while she is in it.
+    const cell = s.flotsam.length || s.cell ? cellAt(s.flotsam, own.e, own.n) : null;
+    if ((cell?.kind ?? null) !== s.cell) inCell(cell?.kind ?? null);
     if (s.vis.step(s.time) && s.vis.restricted !== wasRestricted) {
       wasRestricted = s.vis.restricted;
       if (!s.familiarise) s.record.event(s.time, 'note', s.vis.restricted ? `Visibility closing in: under ${FOG_GUIDE.restrictedNm} nm.` : 'Visibility clear again.');

@@ -105,6 +105,12 @@ The trawler and the pilot boat have a compact wheelhouse, and the yacht a helm s
 the conning position's sightline stays clear (SOLAS V/22): the sea is in view from min(2 L, 500 m) ahead of
 the bow, 10° either side.
 
+Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
+zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
+(advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
+turn and stop. Her bridge rolls at her natural period from the loading's GM (IS Code 2008, 2.3.4:
+T = 2 C B / √GM), so a ship in ballast, stiffer, rolls quicker than the same ship loaded.
+
 ## Controls
 
 | Key | Action |
@@ -385,6 +391,7 @@ her debrief record.
 | Blackout | Alarm. The main engine stops (the telegraph keeps its order) and the steering gear has no power. After 45 s the emergency generator runs one steering pump: the rudder moves at half its rate. After 3 min the main engine answers again. | Steer on the one pump, keep her clear, call by VHF. |
 | GNSS lost | Warning. The ECDIS position goes on by dead reckoning (heading and speed through the water: no current). | Fix her by bearings and ranges, **FIX** on the ECDIS and a click where she is. |
 | GNSS spoofed | Nothing. The fix walks off at 12 kn to about 1.2 NM (or jumps 2.4 NM) and stays there. | Notice the radar overlay (**RAD**) off the coast on the chart, or the bearings not fitting, and go to **DR**. |
+| Gyro drifting | Nothing: a slow drift trips no alarm. The gyro heading wanders off hers at 2°/min to 10° and stays there. Her heading readouts, DR and the bearings from the bridge window show the gyro's heading, and the autopilot steers by it, so she turns off by the error. | Notice COG against HDG, the track off the route, or a transit bearing that does not fit; steer by hand on a known mark and tell the instructor. |
 
 The ECDIS shows the position's source under the SENSOR position: **GNSS**,
 **DR**, or **DR · GNSS LOST**. **DR** switches to dead reckoning from the
@@ -884,8 +891,9 @@ trainee on her own bridge and every ship in the others' traffic.
   course: two trawling at 3 kn, two fishing at 2 kn, each with her signals.
 - **Drifting objects.** Under the targets, *Put in the sea* a floating
   container awash, a life raft, a life raft with its radar SART switched on,
-  drifting wreckage or a debris field (five pieces of wreckage within 120 m),
-  where the next click on the overview
+  drifting wreckage, a debris field (five pieces of wreckage within 120 m),
+  an oil slick, a new wreck with its emergency wreck marking buoy, a fog bank
+  or a squall, where the next click on the overview
   says (in water, 150 m from every ship; at most sixteen). The
   host drifts each with the current and, by how much of it stands out of the
   water, the wind (a raft 3.5 % of the wind speed, a swamped container 1.2 %;
@@ -895,6 +903,20 @@ trainee on her own bridge and every ship in the others' traffic.
   a metre up, at most 8 NM): a line of twelve dots 0.64 NM apart outward on
   its bearing, the first just beyond it; within about a mile its replies come
   as arcs, and close to it as rings (IMO A.802(19), IEC 61097-1).
+  The wreck lies on the bottom with 6 m of water over it: no echo, nothing
+  to see, and only a ship drawing more strikes it. Its buoy (IALA) is a
+  pillar in blue and yellow vertical stripes with a yellow upright cross,
+  its light alternating blue and yellow (Al.Bu.Y 3 s); neither drifts.
+  An oil slick, about 360 m by 140 m along the form's course, drifts with
+  the current and 3 % of the wind and has no echo; going through it is in
+  her record and her debrief.
+  A fog bank (2 nm by 1.5 nm) and a squall (1.5 nm across) move with the
+  wind alone, over land as over the sea. A ship inside one has its weather
+  until she is out: fog of about 0.3 nm, or heavy rain of about 0.8 nm with
+  the wind gusting 20 kn more; her record notes each. A squall paints on
+  every radar as rain clutter all through it, which the rain control thins.
+  From outside, the 3D window shows a fog bank low on the water and a
+  squall's dark cloud with the rain under it.
   A ship that strikes one has it in her record, and her debrief has a row:
   clear of it by 50 m or more. *Remove* takes it out.
 - **VHF.** The exercise's channel, as text: a call goes under the caller's

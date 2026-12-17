@@ -32,7 +32,8 @@ import { decodeFlotsam } from '../flotsam.js';
 //    the host, how high her antennas are (`ah`, m); VHF voice (`b3d:talk` to the host, `b3d:voice` from it).
 // 14: faults on her (`b3d:own`'s flags from bit 3) and the instructor's `fault` command.
 // 15: signal lamps (js/lamp.js): a bridge's lamp keyed on and off (`b3d:lamp` to the host, `b3d:beam` from it).
-export const NET_VERSION = 20;
+// 22: a wandering gyro among the faults (FAULT_CODES 'gyro', `b3d:own`'s flag bit 8).
+export const NET_VERSION = 22;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -181,7 +182,7 @@ export function decodeWarp(m) {
 /** A man overboard's state as a station reports it (the low two bits of `b3d:own`'s flags). */
 export const MOB_CODES = Object.freeze(['idle', 'overboard', 'recovered', 'lost']);
 /** Faults on her (js/faults.js), as `b3d:own`'s flags from bit 3, and as the instructor's `fault` command names them. */
-export const FAULT_CODES = Object.freeze(['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof']);
+export const FAULT_CODES = Object.freeze(['steering', 'jam', 'blackout', 'gnssLost', 'gnssSpoof', 'gyro']);
 /** `b3d:own` flags: her man overboard's state (MOB_CODES), her run over, and the faults on her. */
 export const ownFlags = ({ mob = 'idle', over = false, faults = [] } = {}) => {
   let f = Math.max(0, MOB_CODES.indexOf(mob)) | (over ? 4 : 0);
