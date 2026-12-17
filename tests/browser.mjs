@@ -3238,7 +3238,13 @@ try {
     // Outside the two fields the window is black; the centre shows the view.
     await shot(page, 'binoculars.png');
     await page.click('#look-bar [data-look="bino"]');
-    await page.waitForSelector('#bino', { state: 'hidden', timeout: T(5000) });
+    // Down (the look first, then the field): if not, what it saw.
+    await page.waitForFunction(() => !bridge3d.view3d.binocular && document.querySelector('#bino').hidden, null, { timeout: T(5000) })
+      .catch(async (e) => {
+        const saw = await page.evaluate(() => ({ look: { ...bridge3d.view3d.look }, binocular: bridge3d.view3d.binocular, hidden: document.querySelector('#bino').hidden,
+          pressed: document.querySelector('#look-bar [data-look="bino"]').getAttribute('aria-pressed'), renders: bridge3d.view3d.renders, layout: bridge3d.app?.layout }));
+        throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+      });
     assert.equal(await page.evaluate(() => bridge3d.view3d.look.fov), 48);
     await page.click('#c-hdg');
     await page.keyboard.press('b');
