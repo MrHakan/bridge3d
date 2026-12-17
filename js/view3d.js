@@ -30,6 +30,7 @@ import { createMobVisual } from './mob3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
+import { createPilotVisual } from './pilot3d.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
 
@@ -884,6 +885,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     restricted: false, lookYaw: 0, lookPitch: 0, lookFov: DEFAULT_FOV, ownVisual: null
   };
   let mobVisual = null;
+  /** The pilot ladder on her side and the pilot (js/pilot3d.js): built when a ladder is first rigged. */
+  let pilotVisual = null, pilotBoatVis = null;
+  const pilotWater = { x: 0, z: 0 };
   let container = null;
   /** A 40 ft box, dented and faded, most of it under water. */
   function buildContainer() {
@@ -987,6 +991,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (v.entryId !== eid) setConfiguration(v, eid);
       v.mark = mark;
       place(v, s, f.elapsed, simDt, alpha);
+      if (s.pilotBoat) pilotBoatVis = v;
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
     mobCinematic?.step(f.dt, session);
@@ -1029,6 +1034,14 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.offsetE = renderOffset.e;
       mobOpts.offsetN = renderOffset.n;
       mobVisual.update(session.mob, session.time + session.acc, mobOpts);
+    }
+    // The pilot drill: the ladder the bridge rigged, and the pilot on the boat or on the ladder.
+    const pd = session.pilot;
+    if (pd?.rig || pilotVisual) {
+      pilotVisual ??= createPilotVisual(THREE, root);
+      const bv = pilotBoatVis?.mark === mark ? pilotBoatVis : null;
+      if (pd.man) { pilotWater.x = worldX(pd.man.e); pilotWater.z = worldZ(pd.man.n); }
+      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null);
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
@@ -1817,6 +1830,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     agentProxies.clear();
     agentList.length = 0;
     owners.length = 0;
+    pilotVisual?.dispose();
+    pilotVisual = null; pilotBoatVis = null;
     if (ownVisual) disposeVisual(ownVisual);
     ownVisual = null;
   }
@@ -1878,6 +1893,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     get mobCinematic() { return mobCinematic; },
     /** The id of the ship the window is from (the instructor's view), when she is in sight; else null. */
     get watching() { return watchedVisual() ? watched : null; },
+    /** The pilot drill in the window (for tests): {ladder, man} shown, and the pilot's parent ('own', 'boat', 'sea'). */
+    get pilot() {
+      if (!pilotVisual) return null;
+      const m = pilotVisual.man, at = !m.visible ? null : m.parent === ownVisual?.holder ? 'own' : m.parent === root ? 'sea' : 'boat';
+      return { ladder: pilotVisual.ladder.visible && !!pilotVisual.ladder.parent, man: at, ladderObj: pilotVisual.ladder };
+    },
     /** The window from the bridge of traffic ship `id` (the instructor's view of a trainee's), or null: own ship's. */
     watch(id) {
       watched = id ?? null;

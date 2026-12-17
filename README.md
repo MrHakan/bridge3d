@@ -307,6 +307,12 @@ foot more than 0.5 m off the height asked, and it stands by and says what is
 wrong. Rigged on her other side, the boat comes round her stern to it. The
 debrief has a row: rigged as asked at the first go.
 
+In the 3D window the ladder hangs on her side where it was rigged, its foot
+at the height set, a wider spreader step every fifth; a combination
+arrangement runs up to a platform and on up the accommodation ladder to her
+deck. The pilot stands on the boat's foredeck as it comes, climbs as it lies
+alongside, steps over her rail at the top, and is in the water if he falls.
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
