@@ -42,3 +42,31 @@ test('chart objects: every one in its area, of its kind\'s shape, with what the 
   const pilot = load('singapore').objects.pilots.find((p) => /Southern Boarding Ground/.test(p.name));
   assert.ok(pilot, 'Singapore: the Southern Boarding Ground');
 });
+
+test('routeing: in every scheme each lane has the opposing one to port (traffic keeps to starboard), and in the Turkish Straits the northbound lane runs north', () => {
+  for (const id of AREAS) {
+    const lanes = (load(id).tss?.lanes ?? []).filter((l) => l.direction !== 'local');
+    for (const l of lanes) {
+      const other = lanes.find((x) => x.direction !== l.direction);
+      assert.ok(other, `${id}: the ${l.direction} lane has no opposing lane`);
+      const L = l.line;
+      let port = 0, legs = 0;
+      for (let i = 2; i < L.length; i += 2) {
+        const me = (L[i - 2] + L[i]) / 2, mn = (L[i - 1] + L[i + 1]) / 2, de = L[i] - L[i - 2], dn = L[i + 1] - L[i - 1];
+        let best = Infinity, be = 0, bn = 0;
+        for (let k = 0; k < other.line.length; k += 2) {
+          const d = Math.hypot(other.line[k] - me, other.line[k + 1] - mn);
+          if (d < best) { best = d; be = other.line[k]; bn = other.line[k + 1]; }
+        }
+        legs++;
+        if (-dn * (be - me) + de * (bn - mn) > 0) port++;
+      }
+      // A leg at a lane's end may find the other lane's end abeam or behind: nine in ten at least.
+      assert.ok(port >= 0.9 * legs, `${id} ${l.direction} lane: the opposing lane to port on ${port} of ${legs} legs`);
+    }
+    if (id === 'istanbul' || id === 'canakkale') {
+      const north = lanes.find((l) => l.direction === 'north').line, south = lanes.find((l) => l.direction === 'south').line;
+      assert.ok(north.at(-1) > north[1] && south.at(-1) < south[1], `${id}: the lanes run the way they are named`);
+    }
+  }
+});
