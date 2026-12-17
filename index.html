@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.41.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.42.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.41.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.42.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -463,6 +463,7 @@
           </div>
           <form id="ov-target" class="ov-target-grid">
             <label><span>Type</span><select name="type"></select></label>
+            <label><span>Signals</span><select name="status"></select></label>
             <label><span>Course °</span><input name="course" type="number" min="0" max="359" step="1" value="0" required></label>
             <label><span>Speed kn</span><input name="kn" type="number" min="0" max="40" step="0.5" value="10" required></label>
             <button type="submit">Place a target</button>

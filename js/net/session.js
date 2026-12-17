@@ -1092,7 +1092,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (!world) return [];
       return world.targets().map((s) => ({
         id: s.id, type: s.spec.type, name: s.ais?.name ?? s.spec.name, e: s.e, n: s.n, heading: s.heading,
-        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B
+        course: s.course, kn: s.cruiseSpeed / KN, sog: s.speed / KN, L: s.spec.L, B: s.spec.B, status: s.status
       }));
     },
     /**

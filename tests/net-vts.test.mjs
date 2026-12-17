@@ -9,8 +9,9 @@ import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { decodeSeats, encodeSeats } from '../js/net/codec.js';
 import { createNetHost, createNetStation } from '../js/net/session.js';
-import { VTS_LEVELS, VTS_MARKERS, VTS_PHRASES, VTS_AERIAL_M, vtsCall, vtsSite } from '../js/net/vts-seat.js';
+import { VTS_LEVELS, VTS_MARKERS, VTS_PHRASES, VTS_AERIAL_M, VTS_ANSWER_S, vtsCall, vtsSite, vtsInstructionRows } from '../js/net/vts-seat.js';
 import { vtsName } from '../js/vts.js';
+import { assess } from '../js/exercise.js';
 import { createHub } from './helpers/fake-net.mjs';
 
 function load(id) {
@@ -128,4 +129,46 @@ test('vts seat: the VTS\'s call reaches her station with its marker, from the sh
   assert.ok(heard, `her station hears it: ${JSON.stringify(x.heard)}`);
   assert.equal(heard.from, 'ISTANBUL VTS');
   assert.ok(VTS_AERIAL_M >= 30, 'a shore mast');
+});
+
+test('the debrief: each VTS INSTRUCTION to her answered on the VHF, that she complies or why she cannot', () => {
+  const vhf = (t, from, text) => ({ t, kind: 'note', text: `VHF, ${from}: ${text}` });
+  const row = (events, o = {}) => vtsInstructionRows(events, 'Sea Cat', { over: true, ...o })[0] ?? null;
+  // None to her (to another ship, or no marker): no row.
+  assert.equal(row([vhf(10, 'ISTANBUL VTS', 'INSTRUCTION. Sea Dog, do not enter the fairway.'), vhf(20, 'ISTANBUL VTS', 'Sea Cat, traffic information.')]), null);
+  assert.deepEqual(vtsInstructionRows([], null), []);
+  // Complies, and unable with a safety reason: both pass.
+  const ok = row([
+    vhf(100, 'ISTANBUL VTS', 'INSTRUCTION. Sea Cat, remain west of No 1 buoy.'),
+    vhf(130, 'SEA CAT', 'Istanbul VTS, Sea Cat. I will remain west of No 1 buoy.'),
+    vhf(300, 'ISTANBUL VTS', 'INSTRUCTION. Sea Cat, do not enter the fairway.'),
+    vhf(340, 'SEA CAT', 'Unable to comply: steering gear failure, I am not under command.')
+  ]);
+  assert.equal(ok.pass, true, ok.value);
+  assert.equal(ok.value, '2 instructions: complies with 1; unable with a reason for 1');
+  assert.equal(ok.id, 'vts-instructions');
+  // "Unable" alone, or no answer in time: fails, with the instruction quoted.
+  const bare = row([vhf(100, 'ISTANBUL VTS', 'INSTRUCTION. Sea Cat, do not overtake.'), vhf(120, 'SEA CAT', 'Unable.')]);
+  assert.deepEqual([bare.pass, bare.value, bare.at], [false, '"Unable" with no reason to "Sea Cat, do not overtake."', 100]);
+  const late = row([vhf(100, 'ISTANBUL VTS', 'INSTRUCTION. Sea Cat, do not overtake.'), vhf(100 + VTS_ANSWER_S + 5, 'SEA CAT', 'Roger.')]);
+  assert.deepEqual([late.pass, late.value], [false, 'No answer to "Sea Cat, do not overtake."']);
+  // While the run goes on and her time to answer is not up: open.
+  const open = vtsInstructionRows([vhf(100, 'ISTANBUL VTS', 'INSTRUCTION. Sea Cat, do not overtake.')], 'SEA CAT', { over: false, time: 150 })[0];
+  assert.equal(open.pass, null);
+  assert.match(open.value, /waits for her answer/);
+});
+
+test('the debrief over the net: the VTS\'s INSTRUCTION and her answer in her record, and the row in her assessment', () => {
+  const x = exercise();
+  x.begin();
+  x.run(4);
+  assert.ok(x.host.say({ text: vtsCall('INSTRUCTION', 'Sea Cat, remain west of No 1 buoy.', 'tos').text }));
+  x.run(3);
+  assert.ok(x.st.say('Istanbul VTS, Sea Cat. I will remain west of No 1 buoy.'));
+  x.run(3);
+  const said = x.gs.record.events.filter((e) => /^VHF, /.test(e.text)).map((e) => e.text);
+  assert.deepEqual(said, ['VHF, ISTANBUL VTS: INSTRUCTION. Sea Cat, remain west of No 1 buoy.', 'VHF, SEA CAT: Istanbul VTS, Sea Cat. I will remain west of No 1 buoy.']);
+  const row = assess(x.gs).find((r) => r.id === 'vts-instructions');
+  assert.ok(row, 'the row');
+  assert.deepEqual([row.pass, row.value], [true, '1 instruction: complies with 1']);
 });

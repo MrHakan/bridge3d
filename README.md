@@ -842,9 +842,15 @@ trainee on her own bridge and every ship in the others' traffic.
   A.918(22); IALA G1132): *Information* (INFORMATION, WARNING, QUESTION,
   ANSWER, REQUEST), *Navigational assistance* (and ADVICE), *Traffic
   organisation* (and INSTRUCTION). The VHF has a marker list and VTS phrases
-  that say what to achieve, never a helm or engine order (IALA G1089).
+  that say what to achieve, never a helm or engine order (IALA G1089). A
+  trainee's debrief has a row for the INSTRUCTIONs that name her: each
+  answered on the VHF within 3 minutes, that she complies or why she cannot
+  (IMO A.1158(32) 6.1, 6.3; "Unable" alone, or no answer, fails).
 - **Target ships.** On the instructor station, *Place a target* with a type,
-  a course and a speed, then a click on the overview puts her there (in water
+  her signals (her own; not under command, restricted in her ability to
+  manoeuvre, constrained by her draught for a deep ship, towing for a tug,
+  fishing for a trawler: her lights, shapes and AIS status; not under command
+  or restricted, 5 kn at the most), a course and a speed, then a click on the overview puts her there (in water
   deep enough, 0.5 NM from the trainees' ships and 0.2 NM from the rest; at
   most eight at once). She is in every ship's traffic, AIS and radar like any
   other ship and holds that course and speed: the rules never make her give

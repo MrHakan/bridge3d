@@ -1425,8 +1425,11 @@ try {
       // A target ship: where the instructor clicks on the overview (a spot in water clear of the ships),
       // on his course and speed, and then in her traffic.
       await host.selectOption('#ov-target select[name="type"]', 'coaster');
+      // Restricted in her ability to manoeuvre: her signals, and 5 kn at the most.
+      await host.selectOption('#ov-target select[name="status"]', 'ram');
+      assert.equal(await host.getAttribute('#ov-target input[name="kn"]', 'max'), '5');
       await host.fill('#ov-target input[name="course"]', '90');
-      await host.fill('#ov-target input[name="kn"]', '8');
+      await host.fill('#ov-target input[name="kn"]', '4');
       await host.click('#ov-target button[type="submit"]');
       assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
       const spot = await host.evaluate(() => {
@@ -1446,9 +1449,9 @@ try {
       await host.click('#overview', { position: spot });
       await host.waitForFunction(() => bridge3d.net.host.targets().length === 1, null, { timeout: T(5000) });
       const target = await host.evaluate(() => bridge3d.net.host.targets()[0]);
-      assert.deepEqual([target.course, target.kn, target.type], [90, 8, 'coaster']);
-      assert.match(await host.textContent('#ov-targets'), new RegExp(`${target.name}[\\s\\S]*090° 8\\.0 kn`));
-      await guest.waitForFunction((name) => bridge3d.session.traffic.ships.some((s) => s.spec?.name?.toUpperCase() === name || s.ais?.name === name), target.name, { timeout: T(15000) });
+      assert.deepEqual([target.course, target.kn, target.type, target.status], [90, 4, 'coaster', 'ram']);
+      assert.match(await host.textContent('#ov-targets'), new RegExp(`${target.name}[\\s\\S]*Restricted \\(RAM\\)[\\s\\S]*090° 4\\.0 kn`));
+      await guest.waitForFunction((name) => bridge3d.session.traffic.ships.some((s) => (s.spec?.name?.toUpperCase() === name || s.ais?.name === name) && s.status === 'ram'), target.name, { timeout: T(15000) });
 
       // VHF: her call with an SMCP phrase, heard by the instructor; his, heard by her.
       await guest.click('#btn-vhf');

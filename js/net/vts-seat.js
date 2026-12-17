@@ -75,3 +75,48 @@ export function vtsSite(area) {
 
 /** The VTS's VHF aerial above the sea (m): a shore mast's, for the range of her calls (js/gmdss/vhf.js). */
 export const VTS_AERIAL_M = 60;
+
+/** A ship answers a VTS INSTRUCTION on the VHF within this (s): that she complies, or why she cannot. */
+export const VTS_ANSWER_S = 180;
+/** An answer that she does not comply; with a reason, words beyond these. */
+const UNABLE = /\b(unable|cannot|can not|not able|negative)\b/i;
+const quote = (text) => `"${text.length > 48 ? `${text.slice(0, 46).trimEnd()}…` : text}"`;
+
+/**
+ * The debrief row for the VTS's INSTRUCTIONs to her (IMO A.1158(32) 6.1, 6.3: a ship follows them, or
+ * says why safety keeps her from it). From her record (her VHF calls and those she heard, js/net/session.js):
+ * the VTS's `VHF, <station>: INSTRUCTION. …` that name her, and her own `VHF, <name>: …` after each, within
+ * VTS_ANSWER_S. An answer of "unable"/"cannot"/"negative" counts with a reason (a few words more); none, or
+ * "unable" alone, fails. No INSTRUCTION to her, no row.
+ */
+export function vtsInstructionRows(events, name, { over = false, time = 0 } = {}) {
+  if (!name || !Array.isArray(events)) return [];
+  const me = String(name).toUpperCase(), mine = `VHF, ${me}: `;
+  const calls = events.filter((e) => typeof e?.text === 'string' && e.text.startsWith('VHF, '));
+  const orders = calls.filter((e) => {
+    const m = /^VHF, [^:]+: INSTRUCTION\. (.*)$/s.exec(e.text);
+    return m && !e.text.toUpperCase().startsWith(mine) && m[1].toUpperCase().includes(me);
+  });
+  if (!orders.length) return [];
+  const told = orders.map((o) => {
+    const body = o.text.replace(/^VHF, [^:]+: INSTRUCTION\. /, '');
+    const a = calls.find((e) => e.t >= o.t && e.t <= o.t + VTS_ANSWER_S && e !== o && e.text.toUpperCase().startsWith(mine));
+    const said = a ? a.text.slice(mine.length) : null;
+    const unable = said !== null && UNABLE.test(said);
+    const reason = unable && said.replace(UNABLE, '').replace(/[^a-z]+/gi, ' ').trim().split(' ').filter((w) => w.length > 2).length >= 3;
+    const due = o.t + VTS_ANSWER_S;
+    return { t: o.t, body, said, at: a?.t ?? null, how: !a ? (over || time > due ? 'none' : 'waiting') : unable ? (reason ? 'reason' : 'bare') : 'complies' };
+  });
+  const bad = told.find((x) => x.how === 'none' || x.how === 'bare');
+  const waiting = told.some((x) => x.how === 'waiting');
+  const n = (k) => told.filter((x) => x.how === k).length;
+  const parts = [n('complies') && `complies with ${n('complies')}`, n('reason') && `unable with a reason for ${n('reason')}`].filter(Boolean);
+  return [{
+    id: 'vts-instructions',
+    label: `VTS instructions: she complies, or says why she cannot (guide: on the VHF within ${VTS_ANSWER_S / 60} min; IMO A.1158(32))`,
+    pass: bad ? false : waiting ? null : true,
+    value: bad ? (bad.how === 'none' ? `No answer to ${quote(bad.body)}` : `"Unable" with no reason to ${quote(bad.body)}`)
+      : `${told.length} instruction${told.length === 1 ? '' : 's'}${parts.length ? `: ${parts.join('; ')}` : ''}${waiting ? '; one waits for her answer' : ''}`,
+    at: bad?.t ?? told.at(-1).at ?? told.at(-1).t
+  }];
+}

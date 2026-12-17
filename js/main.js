@@ -47,7 +47,7 @@ import { createNetHost, createNetStation, onRelays, rejoinKeys, VHF_GAP_MS } fro
 import { createVoice } from './net/voice.js';
 import { vhfRangeNm } from './gmdss/vhf.js';
 import { createOverview, cardReadout, canMob, canFault, FAULT_MENU, debriefTable } from './net/overview.js';
-import { TARGET_TYPES, targetMaxKn, targetLabel, MAX_TARGETS } from './net/world.js';
+import { TARGET_TYPES, TARGET_SIGNALS, targetMaxKn, targetLabel, signalLabel, MAX_TARGETS } from './net/world.js';
 import { hostRoom, joinRoom, inviteLink, roomCode, listRoom, NET_MODES } from './net/link.js';
 import { chartAt } from './net/frame.js';
 import { REGION_GUIDE } from './net/regions.js';
@@ -68,7 +68,7 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 
-export const APP_VERSION = '0.41.0';
+export const APP_VERSION = '0.42.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2860,7 +2860,7 @@ function paintInstructor(force = false, now = performance.now()) {
     instructor.targetsKey = tkey0;
     tlist.innerHTML = targets.map((t) => `
       <li class="ov-target" data-target="${t.id}">
-        <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}</span>
+        <span class="ov-target-name">${esc(t.name)}</span> <span class="ov-type">${esc(targetLabel(t.type))}${t.status === TARGET_SIGNALS[t.type]?.[0] ? '' : ` · ${esc(signalLabel(t.status))}`}</span>
         <span class="mono" data-k="order"></span>
         <span class="mono ov-target-now" data-k="now"></span>
         <span class="ov-target-act">
@@ -2950,9 +2950,17 @@ function bindInstructor() {
   });
   const tf = $('#ov-target');
   tf.elements.type.innerHTML = TARGET_TYPES.map((t) => `<option value="${t}">${esc(targetLabel(t))}</option>`).join('');
-  const targetOrder = () => ({ type: tf.elements.type.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
-  tf.elements.type.addEventListener('change', () => { tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value)); });
-  tf.elements.kn.max = String(targetMaxKn(tf.elements.type.value));
+  const targetOrder = () => ({ type: tf.elements.type.value, status: tf.elements.status.value, course: Number(tf.elements.course.value), kn: Number(tf.elements.kn.value) });
+  // Her signals by her type; not under command or restricted, a slow top speed.
+  const signals = () => {
+    const type = tf.elements.type.value, was = tf.elements.status.value;
+    tf.elements.status.innerHTML = TARGET_SIGNALS[type].map((st) => `<option value="${st}">${esc(signalLabel(st))}</option>`).join('');
+    if (TARGET_SIGNALS[type].includes(was)) tf.elements.status.value = was;
+    tf.elements.kn.max = String(targetMaxKn(type, tf.elements.status.value));
+  };
+  tf.elements.type.addEventListener('change', signals);
+  tf.elements.status.addEventListener('change', signals);
+  signals();
   $('#pov-back').addEventListener('click', () => { watchShip(null); setLayout('instructor'); });
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && !instructor.placing && instructor.pov !== null && !document.querySelector('dialog[open]')) { watchShip(null); setLayout('instructor'); return; }
@@ -3040,7 +3048,7 @@ function bindInstructor() {
       const at = app.overview?.toWorld(ev.clientX - r.left, ev.clientY - r.top);
       const res = !at ? { ok: false, why: 'Not yet: the overview is not drawn.' }
         : p.what === 'ship' ? host.move(p.seat, at)
-        : p.what === 'add' ? host.target('add', { type: p.type, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
+        : p.what === 'add' ? host.target('add', { type: p.type, status: p.status, e: at.e, n: at.n, course: p.course, kn: p.kn }) : host.target('move', p.id, at);
       if (res.ok && p.what === 'ship') {
         instructor.placing = null;
         status(`${host.cards().find((c) => c.seat === p.seat)?.name ?? 'She'} is where you put her, on the autopilot.`);

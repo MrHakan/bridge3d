@@ -31,6 +31,7 @@ import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
 import { vtsRows, vtsTask } from './vts.js';
+import { vtsInstructionRows } from './net/vts-seat.js';
 import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
 import { pilotRows, PILOT_GUIDE } from './pilot.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
@@ -425,6 +426,8 @@ export function assess(session, ctx = {}) {
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
   rows.push(...vtsRows(session.vts, { over: !!session.result, time: session.time }));
+  // A VTS seat's INSTRUCTIONs to her in a multiplayer exercise, and her answers.
+  rows.push(...vtsInstructionRows(session.record?.events, session.options?.net?.seat?.name ?? session.options?.net?.name ?? null, { over: !!session.result, time: session.time }));
   rows.push(...fleetRows(session.fleetRules, { over: !!session.result }));
   rows.push(...pilotRows(session.pilot, { over: !!session.result }));
   rows.push(...bankRows(session.bank));
