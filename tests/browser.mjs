@@ -618,12 +618,16 @@ try {
     // Drawn both ways at once: at 12 NM SCAMIN takes the buoys, cables and the like off the chart; at 0.75 NM,
     // larger than every object's scale, it changes nothing. The chart alone, north up and held still: her own
     // symbol and a course-up chart turn with each reading of her sensors. (The first draw at a new range
-    // differs from the next on its own, so one is thrown away; on, off and on again, the two ons the same.)
+    // is thrown away; on, off and on again, the two ons the same.)
     const scaminDiff = await page.evaluate(() => {
       const e = bridge3d.ecdis, st = e.state, S = st.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = st.rangeIndex;
       const held = { chartOnly: st.chartOnly, orientation: st.orientation, follow: st.follow };
       Object.assign(st, { chartOnly: true, orientation: 'north', follow: false });
-      const grab = (on) => { S.scamin = on; e.update(0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+      // Read through a copy: Chrome moves a canvas read back often from the GPU to the CPU part way, and
+      // the same chart then rasterises a little differently.
+      const copy = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height });
+      const cx = copy.getContext('2d', { willReadFrequently: true });
+      const grab = (on) => { S.scamin = on; e.update(0); cx.clearRect(0, 0, c.width, c.height); cx.drawImage(c, 0, 0); return cx.getImageData(0, 0, c.width, c.height).data; };
       const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
       const differ = (index) => {
         e.state.rangeIndex = index;
