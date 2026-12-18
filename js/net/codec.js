@@ -49,15 +49,15 @@ export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
   sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam',
-  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge', sar: 'b3d:sar'
+  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge', sar: 'b3d:sar', line: 'b3d:line', tow: 'b3d:tow'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge, MSG.tow]);
 /**
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order, MSG.sar]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order, MSG.sar, MSG.line]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -477,7 +477,7 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
 // (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
 // a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot']);
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot', 'line']);
 /** The instructor's orders to a ship's pilot boat (append only): send it, the ladder to port or starboard, late, recall. */
 export const PILOT_ORDERS = Object.freeze(['call', 'port', 'starboard', 'late', 'recall']);
 /** The most a spoofed fix is put off her, each way (m). */
@@ -872,4 +872,33 @@ export function decodeSarPlan(m) {
   if (m.osc !== undefined) { if (!isId(m.osc) || seatOf(m.osc) === null) return null; out.osc = m.osc; }
   if (m.no !== undefined) { if (!isInt(m.no, 1, 9999)) return null; out.no = m.no; }
   return out;
+}
+
+/** A tug's master's word on her line (js/net/towline.js): pass it, or let it go. */
+export const LINE_OPS = Object.freeze(['fast', 'go']);
+export function encodeLine({ op }) { return { op: LINE_OPS.indexOf(op) }; }
+export function decodeLine(m) {
+  if (!m || typeof m !== 'object' || !isInt(m.op, 0, LINE_OPS.length - 1)) return null;
+  return { op: LINE_OPS[m.op] };
+}
+/** Most lines one ship's word carries: her own as a tug, and the tugs on her fairleads. */
+export const TOW_LINES_MAX = 4;
+const TOW_FORCE_MAX = 1e8;   // N (and N·m for the moment, per 100 m)
+/**
+ * The host's word to one ship on the lines she has: their pull on her hull ({ X, Y, N } in N and N·m, her
+ * frame) and each line (her end of it, the other ship's name, the fairlead, the tension in tonnes).
+ */
+export function encodeTow({ X, Y, N, lines = [] }) {
+  const r = (v, k = 1) => Math.round(v / k);
+  return { f: [r(X), r(Y), r(N, 100)], ls: lines.slice(0, TOW_LINES_MAX).map((l) => [l.end === 'tug' ? 0 : 1, String(l.with).slice(0, 40), l.at === 'stern' ? 1 : 0, Math.round(l.t * 10) / 10]) };
+}
+export function decodeTow(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.f) || m.f.length !== 3 || !Array.isArray(m.ls) || m.ls.length > TOW_LINES_MAX) return null;
+  if (!m.f.every((v) => Number.isFinite(v) && Math.abs(v) <= TOW_FORCE_MAX)) return null;
+  const lines = [];
+  for (const l of m.ls) {
+    if (!Array.isArray(l) || l.length !== 4 || (l[0] !== 0 && l[0] !== 1) || typeof l[1] !== 'string' || l[1].length > 40 || (l[2] !== 0 && l[2] !== 1) || !Number.isFinite(l[3]) || l[3] < 0 || l[3] > 1000) return null;
+    lines.push({ end: l[0] ? 'ship' : 'tug', with: l[1], at: l[2] ? 'stern' : 'bow', t: l[3] });
+  }
+  return { X: m.f[0], Y: m.f[1], N: m.f[2] * 100, lines };
 }

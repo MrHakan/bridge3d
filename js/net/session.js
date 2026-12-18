@@ -12,8 +12,9 @@ import {
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
   encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder,
-  encodeSarPlan, decodeSarPlan
+  encodeSarPlan, decodeSarPlan, LINE_OPS, encodeLine, decodeLine, encodeTow, decodeTow
 } from './codec.js';
+import { createTowlines, TOWLINE_GUIDE, LINE_TEXT } from './towline.js';
 import { crewMay, CREW_TEXT } from './crew.js';
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
@@ -209,6 +210,10 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const soundBudget = new Map(), lampBudget = new Map(), sarAt = new Map();
   /** The On-Scene Coordinator's assignments sent on so far: their number. */
   let sarNo = 0;
+  // Trainees' tugs' lines to other ships (#120 step 7, js/net/towline.js): the host has the line physics.
+  // Each seat's last word on a line (ms), the exercise time of the last step, and the seats told of a pull.
+  let towlines = createTowlines(), towT = null, towClock = 0;
+  const lineAt = new Map(), towed = new Set();
   let ended = false, soundCursor = 0;
   // The last weather inject (host step `wk`; its visibility since `vk`), and when it went out last (s).
   let wk = 0, vk = 0, wxClock = 0;
@@ -785,6 +790,76 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (!seat || !m || seat.state !== 'human' || phase !== 'run' || ended || !world?.shipOf(seat.seat)) return;
     osc(seat, m);
   }));
+  offs.push(link.on(MSG.line, (data, from) => {
+    const seat = seatOf(from);
+    const m = decodeLine(data);
+    if (seat) heard(from.id);
+    if (!seat || !m || seat.state !== 'human') return;
+    towline(seat, m.op);
+  }));
+  /** A seat's ship as the lines have her: in the exercise and her run going on, or null. */
+  function poseOf(n) {
+    const seat = seats.get(n);
+    if (!seat || seat.state !== 'human' || phase !== 'run' || ended) return null;
+    if (seat === mine) return session && !session.result && !vtsSeat ? session.own : null;
+    const ship = world?.shipOf(n);
+    return ship && !ship.controls?.over ? ship : null;
+  }
+  /** A seat's lines as her station shows them: her end, the other ship's name, the fairlead, the tension (t). */
+  const linesFor = (n) => towlines.of(n).map((l) => (l.tug === n ? { end: 'tug', with: l.shipName, at: l.at, t: l.tension } : { end: 'ship', with: l.tugName, at: l.at, t: l.tension }));
+  /** A word to one seat's bridge on her lines: the instructor's in her own record. */
+  function lineWord(seat, text) {
+    if (!seat || !text) return;
+    if (seat === mine) {
+      if (session) session.record.event(session.time, 'note', text, { id: 'tow' });
+      ev.emit('note', text);
+    } else if (seat.peer) link.send(MSG.cmd, encodeCmd({ kind: 'line', text }), seat.peer);
+  }
+  const lineTell = (l, texts) => { lineWord(seats.get(l.tug), texts.tug); lineWord(seats.get(l.ship), texts.ship); };
+  /**
+   * A master's word on a line: her tug's line passed to the ship whose fairlead is in reach (`fast`), or
+   * her lines let go (`go`, a tug's own or the tugs' fast to her). One a second a bridge.
+   */
+  function towline(seat, op) {
+    const t = now();
+    if (t - (lineAt.get(seat.seat) ?? -Infinity) < 1000 || !poseOf(seat.seat)) return null;
+    lineAt.set(seat.seat, t);
+    if (op === 'go') {
+      const gone = towlines.letGo(seat.seat);
+      if (!gone.length) { lineWord(seat, 'No line is fast.'); return null; }
+      for (const l of gone) lineTell(l, LINE_TEXT.go(l));
+      return gone;
+    }
+    const ships = seats.list.filter((s) => s !== seat).map((s) => ({ seat: s.seat, ship: poseOf(s.seat) })).filter((x) => x.ship);
+    const r = towlines.fast(seat.seat, poseOf(seat.seat), ships);
+    if (r.why) { lineWord(seat, r.why); return null; }
+    lineTell(r.line, LINE_TEXT.fast(r.line));
+    return r.line;
+  }
+  /**
+   * The lines' pull on each ship, a step of the exercise's time: the instructor's ship's at once, the
+   * trainees' by word every TOWLINE_GUIDE.gapS (and once more, nothing, when her last line has gone).
+   */
+  function towStep(dt) {
+    if (!towlines.size && !towed.size) { towT = null; return; }
+    const t = world.time, h = towT === null ? 0 : t - towT;
+    towT = t;
+    const { forces, ended: gone } = towlines.step(h, poseOf);
+    for (const l of gone) lineTell(l, LINE_TEXT[l.why](l));
+    if (session && !vtsSeat && (towed.has(mine.seat) || forces.has(mine.seat) || towlines.of(mine.seat).length)) session.setTow(forces.get(mine.seat) ?? null, linesFor(mine.seat));
+    towClock += dt;
+    if (towClock < TOWLINE_GUIDE.gapS && !gone.length) return;
+    towClock = 0;
+    const live = new Set();
+    for (const l of towlines.list) { live.add(l.tug); live.add(l.ship); }
+    for (const n of new Set([...live, ...towed])) {
+      const seat = seats.get(n);
+      if (!seat || seat === mine || !seat.peer) continue;
+      link.send(MSG.tow, encodeTow({ X: 0, Y: 0, N: 0, ...forces.get(n), lines: linesFor(n) }), seat.peer);
+    }
+    towed.clear();
+    for (const n of live) towed.add(n);
+  }
   /**
    * A bridge's search assignment as On-Scene Coordinator (#121 step 5): she is the OSC from now, and every
    * station has it. One every SAR_GAP_MS a bridge; only ships in the exercise.
@@ -958,6 +1033,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     /** The instructor's ship's session options (`net`), from the world; call `begin` with her session. */
     prepare() {
       world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats, frame });
+      towlines = createTowlines(); towT = null; towed.clear();
       // The VTS watches from the shore: her session's ship stands there, out of the world (sim.js `shore`).
       const pose = vtsSeat ? { ...vtsSite(area), heading: 0, speed: 0 } : world.startFor(world.seatSpec(mine));
       mine.start = { e: pose.e, n: pose.n, heading: pose.heading, speed: pose.speed ?? 0 };
@@ -1046,6 +1122,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
         }
       }
       if (outs) tellSeats();
+      towStep(dt);
       // The weather as last set, again: one lost on the relays leaves no station in other weather.
       wxClock += dt;
       if (wk > 0 && wxClock >= WX_GAP_S) { wxClock = 0; link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk, regions })); }
@@ -1261,6 +1338,13 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     },
     /** Whether VHF voice works on this exercise's link (a direct one). */
     get voice() { return voiceOn(link); },
+    /** The instructor's ship's word on a towline: `fast` (her tug's line passed) or `go` (her lines let go). */
+    line(op) {
+      if (!LINE_OPS.includes(op) || !session || session.result || phase !== 'run' || ended || vtsSeat) return false;
+      return towline(mine, op) !== null;
+    },
+    /** The lines her ship has (js/net/towline.js), as her station shows them. */
+    get towLines() { return mine ? linesFor(mine.seat) : []; },
     /** The instructor's ship's search assignment as On-Scene Coordinator ({ area, spacingM, object, ids }). */
     sar(x) {
       const m = decodeSarPlan(encodeSarPlan(x ?? {}));
@@ -1370,6 +1454,9 @@ export function applyPilotOrder(session, order, time) {
 }
 /** A station's drifting objects when the host has none. */
 const NO_FLOTSAM = Object.freeze([]);
+
+/** A station with no word from the host on her lines' pull for this long (ms) has none. */
+const TOW_STALE_MS = 2000;
 
 export function createNetStation(link, me, { now = () => performance.now() } = {}) {
   const ev = emitter();
@@ -1504,6 +1591,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
    * inject's step she has heard a `b3d:wx` of; the step the visibility she has began (her fog bank's).
    */
   let wxK = 0, visK = 0, heardK = 0, visVk = 0;
+  // The host's last word on her lines' pull (ms): with none for TOW_STALE_MS, no pull.
+  let towAt = -Infinity;
   const offs = [];
   const fromHost = (from) => !!from && !!link.hostId && from.id === link.hostId;
   const ask = (what) => {
@@ -1707,6 +1796,10 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       const f = session && !session.result ? session.faults : null;
       if (f && c.clear) f.clear(c.fault);
       else if (f && !f.active.includes(c.fault)) f.inject(c.fault, { angle: c.angle, offset: c.offset, jump: c.jump });
+    } else if (c.kind === 'line') {
+      // The host's word on a towline (js/net/towline.js): in her record and on her screen.
+      if (session && !session.result) session.record.event(session.time, 'note', c.text, { id: 'tow' });
+      ev.emit('note', c.text);
     } else if (c.kind === 'take') {
       // Her ship as the host has her now: at once (her chart ready there), or once her session is made.
       // (The instructor's move or respawn: `c.move`.)
@@ -1714,6 +1807,14 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       ev.emit('note', c.text);
     } else if (session) end(c.text);
     else { closed = true; ev.emit('refused', c.text); }
+  }));
+  offs.push(link.on(MSG.tow, (data, from) => {
+    if (!fromHost(from) || closed || !session || session.result) return;
+    const m = decodeTow(data);
+    if (!m) return;
+    // Her lines' pull on her hull, as the host has it, until its next word.
+    session.setTow(m.lines.length ? m : null, m.lines);
+    towAt = now();
   }));
   offs.push(link.on(MSG.end, (data, from) => {
     if (!fromHost(from) || closed) return;
@@ -1819,6 +1920,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
      */
     tick(dt, nowMs = now()) {
       if (closed) { resendDebrief(dt); return 0; }
+      // The host silent on her lines: no pull from them (the lines kept on her screen until it speaks).
+      if (session?.tow?.length && nowMs - towAt > TOW_STALE_MS) { session.setTow(null, session.tow); towAt = Infinity; }
       reqClock = Math.max(0, reqClock - dt);
       if (reqClock === 0 && wanted) ask(wanted);
       relinkClock += dt;
@@ -1937,6 +2040,14 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       link.sendToHost(MSG.order, m);
       return true;
     },
+    /** Her master's word on a towline: `fast` (her tug's line passed) or `go` (her lines let go). */
+    line(op) {
+      if (!LINE_OPS.includes(op) || !seat || closed || !session || session.result) return false;
+      link.sendToHost(MSG.line, encodeLine({ op }));
+      return true;
+    },
+    /** The lines her ship has, as the host last said. */
+    get towLines() { return session?.tow ?? []; },
     /** Her search assignment as On-Scene Coordinator ({ area, spacingM, object, ids }): the host passes it on. */
     sar(x) {
       const m = encodeSarPlan(x ?? {});

@@ -3767,6 +3767,7 @@ html[data-daylight="night"] .simctl button.primary:hover {
 .tug-row-head span { color: var(--muted); }
 .anchor-buttons.tug-orders { grid-template-columns: repeat(4, 1fr); }
 .tug-none { margin: 0; color: var(--muted); }
+.tow-lines { margin: 0; white-space: pre-line; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Echo sounder: a drawer over the conning panel (js/sounder-panel.js). */
 .sounder {
