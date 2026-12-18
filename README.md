@@ -885,6 +885,10 @@ A-I/12 asks of simulator training.
   gets there), so a class can say which rules applied and which failed before
   the rubric is shown. Not for the Mediterranean, whose frame moves along the
   voyage.
+
+  ![The blind replay viewer: own ship's track up the Istanbul Strait in blue with the route dashed, the other ships named Ship A, Ship D, Ship E, Ship G and Ship H, the time slider, her readings and the list of orders](docs/readme/blind-replay.webp)
+  *A blind replay: no names and no score, only the tracks, her readings and the orders by time.*
+
 - **End of a run.** A collision, a grounding, the end of the passage, or three
   minutes off the chart (the exercise's guide; a warning shows as soon as she
   leaves it) ends the run. The clock stops for good and the ship takes no more
