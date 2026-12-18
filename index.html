@@ -6,6 +6,18 @@
   <title>Bridge 3D — ECDIS, Radar and Bridge Simulator</title>
   <meta name="description" content="Desktop bridge simulator: an ECDIS with S-52 chart presentation, an X-band radar PPI and the 3D view from the bridge, with live COLREG traffic in the Istanbul and Çanakkale Straits, four more straits and the open Mediterranean.">
   <meta name="theme-color" content="#0b0c0e">
+  <!-- The link preview where the site is shared (Open Graph): the repository's social card. Crawlers need
+       absolute URLs here, so these two are the only paths that are not relative. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Bridge 3D">
+  <meta property="og:title" content="Bridge 3D — ECDIS, Radar and Bridge Simulator">
+  <meta property="og:description" content="A ship's-bridge simulator in the browser: ECDIS, ARPA radar and the 3D view from the wheelhouse, with COLREG traffic in the Istanbul, Çanakkale, Dover, Gibraltar and Singapore Straits and the Mediterranean. Solo or multiplayer.">
+  <meta property="og:url" content="https://mrhakan.github.io/bridge3d/">
+  <meta property="og:image" content="https://mrhakan.github.io/bridge3d/assets/social-card.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Bridge 3D: the view from the wheelhouse over the Istanbul Strait and its bridge, with the ECDIS and the radar">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="color-scheme" content="dark">
   <!-- All paths are relative so the app works from a GitHub Pages project page. -->
   <link rel="manifest" href="./manifest.json">
@@ -50,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.75.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.75.1</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.75.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.75.1</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
