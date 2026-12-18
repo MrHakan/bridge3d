@@ -78,6 +78,10 @@ async function startBriefed(page) {
   await page.waitForFunction(() => bridge3d.session && !bridge3d.session.paused && bridge3d.phase === 'run', null, { timeout: T(10000) });
 }
 
+// A step in contexts of its own lets the main page go first: on CI's software renderer the bridge the step
+// before left running there starved the new tabs (a muster dialog not open in two minutes, a click that
+// waited as long, a station's wheel order not seen in 80 s).
+const letGo = (page) => page.goto('about:blank').catch(() => {});
 async function open(page, url) {
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -791,7 +795,13 @@ try {
       const at = await page.evaluate(() => {
         const i = bridge3d.ecdis.state.plan.info, o = bridge3d.session.own;
         const alerts = [...document.querySelectorAll('#ecdis-panel [data-alert]')].map((li) => `${li.dataset.alert}.${li.className}`);
-        return JSON.stringify({ leg: i?.leg, element: i?.element, xtd: i && Math.round(i.xtd), limit: i?.xtdLimit, finished: i?.finished, own: [Math.round(o.e), Math.round(o.n)], sog: +bridge3d.session.sensors().sog.toFixed(1), alerts });
+        // And the chain from the monitor to the page: the alert manager's list, the last list the frame
+        // kept, the page's state and whether the ECDIS is still painted (its clock against the run's).
+        const a = bridge3d, s = a.session;
+        const bam = a.bam.list().map((x) => `${x.id}.${x.state}${x.active ? '' : '.off'}`);
+        const kept = (a.lastAlerts ?? []).map((x) => x.id);
+        const clock = document.querySelector('#ecdis-panel [data-out="clock"]')?.textContent;
+        return JSON.stringify({ leg: i?.leg, element: i?.element, xtd: i && Math.round(i.xtd), limit: i?.xtdLimit, finished: i?.finished, own: [Math.round(o.e), Math.round(o.n)], sog: +s.sensors().sog.toFixed(1), alerts, bam, kept, layout: a.layout, phase: a.phase, paused: s.paused, result: s.result?.kind ?? null, frames: a.frames, hidden: document.hidden, dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), clock, time: Math.round(s.time), bamClock: Math.round(a.bamClock) });
       }).catch(() => '?');
       err.message += `\n  route monitor: ${at}`;
       throw err;
@@ -1037,6 +1047,7 @@ try {
 
   // VHF voice between two tabs, in its own context.
   await step('multiplayer: VHF voice: hold V to talk on the set\'s channel; heard by the ship on it, not by one on another', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, permissions: ['microphone'] });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1114,6 +1125,7 @@ try {
   });
 
   await step('multiplayer: the instructor as the VTS: no ship, the instructor station, and calls with a message marker', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1216,6 +1228,7 @@ try {
     }, null, { timeout: T(5000) });
   });
   await step('multiplayer: a host and a station in two tabs muster, run one exercise and share the clock', async () => {
+    await letGo(page);
     // Two tabs of one browser (netplay's local transport); /games/netplay.js is the tests' pinned copy.
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
@@ -1360,6 +1373,7 @@ try {
 
   group = 2;
   await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1432,6 +1446,7 @@ try {
   });
 
   await step('multiplayer: a bridge team: a helmsman and an OOW aboard her ship; the master\'s orders, the wheel and the reports go round', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1520,6 +1535,7 @@ try {
   });
 
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1742,6 +1758,7 @@ try {
   });
 
   await step('multiplayer: the instructor moves a trainee\'s ship, and puts her back at a start after a collision', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -1803,8 +1820,13 @@ try {
         await host.waitForFunction((b) => document.querySelector('#overview').dataset.placing === '0' || document.querySelector('#status').textContent !== b, before, { timeout: T(5000) });
       }
       assert.equal(await host.getAttribute('#overview', 'data-placing'), '0', await host.textContent('#status'));
-      await guest.waitForFunction((p) => Math.hypot(bridge3d.session.own.e - p.e, bridge3d.session.own.n - p.n) < 200, spot, { timeout: T(15000) }).catch(async (e) => {
-        const seen = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n, status: document.querySelector('#status')?.textContent }));
+      // Within 200 m of the spot, and of what she has run since on her autopilot: on a slow runner the
+      // check can come a minute after the move (CI saw her 424 m on, the move itself right).
+      await guest.waitForFunction((p) => {
+        const s = bridge3d.session, ev = s.record.events.findLast((e) => /Moved by the instructor/.test(e.text));
+        return ev && Math.hypot(s.own.e - p.e, s.own.n - p.n) < 200 + Math.max(0, s.time - ev.t) * Math.max(s.own.speed, 0.5) * 1.3;
+      }, spot, { timeout: T(15000) }).catch(async (e) => {
+        const seen = await guest.evaluate(() => ({ e: bridge3d.session.own.e, n: bridge3d.session.own.n, speed: bridge3d.session.own.speed, time: bridge3d.session.time, moved: bridge3d.session.record.events.findLast((e) => /Moved by the instructor/.test(e.text))?.t ?? null, status: document.querySelector('#status')?.textContent }));
         throw new Error(`${e.message}\nspot ${JSON.stringify(spot)}\nguest ${JSON.stringify(seen)}\nhost ${await host.textContent('#status')}`);
       });
       assert.notEqual(await guest.evaluate(() => bridge3d.session.steering.mode), 'hand', 'on the autopilot');
@@ -1835,6 +1857,7 @@ try {
   });
 
   await step('multiplayer: on the Mediterranean, time warp by every ship\'s leave, and the weather round one ship', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
@@ -4143,6 +4166,7 @@ try {
   });
 
   await step('multiplayer: the instructor sees from a trainee\'s bridge: the 3D window from her ship, and back', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     ctx.setDefaultTimeout(T(30000));
     const errs = [];
