@@ -1136,6 +1136,17 @@ A berth takes a ship with a tenth of her draught under her keel and her length
 and a tenth along the quay: no loaded tanker, bulk carrier or LNG carrier fits,
 nor the cruise ship at Dover. The berths are approximate, for the exercise.
 
+Each quay has fenders (`js/fenders.js`): 1.2 m deep, rated to squeeze 0.6 m.
+Her waterline is a ring of points; one that reaches the fenders is pushed off
+by a spring and damper (lying alongside she has a 20 s period on them,
+critically damped), and the quay's friction acts along it. On the MMG hull
+these are forces in short contact steps; the steering model is set back onto
+the fenders' face. Each landing goes in the record with her speed onto the
+fenders, along the quay and her angle to it: under 0.15 m/s across is a
+landing, over it a heavy one (a caution), and a landing that would squeeze the
+fenders past their rating (about 0.5 m/s across) strikes the quay and ends the
+run. The wind onto the quay holds her on them; off it, she drifts away.
+
 The **Strait of Gibraltar** is an eastbound transit from the Atlantic past
 Tarifa to Europa Point in the charted scheme, with the east-going current
 behind her, across the high-speed craft from Tarifa and Algeciras to Tangier
@@ -1278,6 +1289,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
+| `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |

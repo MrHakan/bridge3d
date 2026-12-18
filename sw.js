@@ -70,6 +70,7 @@ const APP_SHELL = [
   './js/mob.js',
   './js/anchor.js',
   './js/berths.js',
+  './js/fenders.js',
   './js/sounder.js',
   './js/start-chart.js',
   './js/setup-choices.js',
