@@ -1206,6 +1206,44 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
   font-size: 10.5px;
 }
 
+/* Search and rescue dialog (.ec-sar): wider than the display settings, for the readout */
+#ecdis-panel .ec-sar {
+  width: min(300px, calc(100% - 16px));
+}
+
+#ecdis-panel .ec-sar select {
+  max-width: 190px;
+}
+
+#ecdis-panel .ec-sar input[type="number"]:disabled {
+  color: var(--ec-unit);
+}
+
+#ecdis-panel .ec-sar-out {
+  margin: 0;
+  padding: 5px 0 0;
+  border-top: 1px solid var(--ec-line);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+#ecdis-panel .ec-sar-out dt {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ec-label);
+}
+
+#ecdis-panel .ec-sar-out dd {
+  margin: 0;
+  text-align: right;
+  font-size: 11px;
+  color: var(--ec-value);
+}
+
 /* Target filter dialog (#ec-filter) */
 #ecdis-panel .ec-filter {
   top: 8px;

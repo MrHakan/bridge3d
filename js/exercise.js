@@ -24,6 +24,7 @@ import { KEEL_GUIDE } from './keel.js';
 import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
+import { sarRows } from './sar-drill.js';
 import { bankRows } from './bank.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
@@ -435,6 +436,9 @@ export function assess(session, ctx = {}) {
   rows.push(...bankRows(session.bank));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
+  // A search and rescue drill's rows take the passage's place, as a man overboard's do.
+  const sar = sarRows(session.sarDrill, { over: !!session.result, time: session.time });
+  if (sar.length) { rows.push(...sar); return rows; }
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }

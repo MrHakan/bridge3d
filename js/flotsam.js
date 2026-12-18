@@ -46,7 +46,12 @@ export const FLOTSAM_KINDS = Object.freeze({
   // A life raft with an AIS-SART switched on: position reports with the status "AIS-SART active" and the
   // text SART ACTIVE once a minute (IEC 61097-14), its own symbol on every AIS display in reach. No reply
   // to the radar: the 12 dots are a radar SART's.
-  aissart: { code: 9, label: 'Life raft with an AIS-SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', aisSart: true }
+  aissart: { code: 9, label: 'Life raft with an AIS-SART', L: 2.8, B: 2.8, height: 1.4, rcs: 0.3, leeway: 0.035, struck: 'a life raft', aisSart: true },
+  // A person in the water in a lifejacket: no echo to speak of, a head and a collar above the sea; by night
+  // its light (js/sar-drill.js). Leeway: IAMSAR's for a person in the water, upright.
+  piw: { code: 10, label: 'Person in the water', L: 0.6, B: 0.6, height: 0.3, rcs: 0, leeway: 0.005, struck: 'a person in the water' },
+  // A disabled motor cruiser, 9 m, drifting: a small echo; leeway IAMSAR's for a cabin cruiser.
+  boat: { code: 11, label: 'Disabled boat (9 m cruiser)', L: 9, B: 3, height: 2.2, rcs: 1, leeway: 0.069, struck: 'a disabled boat' }
 });
 /**
  * The weather cell (fog bank or squall) round (e, n), the squall first where they overlap; null. Each
@@ -244,7 +249,8 @@ export function createFlotsamWatch({ record = null } = {}) {
       for (const o of list) {
         if (FLOTSAM_KINDS[o.kind]?.cell) continue;
         let x = seen.get(o.id);
-        if (!x) seen.set(o.id, x = { kind: o.kind, minGap: Infinity, at: null, struckAt: null });
+        // (`rescue`: a search and rescue drill's survivors, js/sar-drill.js: she goes alongside them.)
+        if (!x) seen.set(o.id, x = { kind: o.kind, minGap: Infinity, at: null, struckAt: null, rescue: !!o.sar });
         const g = gapTo(own, o);
         if (g < x.minGap) { x.minGap = g; x.at = t; }
         // A wreck only under a ship drawing more than the water over it.
@@ -262,7 +268,8 @@ export function createFlotsamWatch({ record = null } = {}) {
 /** The debrief row: clear of the drifting objects that came near her (none near, no row). */
 export function flotsamRows(watch) {
   if (!watch) return [];
-  const near = [...watch.seen.values()].filter((x) => x.minGap < 1852);
+  // What she went alongside to rescue counts only if she struck it.
+  const near = [...watch.seen.values()].filter((x) => x.minGap < 1852 && (!x.rescue || x.struckAt !== null));
   if (!near.length) return [];
   const hit = near.filter((x) => x.struckAt !== null);
   const least = near.reduce((a, x) => (x.minGap < a.minGap ? x : a));
