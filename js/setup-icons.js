@@ -57,6 +57,7 @@ export const CHOICE_ICONS = Object.freeze({
   'sar:boat': '<path d="M3 14h18l-3.5 5h-11z"/><path d="M8 14V9.5h5.5L16 14"/>',
   'pilot:drill': '<path d="M8 3.5v17M16 3.5v17"/><path d="M8 7h8M8 11h8M8 15h8M8 19h8"/>',
   'anchor:drill': '<circle cx="12" cy="5.5" r="1.8"/><path d="M12 7.3V20M8.5 10.5h7"/><path d="M5 14c.5 3.5 3.5 6 7 6s6.5-2.5 7-6"/><path d="M5 14l-1.5 1.5M19 14l1.5 1.5"/>',
+  'berth:drill': '<path d="M3 19h18M5 19v-3h14v3"/><path d="M7 12.5h10l2-3H5z"/><circle cx="8" cy="14.6" r=".9"/><circle cx="16" cy="14.6" r=".9"/><path d="M10 9.5V6h3"/>',
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
   'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',

@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.67.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.68.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.67.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.68.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -105,6 +105,7 @@
       <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
       <button type="button" id="btn-vhf" aria-pressed="false" aria-controls="vhf" title="VHF: the exercise's channel" hidden>VHF <span id="vhf-unread" class="vhf-unread" hidden></span></button>
       <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors</button>
+      <button type="button" id="btn-tugs" aria-pressed="false" title="Tugs and bow thruster (I)">Tugs</button>
       <button type="button" id="btn-sounder" aria-pressed="false" aria-controls="sounder" title="Echo sounder (U)">Sounder</button>
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
@@ -625,6 +626,22 @@
     <p id="anchor-report" class="anchor-report" role="status" aria-live="polite"></p>
   </div>
 
+  <!-- Tugs and bow thruster (#120): opened from the app bar (I); a row of orders for each tug sent to her. -->
+  <div id="tug-block" class="anchor-block tug-block" role="group" aria-label="Tugs and bow thruster" hidden>
+    <div class="anchor-head">
+      <span class="anchor-title">Tugs</span>
+      <button type="button" id="tug-close" class="anchor-close" aria-label="Close the tugs panel">×</button>
+    </div>
+    <label class="tug-thruster">
+      <span>Bow thruster</span>
+      <input type="range" id="tug-thruster" min="-1" max="1" step="0.25" value="0" aria-valuetext="Stop" title="Bow thruster: to port or starboard (Z and C)">
+      <b id="tug-thruster-out">Stop</b>
+    </label>
+    <div id="tug-rows" class="tug-rows"></div>
+    <p id="tug-none" class="tug-none">No tugs sent to her.</p>
+    <p id="tug-report" class="anchor-report" role="status" aria-live="polite"></p>
+  </div>
+
   <dialog id="setup" aria-labelledby="setup-title">
     <form id="setup-form" method="dialog">
       <div class="setup-head">
@@ -676,6 +693,7 @@
         <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
         <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
         <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
+        <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>

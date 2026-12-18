@@ -3755,6 +3755,18 @@ html[data-daylight="night"] .simctl button.primary:hover {
 }
 .mob-block:not([hidden]) ~ .anchor-block { top: 168px; }
 .anchor-block[hidden] { display: none; }
+/* Tugs and bow thruster: beside the forecastle panel when that is open. */
+.anchor-block:not([hidden]) ~ .tug-block { right: 324px; }
+.mob-block:not([hidden]) ~ .tug-block { top: 168px; }
+.tug-thruster { display: grid; grid-template-columns: auto 1fr 5.5em; align-items: center; gap: 8px; }
+.tug-thruster span { white-space: nowrap; }
+.tug-thruster b { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tug-rows { display: grid; gap: 6px; }
+.tug-row { display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.tug-row-head { display: flex; justify-content: space-between; gap: 8px; }
+.tug-row-head span { color: var(--muted); }
+.anchor-buttons.tug-orders { grid-template-columns: repeat(4, 1fr); }
+.tug-none { margin: 0; color: var(--muted); }
 
 /* Echo sounder: a drawer over the conning panel (js/sounder-panel.js). */
 .sounder {

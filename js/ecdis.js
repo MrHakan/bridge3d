@@ -343,7 +343,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     st.vectorMin = 6; st.ais = true; st.chartOnly = false;
     renderer.setFrame(s.projection);
     s.onRebase?.push(shiftFrame);
-    setRoute(laneRoute(st.area, s.own, { direction: s.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour }));
+    // The berthing drill's way in to the berth (js/berthing.js), else the lane's passage.
+    setRoute(s.berthing ? buildRoute(s.berthing.waypoints(s.own), { name: `To ${s.berthing.state.berth.name}` })
+      : laneRoute(st.area, s.own, { direction: s.scenario.routeDirection ?? 'north', safetyContour: st.settings.safetyContour }));
     syncForm();
   }
 

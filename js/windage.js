@@ -66,12 +66,16 @@ export function createWindage(spec, keel, guide = WINDAGE_GUIDE) {
      * Changes her speed through the water, her rate of turn (as a shift of what the helm aims at, over
      * the steering model's yaw lag) and her drift over the ground; returns the state.
      * @param {{yawTau: number, rotMax: number}} hd her handling (js/colreg/sim-core.js `handlingOf`)
+     * @param {{X: number, Y: number, N: number}|null} extra other forces on her, the MMG frame's (the tugs,
+     *   js/tugs.js): along, across and turning about midships; their turn may take her up to her rate at
+     *   full rudder
      */
-    step(dt, own, env, hd = { yawTau: 10, rotMax: 1 }) {
+    step(dt, own, env, hd = { yawTau: 10, rotMax: 1 }, extra = null) {
       const { U, sh, ch } = air(own, env);
       // About the pivot point (forward with headway, at midships stopped, aft with sternway).
-      const way = clamp(U / (2 * KN), -1, 1);
-      st.n = st.fy * (xw - PIVOT_AHEAD * L * way);
+      const way = clamp(U / (2 * KN), -1, 1), pivot = PIVOT_AHEAD * L * way;
+      st.n = st.fy * (xw - pivot);
+      if (extra) { st.fx += extra.X; st.fy += extra.Y; st.n += extra.N - extra.Y * pivot; }
 
       // Along: the wind's push on her mass (the engine's model settles her speed against it).
       own.speed += (st.fx / (1.05 * m)) * dt;
@@ -90,7 +94,7 @@ export function createWindage(spec, keel, guide = WINDAGE_GUIDE) {
       const N = Math.abs(st.n);
       const r = ((-a + Math.sqrt(a * a + 4 * b * N)) / (2 * b)) * Math.sign(st.n);
       const shear = shearOf(own, env, sh, ch);
-      const most = Math.min(guide.rotMax, guide.rotShare * (hd.rotMax ?? 1));
+      const most = extra ? (hd.rotMax ?? 1) : Math.min(guide.rotMax, guide.rotShare * (hd.rotMax ?? 1));
       st.rot = clamp((r + shear) / RAD, -most, most);
       own.rot += st.rot * (1 - Math.exp(-dt / Math.max(1e-6, hd.yawTau ?? 10)));
 

@@ -27,6 +27,7 @@ import { mobRows, MOB_GUIDE } from './mob.js';
 import { sarRows } from './sar-drill.js';
 import { bankRows } from './bank.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
+import { berthingRows } from './berthing.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
@@ -98,7 +99,7 @@ export const CRITERIA = Object.freeze([
 export function briefing(session, ctx = {}) {
   const { area, keel: c, options: o } = session;
   const mode = MODES[ctx.mode] ? ctx.mode : 'training';
-  const objective = area.scenario.objective ?? `${area.label}: complete the passage.`;
+  const objective = session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
   const tasks = [
     'Plan before you start: check the route, the depths against your draught, and the traffic picture.',
     'Keep a proper lookout by sight, radar and AIS; acquire the targets that matter and watch their CPA and TCPA.',
@@ -116,6 +117,7 @@ export function briefing(session, ctx = {}) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
     tasks.splice(1, 0, `Anchor in ${berth.name} (${berth.depth} m, within ${berth.r} m of its centre): about ${sh} shackles of cable there, and brought up, the anchor holding for ${ANCHOR_GUIDE.holdS / 60} minutes.${anchorShortWords(session.anchors, berth)}`);
   }
+  if (session.berthing) tasks.splice(1, 0, session.berthing.brief(ctx.keyFor));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -387,8 +389,8 @@ export function assess(session, ctx = {}) {
     at: Number.isFinite(stats.closest) ? stats.closestAt ?? null : null
   });
   rows.push({
-    id: 'ukc', label: `Least net UKC (guide: ${KEEL_GUIDE.ukcM} m)`,
-    pass: Number.isFinite(stats.minNet) ? stats.minNet >= KEEL_GUIDE.ukcM : null,
+    id: 'ukc', label: `Least net UKC (guide: ${KEEL_GUIDE.ukcM} m${session.area?.chart?.berths?.length ? '; in a berth\'s dredged water a tenth of her draught' : ''})`,
+    pass: Number.isFinite(stats.minNet) ? (Number.isFinite(stats.minMargin) ? stats.minMargin >= -1e-9 : stats.minNet >= KEEL_GUIDE.ukcM) : null,
     value: Number.isFinite(stats.minNet) ? `${f1(stats.minNet)} m` : session.time > 0 ? 'Off the chart' : 'Not sampled yet',
     at: Number.isFinite(stats.minNet) ? stats.minNetAt ?? null : null
   });
@@ -443,6 +445,15 @@ export function assess(session, ctx = {}) {
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
   if (session.anchorBerth) return rows;
+  // The berthing drill's rows take the passage's place.
+  if (session.berthing) {
+    const ev = session.record?.events ?? [];
+    rows.push(...berthingRows(session.berthing, {
+      landings: session.fenders?.state.landings, tugs: session.tugs?.tugs, orders: ev.filter((e) => e.id === 'tug-order').length,
+      over: !!session.result, start: session.berthing.state.start ?? 0
+    }));
+    return rows;
+  }
   rows.push({
     id: 'done', label: 'Passage completed',
     pass: ended === 'success',
@@ -463,7 +474,7 @@ export function assess(session, ctx = {}) {
 const anchorShortWords = (anchors, berth) => (anchors.scopeShort(berth.depth)
   ? ' All her cable is short of the guide\'s scope here: have the other anchor ready to let go if she drags.' : '');
 
-const DEFAULT_KEY_WORDS = Object.freeze({ ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L', anchors: 'J' });
+const DEFAULT_KEY_WORDS = Object.freeze({ tugs: 'I', thrusterPort: 'Z', thrusterStbd: 'C', ahead: 'W (or ↑)', astern: 'S (or ↓)', port: 'A', stbd: 'D', midships: 'X', ack: 'K', silence: 'M', help: 'F1', fogProgramme: 'F', whistle: 'G', mobMark: 'O', launchBoat: 'L', anchors: 'J' });
 
 export function createCoach() {
   const given = new Set();
@@ -485,6 +496,14 @@ export function createCoach() {
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
         const side = c0.mob.side > 0 ? 'starboard' : 'port';
         return `Man overboard, ${side} side! Rudder hard over to ${side} to swing the stern clear, put in the MOB mark (${k('mobMark')}) and keep the person in sight. Turn back: a Williamson turn (at 60° off the course, hard over the other way; midships 20° short of the reciprocal) or an Anderson turn. Launch the rescue boat (${k('launchBoat')}) at 5 kn or less.`;
+      }
+    },
+    {
+      id: 'berth', when: (c) => !!c.berthing && c.time > 30 && c.berthing.state.since == null,
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        const st = c0.berthing.state;
+        return `Berth her ${st.side} side to at ${st.berth.name}. Come in slowly, take most of the way off before the turning basin, and use the tugs (${k('tugs')}: make fast first, then push or pull) and the bow thruster (${k('thrusterPort')} and ${k('thrusterStbd')}) to bring her bodily onto the fenders, parallel, at under 0.15 m/s.`;
       }
     },
     {
@@ -535,7 +554,7 @@ export function createCoach() {
       }
     },
     {
-      id: 'squat', when: (c) => c.ukc && (c.ukc.net < KEEL_GUIDE.ukcM || c.ukc.fnh >= KEEL_GUIDE.fnhCaution),
+      id: 'squat', when: (c) => c.ukc && (c.ukc.net < (c.ukc.guide ?? KEEL_GUIDE.ukcM) || c.ukc.fnh >= KEEL_GUIDE.fnhCaution),
       text: 'Under-keel clearance is shrinking. Squat grows with about the square of the speed: easing the engine is the quickest way to win clearance back.'
     },
     {
