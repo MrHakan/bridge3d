@@ -2683,6 +2683,34 @@ try {
     const [bell] = await Promise.all([page.waitForEvent('download'), page.click('[data-vdr-export="bell"]')]);
     assert.match(bell.suggestedFilename(), /-bell-book\.txt$/);
     assert.match(readFileSync(await bell.path(), 'utf8'), /^BELL BOOK {2}[\s\S]*\(run start\)/);
+    // The blind replay: no ship's name and no score in it, and it opens in the viewer (New session's
+    // "Open a blind replay…" puts the file in #blind-file), over the debrief here.
+    const [blind] = await Promise.all([page.waitForEvent('download'), page.click('[data-vdr-export="blind"]')]);
+    assert.match(blind.suggestedFilename(), /^blind-imazu-\d{6}\.json$/);
+    const blindPath = await blind.path(), blindText = readFileSync(blindPath, 'utf8');
+    const names = await page.evaluate(() => { const s = bridge3d.session; return [s.own.spec.name, s.shipLabel, ...[...s.record.ships.values()].map((v) => v.name)].filter((v) => v && v.length > 1); });
+    assert.ok(names.length >= 2, names.join());
+    // In any case: AIS gives the names in capitals.
+    for (const name of names) assert.ok(!blindText.toLowerCase().includes(name.toLowerCase()), `the blind file names ${name}`);
+    assert.ok(!/criteria|"score"|"seed"/.test(blindText));
+    await page.setInputFiles('#blind-file', blindPath);
+    await page.waitForSelector('#blind[open]', { timeout: T(10000) });
+    assert.match(await page.textContent('#blind-mode'), /^Open sea: Imazu cases · \d\d:\d\d:\d\d of track · bridge3d \d/);
+    const alertRow = page.locator('#blind-events li[data-kind="alert"]').first();
+    assert.equal(await alertRow.getAttribute('data-later'), '');
+    const bst = await canvasStats(page, '#blind-canvas');
+    assert.ok(bst.colours > 4, `the blind replay draws (${bst.colours} colours)`);
+    await alertRow.locator('.jump').click();
+    assert.equal(await alertRow.getAttribute('data-later'), null);
+    assert.match(await page.textContent('#blind-readout'), /^HDG \d{3}° · STW \d+\.\d kn · SOG \d+\.\d kn · Rudder .+ · \S/);
+    await page.click('#blind .debrief-foot button[type="submit"]');
+    await page.waitForFunction(() => !document.querySelector('#blind').open, null, { timeout: T(5000) });
+    // Another file is not opened, and New session says why.
+    await page.setInputFiles('#blind-file', { name: 'run-vdr.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ format: 'bridge3d-vdr', samples: [] })) });
+    await page.waitForFunction(() => !document.querySelector('#blind-msg').hidden, null, { timeout: T(5000) });
+    assert.match(await page.textContent('#blind-msg'), /^This is not a blind replay file/);
+    assert.equal(await page.evaluate(() => document.querySelector('#blind').open), false);
+    assert.ok(await page.evaluate(() => document.querySelector('#result').open));
     await page.click('#replay-play');
     assert.equal(await page.getAttribute('#replay-play', 'aria-pressed'), 'true');
     await page.waitForFunction((a) => document.querySelector('#replay-clock').textContent !== a, at, { timeout: T(5000) })

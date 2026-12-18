@@ -38,6 +38,12 @@ exercise goes through the site's netplay (see *Multiplayer*).
 
 *Window at night and the radar on the Istanbul Strait.*
 
+<p>
+  <img src="docs/readme/scamin.webp" width="70%" alt="The ECDIS at 12 NM on the Istanbul Strait drawn twice: on the left with SCAMIN on, the strait with only its fairway and a few buoys; on the right with SCAMIN off, every lateral buoy, beacon and light sector along it">
+</p>
+
+*SCAMIN at 12 NM: on (left), the buoys, beacons and light sectors whose scale is larger leave the chart; off (right), all of them.*
+
 ![S-52 Day ECDIS on the Istanbul Strait with the monitored lane route, sensor boxes and a selected AIS target](docs/readme/stations-ecdis.webp)
 *ECDIS (S-52 Day) on the Istanbul Strait with route monitoring.*
 
@@ -396,6 +402,9 @@ it, the alarm sounds and the **Man overboard** panel opens:
 
 **SAR** on the ECDIS status bar opens the search planner (IAMSAR Vol. III).
 
+![The ECDIS on the Istanbul Strait with the search planner open: a person in the water picked on the chart, the datum drifted from it by wind and current, and a sector search's legs VS1 to VS6 round it, loaded as the route](docs/readme/sar-planner.webp)
+*A sector search round the datum, loaded as the route; the planner shows the LKP, the leeway, the drift and the area.*
+
 - **Last known position (LKP).** Pick one of three:
   - **OWN SHIP**: where she was *Seen before* minutes ago, taken from her track.
   - **MOB**: the MOB mark, at the time it was put in.
@@ -706,6 +715,8 @@ speed). The debrief shows how often she felt it and the strongest.
 transducers, forward (0.15 L abaft the stem) and aft (0.2 L forward of the
 stern), as the set has been set up.
 
+<p><img src="docs/readme/echo-sounder.webp" width="300" alt="The echo sounder drawer: 21.0 m below the keel from the forward transducer, its settings (draught 9.91 m, keel 0.50 m, auto range 50 m, gain 60 %, 200 kHz) and the echogram's bottom trace"></p>
+
 - **Reference.** Depth below the transducer (DBT), below the keel (DBK: less
   the keel offset entered) or below the surface (DBS: plus the draught
   entered). The set knows neither figure by itself: a wrong entry reads wrong.
@@ -768,6 +779,9 @@ to the last passage's region, which is out of view here. The drill is to log in
 to a region in view within 10 minutes, send the company a position report, pass
 the PV test and read every EGC message. The distress relay's alarm should be
 answered within a minute.
+
+![The GMDSS station: on the left the Inmarsat-C terminal's EGC inbox with one SafetyNET message, on the right the NAVTEX receiver's printout of a navigational warning about a drifting container in the Istanbul Strait, framed ZCZC DA31 … NNNN](docs/readme/gmdss-navtex.webp)
+*The GMDSS station: the Inmarsat-C EGC inbox and the NAVTEX printout of the run's warning.*
 
 ### NAVTEX
 
@@ -927,6 +941,18 @@ A-I/12 asks of simulator training.
   about her, and every alarm, acknowledgement, order and note. **Bell book
   (text)** gives each engine order with its time, the order before it, her
   speed and her position.
+- **Blind replay.** **Blind replay (JSON)** in the debrief saves the run with
+  the ships' names, the scores and the coach's notes taken out: the others are
+  Ship A, Ship B … in the order she first had them. **Open a blind replay…** in
+  New session plays it on the debrief's plot with own ship's readings and the
+  helm and engine orders and alerts by time (later ones dim until the replay
+  gets there), so a class can say which rules applied and which failed before
+  the rubric is shown. Not for the Mediterranean, whose frame moves along the
+  voyage.
+
+  ![The blind replay viewer: own ship's track up the Istanbul Strait in blue with the route dashed, the other ships named Ship A, Ship D, Ship E, Ship G and Ship H, the time slider, her readings and the list of orders](docs/readme/blind-replay.webp)
+  *A blind replay: no names and no score, only the tracks, her readings and the orders by time.*
+
 - **End of a run.** A collision, a grounding, the end of the passage, or three
   minutes off the chart (the exercise's guide; a warning shows as soon as she
   leaves it) ends the run. The clock stops for good and the ship takes no more
@@ -1336,6 +1362,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
 | `js/passage.js` | Mariner's objects of the passage plan: AUTO's from the route and the safety contour, the alerts, the route check (no DOM) |
 | `js/vdr.js` | The run's VDR record (JSON) and bell book (text) for the debrief's exports (no DOM) |
+| `js/blind.js` | The blind replay file: the run with names and scores taken out, and read back (no DOM) |
+| `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |

@@ -106,6 +106,8 @@ const APP_SHELL = [
   './js/steering.js',
   './js/faults.js',
   './js/vdr.js',
+  './js/blind.js',
+  './js/blind-viewer.js',
   './js/passage.js',
   './js/bank.js',
   './js/lamp.js',
