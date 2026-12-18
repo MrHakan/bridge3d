@@ -72,7 +72,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.64.0';
+export const APP_VERSION = '0.64.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1495,7 +1495,13 @@ async function openPoster() {
 
 async function init3d() {
   const host = $('#view3d');
-  const { createView3d } = await import('./view3d.js');
+  // A module that did not come (a busy server dropped it: seen on CI) is asked for once more under a
+  // new URL, as a failed fetch may be kept for the old one; the boot's reload (js/loader.js) covers
+  // only the modules the page starts with.
+  const { createView3d } = await import('./view3d.js').catch((err) => {
+    console.warn('[3d] again:', err.message);
+    return new Promise((ok) => setTimeout(ok, 500)).then(() => import(`./view3d.js?again=${Date.now()}`));
+  });
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
   app.view3d.setConsoleFeed(consoleFeed);
