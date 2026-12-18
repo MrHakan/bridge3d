@@ -50,7 +50,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.71.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.72.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -73,7 +73,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.71.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.72.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -703,11 +703,47 @@
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul and Çanakkale Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a> · <a href="https://buymeacoffee.com/mrhakan" target="_blank" rel="noopener">Buy me a coffee</a></p>
       <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Over the Internet the page loads PeerJS (from unpkg or jsDelivr), which finds the other browsers through the PeerJS broker and public STUN servers. Two tabs of one browser stay in this browser. An exercise the instructor lists in the site's open lobbies puts its code, its area and the instructor's ship's name on public relays until it starts.</p>
+      <p id="blind-msg" class="fine" role="status" hidden></p>
       <div class="actions">
+        <button type="button" id="blind-open" class="setup-aside" title="A run with its names and scores taken out (Blind replay, in a run's debrief): watch it and say which rules applied before the rubric is shown">Open a blind replay…</button>
+        <input type="file" id="blind-file" accept=".json,application/json" hidden>
         <button type="button" id="setup-cancel">Cancel</button>
         <button type="submit" id="setup-submit" class="primary">Start</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="blind" class="debrief blind" aria-labelledby="blind-title">
+    <header class="debrief-head">
+      <div class="debrief-title-row">
+        <h2 id="blind-title">Blind replay</h2>
+        <p id="blind-mode" class="fine debrief-mode"></p>
+      </div>
+      <p class="debrief-summary">Names and scores are taken out. Which rules applied, who had which duty, and what should have been done, and when?</p>
+    </header>
+    <div class="debrief-grid">
+      <figure class="replay">
+        <canvas id="blind-canvas" width="560" height="360" aria-label="Blind replay: bird's-eye plot of the run"></canvas>
+        <div class="replay-bar">
+          <button type="button" id="blind-play" aria-pressed="false">Play</button>
+          <input id="blind-time" type="range" min="0" max="0" step="1" value="0" aria-label="Replay time">
+          <output id="blind-clock" class="mono">00:00:00</output>
+        </div>
+        <p id="blind-readout" class="mono fine blind-readout" aria-live="off"></p>
+      </figure>
+      <div class="debrief-side">
+        <section class="debrief-sec">
+          <h3>Orders and alerts</h3>
+          <ol id="blind-events" class="replay-events" aria-label="Orders and alerts"></ol>
+        </section>
+      </div>
+    </div>
+    <footer class="debrief-foot">
+      <p class="fine">Own ship is the blue one; the others are Ship A, Ship B … in the order she first had them. Later orders and alerts stay dim until the replay gets to them.</p>
+      <div class="actions">
+        <form method="dialog"><button type="submit">Close</button></form>
+      </div>
+    </footer>
   </dialog>
 
   <dialog id="muster" class="muster" aria-labelledby="muster-title">
@@ -919,10 +955,11 @@
         </section>
         <section class="debrief-sec" id="vdr-sec">
           <h3>Voyage data recorder</h3>
-          <p class="fine">The run as a VDR keeps it (position, heading, speeds, helm and rudder, engine orders, UKC, the ships about her, alarms and notes, in UTC), and the bell book of engine orders.</p>
+          <p class="fine">The run as a VDR keeps it (position, heading, speeds, helm and rudder, engine orders, UKC, the ships about her, alarms and notes, in UTC), and the bell book of engine orders. The blind replay is the run with the names and scores taken out, for a class to judge: it opens from the New session dialog.</p>
           <div class="actions">
             <button type="button" data-vdr-export="json" title="Every sample and event of the run, in UTC, as JSON">Export VDR (JSON)</button>
             <button type="button" data-vdr-export="bell" title="Each engine order with its time (UTC), speed and position">Bell book (text)</button>
+            <button type="button" data-vdr-export="blind" title="The run with the ships' names, the scores and the coach's notes taken out, for a class to watch and judge (Open a blind replay, in New session)">Blind replay (JSON)</button>
           </div>
         </section>
         <section class="debrief-sec">
