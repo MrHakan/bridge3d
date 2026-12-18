@@ -21,6 +21,7 @@ import { createFleet, FLEET_GUIDE } from '../fishing.js';
 import { laneJoin } from '../route.js';
 import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
 import { loadMed } from './med.js';
+import { withBerths } from '../berths.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -540,7 +541,8 @@ function straitScenario(chart, sample) {
     },
     isLand,
     heightAt: (e, n) => sample(e, n),
-    seabedAt: (e, n) => sample(e, n),
+    // The keel's seabed: the grid's, with the berths' pockets, basins and channels dredged (js/berths.js).
+    seabedAt: withBerths(chart.berths, (e, n) => sample(e, n)),
     /**
      * Surface current along the axis: against it, out of the strait's northern end (south towards
      * the Sea of Marmara in the Istanbul Strait, south-west towards the Aegean in the Çanakkale

@@ -41,6 +41,8 @@ export const LAYER_CATEGORY = Object.freeze({
   // Chart objects from the seamarks (data/areas/*.json `objects`): IMO's Standard Display has the prohibited and
   // restricted areas, the limits of fairways and channels and the routeing; cables and pipelines are Other (ALL).
   restricted: 'standard', routeing: 'standard', pilots: 'standard', obstructions: 'standard',
+  // A berth's bollards, numbers and name (S-52 MORFAC, BERTHS); its dredged water and quay are Base.
+  berths: 'all',
   contours: 'all', soundings: 'all', cables: 'all', lightDescriptions: 'all', names: 'all', graticule: 'all'
 });
 
