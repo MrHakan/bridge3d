@@ -608,6 +608,23 @@ so, and the run has no drill. One drill a run: berthing turns the others off.
   under-keel clearance guide is the port's, a tenth of her draught, not the
   exercise's 2 m.
 
+### A trainee's tug (multiplayer)
+
+In a multiplayer exercise a trainee can take a **Harbour tug** as her own ship
+and work another trainee's ship (or the instructor's) on a line
+(`js/net/towline.js`). Bring her towing hook within 80 m of the ship's bow or
+stern fairlead, close enough but with the hulls clear of each other, at the
+ship's speed (within 1.2 m/s), and press **Pass line** on the tugs panel (I).
+The host makes the line fast with 6 m of slack and runs the line physics.
+Once the line is taut it pulls both ships: 60 t at 6 m of stretch, damped. Each
+station feels its own end four times a second. Snatch the line past 2.5 times
+her bollard pull and it parts. Either master can **Let go**. Both panels
+show the line, its fairlead and its tension, and each word on it goes into
+both records.
+
+![The tug's bridge: on the ECDIS the tug in the fairway with the instructor's container ship right astern of her, and the tugs panel's towline: on INSTRUCTOR's bow, 26 t, with Let go](docs/readme/towline.webp)
+*On the line: the instructor's ship right astern of the tug, 26 t on the towline.*
+
 ## Targets
 
 Two sensors, kept apart as on a real bridge:
@@ -1352,6 +1369,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |
 | `js/tugs.js` | The tugs on her: bollard pull from her displacement, the master's orders in SMCP, their lines and pull as forces (no DOM) |
+| `js/net/towline.js` | A trainee's tug's line to another ship in a multiplayer exercise: passed in reach at her speed, the host's spring with slack and damping, its pull on both hulls, parted when snatched (no DOM) |
 | `js/berthing.js` | The berthing drill: her start on the way in, the tugs she is given, alongside and stopped, the debrief rows (no DOM) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
@@ -1379,7 +1397,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship, this release).
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill (in progress: then a ship constrained by her draught in a busy TSS, scripted crossings, a chart start screen and GMDSS).
-17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill (in progress: the quay and the tugs in 3D, a trainee on the tug in multiplayer).
+17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer (in progress: the quay, the tugs and their lines in 3D).
 
 ## License
 

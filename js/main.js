@@ -75,7 +75,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.72.0';
+export const APP_VERSION = '0.73.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -653,6 +653,14 @@ function tugOrder(id, kind, power) {
   readoutClock = 0;
 }
 
+/** Her master's word on a towline (js/net/towline.js): her tug's line passed, or her lines let go. */
+function towOrder(op) {
+  const s = app.session, net = app.net?.host ?? app.net?.station;
+  if (!s || s.result || !net?.line) return;
+  if (!net.line(op)) status('No word on the line now: try again in a moment.', 'warning');
+  readoutClock = 0;
+}
+
 /** The bow thruster a step (a quarter) to port (−) or starboard (+); 0 stops it. */
 function thrusterStep(step) {
   const s = app.session;
@@ -679,7 +687,19 @@ function paintTugs(s) {
     rows.innerHTML = tugs.map((t) => `<div class="tug-row" data-tug="${t.id}"><div class="tug-row-head"><b>${esc(t.name)}</b><span data-tug-state></span></div>`
       + `<div class="anchor-buttons tug-orders">${TUG_ORDERS.map(([k, p, label]) => `<button type="button" data-tug-order="${k}" data-power="${p}">${label}</button>`).join('')}</div></div>`).join('');
   }
-  readout('tug-none').hidden = tugs.length > 0;
+  // A towline in a multiplayer exercise: her own as a tug, or the trainees' tugs' fast to her.
+  const net = app.net?.host ?? app.net?.station, lines = s.tow ?? [], isTug = s.own.spec.type === 'tug';
+  const towOn = !!net?.line && (isTug || lines.length > 0), tb = readout('tow-block');
+  if (tb.hidden === towOn) tb.hidden = !towOn;
+  readout('tug-none').hidden = tugs.length > 0 || towOn;
+  if (towOn) {
+    put('tow-state', lines.length ? `${lines.length} fast` : 'Not fast');
+    put('tow-lines', lines.map((l) => (l.end === 'tug' ? `On ${l.with}'s ${l.at}` : `${l.with} on your ${l.at}`) + ` · ${Math.round(l.t)} t`).join('\n') || (isTug ? 'Close her bow or stern at her speed, then pass your line.' : ''));
+    const fast = readout('tow-fast'), go = readout('tow-go');
+    const noFast = !!s.result || !isTug || lines.some((l) => l.end === 'tug'), noGo = !!s.result || !lines.length;
+    if (fast.disabled !== noFast) fast.disabled = noFast;
+    if (go.disabled !== noGo) go.disabled = noGo;
+  }
   for (const t of tugs) {
     const row = rows.querySelector(`[data-tug="${t.id}"]`), el = row.querySelector('[data-tug-state]');
     const text = `${t.side === 'port' ? 'Port' : 'Stbd'} · ${TUG_STATES[t.status]}${t.mode && t.power > 0 ? ` · ${t.mode === 'push' ? 'pushing' : 'pulling'} ${Math.round(t.power * 100)}%` : ''}`;
@@ -941,6 +961,8 @@ function bindConning() {
     const b = ev.target.closest('[data-tug-order]');
     if (b) tugOrder(b.closest('[data-tug]').dataset.tug, b.dataset.tugOrder, Number(b.dataset.power));
   });
+  $('#tow-fast').addEventListener('click', () => towOrder('fast'));
+  $('#tow-go').addEventListener('click', () => towOrder('go'));
   $('#tug-thruster').addEventListener('input', (ev) => {
     const s = app.session;
     if (s && !s.result) s.setThruster(Number(ev.target.value));

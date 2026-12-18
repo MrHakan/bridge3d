@@ -288,6 +288,8 @@ export function createSession(area, opts = {}) {
   const fenders = createFenders(area.chart?.berths, spec, mmg ? mmg.coefficients.m + mmg.coefficients.my : keel.disp * 1000 * 1.8);
   // The tugs that may work on her (js/tugs.js), none until they are sent (`tugs.assign`).
   const tugs = createTugs(spec, keel.disp, { now: () => s.time });
+  // A towline's pull from the multiplayer host (js/net/towline.js): a trainee's tug's line, at either end.
+  let towF = null;
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
   // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
   // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
@@ -332,7 +334,7 @@ export function createSession(area, opts = {}) {
   const s = {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders, tugs,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders, tugs, tow: [],
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -410,6 +412,14 @@ export function createSession(area, opts = {}) {
       noteTraineeOrders();
     },
     setThruster(v) { if (s.result) return; own.thruster = Math.max(-1, Math.min(1, v)); },
+    /**
+     * A towline's pull on her ({ X, Y, N } in her frame, N and N·m) as the multiplayer host has it, and the
+     * lines she has (js/net/towline.js); null, no pull.
+     */
+    setTow(f, lines = []) {
+      towF = f && [f.X, f.Y, f.N].every(Number.isFinite) ? { X: f.X, Y: f.Y, N: f.N } : null;
+      s.tow = Array.isArray(lines) ? lines : [];
+    },
     /** Own ship's fog signal programme: 'off', 'way' (making way) or 'stopped' (js/fog.js). */
     setFogProgramme(id) { if (!s.result) s.fog.setProgramme(id, s.time); },
     /** One blast on the whistle: 'P' prolonged or 'S' short. */
@@ -758,7 +768,7 @@ export function createSession(area, opts = {}) {
     own.env.leeway = windOn && anchored;
     // The tugs: orders answered, their pull built up (js/tugs.js).
     tugs.step(dt, s.time);
-    const tugF = anchored ? null : tugs.forces(own.speed);
+    const tugF = anchored ? null : withForces(tugs.forces(own.speed), towF);
     if (mmg) {
       // The wind and the stream's shear as forces on the hull model (at anchor js/anchor.js has her), and the tugs'.
       const ext = withForces(windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null, tugF);
