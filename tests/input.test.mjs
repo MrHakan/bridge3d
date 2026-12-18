@@ -14,7 +14,7 @@ test('the default map gives every order, and no key twice', () => {
   }
   assert.equal(input.actionOf('A'), 'port', 'Shift+A is still A');
   assert.equal(input.actionOf('F1'), 'help');
-  assert.equal(input.actionOf('z'), null);
+  assert.equal(input.actionOf('r'), null);
 });
 
 test('a key moved to another order leaves the first, and reserved keys are refused', () => {

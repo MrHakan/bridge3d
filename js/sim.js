@@ -15,9 +15,12 @@ import { markWarnings } from './chart/iala.js';
 import { TOWER_RADIUS } from './chart/geo.js';
 import { insideRings } from './chart/grid.js';
 import { laneRoute } from './route.js';
-import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
+import { loadingCondition, keelClearance, RHO_SW, KEEL_GUIDE } from './keel.js';
 import { createWindage } from './windage.js';
 import { createFenders, FENDER_GUIDE } from './fenders.js';
+import { createTugs } from './tugs.js';
+import { createBerthing, berthStart } from './berthing.js';
+import { berthTakes, dredgedAt, PORT_UKC } from './berths.js';
 import { createMmg, mmgApplies } from './mmg.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
@@ -85,7 +88,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -239,7 +242,19 @@ export function createSession(area, opts = {}) {
   // On a shared sea whose frame moves (js/net/frame.js) the host's positions are in the room's frame:
   // hers, from her start on, in her own.
   net?.frame?.follow(area.projection);
-  const own = createOwnShip(spec, net?.start ? (net.frame?.in(net.start) ?? net.start) : scenario.start(spec));
+  // The berthing drill (js/berthing.js): the area's berth, if it takes her, and her start on the way in
+  // to it, at dead slow. One drill a run: the berthing drill is the run's.
+  const berthDrill = o.berth === 'drill' && !net && !o.familiarise;
+  const berthOf = berthDrill ? area.chart?.berths?.[0] ?? null : null;
+  let berthFrom = null, berthNote = null;
+  if (berthOf) {
+    const takes = berthTakes(berthOf, { L: spec.L, draught: spec.T });
+    if (takes.ok) berthFrom = berthStart(berthOf, (e, n) => (scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n), spec.T);
+    berthNote = !takes.ok ? `${berthOf.name} does not take her: ${takes.why}. No berthing drill in this run.`
+      : !berthFrom ? `No way in to ${berthOf.name} with her draught. No berthing drill in this run.` : null;
+  } else if (berthDrill) berthNote = `No berth on the ${area.label} chart. No berthing drill in this run.`;
+  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off' });
+  const own = createOwnShip(spec, net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec));
   own.id = -1;
   own.status = 'underway';
   own.entryId = colregEntryId(spec, own.status);
@@ -271,6 +286,8 @@ export function createSession(area, opts = {}) {
   const hull = { model: mmg ? 'mmg' : 'steering', mmg, trial: mmg ? () => createMmg(spec, keel).step : null };
   // The fenders of the area's berths against her (js/fenders.js): her mass across, with the water that moves with her.
   const fenders = createFenders(area.chart?.berths, spec, mmg ? mmg.coefficients.m + mmg.coefficients.my : keel.disp * 1000 * 1.8);
+  // The tugs that may work on her (js/tugs.js), none until they are sent (`tugs.assign`).
+  const tugs = createTugs(spec, keel.disp, { now: () => s.time });
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
   // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
   // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
@@ -315,7 +332,7 @@ export function createSession(area, opts = {}) {
   const s = {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders, tugs,
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -336,7 +353,7 @@ export function createSession(area, opts = {}) {
     // `rev` counts changes of weather in the run, for the views to redraw.
     weather: { precip: PRECIP[o.precip] ? o.precip : 'none', rain: precip.rain, label: precip.name, rev: 0 },
     track: [], trackClock: 0, ukc: null, warnings: [], warnClock: 0,
-    stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null },
+    stats: { distance: 0, closest: Infinity, closestAt: null, closestName: '', minUkc: Infinity, minNet: Infinity, minNetAt: null, minMargin: Infinity, minMarginGuide: null },
     seabed,
     /** Advance by real elapsed seconds × warp; returns the number of steps run. */
     advance(frameDt) {
@@ -531,6 +548,14 @@ export function createSession(area, opts = {}) {
   else if (o.anchor === 'drill' && !s.familiarise) {
     s.anchorDrillNote = `No anchor berth for her here: no water of ${BERTH_DEPTH[0]}–${Math.round(maxDepth)} m within ${BERTH_SEARCH_NM} NM with room to swing, clear of any traffic lane or narrow channel. No anchoring drill in this run; the anchors are still there to use.`;
     s.record.event(0, 'note', s.anchorDrillNote);
+  }
+  s.berthing = berthFrom ? createBerthing({ berth: berthOf, spec, start: 0 }) : null;
+  if (s.berthing) {
+    tugs.assign(s.berthing.tugs());
+    s.record.event(0, 'note', `Berth her ${s.berthing.state.side} side to at ${berthOf.name}: ${berthOf.depth} m alongside.`);
+  } else if (berthNote) {
+    s.berthDrillNote = berthNote;
+    s.record.event(0, 'note', berthNote);
   }
   // The echo sounder: two transducers under the hull; the drill starts it as the last watch left it.
   const xdcr = transducers(spec, seed);
@@ -731,26 +756,31 @@ export function createSession(area, opts = {}) {
     s.faults.before(dt);
     const anchored = s.anchors.anchors.port.state !== 'stowed' || s.anchors.anchors.stbd.state !== 'stowed';
     own.env.leeway = windOn && anchored;
+    // The tugs: orders answered, their pull built up (js/tugs.js).
+    tugs.step(dt, s.time);
+    const tugF = anchored ? null : tugs.forces(own.speed);
     if (mmg) {
-      // The wind and the stream's shear as forces on the hull model (at anchor js/anchor.js has her).
-      const wind = windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null;
+      // The wind and the stream's shear as forces on the hull model (at anchor js/anchor.js has her), and the tugs'.
+      const ext = withForces(windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null, tugF);
       if (fenders.near(own)) {
         // By a quay, in the fenders' short contact steps.
         const parts = Math.ceil(dt / FENDER_GUIDE.stepS - 1e-9), h = dt / parts;
         for (let i = 0; i < parts; i++) {
-          const f = fenders.forces(own, groundVelocity(own), s.time + i * h);
-          own.external = f ? { X: (wind?.X ?? 0) + f.X, Y: (wind?.Y ?? 0) + f.Y, N: (wind?.N ?? 0) + f.N, shear: wind?.shear ?? 0 } : wind;
+          own.external = withForces(ext, fenders.forces(own, groundVelocity(own), s.time + i * h));
           mmg.step(own, h);
         }
       } else {
-        own.external = wind;
+        own.external = ext;
         mmg.step(own, dt);
       }
     } else {
       stepOwnShip(own, dt);
-      if (windOn && !anchored) windage.step(dt, own, own.env, own.handling);
+      if (windOn && !anchored) windage.step(dt, own, own.env, own.handling, tugF);
+      else if (tugF) windage.step(dt, own, { windKn: 0, windFrom: 0, current: null }, own.handling, tugF);
       if (fenders.near(own)) fenders.settle(own, groundVelocity(own), s.time + dt);
     }
+    // The master's orders to the tugs and their answers, on the VHF: in her record as said.
+    for (const ev of tugs.take()) s.record.event(ev.at, 'note', ev.kind === 'order' ? `To the tugs: ${ev.text}` : ev.text, { id: `tug-${ev.kind}` });
     const landed = fenders.take();
     if (landed.length && landedOn(landed)) return s.result;
     s.faults.after(dt);
@@ -847,12 +877,15 @@ export function createSession(area, opts = {}) {
     // Off the chart there is no exercise: warned (main.js), and over after AREA_GUIDE.offChartS.
     s.offChartS = charted(own.e, own.n) ? 0 : (s.offChartS ?? 0) + dt;
     if (s.offChartS >= AREA_GUIDE.offChartS) return finish('left', `Left the exercise area: off the chart for ${AREA_GUIDE.offChartS / 60} minutes.`);
+    // In a berth's dredged water the port's clearance is the guide (a tenth of her draught), else the exercise's.
+    k.guide = area.chart?.berths?.some((b) => dredgedAt(b, own.e, own.n) > 0) ? Math.round(spec.T * PORT_UKC * 10) / 10 : KEEL_GUIDE.ukcM;
     s.ukc = k.known ? k : null;
     // The least clearance at the charted points is one she had (the least of all is no more), so
     // it counts for the run's least UKC even while another point is off the chart.
     if (k.ukc !== null) {
       s.stats.minUkc = Math.min(s.stats.minUkc, k.ukc);
       if (k.net < s.stats.minNet) { s.stats.minNet = k.net; s.stats.minNetAt = s.time; }
+      if (k.net - k.guide < s.stats.minMargin) { s.stats.minMargin = k.net - k.guide; s.stats.minMarginGuide = k.guide; }
     }
     if (k.ukc !== null && k.ukc <= 0) {
       const p = k.points.find((x) => x.at === k.at);
@@ -881,8 +914,13 @@ export function createSession(area, opts = {}) {
         return finish('success', `Brought up at anchor, ${Math.round(Math.hypot(up.e - s.anchorBerth.e, up.n - s.anchorBerth.n))} m from the centre of ${s.anchorBerth.name}; the anchor held ${ANCHOR_GUIDE.holdS / 60} minutes.`);
       }
     }
+    // The berthing drill: over once she has lain alongside, stopped, the guide's time.
+    if (s.berthing) {
+      const [ve, vn] = groundVelocity(own), end = s.berthing.step(dt, s.time, own, Math.hypot(ve, vn), tugs);
+      if (end) return finish(end.kind, end.text);
+    }
     // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
-    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && s.sarDrill.state === 'off' && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
+    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && !s.berthing && s.sarDrill.state === 'off' && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
     return null;
   }
 
@@ -1080,6 +1118,12 @@ export function createSession(area, opts = {}) {
 
   /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
   s.end = (text) => s.result ?? finish('ended', text);
+
+  /** Two sets of forces on her (the MMG frame's, with the stream's shear), either of which may be null. */
+  function withForces(a, b) {
+    if (!a || !b) return a ?? b;
+    return { X: a.X + b.X, Y: a.Y + b.Y, N: a.N + b.N, shear: a.shear ?? b.shear ?? 0 };
+  }
 
   /**
    * Her landings on a berth's fenders (js/fenders.js): each in the record, a heavy one as a caution, and

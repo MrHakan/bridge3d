@@ -34,7 +34,8 @@ export const INPUT_CALLS = Object.freeze({
   satc: ['loginTo', 'logout', 'setLes', 'send', 'startPv', 'sendDistress', 'read', 'ack'],
   navtex: ['toggleStation', 'toggleSubject', 'read', 'ack'],
   dsc: ['setChannel', 'setPower', 'read', 'ack', 'sendDistress', 'selfCancel', 'transmit', 'call', 'dscAck', 'dscRelay', 'enterPosition'],
-  pilot: ['call', 'rigLadder', 'order', 'rigFault', 'setSide']
+  pilot: ['call', 'rigLadder', 'order', 'rigFault', 'setSide'],
+  tugs: ['assign', 'order']
 });
 
 /** The switches the bridge sets as fields: [subsystem, field]. */
