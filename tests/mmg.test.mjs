@@ -31,6 +31,59 @@ test('MMG: the KVLCC2 at her own particulars keeps the paper\'s coefficients', (
   assert.ok(Math.abs(c.my / (0.5 * 1025 * K.L ** 2 * K.d) - K.my) < 1e-9);
 });
 
+test('MMG: depth follows her current draught at rest and the correction clears in deep water', () => {
+  const spec = specOf('tanker'), keel = loadingCondition(spec, 'ballast');
+  const m = createMmg(spec, keel), deep = m.coefficients;
+  const st = createOwnShip(spec, { e: 0, n: 0, heading: 0 });
+  let depth = 1.5 * keel.mean;
+  st.env = { depthAt: () => -depth };
+  m.step(st, DT);
+  const c = m.state.coefficients;
+  // Furukawa et al. (2016), eq. 17, relative to h/T 4. Nguyen et al. (2020), table 3.
+  assert.ok(Math.abs(c.R0 / deep.R0 - (1 + 0.388 / 1.5 ** 2) / (1 + 0.388 / 4 ** 2)) < 1e-12);
+  assert.ok(Math.abs(c.Nvvr / deep.Nvvr - 0.634 / 0.160) < 1e-12);
+  assert.ok(c.mx > deep.mx && c.my > deep.my && c.Jz > deep.Jz);
+  depth = 1.2 * keel.mean;
+  m.step(st, DT);
+  assert.equal(m.state.coefficients, c);
+  assert.ok(Math.abs(c.Nvvr / deep.Nvvr - 0.931 / 0.160) < 1e-12);
+  for (depth of [5 * keel.mean, NaN]) {
+    m.step(st, DT);
+    assert.equal(m.state.coefficients, deep);
+  }
+});
+
+test('MMG: the KVLCC2 at 20% UKC, first check and period of the FHR 10/−2.5 zig-zag', () => {
+  // Eloot et al. (2015), Tables 1 and 4. Release at 7 kn (Kim et al. 2017 §5.2), constant rpm.
+  // Their positive rudder turns her to port. Compare at model scale, within two reported standard deviations.
+  const K = KVLCC2, scale = 75;
+  const spec = { L: K.L, B: K.B, T: K.d, type: 'tanker', maxSpeedKn: 7 };
+  const m = createMmg(spec, { mean: K.d, cb: K.cb, vol: 311600 });
+  const st = createOwnShip(spec, { e: 0, n: 0, heading: 0, telegraph: 4 });
+  st.env = { depthAt: () => -1.2 * K.d };
+  st.helm = -10;
+  let first = 0, peak = 0, distance = 0, checks = 0;
+  const near = (v, mean, sd) => assert.ok(Math.abs(v - mean) <= 2 * sd, `${v} against ${mean} ± ${2 * sd}`);
+  for (let t = DT; t <= 1200; t += DT) {
+    const e = st.e, n = st.n;
+    m.step(st, DT);
+    const heading = norm180(st.heading);
+    if (!checks) distance += Math.hypot(st.e - e, st.n - n);
+    if (checks === 1) peak = Math.min(peak, heading);
+    if (heading * Math.sign(st.helm) < 2.5) continue;
+    st.helm = -st.helm;
+    if (++checks === 1) first = t;
+    if (checks === 3) {
+      near(first / Math.sqrt(scale), 11.286, 1.071);
+      near(distance / scale, 4.675, 0.437);
+      near(peak, -3.803, 0.582);
+      near((t - first) / Math.sqrt(scale), 58.554, 2.550);
+      return;
+    }
+  }
+  assert.fail('did not complete a zig-zag');
+});
+
 test('MMG: ships of MMG_MIN_L and over, small craft keep the steering model', () => {
   for (const [id, def] of Object.entries(OWN_SHIPS)) assert.equal(mmgApplies(specOf(id)), def.L >= MMG_MIN_L, id);
 });

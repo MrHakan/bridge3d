@@ -2477,8 +2477,9 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   border-bottom: 0;
   padding-bottom: 1px;
 }
-/* Grouped keel bank (UKC, SQUAT, DRAFT F/A, HEEL) */
+/* Grouped keel bank (UKC, h/T, SQUAT, DRAFT F/A, HEEL) */
 .ro:has(#c-ukc),
+.ro:has(#c-depth-ratio),
 .ro:has(#c-squat),
 .ro:has(#c-draft),
 .ro:has(#c-heel) {
@@ -2494,11 +2495,13 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   border-top: 2px solid var(--keel-accent);
   border-radius: 2px;
 }
-.ro:has(#c-ukc) { grid-column: span 6; }
-.ro:has(#c-squat) { grid-column: span 6; }
-.ro:has(#c-draft) { grid-column: span 7; }
-.ro:has(#c-heel) { grid-column: span 5; }
+.ro:has(#c-ukc) { grid-column: span 8; }
+.ro:has(#c-depth-ratio) { grid-column: span 16; }
+.ro:has(#c-squat) { grid-column: span 7; }
+.ro:has(#c-draft) { grid-column: span 10; }
+.ro:has(#c-heel) { grid-column: span 7; }
 .ro:has(#c-ukc) dt,
+.ro:has(#c-depth-ratio) dt,
 .ro:has(#c-squat) dt,
 .ro:has(#c-draft) dt,
 .ro:has(#c-heel) dt {
@@ -2508,6 +2511,7 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   color: var(--keel-label);
 }
 .ro:has(#c-ukc) dd,
+.ro:has(#c-depth-ratio) dd,
 .ro:has(#c-squat) dd,
 .ro:has(#c-draft) dd,
 .ro:has(#c-heel) dd {
@@ -2526,6 +2530,7 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   .ro dt { font-size: 8.5px; }
   .ro dd { font-size: 10.5px; }
   .ro:has(#c-ukc) dd,
+  .ro:has(#c-depth-ratio) dd,
   .ro:has(#c-squat) dd,
   .ro:has(#c-draft) dd,
   .ro:has(#c-heel) dd { font-size: 10px; }
@@ -2541,6 +2546,7 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   .ro:has(#c-cog) dd,
   .ro:has(#c-stw) dd,
   .ro:has(#c-rot) dd { text-align: left; }
+  .ro:has(#c-depth-ratio) { grid-column: span 24; order: 5; }
   .ro:has(#c-ukc),
   .ro:has(#c-squat),
   .ro:has(#c-draft),

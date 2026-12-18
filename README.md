@@ -149,6 +149,7 @@ speed. A kick ahead steers her from rest through the screw race, and with no way
 rudder does nothing. A full tanker answers slower and overshoots more on a zig-zag than a container
 ship. The wind and the stream act as forces on the same model. The wheelhouse poster and the stopping
 distance are run on the model she is on. Smaller craft, and the default, keep the steering model.
+In shoal water the MMG ship turns wider, answers later and loses speed at the same rpm. The depth-to-draught ratio (h/T) and PIANC depth class sit beside the UKC.
 
 The sea comes from the wind (`js/sea-waves.js`). A Pierson–Moskowitz spectrum for the wind speed gives
 the significant height and the peak period of a fully developed sea: about 0.2 m in 6 kn, 1.5 m in

@@ -39,7 +39,7 @@ import { FAULTS, FAULT_GUIDE } from './faults.js';
 import { vdrRecord, bellBook, utcText } from './vdr.js';
 import { blindRecord, canBlind, BlindError } from './blind.js';
 import { createBlindViewer, readFileJson } from './blind-viewer.js';
-import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
+import { KEEL_GUIDE, LOADINGS, squatCurve, depthClass } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
@@ -3875,6 +3875,8 @@ function updateConning(s, list) {
   paintBino(sen.hdg);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
+  const ratio = sen.depth / s.keel?.mean;
+  set('c-depth-ratio', ratio > 0 && Number.isFinite(ratio) ? `${ratio.toFixed(2)} · ${depthClass(ratio)}` : '—');
   set('c-squat', sen.squat === null ? '—' : `${sen.squat.toFixed(2)} m`);
   set('c-draft', `${sen.draftFwd.toFixed(1)}/${sen.draftAft.toFixed(1)} m`);
   set('c-heel', sen.heel === null ? '—' : `${Math.abs(sen.heel).toFixed(1)}° ${sen.heel > 0.05 ? 'S' : sen.heel < -0.05 ? 'P' : ''}`.trim());

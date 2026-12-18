@@ -7,35 +7,41 @@ import assert from 'node:assert/strict';
 import { OWN_SHIPS } from '../js/fleet.js';
 import { makeShipSpec, createOwnShip, stepOwnShip, mulberry32 } from '../js/colreg/sim-core.js';
 import { loadingCondition, rollPeriod } from '../js/keel.js';
-import { createMmg, mmgApplies } from '../js/mmg.js';
+import { createMmg, mmgApplies, KVLCC2 } from '../js/mmg.js';
 
 const DT = 0.25;
 const norm180 = (d) => ((d % 360) + 540) % 360 - 180;
 
 /** Her own ship at a steady full ahead on 000°, at the origin, on the steering model or the MMG one (`trial`). */
-function approach(def, model = 'steering') {
-  const spec = makeShipSpec(def.type, mulberry32(7), { L: def.L });
+function approach(def, model = 'steering', ratio) {
+  // Reference tanker: Eloot et al. (2015), table 1. Use the same 15.5 kn as the deep MMG fixture.
+  const spec = def === KVLCC2 ? { type: 'tanker', L: def.L, B: def.B, T: def.d, maxSpeedKn: 15.5 }
+    : makeShipSpec(def.type, mulberry32(7), { L: def.L });
   const st = createOwnShip(spec, { e: 0, n: 0, heading: 0, telegraph: 4 });
   st.helm = 0;
-  st.trial = model === 'mmg' ? createMmg(spec, loadingCondition(spec, 'loaded')).step : stepOwnShip;
+  const keel = def === KVLCC2 ? { mean: def.d, cb: def.cb, vol: 311600 } : loadingCondition(spec, 'loaded');
+  if (ratio !== undefined) st.env = { depthAt: () => -ratio * keel.mean };
+  st.trial = model === 'mmg' ? createMmg(spec, keel).step : stepOwnShip;
   for (let t = 0; t < 1500; t += DT) st.trial(st, DT);
   Object.assign(st, { e: 0, n: 0, heading: 0 });
   return st;
 }
 
 /** 35° to starboard: advance at 90° of turn and tactical diameter at 180°, in her lengths. */
-function turningCircle(def, model) {
-  const st = approach(def, model), L = st.spec.L;
+function turningCircle(def, model, ratio) {
+  const st = approach(def, model, ratio), L = st.spec.L;
+  const speed = st.speed;
   st.helm = 35;
-  let advance = null, tactical = null, turned = 0, last = 0;
+  let advance = null, tactical = null, turned = 0, last = 0, time10 = null;
   for (let t = 0; t < 3600 && tactical === null; t += DT) {
     st.trial(st, DT);
     turned += norm180(st.heading - last);
     last = st.heading;
+    if (time10 === null && turned >= 10) time10 = t + DT;
     if (advance === null && turned >= 90) advance = st.n / L;
     if (turned >= 180) tactical = st.e / L;
   }
-  return { advance, tactical };
+  return { advance, tactical, time10, speed };
 }
 
 /** Full astern from full ahead: the track reach (her lengths) until she stops. */
@@ -52,8 +58,8 @@ function crashStop(def, model) {
 }
 
 /** A zig-zag of `a`° rudder at `a`° of heading: the first two overshoots (°) and her L/V (s). */
-function zigZag(def, a, model) {
-  const st = approach(def, model), LV = st.spec.L / st.speed;
+function zigZag(def, a, model, ratio) {
+  const st = approach(def, model, ratio), LV = st.spec.L / st.speed;
   const over = [];
   let side = 1, checks = 0, hd = 0, peak = 0, last = 0;
   st.helm = a;
@@ -97,6 +103,24 @@ for (const [id, def, model] of TRIALS) {
       assert.ok(turn.tactical <= 6 && turn.advance <= 7, `turning: ${told}`);
       assert.ok(stop <= 8, `stopping: ${told}`);
     }
+  });
+}
+
+for (const [id, def] of [['KVLCC2', KVLCC2], ['tanker', OWN_SHIPS.tanker], ['container', OWN_SHIPS.container]]) {
+  test(`MMG: ${id} turns wider, answers later and checks sooner as the water shoals`, () => {
+    const run = (ratio) => ({ ...turningCircle(def, 'mmg', ratio), ...zigZag(def, 10, 'mmg', ratio) });
+    let previous = run();
+    assert.deepEqual(run(4), previous);
+    for (const ratio of [3, 1.5, 1.2]) {
+      const now = run(ratio);
+      assert.ok(now.tactical > previous.tactical, `35° tactical diameter at h/T ${ratio}: ${now.tactical} L`);
+      assert.ok(now.time10 > previous.time10, `time to 10° at h/T ${ratio}: ${now.time10} s`);
+      assert.ok(now.speed < previous.speed, `approach at h/T ${ratio}: ${now.speed} m/s`);
+      assert.equal(now.over.length, 2);
+      assert.ok(now.over[0] > 0 && now.over[0] < previous.over[0], `10/10 at h/T ${ratio}: ${now.over[0]}°`);
+      previous = now;
+    }
+    assert.deepEqual(run(1.1), previous);
   });
 }
 

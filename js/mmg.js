@@ -8,8 +8,8 @@
    screw). The coefficients are the paper's KVLCC2 set (a full tanker); her own particulars (length, beam,
    draught and block coefficient from her loading) scale the mass, the added masses and the linear hull
    derivatives (the latter after Kijima et al. 1990's regressions, as ratios to the KVLCC2), so a slender
-   container ship turns wider and answers the helm quicker than a full tanker. Not in it yet: shallow
-   water.
+   container ship turns wider and answers the helm quicker than a full tanker. In shoal water the depth
+   under her changes the hull derivatives, added masses and resistance (#158).
 
    What it gives that the steering model does not: a drift angle in the turn (her stern swings out and the
    pivot point comes forward of itself), the speed lost in a hard turn from the hull's own drag, a kick
@@ -77,6 +77,8 @@ export function mmgShip(spec, keel = null) {
     Iz: RHO * vol * (0.25 * L) ** 2,
     R0: K.R0 * (cb / K.cb) ** 2,
     Yv: K.Yv * ks.Yv / kv.Yv, Nv: K.Nv * ks.Nv / kv.Nv, Nr: K.Nr * ks.Nr / kv.Nr,
+    YR: K.YR, Yvvv: K.Yvvv, Yvvr: K.Yvvr, Yvrr: K.Yvrr, Yrrr: K.Yrrr,
+    Nvvv: K.Nvvv, Nvvr: K.Nvvr, Nvrr: K.Nvrr, Nrrr: K.Nrrr,
     DP: 0.65 * spec.T, AR: L * spec.T / (RUDDER_RATIO[spec.type] ?? 50),
     wP0: clamp(0.5 * cb - 0.05, 0.15, 0.45), twin: !!handlingOf(spec).twin
   };
@@ -93,11 +95,64 @@ export function mmgShip(spec, keel = null) {
   return c;
 }
 
+// Ankudinov et al. (1990) as given by Kim et al. (2017), eqs. 3–6, and Taimuri et al. (2020),
+// Appendix C, table 7 (K0, K1, K2). q is the inverse clearance T/(h−T), b is B1/T.
+function depthFactors(f, ratio, b) {
+  const q = 1 / (ratio - 1), q2 = q * q, q3 = q2 * q, q5 = q3 * q2;
+  const k0 = 1 + 0.0775 * q2 - 0.011 * q3 + 0.000068 * q5;
+  const k1b = (-0.0643 * q + 0.0724 * q2 - 0.0113 * q3 + 0.0000767 * q5) * b;
+  const k2bb = 0.0342 * q * b * b;
+  f.gv = k0 + 2 / 3 * k1b + 8 / 15 * k2bb;
+  f.gnr = k0 + 8 / 15 * k1b + 40 / 105 * k2bb;
+  f.nv = k0 + k1b + k2bb;
+  f.nr = k0 + k1b / 2 + k2bb / 3;
+  f.yv = 1.5 * f.nv - 0.5;
+  f.yr = k0 + 2 / 5 * k1b + 24 / 105 * k2bb;
+  // Straight-ahead resistance, Furukawa et al. (2016), eq. 17.
+  f.drag = 1 + 0.388 / (ratio * ratio);
+  return f;
+}
+
+// Use the ratios to h/T = 4 (our deep-water boundary, #158), not a step in force there.
+// Keep both sets on this ship. Never compound a correction or alter the rpm for full ahead.
+function hullAtDepth(deep) {
+  // Taimuri et al. (2020), table 7: stop at B/T = 4 rather than extrapolate the first K2 branch.
+  const b = deep.cb * Math.min(4, deep.B / deep.d) * (1 + deep.B / deep.L) ** 2;
+  const ref = depthFactors({}, 4, b), f = { ...ref }, c = { ...deep };
+  let last;
+  return (depth) => {
+    if (!Number.isFinite(depth) || depth >= 4 * deep.d) return deep;
+    // Nguyen, Nguyen & Yoon (2020), table 3: no shallower than their last captive test.
+    const ratio = Math.max(1.2, depth / deep.d);
+    if (ratio === last) return c;
+    last = ratio;
+    depthFactors(f, ratio, b);
+    // Kim et al. (2017), eqs. 3–5: added masses, inertia, linear terms and the two v·r² terms.
+    const gv = f.gv / ref.gv, gnr = f.gnr / ref.gnr, yv = f.yv / ref.yv;
+    c.mx = deep.mx * gv; c.my = deep.my * gv; c.Jz = deep.Jz * gnr;
+    c.R0 = deep.R0 * (f.drag / ref.drag);
+    c.Yv = deep.Yv * yv; c.YR = deep.YR * (f.yr / ref.yr);
+    c.Nv = deep.Nv * (f.nv / ref.nv); c.Nr = deep.Nr * (f.nr / ref.nr);
+    c.Yvrr = deep.Yvrr * yv; c.Nvrr = deep.Nvrr * gnr;
+    // Taimuri et al. (2020), table 7, cubic sway and yaw derivatives.
+    c.Yvvv = deep.Yvvv * yv; c.Yvvr = deep.Yvvr * yv; c.Nvvv = deep.Nvvv * yv;
+    c.Yrrr = deep.Yrrr * gnr; c.Nrrr = deep.Nrrr * gnr;
+    // N'vvr: interpolate the KVLCC2 ratios in T/h (Nguyen et al. 2020, table 3, CMTD).
+    // Their deep value (h/T = 8) stands for ours at 4. Use magnitudes; all three are negative.
+    const t = 1 / ratio;
+    const nvvr = ratio >= 1.5
+      ? 0.160 + (0.634 - 0.160) * (t - 1 / 4) / (1 / 1.5 - 1 / 4)
+      : 0.634 + (0.931 - 0.634) * (t - 1 / 1.5) / (1 / 1.2 - 1 / 1.5);
+    c.Nvvr = deep.Nvvr * (nvvr / 0.160);
+    return c;
+  };
+}
+
 /**
  * The forces on her (N, N·m) at surge u, sway v (m/s, + to starboard), yaw rate r (rad/s, + to
  * starboard), rudder delta (rad, + to starboard) and screw revolutions n (rps, − astern).
  */
-export function mmgForces(c, u, v, r, delta, n) {
+export function mmgForces(c, u, v, r, delta, n, out = {}) {
   const K = KVLCC2, L = c.L, d = c.d;
   // Non-dimensional by the speed through the water, which never falls below her turning on the spot
   // (r·L/2), so a ship turning at rest has a bounded r'.
@@ -105,8 +160,8 @@ export function mmgForces(c, u, v, r, delta, n) {
   const vp = v / U, rp = r * L / U, q = 0.5 * RHO * L * d * U * U;
   // Hull: her own resistance goes with u|u| (so it acts astern too), the rest with the drift and turn.
   const XH = -0.5 * RHO * L * d * c.R0 * u * Math.abs(u) + q * (K.Xvv * vp * vp + K.Xvr * vp * rp + K.Xrr * rp * rp + K.Xvvvv * vp ** 4);
-  const YH = q * (c.Yv * vp + K.YR * rp + K.Yvvv * vp ** 3 + K.Yvvr * vp * vp * rp + K.Yvrr * vp * rp * rp + K.Yrrr * rp ** 3);
-  const NH = q * L * (c.Nv * vp + c.Nr * rp + K.Nvvv * vp ** 3 + K.Nvvr * vp * vp * rp + K.Nvrr * vp * rp * rp + K.Nrrr * rp ** 3);
+  const YH = q * (c.Yv * vp + c.YR * rp + c.Yvvv * vp ** 3 + c.Yvvr * vp * vp * rp + c.Yvrr * vp * rp * rp + c.Yrrr * rp ** 3);
+  const NH = q * L * (c.Nv * vp + c.Nr * rp + c.Nvvv * vp ** 3 + c.Nvvr * vp * vp * rp + c.Nvrr * vp * rp * rp + c.Nrrr * rp ** 3);
   // Screw: the wake changes with the drift at the screw (betaP); thrust from the open-water curve.
   const beta = Math.atan2(-v, Math.max(Math.abs(u), 1e-6));
   const betaP = beta - K.xP * rp * (U > 0.05 ? 1 : 0);
@@ -135,14 +190,17 @@ export function mmgForces(c, u, v, r, delta, n) {
   const XR = -(1 - K.tR) * FN * Math.sin(delta);
   const YR = -(1 + K.aH) * FN * Math.cos(delta);
   const NR = -(K.xR + K.aH * K.xH) * L * FN * Math.cos(delta);
-  return { X: XH + XP + XR, Y: YH + YR, N: NH + NR, XP, FN, U, uR };
+  out.X = XH + XP + XR; out.Y = YH + YR; out.N = NH + NR;
+  out.XP = XP; out.FN = FN; out.U = U; out.uR = uR;
+  return out;
 }
 
 /** The MMG model for her own ship: `step(st, dt)` in place of `stepOwnShip`. */
 export function createMmg(spec, keel = null) {
-  const c = mmgShip(spec, keel);
+  const deep = mmgShip(spec, keel), atDepth = hullAtDepth(deep);
   const hd = handlingOf(spec);
-  const state = { v: 0, coefficients: c };
+  const state = { v: 0, coefficients: deep };
+  const f = { X: 0, Y: 0, N: 0, XP: 0, FN: 0, U: 0, uR: 0 };
   const L = spec.L;
 
   function step(st, dt) {
@@ -167,6 +225,10 @@ export function createMmg(spec, keel = null) {
     st.stopClock = st.engine === 0 ? st.stopClock + dt : 0;
     if (st.engine !== 0) st.engineDir = Math.sign(st.engine);
 
+    // Tide-adjusted seabed at midships, negative under water. Squat belongs to the UKC, not T.
+    const bed = st.env?.depthAt?.(st.e, st.n);
+    const c = bed == null ? deep : atDepth(-bed);
+    state.coefficients = c;
     // Bank effect, the bow thruster and the screw's walk astern, as forces on her.
     let Yx = 0, Nx = 0;
     st.bank = 0;
@@ -193,7 +255,7 @@ export function createMmg(spec, keel = null) {
     const parts = Math.max(1, Math.ceil(dt / 0.1)), h = dt / parts;
     let u = st.speed, v = state.v, r = st.rot * RAD;
     for (let i = 0; i < parts; i++) {
-      const f = mmgForces(c, u, v, r - w, delta, n);
+      mmgForces(c, u, v, r - w, delta, n, f);
       let N = f.N + Nx;
       if (!c.twin && n < 0) N += WALK * Math.abs(f.XP) * 0.5 * L;
       u += ((f.X + Xx + (c.m + c.my) * v * r) / (c.m + c.mx)) * h;
@@ -215,16 +277,16 @@ export function createMmg(spec, keel = null) {
       st.leeway += (LEEWAY * beam - st.leeway) * (1 - Math.exp(-dt / 20));
       lateral += st.leeway;
     }
-    const set = env?.current?.(st.e, st.n) ?? [0, 0];
+    const set = env?.current?.(st.e, st.n);
     const drift = st.drift ?? (st.drift = [0, 0]);
-    drift[0] = Math.cos(hh) * lateral + set[0];
-    drift[1] = -Math.sin(hh) * lateral + set[1];
+    drift[0] = Math.cos(hh) * lateral + (set?.[0] ?? 0);
+    drift[1] = -Math.sin(hh) * lateral + (set?.[1] ?? 0);
     st.e += drift[0] * dt;
     st.n += drift[1] * dt;
     state.drift = Math.atan2(-v, Math.max(Math.abs(u), 0.1)) / RAD;
     return st;
   }
 
-  return { step, state, coefficients: c };
+  return { step, state, coefficients: deep };
 }
 

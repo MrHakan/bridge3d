@@ -643,11 +643,19 @@ try {
       const cx = copy.getContext('2d', { willReadFrequently: true });
       const grab = (on) => { S.scamin = on; e.update(0); cx.clearRect(0, 0, c.width, c.height); cx.drawImage(c, 0, 0); return cx.getImageData(0, 0, c.width, c.height).data; };
       const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+      // Chrome may also move the chart's own canvas from the GPU to the CPU after a few reads, between two
+      // grabs: the same chart then differs by a few thousand edge pixels (CI: 6163). Once moved it stays, so
+      // a round whose two ons differ is drawn again, up to three times, and every round is reported.
       const differ = (index) => {
         e.state.rangeIndex = index;
         grab(true);
-        const on = grab(true), off = grab(false), again = grab(true);
-        return { off: count(on, off), again: count(on, again) };
+        const tries = [];
+        for (let k = 0; k < 3; k++) {
+          const on = grab(true), off = grab(false), again = grab(true);
+          tries.push({ off: count(on, off), again: count(on, again) });
+          if (tries[k].again === 0) break;
+        }
+        return { ...tries[tries.length - 1], tries: tries.length > 1 ? tries : undefined };
       };
       const out = { far: differ(6), near: differ(2) };
       Object.assign(st, held);
@@ -1117,7 +1125,11 @@ try {
       assert.ok(await guest.evaluate(() => bridge3d.net.talk.state.level) > 0.02, 'her voice is in the blocks');
       await guest.keyboard.up('v');
       await guest.waitForFunction(() => !bridge3d.net.talk.keyed && document.querySelector('#vhf-ptt').getAttribute('aria-pressed') === 'false');
-      await host.waitForFunction(() => bridge3d.net.talk.state.heard >= 6, null, { timeout: T(15000) });
+      await host.waitForFunction(() => bridge3d.net.talk.state.heard >= 6, null, { timeout: T(15000) }).catch(async (e) => {
+        const sent = await guest.evaluate(() => ({ blocks: bridge3d.net.talk.state.blocks, ch: bridge3d.session.dsc?.channel, e: Math.round(bridge3d.session.own.e), n: Math.round(bridge3d.session.own.n) }));
+        const heard = await host.evaluate(() => ({ ...bridge3d.net.talk.state, ch: bridge3d.session.dsc?.channel, e: Math.round(bridge3d.session.own.e), n: Math.round(bridge3d.session.own.n) }));
+        throw new Error(`${e.message}; sent ${JSON.stringify(sent)}, heard ${JSON.stringify(heard)}`);
+      });
       await host.waitForFunction(() => /SEA CAT\s+Ch 16: voice/.test(document.querySelector('#vhf-log').textContent), null, { timeout: T(5000) });
 
       // The instructor's set on 12: her next call on 16 is not heard there.
@@ -1519,14 +1531,16 @@ try {
 
       // The master orders hand steering, then port 5: words to the helmsman, his own wheel untouched.
       for (const p of [master, helm]) await p.evaluate(() => document.activeElement?.blur());
-      const helmBefore = await master.evaluate(() => bridge3d.session.own.helm);
+      // Her wheel is unset (read as 0, `own.helm ?? 0` in js/sim.js) until a crew report sets it: on a slow
+      // runner none had come yet, and undefined - 5 asked the helmsman for a wheel of NaN.
+      const helmBefore = await master.evaluate(() => bridge3d.session.own.helm ?? 0);
       await master.keyboard.press('h');
       await until(helm, () => /Order: Hand steering/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has the order');
       await helm.keyboard.press('h');
       await until(master, () => /Hand steering on/.test(document.querySelector('#bridge-log').textContent) && bridge3d.session.steering.mode === 'hand', null, 'the master hears it done');
       await master.keyboard.press('a');
       await until(helm, () => /Order: Port 5/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has port 5');
-      assert.equal(await master.evaluate(() => bridge3d.session.own.helm), helmBefore, 'the master\'s key moves no wheel');
+      assert.equal(await master.evaluate(() => bridge3d.session.own.helm ?? 0), helmBefore, 'the master\'s key moves no wheel');
       // The helmsman puts the wheel over: her ship, run on the master's station, answers; he reports it.
       const want = Math.max(-35, Math.round(helmBefore) - 5);
       // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
@@ -1676,17 +1690,32 @@ try {
       await host.selectOption('#ov-object select[name="kind"]', 'raft');
       await host.click('#ov-object button[type="submit"]');
       assert.equal(await host.getAttribute('#overview', 'data-placing'), '1');
+      // Clear of every ship as the host wants it (js/flotsam.js: 150 m and half her length), with room for
+      // a busy runner's minute of her run: next to the target just placed, it had sailed onto the raft's spot.
       const spot2 = await host.evaluate((s0) => {
-        const net = bridge3d.net, ov = bridge3d.overview, a = ov.toWorld(s0.x, s0.y);
-        for (const [dx, dy] of [[60, 0], [-60, 0], [0, 60], [0, -60], [90, 45], [-90, 45]]) {
-          const p = ov.toWorld(s0.x + dx, s0.y + dy);
-          if (!net.area.scenario.isLand(p.e, p.n) && Math.hypot(p.e - a.e, p.n - a.n) > 400) return { x: s0.x + dx, y: s0.y + dy };
+        const net = bridge3d.net, ov = bridge3d.overview, a = ov.toWorld(s0.x, s0.y), c = document.querySelector('#overview');
+        // Every ship the overview draws: the traffic, the targets and the trainees' ships.
+        const ships = [...(bridge3d.session?.traffic?.ships ?? []).map((s) => ({ e: s.e, n: s.n, L: s.spec?.L })), ...net.host.targets(), ...net.host.cards().filter((c) => Number.isFinite(c.e))];
+        for (let r = 60; r < 400; r += 30) {
+          for (let k = 0; k < 16; k++) {
+            const x = s0.x + r * Math.cos(k * Math.PI / 8), y = s0.y + r * Math.sin(k * Math.PI / 8);
+            if (x < 20 || y < 20 || x > c.clientWidth - 20 || y > c.clientHeight - 20) continue;
+            const p = ov.toWorld(x, y);
+            if (net.area.scenario.isLand(p.e, p.n) || Math.hypot(p.e - a.e, p.n - a.n) < 600) continue;
+            if (ships.some((s) => Math.hypot(s.e - p.e, s.n - p.n) < 600 + (s.L ?? 0) / 2)) continue;
+            // The debris field goes in at the same spot: its pieces spread 120 m round it, all of them on water.
+            if (Array.from({ length: 16 }, (_, j) => j * Math.PI / 8).some((b) => net.area.scenario.isLand(p.e + 150 * Math.sin(b), p.n + 150 * Math.cos(b)))) continue;
+            return { x: Math.round(x), y: Math.round(y) };
+          }
         }
         return null;
       }, spot);
       assert.ok(spot2, 'water for the raft');
       await host.click('#overview', { position: spot2 });
-      await host.waitForFunction(() => bridge3d.net.host.objects().length === 1, null, { timeout: T(5000) });
+      await host.waitForFunction(() => bridge3d.net.host.objects().length === 1, null, { timeout: T(5000) }).catch(async (e) => {
+        const saw = await host.evaluate(() => ({ status: document.querySelector('#status').textContent, placing: document.querySelector('#overview').dataset.placing, objects: bridge3d.net.host.objects().length }));
+        throw new Error(`${e.message}; the raft at ${JSON.stringify(spot2)}: ${JSON.stringify(saw)}`);
+      });
       assert.match(await host.textContent('#ov-objects'), /Life raft[\s\S]*NM from you/);
       // From the host's snapshots, which a busy runner can hold back a while: what she had, if it never came.
       await guest.waitForFunction(() => bridge3d.session.flotsam?.length === 1 && bridge3d.session.flotsam[0].kind === 'raft', null, { timeout: T(30000) })
