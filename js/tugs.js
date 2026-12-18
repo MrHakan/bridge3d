@@ -104,8 +104,10 @@ export function createTugs(spec, disp, { now = () => 0, guide = TUG_GUIDE } = {}
     events.push({ kind: 'answer', tug: t.id, order: o.kind, power: o.power, at: time, text: `${t.name}: ${said}.` });
   }
 
+  const fadeAt = (speed) => clamp(1 - (speed / (guide.fadeKn * KN)) ** 2, 0, 1);
+  const off = (t) => spec.B / 2 + (t.status === 'standby' ? 2 * guide.line : t.mode === 'push' ? 6 : guide.line);
   return {
-    tugs,
+    tugs, fadeAt, off,
     tug: cls,
     /** Send tugs to her, e.g. [{ station: 'fore', side: 'starboard' }, { station: 'aft', side: 'starboard' }]. */
     assign(list) {
@@ -155,7 +157,7 @@ export function createTugs(spec, disp, { now = () => 0, guide = TUG_GUIDE } = {}
      */
     forces(speed) {
       let Y = 0, N = 0, any = false;
-      const fade = clamp(1 - (speed / (guide.fadeKn * KN)) ** 2, 0, 1);
+      const fade = fadeAt(speed);
       for (const t of tugs) {
         if (t.power <= 0 || !t.mode) continue;
         const F = t.power * t.bp * 1000 * G0 * fade * (t.mode === 'pull' ? t.sign : -t.sign);
@@ -168,8 +170,7 @@ export function createTugs(spec, disp, { now = () => 0, guide = TUG_GUIDE } = {}
     positions(own) {
       const h = own.heading * Math.PI / 180, sh = Math.sin(h), ch = Math.cos(h);
       return tugs.map((t) => {
-        const out = t.status === 'standby' ? spec.B / 2 + 2 * guide.line : spec.B / 2 + (t.mode === 'push' ? 6 : guide.line);
-        const y = t.sign * out;
+        const y = t.sign * off(t);
         return { id: t.id, e: own.e + sh * t.x + ch * y, n: own.n + ch * t.x - sh * y, heading: (own.heading + (t.sign > 0 ? 90 : 270)) % 360, status: t.status, mode: t.mode, power: t.power };
       });
     },

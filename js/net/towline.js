@@ -24,7 +24,8 @@ export const TOWLINE_GUIDE = Object.freeze({
 });
 
 /** A ship's fairleads: on her centreline, 45 % of her length forward and aft of midships. */
-export const fairleads = (spec) => [{ id: 'bow', x: 0.45 * spec.L }, { id: 'stern', x: -0.45 * spec.L }];
+export const fairleadX = (spec, at) => (at === 'bow' ? 0.45 : -0.45) * spec.L;
+export const fairleads = (spec) => [{ id: 'bow', x: fairleadX(spec, 'bow') }, { id: 'stern', x: fairleadX(spec, 'stern') }];
 /** A tug's towing hook: just aft of midships. */
 export const hookX = (spec) => -0.1 * spec.L;
 

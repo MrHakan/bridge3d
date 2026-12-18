@@ -75,7 +75,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.74.0';
+export const APP_VERSION = '0.75.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1320,8 +1320,12 @@ function order(action, { fine = false, all = false } = {}) {
       case 'auto': steerMode('auto'); break;
       case 'ahead': s.setTelegraph(s.own.telegraph + 1); break;
       case 'astern': s.setTelegraph(s.own.telegraph - 1); break;
-      case 'lookPort': look({ yaw: (app.view3d?.look.yaw ?? 0) - 15 }); break;
-      case 'lookStbd': look({ yaw: (app.view3d?.look.yaw ?? 0) + 15 }); break;
+      case 'lookPort': case 'lookStbd': {
+        const side = action === 'lookPort' ? -1 : 1;
+        if (fine && s.berthing) app.view3d?.setWing?.(side);
+        else look({ yaw: (app.view3d?.look.yaw ?? 0) + side * 15 });
+        break;
+      }
       case 'binoculars': toggleBinoculars(); break;
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
@@ -1415,6 +1419,7 @@ function bindKeys(win = window) {
     // A held key acknowledges one alert, not each alert in turn; it gives one blast, one programme step.
     if ((action === 'ack' || action === 'whistle' || action === 'fogProgramme' || action === 'talk' || action === 'lamp') && ev.repeat) { ev.preventDefault(); return; }
     const mod = ev.shiftKey && shiftModifies(k);
+    if (mod && ev.repeat && app.session?.berthing && (action === 'lookPort' || action === 'lookStbd')) return;
     if (action === 'help' && win !== window) { ev.preventDefault(); showHelpIn(win); return; }
     if (action && order(action, { fine: mod, all: mod })) ev.preventDefault();
   });
@@ -1665,6 +1670,7 @@ async function init3d() {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
     const v = b.dataset.look;
+    if (v === 'console' || v === '0') app.view3d?.setWing?.(0);
     if (v === 'poster') openPoster();
     else if (v === 'bino') toggleBinoculars();
     // Down at the console: the ECDIS to port, the radar to starboard; or close up on one of them.
