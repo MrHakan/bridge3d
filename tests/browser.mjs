@@ -1916,8 +1916,10 @@ try {
       // Far from her: said so.
       await guest.click('#tow-fast');
       await guest.waitForFunction(() => /No ship's fairlead within 80 m/.test(document.querySelector('#status').textContent), null, { timeout: T(15000) });
-      // Off the instructor's bow at her speed (put there on both stations, as if she had steamed there).
+      // Off the instructor's bow, both stopped (put there on both stations, as if she had steamed there):
+      // under a loaded runner a tug at speed with her engine stopped loses the match before the host hears her.
       const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
+      for (const p of [host, guest]) await p.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.own.drift = [0, 0]; });
       const place = async () => {
         const pose = await host.evaluate(() => {
           const o = bridge3d.session.own, h = o.heading * Math.PI / 180, d = 0.45 * o.spec.L + 45 + 0.1 * 32;
@@ -1930,7 +1932,9 @@ try {
       await guest.waitForTimeout(1100);
       await place();
       await guest.click('#tow-fast');
-      await guest.waitForFunction(() => /^Your line is fast on .+'s bow\.$/.test(document.querySelector('#status').textContent) || (bridge3d.session.tow ?? []).length === 1, null, { timeout: T(15000) });
+      await guest.waitForFunction(() => /^Your line is fast on .+'s bow\.$/.test(document.querySelector('#status').textContent) || (bridge3d.session.tow ?? []).length === 1, null, { timeout: T(15000) }).catch(async (e) => {
+        throw new Error(`${e.message}; the tug's status: ${await guest.textContent('#status')}`);
+      });
       await guest.waitForFunction(() => /^1 fast$/.test(document.querySelector('#tow-state').textContent) && /^On .+'s bow · \d+ t$/.test(document.querySelector('#tow-lines').textContent), null, { timeout: T(15000) });
       // The instructor's tugs panel has her line on his bow, and his record the word.
       await host.evaluate(() => document.activeElement?.blur());
