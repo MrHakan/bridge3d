@@ -1703,6 +1703,8 @@ try {
             const p = ov.toWorld(x, y);
             if (net.area.scenario.isLand(p.e, p.n) || Math.hypot(p.e - a.e, p.n - a.n) < 600) continue;
             if (ships.some((s) => Math.hypot(s.e - p.e, s.n - p.n) < 600 + (s.L ?? 0) / 2)) continue;
+            // The debris field goes in at the same spot: its pieces spread 120 m round it, all of them on water.
+            if (Array.from({ length: 16 }, (_, j) => j * Math.PI / 8).some((b) => net.area.scenario.isLand(p.e + 150 * Math.sin(b), p.n + 150 * Math.cos(b)))) continue;
             return { x: Math.round(x), y: Math.round(y) };
           }
         }
