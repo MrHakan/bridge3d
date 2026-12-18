@@ -616,10 +616,13 @@ try {
     await page.check('#ecdis-panel input[name="scamin"]');
     await scaleNote(false);
     // Drawn both ways at once: at 12 NM SCAMIN takes the buoys, cables and the like off the chart; at 0.75 NM,
-    // larger than every object's scale, it changes nothing. (The first draw at a new range differs from the next
-    // on its own, so one is thrown away; on, off and on again, the two ons the same.)
+    // larger than every object's scale, it changes nothing. The chart alone, north up and held still: her own
+    // symbol and a course-up chart turn with each reading of her sensors. (The first draw at a new range
+    // differs from the next on its own, so one is thrown away; on, off and on again, the two ons the same.)
     const scaminDiff = await page.evaluate(() => {
-      const e = bridge3d.ecdis, S = e.state.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = e.state.rangeIndex;
+      const e = bridge3d.ecdis, st = e.state, S = st.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = st.rangeIndex;
+      const held = { chartOnly: st.chartOnly, orientation: st.orientation, follow: st.follow };
+      Object.assign(st, { chartOnly: true, orientation: 'north', follow: false });
       const grab = (on) => { S.scamin = on; e.update(0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
       const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
       const differ = (index) => {
@@ -629,7 +632,8 @@ try {
         return { off: count(on, off), again: count(on, again) };
       };
       const out = { far: differ(6), near: differ(2) };
-      S.scamin = true; e.state.rangeIndex = r0; e.update(0);
+      Object.assign(st, held);
+      S.scamin = true; st.rangeIndex = r0; e.update(0);
       return out;
     });
     const { far, near } = scaminDiff;
@@ -3086,7 +3090,7 @@ try {
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
     await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) }).catch(async (e) => {
-      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
+      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, panel: document.querySelector('#gmdss-panel')?.hidden, dialog: document.querySelector('dialog[open]')?.id, box: (({ width, height }) => [width, height].map(Math.round))(document.querySelector('.navtex-msg')?.getBoundingClientRect() ?? {}), screen: Math.round(document.querySelector('#navtex .navtex-screen')?.getBoundingClientRect().height), msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
       throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
     });
     // The last broadcast's messages and the container warning, unread.
