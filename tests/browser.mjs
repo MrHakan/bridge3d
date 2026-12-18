@@ -603,6 +603,20 @@ try {
     await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 40);
     assert.ok(await page.isVisible('#ecdis-panel [data-out="pick"]'));
     assert.match(await page.textContent('#ecdis-panel [data-out="pick"]'), /Depth area|Land area/);
+    // Haydarpaşa's berth: its quay picked gives its bollards and depth, the water off it is dredged to it.
+    const berthPick = async (off) => {
+      const at = await page.evaluate((off) => {
+        const e = bridge3d.ecdis, st = e.state, [ae, an, be, bn] = bridge3d.session.area.chart.berths[0].quay;
+        const L = Math.hypot(be - ae, bn - an), we = (bn - an) / L, wn = -(be - ae) / L;
+        st.follow = false; st.view.ce = (ae + be) / 2; st.view.cn = (an + bn) / 2; e.update(0);
+        return e.renderer.toScreen(st.view, st.view.ce + we * off, st.view.cn + wn * off);
+      }, off);
+      await page.mouse.click(box.x + at[0], box.y + at[1]);
+      return page.textContent('#ecdis-panel [data-out="pick"]');
+    };
+    assert.match(await berthPick(0), /Berth.*Haydarpaşa.*bollards 1–\d+; 12 m alongside/s);
+    assert.match(await berthPick(40), /Dredged area.*dredged to 12 m.*about 12\.0 m here/s);
+    await page.click('#ecdis-panel [data-act="centre"]');
     await page.click('#ecdis-panel [data-act="charts"]');
     await page.selectOption('#ecdis-panel select[name="safetyContour"]', '30');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
@@ -616,11 +630,18 @@ try {
     await page.check('#ecdis-panel input[name="scamin"]');
     await scaleNote(false);
     // Drawn both ways at once: at 12 NM SCAMIN takes the buoys, cables and the like off the chart; at 0.75 NM,
-    // larger than every object's scale, it changes nothing. (The first draw at a new range differs from the next
-    // on its own, so one is thrown away; on, off and on again, the two ons the same.)
+    // larger than every object's scale, it changes nothing. The chart alone, north up and held still: her own
+    // symbol and a course-up chart turn with each reading of her sensors. (The first draw at a new range
+    // is thrown away; on, off and on again, the two ons the same.)
     const scaminDiff = await page.evaluate(() => {
-      const e = bridge3d.ecdis, S = e.state.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = e.state.rangeIndex;
-      const grab = (on) => { S.scamin = on; e.update(0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+      const e = bridge3d.ecdis, st = e.state, S = st.settings, c = document.querySelector('#ecdis-panel canvas'), r0 = st.rangeIndex;
+      const held = { chartOnly: st.chartOnly, orientation: st.orientation, follow: st.follow };
+      Object.assign(st, { chartOnly: true, orientation: 'north', follow: false });
+      // Read through a copy: Chrome moves a canvas read back often from the GPU to the CPU part way, and
+      // the same chart then rasterises a little differently.
+      const copy = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height });
+      const cx = copy.getContext('2d', { willReadFrequently: true });
+      const grab = (on) => { S.scamin = on; e.update(0); cx.clearRect(0, 0, c.width, c.height); cx.drawImage(c, 0, 0); return cx.getImageData(0, 0, c.width, c.height).data; };
       const count = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
       const differ = (index) => {
         e.state.rangeIndex = index;
@@ -629,7 +650,8 @@ try {
         return { off: count(on, off), again: count(on, again) };
       };
       const out = { far: differ(6), near: differ(2) };
-      S.scamin = true; e.state.rangeIndex = r0; e.update(0);
+      Object.assign(st, held);
+      S.scamin = true; st.rangeIndex = r0; e.update(0);
       return out;
     });
     const { far, near } = scaminDiff;
@@ -3114,7 +3136,7 @@ try {
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
     await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) }).catch(async (e) => {
-      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
+      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, panel: document.querySelector('#gmdss-panel')?.hidden, dialog: document.querySelector('dialog[open]')?.id, box: (({ width, height }) => [width, height].map(Math.round))(document.querySelector('.navtex-msg')?.getBoundingClientRect() ?? {}), screen: Math.round(document.querySelector('#navtex .navtex-screen')?.getBoundingClientRect().height), msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
       throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
     });
     // The last broadcast's messages and the container warning, unread.

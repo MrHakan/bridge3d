@@ -212,6 +212,12 @@ const ISTANBUL = {
     'Galata Köprüsü': { clearance: 0 }, 'Atatürk Köprüsü': { clearance: 0 }
   },
   tss: 'charted', gridFactor: 2,
+  // Berths (js/berths.js): the quay's ends on the charted coastline, the depth kept alongside, the
+  // bollards' spacing (m), the side she lands, the turning basin and the channel in from open water.
+  berths: [
+    { name: 'Haydarpaşa', quay: [[41.00037, 29.01566], [40.99757, 29.01850]], depth: 12, bollards: 25, side: 'port',
+      basin: { at: [40.9970, 29.0138], r: 300 }, info: 'Exercise berth, approximate' }
+  ],
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths modelled and approximate. Not for navigation.'
 };
 
@@ -292,6 +298,12 @@ const GIBRALTAR = {
     { name: 'Algeciras Anchorage', ring: [[36.130, -5.425], [36.130, -5.405], [36.100, -5.405], [36.100, -5.425]], info: 'Exercise anchorage, approximate' }
   ],
   tss: 'charted', gridFactor: 4, soundCell: 600,
+  // The South Mole's inner face, along its bollards (js/berths.js).
+  berths: [
+    { name: 'Gibraltar South Mole', quay: [[36.12921, -5.35963], [36.13351, -5.36371]], depth: 11, bollards: 18, side: 'starboard',
+      basin: { at: [36.13376, -5.36002], r: 220 }, approach: { line: [[36.1368, -5.3685], [36.13376, -5.36002]], width: 160 },
+      info: 'Exercise berth, approximate' }
+  ],
   depthNote: 'Depths are EMODnet\'s throughout, with a taper towards the shore where its cells read too shallow.',
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
 };
@@ -331,6 +343,12 @@ const DOVER = {
   ],
   // The Flemish banks' many small rings: wider soundings and looser contours than Gibraltar's.
   tss: 'charted', gridFactor: 4, soundCell: 900, contourTol: 12,
+  // The Eastern Docks' quay west of berths 8 and 9, short of the pier head off its eastern end (js/berths.js).
+  berths: [
+    { name: 'Dover Eastern Docks', quay: [[51.12332, 1.32917], [51.12416, 1.33177]], depth: 10, bollards: 20, side: 'port',
+      basin: { at: [51.1216, 1.3331], r: 230 }, approach: { line: [[51.1130, 1.3360], [51.1216, 1.3331]], width: 200 },
+      info: 'Exercise berth, approximate' }
+  ],
   depthNote: 'Depths are EMODnet\'s throughout (to chart datum), with a taper within 600 m of the shore where its cells read too shallow.',
   notice: 'Coastline, aids and the traffic separation scheme from OpenStreetMap; depths from EMODnet, approximate. Not for navigation.'
 };
@@ -482,6 +500,39 @@ function bridgeTowers(line, spec, waterAt) {
 }
 
 /** A polyline [[e, n], …] with a point at least every `step` m. */
+/**
+ * A berth for the chart (js/berths.js): the quay's ends snapped onto the nearest edge of the charted
+ * coastline, in metres. They are given A to B with the water on the right, which is checked.
+ */
+function berthFrom(b, landRings, P, seabedAt) {
+  const snap = ([lat, lon]) => {
+    const [e, n] = P.toEN(lat, lon);
+    let best = null;
+    for (const ring of landRings) {
+      for (let k = 0; k < ring.length; k += 2) {
+        const ae = ring[k], an = ring[k + 1], be = ring[(k + 2) % ring.length], bn = ring[(k + 3) % ring.length];
+        const ex = be - ae, en = bn - an, L2 = ex * ex + en * en;
+        const t = L2 ? Math.max(0, Math.min(1, ((e - ae) * ex + (n - an) * en) / L2)) : 0;
+        const pe = ae + ex * t, pn = an + en * t, d = Math.hypot(e - pe, n - pn);
+        if (!best || d < best.d) best = { d, e: pe, n: pn };
+      }
+    }
+    if (best.d > 30) throw new Error(`Berth ${b.name}: the quay's end at ${lat}, ${lon} is ${Math.round(best.d)} m off the coastline`);
+    return [best.e, best.n];
+  };
+  const [a, z] = b.quay.map(snap);
+  const L = Math.hypot(z[0] - a[0], z[1] - a[1]), we = (z[1] - a[1]) / L, wn = -(z[0] - a[0]) / L;
+  const me = (a[0] + z[0]) / 2, mn = (a[1] + z[1]) / 2;
+  if (seabedAt(me + we * 30, mn + wn * 30) >= 0) throw new Error(`Berth ${b.name}: no water on the right of its quay, A to B`);
+  const ll = (p) => P.toEN(...p).map(Math.round);
+  return {
+    name: b.name, quay: [...a, ...z].map(Math.round), depth: b.depth, bollards: b.bollards, side: b.side,
+    basin: { ...Object.fromEntries(['e', 'n'].map((k, i) => [k, ll(b.basin.at)[i]])), r: b.basin.r },
+    ...(b.approach ? { approach: { line: b.approach.line.flatMap(ll), width: b.approach.width } } : {}),
+    info: b.info
+  };
+}
+
 function densify(pts, step) {
   const out = [pts[0]];
   for (let k = 1; k < pts.length; k++) {
@@ -937,6 +988,10 @@ function buildStrait(src, cfg) {
     const [ce, cn] = P.toEN(...c.circle.at), r = c.circle.radiusNm * 1852;
     return { name: c.name, ring: Array.from({ length: 36 }, (_, k) => [ce + r * Math.sin(k * Math.PI / 18), cn + r * Math.cos(k * Math.PI / 18)]).flat().map(Math.round) };
   });
+  const berths = (cfg.berths ?? []).map((b) => berthFrom(b, chart.landRings, P, (e, n) => {
+    const i = Math.round((e - bounds.e0) / step), j = Math.round((n - bounds.n0) / step);
+    return seabed[Math.max(0, Math.min(rows - 1, j)) * cols + Math.max(0, Math.min(cols - 1, i))];
+  }));
 
   const json = {
     id, label: cfg.label, kind: 'real', origin,
@@ -950,7 +1005,8 @@ function buildStrait(src, cfg) {
     ],
     fetched: meta.fetched,
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
-    lights, buoys, beacons, wrecks, anchorages, ...(cautions.length ? { cautions } : {}), ...(cfg.mid ? { mid: cfg.mid } : {}), landmarks, tss, bridges, axis
+    lights, buoys, beacons, wrecks, anchorages, ...(cautions.length ? { cautions } : {}), ...(cfg.mid ? { mid: cfg.mid } : {}), landmarks, tss, bridges, axis,
+    ...(berths.length ? { berths } : {})
   };
   // The other chart objects OSM's seamarks carry (cables, pipelines, restricted areas, pilot boarding places…):
   // only the kinds there are some of.
