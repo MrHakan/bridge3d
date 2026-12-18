@@ -21,6 +21,7 @@ import { createFleet, FLEET_GUIDE } from '../fishing.js';
 import { laneJoin } from '../route.js';
 import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
 import { loadMed } from './med.js';
+import { withBerths } from '../berths.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -385,7 +386,9 @@ function straitScenario(chart, sample) {
   if (!cfg) throw new Error(`No scenario for area ${chart.id}`);
   const P = createProjection(chart.origin.lat, chart.origin.lon);
   const axis = createAxis(chart.axis);
-  const isLand = (e, n) => sample(e, n) > 0;
+  // The berths' dredged water (js/berths.js) is water, though the grid's coarse cells have the coast in it.
+  const seabedAt = withBerths(chart.berths, (e, n) => sample(e, n));
+  const isLand = (e, n) => seabedAt(e, n) > 0;
   const { e0, e1, n0, n1 } = chart.bounds;
   const at = (ll) => axis.locate(...P.toEN(...ll)).dist;
   const START = cfg.startAt ? at(cfg.startAt) : cfg.start(axis.length), END = cfg.endAt ? at(cfg.endAt) : cfg.end(axis.length);
@@ -540,7 +543,8 @@ function straitScenario(chart, sample) {
     },
     isLand,
     heightAt: (e, n) => sample(e, n),
-    seabedAt: (e, n) => sample(e, n),
+    // The keel's seabed: the grid's, with the berths' pockets, basins and channels dredged (js/berths.js).
+    seabedAt,
     /**
      * Surface current along the axis: against it, out of the strait's northern end (south towards
      * the Sea of Marmara in the Istanbul Strait, south-west towards the Aegean in the Çanakkale

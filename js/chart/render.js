@@ -19,6 +19,7 @@ import { markColours, markPattern, markTopmark, topmarkColour, describeMark } fr
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
 import { TOWER_RADIUS } from './geo.js';
+import { quayOf, bollardsOf, dredgedAt, ALONGSIDE_M } from '../berths.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
@@ -83,6 +84,30 @@ function linePath(lines) {
   return p;
 }
 
+/**
+ * A berth's dredged water (js/berths.js) as paths: the pocket off the quay, the basin and the channel
+ * each its own (filled one by one, their union drawn), the quay's face apart.
+ */
+function berthPaths(b) {
+  const q = quayOf(b), shapes = [];
+  const rect = (ae, an, ue, un, L, w0, w1) => {
+    const p = new Path2D(), we = un, wn = -ue;
+    p.moveTo(ae + we * w0, an + wn * w0); p.lineTo(ae + ue * L + we * w0, an + un * L + wn * w0);
+    p.lineTo(ae + ue * L + we * w1, an + un * L + wn * w1); p.lineTo(ae + we * w1, an + wn * w1); p.closePath();
+    return p;
+  };
+  shapes.push(rect(q.ae, q.an, q.ue, q.un, q.L, 0, ALONGSIDE_M));
+  if (b.basin) { const p = new Path2D(); p.arc(b.basin.e, b.basin.n, b.basin.r, 0, Math.PI * 2); shapes.push(p); }
+  const l = b.approach?.line ?? [];
+  for (let k = 0; k + 3 < l.length; k += 2) {
+    const L = Math.hypot(l[k + 2] - l[k], l[k + 3] - l[k + 1]);
+    shapes.push(rect(l[k], l[k + 1], (l[k + 2] - l[k]) / L, (l[k + 3] - l[k + 1]) / L, L, -b.approach.width / 2, b.approach.width / 2));
+  }
+  const quay = new Path2D();
+  quay.moveTo(q.ae, q.an); quay.lineTo(q.be, q.bn);
+  return { berth: b, shapes, quay, bollards: bollardsOf(b), };
+}
+
 /** Cached Path2D objects for one area (world coordinates). */
 function preparePaths(chart) {
   const levels = Object.keys(chart.contours).map(Number).sort((a, b) => a - b);
@@ -102,6 +127,9 @@ function preparePaths(chart) {
     tssLines: linePath(tss.lines ?? []),
     anchorages: ringsPath((chart.anchorages ?? []).map((a) => a.ring)),
     cautions: ringsPath((chart.cautions ?? []).map((a) => a.ring)),
+    berths: (chart.berths ?? []).map(berthPaths),
+    // The soundings, but those in a berth's dredged water (deeper there now).
+    soundings: chart.berths?.length ? chart.soundings.filter((s) => !chart.berths.some((b) => dredgedAt(b, s[0], s[1]))) : chart.soundings,
     // Chart objects from the seamarks (scripts/build-areas.mjs CHART_OBJECTS).
     ...Object.fromEntries(['cables', 'pipelines'].map((k) => [k, linePath((chart.objects?.[k] ?? []).map((o) => o.line))])),
     ...Object.fromEntries(['cableAreas', 'restricted', 'farms', 'dredged', 'fairways', 'itz'].map((k) => [k, ringsPath((chart.objects?.[k] ?? []).map((o) => o.ring))])),
@@ -185,6 +213,56 @@ export function createChartRenderer(canvas) {
     ctx.fill(pp.land, 'evenodd');
     ctx.strokeStyle = P.CSTLN; ctx.lineWidth = 1.2 * k;
     ctx.stroke(pp.coast ?? pp.land);
+  }
+
+  /**
+   * The berths' dredged water (S-52 DRGARE): its depth area over the charted one, and its limit dotted
+   * (stroked twice its width under the fill, so only its outer half shows round their union); the
+   * quay's face (Base) over it.
+   */
+  function drawDredged(pp, P, S, view, show) {
+    const k = view.scale, safety = effectiveSafetyContour(S.safetyContour, pp.levels);
+    for (const bp of pp.berths) {
+      if (show('routeing')) {
+        ctx.strokeStyle = P.CHGRD; ctx.lineWidth = 2.4 * k; ctx.setLineDash([2 * k, 3 * k]);
+        for (const s of bp.shapes) ctx.stroke(s);
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = P[depthToken(bp.berth.depth, S, safety)];
+      for (const s of bp.shapes) ctx.fill(s);
+      ctx.strokeStyle = P.CSTLN; ctx.lineWidth = 2.6 * k;
+      ctx.stroke(bp.quay);
+    }
+  }
+
+  /**
+   * The berths' bollards (S-52 MORFAC, Other) along the quay, numbered from its A end where the chart
+   * is close enough to read them (every fifth closer than that), its name and depth off the face.
+   */
+  function drawBerths(pp, P, ws, onScreen, view) {
+    for (const bp of pp.berths) {
+      const b = bp.berth, gap = b.bollards / view.scale;
+      if (gap < 4) continue;
+      const q = quayOf(b);
+      // The land side of the face on the screen: its numbers there.
+      const [x0, y0] = ws(q.ae, q.an), [x1, y1] = ws(q.ae - q.we * 10, q.an - q.wn * 10);
+      const d = Math.hypot(x1 - x0, y1 - y0) || 1, lx = (x1 - x0) / d, ly = (y1 - y0) / d;
+      const every = gap >= 16 ? 1 : gap >= 6 ? 5 : 0;
+      ctx.fillStyle = P.CHBLK;
+      for (const bo of bp.bollards) {
+        const p = ws(bo.e, bo.n);
+        if (!onScreen(p)) continue;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 2.2, 0, Math.PI * 2); ctx.fill();
+        if (every && (every === 1 || bo.no === 1 || bo.no % every === 0)) text(String(bo.no), p[0] + lx * 10, p[1] + ly * 10, P.CHBLK, { size: 9, align: 'center', base: 'middle' });
+      }
+      // Its name and depth off the middle of the face, clear of the bollards.
+      const [mx, my] = ws((q.ae + q.be) / 2, (q.an + q.bn) / 2), off = Math.max(ALONGSIDE_M / 2 / view.scale, 34);
+      const p = [mx - lx * off, my - ly * off];
+      if (view.scale < 15 && onScreen(p)) {
+        text(b.name, p[0], p[1] - 6, P.CHBLK, { size: 10, align: 'center', base: 'middle', weight: 'italic' });
+        text(`dredged to ${b.depth} m`, p[0], p[1] + 7, P.CHGRD, { size: 9, align: 'center', base: 'middle' });
+      }
+    }
   }
 
   /** Lit aids' symbols: on the overview ranges the major lights only, each a flare (25 mm sectors would cover the sea). */
@@ -516,6 +594,7 @@ export function createChartRenderer(canvas) {
     ctx.rect(b.e0, b.n0, b.e1 - b.e0, b.n1 - b.n0);
     ctx.clip();
     drawAreas(paths, wide ? null : b, P, S, view, show);
+    if (paths.berths.length) drawDredged(paths, P, S, view, show);
     // Traffic separation (Base).
     if (show('tss')) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
@@ -639,6 +718,7 @@ export function createChartRenderer(canvas) {
         text(o.depth != null ? String(Math.round(o.depth)) : 'Obstn', p[0], p[1], P.CHBLK, { size: o.depth != null ? 10 : 8, align: 'center', base: 'middle' });
       }
     }
+    if (show('berths') && paths.berths.length) drawBerths(paths, P, ws, onScreen, view);
     if (show('bridges') && view.scale < 40) {
       for (const br of chart.bridges ?? []) {
         const L = br.line, m = Math.floor(L.length / 4) * 2;
@@ -653,7 +733,7 @@ export function createChartRenderer(canvas) {
         // Culled by the world's bounds first (a circle round the view's centre holding the screen): only those
         // near enough projected.
         const R = (Math.hypot(w, h) * 0.5 + 10) * view.scale;
-        for (const s of chart.soundings) {
+        for (const s of paths.soundings) {
           if (s[3] < need || Math.abs(s[0] - view.ce) > R || Math.abs(s[1] - view.cn) > R) continue;
           const p = ws(s[0], s[1]);
           if (!onScreen(p, 10)) continue;
@@ -1631,13 +1711,19 @@ export function createChartRenderer(canvas) {
       ['fairways', 'Fairway'], ['dredged', 'Dredged area']]) {
       for (const o of objects[key] ?? []) if (within(o.ring)) add(15, { kind, name: o.name ?? '', detail: join(o) });
     }
+    // A berth: its quay within a few pixels, its dredged water the point is in.
+    for (const b of chart.berths ?? []) {
+      const n = bollardsOf(b).length;
+      add(nearLine(b.quay), { kind: 'Berth', name: b.name, detail: [`quay ${Math.round(quayOf(b).L)} m`, `bollards 1–${n}`, `${b.depth} m alongside`, b.info].filter(Boolean).join('; ') });
+      if (dredgedAt(b, pe, pn)) add(15, { kind: 'Dredged area', name: b.name, detail: `dredged to ${b.depth} m` });
+    }
     // Soundings only where they are drawn (thinned by scale, none past the sparsest).
-    if (view.scale * 55 <= 2400) for (const s of chart.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });
+    if (view.scale * 55 <= 2400) for (const s of paths.soundings) add(near(s[0], s[1], 9), { kind: 'Sounding', name: `${s[2]} m`, detail: '' });
     out.sort((a, b) => a.d - b.d);
     // Five at most, so the depth or land area under the point is always said.
     out.length = Math.min(out.length, 5);
     const [e, n] = screenToWorld(view, w, h, x, y);
-    const depth = -area.sample(e, n);
+    const depth = Math.max(-area.sample(e, n), ...(chart.berths ?? []).map((b) => dredgedAt(b, e, n)));
     const levels = paths.levels;
     if (area.covers && !area.covers(e, n)) out.push({ kind: 'No chart data', name: '', detail: 'outside the chart coverage' });
     else if (depth > 0) {

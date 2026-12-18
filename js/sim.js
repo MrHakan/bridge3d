@@ -7,7 +7,7 @@
 
 import {
   KN, NM, TELEGRAPH, RUDDER_MAX, telegraphEntry, makeShipSpec, createOwnShip, stepOwnShip, createTraffic, mulberry32, shipName, entity,
-  colregEntryId, overGround, groundingPoints, shipsCollide, closestApproach
+  colregEntryId, overGround, groundVelocity, groundingPoints, shipsCollide, closestApproach
 } from './colreg/sim-core.js';
 import { norm360 } from './colreg/navigation.js';
 import { OWN_SHIPS } from './fleet.js';
@@ -17,6 +17,7 @@ import { insideRings } from './chart/grid.js';
 import { laneRoute } from './route.js';
 import { loadingCondition, keelClearance, RHO_SW } from './keel.js';
 import { createWindage } from './windage.js';
+import { createFenders, FENDER_GUIDE } from './fenders.js';
 import { createMmg, mmgApplies } from './mmg.js';
 import { createAis } from './ais.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
@@ -268,6 +269,8 @@ export function createSession(area, opts = {}) {
   // stopping distance).
   const mmg = o.hull === 'mmg' && mmgApplies(spec) ? createMmg(spec, keel) : null;
   const hull = { model: mmg ? 'mmg' : 'steering', mmg, trial: mmg ? () => createMmg(spec, keel).step : null };
+  // The fenders of the area's berths against her (js/fenders.js): her mass across, with the water that moves with her.
+  const fenders = createFenders(area.chart?.berths, spec, mmg ? mmg.coefficients.m + mmg.coefficients.my : keel.disp * 1000 * 1.8);
   // The fishing fleet out to the horizon (js/fleet-agents.js): its nearest vessels join the traffic as
   // she closes them, instead of the traffic placing the fleet round her itself. In a multiplayer
   // exercise the host's traffic takes them in (js/net/world.js); each station draws the same fleet on
@@ -312,7 +315,7 @@ export function createSession(area, opts = {}) {
   const s = {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
-    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull,
+    seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders,
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -730,12 +733,26 @@ export function createSession(area, opts = {}) {
     own.env.leeway = windOn && anchored;
     if (mmg) {
       // The wind and the stream's shear as forces on the hull model (at anchor js/anchor.js has her).
-      own.external = windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null;
-      mmg.step(own, dt);
+      const wind = windOn && !anchored ? windage.forces(own, own.env, mmg.state.v) : null;
+      if (fenders.near(own)) {
+        // By a quay, in the fenders' short contact steps.
+        const parts = Math.ceil(dt / FENDER_GUIDE.stepS - 1e-9), h = dt / parts;
+        for (let i = 0; i < parts; i++) {
+          const f = fenders.forces(own, groundVelocity(own), s.time + i * h);
+          own.external = f ? { X: (wind?.X ?? 0) + f.X, Y: (wind?.Y ?? 0) + f.Y, N: (wind?.N ?? 0) + f.N, shear: wind?.shear ?? 0 } : wind;
+          mmg.step(own, h);
+        }
+      } else {
+        own.external = wind;
+        mmg.step(own, dt);
+      }
     } else {
       stepOwnShip(own, dt);
       if (windOn && !anchored) windage.step(dt, own, own.env, own.handling);
+      if (fenders.near(own)) fenders.settle(own, groundVelocity(own), s.time + dt);
     }
+    const landed = fenders.take();
+    if (landed.length && landedOn(landed)) return s.result;
     s.faults.after(dt);
     s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
@@ -1063,6 +1080,25 @@ export function createSession(area, opts = {}) {
 
   /** A multiplayer exercise ends her run from outside: the host has ended it, or has gone. */
   s.end = (text) => s.result ?? finish('ended', text);
+
+  /**
+   * Her landings on a berth's fenders (js/fenders.js): each in the record, a heavy one as a caution, and
+   * fenders squeezed past their rating end the run as damage. True when the run ended.
+   */
+  function landedOn(events) {
+    const G = FENDER_GUIDE.landing;
+    for (const ev of events) {
+      if (ev.kind === 'damage') {
+        const d = ev.damage;
+        return !!finish('collision', d.fast ? `Struck the quay at ${d.berth}: landed at ${d.across.toFixed(2)} m/s, more than the fenders take (${d.limit.toFixed(2)} m/s).`
+          : `Struck the quay at ${d.berth}: the fenders squeezed ${d.squeeze.toFixed(2)} m, past their ${FENDER_GUIDE.rated} m (landing at ${d.across.toFixed(2)} m/s).`);
+      }
+      const l = ev.landing, how = `${l.across.toFixed(2)} m/s onto the fenders, ${l.along.toFixed(2)} m/s along, ${l.angle.toFixed(0)}° to the quay`;
+      if (l.heavy) s.record.event(s.time, 'note', `Heavy landing at ${l.berth}: ${how} (land at under ${G.across} m/s).`, { level: 'caution' });
+      else s.record.event(s.time, 'note', `Alongside ${l.berth}: ${how}${l.good ? '' : ` (a good landing: under ${G.along} m/s along, ${G.angle}° to the quay)`}.`);
+    }
+    return false;
+  }
 
   function finish(kind, text) {
     // A crew's bridge (js/net/crew.js): her ship's verdicts are her master's station's (and the host's), not
