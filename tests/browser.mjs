@@ -20,11 +20,17 @@ const browser = await chromium.launch({
 // BROWSER_CPU_SLOW=4 runs every page on a CPU that many times slower, like CI's shared runner, so a
 // step that only holds on a fast machine fails here first (pair it with BROWSER_TIMEOUT_SCALE=4).
 const CPU_SLOW = Number(process.env.BROWSER_CPU_SLOW) || 0;
-if (CPU_SLOW > 1) {
+{
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...args) => {
     const ctx = await newContext(...args);
-    ctx.on('page', (p) => ctx.newCDPSession(p).then((s) => s.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOW })).catch(() => {}));
+    // Every page starts as if Lite FX had been offered already (js/fx-watch.js): CI's software renderer draws
+    // Full slowly enough to be offered it, and the line would come and go under the steps. The step that tests
+    // the offer opts in with sessionStorage's test.fxWatch.
+    await ctx.addInitScript(() => {
+      try { if (!sessionStorage.getItem('test.fxWatch')) localStorage.setItem('bridge3d.fxOffered', '1'); } catch { /* no storage */ }
+    });
+    if (CPU_SLOW > 1) ctx.on('page', (p) => ctx.newCDPSession(p).then((s) => s.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOW })).catch(() => {}));
     return ctx;
   };
 }
@@ -39,6 +45,11 @@ const T = (ms) => ms * SLOW;
 // the groups are cut from CI's own step times (about 16 minutes each), every group's first step opens its own
 // page, and the steps that go on on the page before them stay with it.
 const GROUP = Number(process.env.BROWSER_GROUP) || 0;
+// The 3D window's frame budget per FX tier (#159): draw calls and triangles of the whole scene, at night in the
+// Istanbul Strait (the 3D window step), about 20 % over what it draws here. A software renderer (CI's, and the
+// local default) loads a step fewer models than a GPU: the standard set in Full, none in Lite (js/view3d.js).
+// A PR that needs more raises it and quotes tests/frame-time.mjs's numbers in its body (README → Frame time).
+const FRAME_BUDGET = { full: { calls: 350, triangles: 740000 }, lite: { calls: 90, triangles: 130000 } };
 let group = 1;
 
 async function step(name, fn) {
@@ -196,6 +207,21 @@ try {
       await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      // The frame budget per FX tier (#159): the whole scene's draw calls and triangles once the models are in.
+      // CI's frame times say nothing about a GPU; these do not depend on it.
+      const drawn = await page.evaluate(async (wait) => {
+        const v = bridge3d.view3d, models = () => JSON.stringify([v.models?.loaded, v.models?.hdLoaded]);
+        let last = models(), since = performance.now();
+        for (const t0 = performance.now(); performance.now() - since < 2000 && performance.now() - t0 < wait;) {
+          await new Promise((r) => setTimeout(r, 250));
+          if (models() !== last) { last = models(); since = performance.now(); }
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded };
+      }, T(20000));
+      const budget = FRAME_BUDGET[lite ? 'lite' : 'full'];
+      assert.ok(drawn.calls <= budget.calls && drawn.triangles <= budget.triangles,
+        `${lite ? 'Lite' : 'Full'} draws ${drawn.calls} calls and ${drawn.triangles} triangles (${drawn.models} models), over its budget of ${budget.calls} and ${budget.triangles}`);
       const result = await page.evaluate(() => {
         const v = bridge3d.view3d, { THREE, scene, camera } = v.scene;
         const cabin = scene.getObjectByName('wheelhouse'), hull = scene.getObjectByName('ownship-near');
@@ -258,12 +284,13 @@ try {
       });
       assert.ok(glow[1] > 200 && glow[0] < 80, `glow hidden by the mullion, shown in the pane: ${glow}`);
       assert.equal(glow[2], 0, 'every glow program compiled');
-      counts.push(result);
+      counts.push({ ...result, drawn });
       await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').visible, null, { timeout: T(10000) });
       assert.ok(await page.evaluate(() => bridge3d.view3d.scene.scene.getObjectByName('ownship-near').visible));
     }
     assert.ok(counts[1].cabin < counts[0].cabin && counts[1].hull < counts[0].hull, 'Lite reduces both models');
+    assert.ok(counts[1].drawn.triangles < counts[0].drawn.triangles, `Lite draws fewer triangles: ${counts[1].drawn.triangles} against ${counts[0].drawn.triangles}`);
   });
 
   await step('3D window: the console shows the ECDIS to port and the radar to starboard', async () => {
@@ -319,6 +346,35 @@ try {
       await page.click('#look-bar [data-look="bino"]');
       await page.waitForFunction(() => !bridge3d.view3d.consoleShown, null, { timeout: T(10000) });
       assert.ok(await page.evaluate(() => bridge3d.view3d.binocular && bridge3d.view3d.look.pitch > -10));
+    }
+  });
+
+  await step('Full FX too slow: the 3D view offers Lite once, and the URL\'s FX wins', async () => {
+    // Every page here starts as offered already (the context's init script): this step opts in.
+    await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=full`);
+    await ready(page);
+    await page.evaluate(() => { sessionStorage.setItem('test.fxWatch', '1'); localStorage.removeItem('bridge3d.fx'); localStorage.removeItem('bridge3d.fxOffered'); });
+    try {
+      // A URL FX is a choice made: nothing watches the frames.
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=full`);
+      await ready(page);
+      assert.deepEqual(await page.evaluate(() => [bridge3d.fxWatch, bridge3d.lite]), [null, false]);
+      // No choice made: 15 s of frames at 20 a second (fed here; CI's software renderer may get there by itself).
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      assert.equal(await page.evaluate(() => bridge3d.lite), false);
+      await page.evaluate(() => { for (let i = 0; i < 400 && bridge3d.fxWatch; i++) bridge3d.watchFx(50); });
+      await page.waitForSelector('#fx-offer:not([hidden])', { timeout: T(5000) });
+      assert.match(await page.textContent('#fx-offer-text'), /^The 3D view runs at \d+ frames a second here\.$/);
+      assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.fxOffered')), '1');
+      // Lite FX: the page reloads in Lite, and is not offered it again.
+      await Promise.all([page.waitForEvent('domcontentloaded', { timeout: T(30000) }), page.click('#fx-offer-lite')]);
+      await ready(page);
+      assert.deepEqual(await page.evaluate(() => [bridge3d.lite, document.documentElement.dataset.fx, localStorage.getItem('bridge3d.fx'), bridge3d.fxWatch, document.querySelector('#fx-offer').hidden]),
+        [true, 'lite', 'lite', null, true]);
+    } finally {
+      await page.evaluate(() => { sessionStorage.removeItem('test.fxWatch'); localStorage.removeItem('bridge3d.fx'); localStorage.setItem('bridge3d.fxOffered', '1'); }).catch(() => {});
     }
   });
 
