@@ -37,6 +37,8 @@ import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { FAULTS, FAULT_GUIDE } from './faults.js';
 import { vdrRecord, bellBook, utcText } from './vdr.js';
+import { blindRecord, canBlind, BlindError } from './blind.js';
+import { createBlindViewer, readFileJson } from './blind-viewer.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
@@ -72,7 +74,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.65.0';
+export const APP_VERSION = '0.66.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -551,6 +553,7 @@ function bindExercise() {
   $('#btn-again').addEventListener('click', async () => { if (app.net) return; app.debriefPaused = null; $('#result').close(); await startSession(app.opts, { brief: true }); });
   $('#btn-rewind').addEventListener('click', () => rewindRun());
   bindReplay();
+  bindBlind();
 }
 
 /** Man overboard: the MOB mark at the ship's position now. */
@@ -3861,7 +3864,10 @@ function exportVdr(kind) {
   if (!s) return;
   const stem = `${s.shipLabel ?? 'ship'}-${app.area?.id ?? 'run'}-${utcText(s.utc0 ?? 0).replace(/:/g, '')}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   if (kind === 'json') download(`${stem}-vdr.json`, JSON.stringify(vdrRecord(s, { appVersion: APP_VERSION, areaId: app.area?.id ?? '' })), 'application/json');
-  else download(`${stem}-bell-book.txt`, bellBook(s, { areaLabel: app.area?.label ?? '' }), 'text/plain');
+  // Its name carries no ship's name either.
+  else if (kind === 'blind') {
+    if (canBlind(s)) download(`blind-${s.area.id}-${utcText(s.utc0 ?? 0).replace(/:/g, '')}.json`, JSON.stringify(blindRecord(s, { appVersion: APP_VERSION, route: app.ecdis.state.plan.route })), 'application/json');
+  } else download(`${stem}-bell-book.txt`, bellBook(s, { areaLabel: app.area?.label ?? '' }), 'text/plain');
 }
 
 /** A voyage log export downloaded: her track (GPX) or her log (text). */
@@ -3954,6 +3960,7 @@ function showDebrief() {
   const runRow = (r, label, i) => `<tr data-run="${i}"><td><span class="run-swatch" data-run="${i}"></span></td><th scope="row">${esc(label)}</th><td>${esc(!r.result ? 'Under way' : r.result.kind === 'success' ? 'Made it' : r.result.kind[0].toUpperCase() + r.result.kind.slice(1))}</td><td>${Number.isFinite(r.stats.closest) ? `${(r.stats.closest / NM).toFixed(2)} NM` : '—'}</td></tr>`;
   $('#runs tbody').innerHTML = runs.length ? [...runs.map((r, i) => runRow(r, r.label, i)), runRow(s, `This run, from ${clock(s.branchAt ?? 0)}`, 'now')].join('') : '';
   $('#btn-rewind').hidden = !canRewind(s);
+  $('[data-vdr-export="blind"]').hidden = !canBlind(s);
   $('#btn-rewind').textContent = `Rewind ${Math.round(REWIND_GUIDE.backS / 60)} min`;
   if (!dlg.open) dlg.showModal();
   replay.view = null;
@@ -3993,6 +4000,26 @@ function playReplay(on) {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+}
+
+/** The blind replay viewer (js/blind-viewer.js), opened from New session with a file. */
+function bindBlind() {
+  const viewer = createBlindViewer({ dialog: $('#blind'), areas: app.areas });
+  app.blind = viewer;   // for tests
+  const input = $('#blind-file'), msg = $('#blind-msg');
+  $('#blind-open').addEventListener('click', () => { input.value = ''; input.click(); });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    msg.hidden = true;
+    try {
+      await viewer.open(await readFileJson(file));
+    } catch (err) {
+      if (!(err instanceof BlindError)) console.warn('[blind]', err);
+      msg.textContent = err instanceof BlindError ? err.message : 'The blind replay could not be opened: its area\'s chart did not load. Try again.';
+      msg.hidden = false;
+    }
+  });
 }
 
 function bindReplay() {

@@ -877,6 +877,14 @@ A-I/12 asks of simulator training.
   about her, and every alarm, acknowledgement, order and note. **Bell book
   (text)** gives each engine order with its time, the order before it, her
   speed and her position.
+- **Blind replay.** **Blind replay (JSON)** in the debrief saves the run with
+  the ships' names, the scores and the coach's notes taken out: the others are
+  Ship A, Ship B … in the order she first had them. **Open a blind replay…** in
+  New session plays it on the debrief's plot with own ship's readings and the
+  helm and engine orders and alerts by time (later ones dim until the replay
+  gets there), so a class can say which rules applied and which failed before
+  the rubric is shown. Not for the Mediterranean, whose frame moves along the
+  voyage.
 - **End of a run.** A collision, a grounding, the end of the passage, or three
   minutes off the chart (the exercise's guide; a warning shows as soon as she
   leaves it) ends the run. The clock stops for good and the ship takes no more
@@ -1264,6 +1272,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/steering.js` | Steering modes: hand, non-follow-up, autopilot with off-heading alert (no DOM) |
 | `js/passage.js` | Mariner's objects of the passage plan: AUTO's from the route and the safety contour, the alerts, the route check (no DOM) |
 | `js/vdr.js` | The run's VDR record (JSON) and bell book (text) for the debrief's exports (no DOM) |
+| `js/blind.js` | The blind replay file: the run with names and scores taken out, and read back (no DOM) |
+| `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
