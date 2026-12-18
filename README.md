@@ -47,8 +47,8 @@ exercise goes through the site's netplay (see *Multiplayer*).
 ![S-52 Day ECDIS on the Istanbul Strait with the monitored lane route, sensor boxes and a selected AIS target](docs/readme/stations-ecdis.webp)
 *ECDIS (S-52 Day) on the Istanbul Strait with route monitoring.*
 
-![Conning panel: helm order with steering modes, engine telegraph with order and output, fog signal, and heading, speed, depth and squat readouts](docs/readme/stations-conning.webp)
-*Conning panel: helm, steering modes, telegraph, fog signals and ship readouts.*
+![Conning panel: helm order with steering modes, engine telegraph with order and output, fog signal, and heading, speed, depth, UKC with h/T and its depth class, squat, draughts and heel](docs/readme/stations-conning.webp)
+*Conning panel: helm, steering modes, telegraph, fog signals and ship readouts, with h/T and its depth class beside the UKC.*
 
 Layouts: the full **Bridge** (all four) or one station full screen
 (**ECDIS**, **Radar**, **FPS**), and for the host of a multiplayer exercise
@@ -149,7 +149,8 @@ speed. A kick ahead steers her from rest through the screw race, and with no way
 rudder does nothing. A full tanker answers slower and overshoots more on a zig-zag than a container
 ship. The wind and the stream act as forces on the same model. The wheelhouse poster and the stopping
 distance are run on the model she is on. Smaller craft, and the default, keep the steering model.
-In shoal water the MMG ship turns wider, answers later and loses speed at the same rpm. The depth-to-draught ratio (h/T) and PIANC depth class sit beside the UKC.
+In shoal water the MMG ship turns wider, answers the helm later, overshoots less and loses speed at
+the same rpm (see *Shallow water*).
 
 The sea comes from the wind (`js/sea-waves.js`). A Pierson–Moskowitz spectrum for the wind speed gives
 the significant height and the peak period of a fully developed sea: about 0.2 m in 6 kn, 1.5 m in
@@ -712,6 +713,25 @@ sheers away, with the square of the speed through the water. Held over
 0.025°/s for 4 s it goes in the record as a note; in training mode the coach says
 how to hold her (a little helm towards the bank, the middle of the channel, less
 speed). The debrief shows how often she felt it and the strongest.
+
+### Shallow water
+
+The MMG hull reads the depth under her midships against her mean draught (h/T). From h/T 4 down
+to 1.2 it corrects the hull for the shoal: the hull derivatives and the added masses after Ankudinov
+et al. (1990), the resistance after Furukawa et al. (2016), and the yaw term N'vvr from KVLCC2 captive
+tests (Nguyen, Nguyen & Yoon 2020). Deeper than h/T 4, nothing changes.
+
+| Loaded: tactical diameter, first 10°/10° overshoot | deep | h/T 3 | h/T 1.5 | h/T 1.2 |
+|---|---|---|---|---|
+| Tanker | 3.21 L, 6.9° | 3.52 L, 6.8° | 4.18 L, 4.2° | 7.70 L, 1.4° |
+| Container ship | 3.00 L, 4.3° | 3.24 L, 4.2° | 3.72 L, 3.4° | 5.43 L, 1.8° |
+
+Against FHR's free-running KVLCC2 tests at h/T 1.2 (Eloot et al. 2015), the +10°/−2.5° manoeuvre
+falls within two standard deviations on four of its five measures. On the harder −20°/+5° she
+answers too slowly and is too course-stable, as the paper's own simulations were. Take it as a
+training trend, not validated manoeuvring data. The conning display shows h/T and its PIANC class
+beside the UKC: deep (over 3), medium deep (1.5 to 3), shallow (1.2 to 1.5) and very shallow
+(under 1.2).
 
 ## Echo sounder
 
@@ -1401,8 +1421,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship, this release).
-16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill (in progress: then a ship constrained by her draught in a busy TSS, scripted crossings, a chart start screen and GMDSS).
-17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer (in progress: the quay, the tugs and their lines in 3D).
+16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill and the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC) and the VTS reports (in progress: then a ship constrained by her draught in a busy TSS and scripted crossings).
+17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 
 ## License
 
