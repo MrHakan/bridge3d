@@ -15,6 +15,8 @@
    Scene frame: x = −east, y = up, z = north.
    ========================================================================== */
 
+import { ALONGSIDE_M, quayOf } from './berths.js';
+
 // Hand-picked coastal palettes (sRGB 0..1); mix = [soil coverage, base rock, slope->rock, tint strength].
 const TERRAIN_TEXTURES = Object.freeze({
   // Mediterranean Bosphorus: pine/maquis slopes, dry summer grass, Anatolian limestone.
@@ -712,9 +714,18 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     mat.polygonOffsetUnits = 2.0;
     if (!mat.userData.terrainPatched) {
       mat.userData.terrainPatched = true;
+      // The coarse triangles can cross the quay and show dry land in the dredged pocket.
+      // Cut that rectangle out of the terrain only. Charts without berths keep the same shader.
+      const quays = (area?.chart?.berths ?? []).map(quayOf);
+      const count = quays.length;
       mat.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, uniforms);
         shader.uniforms.uTerrainFade = fadeUniform;
+        if (count) {
+          shader.uniforms.uQuays = { value: quays.map((q) => new THREE.Vector4(-q.ae, q.an, -q.ue, q.un)) };
+          shader.uniforms.uQuayLengths = { value: quays.map((q) => q.L) };
+          shader.fragmentShader = `uniform vec4 uQuays[${count}];\nuniform float uQuayLengths[${count}];\n` + shader.fragmentShader;
+        }
         shader.vertexShader = shader.vertexShader
           .replace(
             'void main() {',
@@ -739,6 +750,11 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
+${count ? `\tfor (int i = 0; i < ${count}; i++) {
+\t\tvec2 d = vTerrainLocalXZ - uQuays[i].xy, along = uQuays[i].zw;
+\t\tfloat s = dot(d, along), off = dot(d, vec2(-along.y, along.x));
+\t\tif (s >= 0.0 && s <= uQuayLengths[i] && off >= -0.1 && off <= ${ALONGSIDE_M.toFixed(1)}) discard;
+\t}` : ''}
 \tvec3 tWorldN = normalize(vTerrainWorldNormal);
 \tfloat tDist = length(vTerrainWorld - uTerrainEye);
 \t// Beyond the near wave grid the sea is flat at y = 0; discard submerged shore triangles using true elevation so curvature drop never hides islands.
@@ -800,7 +816,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 #endif`
           );
       };
-      mat.customProgramCacheKey = () => 'bridge3d-terrain-v3';
+      mat.customProgramCacheKey = () => `bridge3d-terrain-v3:${count}`;
       mat.needsUpdate = true;
     }
 

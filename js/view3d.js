@@ -17,6 +17,7 @@ import { buildWheelhouse } from './wheelhouse3d.js';
 import { DISPLAY } from './console-displays.js';
 import { CENTRE_FACES } from './bridge-gauges.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
+import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
@@ -224,6 +225,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const faceAt = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], viewDir = new THREE.Vector3();
   // Stepped up to a display (closeUp): which, and where the eye is (in the ship's frame).
   let lean = null;
+  let wing = 0;
   const tmp = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const tmpPos = new THREE.Vector3();
@@ -782,8 +784,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     };
     take(session.own, ownVisual);
     for (const v of visuals.values()) if (v.ship.alive !== false) take(v.ship, v);
-    wakeShips.length = n;
     for (let i = 0; i < n; i++) wakeShips[i] = wakePool[i];
+    wakeShips.length = berthVisual ? berthVisual.wakes(wakeShips, n) : n;
     scene.setWaterShips(wakeShips);
   }
 
@@ -850,6 +852,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!session || !ownVisual?.cabin || mobCinematic?.active || watchedVisual() || (which !== 'ecdis' && which !== 'radar')) return false;
     const v = ownVisual, m = v.cabin.instruments.mesh;
     const x = which === 'ecdis' ? -FACE_X : FACE_X;
+    wing = 0;
     lean = null;
     updateCamera();
     m.updateWorldMatrix(true, false);
@@ -894,6 +897,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const v = away ?? ownVisual;
     if (lean && !away) tmp.copy(lean.at);
     else tmp.fromArray(v.built.mounts.eye ?? [0, (v.ship?.spec ?? session.own.spec).D + 10, 0]);
+    if (wing && !away) tmp.x = -wing * (v.ship.spec.B / 2 + 0.22);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
     camera.rotation.order = 'YXZ';
@@ -916,6 +920,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobVisual = null;
   /** The pilot ladder on her side and the pilot (js/pilot3d.js): built when a ladder is first rigged. */
   let pilotVisual = null, pilotBoatVis = null;
+  let berthVisual = null;
   const pilotWater = { x: 0, z: 0 };
   let container = null;
   /** A 40 ft box, dented and faded, most of it under water. */
@@ -1200,12 +1205,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
+    berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
     const outside = !!mobCinematic?.active || !!watchedVisual();
     // (The VTS's shore seat has no ship of her own: only the bridge she looks from is drawn.)
     ownVisual.built.group.visible = !session.shore && (outside || !ownVisual.decked);
     ownVisual.near.group.visible = !outside;
-    ownVisual.cabin.group.visible = !outside && !binocularLook(look);
+    ownVisual.cabin.group.visible = !outside && !wing && !binocularLook(look);
     if (!outside) ownVisual.near.setDaylight(dayMix);
     const inView = ownVisual.cabin.group.visible ? displayInView() : null;
     // Looked off the display she stepped up to, or out of the wheelhouse: back to her place.
@@ -1976,6 +1982,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     owners.length = 0;
     pilotVisual?.dispose();
     pilotVisual = null; pilotBoatVis = null;
+    berthVisual?.dispose();
+    berthVisual = null;
+    wing = 0;
     if (ownVisual) disposeVisual(ownVisual);
     ownVisual = null;
   }
@@ -2060,6 +2069,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     /** The window from the bridge of traffic ship `id` (the instructor's view of a trainee's), or null: own ship's. */
     watch(id) {
       watched = id ?? null;
+      wing = 0;
       lean = null;
       if (session) updateCamera();
     },
@@ -2101,6 +2111,10 @@ export async function createView3d({ host, entries, lite = false, models: models
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
+      if (s.area?.chart?.berths?.length || s.tugs?.tugs.length || s.options?.net) {
+        berthVisual = createBerthVisual(THREE, s, ownVisual, materials, scene.lite);
+        root.add(berthVisual.group);
+      }
       lamps3d.attachOwn(ownVisual.cabin?.group, s.own.spec);
       lastSimTime = s.time;
       look.yaw = 0; look.pitch = -1.5; look.fov = 48;
@@ -2134,6 +2148,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     get consoleDetail() { return ownVisual?.cabin?.instruments.detail ?? null; },
     /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
     get consoleShown() { return visible && !this.failed && !!ownVisual?.cabin.group.visible && !mobCinematic?.active; },
+    /** Look down the side from a bridge wing, or step back to the centre. */
+    setWing(side) {
+      if (!session?.berthing || (!wing && !side) || watchedVisual() || mobCinematic?.active) return;
+      wing = side === wing ? 0 : side;
+      lean = null;
+      this.setLook({ yaw: wing * 60, pitch: wing ? -22 : -1.5, fov: 48 });
+    },
     setLook({ yaw = look.yaw, pitch = look.pitch, fov = look.fov } = {}) {
       look.yaw = norm360(yaw + 180) - 180;
       look.pitch = clamp(pitch, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);

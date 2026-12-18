@@ -1351,7 +1351,7 @@ export function buildOwnShip(THREE, spec, mounts, lite) {
   if (freight) freight.toneMapped = false;
   const moon = new THREE.Color(0x9daecc), sun = new THREE.Color(1.36, 1.36, 1.36);
   return {
-    group,
+    group, deck,
     setDaylight(t) {
       enamel.color.copy(moon).lerp(sun, t);
       if (freight) freight.color.copy(enamel.color);

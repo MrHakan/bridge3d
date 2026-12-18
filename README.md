@@ -585,9 +585,13 @@ her route. The briefing gives the berth and the side to the quay: lay her
 there, on the fenders under 0.15 m/s across, parallel to the quay, and stopped
 for a minute. A berth that does not take her (her draught or her length) says
 so, and the run has no drill. One drill a run: berthing turns the others off.
+Use Shift+Q or Shift+E to step out onto a bridge wing to watch the fenders, numbered bollards, tugs and lines, and press it again to return.
 
 ![Bridge layout in Haydarpaşa's turning basin: two tugs fast on the starboard side pushing at half, the bow thruster at 25% to port, and the berth with its dredged pocket on the ECDIS](docs/readme/berthing-tugs.webp)
 *Coming onto the quay at Haydarpaşa: both tugs pushing at half, the bow thruster to port.*
+
+![The berth in the 3D window at Haydarpaşa: the container ship off the quay with its fenders and numbered bollards, a tug pulling on a line from her bow and another from her quarter, each with its wash astern](docs/readme/berth-3d.webp)
+*The same berth in the 3D window: the quay's fenders and bollards, two tugs on their lines and their wash.*
 
 - **Tugs** (`js/tugs.js`). Ships of 150 m and over are given a forward and an
   after tug, ships from 100 m an after tug only, on the side away from the

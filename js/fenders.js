@@ -104,13 +104,15 @@ export function createFenders(berths, spec, mass) {
       if (along < 0 || along > x.q.L || off >= G.depth || off < -spec.B) continue;
       // The point's velocity over the ground: hers, and her turn about midships.
       const ve = vel[0] + r * an, vn = vel[1] - r * ae;
-      out.push({ px, py, squeeze: G.depth - off, vOff: ve * x.q.we + vn * x.q.wn, vAlong: ve * x.q.ue + vn * x.q.un });
+      out.push({ px, py, along, squeeze: G.depth - off, vOff: ve * x.q.we + vn * x.q.wn, vAlong: ve * x.q.ue + vn * x.q.un });
     }
     return out;
   }
 
   /** A landing starts, or the one she is in goes on; the fenders' squeeze past their rating is damage. */
   function note(own, x, pts, vel, time) {
+    x.points = pts;
+    x.time = time;
     if (!pts.length) return;
     const deepest = Math.max(...pts.map((p) => p.squeeze));
     if (!state.contact || time - state.lastTouch > G.apartS) {
@@ -135,6 +137,14 @@ export function createFenders(berths, spec, mass) {
 
   return {
     state,
+    /** The last contact step, not the deepest squeeze of the landing. */
+    points(berth, since) {
+      for (let i = 0; i < quays.length; i++) {
+        const x = quays[i];
+        if (x.b === berth && x.time >= since) return x.points;
+      }
+      return null;
+    },
     /** Whether she is within reach of a quay (the contact steps are needed). */
     near: (own) => quays.length > 0 && nearQuays(own).length > 0,
     /**
