@@ -123,6 +123,9 @@ export function rollPeriod(c) {
   return (2 * C * c.B) / Math.sqrt(Math.max(0.05, c.gmFluid));
 }
 
+/** PIANC WG 20 (1992) depth classes (#158). Use the depth over her mean static draught. */
+export const depthClass = (ratio) => ratio > 3 ? 'deep' : ratio >= 1.5 ? 'medium deep' : ratio >= 1.2 ? 'shallow' : 'very shallow';
+
 /** Depth Froude number: speed V (m/s) against the speed of a shallow-water wave in depth h. */
 export const depthFroude = (v, h) => (h > 0 ? Math.abs(v) / Math.sqrt(G * h) : Infinity);
 

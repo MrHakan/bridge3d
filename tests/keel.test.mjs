@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hydrostatics, loadingCondition, squat, heel, heelSinkage, keelClearance, waveAllowance, squatCurve, depthFroude, RHO_SW, KEEL_GUIDE } from '../js/keel.js';
+import { hydrostatics, loadingCondition, squat, heel, heelSinkage, keelClearance, waveAllowance, squatCurve, depthFroude, depthClass, RHO_SW, KEEL_GUIDE } from '../js/keel.js';
 import { makeShipSpec, mulberry32, KN } from '../js/colreg/sim-core.js';
 import { OWN_SHIPS } from '../js/fleet.js';
 import { createSession } from '../js/sim.js';
@@ -15,6 +15,15 @@ function load(id) {
 
 const specOf = (id) => makeShipSpec(OWN_SHIPS[id].type, mulberry32(1), { L: OWN_SHIPS[id].L });
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b} ±${tol}`);
+
+test('PIANC depth classes use the actual h/T, even below the last manoeuvring trial', () => {
+  assert.equal(depthClass(3.01), 'deep');
+  assert.equal(depthClass(3), 'medium deep');
+  assert.equal(depthClass(1.5), 'medium deep');
+  assert.equal(depthClass(1.49), 'shallow');
+  assert.equal(depthClass(1.2), 'shallow');
+  assert.equal(depthClass(1.19), 'very shallow');
+});
 
 test('a box barge has the textbook hydrostatics', () => {
   // L 100, B 20, T 5, Cb = Cw = 1: KB = T/2, BM = B²/12T, TPC = A ρ / 100.
