@@ -65,6 +65,7 @@ import { NAVTEX_DRILLS } from './gmdss/navtex.js';
 import { createNavtexPanel } from './gmdss/navtex-panel.js';
 import { DSC_DRILLS } from './gmdss/dsc.js';
 import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
+import { BERTH_DRILLS, BERTH_AREAS } from './berthing.js';
 import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
 import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
@@ -74,7 +75,7 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 
-export const APP_VERSION = '0.70.0';
+export const APP_VERSION = '0.72.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -251,6 +252,7 @@ function buildSetup() {
   f.elements.sar.innerHTML = Object.entries(SAR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.pilot.innerHTML = Object.entries(PILOT_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.anchor.innerHTML = Object.entries(ANCHOR_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.berth.innerHTML = Object.entries(BERTH_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.satc.innerHTML = Object.entries(SATC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.vts.innerHTML = Object.entries(VTS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.navtex.innerHTML = Object.entries(NAVTEX_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -288,6 +290,8 @@ function buildSetup() {
     for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
     // The VTS reports only where there is a VTS to report to.
     $('[data-vts-only]', f).hidden = play !== 'solo' || !VTS_AREAS.includes(f.elements.area.value);
+    // The berthing drill only where the chart has a berth.
+    $('[data-berth-only]', f).hidden = play !== 'solo' || !BERTH_AREAS.includes(f.elements.area.value);
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -368,7 +372,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
     ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -380,6 +384,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   const guideSh = session.anchorBerth ? Math.round(session.anchors.scopeGuide(session.anchorBerth.depth) / SHACKLE) : 6;
   app.anchorShackles = { port: guideSh, stbd: guideSh };
   $('#btn-anchors').setAttribute('aria-pressed', 'false');
+  app.tugOpen = false;
+  $('#btn-tugs').setAttribute('aria-pressed', 'false');
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
   sounderPanel(!!session.sounder?.drill);
@@ -447,7 +453,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#result').close?.();
   buildTelegraph();
   if (session.anchorDrillNote) status(session.anchorDrillNote, 'warning');
-  else status(`${area.label}: ${area.scenario.objective ?? ''}`);
+  else if (session.berthDrillNote) status(session.berthDrillNote, 'warning');
+  else status(`${area.label}: ${session.berthing?.objective() ?? area.scenario.objective ?? ''}`);
   // What the bridge does from here is logged, for a rewind (js/rewind.js): a single-player run's only.
   if (!net && !session.familiarise) recordInputs(session);
   if (rewind && session.inputs) {
@@ -624,6 +631,69 @@ function anchorPanel(open) {
   readoutClock = 0;
 }
 
+/** Opens or closes the tugs and bow thruster panel. */
+function tugPanel(open) {
+  app.tugOpen = open;
+  $('#btn-tugs').setAttribute('aria-pressed', String(open));
+  readoutClock = 0;
+}
+
+/** The panel's orders to a tug: [order, power, label], in its rows of four. */
+const TUG_ORDERS = Object.freeze([['pull', 0.5, 'Pull ½'], ['pull', 1, 'Pull full'], ['push', 0.5, 'Push ½'], ['push', 1, 'Push full'],
+  ['fast', 1, 'Make fast'], ['stop', 1, 'Stop'], ['letgo', 1, 'Let go']]);
+const TUG_STATES = Object.freeze({ standby: 'Standing by', 'making fast': 'Making fast', fast: 'Fast', 'letting go': 'Letting go' });
+
+/** An order to a tug (js/tugs.js), in SMCP on the VHF. */
+function tugOrder(id, kind, power) {
+  const s = app.session;
+  if (!s) return;
+  if (s.result) { status('The run is over: Debrief to review it, Run again or New session.', 'warning'); return; }
+  const r = s.tugs.order(id, kind, power);
+  if (!r.ok) status(`${r.why}.`, 'warning');
+  readoutClock = 0;
+}
+
+/** The bow thruster a step (a quarter) to port (−) or starboard (+); 0 stops it. */
+function thrusterStep(step) {
+  const s = app.session;
+  if (!s || s.result) return;
+  s.setThruster(step === 0 ? 0 : Math.round(((s.own.thruster ?? 0) + step) * 4) / 4);
+  readoutClock = 0;
+}
+
+const thrusterWords = (v) => (v === 0 ? 'Stop' : `${Math.round(Math.abs(v) * 100)}% ${v < 0 ? 'port' : 'stbd'}`);
+
+/** The tugs panel: the bow thruster, each tug's state and the orders she can take, the last word on the VHF. */
+function paintTugs(s) {
+  const blk = readout('tug-block'), show = !!app.tugOpen;
+  if (blk.hidden === show) blk.hidden = !show;
+  if (!show) return;
+  const put = (id, text) => { const el = readout(id); if (el.textContent !== text) el.textContent = text; };
+  const v = s.own.thruster ?? 0, slider = readout('tug-thruster'), words = thrusterWords(v);
+  if (document.activeElement !== slider && Number(slider.value) !== v) slider.value = String(v);
+  if (slider.getAttribute('aria-valuetext') !== words) slider.setAttribute('aria-valuetext', words);
+  put('tug-thruster-out', words);
+  const rows = readout('tug-rows'), tugs = s.tugs.tugs, key = tugs.map((t) => `${t.id}:${t.side}`).join();
+  if (rows.dataset.key !== key) {
+    rows.dataset.key = key;
+    rows.innerHTML = tugs.map((t) => `<div class="tug-row" data-tug="${t.id}"><div class="tug-row-head"><b>${esc(t.name)}</b><span data-tug-state></span></div>`
+      + `<div class="anchor-buttons tug-orders">${TUG_ORDERS.map(([k, p, label]) => `<button type="button" data-tug-order="${k}" data-power="${p}">${label}</button>`).join('')}</div></div>`).join('');
+  }
+  readout('tug-none').hidden = tugs.length > 0;
+  for (const t of tugs) {
+    const row = rows.querySelector(`[data-tug="${t.id}"]`), el = row.querySelector('[data-tug-state]');
+    const text = `${t.side === 'port' ? 'Port' : 'Stbd'} · ${TUG_STATES[t.status]}${t.mode && t.power > 0 ? ` · ${t.mode === 'push' ? 'pushing' : 'pulling'} ${Math.round(t.power * 100)}%` : ''}`;
+    if (el.textContent !== text) el.textContent = text;
+    const fast = t.status === 'fast';
+    const can = { fast: t.status === 'standby', pull: fast, push: fast, stop: fast, letgo: fast || t.status === 'making fast' };
+    for (const b of row.querySelectorAll('[data-tug-order]')) {
+      const off = !!s.result || !can[b.dataset.tugOrder];
+      if (b.disabled !== off) b.disabled = off;
+    }
+  }
+  put('tug-report', s.record.events.findLast((e) => e.id?.startsWith('tug-'))?.text ?? '');
+}
+
 /** The cable to pay out to, per anchor: one shackle more or less (the order goes to the forecastle at once when the anchor is down). */
 function anchorTarget(delta) {
   const s = app.session;
@@ -716,7 +786,7 @@ function coach(s, list) {
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
-    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, anchors: s.anchors, anchorBerth: s.anchorBerth,
+    ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, berthing: s.berthing, anchors: s.anchors, anchorBerth: s.anchorBerth,
     fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
   });
   if (!hint) return;
@@ -865,6 +935,17 @@ function bindConning() {
   $('#btn-mob').addEventListener('click', () => mobMark());
   $('#btn-boat').addEventListener('click', () => launchBoat());
   $('#btn-anchors').addEventListener('click', () => anchorPanel(!app.anchorOpen));
+  $('#btn-tugs').addEventListener('click', () => tugPanel(!app.tugOpen));
+  $('#tug-close').addEventListener('click', () => tugPanel(false));
+  $('#tug-block').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-tug-order]');
+    if (b) tugOrder(b.closest('[data-tug]').dataset.tug, b.dataset.tugOrder, Number(b.dataset.power));
+  });
+  $('#tug-thruster').addEventListener('input', (ev) => {
+    const s = app.session;
+    if (s && !s.result) s.setThruster(Number(ev.target.value));
+    readoutClock = 0;
+  });
   $('#btn-sounder').addEventListener('click', () => sounderPanel(!app.sounderOpen));
   $('#ro-depth').addEventListener('click', () => sounderPanel(true));
   $('#ro-depth').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); sounderPanel(true, { focus: true }); } });
@@ -1224,6 +1305,10 @@ function order(action, { fine = false, all = false } = {}) {
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
       case 'anchors': anchorPanel(!app.anchorOpen); break;
+      case 'tugs': tugPanel(!app.tugOpen); break;
+      case 'thrusterPort': thrusterStep(-0.25); break;
+      case 'thrusterStbd': thrusterStep(0.25); break;
+      case 'thrusterStop': thrusterStep(0); break;
       case 'sounder': sounderPanel(!app.sounderOpen); break;
       case 'anchorLetGo': anchorOrder('letGo'); break;
       case 'anchorHoldOn': anchorOrder('holdOn'); break;
@@ -1956,7 +2041,8 @@ function conditions(session, targets) {
     if (A.dragging || A.draggingNow || off > 0) out.push({ id: 'anchor-drag', level: 'warning', text: `Anchor watch: ${A.dragging || A.draggingNow ? 'the anchor is dragging' : 'the ship is outside her swinging circle'}${off > 0 ? `, ${Math.round(off)} m outside it` : ''}` });
   }
   if (A && Object.values(A.anchors).some((a) => a.stalled)) out.push({ id: 'anchor-windlass', level: 'caution', text: 'Windlass stalled: too much weight on the cable, ease it with the engine' });
-  if (k && k.net < KEEL_GUIDE.ukcM) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${k.ukc.toFixed(1)} m at the ${k.at}, ${k.net.toFixed(1)} m after the ${k.allowance.toFixed(1)} m wave allowance (exercise guide: ${KEEL_GUIDE.ukcM} m)` });
+  const ukcGuide = k?.guide ?? KEEL_GUIDE.ukcM;
+  if (k && k.net < ukcGuide) out.push({ id: 'ukc', level: 'alarm', text: `Under-keel clearance ${k.ukc.toFixed(1)} m at the ${k.at}, ${k.net.toFixed(1)} m after the ${k.allowance.toFixed(1)} m wave allowance (${ukcGuide === KEEL_GUIDE.ukcM ? 'exercise' : 'the port\'s'} guide: ${ukcGuide} m)` });
   if (k && k.fnh >= KEEL_GUIDE.fnhCaution && sen.stw > 2) {
     const level = k.fnh >= KEEL_GUIDE.fnhWarning ? 'warning' : 'caution';
     out.push({ id: 'squat', level, text: `Depth Froude number ${k.fnh.toFixed(2)}: squat ${k.squat.toFixed(1)} m and rising steeply, reduce speed (exercise guide: ${(level === 'warning' ? KEEL_GUIDE.fnhWarning : KEEL_GUIDE.fnhCaution).toFixed(1)})` });
@@ -2360,7 +2446,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); paintAnchors(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
   if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
@@ -2398,12 +2484,13 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'pilot', 'anchor', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
     if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
+    if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -3920,7 +4007,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.sarDrill?.state === 'recovered' ? (s.sarDrill.sc.persons === 1 ? 'Person recovered' : 'Survivors recovered') : s.anchorBerth ? 'Brought up at anchor' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'sar-lost' ? 'Search called off' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.sarDrill?.state === 'recovered' ? (s.sarDrill.sc.persons === 1 ? 'Person recovered' : 'Survivors recovered') : s.anchorBerth ? 'Brought up at anchor' : s.berthing ? 'Alongside' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'sar-lost' ? 'Search called off' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';

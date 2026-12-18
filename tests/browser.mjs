@@ -3019,6 +3019,41 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('berthing: the drill from a link, the tugs panel and the thruster keys, a tug made fast, alongside and the debrief', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&berth=drill`);
+    await ready(page);
+    assert.match(await page.evaluate(() => bridge3d.session.record.events.find((e) => /^Berth her/.test(e.text))?.text ?? ''), /^Berth her port side to at Haydarpaşa/);
+    await page.keyboard.press('i');
+    await page.waitForSelector('#tug-block:not([hidden])', { timeout: T(5000) });
+    assert.equal(await page.locator('#tug-rows [data-tug]').count(), 2);
+    assert.equal(await page.locator('#tug-rows [data-tug="fore"] [data-tug-order="push"]:disabled').count(), 2, 'no push before she is fast');
+    await page.click('#tug-rows [data-tug="fore"] [data-tug-order="fast"]');
+    await page.waitForFunction(() => /make fast on the starboard bow/.test(document.querySelector('#tug-report')?.textContent ?? ''), null, { timeout: T(10000) });
+    await page.keyboard.press('z');
+    await page.keyboard.press('z');
+    await page.waitForFunction(() => document.querySelector('#tug-thruster-out')?.textContent === '50% port', null, { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.session.own.thruster), -0.5);
+    await page.keyboard.press('c');
+    await page.keyboard.press('c');
+    await page.waitForFunction(() => document.querySelector('#tug-thruster-out')?.textContent === 'Stop', null, { timeout: T(5000) });
+    // Laid alongside, port side to and stopped: the drill is over after the guide's minute.
+    await page.evaluate(() => {
+      const s = bridge3d.session, [ae, an, be, bn] = s.area.chart.berths[0].quay, L = Math.hypot(be - ae, bn - an);
+      const ue = (be - ae) / L, un = (bn - an) / L, off = 1.7 + s.own.spec.B / 2;
+      s.traffic.ships.length = 0;
+      Object.assign(s.own, { heading: (Math.atan2(ue, un) * 180 / Math.PI + 360) % 360, e: ae + ue * L / 2 + un * off, n: an + un * L / 2 - ue * off, speed: 0, rot: 0, drift: [0, 0] });
+      s.setTelegraph(0); s.own.engine = 0; s.own.env.windKn = 0;
+      const end = s.time + 300;
+      while (!s.result && s.time < end) s.step();
+    });
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.textContent('#result-title'), 'Alongside');
+    for (const id of ['berth-fast', 'berth-time', 'berth-tugs', 'berth-thruster']) assert.ok(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), id);
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="berth-fast"]', 'data-pass'), 'true');
+    assert.equal(await page.locator('#criteria tr[data-crit="done"]').count(), 0);
+    await page.keyboard.press('Escape');
+  });
+
   await step('echo sounder: the setup drill from a link, the drawer, the controls, the echogram and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&sounder=drill`);
     await ready(page);

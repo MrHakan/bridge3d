@@ -572,6 +572,39 @@ choosing the anchoring drill turns the man overboard drill off.
   anchor holding, and not while someone is in the water. These are this
   exercise's guides.
 
+## Berthing: tugs and the bow thruster
+
+Choose **Berthing: Alongside** in the setup (or `&berth=drill` in a link) at
+Istanbul, Dover or Gibraltar, the areas whose charts have a berth. She starts
+1 400 m out from the berth's turning basin (at Dover and Gibraltar at the outer
+end of its channel), heading in at dead slow, and the ECDIS has the way in as
+her route. The briefing gives the berth and the side to the quay: lay her
+there, on the fenders under 0.15 m/s across, parallel to the quay, and stopped
+for a minute. A berth that does not take her (her draught or her length) says
+so, and the run has no drill. One drill a run: berthing turns the others off.
+
+![Bridge layout in Haydarpaşa's turning basin: two tugs fast on the starboard side pushing at half, the bow thruster at 25% to port, and the berth with its dredged pocket on the ECDIS](docs/readme/berthing-tugs.webp)
+*Coming onto the quay at Haydarpaşa: both tugs pushing at half, the bow thruster to port.*
+
+- **Tugs** (`js/tugs.js`). Ships of 150 m and over are given a forward and an
+  after tug, ships from 100 m an after tug only, on the side away from the
+  quay. Their bollard pull is from her displacement: 15 t for a coaster, 60 t
+  for the container ship, 80 t for a loaded tanker. **Tugs** in the app bar
+  (key I) opens the panel: for each tug **Make fast**, **Push** or **Pull** at
+  half or full, **Stop** and **Let go**. A tug answers after a few seconds,
+  takes two minutes to make her line fast, and builds her pull up slowly. Her
+  pull fades as the ship gathers way. Each order goes into the record as the
+  SMCP phrase ("Forward tug, make fast on the starboard bow.") with the tug's
+  answer.
+- **Bow thruster.** The panel's slider, or Z and C for a quarter to port or
+  to starboard. It only works at low speed: at 4 kn it has almost no effect.
+- **Debrief.** Her first landing (speed across and along the quay, angle to
+  it), alongside on the side briefed, the time from the start (guide: 40
+  minutes), whether every tug was fast before she landed (and how many orders
+  were given) and how long the thruster ran. In a berth's dredged water the
+  under-keel clearance guide is the port's, a tenth of her draught, not the
+  exercise's 2 m.
+
 ## Targets
 
 Two sensors, kept apart as on a real bridge:
@@ -1144,7 +1177,7 @@ channel and the charted depth where there is one. Dover and the Singapore
 Strait have the most of them; the Turkish Straits have none charted in OSM.
 
 Istanbul (Haydarpaşa), Dover (the Eastern Docks) and Gibraltar (the South Mole)
-each have an exercise berth (`js/berths.js`), for the tug escort to come: a
+each have an exercise berth (`js/berths.js`), for the berthing drill (see Berthing): a
 quay on the charted coastline, its bollards numbered from one end, the depth
 kept alongside, a turning basin and, at Dover and Gibraltar, a channel in from
 open water. The model's seabed is shallow against the coast, so the pocket off
@@ -1310,6 +1343,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |
+| `js/tugs.js` | The tugs on her: bollard pull from her displacement, the master's orders in SMCP, their lines and pull as forces (no DOM) |
+| `js/berthing.js` | The berthing drill: her start on the way in, the tugs she is given, alongside and stopped, the debrief rows (no DOM) |
 | `js/ecdis.js`, `js/chart/*` | ECDIS station, S-52 rules, chart renderer, projection, contour builder |
 | `js/radar.js` | Radar echo model and PPI |
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
@@ -1336,6 +1371,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship, this release).
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill (in progress: then a ship constrained by her draught in a busy TSS, scripted crossings, a chart start screen and GMDSS).
+17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill (in progress: the quay and the tugs in 3D, a trainee on the tug in multiplayer).
 
 ## License
 
