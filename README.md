@@ -38,6 +38,12 @@ exercise goes through the site's netplay (see *Multiplayer*).
 
 *Window at night and the radar on the Istanbul Strait.*
 
+<p>
+  <img src="docs/readme/scamin.webp" width="70%" alt="The ECDIS at 12 NM on the Istanbul Strait drawn twice: on the left with SCAMIN on, the strait with only its fairway and a few buoys; on the right with SCAMIN off, every lateral buoy, beacon and light sector along it">
+</p>
+
+*SCAMIN at 12 NM: on (left), the buoys, beacons and light sectors whose scale is larger leave the chart; off (right), all of them.*
+
 ![S-52 Day ECDIS on the Istanbul Strait with the monitored lane route, sensor boxes and a selected AIS target](docs/readme/stations-ecdis.webp)
 *ECDIS (S-52 Day) on the Istanbul Strait with route monitoring.*
 
