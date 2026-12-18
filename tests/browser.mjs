@@ -603,6 +603,20 @@ try {
     await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 40);
     assert.ok(await page.isVisible('#ecdis-panel [data-out="pick"]'));
     assert.match(await page.textContent('#ecdis-panel [data-out="pick"]'), /Depth area|Land area/);
+    // Haydarpaşa's berth: its quay picked gives its bollards and depth, the water off it is dredged to it.
+    const berthPick = async (off) => {
+      const at = await page.evaluate((off) => {
+        const e = bridge3d.ecdis, st = e.state, [ae, an, be, bn] = bridge3d.session.area.chart.berths[0].quay;
+        const L = Math.hypot(be - ae, bn - an), we = (bn - an) / L, wn = -(be - ae) / L;
+        st.follow = false; st.view.ce = (ae + be) / 2; st.view.cn = (an + bn) / 2; e.update(0);
+        return e.renderer.toScreen(st.view, st.view.ce + we * off, st.view.cn + wn * off);
+      }, off);
+      await page.mouse.click(box.x + at[0], box.y + at[1]);
+      return page.textContent('#ecdis-panel [data-out="pick"]');
+    };
+    assert.match(await berthPick(0), /Berth.*Haydarpaşa.*bollards 1–\d+; 12 m alongside/s);
+    assert.match(await berthPick(40), /Dredged area.*dredged to 12 m.*about 12\.0 m here/s);
+    await page.click('#ecdis-panel [data-act="centre"]');
     await page.click('#ecdis-panel [data-act="charts"]');
     await page.selectOption('#ecdis-panel select[name="safetyContour"]', '30');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour), 30);
