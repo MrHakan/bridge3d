@@ -120,7 +120,7 @@ the bow, 10° either side.
 Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
 zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
 (advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
-turn and stop. Her own ship rides the sea the 3D window draws: she heaves on the mean height of the
+turn and stop. She can run them herself too (see Sea trials). Her own ship rides the sea the 3D window draws: she heaves on the mean height of the
 sea along her length and across her beam (a long ship rides through waves a small craft rides over),
 pitches with its slope along her, and rolls at her natural period from the loading's GM (IS Code
 2008, 2.3.4: T = 2 C B / √GM), driven by the slope across her and damped. A ship in ballast, stiffer,
@@ -174,6 +174,7 @@ are lengthened to 30 m, their height kept.
 | [ ] | Time warp ×1 – ×16 |
 | Q E | Look 15° left / right |
 | B | Binoculars |
+| . | Identify the vessel in the middle of the binoculars (the Identify drill) |
 | 1 2 3 4 5 | Bridge / ECDIS / Radar / Window / Instructor layout |
 
 These are the defaults. **Change keys and controller…** in the keys sheet
@@ -863,6 +864,99 @@ check within 15 minutes, and the gyro left within 0.2° of true. The sun is
 NOAA's low-precision solar position, well under 0.01° in azimuth;
 refraction lifts the sun but does not move its azimuth.
 
+## Celestial navigation
+
+Choose **Celestial navigation: Sun** or **Stars** in the setup (or `&celestial=sun` / `&celestial=stars`
+in a link; solo, on the Mediterranean's open sea, where the horizon is clear all round). The GNSS is lost
+and her DR is 3–8 miles out, as after a day on it: the ECDIS runs on dead reckoning. Find her by the sky.
+
+![The sextant's telescope at evening twilight: the star brought down to the horizon in the silvered half](docs/readme/celestial-stars.webp)
+
+- **Index error.** Raise the **Sextant** on the horizon and bring the reflected horizon into line with the
+  horizon itself on the arc and the micrometer drum. The reading is the index error, ON or OFF the arc.
+- **Sights.** Pick a body: the list gives its altitude and azimuth from the DR, brightest first. The
+  telescope turns to its bearing with the arc set near its altitude; bring the image (the sun's lower or
+  upper limb, or the star) down to the horizon and **Mark**. The chronometer gives the UTC.
+- **Sun.** The run starts two and a half to three and a half hours before noon: a morning sight, then
+  the sun on the meridian. **Noon latitude** takes the highest sight. **Fix** runs the morning line up to
+  noon by her DR.
+- **Stars.** The run starts with the sun 4° under the horizon; the stars come out as it goes down, and
+  the horizon is lost by the end of nautical twilight. Take three or more, spread round the sky.
+- **Fix** works each sight from the DR by the intercept method (Hs to Ho with the index error, the dip
+  for her height of eye, refraction, the semi-diameter and parallax) and cuts the position lines.
+  **Plot on the ECDIS** draws the lines and the fix, and dead reckoning goes on from it.
+
+The sky is the almanac's for the run's date and UTC at her position: the sun, the moon, the planets
+and 58 navigational stars, ported from the compass error calculator in
+[SHIP-STUFF](https://github.com/MrHakan/SHIP-STUFF). Without the 3D window the horizon glass is
+told in words. A sextant (made with Meshy AI) lies on the chart table. The debrief grades the index
+error (within 0.3′), the sights and the fix (within 2 miles of her).
+
+![Three star sights worked and the fix plotted on the ECDIS, dead reckoning from it](docs/readme/celestial-fix.webp)
+
+![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
+
+## Identify the vessels you see
+
+Choose **Identify: On** in the setup (or `&identify=on` in a link; solo, with the traffic, by day, at
+night or in fog; not with another drill's panel). A few vessels of the statuses an examiner asks about
+join the traffic round her, made as the traffic makes its own: a trawler and a vessel fishing, a vessel
+not under command, one restricted in her ability to manoeuvre, a tug towing, a pilot vessel on duty, a
+ship at anchor, one constrained by her draught, a yacht under sail and power-driven vessels over and
+under 50 m. The small craft are nearer, for their short-range lights.
+
+![At night through the binoculars: a pilot vessel's white over red, the Identify panel asking what she is and which side of her is seen](docs/readme/identify-night.webp)
+
+- **By sight.** Raise the **Binoculars** (B) and bring a vessel to the middle of the field. When she is
+  in sight (her lights in their arcs and Rule 22 ranges at night, her hull and shapes within 4 miles by
+  day, inside the visibility) the field shows **IDENTIFY**: press **.** or **Identify** in the panel.
+  Say what she is and, when her lights or hull show it, which side of her you see: head-on, her
+  starboard side, her port side or her stern. At night she reads the lights, by day the shapes.
+- **By ear.** In restricted visibility the fog signals heard (Rule 35) are listed with where they came
+  from: say what each one means, without the binoculars.
+- **The answer** is checked against what she is and what she shows from where you are: from right astern
+  a power-driven vessel, a sailing vessel and a tow all show one white light, and any of them is right.
+  The panel says right or wrong and why, with the rule from the rules data ("Red over white all-round,
+  in a vertical line; …: a vessel engaged in fishing, other than trawling, Rule 26(c)"). Each vessel is
+  answered once and listed.
+
+Without the 3D window, pick a vessel in sight from the panel's list (or on the radar or the ECDIS) and
+read her lights or shapes in words. The debrief counts, by lights or shapes and by sound, the vessels
+identified right, wrong and in sight but not tried (guide: three or more, 75% right).
+
+## Sea trials
+
+Choose **Sea trials: On** in the setup (or `&trials=on` in a link; solo
+only), for any own ship and either hull model. She starts in the open ocean,
+in deep, calm water with no wind or traffic, already at full ahead: her test
+speed. Pick a trial on the Sea trials panel and run it as MSC/Circ.1053 says:
+
+- **Approach.** Full ahead, steady on a heading with the least helm, for at
+  least two minutes. The panel counts it; any trial started sooner is
+  reported "not steady on the approach".
+- **Turning circle**, to port or starboard. Hard over, the engine left
+  alone, until she has turned 360°: the advance and the transfer at 90°,
+  the tactical diameter at 180°, and the times.
+- **Zig-zag 10°/10° and 20°/20°.** The rudder to starboard; as her heading
+  comes the angle off the base course, the panel calls "Execute now" and
+  you shift the rudder to the other side, until the second overshoot. It
+  measures the first and second overshoots and how far she runs until her
+  heading has changed by the angle (the initial turning ability).
+- **Crash stop.** Full astern from full ahead, the helm amidships, until she
+  is stopped in the water: the track reach, the head reach and the time.
+
+You give every order on the real helm and telegraph. An order more than 5
+seconds late or wrong (the side, the angle, the engine) is reported and
+the trial is not passed. The panel draws her track (a zig-zag as heading
+against time) and sets the figures against MSC.137(76) 5.3 and her
+wheelhouse poster: advance 4.5 L, tactical diameter 5 L, 2.5 L run by 10°
+of heading change on 10° of rudder, the 10°/10° overshoots by L/V (10° to
+20°, then 25° to 40°), the 20°/20° first overshoot 25°, and track reach 15
+L (the Administration may allow up to 20 L for large displacement). The
+standards apply from 100 m; for smaller craft the figures are for
+reference. The debrief lists each trial run. The meters are the ones the
+tests' sea trials use.
+
 ## Taking over the watch
 
 Choose **Watch handover: On** in the setup (or `&handover=on` in a link;
@@ -911,6 +1005,38 @@ gets the steering gear's controls under the helm.
 
 The debrief grades the runs, the controls, the call and whether the report
 matches the gear. The slow pump's figure is this exercise's.
+
+## Emergency steering drill
+
+SOLAS V/26.4 asks for an emergency steering drill at least once every three
+months: direct control within the steering gear compartment, the communications
+procedure with the bridge and, where fitted, the alternative power supply.
+V/26.6 asks for its date and details to be recorded. Choose **Emergency
+steering: On** in the setup (or `&emsteer=drill` in a link; solo only). Some
+minutes into the run the bridge loses its steering: HAND, AUTO and NFU no longer
+move the rudder, which stays where it was. The **Emergency steering** panel
+shows the steering gear room: its rudder angle indicator, the gyro repeater
+aft, the two power units and the change-over switch.
+
+- **First.** **Note time**, **Announce** (the master and the engine room), and
+  try the **Other system** and NFU.
+- **Send aft.** A man is on station a minute or two later, changes over to local
+  control and reports ready by telephone.
+- **Orders.** Pick a helm order (**Starboard ten**, **Midships**, **Steer**
+  a course…) and **Order**. He repeats it back a few seconds later, the rudder
+  goes to it at the pumps' rate, and he reports the rudder when it is there. A
+  course he steers by the gyro repeater. Now and then the line loses an order
+  (nothing comes back) or he asks for it again: give it again. He also runs
+  No. 2 power unit on the emergency supply when told.
+- **Back.** The engine room finds the fault after a while, or once she has been
+  steered from aft for some minutes. Order the change-over to bridge control,
+  try HAND and AUTO, then **Log the drill**.
+
+Keep her clear of the traffic all the while. The debrief grades the time noted
+and announced, the other system tried before sending aft, the man sent within
+3 min, the orders repeated back (any not given again within 20 s), the power
+supply tried, and bridge control, HAND, AUTO and the log; her track and the
+closest ship are for information. The times are this exercise's.
 
 ## Echo sounder
 
@@ -1197,10 +1323,33 @@ trainee on her own bridge and every ship in the others' traffic.
   reports to the master (*Report target* reads out the target picked).
   Everyone aboard can *Say* a word on the bridge. `?crew=helm` or `?crew=oow` on
   an invite link picks the place.
+- **Changing places in the muster.** Until the exercise starts, *Your place* in
+  the muster changes where you are: your ship's type, loading or name, or
+  *Helmsman aboard …* / *Officer of the watch aboard …* any ship with a person on
+  her bridge (the instructor's too), and back to a ship of your own if a seat is
+  free. A ship whose crew is aboard keeps her master until they leave. The
+  instructor changes his own ship there, and the traffic, visibility, sea, rain
+  and light under *Conditions*: every station's muster shows the new brief.
+- **Ready, and a word in the muster.** Each station presses *I am ready* when
+  she is (and again to take it back); the roster's *Ready* column shows the
+  master and each of her crew. A station whose place changes loses her mark.
+  The instructor can always start: his button says how many are not ready yet,
+  *Start exercise (2 not ready)*. Under the roster any station can say one line
+  of up to 140 characters to everyone in the muster, under her ship's name; the
+  last 30 lines are kept, and none once the exercise starts (the run has its own
+  radio).
+- **The instructor's hand.** *Arrange* on a trainee's row in the roster opens
+  her ship's stations (her master and her crew): *Move her* gives one of them
+  another place, the same choices she has herself, and she is told so. *Send
+  her out* takes her out of the exercise: she is told why and goes back to her
+  set-up, and neither her link nor a reload gets her back in until the
+  instructor presses *Let her back*. *Lock the places* keeps every trainee in
+  the place she has (her muster says so); the instructor can still move them.
 - **Open lobbies.** The instructor of an Internet exercise can tick *List it in
   the site's open lobbies* in the muster: the exercise shows on the open lobby
   list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's
   ship's name, with its area, until it starts, fills or the instructor leaves.
+  A new name for his ship in the muster shows there at once.
   *Join* there opens this page in the site's games window on that exercise.
 - **One exercise.** The instructor's station runs the traffic and the clock:
   pause and time warp are the instructor's, and the instructor's station judges
@@ -1579,8 +1728,15 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed, a wandering gyro; the steering pumps; the ECDIS position (no DOM) |
 | `js/compass-error.js` | The compass error by the sun's azimuth: the sun from the date, the time and her position, the gyro's steady error, the bearings, the compass error book, the correction and the debrief rows (no DOM) |
+| `js/almanac.js` | The sky for a date and UTC: the sun, the moon, the planets and 58 navigational stars (GHA, declination, magnitude), ported from SHIP-STUFF's compass error calculator |
+| `js/celestial.js` | Sight reduction: altitude and azimuth, the sextant altitude corrections (index error, dip, refraction, semi-diameter, parallax), the intercept, position lines run up, the fix and the noon latitude |
+| `js/celestial-drill.js` | The celestial navigation drill: the GNSS lost and her DR out, the run's time for the sky, the sextant's arc and its index error, the sights, the fix, the ECDIS plot and the debrief rows |
+| `js/sextant3d.js` | The sextant on the chart table in the celestial navigation drill |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
+| `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
+| `js/emergency-steering.js` | The emergency steering drill: the bridge's steering lost, the man sent aft, local control, helm orders by telephone repeated back, the fault cleared, bridge control again, the log and the debrief rows (no DOM) |
+| `js/identify.js` | Identifying the vessels in sight: the statuses joined to the traffic, what is seen of a vessel (her lights in their arcs and ranges, her shapes, the side of her), the answers by sight and by her fog signal, and the debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |

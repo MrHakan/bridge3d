@@ -835,6 +835,7 @@ export function createChartRenderer(canvas) {
       }
     }
     if (st.mob) drawMobMark(st.mob, st.own, P, ws);
+    if (st.celestial) drawCelestial(st.celestial, P, ws);
     if (st.anchor) drawAnchor(st.anchor, P, ws);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
@@ -1573,6 +1574,33 @@ export function createChartRenderer(canvas) {
   }
 
   /** The MOB mark: a ringed cross with its label, and a dashed line to it from own ship. */
+  /**
+   * Celestial navigation (js/celestial-drill.js): each sight's position line, 4 nm either side of its
+   * intercept's foot square to the body's azimuth and named for it, and the fix they gave (a circle round a dot).
+   */
+  function drawCelestial(cel, P, ws) {
+    const half = 4 * 1852;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = P.UINFO ?? P.CHMGD;
+    ctx.lineWidth = 1.5;
+    ctx.font = '11px ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    for (const l of cel.lines) {
+      const z = l.zn * Math.PI / 180, ue = Math.cos(z), un = -Math.sin(z);
+      const [ax, ay] = ws(l.e - ue * half, l.n - un * half), [bx, by] = ws(l.e + ue * half, l.n + un * half);
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.textAlign = 'left';
+      ctx.fillText(l.label, bx + 4, by);
+    }
+    const [x, y] = ws(cel.fix.e, cel.fix.n);
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.fillText(cel.fix.label, x + 12, y - 10);
+    ctx.restore();
+  }
+
   function drawMobMark(mob, own, P, ws) {
     const [x, y] = ws(mob.e, mob.n);
     ctx.save();

@@ -19,6 +19,9 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
   const used = { mmsi: new Set(), call: new Set(), name: new Set() };
   const barred = new Set();   // peers the referee took off their ship
   const barredHashes = new Set();   // and the rejoin hashes they held: a reload does not get round it
+  // Peers and rejoin hashes the instructor sent out of the exercise in the muster: peer → { text, hash },
+  // hash → text (a peer found out by her hash keeps it, so letting the hash back lets her back too).
+  const sentOut = new Map(), sentOutHashes = new Map();
   let botClock = 0;
 
   /** A trainee takes the seat's ship (her own back, or one the host was steering). */
@@ -39,10 +42,15 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     do mmsi = mid * 1e6 + Math.floor(rng() * 1e6); while (used.mmsi.has(mmsi));
     let call;
     do call = `TC${LETTERS[Math.floor(rng() * 26)]}${LETTERS[Math.floor(rng() * 26)]}${Math.floor(rng() * 10)}`; while (used.call.has(call));
-    let name = aisText(wanted || '') || `TRAINEE ${seat + 1}`;
-    for (let n = 2; used.name.has(name); n++) name = `${aisText(wanted || `TRAINEE ${seat + 1}`, 17)} ${n}`;
+    const name = nameFor(seat, wanted);
     used.mmsi.add(mmsi); used.call.add(call); used.name.add(name);
     return { mmsi, call, name };
+  }
+  /** Her ship's name as she wants it, made one of a kind (a number after it). */
+  function nameFor(seat, wanted) {
+    let name = aisText(wanted || '') || `TRAINEE ${seat + 1}`;
+    for (let n = 2; used.name.has(name); n++) name = `${aisText(wanted || `TRAINEE ${seat + 1}`, 17)} ${n}`;
+    return name;
   }
 
   const api = {
@@ -50,8 +58,27 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     get(seat) { return seats[seat] ?? null; },
     byPeer(peer) { return peer == null ? null : seats.find((x) => x.peer === peer && x.state !== 'free') ?? null; },
     byId(id) { return seats.find((x) => x.id === id) ?? null; },
-    /** Whether the referee took this peer off her ship (she gets no other). */
-    barred: (peer) => barred.has(peer),
+    /** Whether the referee took this peer off her ship (she gets no other), or the instructor sent her out. */
+    barred: (peer) => barred.has(peer) || sentOut.has(peer),
+    /**
+     * In the muster the instructor sends a station out of the exercise: her link (`peer`) and the rejoin
+     * hash she holds (`hash`, a reload's proof of it) get no place in it until he lets her back (`letBack`).
+     * `text`: what she is told when she comes back.
+     */
+    sendOut(peer, hash, text) {
+      if (peer != null) sentOut.set(peer, { text, hash: hash ?? null });
+      if (hash) sentOutHashes.set(hash, text);
+    },
+    letBack(peer, hash) {
+      sentOut.delete(peer);
+      if (!hash) return;
+      sentOutHashes.delete(hash);
+      for (const [p, x] of sentOut) if (x.hash === hash) sentOut.delete(p);
+    },
+    /** What a station sent out is told (her link's, or the rejoin hash `hash` she proves), or null. */
+    whyOut(peer, hash = null) { return sentOut.get(peer)?.text ?? (hash ? sentOutHashes.get(hash) : undefined) ?? null; },
+    /** Whether any rejoin hash is sent out: a station that proves one is checked before she has a place. */
+    get anySentOut() { return sentOutHashes.size > 0; },
     /**
      * Seats a peer. In order: her seat if she has one; the seat she dropped from, when the same link
      * comes back; a free seat; and in a full exercise the ship the host has steered longest (once her
@@ -60,7 +87,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
      * `ship` and `loading` are the set-up's ids; `name` her ship's name.
      */
     claim(peer, { ship = 'container', loading = 'loaded', name = '', rejoinHash = null } = {}, role = 'ship') {
-      if (peer == null || barred.has(peer)) return null;
+      if (peer == null || api.barred(peer)) return null;
       const mine = api.byPeer(peer);
       if (mine) return mine;
       const back = seats.find((x) => x.state === 'bot' && x.lastPeer === peer);
@@ -83,6 +110,18 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     taken() {
       const open = (max - seats.length) + seats.filter((x) => x.state === 'free' || takeable(x)).length;
       return Math.max(0, max - open);
+    },
+    /**
+     * In the muster: her ship changed, its type, loading or name (her MMSI and call sign kept). `ship` and
+     * `loading` the set-up's ids.
+     */
+    update(s, { ship = s.ship, loading = s.loading, name = '' } = {}) {
+      used.name.delete(s.name);
+      s.ship = ship;
+      s.loading = loading;
+      s.name = nameFor(s.seat, name);
+      used.name.add(s.name);
+      return s;
     },
     /** A trainee leaves the muster, before the exercise: her seat is free for the next. */
     leave(peer) {
@@ -115,8 +154,9 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
      * take), or null.
      */
     rejoin(peer, hash, nextHash) {
-      if (peer == null || barred.has(peer) || !hash) return null;
+      if (peer == null || api.barred(peer) || !hash) return null;
       if (barredHashes.has(hash)) { barred.add(peer); return null; }
+      if (sentOutHashes.has(hash)) { sentOut.set(peer, { text: sentOutHashes.get(hash), hash }); return null; }
       const s = seats.find((x) => x.state !== 'free' && x.rejoinHash && x.rejoinHash === hash);
       if (!s || s.state === 'out') return s ?? null;
       return take(s, peer, nextHash);
@@ -129,7 +169,7 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
      * Null if none.
      */
     reclaim(peer, { steered = true } = {}) {
-      if (peer == null || barred.has(peer) || api.byPeer(peer)) return null;
+      if (peer == null || api.barred(peer) || api.byPeer(peer)) return null;
       const s = seats.find((x) => (x.state === 'bot' || x.state === 'out') && x.lastPeer === peer);
       if (!s) return null;
       if (s.state === 'bot') return steered ? take(s, peer, s.rejoinHash) : null;

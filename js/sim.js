@@ -31,6 +31,10 @@ import { createFaults } from './faults.js';
 import { createSteerTest } from './steer-test.js';
 import { createHandover } from './handover.js';
 import { createCompassCheck } from './compass-error.js';
+import { createCelestialDrill, eyeHeight } from './celestial-drill.js';
+import { createSeaTrials, steadyAhead, TRIALS_GUIDE } from './sea-trials.js';
+import { createEmergencySteering } from './emergency-steering.js';
+import { createIdentifyDrill, identifyMix } from './identify.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { createBankWatch } from './bank.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
@@ -94,7 +98,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', handover: 'off', compass: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -267,16 +271,26 @@ export function createSession(area, opts = {}) {
     berthNote = !takes.ok ? `${berthOf.name} does not take her: ${takes.why}. No berthing drill in this run.`
       : !berthFrom ? `No way in to ${berthOf.name} with her draught. No berthing drill in this run.` : null;
   } else if (berthDrill) berthNote = `No berth on the ${area.label} chart. No berthing drill in this run.`;
-  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off', handover: 'off', compass: 'off' });
+  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', identify: 'off' });
   // The steering gear test (js/steer-test.js): solo, and she lies stopped for it.
   const steerDrill = o.steer === 'test' && !heli && !net && !o.familiarise;
   // Taking over the watch (js/handover.js): solo, under way; her start is as handed over, but for the one
   // thing that may not agree.
   // The compass error by the sun (js/compass-error.js): solo; it sets the run's time for the sun.
   const compassDrill = o.compass === 'sun' && !net && !o.familiarise;
-  const handover = createHandover({ drill: o.handover === 'on' && !steerDrill && !heli && !compassDrill && !net && !o.familiarise, night: o.daylight === 'night', rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
+  // Sea trials (js/sea-trials.js): solo, at full ahead with nobody about, in calm water.
+  const trialsDrill = o.trials === 'on' && !steerDrill && !heli && !compassDrill && !net && !o.familiarise;
+  // Celestial navigation (js/celestial-drill.js): solo, under way; it sets the run's time for the sky.
+  const celestialDrill = (o.celestial === 'sun' || o.celestial === 'stars') && !steerDrill && !heli && !compassDrill && !trialsDrill && !net && !o.familiarise;
+  // The emergency steering drill (js/emergency-steering.js): solo, under way (not with the steering gear test);
+  // its panel is the run's one drill panel (not with the compass error, the sea trials, celestial navigation or the handover).
+  const emsteerDrill = o.emsteer === 'drill' && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && o.handover !== 'on' && !net && !o.familiarise;
+  const handover = createHandover({ drill: o.handover === 'on' && !steerDrill && !heli && !compassDrill && !celestialDrill && !trialsDrill && !net && !o.familiarise, night: o.daylight === 'night', rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
+  // Identifying the vessels in sight (js/identify.js): solo, with the traffic; its panel is the run's one drill
+  // panel (not with the compass error, the sea trials, celestial navigation, emergency steering or the handover).
+  const identifyDrill = o.identify === 'on' && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !net && !o.familiarise;
   const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
-  const own = createOwnShip(spec, steerDrill ? { ...start, telegraph: 0 } : heli ? { ...start, telegraph: 2 } : handover.start(start));
+  const own = createOwnShip(spec, steerDrill ? { ...start, telegraph: 0 } : trialsDrill ? { ...start, telegraph: TRIALS_GUIDE.ahead } : heli ? { ...start, telegraph: 2 } : handover.start(start));
   own.id = -1;
   own.status = dwr ? 'cbd' : 'underway';
   if (dwr) own.underwayStatus = own.status;
@@ -302,12 +316,15 @@ export function createSession(area, opts = {}) {
     isLand: (e, n) => scenario.isLand(e, n)
   };
   const rv = heli ? rendezvous(own, area) : null;
-  const windOn = scenario.leeway !== false;
+  // The trial ground has no wind on her at all, as on her poster's (js/poster.js): not even her own way's.
+  const windOn = scenario.leeway !== false && !trialsDrill;
   const windage = createWindage(spec, keel);
   // Her hull model (HULL_MODELS); `trial` makes a fresh one for a trial on a copy of her (the poster, the
   // stopping distance).
   const mmg = o.hull === 'mmg' && mmgApplies(spec) ? createMmg(spec, keel) : null;
   const hull = { model: mmg ? 'mmg' : 'steering', mmg, trial: mmg ? () => createMmg(spec, keel).step : null };
+  // Sea trials: no wind, and her approach run done before the run starts (her test speed, steady).
+  if (trialsDrill) { own.env.windKn = 0; steadyAhead(own, mmg ? mmg.step : stepOwnShip); }
   // The fenders of the area's berths against her (js/fenders.js): her mass across, with the water that moves with her.
   const fenders = createFenders(area.chart?.berths, spec, mmg ? mmg.coefficients.m + mmg.coefficients.my : keel.disp * 1000 * 1.8);
   // The tugs that may work on her (js/tugs.js), none until they are sent (`tugs.assign`).
@@ -332,6 +349,15 @@ export function createSession(area, opts = {}) {
   agents?.step(fleetT0, own, traffic, 1);
   // Familiarisation: the same ship in the same waters, with nobody else about and nothing scored.
   if (o.familiarise && !net) { traffic.ships.length = 0; traffic.step = () => {}; }
+  // Sea trials: the sea to herself.
+  if (trialsDrill) { traffic.ships.length = 0; traffic.step = () => {}; }
+  // Identifying the vessels in sight: a few of the statuses an examiner asks about join the traffic round her.
+  if (identifyDrill) {
+    identifyMix(traffic, own, {
+      rng: mulberry32((seed ^ 0x1de47) >>> 0), isLand: (e, n) => scenario.isLand(e, n), depthAt: seabed,
+      density: o.density, restricted: !!VISIBILITY[o.visibility]?.restricted
+    });
+  }
   // Two ships in sight under one name would read as one on AIS and in the alerts: a newcomer
   // whose name is taken gets another (the shared traffic draws names from a short list).
   const named = new WeakSet(), nameRng = mulberry32(seed ^ 0x5a3e);
@@ -611,9 +637,24 @@ export function createSession(area, opts = {}) {
   // joins under way (her session's time 0 lies there), so every station's clocks read alike.
   s.compass = createCompassCheck({ drill: compassDrill, rng: mulberry32((seed ^ 0x5a1e7) >>> 0), date0: o.date0 ?? new Date().toISOString().slice(0, 10), lat: lat0, lon: lon0 });
   s.faults.setGyro(s.compass.err, 0);
-  const gmdssUtc0 = s.compass.utc0 ?? (o.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0);
+  s.trials = createSeaTrials({ drill: trialsDrill, spec, model: hull.trial, testSpeed: own.speed, note: (at, text) => s.record.event(at, 'note', text) });
+  if (s.trials.drill) s.onRebase.push((T) => s.trials.rebase(T));
+  s.celestial = createCelestialDrill({
+    mode: celestialDrill ? o.celestial : 'off', rng: mulberry32((seed ^ 0xce1e5) >>> 0),
+    date0: o.date0 ?? new Date().toISOString().slice(0, 10), lat: lat0, lon: lon0, eyeM: eyeHeight(spec)
+  });
+  if (s.celestial.on) {
+    // The GNSS lost, and her DR some miles out (as after a day on it): the ECDIS on dead reckoning from there.
+    s.faults.inject('gnssLost');
+    s.faults.setFix(own.e + s.celestial.drOff.de * 1852, own.n + s.celestial.drOff.dn * 1852);
+  }
+  const gmdssUtc0 = s.compass.utc0 ?? s.celestial.utc0 ?? (o.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0);
   /** The run's start, seconds of the day UTC (the GMDSS clock): the VDR's and the bell book's times. */
   s.utc0 = gmdssUtc0;
+  // The emergency steering drill: the bridge's steering lost some minutes in, and steered from aft.
+  s.emsteer = createEmergencySteering({ drill: emsteerDrill, rng: mulberry32((seed ^ 0xe5e7e) >>> 0), utc0: s.utc0, record: s.familiarise ? null : s.record });
+  // Identifying the vessels in sight: the rules database's lights and shapes come with `useEntries` (the page's).
+  s.identify = createIdentifyDrill({ on: identifyDrill, night: o.daylight === 'night', record: s.familiarise ? null : s.record });
   // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
   const basinEgc = area.id === 'med' ? (() => {
     const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
@@ -798,6 +839,7 @@ export function createSession(area, opts = {}) {
     s.faults.mark();
     s.steering.step(dt);
     s.faults.before(dt);
+    s.trials.before(s.time, own, s.steering.mode);
     const anchored = s.anchors.anchors.port.state !== 'stowed' || s.anchors.anchors.stbd.state !== 'stowed';
     own.env.leeway = windOn && anchored;
     // The tugs: orders answered, their pull built up (js/tugs.js).
@@ -831,12 +873,15 @@ export function createSession(area, opts = {}) {
     const fl = s.faults;
     s.handover.step(s.time + dt, s);
     s.steerTest.step(s.time + dt, { rudder: own.rudder ?? 0, pumps: fl.pumps, mode: s.steering.mode, held: !!fl.jam || fl.power !== 'main' || (!!fl.steering && s.steering.mode !== 'nfu') });
+    s.trials.step(s.time + dt, own, s.steering.mode);
+    s.emsteer.step(s.time + dt, { faults: fl, own, steering: s.steering, ships: traffic.ships, dt });
     s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
     // At anchor she shows the anchor lights and ball, and the traffic sees a vessel at anchor (Rule 30).
     const entry = colregEntryId(spec, own.status);
     if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
+    if (s.identify.on) s.identify.step(s.time + dt, s);
     s.dwr?.step(dt, own, s.time + dt);
     agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.

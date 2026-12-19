@@ -12,10 +12,14 @@ import {
   encodeWx, decodeWx, encodeWarp, decodeWarp, encodeWarpState, encodeSay, decodeSay, encodeVhf, decodeVhf, SETUP_CHOICES,
   encodeSound, decodeSound, encodeSig, decodeSig, BRIDGE_SIGNALS, seatId, seatOf as shipSeat, SEES_MAX_NM, MAX_SEATS, WALL_MAX_MS,
   encodeTalk, decodeTalk, encodeVoice, decodeVoice, encodeLamp, decodeLamp, encodeBeam, decodeBeam, encodeOrder, decodeOrder,
-  encodeSarPlan, decodeSarPlan, LINE_OPS, encodeLine, decodeLine, encodeTow, decodeTow
+  encodeSarPlan, decodeSarPlan, LINE_OPS, encodeLine, decodeLine, encodeTow, decodeTow, CREW_ROLES,
+  decodeReady, encodeReady, encodeChat, decodeChat, encodeMuster, decodeMuster, CHAT_KEEP
 } from './codec.js';
 import { createTowlines, TOWLINE_GUIDE, LINE_TEXT } from './towline.js';
 import { crewMay, CREW_TEXT } from './crew.js';
+
+/** A role with its article: a helmsman, an officer of the watch. */
+const an = (w) => `${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`;
 import { createSeats, SEAT_RESERVE_S } from './seats.js';
 import { createWorld, seatSpecSeed } from './world.js';
 import { createWireFrame, wireFrameFrom } from './frame.js';
@@ -55,6 +59,21 @@ const FULL_GAP_S = 2;
  * handed to a station waits longer for her first report (her chart loads first).
  */
 export const QUIET_S = 8, FIRST_REPORT_S = 90;
+/**
+ * In the muster the host tells every station how it stands (the places locked or not, the last line said)
+ * this often (s): one lost on the relays is made good, and a station missing a line asks for it.
+ */
+export const MUSTER_GAP_S = 5;
+/** A station's lines in the muster: this many at once, then one each CHAT_GAP_S (s). */
+export const CHAT_BURST = 3, CHAT_GAP_S = 1.5;
+/** A station's ready mark not yet on the roster is sent again this often (s), for at most READY_TRY_S. */
+const READY_GAP_S = 1.5, READY_TRY_S = 15;
+/** What a station the instructor sends out of the exercise is told (and again, if she comes back). */
+export const OUT_TEXT = 'The instructor has taken you out of this exercise.';
+/** The place the instructor locked in the muster: what a station that asks for another is told. */
+export const LOCKED_TEXT = 'The instructor has locked the places: yours stays as it is.';
+/** The most characters of the exercise's name the site's open lobby list shows. */
+const LIST_NAME_MAX = 16;
 /** The take again, to a station whose reports show she never had it: no more often than this (s). */
 const RETAKE_GAP_S = 2;
 /** A station's result again, until the host's roster says it has it: first after this (s), each gap twice the last up to the most. */
@@ -246,12 +265,27 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const wireSeats = () => seats.public().map((s) => ({
     ...s, ...(s.start ? { start: frame.out(s.start) } : {}), ...(debriefs.has(s.seat) && !regrade.has(s.seat) ? { debriefed: true } : {}),
     ...(s.state === 'out' && struck.has(s.seat) ? { hit: struck.get(s.seat) } : {}),
-    ...(crewRoles(s.seat).length ? { crew: crewRoles(s.seat) } : {})
+    ...(crewRoles(s.seat).length ? { crew: crewRoles(s.seat) } : {}), ...readyOf(s)
   }));
-  /** The stations aboard a trainee's ship beyond her master (peer → { seat, role }: js/net/crew.js). */
+  /** The stations aboard a trainee's ship beyond her master (peer → { seat, role, rejoin }: js/net/crew.js). */
   const crew = new Map();
   const crewRoles = (seatNo) => [...crew.values()].filter((c) => c.seat === seatNo).map((c) => c.role).sort();
   const crewPeers = (seatNo) => [...crew].filter(([, c]) => c.seat === seatNo).map(([peer]) => peer);
+  // The muster: the stations marked ready (peers), whether the places are locked, its lines (the last
+  // CHAT_KEEP, numbered from 1) and each station's budget of them, and the stations the instructor sent out.
+  const ready = new Set(), chat = [], chatBudget = new Map(), sentOut = [];
+  let locked = false, chatN = 0, outN = 0, musterClock = 0;
+  /** Who aboard seat `s` (its public row) is marked ready: her master (`ready`), her crew's roles (`crewReady`). */
+  function readyOf(s) {
+    if (phase !== 'muster') return {};
+    const seat = seats.get(s.seat), out = {};
+    if (seat && seat !== mine && seat.peer != null && ready.has(seat.peer)) out.ready = true;
+    const cq = [...crew].filter(([p, c]) => c.seat === s.seat && ready.has(p)).map(([, c]) => c.role).sort();
+    if (cq.length) out.crewReady = cq;
+    return out;
+  }
+  /** The exercise's name on the site's open lobby list, once changed in the muster (null: the name it was listed under). */
+  let listName = null;
   /** The end, with the host's verdicts on the ships out. */
   const endMsg = (text) => encodeEnd({ text, hits: [...struck].map(([seat, h]) => [seat, h.with, h.text]) });
   // As the VTS (`me.vts`) the instructor has a seat but no ship: none in the world, no card, no crew.
@@ -269,11 +303,14 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const wallT = () => Math.min(WALL_MAX_MS, Math.max(0, Math.round(now() - born)));
   const offs = [];
 
-  const setupFor = (seat, crewRole) => encodeSetup({
+  /** Each station's last place asked again in the muster (peer → its count, encodeHello `pk`). */
+  const picks = new Map();
+  // (`peer`: the station it goes to, answered up to her last ask for another place.)
+  const setupFor = (seat, crewRole, peer = null) => encodeSetup({
     area: areaId, seed, opts, on: phase === 'run', k: hostK(), wk, vk,
     w: session ? warpCode(session.warpIndex) : 1, p: !!session?.paused, seats: wireSeats(), you: seat ? seat.seat : -1,
     // (The exercise's day on every set-up: her GMDSS sets' and voyage log's calendar the host's.)
-    d0: date0, ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {}), crew: crewRole
+    d0: date0, ...(frame.moves ? { vy: area.voyage?.id, fr: frame.fr } : {}), crew: crewRole, pick: peer === null ? undefined : picks.get(peer)
   });
   const seatOf = (from) => (from && from.id !== link.id ? seats.byPeer(from.id) : null);
   const say = (peer, kind, text) => link.send(MSG.cmd, encodeCmd({ kind, text }), peer);
@@ -422,7 +459,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   function tellSeats() {
     link.send(MSG.seats, encodeSeats(wireSeats()));
-    ev.emit('seats', seats.public().map((s) => (crewRoles(s.seat).length ? { ...s, crew: crewRoles(s.seat) } : s)));
+    ev.emit('seats', seats.public().map((s) => ({ ...s, ...(crewRoles(s.seat).length ? { crew: crewRoles(s.seat) } : {}), ...readyOf(s) })));
   }
   function sendFull(peer) {
     const now = world?.time ?? 0;
@@ -454,7 +491,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function crewSetups(seat) {
     for (const peer of crewPeers(seat.seat)) {
       wxTo(peer);
-      link.send(MSG.setup, setupFor(seat, crew.get(peer).role), peer);
+      link.send(MSG.setup, setupFor(seat, crew.get(peer).role, peer), peer);
       if (phase === 'run') sendFull(peer);
     }
   }
@@ -465,19 +502,20 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   function crewJoin(peer, h) {
     if (ended) { say(peer, 'off', END_TEXT); return; }
     const had = crew.get(peer);
-    if (had) { const seat = seats.get(had.seat); if (seat) { wxTo(peer); link.send(MSG.setup, setupFor(seat, had.role), peer); } return; }
+    if (had) { const seat = seats.get(had.seat); if (seat) { wxTo(peer); link.send(MSG.setup, setupFor(seat, had.role, peer), peer); } return; }
     const role = CREW_TEXT[h.crew].toLowerCase();
     const free = (x) => x.state === 'human' && !crewRoles(x.seat).includes(h.crew) && !(vtsSeat && x === mine);
     const want = h.name || '';
     // Left blank: a trainee's ship first, the instructor's last.
     const seat = want ? seats.list.find((x) => free(x) && x.name === want) : seats.list.find((x) => free(x) && x !== mine) ?? (free(mine) ? mine : null);
     if (!seat) {
-      say(peer, 'full', want ? `${want} is not in this exercise, or has a ${role} already.` : `No ship in this exercise has a place for a ${role}.`);
+      say(peer, 'full', want ? `${want} is not in this exercise, or has ${an(role)} already.` : `No ship in this exercise has a place for ${an(role)}.`);
       return;
     }
-    crew.set(peer, { seat: seat.seat, role: h.crew });
+    crew.set(peer, { seat: seat.seat, role: h.crew, rejoin: h.rejoin ?? null });
     wxTo(peer);
     link.send(MSG.setup, setupFor(seat, h.crew), peer);
+    if (phase === 'muster') musterTo(peer);
     if (phase === 'run' && world) {
       // Her ship as the host has her now: the crew's run begins where she is.
       const o = session?.own;
@@ -486,7 +524,129 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       sendFull(peer);
     }
     tellSeats();
-    ev.emit('note', `${seat.name}: a ${role} has come aboard.`);
+    ev.emit('note', `${seat.name}: ${an(role)} has come aboard.`);
+  }
+  /**
+   * In the muster a station's place changes: her own ask (her hello again, a later `pick`) or the instructor's
+   * hand (`theirs` false). A ship of her own, its type, loading or name changed, or aboard a ship named in `h`
+   * as one of her crew. Done, she has her set-up (the place she has now, and her ask's count) and loses her
+   * ready mark if her place is another; null. Not done: why not (in her words, or the instructor's).
+   */
+  function place(peer, h, theirs = true) {
+    const had = seats.byPeer(peer), was = crew.get(peer);
+    if (h.crew) {
+      const role = CREW_TEXT[h.crew].toLowerCase();
+      // Her own ship's crew would have no ship: they leave her first.
+      if (had && crewRoles(had.seat).length) return `${theirs ? 'Your ship' : had.name} has her ${crewRoles(had.seat).map((r) => CREW_TEXT[r].toLowerCase()).join(' and ')} aboard: they leave her bridge first.`;
+      const others = (no) => [...crew].filter(([p, c]) => p !== peer && c.seat === no).map(([, c]) => c.role);
+      const seat = seats.list.find((x) => x.state === 'human' && x !== had && !(vtsSeat && x === mine) && x.name === h.name && !others(x.seat).includes(h.crew));
+      if (!seat) return `${h.name || 'That ship'} is not in this exercise, or has ${an(role)} already.`;
+      if (had) seats.leave(peer);
+      crew.set(peer, { seat: seat.seat, role: h.crew, rejoin: had?.rejoinHash ?? was?.rejoin ?? h.rejoin ?? null });
+      const moved = !was || was.seat !== seat.seat || was.role !== h.crew;
+      if (moved) ready.delete(peer);
+      placeTo(peer);
+      tellSeats();
+      if (moved) ev.emit('note', `${seat.name}: ${an(role)} has come aboard.`);
+      return null;
+    }
+    if (had) {
+      // Her own ship, another type, loading or name: her crew stay aboard.
+      const before = `${had.ship}|${had.loading}|${had.name}`;
+      seats.update(had, { ship: h.ship, loading: h.loading, name: h.name });
+      if (`${had.ship}|${had.loading}|${had.name}` !== before) ready.delete(peer);
+      placeTo(peer);
+      crewSetups(had);
+      tellSeats();
+      return null;
+    }
+    // From her place in a crew to a ship of her own: a seat, if one is left.
+    const seat = seats.claim(peer, { ship: h.ship, loading: h.loading, name: h.name, rejoinHash: h.rejoin ?? was?.rejoin ?? null });
+    if (!seat) return 'Every seat in this exercise is taken.';
+    crew.delete(peer);
+    warpSeqs.delete(peer);
+    ready.delete(peer);
+    placeTo(peer);
+    tellSeats();
+    return null;
+  }
+  /** Her set-up, to the station `peer`: the place she has (answered up to her last ask for another). */
+  function placeTo(peer) {
+    const own = seats.byPeer(peer), c = crew.get(peer), ship = own ?? (c ? seats.get(c.seat) : null);
+    wxTo(peer);
+    if (ship) link.send(MSG.setup, setupFor(ship, own ? undefined : c.role, peer), peer);
+  }
+  /** Her place as the instructor's roster names it: a ship's master, or one of her crew. */
+  function placeText(peer) {
+    const own = seats.byPeer(peer), c = crew.get(peer);
+    if (own) return `master of ${own.name}`;
+    return c ? `${CREW_TEXT[c.role].toLowerCase()} aboard ${seats.get(c.seat)?.name ?? 'a ship'}` : 'no place';
+  }
+  /** The station `peer` as the muster names her: her ship's name, and her place aboard if she is crew. */
+  function stationName(peer) {
+    if (peer === link.id) return 'Instructor';
+    const own = seats.byPeer(peer), c = crew.get(peer);
+    if (own) return own.name;
+    return c ? `${seats.get(c.seat)?.name ?? 'A ship'}, ${CREW_TEXT[c.role].toLowerCase()}` : null;
+  }
+  /** A station in the muster by the roster's key (`seat:role`, role 'master' or a crew's): { peer, seat, role }. */
+  function stationAt(key) {
+    const [no, role] = String(key ?? '').split(':');
+    const seat = seats.get(Number(no));
+    if (!seat || seat.state !== 'human') return null;
+    if (role === 'master') return seat !== mine && seat.peer != null ? { peer: seat.peer, seat, role } : null;
+    const e = [...crew].find(([, c]) => c.seat === seat.seat && c.role === role);
+    return e ? { peer: e[0], seat, role } : null;
+  }
+  /** Her ship's crew go ashore (their ship has gone from the muster): each is told why, and joins again. */
+  function crewAshore(seat, text) {
+    for (const peer of crewPeers(seat.seat)) {
+      crew.delete(peer);
+      ready.delete(peer);
+      say(peer, 'full', text);
+    }
+  }
+  /** The muster as it stands to every station (`lines`: with the new line, or all of them, to `peer` alone). */
+  function musterTo(peer = null, lines = chat) {
+    const m = encodeMuster({ locked, n: chatN, lines });
+    if (peer === null) link.send(MSG.muster, m);
+    else link.send(MSG.muster, m, peer);
+  }
+  /** A line said in the muster, by the station named `from`: every station has it. */
+  function addLine(from, text) {
+    const line = { n: ++chatN, from, text };
+    chat.push(line);
+    if (chat.length > CHAT_KEEP) chat.shift();
+    musterClock = 0;
+    musterTo(null, [line]);
+    ev.emit('muster', { locked, lines: chat.slice() });
+  }
+  /** Whether the station `peer` may say another line now (CHAT_BURST, then one each CHAT_GAP_S). */
+  function chatOk(peer) {
+    const t = now() / 1000, b = chatBudget.get(peer) ?? { n: CHAT_BURST, t };
+    b.n = Math.min(CHAT_BURST, b.n + (t - b.t) / CHAT_GAP_S);
+    b.t = t;
+    chatBudget.set(peer, b);
+    if (b.n < 1) return false;
+    b.n -= 1;
+    return true;
+  }
+  /**
+   * The exercise's name on the site's open lobby list, changed: the list shows `listName` from now. The
+   * site's list keeps the name it shows as its listing's own (`name`); its `set` takes the rest.
+   */
+  function relist() {
+    const listing = link.listing;
+    if (!listing?.set) return;
+    const name = Array.from(String(listName ?? '').trim()).slice(0, LIST_NAME_MAX).join('');
+    if (!name) return;
+    if ('name' in listing) listing.name = name;
+    listing.set({ name });
+  }
+  /** The set-up again to every station, its conditions changed in the muster. */
+  function tellSetups() {
+    for (const s of seats.list) if (s.state === 'human' && s.peer != null && s.peer !== link.id) link.send(MSG.setup, setupFor(s, undefined, s.peer), s.peer);
+    for (const [peer, c] of crew) { const s = seats.get(c.seat); if (s) link.send(MSG.setup, setupFor(s, c.role, peer), peer); }
   }
   /**
    * A word on a ship's bridge from `role` aboard her: an order of the master's to the helmsman, the
@@ -541,7 +701,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   /** The set-up again for a seated station (and the take, if she has not had it by her reports). */
   function resend(seat, peer) {
     wxTo(peer);
-    link.send(MSG.setup, setupFor(seat), peer);
+    link.send(MSG.setup, setupFor(seat, undefined, peer), peer);
     if (phase === 'run' && world?.awaitingTake(seat)) retake(seat, true);
   }
   /**
@@ -577,6 +737,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       if (world.shipOf(seat.seat)) handOver(seat);
       else if (!launch(seat)) { seats.leave(peer); say(peer, 'full', 'There is no clear water left for another ship in this exercise.'); return; }
     } else link.send(MSG.setup, setupFor(seat), peer);
+    if (phase === 'muster') musterTo(peer);
     tellSeats();
   }
   /** A station back after a reload proves her rejoin key: her seat, if she has one. */
@@ -591,13 +752,25 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     // Her link left while the hash was worked out: no seat for it (netplay has told its leaving already).
     if (!onLink(peer)) return;
     seat = seats.rejoin(peer, hash, h.rejoin);
-    if (seats.barred(peer)) { say(peer, 'off', 'The host has taken your ship from you in this exercise.'); return; }
+    if (seats.barred(peer)) { say(peer, 'off', seats.whyOut(peer) ?? 'The host has taken your ship from you in this exercise.'); return; }
     if (!seat) { seatNew(peer, h); return; }
     if (seat.state === 'out') { say(peer, 'off', `The run of ${seat.name} in this exercise is over.`); return; }
     warpSeqs.delete(peer);
     if (phase === 'run') handOver(seat);
-    else link.send(MSG.setup, setupFor(seat), peer);
+    else { link.send(MSG.setup, setupFor(seat), peer); musterTo(peer); }
     tellSeats();
+  }
+  /** One of a ship's crew back after a reload: her key's hash is checked against those sent out first. */
+  async function proveCrew(peer, h) {
+    proving.add(peer);
+    let hash = null;
+    try { hash = await sha256Hex(h.proof); }
+    catch { hash = null; }
+    finally { proving.delete(peer); }
+    if (closed || !onLink(peer)) return;
+    const why = hash && seats.whyOut(peer, hash);
+    if (why) { seats.sendOut(peer, hash, why); say(peer, 'off', why); return; }
+    crewJoin(peer, h);
   }
   /** Her trainee has gone: the host keeps her ship going. */
   function drop(seat, why) {
@@ -612,7 +785,21 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const h = decodeHello(data);
     if (!h) return;
     if (h.mismatch) { say(from.id, 'full', 'This exercise runs another version of bridge3d: reload the page.'); return; }
-    if (seats.barred(from.id)) { say(from.id, 'off', 'The host has taken your ship from you in this exercise.'); return; }
+    if (seats.barred(from.id)) { say(from.id, 'off', seats.whyOut(from.id) ?? 'The host has taken your ship from you in this exercise.'); return; }
+    // Her place asked again (a later count than the last heard): in the muster, done or refused (the places
+    // locked, or no such place); once the exercise is on, her place stays as it is (her set-up says so).
+    if ((h.pick ?? 0) > (picks.get(from.id) ?? 0)) {
+      picks.set(from.id, h.pick);
+      if (picks.size > 4 * MAX_SEATS) picks.delete(picks.keys().next().value);
+      if (phase === 'muster' && !ended && (seats.byPeer(from.id) || crew.has(from.id))) {
+        const why = locked ? LOCKED_TEXT : place(from.id, h);
+        if (why) { say(from.id, 'pick', why); placeTo(from.id); }
+        return;
+      }
+    }
+    // A station back after a reload as one of a ship's crew proves her key first, if the instructor has
+    // sent anyone out: one of them gets no place again by it.
+    if (h.crew && h.proof && seats.anySentOut && !crew.has(from.id)) { proveCrew(from.id, h); return; }
     if (h.crew) { crewJoin(from.id, h); return; }
     const had = seats.byPeer(from.id);
     if (had && ended) { if (!debriefs.has(had.seat)) endAgain(from.id); return; }
@@ -680,6 +867,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const seat = seatOf(from);
     const what = decodeReq(data);
     if (!what || !from || from.id === link.id) return;
+    // The muster's lines she missed: all the host keeps, to a station with a place in it.
+    if (what === 'muster') { if (phase === 'muster' && !ended && (seatOf(from) || crew.has(from.id))) musterTo(from.id); return; }
     // A station with no seat here (netplay took her for gone in the muster): she is told so, and says
     // hello again.
     const c = !seat && crew.get(from.id);
@@ -743,6 +932,24 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     tellSeats();
     if (!ended) ev.emit('note', `${seat.name}: ${msg.result.text}`);
     ev.emit('debrief', { seat: seat.seat, ...msg });
+  }));
+  // The muster: a station's ready mark, and a line she says (her place's name on it). Neither once the
+  // exercise is on (the run has its own radio).
+  offs.push(link.on(MSG.ready, (data, from) => {
+    const on = decodeReady(data);
+    if (on === null || !from || from.id === link.id || phase !== 'muster' || ended) return;
+    if (!seatOf(from) && !crew.has(from.id)) return;
+    if (on === ready.has(from.id)) { tellSeats(); return; }   // the roster that said so went missing
+    if (on) ready.add(from.id);
+    else ready.delete(from.id);
+    tellSeats();
+  }));
+  offs.push(link.on(MSG.chat, (data, from) => {
+    const text = decodeChat(data);
+    if (!text || !from || from.id === link.id || phase !== 'muster' || ended) return;
+    const who = stationName(from.id);
+    if (!who || !chatOk(from.id)) return;
+    addLine(who, text);
   }));
   offs.push(link.on(MSG.say, (data, from) => {
     const seat = seatOf(from);
@@ -993,6 +1200,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   offs.push(link.on('player-leave', (p) => {
     if (!p || p.id === link.id) return;
     offLink.delete(p.id);
+    ready.delete(p.id);
+    chatBudget.delete(p.id);
     const c = crew.get(p.id);
     if (c) {
       crew.delete(p.id);
@@ -1059,6 +1268,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       soundCursor = s.fog.soundsTotal;
       if (!vtsSeat) world.setHostShip(mine, s.own);
       phase = 'run';
+      // The muster's words and ready marks are the muster's: the run has its own radio.
+      chat.length = 0; ready.clear(); chatBudget.clear();
       for (const seat of seats.list) {
         if (seat.state !== 'human' || seat === mine || launch(seat)) continue;
         say(seat.peer, 'full', 'There is no clear water left for another ship in this exercise.');
@@ -1072,6 +1283,12 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
      * stations are sent. Once her own run is over the world runs on without her session.
      */
     tick(dt) {
+      // In the muster: how it stands, to every station now and then (one lost on the relays made good).
+      if (phase === 'muster' && !ended && !closed) {
+        musterClock += dt;
+        if (musterClock >= MUSTER_GAP_S) { musterClock = 0; musterTo(null, null); }
+        return;
+      }
       // Once the instructor has ended the exercise the world stops: the stations' debriefs still come.
       if (phase !== 'run' || !session || ended) return;
       realT += dt;
@@ -1177,6 +1394,123 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     get ended() { return ended; },
     /** The conditions now (the set-up's, with the weather injects since). */
     get conditions() { return { ...opts }; },
+    /**
+     * In the muster: the instructor changes the exercise's conditions (any of traffic `density`, `visibility`,
+     * `sea`, `precip`, `daylight`, `mode`); every station is told. False for an unknown value, or once it runs.
+     */
+    setConditions(patch = {}) {
+      if (phase !== 'muster' || ended) return false;
+      const keys = ['density', 'visibility', 'sea', 'precip', 'daylight', 'mode'];
+      const next = { ...opts };
+      for (const k of keys) if (patch[k] !== undefined) next[k] = patch[k];
+      if (!keys.every((k) => next[k] === undefined || SETUP_CHOICES[k](next[k]))) return false;
+      Object.assign(opts, next);
+      tellSetups();
+      return true;
+    },
+    /** In the muster: the instructor's own ship, another type, loading or name. False once it runs (or as the VTS). */
+    setMine({ ship = mine.ship, loading = mine.loading, name = mine.name } = {}) {
+      if (phase !== 'muster' || ended || vtsSeat) return false;
+      const was = mine.name;
+      seats.update(mine, { ship, loading, name });
+      crewSetups(mine);
+      tellSeats();
+      // The exercise goes by her name on the site's open lobby list: the list shows it as it is now.
+      if (mine.name !== was) { listName = mine.name; relist(); }
+      return true;
+    },
+    /**
+     * The name the site's open lobby list shows for this exercise: the instructor's ship's, once he has
+     * changed it in the muster (null till then: the name he set it up under).
+     */
+    get listName() { return listName; },
+    /** The muster's lines (oldest first, the last CHAT_KEEP: {n, from, text}) and whether the places are locked. */
+    get muster() { return { locked, lines: chat.slice() }; },
+    /** Whether the places are locked in the muster. */
+    get locked() { return locked; },
+    /** How many stations in the muster (masters and crew, the instructor's aside) have not marked themselves ready. */
+    notReady() {
+      if (phase !== 'muster') return 0;
+      let n = 0;
+      for (const s of seats.list) if (s.state === 'human' && s !== mine && s.peer != null && !ready.has(s.peer)) n++;
+      for (const peer of crew.keys()) if (!ready.has(peer)) n++;
+      return n;
+    },
+    /** The instructor says a line in the muster: every station has it. False for none, or once it runs. */
+    chat(text) {
+      if (phase !== 'muster' || ended || closed) return false;
+      const t = decodeChat(encodeChat(text));
+      if (!t) return false;
+      addLine(vtsSeat ? 'VTS' : 'Instructor', t);
+      return true;
+    },
+    /** The instructor locks the places in the muster (`on`), or frees them: every station is told. */
+    lock(on) {
+      if (phase !== 'muster' || ended) return false;
+      locked = !!on;
+      musterClock = 0;
+      musterTo(null, null);
+      ev.emit('muster', { locked, lines: chat.slice() });
+      return true;
+    },
+    /**
+     * The instructor's hand in the muster: the station at roster key `key` (`seat:master`, or `seat:helm` and
+     * the like for her crew) is given another place, `h` as her own ask would have it ({ship, loading, name},
+     * or {crew, name} for a place aboard the ship named). She is told so. Null when done; why not, if not
+     * (the places locked do not hold the instructor's hand).
+     */
+    moveStation(key, h = {}) {
+      if (phase !== 'muster' || ended) return 'The exercise is under way: places stay as they are.';
+      const at = stationAt(key);
+      if (!at) return 'That station is no longer in the muster.';
+      const before = placeText(at.peer);
+      const own = seats.byPeer(at.peer);
+      const ask = h.crew ? { crew: h.crew, name: h.name } : {
+        ship: h.ship ?? own?.ship ?? 'container', loading: h.loading ?? own?.loading ?? 'loaded',
+        name: String(h.name ?? own?.name ?? '').trim()
+      };
+      if (!ask.crew && !ask.name) return 'Her ship needs a name.';
+      if (ask.crew && !CREW_ROLES.includes(ask.crew)) return 'No such place aboard.';
+      const why = place(at.peer, ask, false);
+      if (why) return why;
+      const after = placeText(at.peer);
+      if (after !== before) say(at.peer, 'pick', `The instructor has made you ${after}.`);
+      return null;
+    },
+    /**
+     * The instructor sends the station at roster key `key` out of the exercise: she is told why and goes back
+     * to her set-up; her link and her rejoin key get no place in it again until he lets her back (`letBack`).
+     * Her ship's crew go ashore with her ship. Her name, or null if no such station.
+     */
+    sendOut(key) {
+      if (phase !== 'muster' || ended) return null;
+      const at = stationAt(key);
+      if (!at) return null;
+      const name = at.role === 'master' ? at.seat.name : `${at.seat.name}, ${CREW_TEXT[at.role].toLowerCase()}`;
+      const hash = at.role === 'master' ? at.seat.rejoinHash : crew.get(at.peer)?.rejoin;
+      say(at.peer, 'out', OUT_TEXT);
+      ready.delete(at.peer);
+      if (at.role === 'master') {
+        crewAshore(at.seat, `${at.seat.name} has gone from the exercise: choose another place and join again.`);
+        seats.leave(at.peer);
+      } else crew.delete(at.peer);
+      seats.sendOut(at.peer, hash, OUT_TEXT);
+      sentOut.push({ id: ++outN, name, peer: at.peer, hash });
+      tellSeats();
+      ev.emit('note', `${name} is out of this exercise.`);
+      return name;
+    },
+    /** The stations sent out ({id, name}), for the instructor to let one back. */
+    get sentOut() { return sentOut.map(({ id, name }) => ({ id, name })); },
+    /** The instructor lets the station sent out (`id`) come back with her link. */
+    letBack(id) {
+      const i = sentOut.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      const [x] = sentOut.splice(i, 1);
+      seats.letBack(x.peer, x.hash);
+      ev.emit('muster', { locked, lines: chat.slice() });
+      return true;
+    },
     /** The stations' debriefs so far (seat → {result, sum}). */
     get debriefs() { return debriefs; },
     /**
@@ -1197,6 +1531,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       Object.assign(opts, { visibility: next.visibility, sea: next.sea, precip: next.precip });
       weatherOwn();
       if (phase === 'run' && !ended) { wxClock = 0; link.send(MSG.wx, encodeWx({ ...weatherNow(), k: wk, vk })); }
+      else if (phase === 'muster') tellSetups();
       return true;
     },
     /** The instructor's target ships (M15f) as the panel lists them. */
@@ -1488,6 +1823,13 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // `crewMoved`: her wheel moved by her hand and not yet seen on her own frame (until when, ms): it stands
   // over his reports until then too, however long that frame is in coming.
   let crewRole = null, crewHeld = -Infinity, crewMoved = -Infinity, crewEnd = false;
+  // Her place asked again in the muster (repick): its count, and the hello's clock until a set-up answers it.
+  let pickN = 0, picking = false, pickClock = 0;
+  // The muster as the host last told it: the places locked or not, and its last lines (`n` the newest's).
+  // `readyWant`: her ready mark as she last set it, sent again until the roster shows it (`readyClock`,
+  // `readyFor`: the gap's clock and how long she has been sending it).
+  const muster = { locked: false, lines: [], n: 0 };
+  let readyWant = null, readyClock = 0, readyFor = 0;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
@@ -1609,6 +1951,16 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     link.sendToHost(MSG.req, encodeReq(what));
   };
   const hello = () => link.sendToHost(MSG.hello, encodeHello(me));
+  /** Her place in set-up `m` (her ship's seat, type, loading and name, and her role aboard), to tell a change. */
+  const placeOf = (m) => {
+    const row = m && m.you >= 0 ? m.seats.find((x) => x.seat === m.you) : null;
+    return row ? `${m.crew ?? ''}:${row.seat}:${row.ship}:${row.loading}:${row.name}` : '';
+  };
+  /** Whether the host's roster has her marked ready in the muster (as her ship's master, or as one of her crew). */
+  const readyMark = () => {
+    const row = seat && seatList.find((x) => x.seat === seat.seat);
+    return !!row && (crewRole ? !!row.crewReady?.includes(crewRole) : !!row.ready);
+  };
   /** Hello on the link (netplay) again; the next no sooner than RELINK_S, or RELINK_HELLOS hellos, from now. */
   const relink = () => { relinkClock = 0; hellos = 0; link.announceProfile?.(); };
   /** Another trainee's ship (or the instructor's) sounds what her bridge sounds: none of the fog log's own for her. */
@@ -1659,8 +2011,17 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // The room's frame is the room's for its life: a set-up that says otherwise is not his.
     if (!first && String(m.fr) !== String(setup.fr)) return;
     seatList = m.seats;
-    if (first) crewRole = m.crew ?? null;
+    // Her place is the host's to say until her run is made: in the muster it may change (repick).
+    const mustering = !session && !starting;
+    if (first || mustering) crewRole = m.crew ?? null;
     const mineNow = m.you >= 0 ? m.seats.find((x) => x.seat === m.you) : null;
+    // Her ask for another place answered, or the instructor's hand gave her another (no ask of hers
+    // standing): her hello says the place she has (asked again from there).
+    const answered = picking && (m.pick ?? 0) >= pickN;
+    if (answered) picking = false;
+    if ((answered || !picking) && mineNow && mustering) Object.assign(me, crewRole ? { crew: crewRole, name: mineNow.name } : { crew: null, ship: mineNow.ship, loading: mineNow.loading, name: mineNow.name });
+    // Her place changed (by her ask or the instructor's hand): her ready mark went with it.
+    if (!first && mustering && placeOf(m) !== placeOf(setup)) readyWant = null;
     if (first) frame = wireFrameFrom(m.fr);
     setup = m;
     if (mineNow) {
@@ -1670,8 +2031,30 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     // Her traffic is kept as seen from her own seat (made afresh if her seat changed before her run).
     if (seat && (!mirror || (mirrorFor !== seat.id && !session && !starting))) { mirror = createRemoteTraffic({ selfId: seat.id, near: interest }); mirrorFor = seat.id; }
     if (first) ev.emit('setup', m);
+    // In the muster a set-up again may bring her another place or other conditions.
+    else if (mustering) ev.emit('place', m);
     ev.emit('seats', seatList);
     begin();
+  }));
+  // The muster as the host has it: the places locked or not, and its lines. A line missed on the way (one
+  // numbered past the last she has) is asked for again: the host sends all it keeps.
+  offs.push(link.on(MSG.muster, (data, from) => {
+    if (!fromHost(from) || closed || session || starting) return;
+    const m = decodeMuster(data);
+    if (!m) return;
+    let changed = m.locked !== muster.locked;
+    muster.locked = m.locked;
+    const have = new Set(muster.lines.map((x) => x.n));
+    for (const x of m.lines) if (!have.has(x.n)) { muster.lines.push(x); changed = true; }
+    if (changed) {
+      muster.lines.sort((a, b) => a.n - b.n);
+      if (muster.lines.length > CHAT_KEEP) muster.lines.splice(0, muster.lines.length - CHAT_KEEP);
+    }
+    // Every line from the oldest the host still keeps up to its newest: one missing, she asks again.
+    const lo = Math.max(1, m.n - CHAT_KEEP + 1), got = new Set(muster.lines.map((x) => x.n));
+    muster.n = Math.max(muster.n, m.n);
+    for (let n = lo; n <= m.n; n++) if (!got.has(n)) { ask('muster'); break; }
+    if (changed) ev.emit('muster', { locked: muster.locked, lines: muster.lines.slice() });
   }));
   /**
    * The exercise is on and her ship has its start: the page makes her session (attach). Her run starts
@@ -1818,6 +2201,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       // (The instructor's move or respawn: `c.move`.)
       adoptTake(c.state, c.move ?? null);
       ev.emit('note', c.text);
+    } else if (c.kind === 'pick') {
+      // The place she asked for in the muster could not be given: why (her set-up keeps her where she is).
+      ev.emit('note', c.text);
     } else if (session) end(c.text);
     else { closed = true; ev.emit('refused', c.text); }
   }));
@@ -1938,6 +2324,19 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
       reqClock = Math.max(0, reqClock - dt);
       if (reqClock === 0 && wanted) ask(wanted);
       relinkClock += dt;
+      if (picking && !session && !starting) {
+        pickClock += dt;
+        if (pickClock >= HELLO_GAP_S) { pickClock = 0; hello(); }
+      }
+      // Her ready mark, again until the roster shows it (for READY_TRY_S at most).
+      if (readyWant !== null && !session && !starting) {
+        if (readyMark() === readyWant) readyWant = null;
+        else {
+          readyClock += dt; readyFor += dt;
+          if (readyFor > READY_TRY_S) readyWant = null;
+          else if (readyClock >= READY_GAP_S) { readyClock = 0; link.sendToHost(MSG.ready, encodeReady(readyWant)); }
+        }
+      }
       if (!session && (!seat || (setup?.on && !seat.start))) {
         helloClock += dt;
         if (helloClock >= HELLO_GAP_S) {
@@ -2040,6 +2439,48 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     get voice() { return voiceOn(link); },
     /** Her role aboard her seat's ship as one of her crew ('helm', 'oow'), or null: her master's. */
     get crew() { return crewRole; },
+    /**
+     * In the muster, her place asked again: a ship of her own (`ship`, `loading`, `name`; its type, loading or
+     * name changed, or hers again from a crew's place), or aboard the ship named `name` as one of her crew
+     * (`crew`: 'helm', 'oow'). The host answers with her set-up ('place'), and a word ('note') when it cannot.
+     * False before she has a place, or once the exercise is on.
+     */
+    repick({ ship = me.ship, loading = me.loading, name = '', crew = null } = {}) {
+      if (closed || session || starting || !seat || setup?.on) return false;
+      // The instructor has locked the places: her ask would only be refused.
+      if (muster.locked) { ev.emit('note', LOCKED_TEXT); return false; }
+      Object.assign(me, { ship, loading, name, crew: CREW_ROLES.includes(crew) ? crew : null, pick: ++pickN });
+      picking = true;
+      pickClock = 0;
+      hello();
+      return true;
+    },
+    /** Her ask for another place is on its way (no answer yet). */
+    get picking() { return picking; },
+    /** Whether the host's roster has her marked ready in the muster. */
+    get ready() { return readyMark(); },
+    /** Her ready mark as she has set it and the roster does not show yet (null: none on its way). */
+    get readyAsked() { return readyWant; },
+    /**
+     * In the muster she marks herself ready (`on`), or takes it back: the host's roster shows it. False before
+     * she has a place, or once the exercise is on. Her place changed, the mark goes with it.
+     */
+    setReady(on) {
+      if (closed || session || starting || !seat || setup?.on) return false;
+      readyWant = !!on; readyClock = 0; readyFor = 0;
+      link.sendToHost(MSG.ready, encodeReady(readyWant));
+      return true;
+    },
+    /** The muster as the host last told it: whether the places are locked, and its last lines ({n, from, text}). */
+    get muster() { return { locked: muster.locked, lines: muster.lines.slice() }; },
+    /** She says a line in the muster (plain text, CHAT_MAX characters at most). False for none, or once it runs. */
+    chat(text) {
+      if (closed || session || starting || !seat || setup?.on) return false;
+      const m = encodeChat(text);
+      if (!m.t) return false;
+      link.sendToHost(MSG.chat, m);
+      return true;
+    },
     /**
      * A helmsman's hand on her wheel: it stands over her master's reports until her own frame has seen it
      * (`wheelMoved`), and CREW_HOLD_MS after.

@@ -204,3 +204,72 @@ test('crew: a helmsman aboard the instructor\'s ship follows her, and orders go 
   x.run(0.5);
   assert.ok(x.hostWords.some((o) => o.kind === 'set' && o.v === 45 && o.from === 'helm'));
 });
+
+test('muster: a station changes her place in the lobby (her ship, aboard another as crew, one of her own again); the instructor changes the conditions and his ship', () => {
+  const x = exercise({ seed: 35 });
+  const a = x.join('g0', { name: 'GULF' });
+  const b = x.join('g1', { name: 'BAY' });
+  x.hub.flush();
+  const notes = { a: [], b: [] }, places = { b: 0 };
+  a.st.on('note', (t) => notes.a.push(t));
+  b.st.on('note', (t) => notes.b.push(t));
+  b.st.on('place', () => places.b++);
+  const host = x.seats.find((s) => s.role === 'instructor').name;
+  const go = (s, pick) => { assert.equal(s.st.repick(pick), true); x.hub.flush(); assert.equal(s.st.picking, false, 'answered'); };
+  // Her own ship, another type, loading and name: her MMSI kept.
+  const mmsi = b.st.seat.mmsi;
+  go(b, { ship: 'tanker', loading: 'ballast', name: 'COVE' });
+  const cove = x.seats.find((s) => s.name === 'COVE');
+  assert.deepEqual([cove.ship, cove.loading, cove.mmsi], ['tanker', 'ballast', mmsi]);
+  assert.equal(b.st.seat.name, 'COVE');
+  assert.ok(places.b >= 1, 'her page hears her new place');
+  // Aboard GULF as her helmsman: her own seat goes.
+  go(b, { crew: 'helm', name: 'GULF' });
+  assert.equal(x.seats.some((s) => s.name === 'COVE'), false);
+  assert.deepEqual(x.seats.find((s) => s.name === 'GULF').crew, ['helm']);
+  assert.deepEqual([b.st.crew, b.st.seat.name], ['helm', 'GULF']);
+  // An older ask still on the way (overtaken) changes nothing.
+  b.link.sendToHost(MSG.hello, encodeHello({ ship: 'ferry', loading: 'loaded', name: 'COVE', pick: 1 }));
+  x.hub.flush();
+  assert.deepEqual(x.seats.find((s) => s.name === 'GULF').crew, ['helm']);
+  // GULF's master may not go elsewhere as crew while her helmsman is aboard; she keeps her ship.
+  go(a, { crew: 'oow', name: host });
+  assert.match(notes.a.at(-1) ?? '', /Your ship has her helmsman aboard/);
+  assert.deepEqual([a.st.crew, a.st.seat.name], [null, 'GULF']);
+  // From helmsman to OOW on the same ship; a place taken, or a ship not there, is refused.
+  go(b, { crew: 'oow', name: 'GULF' });
+  assert.deepEqual(x.seats.find((s) => s.name === 'GULF').crew, ['oow']);
+  const c = x.join('g2', { name: 'GULF', crew: 'helm' });
+  x.hub.flush();
+  c.st.on('note', (t) => notes.b.push(t));
+  go(c, { crew: 'oow', name: 'GULF' });
+  assert.match(notes.b.at(-1) ?? '', /GULF is not in this exercise, or has an officer of the watch already/);
+  assert.equal(c.st.crew, 'helm');
+  go(c, { crew: 'helm', name: 'NOWHERE' });
+  assert.equal(c.st.crew, 'helm');
+  // A ship of her own again.
+  go(b, { ship: 'ferry', loading: 'loaded', name: 'BAY' });
+  assert.deepEqual([b.st.crew, b.st.seat.name, b.st.seat.ship], [null, 'BAY', 'ferry']);
+  assert.deepEqual(x.seats.find((s) => s.name === 'GULF').crew, ['helm']);
+  // The instructor's conditions and ship: every station has them.
+  assert.equal(x.host.setConditions({ density: 'heavy', daylight: 'night', visibility: 'fog' }), true);
+  assert.equal(x.host.setConditions({ density: 'gridlock' }), false);
+  assert.equal(x.host.setMine({ ship: 'bulk', loading: 'loaded', name: 'MASTER' }), true);
+  x.hub.flush();
+  for (const s of [a, b, c]) assert.deepEqual([s.st.setup.opts.density, s.st.setup.opts.daylight, s.st.setup.opts.visibility], ['heavy', 'night', 'fog']);
+  assert.equal(b.st.seats.find((s) => s.role === 'instructor').name, 'MASTER');
+  assert.equal(x.host.conditions.density, 'heavy');
+  // Once it runs, places and conditions stand.
+  x.net = x.host.prepare();
+  x.hs = createSession(istanbul, { seed: 35, ...OPTS, ...x.host.conditions, net: x.net });
+  x.host.begin(x.hs);
+  x.hub.flush();
+  for (const s of x.stations) x.attach(s);
+  x.run(2);
+  assert.ok(a.session && b.session && c.session);
+  assert.equal(b.start.seat.ship, 'ferry');
+  assert.equal(b.start.setup.opts.density, 'heavy');
+  assert.equal(b.st.repick({ crew: 'helm', name: 'GULF' }), false);
+  assert.equal(x.host.setConditions({ density: 'light' }), false);
+  assert.equal(x.host.setMine({ ship: 'tanker' }), false);
+});

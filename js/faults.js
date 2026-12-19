@@ -2,7 +2,8 @@
  * Faults on own ship, for the instructor to inject (or an exercise): steering, power and the GNSS fix.
  *
  *   · steering  – steering control failure: the follow-up control is lost, so HAND and AUTO no longer
- *                 move the rudder, which stays where it was; NFU, on its own circuit, still works.
+ *                 move the rudder, which stays where it was; NFU, on its own circuit, still works. Injected
+ *                 with `nfu: false` it takes NFU too: nothing on the bridge moves the rudder.
  *   · jam       – the rudder jams at the angle it has: nothing moves it until the fault is cleared.
  *   · blackout  – the main switchboard goes dead: the main engine stops and the steering gear has no
  *                 power. After `emergencyS` the emergency generator feeds one steering pump (the rudder
@@ -12,6 +13,8 @@
  *                 there. Nothing on the receiver says so: the radar overlay on the chart does.
  * Her steering gear has two pumps (power units). Both run by default; with one, the rudder moves at
  * `onePump` of its rate (a slow pump at its `pumpHealth` share of that), with none it stays where it is.
+ * On local control in the steering gear room (`local`, js/emergency-steering.js) the bridge's controls are
+ * cut out and the rudder goes to the angle ordered there, at the pumps' rate.
  *
  *   · gyro      – the gyro compass wanders: its heading drifts off hers at `gyroRate` (°/min) to
  *                 `gyroMax`, and stays there. A slow drift trips no alarm. The autopilot steers by it, so
@@ -65,8 +68,10 @@ const KN = 1852 / 3600;
  */
 export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null } = {}) {
   const f = {
-    /** Steering control failure since (s of fault time), or null. */
+    /** Steering control failure since (s of fault time), and whether NFU still works; or null. */
     steering: null,
+    /** The rudder angle ordered on local control in the steering gear room (°), or null: bridge control. */
+    local: null,
     /** The rudder jammed at `angle` (°), or null. */
     jam: null,
     /** Power: 'main', 'dead' (blackout) or 'emergency' (the emergency generator on); and for how long (s). */
@@ -114,7 +119,7 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
      */
     inject(kind, o = {}) {
       if (!FAULTS[kind]) return false;
-      if (kind === 'steering') f.steering = f.steering ?? { since: 0 };
+      if (kind === 'steering') f.steering = f.steering ?? { since: 0, nfu: o.nfu !== false };
       else if (kind === 'jam') f.jam = { angle: clamp(Number.isFinite(o.angle) ? o.angle : own.rudder ?? 0, -RUDDER_MAX, RUDDER_MAX) };
       else if (kind === 'blackout') { f.power = 'dead'; f.powerClock = 0; own.engine = 0; }
       else if (kind === 'gnssLost') { f.gnss = 'lost'; dr[0] = f.fix[0]; dr[1] = f.fix[1]; }
@@ -125,7 +130,8 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
         if (o.jump) { f.offset[0] = e; f.offset[1] = n; }
       }
       else if (kind === 'gyro') f.gyro = { err: f.gyro?.err ?? 0, to: Number.isFinite(o.to) ? clamp(o.to, -30, 30) : guide.gyroMax, most: f.gyro?.most ?? 0 };
-      if (FAULTS[kind].text) note?.(FAULTS[kind].text);
+      if (kind === 'steering' && !f.steering.nfu) note?.('Steering control failure: no control from the bridge, HAND, AUTO and NFU. Steer from the steering gear room.');
+      else if (FAULTS[kind].text) note?.(FAULTS[kind].text);
       return true;
     },
     /** Clears one fault, or every one ('all'). */
@@ -178,10 +184,18 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
         // No pump: the rudder stays where it is (NFU's move this step is undone).
         own.helm = null; own.rudder = rudder0;
       } else {
-        if (f.steering && !nfu) own.helm = null;
         // The emergency generator runs one pump; on main power, the pumps running.
         const share = f.power === 'emergency' ? guide.onePump : f.pumpShare;
-        if (share < 1) {
+        if (f.local !== null) {
+          // Local control aft: the bridge's controls are cut out; the rudder goes to the local order.
+          const rate = rudderRate(own.spec.L) * Math.min(1, share) * dt;
+          own.helm = null;
+          own.rudder = rudder0 + clamp(clamp(f.local, -RUDDER_MAX, RUDDER_MAX) - rudder0, -rate, rate);
+        } else if (f.steering && (!nfu || !f.steering.nfu)) {
+          // HAND and AUTO lost; NFU too when the failure takes it (its move this step is undone).
+          own.helm = null;
+          if (nfu) own.rudder = rudder0;
+        } else if (share < 1) {
           // Fewer pumps: a share of the rate, whichever control moves it.
           const rate = rudderRate(own.spec.L) * share * dt;
           if (nfu) own.rudder = rudder0 + clamp((own.rudder ?? 0) - rudder0, -rate, rate);

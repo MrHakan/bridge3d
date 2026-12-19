@@ -65,6 +65,11 @@ import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
+import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
+import { altAz } from './celestial.js';
+import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
+import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
+import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -84,7 +89,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.78.4';
+export const APP_VERSION = '0.81.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -270,6 +275,10 @@ function buildSetup() {
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.identify.innerHTML = Object.entries(IDENTIFY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -315,6 +324,8 @@ function buildSetup() {
     $('[data-vts-only]', f).hidden = play !== 'solo' || !VTS_AREAS.includes(f.elements.area.value);
     // The berthing drill only where the chart has a berth.
     $('[data-berth-only]', f).hidden = play !== 'solo' || !BERTH_AREAS.includes(f.elements.area.value);
+    // Celestial navigation wants a sea horizon all round: the Mediterranean's open sea, not a strait.
+    $('[data-ocean-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -366,6 +377,8 @@ function newRouteStats() {
  */
 async function startSession(opts, { brief = false, net = null, area: given = null, still = () => true, rewind = null } = {}) {
   status('Loading chart…');
+  // Sea trials want deep, open, calm water with nobody about: the open ocean (js/sea-trials.js).
+  if (!net && !opts.familiarise && opts.trials === 'on') opts = { ...opts, area: 'ocean', sea: 'calm', visibility: 'clear', precip: 'none' };
   // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js). A
   // shared sea's host gives the one its world is in (`given`): the two move together.
   const own = opts.area === 'med';
@@ -396,9 +409,17 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   // The compass error by the sun wants the sun: a clear day (js/compass-error.js).
   if (!net && !opts.familiarise && opts.compass === 'sun') opts = { ...opts, daylight: 'day', visibility: 'clear', precip: 'none' };
+  // Celestial navigation wants a clear sky and a clear horizon: by day for the sun, by night (twilight) for the stars.
+  // (Only on the open sea: a strait's shores hide the horizon. The choice is left on when she changes area.)
+  if (area.id !== 'med' && opts.celestial && opts.celestial !== 'off') opts = { ...opts, celestial: 'off' };
+  if (!net && !opts.familiarise && (opts.celestial === 'sun' || opts.celestial === 'stars')) {
+    opts = { ...opts, daylight: opts.celestial === 'sun' ? 'day' : 'night', visibility: 'clear', precip: 'none' };
+  }
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    emsteer: opts.emsteer,
+    identify: opts.identify,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -424,6 +445,10 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
   startCompass(session);
+  startCelestial(session);
+  startTrials(session);
+  startEmsteer(session);
+  startIdentify(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1020,6 +1045,138 @@ function bindConning() {
     }
     paintCompass(s);
   });
+  // Celestial navigation: the sextant up and its arc, the index error, a sight marked, the fix and its plot.
+  $('#celestial').addEventListener('click', (ev) => {
+    const s = app.session, c = s?.celestial, b = ev.target.closest('[data-cel], [data-cel-step]');
+    if (!b || !c?.on || s.result) return;
+    if (b.dataset.celStep) { c.setReading(c.reading + Number(b.dataset.celStep)); paintCelestial(s); return; }
+    const what = b.dataset.cel;
+    if (what === 'fold') {
+      const open = $('#cel-body').hidden;
+      $('#cel-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'up') { sextantUp(!sx.up); return; }
+    if (what === 'ie') {
+      if (c.body !== 'Horizon') { status('Look at the horizon with the sextant first: its reflection in line with it'); return; }
+      c.enterIe(s.time, c.reading);
+      s.record.event(s.time, 'note', `Sextant index error: ${ieWords(c.ieFound)}.`);
+    } else if (what === 'mark') {
+      const g = c.mark(s.time, celPos(s), celDr(s));
+      if (g.why) { status(g.why); return; }
+      s.record.event(s.time, 'note', `Sight: ${g.body} ${dm(g.hs)} at ${hms(g.utcS)} UTC.`);
+    } else if (what === 'fix' || what === 'noon') {
+      const out = $('#cel-fix');
+      if (what === 'noon') {
+        const n = c.noonLat();
+        out.textContent = n ? `Noon latitude ${dm(Math.abs(n.lat))} ${n.lat < 0 ? 'S' : 'N'} (the sun on the meridian at ${hms(n.utcS)} UTC)` : 'Take the sun as it reaches its greatest altitude on the meridian first.';
+        if (n) s.record.event(s.time, 'note', `Noon latitude ${dm(Math.abs(n.lat))} ${n.lat < 0 ? 'S' : 'N'}.`);
+      } else {
+        const f = c.fix();
+        app.celFix = f.why ? null : f;
+        out.textContent = f.why ?? `Fix ${latLonText(f)} at ${hms(f.utcS)} UTC: ${f.lines.length} lines, cut ${f.cut}°. Plot it on the ECDIS.`;
+      }
+    } else if (what === 'plot') {
+      const f = app.celFix;
+      if (!f) { status('Work the fix first'); return; }
+      c.plot(f);
+      const [e, n] = s.projection.toEN(f.lat, f.lon);
+      s.faults.setFix(e, n);
+      s.record.event(s.time, 'note', `Fix by celestial observation ${latLonText(f)} plotted; DR from it.`);
+      app.celFix = null;
+      $('#cel-fix').textContent = `Plotted: ${latLonText(f)} at ${hms(f.utcS)} UTC. Dead reckoning goes on from it.`;
+    }
+    paintCelestial(s);
+  });
+  $('#cel-pick').addEventListener('change', () => {
+    const s = app.session, c = s?.celestial;
+    if (!c?.on) return;
+    c.aim($('#cel-pick').value);
+    if (sx.up) sextantUp(true);
+    paintCelestial(s);
+  });
+  $('#cel-limb').addEventListener('change', () => {
+    const s = app.session, c = s?.celestial;
+    if (!c?.on) return;
+    c.limb = $('#cel-limb').value === 'upper' ? 'upper' : 'lower';
+    sx.kind = '';
+    paintCelestial(s);
+  });
+  // Sea trials: the trial picked to run next, or the one running given up.
+  $('#trials-pick').innerHTML = Object.entries(TRIALS).map(([id, t]) => `<option value="${id}">${esc(t.label)}</option>`).join('');
+  $('#trials-pick').addEventListener('change', () => { if (app.session) paintTrials(app.session, true); });
+  $('#trials').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.trials, b = ev.target.closest('[data-trials]');
+    if (!b || !d?.drill || s.result) return;
+    const what = b.dataset.trials;
+    if (what === 'fold') {
+      const open = $('#trials-body').hidden;
+      $('#trials-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'pick') {
+      if (!d.choose($('#trials-pick').value)) { status('A trial is running: finish it or give it up first'); return; }
+    } else if (what === 'abandon' && d.abandon()) s.record.event(s.time, 'note', 'Sea trial given up.');
+    paintTrials(s, true);
+  });
+  // The emergency steering drill: the procedure's steps, the orders by telephone to the steering gear room, the log.
+  $('#emsteer').addEventListener('click', (ev) => {
+    const s = app.session, e = s?.emsteer, b = ev.target.closest('[data-emsteer]');
+    if (!b || !e?.drill || s.result) return;
+    const what = b.dataset.emsteer;
+    if (what === 'fold') {
+      const open = $('#emsteer-body').hidden;
+      $('#emsteer-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'note') e.noteTime(s.time);
+    else if (what === 'announce') e.announce(s.time);
+    else if (what === 'other') e.otherSystem(s.time);
+    else if (what === 'send') e.send(s.time);
+    else if (what === 'log' && !e.log(s.time)) status('Log the drill once the bridge has the steering again');
+    else if (what === 'order') {
+      const id = $('#emsteer-order').value, raw = $('#emsteer-course').value.trim();
+      e.order(s.time, id, id === 'course' && raw !== '' ? Number(raw) : NaN);
+    }
+    paintEmsteer(s);
+  });
+  $('#emsteer-order').addEventListener('change', () => { $('#emsteer-course').hidden = $('#emsteer-order').value !== 'course'; });
+  // Identify: the vessel in the binoculars (or picked) by her lights or shapes, a fog signal heard by its meaning.
+  $('#identify').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.identify, b = ev.target.closest('[data-identify]');
+    if (!b || !d?.on) return;
+    const what = b.dataset.identify;
+    if (what === 'fold') {
+      const open = $('#id-body').hidden;
+      $('#id-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (s.result) return;
+    if (what === 'open') { identifyOpen(); return; }
+    if (what === 'cancel') { idp.ask = null; $('#id-ask').hidden = true; }
+    else if (what === 'answer' && idp.ask) {
+      const pick = $('#id-what').value, aspect = $('#id-aspect').hidden ? null : $('#id-aspect').value || null;
+      if (!pick) { status('Say what she is first'); return; }
+      if (!$('#id-aspect').hidden && !aspect) { status('Say which side of her you see'); return; }
+      identifySaid(d.identify(s, idp.ask, { pick, aspect }));
+      idp.ask = null;
+      $('#id-ask').hidden = true;
+    } else if (what === 'sound') {
+      const id = Number($('#id-heard').value), means = $('#id-means').value;
+      if (!means) { status('Say what the signal means first'); return; }
+      identifySaid(d.identifySound(s, id, means));
+      $('#id-means').value = '';
+    }
+    paintIdentify(s);
+  });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
     const s = app.session, h = s?.handover, box = ev.target.closest('input[data-check]');
@@ -1445,6 +1602,7 @@ function order(action, { fine = false, all = false } = {}) {
         break;
       }
       case 'binoculars': toggleBinoculars(); break;
+      case 'identify': if (s.identify?.on) identifyOpen(); else return false; break;
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
@@ -1712,11 +1870,142 @@ function toggleBinoculars() {
 /** Binoculars: the two-circle field with a compass bearing (`hdg` her heading), while the view is narrowed to them. */
 function paintBino(hdg) {
   const v3 = app.view3d;
-  const bino = !!v3 && !v3.failed && binoculars();
+  const bino = !!v3 && !v3.failed && binoculars() && !sx.up;
   const binoEl = readout('bino');
   if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
   if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
+/* ── Celestial navigation (js/celestial-drill.js): the sextant's telescope and the panel ─────────────── */
+
+/** The sextant's telescope field (°, vertical): a 4×40 scope's. */
+const SEXTANT_FOV = 7;
+/**
+ * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
+ * image's place is set again only when it moves half a pixel: no style strings every frame).
+ */
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN };
+const celPos = (s, e = s.own.e, n = s.own.n) => { const [lat, lon] = s.projection.toLatLon(e, n); return { lat, lon }; };
+/** Her DR: the ECDIS's position with the GNSS lost (js/faults.js). */
+const celDr = (s) => { const f = s.faults?.fix; return f ? celPos(s, f[0], f[1]) : celPos(s); };
+
+/** The celestial navigation panel at a run's start. */
+function startCelestial(s) {
+  const c = s.celestial, on = !!c?.on;
+  $('#celestial').hidden = !on;
+  sextantUp(false);
+  if (!on) return;
+  $('#cel-body').hidden = false;
+  const fold = $('#celestial [data-cel="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#cel-sights').replaceChildren();
+  $('#cel-fix').textContent = '';
+  $('#celestial [data-cel="noon"]').hidden = c.mode !== 'sun';
+  $('#cel-pick').dataset.at = '';
+  $('#cel-limb').value = 'lower';
+  c.aim('Horizon');
+  paintCelestial(s);
+}
+
+/** The pick list: the horizon, then the bodies up from her DR (altitude to the degree, azimuth), brightest first. */
+function celestialPick(s) {
+  const c = s.celestial, sel = $('#cel-pick');
+  if (sel.dataset.at !== '' && (s.time - Number(sel.dataset.at) < 30 || document.activeElement === sel)) return;
+  sel.dataset.at = String(s.time);
+  const dr = celDr(s), keep = sel.value;
+  const opts = [['Horizon', 'Horizon: the index error'], ...c.bodies(s.time, dr.lat, dr.lon).map((b) => [b.body, `${b.body} · ${Math.round(b.hc)}° · ${pad3(Math.round(b.zn))}°`])];
+  sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  sel.value = opts.some(([v]) => v === keep) ? keep : 'Horizon';
+  if (c.body !== sel.value) { c.aim(sel.value); if (sx.up) sextantUp(true); }
+}
+
+/** The chronometer, the DR, the reading, the sights worked and the fix. */
+function paintCelestial(s) {
+  const c = s.celestial;
+  if (!c?.on || $('#celestial').hidden) return;
+  celestialPick(s);
+  const set = (id, t) => { const el = $(id); if (el.textContent !== t) el.textContent = t; };
+  set('#cel-utc', `${hms(c.utc0 + s.time)} UTC`);
+  const dr = celDr(s);
+  set('#cel-dr', `DR ${latLonText(dr)} · height of eye ${c.eyeM} m (dip ${c.dip().toFixed(1)}′) · index error ${c.ieFound === null ? 'not found' : ieWords(c.ieFound)}`);
+  set('#cel-reading', dm(c.reading / 60));
+  const limb = $('#cel-limb');
+  if (limb.hidden !== (c.body !== 'Sun')) limb.hidden = c.body !== 'Sun';
+  // No 3D window: the horizon glass told in words, to the half minute.
+  const glass = $('#cel-glass'), no3d = !app.view3d || app.view3d.failed;
+  if (glass.hidden === no3d) glass.hidden = !no3d;
+  if (no3d) {
+    const p = celPos(s), im = c.image(s.time, p.lat, p.lon), r = Math.round(Math.abs(im ?? 0) * 2) / 2;
+    const what = c.body === 'Horizon' ? 'The reflected horizon' : c.body === 'Sun' ? `The sun's ${c.limb} limb` : c.body;
+    set('#cel-glass', im === null ? `${c.body} is not up.` : r === 0 ? `${what} on the horizon.` : `${what} ${r.toFixed(1)}′ ${im > 0 ? 'above' : 'below'} the horizon.`);
+  }
+  const list = $('#cel-sights');
+  for (let i = list.childElementCount; i < c.sights.length; i++) {
+    const g = c.sights[i], w = c.work(g), li = document.createElement('li');
+    const limb = g.limb === 'centre' ? '' : g.limb === 'upper' ? ' UL' : ' LL';
+    li.textContent = `${hms(g.utcS)} ${g.body}${limb} Hs ${dm(g.hs)} → Ho ${dm(w.ho)}, Hc ${dm(w.hc)}, Zn ${pad3(Math.round(w.zn))}°: ${Math.abs(w.intercept).toFixed(1)}′ ${w.intercept >= 0 ? 'towards' : 'away'}`;
+    list.append(li);
+  }
+}
+
+/** The sextant up (looking at what the pick list has, the arc set to its altitude from the DR), or down. */
+function sextantUp(on) {
+  const s = app.session, c = s?.celestial, v3 = app.view3d;
+  on = !!on && !!c?.on && !!v3 && !v3.failed;
+  if (on) {
+    const body = $('#cel-pick').value || 'Horizon';
+    c.aim(body);
+    c.limb = $('#cel-limb').value === 'upper' ? 'upper' : 'lower';
+    const dr = celDr(s), hdg = s.sensors().hdg;
+    sx.zn = null; sx.at = -Infinity; sx.kind = ''; sx.y = NaN; sx.rd = NaN;
+    if (body === 'Horizon') { c.setReading(0); look({ fov: SEXTANT_FOV, pitch: 0 }); }
+    else {
+      const b = c.bodies(s.time, dr.lat, dr.lon).find((x) => x.body === body);
+      if (b) { c.setReading(Math.round(b.hc) * 60); look({ fov: SEXTANT_FOV, pitch: 0, yaw: b.zn - hdg }); }
+    }
+  } else if (sx.up && v3 && !v3.failed && binoculars()) look({ fov: 48 });
+  sx.up = on;
+  $('#celestial [data-cel="up"]').setAttribute('aria-pressed', String(on));
+  readout('sextant').hidden = !on;
+  if (s) paintCelestial(s);
+}
+
+/** Each frame with the sextant up: the telescope kept on the body's bearing and its image on the horizon glass. */
+function paintSextant(s) {
+  if (!sx.up) return;
+  const c = s.celestial, v3 = app.view3d;
+  // Off the narrow field (zoomed out, the console, another look): the sextant comes down.
+  if (!c?.on || !v3 || v3.failed || v3.look.fov > 20 || v3.look.pitch < -10) { sextantUp(false); return; }
+  const now = performance.now();
+  if (now - sx.at > 250) {
+    sx.at = now;
+    const p = celPos(s);
+    sx.img = c.image(s.time, p.lat, p.lon);
+    if (c.body !== 'Horizon') {
+      sx.zn = altAz(c.body, c.msAt(s.time), p.lat, p.lon).zn;
+      const yaw = norm360(sx.zn - s.sensors().hdg + 180) - 180;
+      if (Math.abs(yaw - v3.look.yaw) > 0.05) look({ yaw });
+    }
+  }
+  const el = readout('sx-image'), hz = v3.horizonY, k = v3.pxPerDeg / 60;
+  const kind = c.body === 'Horizon' ? 'horizon' : c.body === 'Sun' ? 'sun' : 'star';
+  // (The camera's field follows the look at the next render: sized again when its scale has come.)
+  if (kind !== sx.kind || Math.abs(k - sx.fov) > 0.01) {
+    sx.kind = kind; sx.fov = k;
+    el.dataset.kind = kind;
+    sx.d = kind === 'sun' ? Math.max(6, Math.round(2 * c.semi * k)) : 6;
+    if (kind !== 'horizon') { el.style.width = el.style.height = `${sx.d}px`; el.style.margin = `${-sx.d / 2}px 0 0 ${-sx.d / 2}px`; }
+    else el.style.width = el.style.height = el.style.margin = '';
+    const r = readout('sx-body'), t = c.body === 'Horizon' ? 'Horizon: index error' : `${c.body}${kind === 'sun' ? (c.limb === 'upper' ? ' · upper limb' : ' · lower limb') : ''}`;
+    if (r.textContent !== t) r.textContent = t;
+  }
+  // The image's middle: the limb (or the star, or the reflected horizon) `img` minutes over the horizon.
+  const off = sx.img === null ? -1e4 : sx.img + (kind === 'sun' ? (c.limb === 'upper' ? -c.semi : c.semi) : 0);
+  const y = hz === null ? -1e4 : hz - off * k;
+  if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
+  if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
+}
+
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
 async function openPoster() {
   if (!app.session) return;
@@ -2074,6 +2363,296 @@ function paintCompass(s) {
   $('#compass-now').textContent = `Gyro correction ${errorWords(c.corr)}.`;
 }
 
+/** The sea trials panel at a run's start. */
+function startTrials(s) {
+  const d = s.trials, on = !!d?.drill;
+  $('#trials').hidden = !on;
+  if (!on) return;
+  $('#trials-body').hidden = false;
+  const fold = $('#trials [data-trials="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#trials-pick').value = 'turnStbd';
+  const v = d.testSpeed / KN, LV = d.testSpeed > 0 ? d.L / d.testSpeed : 0;
+  $('#trials-ship').textContent = `${s.shipLabel}: test speed ${v.toFixed(1)} kn (full ahead), L/V ${LV.toFixed(1)} s. Deep water, no wind or current. `
+    + (d.imo ? `The IMO standards apply to her (MSC.137(76), ${IMO_STANDARDS.minL} m and over).` : `Under ${IMO_STANDARDS.minL} m the IMO standards do not apply: her figures are for reference.`);
+  app.trialsPaint = { at: -Infinity, rev: -1, key: '' };
+  paintTrials(s, true);
+}
+
+/**
+ * The sea trials panel, once a second (`force`: now): what she is to do, the trial's track as a plot, and the
+ * figures of the trial picked (the one running, or the last of it) against the standards and her poster.
+ */
+function paintTrials(s, force = false) {
+  const d = s.trials, p = app.trialsPaint;
+  if (!d?.drill || !p) return;
+  const now = performance.now();
+  if (!force && now - p.at < 1000) return;
+  p.at = now;
+  const say = trialsPrompt(d, s.own);
+  $('#trials-say').textContent = say;
+  $('#trials-say').toggleAttribute('data-now', /Execute now/.test(say));
+  for (const b of $$('#trials [data-trials="pick"], #trials-pick')) b.disabled = !!d.run;
+  $('#trials [data-trials="abandon"]').disabled = !d.run;
+  if (d.run && $('#trials-pick').value !== d.run.id) $('#trials-pick').value = d.run.id;
+  const id = $('#trials-pick').value, r = d.run?.id === id ? d.run : d.results[id] ?? null;
+  $('#trials-plot').innerHTML = r ? trialsPlot(r.meter) : '';
+  $('#trials-plot').hidden = !r;
+  const done = Object.keys(TRIALS).filter((k) => d.results[k]);
+  $('#trials-of').textContent = done.length ? `Run: ${done.map((k) => `${TRIALS[k].label.toLowerCase()} (${trialPassed(d, d.results[k]) ? 'passed' : 'not passed'})`).join(', ')}.` : '';
+  // The table only when the trial shown has changed or finished.
+  const key = `${id}:${d.rev}:${r === d.run ? Math.floor((r?.meter.t ?? 0) / 5) : 'k'}`;
+  if (key === p.key) return;
+  p.key = key;
+  const body = $('#trials-table tbody');
+  $('#trials-table').hidden = !r;
+  if (!r) { body.innerHTML = ''; return; }
+  const checks = trialChecks(d, r);
+  const mark = (pass) => (pass === true ? ' data-pass="true"' : pass === false ? ' data-pass="false"' : '');
+  body.innerHTML = `<tr class="trial"><th scope="row" colspan="4">${esc(TRIALS[r.id].label)}${r === d.run ? ' — running' : trialPassed(d, r) ? ' — passed' : ' — not passed'}</th></tr>`
+    + checks.map((c) => `<tr><td>${esc(c.name)}</td><td${mark(c.pass)}>${esc(c.value)}</td><td>${esc(c.limit || '—')}</td><td>${esc(c.poster)}</td></tr>`).join('')
+    + r.faults.map((f) => `<tr class="fault"><td colspan="4">${esc(f)}</td></tr>`).join('');
+}
+
+/**
+ * A trial's track as SVG: a turning circle or a stop as she went (her first heading up, a grid of her
+ * length); a zig-zag as her heading off the base course against time, with the angle's lines.
+ */
+function trialsPlot(m) {
+  const W = 336, H = 150, pad = 12, n = m.points, P = m.plot;
+  if (!n) return '';
+  const zig = m.kind === 'zigzag';
+  // x, y of point i in the plot's units: across and along (m), or time (s) and heading (°).
+  const xOf = (i) => (zig ? P[4 * i] : P[4 * i + 1]), yOf = (i) => (zig ? P[4 * i + 3] : P[4 * i + 2]);
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, xOf(i)); x1 = Math.max(x1, xOf(i)); y0 = Math.min(y0, yOf(i)); y1 = Math.max(y1, yOf(i)); }
+  if (zig) { const a = Math.max(m.a * 1.6, Math.abs(y0), Math.abs(y1)); y0 = -a; y1 = a; x1 = Math.max(x1, 60); }
+  else { x0 -= m.L / 2; x1 += m.L / 2; y0 -= m.L / 2; y1 += m.L / 2; }
+  // A turn or a stop to one scale both ways; a zig-zag fills the box.
+  const kx = (W - 2 * pad) / Math.max(1e-6, x1 - x0), ky = (H - 2 * pad) / Math.max(1e-6, y1 - y0);
+  const sx = zig ? kx : Math.min(kx, ky), sy = zig ? ky : sx;
+  const ox = zig ? pad : (W - (x1 - x0) * sx) / 2, oy = zig ? pad : (H - (y1 - y0) * sy) / 2;
+  const X = (x) => (ox + (x - x0) * sx).toFixed(1), Y = (y) => (H - oy - (y - y0) * sy).toFixed(1);
+  let grid = '', note = '';
+  if (zig) {
+    for (const h of [m.a, -m.a]) grid += `<line class="base" x1="${X(x0)}" y1="${Y(h)}" x2="${X(x1)}" y2="${Y(h)}"/>`;
+    grid += `<line class="grid" x1="${X(x0)}" y1="${Y(0)}" x2="${X(x1)}" y2="${Y(0)}"/>`;
+    for (const t of m.executes) grid += `<line class="grid" x1="${X(t)}" y1="${Y(y0)}" x2="${X(t)}" y2="${Y(y1)}"/>`;
+    note = `heading off the base course, ±${m.a}° · ${Math.round(x1)} s`;
+  } else {
+    for (let x = Math.ceil(x0 / m.L) * m.L; x <= x1; x += m.L) grid += `<line class="grid" x1="${X(x)}" y1="${Y(y0)}" x2="${X(x)}" y2="${Y(y1)}"/>`;
+    for (let y = Math.ceil(y0 / m.L) * m.L; y <= y1; y += m.L) grid += `<line class="grid" x1="${X(x0)}" y1="${Y(y)}" x2="${X(x1)}" y2="${Y(y)}"/>`;
+    grid += `<line class="base" x1="${X(0)}" y1="${Y(0)}" x2="${X(0)}" y2="${Y(y1)}"/>`;
+    note = `grid ${Math.round(m.L)} m (her length) · first heading up`;
+  }
+  let pts = '';
+  for (let i = 0; i < n; i++) pts += `${X(xOf(i))},${Y(yOf(i))} `;
+  const last = n - 1;
+  return `${grid}<polyline class="track" points="${pts}"/><circle class="start" cx="${X(xOf(0))}" cy="${Y(yOf(0))}" r="2.5"/>`
+    + `<circle class="ship" cx="${X(xOf(last))}" cy="${Y(yOf(last))}" r="3"/><text x="${W - 6}" y="${H - 5}" text-anchor="end">${esc(note)}</text>`;
+}
+
+/** The emergency steering panel at a run's start. */
+function startEmsteer(s) {
+  const on = !!s.emsteer?.drill;
+  $('#emsteer').hidden = !on;
+  if (!on) return;
+  $('#emsteer-body').hidden = false;
+  const fold = $('#emsteer [data-emsteer="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#emsteer-phone').replaceChildren();
+  $('#emsteer-order').value = 'mid';
+  $('#emsteer-course').value = '';
+  $('#emsteer-course').hidden = true;
+  paintEmsteer(s);
+}
+
+/** The steering gear room's mimic, what is left to do, and the telephone: a few times a second, writing only what changed. */
+function paintEmsteer(s) {
+  const e = s.emsteer;
+  if (!e?.drill || $('#emsteer').hidden) return;
+  const put = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+  const rudder = s.own.rudder ?? 0, a = Math.round(rudder);
+  $('#es-needle').style.setProperty('--a', (rudder * 2).toFixed(1));
+  put($('#es-rudder'), `${Math.abs(a)}° ${a > 0 ? 'S' : a < 0 ? 'P' : 'MID'}`);
+  put($('#es-gyro'), `${norm360(s.own.heading + (s.own.gyroErr ?? 0)).toFixed(1).padStart(5, '0')}°`);
+  for (let i = 0; i < 2; i++) {
+    const u = $(`#es-u${i}`), run = !!s.faults.pumps[i], sup = e.supply[i];
+    u.dataset.on = String(run);
+    u.dataset.supply = sup;
+    put(u, `No. ${i + 1} ${run ? 'RUN' : 'STOP'}${sup === 'emergency' ? ' EM' : ''}`);
+  }
+  for (const p of $$('#emsteer .es-switch [data-pos]')) p.setAttribute('aria-current', String(p.dataset.pos === e.switch));
+  put($('#emsteer-next'), e.next);
+  const failed = e.state === 'failed';
+  const steps = { note: e.notedAt !== null, announce: e.announcedAt !== null, other: e.otherAt !== null, send: e.sentAt !== null };
+  for (const b of $$('#emsteer .es-steps [data-emsteer]')) {
+    const done = steps[b.dataset.emsteer];
+    b.setAttribute('aria-pressed', String(done));
+    b.disabled = !failed || (done && b.dataset.emsteer !== 'other');
+  }
+  $('#emsteer [data-emsteer="order"]').disabled = e.failedAt === null || e.state === 'done';
+  $('#emsteer [data-emsteer="log"]').disabled = e.state !== 'restored' || e.switch !== 'bridge';
+  const list = $('#emsteer-phone');
+  if (list.childElementCount < e.phone.length) {
+    for (let i = list.childElementCount; i < e.phone.length; i++) {
+      const li = document.createElement('li');
+      li.dataset.from = e.phone[i].from;
+      li.textContent = phoneLine(e.phone[i], s.utc0);
+      list.append(li);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
+/* ── Identify (js/identify.js): the vessel in the binoculars by her lights, shapes or fog signal ─────────── */
+
+/**
+ * The Identify panel's state: the vessel in the middle of the binoculars (looked for a few times a second,
+ * with the readouts), the one being answered, and what the panel last wrote (written again only on change).
+ */
+const idp = { ship: null, ask: null, pickAt: -Infinity, heardKey: '', listed: 0, sel: null };
+const idNo3d = () => !app.view3d || app.view3d.failed;
+const idWhere = (v) => `the vessel bearing ${pad3(v.brg)}°, ${(v.range / NM).toFixed(1)} nm`;
+
+/** The Identify panel at a run's start. */
+function startIdentify(s) {
+  const d = s.identify, on = !!d?.on;
+  $('#identify').hidden = !on;
+  idp.ship = idp.ask = idp.sel = null; idp.pickAt = -Infinity; idp.heardKey = ''; idp.listed = 0;
+  readout('bino-id').hidden = true;
+  if (!on) return;
+  if (app.entries) d.useEntries(app.entries);
+  $('#id-body').hidden = false;
+  const fold = $('#identify [data-identify="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#id-what').innerHTML = `<option value="">What is she?</option>${IDENTITIES.map((i) => `<option value="${i.id}">${esc(i.label)}</option>`).join('')}`;
+  $('#id-aspect').innerHTML = `<option value="">Which side of her do you see?</option>${Object.entries(ASPECTS).map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('')}`;
+  $('#id-means').innerHTML = `<option value="">What does it mean?</option>${SOUND_ANSWERS.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')}`;
+  $('#id-ask').hidden = true;
+  $('#id-sound').hidden = true;
+  $('#id-said').textContent = '';
+  delete $('#id-said').dataset.right;
+  $('#id-list').replaceChildren();
+  paintIdentify(s);
+}
+
+/**
+ * Without the 3D window: the vessels in sight to pick from (every few seconds, not while the list is open),
+ * the one picked on the radar or the ECDIS taken up, and what is seen of her in words.
+ */
+function identifyPick(s) {
+  const d = s.identify, sel = $('#id-pick');
+  const picked = app.sensorTargets?.find((t) => t.id === app.selected);
+  if (picked && picked.id !== idp.sel) {
+    // A target picked on the radar or the ECDIS: the vessel there.
+    idp.sel = picked.id;
+    const e = picked.e ?? picked.report?.e, n = picked.n ?? picked.report?.n;
+    const near = Number.isFinite(e) ? s.traffic.ships.find((t) => Math.hypot(t.e - e, t.n - n) < 300) : null;
+    if (near) { sel.value = String(near.id); idp.pickAt = -Infinity; }
+  }
+  if (s.time - idp.pickAt >= 3 && document.activeElement !== sel) {
+    idp.pickAt = s.time;
+    const keep = sel.value;
+    const seen = d.inSight(s);
+    sel.innerHTML = seen.length
+      ? seen.map((v) => `<option value="${v.ship.id}">${pad3(v.brg)}° · ${(v.range / NM).toFixed(1)} nm${d.tried(v.ship.id) ? ' · identified' : ''}</option>`).join('')
+      : '<option value="">No vessel in sight</option>';
+    if (seen.some((v) => String(v.ship.id) === keep)) sel.value = keep;
+  }
+  return s.traffic.ships.find((t) => String(t.id) === sel.value) ?? null;
+}
+
+/** The panel and the binoculars' cue, a few times a second: what is in the middle of the field, the signals heard, the answers. */
+function paintIdentify(s) {
+  const d = s.identify;
+  if (!d?.on || $('#identify').hidden) return;
+  // The rules data may come after the run's start: the lights and shapes then.
+  if (app.entries && !d.entry('fishing-trawling')) d.useEntries(app.entries);
+  const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const no3d = idNo3d(), v3 = app.view3d, bino = !no3d && binoculars() && !sx.up;
+  const pickRow = $('#id-pick-row');
+  if (pickRow.hidden === no3d) pickRow.hidden = !no3d;
+  const ship = no3d ? identifyPick(s) : bino ? d.centred(s, s.own.heading + v3.look.yaw, v3.look.fov) : null;
+  idp.ship = ship;
+  const v = ship ? d.sightOf(s, ship) : null, done = ship ? d.tried(ship.id) : null;
+  const how = d.night ? 'her lights' : 'her shapes';
+  let now;
+  if (!no3d && !bino) now = 'Raise the binoculars (B) and bring a vessel to the middle of the field.';
+  else if (!v) now = no3d ? 'No vessel in sight to pick.' : 'No vessel in the middle of the field.';
+  else if (done) now = `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}: identified, ${done.right && done.aspectRight !== false ? 'right' : 'wrong'}.`;
+  else if (!v.inSight) now = d.night ? 'A vessel there: her lights are not seen from here.' : 'A vessel there: too far to make out.';
+  else now = `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}: identify her by ${how}.`;
+  put($('#id-now'), now);
+  // No 3D window: what is seen of her, in words.
+  const seenEl = $('#id-seen'), words = no3d && v?.inSight && !done ? (d.night ? lightsWords(v.lights) : `${shapesWords(v.shapes)} Her hull about ${Math.max(10, Math.round(ship.spec.L / 10) * 10)} m long.`) : '';
+  if (seenEl.hidden !== !words) seenEl.hidden = !words;
+  put(seenEl, words);
+  const can = !!v?.inSight && !done && !idp.ask && !s.result;
+  const open = $('#identify [data-identify="open"]');
+  if (open.disabled === can) open.disabled = !can;
+  // The cue in the binoculars.
+  const cue = readout('bino-id'), cueText = bino && v?.inSight ? (done ? 'IDENTIFIED' : 'IDENTIFY ( . )') : '';
+  if (cue.hidden !== !cueText) cue.hidden = !cueText;
+  put(cue, cueText);
+  // The fog signals heard and not yet answered (Rule 35): by ear, without the binoculars.
+  const heard = d.heard(s), key = heard.map((h) => `${h.id}:${h.pattern}`).join(',');
+  const soundEl = $('#id-sound');
+  if (soundEl.hidden !== !heard.length) soundEl.hidden = !heard.length;
+  const hsel = $('#id-heard');
+  if (key !== idp.heardKey && document.activeElement !== hsel) {
+    idp.heardKey = key;
+    const keep = hsel.value;
+    hsel.innerHTML = heard.map((h) => `<option value="${h.id}">${esc(`${h.words[0].toUpperCase()}${h.words.slice(1)}, ${sideWords(h.rel)}`)}</option>`).join('');
+    if (heard.some((h) => String(h.id) === keep)) hsel.value = keep;
+  }
+  // The answers: right of tried, and each vessel once in the list.
+  const right = d.tries.filter((x) => x.right && x.aspectRight !== false).length;
+  put($('#id-count'), d.tries.length ? `${right}/${d.tries.length}` : '');
+  const list = $('#id-list');
+  for (let i = idp.listed; i < d.tries.length; i++) {
+    const x = d.tries[i], li = document.createElement('li'), ok = x.right && x.aspectRight !== false;
+    li.dataset.right = String(ok);
+    const what = x.method === 'sound' ? SOUND_ANSWERS.find((a) => a.id === x.pick)?.label : IDENTITIES.find((a) => a.id === x.pick)?.label;
+    const where = x.method === 'sound' ? `Heard ${sideWords(x.rel)}` : `${pad3(x.brg)}° ${(x.range / NM).toFixed(1)} nm`;
+    li.textContent = `${where} · by ${x.method}: ${what} · ${ok ? 'right' : 'wrong'}`;
+    list.append(li);
+  }
+  idp.listed = d.tries.length;
+}
+
+/** The choice for the vessel in the binoculars (or picked): what is she, and which side of her is seen. */
+function identifyOpen() {
+  const s = app.session, d = s?.identify;
+  if (!d?.on || s.result) return;
+  paintIdentify(s);
+  const v = idp.ship ? d.sightOf(s, idp.ship) : null;
+  if (!v?.inSight || d.tried(idp.ship.id)) {
+    status(idNo3d() ? 'Pick a vessel in sight first' : 'Bring a vessel in sight to the middle of the binoculars first (B)');
+    return;
+  }
+  idp.ask = idp.ship;
+  put1($('#id-of'), `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}, by ${d.night ? 'her lights' : 'her shapes'}:`);
+  $('#id-what').value = '';
+  $('#id-aspect').value = '';
+  $('#id-aspect').hidden = !v.showsSide;
+  $('#id-ask').hidden = false;
+  $('#identify [data-identify="open"]').disabled = true;
+  $('#id-what').focus();
+}
+const put1 = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+
+/** Her answer shown: right or wrong and why. */
+function identifySaid(r) {
+  const el = $('#id-said');
+  el.textContent = r.why;
+  if (r.try) el.dataset.right = String(r.try.right && r.try.aspectRight !== false);
+  else delete el.dataset.right;
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -2096,7 +2675,8 @@ function paintHandover(s) {
   for (let i = list.childElementCount; i < h.said.length; i++) {
     const li = document.createElement('li');
     li.textContent = h.said[i].text;
-    if (h.said[i].at > 0) li.className = 'answer';
+    // (His answers by what they are, not by their time: a query before the run's first step is one too.)
+    if (h.said[i].answer) li.className = 'answer';
     list.append(li);
   }
   if (h.takenAt !== null) $('#handover').hidden = true;
@@ -2374,6 +2954,9 @@ function conditions(session, targets) {
   if (F?.jam) {
     const a = F.jam.angle, side = Math.abs(a) < 0.5 ? 'amidships' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'starboard' : 'port'}`;
     out.push({ id: 'steering-gear', level: 'alarm', text: `Steering gear failure: the rudder is jammed ${side === 'amidships' ? side : `at ${side}`}. Use the engine; anchor or show NUC if she cannot be kept clear.` });
+  } else if (F?.steering && !F.steering.nfu) {
+    // The emergency steering drill's failure takes NFU too (js/emergency-steering.js).
+    out.push({ id: 'steering-control', level: 'alarm', text: F.local !== null ? 'Steering control failure: no control from the bridge. Steered from the steering gear room on local control.' : 'Steering control failure: no control from the bridge, HAND, AUTO and NFU. Send a man to the steering gear room.' });
   } else if (F?.steering) {
     out.push({ id: 'steering-control', level: 'alarm', text: `Steering control failure: HAND and AUTO do not move the rudder${session.steering.mode === 'nfu' ? '; steering in NFU' : '. Steer in NFU'}.` });
   }
@@ -2630,6 +3213,8 @@ function frame() {
   if (app.layout === 'window' || fps.aim || fps.cross) paintFpsAim();
   // A station says hello, and hears the set-up, before her session is made.
   if (net?.station && net.session !== s) net.station.tick(dt, now);
+  // The host tells every station how the muster stands now and then (a word lost on the way made good).
+  if (net?.host && net.host.phase === 'muster') net.host.tick(dt);
   if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
   app.frames++;
   pollPad(s);
@@ -2639,6 +3224,7 @@ function frame() {
   else s.advance(dt);
   if (net?.host && net.session === s) net.host.tick(dt);
   if (app.voyage?.session === s) app.voyage.step(s);
+  paintSextant(s);
   playFog(s);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
@@ -2713,6 +3299,12 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
+  // The sea trials panel: what to do now, her track and the figures, once a second.
+  if (s.trials?.drill) paintTrials(s);
+  // The emergency steering panel, with the readouts (js/emergency-steering.js).
+  if (readoutClock <= 0) paintEmsteer(s);
+  // The Identify panel: what is in the middle of the binoculars, a few times a second (js/identify.js).
+  if (readoutClock <= 0 && s.identify?.on) paintIdentify(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -2751,7 +3343,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -2759,6 +3351,7 @@ function linkOptions(params, area) {
     if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
+    if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -2854,7 +3447,8 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' },
+    want: { ship: data.ship, loading: data.loading, name: data.name ?? '' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -2863,6 +3457,8 @@ async function hostExercise(data, turn = app.netTurn) {
   net.offs.push(host.on('warp-ask', showWarpAsk));
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
   net.offs.push(host.on('vhf', (m) => hearVhf(m)));
+  // The muster's words and the places locked (or a station let back): the muster shows them.
+  net.offs.push(host.on('muster', () => paintMuster()));
   watchLink(net);
   // On the site's open lobby list or off it (the list itself takes it off when the exercise fills).
   net.offs.push(link.on('listing', () => paintMuster()));
@@ -2905,12 +3501,26 @@ async function joinExercise(data, turn = app.netTurn) {
   // Aboard a ship already in the exercise as one of her crew: `name` is hers (or any's, left blank).
   const crew = data.crew === 'helm' || data.crew === 'oow' ? data.crew : null;
   const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: crew ? data.name ?? '' : data.name || 'Trainee', crew, ...keys });
-  const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
+  const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice, want: { ship: data.ship, loading: data.loading, name: crew ? '' : data.name ?? '' } };
   net.offs.push(station.on('seats', (list) => { net.seats = list; paintMuster(); }));
-  net.offs.push(station.on('setup', (m) => { net.setup = m; paintMuster(); }));
+  net.offs.push(station.on('setup', (m) => { net.setup = m; net.placeKey = placeKey(net); net.condKey = JSON.stringify(m.opts); paintMuster(); paintPick(net, true); }));
+  // In the muster the instructor's set-up again: her place asked for (or kept), or the conditions changed.
+  net.offs.push(station.on('place', (m) => {
+    net.setup = m;
+    const key = placeKey(net), cond = JSON.stringify(m.opts);
+    if (key !== net.placeKey) {
+      const s = station.seat;
+      status(station.crew ? `You are the ${CREW_TEXT[station.crew].toLowerCase()} aboard ${s.name}.` : `Your ship: ${s.name}, ${OWN_SHIPS[s.ship]?.label ?? s.ship}.`);
+    } else if (cond !== net.condKey) status('The instructor has changed the conditions.');
+    net.placeKey = key;
+    net.condKey = cond;
+    paintMuster();
+    paintPick(net, true);
+  }));
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
+  net.offs.push(station.on('muster', () => paintMuster()));
   net.offs.push(station.on('bridge', onBridge));
   net.offs.push(station.on('warp-ask', showWarpAsk));
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
@@ -3245,10 +3855,17 @@ function paintMuster() {
   $('#muster-code').textContent = net.code;
   $('#muster-status').textContent = netStatusText(net);
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  // In the muster: who is ready (the instructor's own ship aside), and the instructor's hand on each trainee.
+  const mustering = net.host ? net.host.phase === 'muster' && !net.host.ended : !net.session && !net.setup?.on && !!net.station.seat;
+  const handOn = !!net.host && mustering;
+  $('#muster-ready-col').hidden = !mustering;
+  $('#muster-hand-col').hidden = !handOn;
   $('#muster-roster').innerHTML = net.seats.map((x) => `
-    <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
+    <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}${handOn && net.hand?.seat === x.seat ? ' data-hand="1"' : ''}>
       <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ` (you${crewRole() && crewRole() !== 'master' ? `, ${CREW_TEXT[crewRole()].toLowerCase()}` : ''})` : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
       <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : x.role === 'vts' ? 'VTS' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
+      ${mustering ? `<td class="muster-rd">${readyText(x)}</td>` : ''}
+      ${handOn ? `<td>${x.role === 'ship' && x.state === 'human' ? `<button type="button" class="muster-arrange" data-arrange="${x.seat}">Arrange</button>` : ''}</td>` : ''}
       <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
     </tr>`).join('');
   const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
@@ -3257,12 +3874,253 @@ function paintMuster() {
     ? `${area?.label ?? setup.area}: ${setup.opts.density ?? '—'} traffic, ${VISIBILITY[setup.opts.visibility]?.label ?? '—'}, ${SEA_STATES[setup.opts.sea]?.label ?? '—'} sea, ${setup.opts.daylight === 'night' ? 'night' : 'day'}, ${setup.opts.mode === 'assessment' ? 'assessment' : 'training'} mode.`
     : 'Waiting for the instructor\'s set-up…';
   $('#muster-start').hidden = !net.host || net.host.phase !== 'muster';
+  // An instructor can always start: the button says how many have not marked themselves ready.
+  if (net.host && net.host.phase === 'muster') {
+    const n = net.host.notReady(), t = n ? `Start exercise (${n} not ready)` : 'Start exercise';
+    if ($('#muster-start').textContent !== t) $('#muster-start').textContent = t;
+  }
   $('#muster-wait').hidden = !net.station || !!net.session;
   // Strangers can join an Internet exercise only, and only while it musters.
   $('#muster-list-row').hidden = !listable(net);
   // While the list loads the box stays as ticked.
   if (!net.listingBusy) $('#muster-list').checked = !!net.link.listing;
   $('#muster-list').disabled = !!net.listingBusy;
+  paintMusterHand(net, mustering);
+  paintPick(net);
+}
+
+/** Who aboard a ship in the roster has marked herself ready: her master, and each of her crew. */
+function readyText(x) {
+  if (x.role !== 'ship' || x.state !== 'human') return '—';
+  const mark = (on, who) => `<span data-ready="${on ? 1 : 0}">${who}${on ? 'ready' : 'not yet'}</span>`;
+  if (!x.crew?.length) return mark(x.ready, '');
+  return [mark(x.ready, 'Master '), ...x.crew.map((r) => mark(x.crewReady?.includes(r), `${CREW_TEXT[r]} `))].join(' · ');
+}
+
+/**
+ * The muster arranged live: the station's ready mark, the places locked, the instructor's hand on a trainee
+ * and those he sent out, and a word in the muster (shown as text, never as markup).
+ */
+function paintMusterHand(net, mustering) {
+  const host = net.host, station = net.station;
+  const ready = $('#muster-ready');
+  ready.hidden = !station || !mustering;
+  if (station && mustering) {
+    const on = station.readyAsked ?? station.ready;
+    ready.setAttribute('aria-pressed', String(on));
+    const t = on ? 'Ready: take it back' : 'I am ready';
+    if (ready.textContent !== t) ready.textContent = t;
+  }
+  const locked = host ? host.locked : !!station.muster.locked;
+  $('#muster-lock-row').hidden = !host || !mustering;
+  if (host) $('#muster-lock').checked = locked;
+  $('#muster-locked').hidden = !station || !mustering || !locked;
+  // The sent-out list, each with a way back.
+  const out = host && mustering ? host.sentOut : [];
+  const so = $('#muster-sent-out');
+  so.hidden = !out.length;
+  const soKey = out.map((x) => `${x.id}:${x.name}`).join('|');
+  if (so.dataset.key !== soKey) {
+    so.dataset.key = soKey;
+    so.innerHTML = out.length ? `Sent out: ${out.map((x) => `<b>${esc(x.name)}</b> <button type="button" data-let-back="${x.id}">Let her back</button>`).join(' ')}` : '';
+  }
+  // The instructor's hand: on the trainee whose Arrange he pressed, while her ship is in the muster.
+  if (net.hand && !(host && mustering && net.seats.some((s) => s.seat === net.hand.seat && s.state === 'human' && s.role === 'ship'))) net.hand = null;
+  $('#muster-hand').hidden = !net.hand;
+  if (net.hand) paintHand(net);
+  // A word in the muster.
+  $('#muster-talk').hidden = !mustering;
+  if (mustering) paintLines(net);
+}
+
+/** The muster's lines: built as text nodes (a station's words are never markup), afresh only when they change. */
+function paintLines(net) {
+  const m = net.host ? net.host.muster : net.station.muster;
+  const list = $('#muster-lines');
+  const key = m.lines.length ? `${m.lines[0].n}-${m.lines.at(-1).n}` : '';
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  const me = net.host ? (net.host.vts ? 'VTS' : 'Instructor') : musterName(net);
+  const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 4;
+  list.replaceChildren(...m.lines.map((l) => {
+    const li = document.createElement('li');
+    const from = document.createElement('span');
+    from.className = 'muster-from';
+    from.textContent = `${l.from}: `;
+    li.append(from, document.createTextNode(l.text));
+    if (l.from === me) li.dataset.mine = '1';
+    return li;
+  }));
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+
+/** The station's name as the muster's lines give it (her ship's, and her place aboard as one of her crew). */
+function musterName(net) {
+  const s = net.station?.seat;
+  if (!s) return '';
+  return net.station.crew ? `${s.name}, ${CREW_TEXT[net.station.crew].toLowerCase()}` : s.name;
+}
+
+/** The instructor's hand: the stations aboard the ship he chose (her master, her crew) and the places to give. */
+function paintHand(net) {
+  const ship = net.seats.find((s) => s.seat === net.hand.seat);
+  const who = $('#muster-hand-who');
+  const stations = [['master', `${ship.name}, master`], ...(ship.crew ?? []).map((r) => [r, `${ship.name}, ${CREW_TEXT[r].toLowerCase()}`])];
+  const whoHtml = stations.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+  if (who.dataset.html !== whoHtml) { who.innerHTML = whoHtml; who.dataset.html = whoHtml; who.value = stations.some(([v]) => v === net.hand.role) ? net.hand.role : 'master'; }
+  net.hand.role = who.value;
+  const role = who.value;
+  // Her own ship (as she has it, or another), or aboard any other ship with a person on her bridge.
+  const places = [['own', role === 'master' ? 'Master of her own ship' : 'Master of a ship of her own']];
+  for (const s of net.seats) {
+    if (s.state !== 'human' || s.role === 'vts' || (role === 'master' && s.seat === ship.seat)) continue;
+    for (const r of ['helm', 'oow']) if (!(s.seat === ship.seat && r === role)) places.push([`${r}:${s.seat}`, `${CREW_TEXT[r]} aboard ${s.name}`]);
+  }
+  const place = $('#muster-hand-place');
+  const html = places.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+  if (place.dataset.html !== html) {
+    const was = place.value;
+    place.innerHTML = html; place.dataset.html = html;
+    place.value = places.some(([v]) => v === was) ? was : 'own';
+  }
+  if (net.hand.fresh) {
+    net.hand.fresh = false;
+    $('#muster-hand-ship').value = role === 'master' ? ship.ship : 'container';
+    $('#muster-hand-loading').value = role === 'master' ? ship.loading ?? 'loaded' : 'loaded';
+    $('#muster-hand-name').value = role === 'master' ? ship.name : '';
+  }
+  for (const el of document.querySelectorAll('#muster-hand [data-hand-own]')) el.hidden = place.value !== 'own';
+}
+
+/** The instructor opens his hand on the trainee in seat `seat` (or closes it). */
+function arrange(seat) {
+  const net = app.net;
+  if (!net?.host) return;
+  net.hand = seat === null || net.hand?.seat === seat ? null : { seat, role: 'master', fresh: true };
+  paintMuster();
+  if (net.hand) $('#muster-hand-who').focus();
+}
+
+/** The instructor moves the station chosen in his hand to the place chosen for her. */
+function handMove() {
+  const net = app.net, hand = net?.hand;
+  if (!net?.host || !hand) return;
+  const ship = net.seats.find((s) => s.seat === hand.seat);
+  const [kind, no] = $('#muster-hand-place').value.split(':');
+  const h = kind === 'own'
+    ? { ship: $('#muster-hand-ship').value, loading: $('#muster-hand-loading').value, name: $('#muster-hand-name').value.trim() }
+    : { crew: kind, name: net.seats.find((s) => s.seat === Number(no))?.name ?? '' };
+  const who = $('#muster-hand-who').selectedOptions[0]?.textContent ?? ship?.name ?? 'She';
+  const why = net.host.moveStation(`${hand.seat}:${hand.role}`, h);
+  if (why) { status(why, 'warning'); return; }
+  status(`${who}: moved.`);
+  net.hand = null;
+  paintMuster();
+}
+
+/** The instructor sends the station chosen in his hand out of the exercise. */
+function handOut() {
+  const net = app.net, hand = net?.hand;
+  if (!net?.host || !hand) return;
+  const name = net.host.sendOut(`${hand.seat}:${hand.role}`);
+  if (!name) { status('That station is no longer in the muster.', 'warning'); return; }
+  status(`${name} is out of this exercise: Let her back to have her join again.`);
+  net.hand = null;
+  paintMuster();
+}
+
+/** A line said in the muster, from the box under its lines. */
+function sayInMuster() {
+  const net = app.net, box = $('#muster-say');
+  const text = box.value.trim();
+  if (!net || !text) return;
+  const said = net.host ? net.host.chat(text) : net.station.chat(text);
+  if (said) box.value = '';
+}
+
+/** Her place as the host last said it (to tell her when it changes). */
+const placeKey = (net) => { const s = net.station?.seat; return s ? `${net.station.crew ?? ''}:${s.seat}:${s.ship}:${s.loading}:${s.name}` : ''; };
+
+/**
+ * The muster's place and conditions: her ship (type, loading, name) or a place aboard another as one of her
+ * crew, and for the instructor the exercise's conditions, until it starts. `force`: the controls as the
+ * exercise has them now, over what she has chosen and not yet asked for.
+ */
+function paintPick(net, force = false) {
+  const host = net.host, station = net.station;
+  const mustering = host ? host.phase === 'muster' && !host.ended : !net.session && !net.setup?.on;
+  const mine = host ? host.mine : station.seat;
+  const show = mustering && !!mine && mine.role !== 'vts' && !net.vtsLevel;
+  $('#muster-place-box').hidden = !show;
+  $('#muster-conds').hidden = !(host && mustering && !net.vtsLevel);
+  if (host && mustering) for (const el of document.querySelectorAll('#muster-conds [data-cond]')) {
+    if (net.opts[el.dataset.cond] !== undefined && (force || document.activeElement !== el)) el.value = net.opts[el.dataset.cond];
+  }
+  if (!show) return;
+  const role = host ? null : station.crew;
+  // Her own ship, or a place aboard a ship with a person on her bridge (the instructor's too).
+  const places = [['own', 'Master of my own ship']];
+  if (!host) {
+    for (const s of net.seats) {
+      if (s.state !== 'human' || s.role === 'vts' || (!role && s.seat === mine.seat)) continue;
+      for (const r of ['helm', 'oow']) places.push([`${r}:${s.seat}`, `${CREW_TEXT[r]} aboard ${s.name}`]);
+    }
+  }
+  const place = $('#muster-place');
+  const html = places.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+  const was = place.value;
+  if (place.dataset.html !== html) { place.innerHTML = html; place.dataset.html = html; if (!force && net.pickDirty) place.value = was; }
+  if (force || !net.pickDirty || !place.value) {
+    net.pickDirty = false;
+    place.value = role ? `${role}:${mine.seat}` : 'own';
+    const own = role ? net.want : mine;
+    $('#muster-ship').value = own.ship ?? net.want.ship;
+    $('#muster-loading').value = own.loading ?? net.want.loading;
+    $('#muster-name').value = role ? net.want.name ?? '' : mine.name;
+  }
+  for (const el of document.querySelectorAll('#muster-place-box [data-own]')) el.hidden = place.value !== 'own';
+  place.disabled = !!host;
+  // Her ask on its way, or the places locked by the instructor: her place stays as it is.
+  const busy = !!station?.picking || !!station?.muster.locked;
+  for (const el of document.querySelectorAll('#muster-place-box :is(select, input, button)')) if (el !== place) el.disabled = busy;
+  if (!host) place.disabled = busy;
+}
+
+/** Asks for the place she has chosen in the muster (the instructor's own ship: done at once). */
+function askPlace() {
+  const net = app.net;
+  if (!net) return;
+  const [kind, no] = $('#muster-place').value.split(':');
+  const own = { ship: $('#muster-ship').value, loading: $('#muster-loading').value, name: $('#muster-name').value.trim() };
+  if (net.host) {
+    if (!net.host.setMine({ ...own, name: own.name || net.host.mine.name })) return;
+    Object.assign(net.opts, { ship: own.ship, loading: own.loading, name: net.host.mine.name });
+    net.want = { ...own, name: net.host.mine.name };
+    net.pickDirty = false;
+    status(`Your ship: ${net.host.mine.name}, ${OWN_SHIPS[own.ship]?.label ?? own.ship}.`);
+    paintMuster();
+    return;
+  }
+  let asked = false;
+  if (kind === 'own') { net.want = own; asked = net.station.repick(own); }
+  else {
+    const s = net.seats.find((x) => x.seat === Number(no));
+    asked = !!s && net.station.repick({ crew: kind, name: s.name });
+  }
+  if (!asked) return;
+  net.pickDirty = false;
+  status('Asking the instructor for that place…');
+  paintMuster();
+}
+
+/** The instructor changes a condition in the muster: every station is told. */
+function setCondition(el) {
+  const net = app.net;
+  if (!net?.host) return;
+  const patch = { [el.dataset.cond]: el.value };
+  if (net.host.setConditions(patch)) { Object.assign(net.opts, patch); status('Conditions changed: every station has them.'); }
+  paintMuster();
+  paintPick(net, true);
 }
 
 /** A sea whose frame moves with each ship (the Mediterranean, js/net/frame.js): its lobby stays open while it runs. */
@@ -3283,7 +4141,7 @@ async function listExercise(on) {
   try {
     // A shared sea's listing stays when every seat is taken ("Full"), and says once it is under way.
     const shared = sharedSea(net);
-    const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
+    const listing = await listRoom(net.link, { area: net.opts.area, name: net.host.listName || net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
     // Started or left while the list loaded: not listed after all.
     if (app.net !== net || !listable(net)) { listing?.stop(app.net === net ? 'started' : 'left'); return; }
     // Started while the list's code loaded: under way after all; and its first word has the seats a
@@ -3300,6 +4158,52 @@ async function listExercise(on) {
 
 function bindMuster() {
   $('#muster-start').addEventListener('click', () => startNetExercise());
+  // Her place and the conditions: the same lists as the set-up's.
+  const f = $('#setup-form');
+  $('#muster-ship').innerHTML = f.elements.ship.innerHTML;
+  $('#muster-loading').innerHTML = f.elements.loading.innerHTML;
+  for (const el of document.querySelectorAll('#muster-conds [data-cond]')) {
+    if (el.dataset.cond !== 'daylight') el.innerHTML = f.elements[el.dataset.cond].innerHTML;
+    el.addEventListener('change', () => setCondition(el));
+  }
+  for (const el of document.querySelectorAll('#muster-place-box :is(select, input)')) {
+    el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { if (app.net) app.net.pickDirty = true; if (app.net) paintPick(app.net); });
+  }
+  $('#muster-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askPlace(); } });
+  $('#muster-apply').addEventListener('click', askPlace);
+  // The muster arranged live: her ready mark, a word said, the instructor's hand, the places locked.
+  $('#muster-hand-ship').innerHTML = f.elements.ship.innerHTML;
+  $('#muster-hand-loading').innerHTML = f.elements.loading.innerHTML;
+  $('#muster-ready').addEventListener('click', () => {
+    const st = app.net?.station;
+    if (!st) return;
+    if (st.setReady(!(st.readyAsked ?? st.ready))) paintMuster();
+  });
+  $('#muster-say-form').addEventListener('submit', (e) => { e.preventDefault(); sayInMuster(); });
+  $('#muster-lock').addEventListener('change', (e) => {
+    const net = app.net;
+    if (!net?.host?.lock(e.target.checked)) return;
+    status(e.target.checked ? 'Places locked: trainees keep the place they have.' : 'Places free: trainees may change places again.');
+    paintMuster();
+  });
+  $('#muster-roster').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-arrange]');
+    if (b) arrange(Number(b.dataset.arrange));
+  });
+  $('#muster-sent-out').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-let-back]');
+    if (!b || !app.net?.host) return;
+    const x = app.net.host.sentOut.find((s) => s.id === Number(b.dataset.letBack));
+    if (x && app.net.host.letBack(x.id)) status(`${x.name} may join the exercise again.`);
+    paintMuster();
+  });
+  for (const id of ['#muster-hand-who', '#muster-hand-place']) {
+    $(id).addEventListener('change', () => { if (app.net?.hand) { app.net.hand.role = $('#muster-hand-who').value; if (id === '#muster-hand-who') app.net.hand.fresh = true; paintMuster(); } });
+  }
+  $('#muster-hand-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); handMove(); } });
+  $('#muster-hand-move').addEventListener('click', handMove);
+  $('#muster-hand-out').addEventListener('click', handOut);
+  $('#muster-hand-done').addEventListener('click', () => arrange(null));
   $('#muster-close').addEventListener('click', () => $('#muster').close());
   $('#muster-list').addEventListener('change', (e) => listExercise(e.target.checked));
   $('#muster-leave').addEventListener('click', () => {
@@ -4128,6 +5032,7 @@ function updateConning(s, list) {
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   paintBino(sen.hdg);
+  paintCelestial(s);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   const ratio = sen.depth / s.keel?.mean;

@@ -91,7 +91,7 @@ test('vts seat: the instructor as the VTS has no ship in the world, no card, no 
   crew.on('refused', (t) => { refused = t; });
   crew.tick(0.1, x.ms);
   x.hub.flush();
-  assert.match(refused ?? '', /not in this exercise|has a officer of the watch|no ship/i);
+  assert.match(refused ?? '', /not in this exercise|has an officer of the watch|no ship/i);
   x.begin();
   x.run(4);
   assert.equal(x.hs.shore, true, 'his session watches from the shore');

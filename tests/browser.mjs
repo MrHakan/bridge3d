@@ -1735,6 +1735,160 @@ try {
     }
   });
 
+  await step('multiplayer: in the muster a trainee changes her ship, then goes aboard another as her helmsman; the instructor changes the conditions', async () => {
+    await letGo(page);
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    const roster = (p, re) => p.waitForFunction((src) => new RegExp(src).test(document.querySelector('#muster-roster').textContent), re.source, { timeout: T(20000) });
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const pages = [];
+      for (const name of ['Sea%20Cat', 'Gull']) {
+        const p = watch(await ctx.newPage());
+        pages.push(p);
+        await open(p, `${srv.url}?play=join&room=${code}&net=local&name=${name}&no3d=1&fx=lite`);
+        await p.waitForSelector('#setup[open]');
+        await p.click('#setup-submit');
+        await p.waitForSelector('#muster[open]');
+        await p.waitForSelector('#muster-place-box:not([hidden])');
+      }
+      const [cat, gull] = pages;
+      await roster(host, /GULL/);
+      // Her own ship, another type and name: the instructor's roster has it.
+      await gull.selectOption('#muster-ship', 'tanker');
+      await gull.fill('#muster-name', 'Gull Two');
+      await gull.click('#muster-apply');
+      await roster(host, /GULL TWO.*Suezmax tanker/);
+      await gull.waitForFunction(() => /Your ship: GULL TWO/.test(document.querySelector('#status').textContent), null, { timeout: T(20000) });
+      // Aboard Sea Cat as her helmsman: her own seat goes, Sea Cat has a helmsman.
+      const helmAt = await gull.evaluate(() => [...document.querySelectorAll('#muster-place option')].find((o) => /Helmsman aboard SEA CAT/.test(o.textContent))?.value);
+      assert.ok(helmAt, 'a helmsman\'s place aboard Sea Cat is offered');
+      await gull.selectOption('#muster-place', helmAt);
+      assert.equal(await gull.isVisible('#muster-ship'), false, 'no ship of her own to choose as crew');
+      await gull.click('#muster-apply');
+      await roster(host, /SEA CAT[^]*Helmsman/);
+      await host.waitForFunction(() => !/GULL TWO/.test(document.querySelector('#muster-roster').textContent), null, { timeout: T(20000) });
+      await gull.waitForFunction(() => /You are the helmsman aboard SEA CAT/.test(document.querySelector('#status').textContent), null, { timeout: T(20000) });
+      // The instructor's conditions: every station has them in its brief.
+      await host.selectOption('#muster-conds [data-cond="density"]', 'heavy');
+      await host.selectOption('#muster-conds [data-cond="daylight"]', 'night');
+      for (const p of [cat, gull]) await p.waitForFunction(() => /heavy traffic.*night/.test(document.querySelector('#muster-brief').textContent), null, { timeout: T(20000) });
+      await shot(gull, 'muster-place.png');
+      // Started: the places and the conditions as the muster left them.
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      for (const p of [cat, gull]) await p.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session, null, { timeout: T(30000) });
+      assert.equal(await gull.evaluate(() => bridge3d.net.station.crew), 'helm');
+      assert.equal(await cat.evaluate(() => document.documentElement.dataset.daylight), 'night');
+      assert.equal(await gull.isVisible('#muster-place-box'), false);
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await step('multiplayer: the muster arranged live: ready marks, a word in the muster, the instructor moves a trainee, locks the places and sends one out', async () => {
+    await letGo(page);
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    const has = (p, sel, re) => p.waitForFunction(([s, src]) => new RegExp(src).test(document.querySelector(s).textContent), [sel, re.source], { timeout: T(20000) });
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const pages = [];
+      for (const name of ['Sea%20Cat', 'Gull']) {
+        const p = watch(await ctx.newPage());
+        pages.push(p);
+        await open(p, `${srv.url}?play=join&room=${code}&net=local&name=${name}&no3d=1&fx=lite`);
+        await p.waitForSelector('#setup[open]');
+        await p.click('#setup-submit');
+        await p.waitForSelector('#muster[open]');
+        await p.waitForSelector('#muster-ready:not([hidden])');
+      }
+      const [cat, gull] = pages;
+      await has(host, '#muster-roster', /GULL/);
+      // Ready: Sea Cat marks herself; the instructor's Start says how many are not.
+      await has(host, '#muster-start', /^Start exercise \(2 not ready\)$/);
+      await cat.click('#muster-ready');
+      await has(host, '#muster-start', /^Start exercise \(1 not ready\)$/);
+      assert.match(await host.textContent('#muster-roster'), /SEA CAT[^]*ready[^]*GULL[^]*not yet/);
+      await has(cat, '#muster-ready', /take it back/);
+      assert.equal(await cat.getAttribute('#muster-ready', 'aria-pressed'), 'true');
+      // A word in the muster: shown as text everywhere, under the station's name; never as markup.
+      await gull.fill('#muster-say', 'Gull aboard. <b>Ready</b> in two minutes.');
+      await gull.press('#muster-say', 'Enter');
+      await host.fill('#muster-say', 'Start at ten past.');
+      await host.click('#muster-say-send');
+      for (const p of [host, cat, gull]) await has(p, '#muster-lines', /GULL: Gull aboard\. <b>Ready<\/b> in two minutes\.[^]*Instructor: Start at ten past\./);
+      assert.equal(await cat.$$eval('#muster-lines b', (els) => els.length), 0, 'a line is text, not markup');
+      assert.equal(await gull.inputValue('#muster-say'), '');
+      // Locked: a trainee's place stays; her muster says so.
+      await host.check('#muster-lock');
+      await gull.waitForSelector('#muster-locked:not([hidden])');
+      assert.equal(await gull.isDisabled('#muster-apply'), true);
+      await cat.waitForSelector('#muster-locked:not([hidden])');
+      await cat.evaluate(() => { document.querySelector('#muster-lines').scrollTop = 1e6; document.querySelector('#muster .muster-body').scrollTop = 1e6; });
+      await shot(cat, 'muster-live-trainee.png');
+      // The instructor's hand on Gull's row: the screenshots, by day and by night.
+      const gullSeat = await host.evaluate(() => bridge3d.net.seats.find((s) => s.name === 'GULL').seat);
+      await host.click(`#muster-roster [data-arrange="${gullSeat}"]`);
+      await host.waitForSelector('#muster-hand:not([hidden])');
+      await host.evaluate(() => { document.querySelector('#muster-lines').scrollTop = 1e6; document.querySelector('#muster .roster-wrap').scrollIntoView({ block: 'start' }); });
+      await shot(host, 'muster-live-day.png');
+      await host.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+      await shot(host, 'muster-live-night.png');
+      await host.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+      await host.click('#muster-hand-done');
+      // Moved for her (her ship renamed, though the places are locked): she is told, and loses her mark.
+      const catSeat = await host.evaluate(() => bridge3d.net.seats.find((s) => s.name === 'SEA CAT').seat);
+      await host.click(`#muster-roster [data-arrange="${catSeat}"]`);
+      await host.fill('#muster-hand-name', 'Cat Two');
+      await host.click('#muster-hand-move');
+      await has(host, '#muster-roster', /CAT TWO/);
+      await has(cat, '#status', /The instructor has made you master of CAT TWO/);
+      await has(host, '#muster-start', /^Start exercise \(2 not ready\)$/);
+      await has(cat, '#muster-ready', /^I am ready$/);
+      // Sent out: told why, back to her set-up; on the instructor's list until he lets her back.
+      await host.click(`#muster-roster [data-arrange="${gullSeat}"]`);
+      await host.click('#muster-hand-out');
+      await gull.waitForSelector('#setup[open]');
+      await has(gull, '#status', /The instructor has taken you out of this exercise/);
+      await host.waitForFunction(() => !/GULL/.test(document.querySelector('#muster-roster').textContent), null, { timeout: T(20000) });
+      await has(host, '#muster-sent-out', /Sent out: GULL/);
+      await has(host, '#muster-start', /^Start exercise \(1 not ready\)$/);
+      await host.click('#muster-sent-out [data-let-back]');
+      await host.waitForSelector('#muster-sent-out[hidden]', { state: 'attached' });
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
     await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -1766,6 +1920,10 @@ try {
       await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
       const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
       const card = `#ov-cards [data-seat="${seat}"]`;
+      // She lies stopped for the card's checks: left to sail on with a jammed rudder, a man overboard and a wandering
+      // gyro, her run could end (aground) just as the instructor clears her faults, and Clear rightly goes dead
+      // (seen twice on CI, 12-19, with GYRO on her card).
+      await guest.evaluate(() => { bridge3d.session.setTelegraph(0); bridge3d.session.own.speed = 0; });
       // Her card's Clear, once it can be pressed. If it never can (seen once on CI, 12-19, with GYRO on her card),
       // say what the instructor's station had for her: the run, her state and her faults.
       const clearable = (what) => host.waitForFunction((c) => !document.querySelector(`${c} [data-fault-clear]`)?.disabled, card, { timeout: T(15000) })
@@ -1776,6 +1934,14 @@ try {
           }, seat).catch((e) => e.message);
           throw new Error(`${err.message.split('\n')[0]}; Clear stayed disabled after ${what}: ${seen}`);
         });
+      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge).
+      const clear = async (what) => {
+        await clearable(what);
+        await host.click(`${card} [data-fault-clear]`, { timeout: T(15000) }).catch(async (err) => {
+          const why = await guest.evaluate(() => JSON.stringify({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
+          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${why}`);
+        });
+      };
 
       // Key 5: the overview and every ship's card.
       await host.evaluate(() => document.activeElement?.blur());
@@ -1811,16 +1977,14 @@ try {
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('jam'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'JAM', card, { timeout: T(15000) });
-      await clearable('jam');
-      await host.click(`${card} [data-fault-clear]`);
+      await clear('jam');
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
       // A wandering gyro: no alarm on her bridge, but her card says so (from her report's flag).
       await host.selectOption(`${card} [data-fault-pick]`, 'gyro');
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('gyro'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'GYRO', card, { timeout: T(15000) });
-      await clearable('gyro');
-      await host.click(`${card} [data-fault-clear]`);
+      await clear('gyro');
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
 
       // Her pilot boat, sent by the instructor: it calls her, and her bridge's ladder panel shows what it asks.
@@ -3481,6 +3645,312 @@ try {
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['compass-found', 'compass-time', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
+  });
+
+  await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
+    await ready(page);
+    assert.equal(await page.isVisible('#celestial'), false, 'not in a strait');
+    await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&no3d=1&celestial=stars`);
+    await ready(page);
+    assert.equal(await page.isVisible('#celestial'), true);
+    assert.equal(await page.evaluate(() => bridge3d.session.faults.dr), true, 'the GNSS lost');
+    // Stopped, with the strait to herself: the sights, not the passage.
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+    // The index error: the reflected horizon brought into line, read off the drum.
+    const ie = await page.evaluate(() => bridge3d.session.celestial.ie);
+    assert.match(await page.textContent('#cel-glass'), /The reflected horizon (\d+\.\d′ (above|below) the horizon|on the horizon)/);
+    await page.evaluate((v) => bridge3d.session.celestial.setReading(v), ie);
+    await page.click('#celestial [data-cel="ie"]');
+    assert.match(await page.textContent('#cel-dr'), /index error \d\.\d′ (ON|OFF) the arc/);
+    // Ten minutes on, the stars are out: three of them, spread round the sky.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 600) s.step(); s.paused = false; });
+    await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
+    await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 4, null, { timeout: T(5000) });
+    const picks = await page.evaluate(() => {
+      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
+      const out = [opts[0]];
+      for (const o of opts) if (out.length < 3 && out.every((p) => Math.abs(((p.zn - o.zn + 540) % 360) - 180) > 45)) out.push(o);
+      return out.map((o) => o.v);
+    });
+    assert.equal(picks.length, 3, String(picks));
+    for (const body of picks) {
+      await page.selectOption('#cel-pick', body);
+      // Brought down to the horizon: what a perfect sextant reads, as she would by eye.
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+        c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie);
+      });
+      await page.waitForFunction(() => /on the horizon|0\.5′/.test(document.querySelector('#cel-glass').textContent), null, { timeout: T(5000) });
+      await page.click('#celestial [data-cel="mark"]');
+      await page.evaluate(() => { const s = bridge3d.session; s.paused = true; const end = s.time + 120; while (s.time < end) s.step(); s.paused = false; });
+    }
+    assert.equal(await page.locator('#cel-sights li').count(), 3);
+    assert.match(await page.textContent('#cel-sights li'), /Hs \d+°\d\d\.\d′ → Ho .* Zn \d{3}°: \d+\.\d′ (towards|away)/);
+    await page.click('#celestial [data-cel="fix"]');
+    assert.match(await page.textContent('#cel-fix'), /^Fix \d\d°\d\d\.\d′N 0\d\d°\d\d\.\d′E at \d\d:\d\d:\d\d UTC: 3 lines/);
+    await page.click('#celestial [data-cel="plot"]');
+    const off = await page.evaluate(() => { const s = bridge3d.session; return Math.hypot(s.faults.fix[0] - s.own.e, s.faults.fix[1] - s.own.n) / 1852; });
+    assert.ok(off < 1.5, `the DR ${off} nm from her after the fix`);
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'celestial-panel.png');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['celestial-ie', 'celestial-sights', 'celestial-fix']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+    // The 3D window: the navigational stars where they are, the sextant up on one and its image in the glass;
+    // by day the sun's disc; the sextant on the chart table.
+    for (const mode of ['stars', 'sun']) {
+      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+      if (mode === 'stars') await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 900) s.step(); s.paused = false; });
+      await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; });
+      await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 2, null, { timeout: T(5000) });
+      await page.selectOption('#cel-pick', { index: 1 });
+      await page.click('#celestial [data-cel="up"]');
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+        c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie + 3);
+      });
+      await page.waitForFunction(() => !document.querySelector('#sextant').hidden && /translateY\(\d/.test(document.querySelector('#sx-image').style.transform), null, { timeout: T(10000) });
+      assert.equal(await page.isVisible('#bino'), false, 'the sextant, not the binoculars');
+      await page.waitForTimeout(T(1500));
+      await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+      await shot(page, `celestial-sextant-${mode}.png`);
+      await page.click('#celestial [data-cel="up"]');
+      assert.equal(await page.isVisible('#sextant'), false);
+    }
+    await page.waitForFunction(() => !!bridge3d.view3d.scene.scene.getObjectByName('prop-sextant'), null, { timeout: T(20000) });
+    await page.evaluate(() => {
+      const v = bridge3d.view3d, { THREE, scene, camera } = v.scene, s = bridge3d.session;
+      const p = scene.getObjectByName('prop-sextant').getWorldPosition(new THREE.Vector3()), c = camera.getWorldPosition(new THREE.Vector3());
+      const d = p.sub(c), brg = Math.atan2(-d.x, d.z) * 180 / Math.PI;
+      v.setLook({ yaw: ((brg - s.sensors().hdg + 540) % 360) - 180, pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180 / Math.PI, fov: 30 });
+    });
+    await page.waitForTimeout(T(1500));
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'celestial-chart-table.png');
+  });
+
+  await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    // Her own time, run fast; the panel paints once a second of the page's.
+    const run = (sec) => page.evaluate((n) => { const s = bridge3d.session; const end = s.time + n; while (s.time < end && !s.result) s.step(); }, sec);
+    const until = (fn) => page.evaluate((f) => { const s = bridge3d.session, ok = new Function('d', `return ${f}`); for (let i = 0; i < 4 * 7200 && !ok(s.trials); i++) s.step(); return ok(s.trials); }, fn);
+    const paint = () => page.waitForTimeout(1300);
+    try {
+      // The trials take her to the open ocean, wherever the link says.
+      await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&trials=on`);
+      await ready(page);
+      assert.equal(await page.isVisible('#trials'), true);
+      assert.equal(await page.evaluate(() => bridge3d.session.area.id), 'ocean');
+      assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 0);
+      assert.match(await page.textContent('#trials-ship'), /^Container ship · \d+ m: test speed \d+\.\d kn \(full ahead\), L\/V \d+\.\d s\. Deep water, no wind or current\. The IMO standards apply/);
+      await page.selectOption('#trials-pick', 'turnStbd');
+      await page.click('#trials [data-trials="pick"]');
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Approach: full ahead, steady on 090° with the least helm: \d:\d\d of 2:00\.$/);
+      assert.equal(await until('d.ready'), true);
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Steady on 090° at full ahead\. Execute now: hard over, 35° to starboard\.$/);
+      // Hard a-starboard on the helm buttons, the trial measured as she turns.
+      await page.click('#helm-steps [data-helm="35"]');
+      await run(60);
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Helm 35° to starboard, engine full ahead: turned \d+° of 360°\.$/);
+      await page.waitForSelector('#trials-plot polyline.track');
+      assert.equal(await until('!d.run'), true);
+      await paint();
+      assert.match(await page.textContent('#trials-table tr.trial'), /^Turning circle to starboard, 35° — passed$/);
+      assert.equal(await page.$$eval('#trials-table td[data-pass="true"]', (l) => l.length), 2, 'the advance and the tactical diameter within the standards');
+      assert.match(await page.textContent('#trials-table tbody'), /Advance\d\.\d\d L≤ 4\.5 L\d\.\d\d L/);
+      await shot(page, 'sea-trials-turn-day.png');
+      // A 10°/10° zig-zag, the executes as the panel calls them; shown at night.
+      await page.click('#midships');
+      await page.selectOption('#trials-pick', 'zz10');
+      await page.click('#trials [data-trials="pick"]');
+      await until('d.ready');
+      await page.click('#helm-steps [data-helm="10"]');
+      await until('d.run && d.run.meter.executes.length > 1');
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Execute now: 10° to port\./);
+      await page.click('#helm-steps [data-helm="-10"]');
+      await until('!d.run || d.run.meter.executes.length > 2');
+      await page.click('#helm-steps [data-helm="10"]');
+      await until('!d.run');
+      await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+      await paint();
+      assert.match(await page.textContent('#trials-table tr.trial'), /^Zig-zag 10°\/10° — passed$/);
+      assert.match(await page.textContent('#trials-of'), /^Run: turning circle to starboard, 35° \(passed\), zig-zag 10°\/10° \(passed\)\.$/);
+      await shot(page, 'sea-trials-zigzag-night.png');
+      await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['trials-turnStbd', 'trials-zz10']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+
+  await step('emergency steering: the bridge loses its steering, a man aft on local control, orders by telephone, bridge control again and the debrief rows', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&emsteer=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#emsteer'), true);
+    // Runs her on (paused, at full speed) until the drill reaches `what`, or `max` seconds.
+    const run = (what, max) => page.evaluate(([w, m]) => {
+      const s = bridge3d.session, e = s.emsteer, end = s.time + m, o = e.orders.at(-1);
+      const done = { failed: () => e.failedAt !== null, local: () => e.localAt !== null, restored: () => e.restoredAt !== null, bridge: () => e.bridgeAt !== null,
+        heard: () => o.repeatAt !== null || (o.line !== 'ok' && s.time >= o.at + 6), reported: () => o.reportAt !== null }[w];
+      s.paused = true;
+      while (!s.result && s.time < end && !done()) s.step();
+      s.paused = false;
+      return s.result?.text ?? (done() ? null : `not ${w} by ${s.time}`);
+    }, [what, max]);
+    const said = (text) => page.waitForFunction((t) => [...document.querySelectorAll('#emsteer-phone li')].some((li) => li.textContent.endsWith(t)), text, { timeout: T(10000) });
+    // An order by telephone, given again until it is repeated back (the line loses one now and then).
+    const give = async (id, course = null) => {
+      await page.selectOption('#emsteer-order', id);
+      if (course !== null) await page.fill('#emsteer-course', String(course));
+      for (let i = 0; i < 5; i++) {
+        await page.click('#emsteer [data-emsteer="order"]');
+        assert.equal(await run('heard', 10), null);
+        if (await page.evaluate(() => bridge3d.session.emsteer.orders.at(-1).repeatAt !== null)) return;
+      }
+      assert.fail(`${id} never repeated back`);
+    };
+    assert.equal(await run('failed', 600), null);
+    await page.waitForFunction(() => !document.querySelector('#emsteer [data-emsteer="send"]').disabled, null, { timeout: T(5000) });
+    assert.match(await page.textContent('#emsteer-next'), /^The bridge has lost its steering: note the time/);
+    for (const b of ['note', 'announce', 'other', 'send']) await page.click(`#emsteer [data-emsteer="${b}"]`);
+    await said('Steering control system No. 2 selected on the bridge: the rudder does not answer.');
+    assert.equal(await run('local', 400), null);
+    await said('Steering gear room: Steering gear room, local control, ready.');
+    await give('s10');
+    assert.equal(await run('reported', 30), null);
+    await said('Steering gear room: Starboard ten, sir.');
+    await said('Steering gear room: Rudder starboard ten, sir.');
+    assert.equal(await page.textContent('#es-rudder'), '10° S');
+    assert.equal(await page.getAttribute('#emsteer .es-switch [data-pos="local"]', 'aria-current'), 'true');
+    await page.selectOption('#emsteer-order', 'course');
+    assert.equal(await page.isVisible('#emsteer-course'), true);
+    const course = await page.evaluate(() => Math.round(bridge3d.session.emsteer.track.heading + 10) % 360);
+    await give('course', course);
+    await said(`Steering gear room: Steer ${String(course).padStart(3, '0')}, sir.`);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.waitForTimeout(400);
+    await shot(page, 'emsteer-day.png');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+    await page.waitForTimeout(400);
+    await shot(page, 'emsteer-night.png');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    // Kept on local control until the engine room clears the fault; then bridge control, HAND and AUTO, the log.
+    await page.evaluate(() => { bridge3d.session.traffic.ships.length = 0; });
+    assert.equal(await run('restored', 20 * 60), null);
+    await give('bridge');
+    assert.equal(await run('bridge', 60), null);
+    await said('The bridge has the steering.');
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.steering.setMode('hand'); s.own.helm = Math.round(s.own.rudder) - 10;
+      for (let i = 0; i < 40; i++) s.step();
+      s.steering.setMode('auto');
+      for (let i = 0; i < 140; i++) s.step();
+    });
+    await page.waitForFunction(() => !document.querySelector('#emsteer [data-emsteer="log"]').disabled, null, { timeout: T(5000) });
+    await page.click('#emsteer [data-emsteer="log"]');
+    await said('The drill entered in the log book.');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['emsteer-noted', 'emsteer-tried', 'emsteer-sent', 'emsteer-back']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('identify: the vessels in sight by their lights at night, their shapes by day and their fog signals; the binoculars, no 3D, the debrief rows', async () => {
+    // What the vessel picked really is, and the side of her seen (js/identify.js).
+    const truth = (id) => page.evaluate(async (k) => {
+      const m = await import('./js/identify.js'), s = bridge3d.session, ship = s.traffic.ships.find((t) => t.id === k), v = s.identify.sightOf(s, ship);
+      return { what: m.identityOf(v.entryId).id, aspect: v.showsSide ? v.aspect : null, status: ship.status };
+    }, id);
+    const answer = async ({ what, aspect }, wrong = false) => {
+      await page.selectOption('#id-what', wrong ? (what === 'ram' ? 'nuc' : 'ram') : what);
+      if (await page.isVisible('#id-aspect')) await page.selectOption('#id-aspect', aspect);
+      await page.click('#identify [data-identify="answer"]');
+      return page.textContent('#id-said');
+    };
+    // No 3D window, at night: a vessel picked from the list, her lights in words.
+    await open(page, `${srv.url}?area=dover&seed=5&no3d=1&daylight=night&identify=on`);
+    await ready(page);
+    assert.equal(await page.isVisible('#identify'), true);
+    await page.waitForFunction(() => document.querySelectorAll('#id-pick option[value]:not([value=""])').length >= 4, null, { timeout: T(10000) });
+    const ids = await page.$$eval('#id-pick option', (l) => l.map((o) => Number(o.value)));
+    await page.selectOption('#id-pick', String(ids[0]));
+    await page.waitForFunction(() => /all-round|masthead|sidelight|sternlight/.test(document.querySelector('#id-seen').textContent), null, { timeout: T(5000) });
+    await page.click('#identify [data-identify="open"]');
+    assert.match(await answer(await truth(ids[0])), /^Right/);
+    await page.selectOption('#id-pick', String(ids[1]));
+    await page.waitForFunction(() => !document.querySelector('#identify [data-identify="open"]').disabled, null, { timeout: T(5000) });
+    await page.click('#identify [data-identify="open"]');
+    assert.match(await answer(await truth(ids[1]), true), /^Wrong, not a vessel .*Rule \d+/);
+    assert.equal(await page.locator('#id-list li').count(), 2);
+    assert.equal(await page.textContent('#id-count'), '1/2');
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'identify-no3d-night.png');
+    // In fog: the signals heard, identified by ear.
+    await open(page, `${srv.url}?area=dover&seed=5&no3d=1&daylight=night&visibility=fog&identify=on`);
+    await ready(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; for (let i = 0; i < 4 * 240 && !s.identify.heard(s).length; i++) s.step(); s.paused = false; });
+    await page.waitForSelector('#id-sound:not([hidden])', { timeout: T(5000) });
+    const meant = await page.evaluate(async () => {
+      const m = await import('./js/identify.js'), s = bridge3d.session, h = s.identify.heard(s).find((x) => String(x.id) === document.querySelector('#id-heard').value);
+      return m.SOUND_ANSWERS.find((a) => a.pattern === h.pattern).id;
+    });
+    await page.selectOption('#id-means', meant);
+    await page.click('#identify [data-identify="sound"]');
+    assert.match(await page.textContent('#id-said'), /^Right: .*Rule 35/);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="identify-sound"]', 'data-pass'), 'true');
+    await page.keyboard.press('Escape');
+    // The 3D window: the binoculars on a vessel in sight, the cue, the key, the answer; at night and by day.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['night', 'day']) {
+        await open(page, `${srv.url}?area=dover&seed=5&layout=window&daylight=${light}&identify=on`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        // A fishing vessel, a NUC, RAM or a pilot vessel if one is in sight, else the nearest; the binoculars on her.
+        const id = await page.evaluate(() => {
+          const s = bridge3d.session, ahead = (v) => Math.abs(((v.brg - s.own.heading + 540) % 360) - 180) < 100;
+          const near = s.identify.inSight(s).filter((v) => v.range > 900 && v.range < 3 * 1852), seen = near.some(ahead) ? near.filter(ahead) : near;
+          const v = ['trawling', 'fishing', 'nuc', 'ram', 'pilot'].map((st) => seen.find((x) => x.ship.status === st)).find(Boolean) ?? seen[0];
+          s.paused = true;
+          bridge3d.view3d.setLook({ yaw: ((v.brg - s.own.heading + 540) % 360) - 180, pitch: -0.3, fov: 9 });
+          return v.ship.id;
+        });
+        await page.waitForFunction(() => !document.querySelector('#bino-id').hidden && /IDENTIFY/.test(document.querySelector('#bino-id').textContent), null, { timeout: T(10000) });
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press('.');
+        await page.waitForSelector('#id-ask:not([hidden])', { timeout: T(5000) });
+        const t = await truth(id);
+        await page.selectOption('#id-what', t.what);
+        if (t.aspect) await page.selectOption('#id-aspect', t.aspect);
+        await page.waitForTimeout(T(1200));
+        await shot(page, `identify-${light}-ask.png`);
+        await page.click('#identify [data-identify="answer"]');
+        assert.match(await page.textContent('#id-said'), /^Right/);
+        await page.waitForFunction(() => /IDENTIFIED/.test(document.querySelector('#bino-id').textContent), null, { timeout: T(5000) });
+        await shot(page, `identify-${light}.png`);
+      }
+    } finally {
+      await page.setViewportSize(size);
+    }
   });
 
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {

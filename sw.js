@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.78.4';
+const APP_VERSION = '0.81.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -83,6 +83,13 @@ const APP_SHELL = [
   './js/steer-test.js',
   './js/handover.js',
   './js/compass-error.js',
+  './js/almanac.js',
+  './js/celestial.js',
+  './js/celestial-drill.js',
+  './js/identify.js',
+  './js/sextant3d.js',
+  './js/sea-trials.js',
+  './js/emergency-steering.js',
   './js/start-chart.js',
   './js/setup-choices.js',
   './js/setup-icons.js',

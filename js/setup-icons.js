@@ -63,14 +63,23 @@ export const CHOICE_ICONS = Object.freeze({
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',
   // The steering gear test: a rudder stock and blade under a ship's stern, swung.
   'steer:test': '<path d="M4 6h12l3 5H4z"/><path d="M12 11v3"/><path d="M9 14h6l-1.5 6h-3z"/><path d="M17.5 15.5a4 4 0 0 1 0 4"/>',
+  // Emergency steering: the rudder under the stern, and a telephone handset to the steering gear room.
+  'emsteer:drill': '<path d="M3 5h12l-2 5H3z"/><path d="M8 10v3"/><path d="M6 13h4l-1 7H7z"/><path d="M15.5 14.5l2-2 3 3-1.2 1.2a1.5 1.5 0 0 1-1.9.2 9 9 0 0 1-2.5-2.5 1.5 1.5 0 0 1 .2-1.9z"/>',
   // Taking over the watch: two officers, one handing a clipboard to the other.
   'handover:on': '<circle cx="7" cy="6" r="2.5"/><circle cx="17" cy="6" r="2.5"/><path d="M3 20v-5a4 4 0 0 1 8 0v5"/><path d="M13 20v-5a4 4 0 0 1 8 0v5"/><path d="M10 12h4v4h-4z"/>',
   // The compass error by the sun: the sun over a compass card's lubber line.
   'compass:sun': '<circle cx="12" cy="14" r="7"/><path d="M12 7v3M12 18v3M5 14h3M16 14h3"/><circle cx="18" cy="5" r="2"/><path d="M18 1v1M22 5h-1M15 5h-1M18 9V8"/>',
+  // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
+  'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
+  'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',
+  // Sea trials: a ship's track round a turning circle from a straight approach.
+  'trials:on': '<path d="M12 21v-7a5 5 0 1 1 5 5h-2"/><path d="M15 17l-2 2 2 2"/><circle class="f" cx="12" cy="21" r="1"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
   'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',
   'dsc:receive': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M9.5 3.5L12 7l2.5-3.5"/><path d="M12 11v4"/><circle class="f" cx="12" cy="17.5" r=".9"/>',
   'dsc:false': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M12 7V3"/><path d="M9.5 11.5l5 5M14.5 11.5l-5 5"/>',
   'dsc:position': '<circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle class="f" cx="12" cy="12" r="1.3"/>',
-  'vts:reports': '<path d="M12 9v11M8.5 20h7"/><path d="M9 6a4 4 0 0 1 6 0M6.5 3.5a7.5 7.5 0 0 1 11 0"/><circle class="f" cx="12" cy="8.5" r="1.2"/><path d="M4 14.5h4M16 14.5h4" stroke-dasharray="1.5 1.5"/>'
+  'vts:reports': '<path d="M12 9v11M8.5 20h7"/><path d="M9 6a4 4 0 0 1 6 0M6.5 3.5a7.5 7.5 0 0 1 11 0"/><circle class="f" cx="12" cy="8.5" r="1.2"/><path d="M4 14.5h4M16 14.5h4" stroke-dasharray="1.5 1.5"/>',
+  // Identifying the vessels seen: binoculars, and two lights in a vertical line over them.
+  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>'
 });

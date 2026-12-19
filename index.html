@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.4</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.81.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.78.4</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.81.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -141,6 +141,13 @@
         <div class="bino-scale"></div>
         <output id="bino-brg" class="bino-brg">—</output>
         <span class="bino-spec">7×50</span>
+        <output id="bino-id" class="bino-id" hidden></output>
+      </div>
+      <!-- The sextant's telescope: the horizon glass's clear half (the horizon itself) and its silvered half (the body). -->
+      <div id="sextant" class="sextant" hidden aria-hidden="true">
+        <div class="sx-mirror"><div id="sx-image" class="sx-image"></div></div>
+        <output id="sx-reading" class="sx-reading">—</output>
+        <span id="sx-body" class="sx-body"></span>
       </div>
       <p id="window-note" class="note" hidden>The 3D window needs WebGL, which this browser could not start. ECDIS, radar and conning still work.</p>
       <div id="look-bar" class="look-bar" role="toolbar" aria-label="Look direction">
@@ -626,6 +633,156 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
+  <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
+    <header class="task-head">
+      <h3>Celestial navigation</h3>
+      <output id="cel-utc" class="cel-utc" title="The chronometer (UTC)">—</output>
+      <button type="button" data-cel="fold" aria-expanded="true" aria-controls="cel-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="cel-body" class="task-body">
+      <p id="cel-dr" class="compass-now"></p>
+      <div class="task-row">
+        <select id="cel-pick" aria-label="What to take: the horizon for the index error, or a body (its altitude and azimuth from the DR)"></select>
+        <button type="button" data-cel="up" aria-pressed="false" title="Raise the sextant: the telescope on the horizon under the body, the arc set to its altitude from the DR">Sextant</button>
+      </div>
+      <p id="cel-glass" class="compass-now" hidden></p>
+      <div class="task-row cel-drum" role="group" aria-label="The sextant's arc and micrometer drum">
+        <button type="button" data-cel-step="-60" title="The index arm 1° down the arc">−1°</button>
+        <button type="button" data-cel-step="-10" title="The drum 10′ down">−10′</button>
+        <button type="button" data-cel-step="-1" title="The drum 1′ down">−1′</button>
+        <button type="button" data-cel-step="-0.2" title="The drum 0.2′ down">−.2′</button>
+        <output id="cel-reading" class="cel-reading" aria-label="The sextant's reading">0°00.0′</output>
+        <button type="button" data-cel-step="0.2" title="The drum 0.2′ up">+.2′</button>
+        <button type="button" data-cel-step="1" title="The drum 1′ up">+1′</button>
+        <button type="button" data-cel-step="10" title="The drum 10′ up">+10′</button>
+        <button type="button" data-cel-step="60" title="The index arm 1° up the arc">+1°</button>
+      </div>
+      <div class="task-row">
+        <select id="cel-limb" aria-label="The sun's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
+        <button type="button" data-cel="ie" title="With the reflected horizon in line with the horizon itself, the reading is the sextant's index error">Index error</button>
+        <button type="button" data-cel="mark" class="primary" title="The body just on the horizon: the chronometer's time and the sextant's reading">Mark</button>
+      </div>
+      <ol id="cel-sights" class="compass-list" aria-live="polite"></ol>
+      <div class="task-row">
+        <button type="button" data-cel="fix" title="Run the sights up to the last one's time by her DR, and cut their position lines">Fix</button>
+        <button type="button" data-cel="noon" title="The sun's greatest altitude on the meridian gives her latitude">Noon latitude</button>
+        <button type="button" data-cel="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
+      </div>
+      <p id="cel-fix" class="compass-now" aria-live="polite"></p>
+    </div>
+  </section>
+  <!-- Sea trials (js/sea-trials.js): the trial picked, the approach and the orders called, her track and the figures. -->
+  <section id="trials" class="task-panel" aria-label="Sea trials" hidden>
+    <header class="task-head">
+      <h3>Sea trials</h3>
+      <button type="button" data-trials="fold" aria-expanded="true" aria-controls="trials-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="trials-body" class="task-body">
+      <p id="trials-ship" class="trials-note"></p>
+      <div class="task-row">
+        <select id="trials-pick" aria-label="The trial to run"></select>
+        <button type="button" data-trials="pick" title="Run this trial next: steady her at full ahead, then give its orders as the panel calls them">Run it</button>
+        <button type="button" data-trials="abandon" title="Give up the trial running: nothing is kept of it">Give up</button>
+      </div>
+      <p id="trials-say" class="trials-say" aria-live="polite"></p>
+      <svg id="trials-plot" class="trials-plot" viewBox="0 0 336 150" role="img" aria-label="Her track in the trial"></svg>
+      <p id="trials-of" class="trials-note"></p>
+      <table id="trials-table" class="trials-table">
+        <thead><tr><th scope="col"></th><th scope="col">Measured</th><th scope="col">IMO</th><th scope="col">Poster</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <!-- The emergency steering drill (js/emergency-steering.js): the steering gear room's mimic, the procedure, orders by telephone. -->
+  <section id="emsteer" class="task-panel" aria-label="Emergency steering" hidden>
+    <header class="task-head">
+      <h3>Emergency steering</h3>
+      <button type="button" data-emsteer="fold" aria-expanded="true" aria-controls="emsteer-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="emsteer-body" class="task-body">
+      <div class="es-mimic" role="group" aria-label="Steering gear room">
+        <svg class="es-rai" viewBox="0 0 120 66" aria-hidden="true">
+          <path class="es-arc es-arc-p" d="M60 60 m-47.0 -17.1 A50 50 0 0 1 60 10"/>
+          <path class="es-arc es-arc-s" d="M60 10 A50 50 0 0 1 107.0 42.9"/>
+          <path class="es-tick" d="M60 10v7M42.9 13l2.4 6.6M77.1 13l-2.4 6.6M27.9 21.7l4.5 5.4M92.1 21.7l-4.5 5.4M16.7 35l6 3.5M103.3 35l-6 3.5"/>
+          <text x="10" y="62">P</text><text x="104" y="62">S</text>
+          <line id="es-needle" class="es-needle" x1="60" y1="60" x2="60" y2="16"/>
+          <circle class="es-hub" cx="60" cy="60" r="3"/>
+        </svg>
+        <div class="es-gauges">
+          <p class="es-read"><span>Rudder</span> <b id="es-rudder">0° MID</b></p>
+          <p class="es-read"><span>Gyro aft</span> <b id="es-gyro">000.0°</b></p>
+          <p class="es-units"><span id="es-u0" class="es-unit">No. 1</span><span id="es-u1" class="es-unit">No. 2</span></p>
+          <p class="es-switch" aria-label="Change-over switch"><span data-pos="bridge">Bridge</span><span data-pos="local">Local</span></p>
+        </div>
+      </div>
+      <p id="emsteer-next" class="es-next" aria-live="polite"></p>
+      <div class="es-steps">
+        <button type="button" data-emsteer="note" title="Note the time of the failure in the log">Note time</button>
+        <button type="button" data-emsteer="announce" title="Announce the steering failure: call the master and tell the engine room">Announce</button>
+        <button type="button" data-emsteer="other" title="Select the other steering control system on the bridge">Other system</button>
+        <button type="button" data-emsteer="send" title="Send a man to the steering gear room to take local control">Send aft</button>
+      </div>
+      <div class="task-row">
+        <select id="emsteer-order" aria-label="The order to give by telephone">
+          <optgroup label="Helm">
+            <option value="mid">Midships</option>
+            <option value="p5">Port five</option><option value="p10">Port ten</option><option value="p15">Port fifteen</option><option value="p20">Port twenty</option><option value="hp">Hard a-port</option>
+            <option value="s5">Starboard five</option><option value="s10">Starboard ten</option><option value="s15">Starboard fifteen</option><option value="s20">Starboard twenty</option><option value="hs">Hard a-starboard</option>
+            <option value="steady">Steady as she goes</option>
+            <option value="course">Steer a course…</option>
+          </optgroup>
+          <optgroup label="Steering gear">
+            <option value="report">Report the rudder angle</option>
+            <option value="emerg">No. 2 power unit on the emergency supply</option>
+            <option value="main">No. 2 power unit back on the main supply</option>
+            <option value="bridge">Change over to bridge control</option>
+          </optgroup>
+        </select>
+        <input id="emsteer-course" class="es-course" type="number" min="0" max="359" step="1" inputmode="numeric" placeholder="000" aria-label="The course to steer (°)">
+        <button type="button" data-emsteer="order" title="Give the order to the steering gear room by telephone">Order</button>
+      </div>
+      <ol id="emsteer-phone" class="es-phone"></ol>
+    </div>
+    <button type="button" data-emsteer="log" class="primary" title="Enter the drill in the log book (SOLAS V/26.6), once the bridge has the steering again">Log the drill</button>
+  </section>
+  <!-- Identify (js/identify.js): the vessel in the binoculars (or picked, without the 3D window) by her lights,
+       shapes or fog signal; the answers checked, the vessels identified. -->
+  <section id="identify" class="task-panel" aria-label="Identify" hidden>
+    <header class="task-head">
+      <h3>Identify</h3>
+      <output id="id-count" class="cel-utc" title="Vessels identified: right of tried"></output>
+      <button type="button" data-identify="fold" aria-expanded="true" aria-controls="id-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="id-body" class="task-body">
+      <p id="id-now" class="compass-now" aria-live="polite"></p>
+      <div id="id-pick-row" class="task-row" hidden>
+        <select id="id-pick" aria-label="A vessel in sight, by her bearing and range"></select>
+      </div>
+      <p id="id-seen" class="id-seen" hidden></p>
+      <button type="button" data-identify="open" class="primary" disabled title="Identify the vessel in the middle of the binoculars (.)">Identify</button>
+      <div id="id-ask" class="id-ask" hidden>
+        <p id="id-of" class="compass-now"></p>
+        <select id="id-what" aria-label="What is she?"></select>
+        <select id="id-aspect" aria-label="Which side of her do you see?"></select>
+        <div class="task-row">
+          <button type="button" data-identify="answer" class="primary" title="Say what she is">Answer</button>
+          <button type="button" data-identify="cancel" title="Not now">Cancel</button>
+        </div>
+      </div>
+      <div id="id-sound" class="id-ask" hidden>
+        <p class="compass-now">Fog signals heard (Rule 35)</p>
+        <select id="id-heard" aria-label="A fog signal heard"></select>
+        <div class="task-row">
+          <select id="id-means" aria-label="What the signal means"></select>
+          <button type="button" data-identify="sound" title="Say what the signal heard means">Answer</button>
+        </div>
+      </div>
+      <p id="id-said" class="id-said" aria-live="polite"></p>
+      <ol id="id-list" class="compass-list"></ol>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -797,8 +954,12 @@
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
+        <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+        <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
+        <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
+        <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
@@ -866,13 +1027,57 @@
         <button type="button" id="muster-copy">Copy invite link</button>
       </div>
       <label id="muster-list-row" class="muster-list" hidden><input type="checkbox" id="muster-list"> List it in the site's open lobbies: anyone there sees the code, the area and your ship's name, and can join, until the exercise starts</label>
+      <label id="muster-lock-row" class="muster-list" hidden><input type="checkbox" id="muster-lock"> Lock the places: trainees keep the place they have (you can still move them)</label>
       <p id="muster-brief" class="muster-brief"></p>
+      <section id="muster-place-box" class="muster-pick" aria-labelledby="muster-place-title" hidden>
+        <h3 id="muster-place-title">Your place</h3>
+        <p id="muster-locked" class="muster-note" hidden>The instructor has locked the places: yours stays as it is.</p>
+        <div class="muster-pick-row">
+          <label>Place <select id="muster-place"></select></label>
+          <label data-own>Ship <select id="muster-ship"></select></label>
+          <label data-own>Loading <select id="muster-loading"></select></label>
+          <label data-own>Name <input id="muster-name" maxlength="20" autocomplete="off" spellcheck="false"></label>
+          <button type="button" id="muster-apply">Change</button>
+        </div>
+      </section>
+      <section id="muster-conds" class="muster-pick" aria-labelledby="muster-conds-title" hidden>
+        <h3 id="muster-conds-title">Conditions</h3>
+        <div class="muster-pick-row">
+          <label>Traffic <select data-cond="density"></select></label>
+          <label>Visibility <select data-cond="visibility"></select></label>
+          <label>Sea <select data-cond="sea"></select></label>
+          <label>Rain <select data-cond="precip"></select></label>
+          <label>Light <select data-cond="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
+        </div>
+      </section>
       <div class="roster-wrap">
         <table class="roster">
-          <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col">State</th></tr></thead>
+          <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col" id="muster-ready-col" hidden>Ready</th><th scope="col" id="muster-hand-col" aria-label="Instructor" hidden></th><th scope="col">State</th></tr></thead>
           <tbody id="muster-roster"></tbody>
         </table>
       </div>
+      <section id="muster-hand" class="muster-pick muster-hand" aria-labelledby="muster-hand-title" hidden>
+        <h3 id="muster-hand-title">Arrange a station</h3>
+        <div class="muster-pick-row">
+          <label>Station <select id="muster-hand-who"></select></label>
+          <label>Place <select id="muster-hand-place"></select></label>
+          <label data-hand-own>Ship <select id="muster-hand-ship"></select></label>
+          <label data-hand-own>Loading <select id="muster-hand-loading"></select></label>
+          <label data-hand-own>Name <input id="muster-hand-name" maxlength="20" autocomplete="off" spellcheck="false"></label>
+          <button type="button" id="muster-hand-move">Move her</button>
+          <button type="button" id="muster-hand-out">Send her out</button>
+          <button type="button" id="muster-hand-done">Done</button>
+        </div>
+      </section>
+      <p id="muster-sent-out" class="muster-sent-out" hidden></p>
+      <section id="muster-talk" class="muster-pick muster-talk" aria-labelledby="muster-talk-title" hidden>
+        <h3 id="muster-talk-title">A word in the muster</h3>
+        <ol id="muster-lines" class="muster-lines" aria-live="polite"></ol>
+        <form id="muster-say-form" class="muster-pick-row muster-say" autocomplete="off">
+          <label class="muster-say-label">Your line <input id="muster-say" maxlength="140" spellcheck="true" placeholder="To everyone in the muster (not kept once the exercise starts)"></label>
+          <button type="submit" id="muster-say-send">Say</button>
+        </form>
+      </section>
       <p id="muster-wait" class="muster-wait" hidden>Waiting for the instructor to start the exercise.</p>
     </div>
     <footer class="muster-foot">
@@ -880,6 +1085,7 @@
       <div class="actions">
         <button type="button" id="muster-leave">Leave the exercise</button>
         <button type="button" id="muster-close">Close</button>
+        <button type="button" id="muster-ready" aria-pressed="false" hidden>I am ready</button>
         <button type="button" id="muster-start" class="primary" hidden>Start exercise</button>
       </div>
     </footer>
