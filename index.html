@@ -1027,9 +1027,11 @@
         <button type="button" id="muster-copy">Copy invite link</button>
       </div>
       <label id="muster-list-row" class="muster-list" hidden><input type="checkbox" id="muster-list"> List it in the site's open lobbies: anyone there sees the code, the area and your ship's name, and can join, until the exercise starts</label>
+      <label id="muster-lock-row" class="muster-list" hidden><input type="checkbox" id="muster-lock"> Lock the places: trainees keep the place they have (you can still move them)</label>
       <p id="muster-brief" class="muster-brief"></p>
       <section id="muster-place-box" class="muster-pick" aria-labelledby="muster-place-title" hidden>
         <h3 id="muster-place-title">Your place</h3>
+        <p id="muster-locked" class="muster-note" hidden>The instructor has locked the places: yours stays as it is.</p>
         <div class="muster-pick-row">
           <label>Place <select id="muster-place"></select></label>
           <label data-own>Ship <select id="muster-ship"></select></label>
@@ -1050,10 +1052,32 @@
       </section>
       <div class="roster-wrap">
         <table class="roster">
-          <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col">State</th></tr></thead>
+          <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col" id="muster-ready-col" hidden>Ready</th><th scope="col" id="muster-hand-col" aria-label="Instructor" hidden></th><th scope="col">State</th></tr></thead>
           <tbody id="muster-roster"></tbody>
         </table>
       </div>
+      <section id="muster-hand" class="muster-pick muster-hand" aria-labelledby="muster-hand-title" hidden>
+        <h3 id="muster-hand-title">Arrange a station</h3>
+        <div class="muster-pick-row">
+          <label>Station <select id="muster-hand-who"></select></label>
+          <label>Place <select id="muster-hand-place"></select></label>
+          <label data-hand-own>Ship <select id="muster-hand-ship"></select></label>
+          <label data-hand-own>Loading <select id="muster-hand-loading"></select></label>
+          <label data-hand-own>Name <input id="muster-hand-name" maxlength="20" autocomplete="off" spellcheck="false"></label>
+          <button type="button" id="muster-hand-move">Move her</button>
+          <button type="button" id="muster-hand-out">Send her out</button>
+          <button type="button" id="muster-hand-done">Done</button>
+        </div>
+      </section>
+      <p id="muster-sent-out" class="muster-sent-out" hidden></p>
+      <section id="muster-talk" class="muster-pick muster-talk" aria-labelledby="muster-talk-title" hidden>
+        <h3 id="muster-talk-title">A word in the muster</h3>
+        <ol id="muster-lines" class="muster-lines" aria-live="polite"></ol>
+        <form id="muster-say-form" class="muster-pick-row muster-say" autocomplete="off">
+          <label class="muster-say-label">Your line <input id="muster-say" maxlength="140" spellcheck="true" placeholder="To everyone in the muster (not kept once the exercise starts)"></label>
+          <button type="submit" id="muster-say-send">Say</button>
+        </form>
+      </section>
       <p id="muster-wait" class="muster-wait" hidden>Waiting for the instructor to start the exercise.</p>
     </div>
     <footer class="muster-foot">
@@ -1061,6 +1085,7 @@
       <div class="actions">
         <button type="button" id="muster-leave">Leave the exercise</button>
         <button type="button" id="muster-close">Close</button>
+        <button type="button" id="muster-ready" aria-pressed="false" hidden>I am ready</button>
         <button type="button" id="muster-start" class="primary" hidden>Start exercise</button>
       </div>
     </footer>

@@ -5747,6 +5747,9 @@ dialog.muster[open] { display: flex; }
   overflow: auto;
   padding: 14px 18px;
   display: grid;
+  /* Each row its full height: the muster scrolls, and the roster (a scroll box across) is never squeezed
+     out of sight when the muster holds more than the window. */
+  grid-auto-rows: max-content;
   gap: 11px;
   align-content: start;
 }
@@ -6020,6 +6023,75 @@ dialog.muster .muster-pick h3 { margin: 0 0 6px; }
   flex-wrap: wrap;
 }
 #muster-start[hidden] { display: none; }
+/* The muster arranged live: ready marks, the instructor's hand, the places locked, a word in the muster. */
+#muster-ready[hidden],
+.muster-note[hidden],
+.muster-sent-out[hidden] { display: none; }
+#muster-ready[aria-pressed="true"] {
+  border-color: var(--sheet-ok-border);
+  background: var(--sheet-ok-bg);
+  color: var(--sheet-ok);
+}
+.roster .muster-rd { white-space: nowrap; color: var(--sheet-muted); }
+.roster .muster-rd [data-ready="1"] { color: var(--sheet-ok); font-weight: 600; }
+.roster .muster-rd [data-ready="0"] { color: var(--sheet-muted); font-style: italic; }
+.roster .muster-arrange { padding: 2px 9px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.roster tr[data-hand] { background: var(--sheet-link-hover-bg); }
+.muster-note {
+  margin: 0 0 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--sheet-sep);
+  border-left: 3px solid var(--sheet-warn);
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--text);
+}
+.muster-hand { border-left: 3px solid var(--sheet-accent); }
+.muster-hand .muster-pick-row button,
+.muster-say button,
+.muster-sent-out button { padding: 4px 12px; font-size: 11.5px; font-weight: 600; }
+.muster-hand .muster-pick-row label[hidden] { display: none; }
+#muster-hand-out:hover {
+  border-color: var(--sheet-no-border);
+  background: var(--sheet-no-bg);
+  color: var(--sheet-no);
+}
+.muster-sent-out {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--sheet-muted);
+}
+.muster-sent-out b { color: var(--sheet-val); font-weight: 600; }
+.muster-talk[hidden] { display: none; }
+.muster-lines {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  max-height: 8.6em;
+  overflow-y: auto;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-border);
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.muster-lines:empty::before {
+  content: "No word yet.";
+  color: var(--sheet-muted);
+  font-style: italic;
+}
+.muster-lines li { overflow-wrap: anywhere; }
+.muster-lines .muster-from { font-weight: 700; color: var(--sheet-val); }
+.muster-lines li[data-mine] .muster-from { color: var(--sheet-link); }
+.muster-say { align-items: end; flex-wrap: nowrap; }
+.muster-say-label { flex: 1 1 auto; }
+.muster-pick-row .muster-say-label input { width: 100%; max-width: none; }
 #muster-leave:hover {
   border-color: var(--sheet-no-border);
   background: var(--sheet-no-bg);

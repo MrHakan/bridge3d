@@ -37,7 +37,10 @@ import { decodeFlotsam } from '../flotsam.js';
 // 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11); `b3d:sar`, the
 //     On-Scene Coordinator's search assignment.
 // 25: a raft's first rocket, hand flare and smoke times on its flotsam row in `b3d:snap`.
-export const NET_VERSION = 26;
+// 26: a place asked again in the muster (`b3d:hello` `pk`, the set-up's `pk` and `cr`; the `pick` command).
+// 27: the muster's ready marks (`b3d:ready`, the roster's `rd` and `cq`), its words (`b3d:chat` to the host,
+//     `b3d:muster` from it, with the places locked or not) and the instructor's `out` command.
+export const NET_VERSION = 27;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -50,15 +53,16 @@ export const MSG = Object.freeze({
   setup: 'b3d:setup', seats: 'b3d:seats', ships: 'b3d:ships', snap: 'b3d:snap', wx: 'b3d:wx', cmd: 'b3d:cmd', end: 'b3d:end',
   vhf: 'b3d:vhf', hello: 'b3d:hello', own: 'b3d:own', req: 'b3d:req', debrief: 'b3d:debrief', say: 'b3d:say',
   sound: 'b3d:sound', sig: 'b3d:sig', warp: 'b3d:warp', talk: 'b3d:talk', voice: 'b3d:voice', lamp: 'b3d:lamp', beam: 'b3d:beam',
-  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge', sar: 'b3d:sar', line: 'b3d:line', tow: 'b3d:tow'
+  crew: 'b3d:crew', order: 'b3d:order', bridge: 'b3d:bridge', sar: 'b3d:sar', line: 'b3d:line', tow: 'b3d:tow',
+  ready: 'b3d:ready', chat: 'b3d:chat', muster: 'b3d:muster'
 });
 /** Sent by the host only: a station drops them from anyone else. */
-export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge, MSG.tow]);
+export const HOST_TYPES = new Set([MSG.setup, MSG.seats, MSG.ships, MSG.snap, MSG.wx, MSG.cmd, MSG.end, MSG.vhf, MSG.sig, MSG.voice, MSG.beam, MSG.crew, MSG.bridge, MSG.tow, MSG.muster]);
 /**
  * Sent by a ship's station: the host takes them only from a seated sender, for that sender's seat (the
  * host's word back on `b3d:warp`, her ask for real time heard, a station takes from the host alone).
  */
-export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order, MSG.sar, MSG.line]);
+export const GUEST_TYPES = new Set([MSG.hello, MSG.own, MSG.req, MSG.debrief, MSG.say, MSG.sound, MSG.warp, MSG.talk, MSG.lamp, MSG.order, MSG.sar, MSG.line, MSG.ready, MSG.chat]);
 
 /** Status ids by wire code (append only: a code never changes meaning). */
 export const STATUS_CODES = Object.freeze(['underway', 'anchored', 'moored', 'towing', 'towed', 'trawling', 'fishing', 'sailing', 'pilot', 'cbd', 'nuc', 'ram']);
@@ -382,6 +386,10 @@ function encodeSeat(s) {
   if (s.start) out.start = encodePose({ ...s.start, speed: s.start.speed ?? 0, status: 'underway' });
   // Her bridge team beyond her master (the crew's roles aboard: js/net/crew.js).
   if (s.crew?.length) out.cr = s.crew.filter((r) => CREW_ROLES.includes(r)).slice(0, CREW_ROLES.length);
+  // In the muster, who aboard her has marked herself ready: her master (`rd`), and her crew's roles (`cq`).
+  if (s.ready) out.rd = 1;
+  const cq = (s.crewReady ?? []).filter((r) => out.cr?.includes(r));
+  if (cq.length) out.cq = cq;
   return out;
 }
 
@@ -404,6 +412,12 @@ function decodeSeat(m) {
   if (m.cr !== undefined) {
     if (!Array.isArray(m.cr) || m.cr.length > CREW_ROLES.length || m.cr.some((r) => !CREW_ROLES.includes(r)) || new Set(m.cr).size !== m.cr.length) return null;
     seat.crew = [...m.cr];
+  }
+  if (m.rd !== undefined && m.rd !== 1) return null;
+  if (m.rd === 1) seat.ready = true;
+  if (m.cq !== undefined) {
+    if (!Array.isArray(m.cq) || m.cq.some((r) => !seat.crew?.includes(r)) || new Set(m.cq).size !== m.cq.length) return null;
+    seat.crewReady = [...m.cq];
   }
   return seat;
 }
@@ -469,8 +483,8 @@ export function decodeSetup(m) {
   return out;
 }
 
-/** A station asks again for what it missed: the set-up or the whole traffic list. */
-export const REQ_WHAT = Object.freeze(['setup', 'ships']);
+/** A station asks again for what it missed: the set-up, the whole traffic list, or the muster's words. */
+export const REQ_WHAT = Object.freeze(['setup', 'ships', 'muster']);
 export const encodeReq = (what) => ({ what });
 export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes(m.what) ? m.what : null);
 
@@ -482,7 +496,9 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
 // (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
 // a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot', 'line', 'pick']);
+// (`out`: the instructor has taken her out of the exercise in the muster; she may not come back unless he
+// lets her.)
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot', 'line', 'pick', 'out']);
 /** The instructor's orders to a ship's pilot boat (append only): send it, the ladder to port or starboard, late, recall. */
 export const PILOT_ORDERS = Object.freeze(['call', 'port', 'starboard', 'late', 'recall']);
 /** The most a spoofed fix is put off her, each way (m). */
@@ -914,4 +930,53 @@ export function decodeTow(m) {
     lines.push({ end: l[0] ? 'ship' : 'tug', with: l[1], at: l[2] ? 'stern' : 'bow', t: l[3] });
   }
   return { X: m.f[0], Y: m.f[1], N: m.f[2] * 100, lines };
+}
+
+// ---- The muster: ready marks, a word in the muster, the places locked ----
+
+/** A station's ready mark in the muster (`b3d:ready`): on or taken back. */
+export const encodeReady = (on) => ({ r: on ? 1 : 0 });
+export const decodeReady = (m) => (m && typeof m === 'object' && (m.r === 0 || m.r === 1) ? m.r === 1 : null);
+
+/** The longest line said in the muster (characters), and how many of the last lines are kept. */
+export const CHAT_MAX = 140, CHAT_KEEP = 30;
+/** Who said a line, as the host names her station. */
+const CHAT_FROM_MAX = 40;
+// A line is plain text: no control characters, and none of the marks that turn the text round or hide it.
+const chatText = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n).trim();
+
+/** A line a station says in the muster (`b3d:chat`, to the host). */
+export const encodeChat = (text) => ({ t: chatText(text, CHAT_MAX) });
+/** Its text, or null for none (or not a line). */
+export function decodeChat(m) {
+  if (!m || typeof m !== 'object' || typeof m.t !== 'string' || m.t.length > 4 * CHAT_MAX) return null;
+  return chatText(m.t, CHAT_MAX) || null;
+}
+
+/**
+ * The muster as the host has it (`b3d:muster`, to every station): whether the places are locked (`lk`),
+ * the number of the last line said (`n`), and lines (`l`: [n, who said it, what], oldest first): the new
+ * one, or the last CHAT_KEEP to a station that missed some. A station that has not every line up to `n`
+ * (of the last CHAT_KEEP) asks for them again.
+ */
+export function encodeMuster({ locked = false, n = 0, lines = null }) {
+  const m = { lk: locked ? 1 : 0, n };
+  if (lines) m.l = lines.slice(-CHAT_KEEP).map((x) => [x.n, chatText(x.from, CHAT_FROM_MAX), chatText(x.text, CHAT_MAX)]);
+  return m;
+}
+export function decodeMuster(m) {
+  if (!m || typeof m !== 'object' || (m.lk !== 0 && m.lk !== 1) || !isInt(m.n, 0, 1e9)) return null;
+  const out = { locked: m.lk === 1, n: m.n, lines: [] };
+  if (m.l === undefined) return out;
+  if (!Array.isArray(m.l) || m.l.length > CHAT_KEEP) return null;
+  let last = 0;
+  for (const x of m.l) {
+    if (!Array.isArray(x) || x.length !== 3 || !isInt(x[0], last + 1, m.n) || typeof x[1] !== 'string' || typeof x[2] !== 'string') return null;
+    if (x[1].length > 4 * CHAT_FROM_MAX || x[2].length > 4 * CHAT_MAX) return null;
+    const text = chatText(x[2], CHAT_MAX);
+    if (!text) return null;
+    out.lines.push({ n: x[0], from: chatText(x[1], CHAT_FROM_MAX) || 'A station', text });
+    last = x[0];
+  }
+  return out;
 }
