@@ -88,7 +88,15 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
     /** Starts or stops a steering pump (0 or 1). */
     setPump(i, on) { if (i === 0 || i === 1) f.pumps[i] = !!on; },
     /** The gyro's error now (°): what her heading readouts and her autopilot add to her heading. */
-    get gyroErr() { return f.gyro?.err ?? 0; },
+    get gyroErr() { return f.steady - f.corr + (f.gyro?.err ?? 0); },
+    /** The gyro's steady error (°, + high) and the correction set on it (js/compass-error.js). */
+    steady: 0,
+    corr: 0,
+    /** Sets the gyro's steady error and its correction; her heading readouts and autopilot follow. */
+    setGyro(steady, corr) {
+      f.steady = steady; f.corr = corr;
+      own.gyroErr = f.gyroErr;
+    },
     /** The ECDIS's position source: 'gnss' or 'dr' (the mariner's choice, or no fix). */
     source: 'gnss',
     /** The ECDIS's position now (m e, n): kept in place, read each frame. */
@@ -136,7 +144,7 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
       }
       if ((all || kind === 'gyro') && f.gyro) {
         note?.(`Gyro: settled again. Its heading had wandered up to ${f.gyro.most.toFixed(1)}° off hers.`);
-        f.gyro = null; own.gyroErr = 0;
+        f.gyro = null; own.gyroErr = f.gyroErr;
       }
     },
     /** The mariner's ECDIS position source: 'gnss' or 'dr'. Going to DR starts it from the position shown. */
@@ -195,7 +203,7 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
         const g = f.gyro, step = (guide.gyroRate / 60) * dt;
         g.err += clamp(g.to - g.err, -step, step);
         g.most = Math.max(g.most, Math.abs(g.err));
-        own.gyroErr = g.err;
+        own.gyroErr = f.gyroErr;
       }
       // Dead reckoning: the gyro heading and speed through the water, no current.
       const v = (own.speed ?? 0) * dt, h = (own.heading + f.gyroErr) * RAD;

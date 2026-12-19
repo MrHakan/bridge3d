@@ -13,6 +13,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 /** The button's caption: the label up to its first colon or dash, kept short. */
 export const SHORT = Object.freeze({
+  'heli:drill': 'MEDEVAC',
   'density:light': 'Light', 'density:moderate': 'Moderate', 'density:heavy': 'Heavy',
   'visibility:clear': 'Clear', 'visibility:haze': 'Haze', 'visibility:fog': 'Fog', 'visibility:bank': 'Bank',
   'sea:calm': 'Calm', 'sea:moderate': 'Moderate', 'sea:rough': 'Rough',
@@ -22,7 +23,7 @@ export const SHORT = Object.freeze({
   'hull:steering': 'Steering', 'hull:mmg': 'MMG',
   'ais:required': 'AIS', 'ais:none': 'Radar only',
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
-  'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test',
+  'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test', 'handover:on': 'Take over', 'compass:sun': 'Sun',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',
   'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
   'vts:reports': 'Reports'

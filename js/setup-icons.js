@@ -57,11 +57,16 @@ export const CHOICE_ICONS = Object.freeze({
   'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',
   'sar:boat': '<path d="M3 14h18l-3.5 5h-11z"/><path d="M8 14V9.5h5.5L16 14"/>',
   'pilot:drill': '<path d="M8 3.5v17M16 3.5v17"/><path d="M8 7h8M8 11h8M8 15h8M8 19h8"/>',
+  'heli:drill': '<path d="M6 5h15M13 5v4M2 7l2 5 6 2c1 2 3 2 9 2 5 0 2-7-3-7h-5l-1 2-6-1M12 16v3m6-3v3M9 19h12"/>',
   'anchor:drill': '<circle cx="12" cy="5.5" r="1.8"/><path d="M12 7.3V20M8.5 10.5h7"/><path d="M5 14c.5 3.5 3.5 6 7 6s6.5-2.5 7-6"/><path d="M5 14l-1.5 1.5M19 14l1.5 1.5"/>',
   'berth:drill': '<path d="M3 19h18M5 19v-3h14v3"/><path d="M7 12.5h10l2-3H5z"/><circle cx="8" cy="14.6" r=".9"/><circle cx="16" cy="14.6" r=".9"/><path d="M10 9.5V6h3"/>',
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',
   // The steering gear test: a rudder stock and blade under a ship's stern, swung.
   'steer:test': '<path d="M4 6h12l3 5H4z"/><path d="M12 11v3"/><path d="M9 14h6l-1.5 6h-3z"/><path d="M17.5 15.5a4 4 0 0 1 0 4"/>',
+  // Taking over the watch: two officers, one handing a clipboard to the other.
+  'handover:on': '<circle cx="7" cy="6" r="2.5"/><circle cx="17" cy="6" r="2.5"/><path d="M3 20v-5a4 4 0 0 1 8 0v5"/><path d="M13 20v-5a4 4 0 0 1 8 0v5"/><path d="M10 12h4v4h-4z"/>',
+  // The compass error by the sun: the sun over a compass card's lubber line.
+  'compass:sun': '<circle cx="12" cy="14" r="7"/><path d="M12 7v3M12 18v3M5 14h3M16 14h3"/><circle cx="18" cy="5" r="2"/><path d="M18 1v1M22 5h-1M15 5h-1M18 9V8"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
   'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',
   'dsc:receive': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M9.5 3.5L12 7l2.5-3.5"/><path d="M12 11v4"/><circle class="f" cx="12" cy="17.5" r=".9"/>',

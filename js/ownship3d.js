@@ -631,12 +631,17 @@ function tankerDeck(b, spec, eyeZ, deck, lite) {
 // Bulk carrier: seven holds (scaled by length) with raised coamings, side-rolling hatch covers
 // (centre seam, panel ribs, cleats, coaming top rails, outboard rolling tracks), optional deck
 // cranes matching her traffic model (L < 220), plus deck-edge air pipes and fire stations.
-function bulkDeck(b, spec, eyeZ, deck, lite) {
-  const { L, B } = spec;
+export function bulkHatches({ L }, eyeZ) {
   const holdCount = clamp(Math.round(L / 30), 5, 9);
-  const hasCranes = L < 220;
   const z0 = eyeZ + 3.2, z1 = L / 2 - L * 0.12;
   const pitch = (z1 - z0) / holdCount;
+  return { holdCount, z0, pitch, coamH: 1.95, coverH: 0.56 };
+}
+
+function bulkDeck(b, spec, eyeZ, deck, lite) {
+  const { L, B } = spec;
+  const { holdCount, z0, pitch, coamH, coverH } = bulkHatches(spec, eyeZ);
+  const hasCranes = L < 220;
   const COAMING = 0x566064, COVER = RED, COVER_ALT = 0x994e3a;
 
   for (let i = 0; i < holdCount; i++) {
@@ -644,7 +649,6 @@ function bulkDeck(b, spec, eyeZ, deck, lite) {
     const yd = deck(zc);
     const w = Math.min(B * 0.58, deck.halfAt(zc) * 1.46);
     const hLen = pitch * 0.68;
-    const coamH = 1.95;
 
     // Raised hatch coaming and heavy side-rolling track girders projecting outboard.
     b.box(w, coamH, hLen, [0, yd + coamH / 2, zc], COAMING);
@@ -658,9 +662,9 @@ function bulkDeck(b, spec, eyeZ, deck, lite) {
 
     // Two side-rolling hatch cover halves meeting on a dark centreline seam.
     const halfW = w / 2 - 0.08;
-    const coverY = yd + coamH + 0.28;
+    const coverY = yd + coamH + coverH / 2;
     for (const s of SIDES) {
-      b.box(halfW, 0.56, hLen + 0.28, [s * (halfW / 2 + 0.09), coverY, zc], i % 2 ? COVER : COVER_ALT);
+      b.box(halfW, coverH, hLen + 0.28, [s * (halfW / 2 + 0.09), coverY, zc], i % 2 ? COVER : COVER_ALT);
     }
     b.box(0.16, 0.58, hLen + 0.30, [0, coverY + 0.02, zc], DARK);
 

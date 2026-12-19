@@ -34,6 +34,7 @@ import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
+import { createHeliVisual } from './heli3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
 import { rollPeriod } from './keel.js';
 import { createSeakeeping } from './seakeeping.js';
@@ -114,6 +115,32 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (u.uZenith && u.uHorizon && !skyUniforms) { skyUniforms = u; skyMesh = child; }
     if (u.uOpacity && u.uSize && !starsMesh) starsMesh = child;
     if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
+  }
+  // The sun where it is, in the compass error drill (js/compass-error.js): from the date, the run's UTC and
+  // her position, once a second; otherwise colreg3d's fixed sun.
+  const sunLight = scene.scene.children.find((c) => c.isDirectionalLight) ?? null;
+  const SUN_FIXED = skyUniforms?.uSunDir.value.clone() ?? null;
+  const sunNow = new THREE.Vector3();
+  let sunPlacedAt = -Infinity, sunMoved = false;
+  function aimSun(dir) {
+    skyUniforms?.uSunDir.value.copy(dir);
+    waterUniforms?.uSunDir?.value.copy(dir);
+    sunLight?.position.copy(dir).multiplyScalar(600);
+  }
+  function placeSun(elapsed) {
+    const c = session?.compass;
+    if (!c?.drill || !session.projection) {
+      if (sunMoved && SUN_FIXED) { aimSun(SUN_FIXED); sunMoved = false; }
+      return;
+    }
+    if (elapsed - sunPlacedAt < 1) return;
+    sunPlacedAt = elapsed;
+    const [lat, lon] = session.projection.toLatLon(session.own.e, session.own.n);
+    const p = c.sunAt(session.time, session.utc0, lat, lon), ca = Math.cos(p.alt * RAD);
+    // The scene's x runs west and its z north (worldX, worldZ).
+    sunNow.set(-Math.sin(p.az * RAD) * ca, Math.sin(p.alt * RAD), Math.cos(p.az * RAD) * ca);
+    aimSun(sunNow);
+    sunMoved = true;
   }
   const VOYAGE_FAR = camera.far;
   const VOYAGE_SKY_SCALE = skyMesh?.scale.x ?? 11;
@@ -936,6 +963,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobVisual = null;
   /** The pilot ladder on her side and the pilot (js/pilot3d.js): built when a ladder is first rigged. */
   let pilotVisual = null, pilotBoatVis = null;
+  let heliVisual = null;
   let berthVisual = null;
   const pilotWater = { x: 0, z: 0 };
   let container = null;
@@ -1151,6 +1179,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (s.pilotBoat) pilotBoatVis = v;
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
+    heliVisual?.update(session.heli, session.time + session.acc, dayMix);
     mobCinematic?.step(f.dt, session);
     // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
     // render offset moves both a long way); on a fixed chart, after the agents, as it always was (their LOD
@@ -1243,6 +1272,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       updateMedAtmosphere(session.own.e, session.own.n);
     }
     applyAreaAtmosphere(dayMix);
+    placeSun(f.elapsed);
     const isMed = worldArea?.id === 'med';
     const medVisFactor = isMed ? horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0) : 0;
     const medVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 130000;
@@ -1995,6 +2025,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     agentList.length = 0;
     owners.length = 0;
     pilotVisual?.dispose();
+    heliVisual?.dispose();
+    heliVisual = null;
     pilotVisual = null; pilotBoatVis = null;
     berthVisual?.dispose();
     berthVisual = null;
@@ -2125,6 +2157,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
+      if (s.heli) heliVisual = createHeliVisual(THREE, ownVisual, !!scene.lite);
       if (s.area?.chart?.berths?.length || s.tugs?.tugs.length || s.options?.net) {
         berthVisual = createBerthVisual(THREE, s, ownVisual, materials, scene.lite);
         root.add(berthVisual.group);

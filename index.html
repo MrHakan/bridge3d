@@ -552,6 +552,7 @@
     <section id="vhf" class="vhf" aria-label="VHF" hidden>
       <header class="vhf-head"><h3>VHF · exercise channel</h3><button type="button" id="vhf-close" aria-label="Close the VHF">×</button></header>
       <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
+      <div id="heli" hidden></div>
       <form id="vhf-form" class="vhf-form">
         <select id="vhf-marker" aria-label="VTS message marker" hidden></select>
         <select id="vhf-phrase" aria-label="SMCP phrase"></select>
@@ -583,6 +584,48 @@
   </div>
 
   <!-- Echo sounder: opened from the app bar (U) or the conning panel's DEPTH; js/sounder-panel.js draws it. -->
+  <!-- Taking over the watch (js/handover.js): the second officer's handover, the checks, a query, take over. -->
+  <section id="handover" class="task-panel" aria-label="Taking over the watch" hidden>
+    <header class="task-head">
+      <h3>Taking over the watch</h3>
+      <button type="button" data-handover="fold" aria-expanded="true" aria-controls="handover-body" title="Fold the handover away to see the radar under it, and open it again">Fold</button>
+    </header>
+    <div id="handover-body" class="task-body">
+      <ol id="handover-said" class="handover-said" aria-live="polite"></ol>
+      <fieldset class="handover-checks">
+        <legend>Handover checks</legend>
+        <div id="handover-checks"></div>
+      </fieldset>
+      <div class="task-row">
+        <select id="handover-query" aria-label="Query the second officer about"></select>
+        <button type="button" data-handover="query" title="Ask the second officer about it">Query</button>
+      </div>
+    </div>
+    <button type="button" data-handover="take" class="primary" title="Take over the watch: from now it is yours">Take over the watch</button>
+  </section>
+  <!-- The compass error by the sun's azimuth (js/compass-error.js): the azimuth circle, the book, the gyro's correction. -->
+  <section id="compass" class="task-panel" aria-label="Compass error" hidden>
+    <header class="task-head">
+      <h3>Compass error</h3>
+      <button type="button" data-compass="fold" aria-expanded="true" aria-controls="compass-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="compass-body" class="task-body">
+      <button type="button" data-compass="obs" title="Take the sun's bearing on the gyro repeater's azimuth circle; its true azimuth comes as from the almanac or the ECDIS">Sun's bearing</button>
+      <ol id="compass-obs" class="compass-list" aria-live="polite"></ol>
+      <div class="task-row">
+        <label class="compass-field">Error <input id="compass-err" type="number" min="0" max="10" step="0.1" inputmode="decimal" aria-label="The gyro error found (°)"></label>
+        <select id="compass-hl" aria-label="High or low"><option value="high">HIGH</option><option value="low">LOW</option></select>
+        <button type="button" data-compass="book" title="Enter the error in the compass error book, against the last bearing">Enter in book</button>
+      </div>
+      <ol id="compass-book" class="compass-list"></ol>
+      <div class="task-row">
+        <label class="compass-field">Gyro correction <input id="compass-corr" type="number" min="0" max="10" step="0.1" inputmode="decimal" value="0.0" aria-label="The correction set on the gyro (°)"></label>
+        <select id="compass-corr-hl" aria-label="Correct the gyro for an error high or low"><option value="high">HIGH</option><option value="low">LOW</option></select>
+        <button type="button" data-compass="corr" title="Set the correction on the gyro: its heading, the autopilot's and every repeater's, less the error">Set</button>
+      </div>
+      <p id="compass-now" class="compass-now"></p>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -749,10 +792,13 @@
         <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
         <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
         <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
+        <div class="setup-choice" data-solo data-choice="heli"><span class="setup-choice-label">Helicopter</span><select name="heli"><option value="off">Off</option><option value="drill">MEDEVAC: winch from the bulk carrier (selects her)</option></select></div>
         <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
+        <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
+        <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

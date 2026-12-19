@@ -2743,6 +2743,28 @@ try {
   });
 
   group = 3;
+  await step('helicopter setup selects the bulk carrier and opens the MEDEVAC watch', async () => {
+    await open(page, `${srv.url}?no3d=1`);
+    const row = page.locator('[data-choice="heli"]');
+    await row.waitFor({ timeout: T(10000) });
+    assert.equal(await row.locator('select').inputValue(), 'off');
+    await page.selectOption('select[name="play"]', 'host');
+    assert.ok(await row.isHidden());
+    await page.selectOption('select[name="play"]', 'solo');
+    await page.click('.area-card:has(input[value="imazu"])');
+    await row.locator('[data-value="drill"]').click();
+    assert.equal(await page.inputValue('select[name="ship"]'), 'bulk');
+    await page.click('#setup-submit');
+    await ready(page);
+    await startBriefed(page);
+    await page.evaluate(() => { const s = bridge3d.session; while (s.time < 11 && !s.result) s.step(); });
+    await page.waitForSelector('#heli input', { timeout: T(10000) });
+    assert.match(await page.textContent('#vhf-log'), /MRCC.*MEDEVAC.*ETA/s);
+    for (const box of await page.locator('#heli input').all()) await box.check();
+    await page.click('#heli button');
+    assert.match(await page.textContent('#vhf-log'), /COURSE.*SPEED.*WIND/);
+  });
+
   await step('targets: an Imazu case on AIS and radar, target data, acquisition and the dangerous-target alarm', async () => {
     await open(page, `${srv.url}?area=imazu&drill=5&seed=3&daylight=night&no3d=1`);
     await ready(page);
@@ -3472,6 +3494,58 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.session.steerTest.verdict), 'slow2');
     await page.waitForFunction(() => document.querySelector('#steer-gear [data-sg="ready"]').disabled);
     assert.match(await page.textContent('#steer-test-line'), /^Reported: Pump 2 slow\./);
+  });
+
+  await step('watch handover: the handover, the checks, a query, the takeover and the debrief rows', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&handover=on`);
+    await ready(page);
+    assert.equal(await page.isVisible('#handover'), true);
+    assert.equal(await page.locator('#handover-said li').count(), 6);
+    const wrong = await page.evaluate(() => bridge3d.session.handover.wrong);
+    // Query what does not agree (or the course when nothing does): the second officer answers below.
+    await page.selectOption('#handover-query', wrong ?? 'course');
+    await page.click('#handover [data-handover="query"]');
+    await page.waitForSelector('#handover-said li.answer');
+    assert.match(await page.textContent('#handover-said li.answer'), wrong ? /^You are right/ : /agrees/);
+    // Fold shows what is under it; Open brings the handover back.
+    await page.click('#handover [data-handover="fold"]');
+    assert.equal(await page.isVisible('#handover-checks'), false);
+    assert.equal(await page.isVisible('#handover [data-handover="take"]'), true);
+    await page.click('#handover [data-handover="fold"]');
+    assert.equal(await page.getAttribute('#handover [data-handover="fold"]', 'aria-expanded'), 'true');
+    for (const box of await page.locator('#handover-checks input').all()) await box.check();
+    assert.equal(await page.locator('#handover-checks input:disabled').count(), await page.locator('#handover-checks input').count());
+    await page.click('#handover [data-handover="take"]');
+    await page.waitForSelector('#handover', { state: 'hidden' });
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['handover-checks', 'handover-query', 'handover-time']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
+  await step("compass error: the sun's bearing, the error in the book, the gyro corrected and the debrief rows", async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&compass=sun`);
+    await ready(page);
+    assert.equal(await page.isVisible('#compass'), true);
+    await page.click('#compass [data-compass="obs"]');
+    await page.waitForSelector('#compass-obs li');
+    const line = await page.textContent('#compass-obs li');
+    const m = line.match(/the sun by the gyro (\d{3}\.\d)°, its true azimuth (\d{3}\.\d)°/);
+    assert.ok(m, line);
+    const err = Math.round((((Number(m[1]) - Number(m[2]) + 540) % 360) - 180) * 10) / 10;
+    await page.fill('#compass-err', Math.abs(err).toFixed(1));
+    await page.selectOption('#compass-hl', err > 0 ? 'high' : 'low');
+    await page.click('#compass [data-compass="book"]');
+    await page.waitForSelector('#compass-book li');
+    assert.match(await page.textContent('#compass-book li'), new RegExp(`^Book: ${Math.abs(err).toFixed(1).replace('.', '\\.')}° ${err > 0 ? 'HIGH' : 'LOW'}`));
+    await page.fill('#compass-corr', Math.abs(err).toFixed(1));
+    await page.selectOption('#compass-corr-hl', err > 0 ? 'high' : 'low');
+    await page.click('#compass [data-compass="corr"]');
+    assert.ok(Math.abs(await page.evaluate(() => bridge3d.session.own.gyroErr)) <= 0.11);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['compass-found', 'compass-time', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
   });
 
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
