@@ -640,6 +640,22 @@ try {
     assert.equal(await cat.textContent(), 'IMO ALL');
     await page.click('#ecdis-panel [data-act="palette"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.palette), 'day');
+    // Brilliance: none for DAY; DUSK and NIGHT open brighter than calibrated, and the button steps it.
+    const brill = page.locator('#ecdis-panel [data-act="brill"]');
+    assert.ok(await brill.isDisabled());
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await brill.textContent(), 'BRILL 3');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 4');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.brillDusk), 3);
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await brill.textContent(), 'BRILL 4');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 5');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 1', 'past the brightest, back to the palette as calibrated');
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.palette), 'day', 'and back to DAY');
     const r0 = await page.evaluate(() => bridge3d.ecdis.state.rangeIndex);
     await page.click('#ecdis-panel [data-act="zoomIn"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.rangeIndex), r0 - 1);
