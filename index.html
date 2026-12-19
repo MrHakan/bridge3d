@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.77.4</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.77.4</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.78.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -340,7 +340,7 @@
         </div>
       </div>
       <dl class="readouts">
-        <div class="ro ro-primary ro-hdg"><dt>HDG</dt><dd id="c-hdg">—</dd></div>
+        <div class="ro ro-primary ro-hdg"><dt>HDG <span id="ship-status" title="Constrained by her draught (AIS 4). Three all-round red lights in a vertical line or a cylinder by day (Rule 28)." hidden>CBD</span></dt><dd id="c-hdg">—</dd></div>
         <div class="ro ro-primary ro-sog"><dt>SOG</dt><dd id="c-sog">—</dd></div>
         <div class="ro ro-primary ro-depth" id="ro-depth" role="button" tabindex="0" title="The echo sounder (U)"><dt>DEPTH</dt><dd id="c-depth">—</dd></div>
         <div class="ro"><dt>COG</dt><dd id="c-cog">—</dd></div>
@@ -716,6 +716,7 @@
         <div class="setup-choice" data-exercise data-choice="ais"><span class="setup-choice-label">AIS</span><select name="ais"></select></div>
         <div class="setup-choice" data-exercise data-choice="mode"><span class="setup-choice-label">Mode</span><select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></div>
         <div class="setup-choice" data-solo data-choice="mob"><span class="setup-choice-label">Man overboard</span><select name="mob"></select></div>
+        <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
         <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
         <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
         <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>

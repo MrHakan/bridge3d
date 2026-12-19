@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.77.4';
+const APP_VERSION = '0.78.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -67,6 +67,7 @@ const APP_SHELL = [
   './js/fx-watch.js',
   './js/sar.js',
   './js/sar-drill.js',
+  './js/dwr.js',
   './js/sar3d.js',
   './js/exercise.js',
   './js/fog.js',

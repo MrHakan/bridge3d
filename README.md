@@ -429,6 +429,46 @@ it, the alarm sounds and the **Man overboard** panel opens:
 - **Live update.** The plan is worked out again every second, so the datum moves on with the clock.
 - **ALERT** takes the last known position and the search object from a search and rescue drill's relay.
 
+### Sandettie deep-water route
+
+Choose **Dover Strait → Deep-water route → Sandettie** (solo), or [start the passage](https://mrhakan.github.io/bridge3d/?area=dover&dwr=drill&seed=3).
+The loaded Suezmax draws 16.4 m. Start north-eastbound on 037°, just under 7 NM before
+the entrance. Finish 3 NM inside the DW limits, west of Sandettie Bank. Allow about
+40 minutes at 15 kn. The tide sets along the strait. There is less water over the bank
+to starboard than she draws, and south-westbound traffic close to port.
+
+She is constrained by her draught (CBD, AIS status 4). Look at the foremast: three
+all-round reds in a vertical line by night, a black cylinder by day (Rule 28). In fog,
+WAY and STOP both sound one prolonged and two short blasts (Rule 35(c)). At anchor
+use ANCH. Rule 18(d) calls for particular caution, not a right of way. Except for ships
+not under command or restricted in their ability to manoeuvre, others must avoid
+impeding her safe passage if circumstances admit.
+
+The usual traffic runs. Four more vessels cross as you approach, not at fixed times:
+a Dover–Dunkirk ferry, a trawler with 260 m of gear, a tug towing a barge and a sailing
+yacht. The last three hold course and speed. Watch the trawl and the tow, not just the
+ships. Rules 10(i) and (j) do not excuse inaction when collision threatens (Rules 2, 8
+and 17). Run again with the same seed and orders to repeat the encounters.
+
+<p>
+  <img src="docs/readme/dwr-cbd-night.webp" width="49%" alt="Through the binoculars at night: the loaded tanker's foremast over her bow with three all-round red lights in a vertical line, constrained by her draught">
+  <img src="docs/readme/dwr-ecdis.webp" width="49%" alt="The ECDIS: own ship on her planned track in the north-eastbound lane, the deep-water route's limits and arrows in magenta beside the shoal water of Sandettie Bank">
+</p>
+
+The debrief counts seconds outside the DW limits between the end lines. For each
+crossing it shows the closest approach between ship centres, distance from own centre
+to the gear or tow, largest heading change since the crossing began and lowest speed
+through the water. The exercise allows 10 s outside, asks for 185 m off gear and tow
+and stops measuring once clear and opening beyond 1,800 m. These are exercise guides,
+not COLREG limits.
+
+Sources: [IMO SN.1/Circ.263](https://danishpilotservice.dk/wp-content/uploads/2021/03/263.pdf),
+Strait of Dover deep-water route, positions (i)–(iv) (WGS 84). The two end lines match
+the OpenStreetMap boundaries in the Dover chart. The DW limits follow its separation
+line and zones between them. Arrows follow its north-eastbound lane (INT 1 M27).
+The ferry follows the OpenStreetMap crossing. Depths are from EMODnet. The planned
+track and the meetings are for the exercise, not for navigation.
+
 ### Search and rescue drill
 
 **Search and rescue** on the set-up (solo) puts something to find in the sea ahead of her:
@@ -1482,8 +1522,8 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship, this release).
-16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill and the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC) and the VTS reports (in progress: then a ship constrained by her draught in a busy TSS and scripted crossings).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship).
+16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D.
 

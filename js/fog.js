@@ -225,13 +225,16 @@ const REMOTE_QUEUE = 32;
  * The run's fog signals: own ship's programme and whistle, the traffic's signals and which of them
  * own ship hears, and the judging of Rule 35 and Rule 19(e). Call `step(dt, ctx)` every
  * simulation step.
- * @param {{seed?: number, record?: object}} o record: the exercise recorder, for events
+ * @param {{seed?: number, record?: object, cbd?: boolean}} o record: the exercise recorder, for events
  */
-export function createFogLog({ seed = 0, record = null } = {}) {
+export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
   const rng = mulberry32((seed ^ 0xf0a5) >>> 0);
   const due = new Map();
   const firstHeard = new Set();
   const log = {
+    cbd, programmes: cbd ? {
+      ...PROGRAMMES, way: { ...PROGRAMMES.way, signal: SIGNALS.restricted }, stopped: { ...PROGRAMMES.stopped, signal: SIGNALS.restricted }
+    } : PROGRAMMES,
     programme: 'off', programmeNext: 0,
     /** Own ship making way (with the guide's hysteresis) and when that last changed (s); `between`
      *  while her speed is between the two figures, where either signal is right. */
@@ -258,7 +261,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
       if (!PROGRAMMES[id] || id === log.programme) return;
       log.programme = id;
       log.programmeNext = time;   // the first signal at once
-      const words = programmeWords(PROGRAMMES[id]);
+      const words = programmeWords(log.programmes[id]);
       record?.event(time, 'note', `Fog signal programme: ${PROGRAMMES[id].label.toLowerCase()}${words ? ` (${words})` : ''}.`);
     },
     /**
@@ -295,13 +298,13 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     // the signal she gave a moment before is still right.
     const L = ctx.own?.spec?.L ?? 0;
     const anchored = log.anchored, grace = time - log.anchorFlipAt <= FOG_GUIDE.switchGraceS;
-    const want = anchored ? signalFor('anchored', false, L) : makingWay ? SIGNALS.way : SIGNALS.stopped;
+    const want = anchored ? signalFor('anchored', false, L) : log.cbd ? SIGNALS.restricted : makingWay ? SIGNALS.way : SIGNALS.stopped;
     const ok = (p) => p === want.pattern
-      || (!anchored && p === (makingWay ? SIGNALS.stopped : SIGNALS.way).pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))
-      || (grace && (anchored ? [SIGNALS.way, SIGNALS.stopped].some((s) => s.pattern === p) : p === signalFor('anchored', false, L).pattern));
+      || (!anchored && !log.cbd && p === (makingWay ? SIGNALS.stopped : SIGNALS.way).pattern && (between || time - log.flipAt <= FOG_GUIDE.switchGraceS))
+      || (grace && (anchored ? (log.cbd ? p === SIGNALS.restricted.pattern : p === SIGNALS.way.pattern || p === SIGNALS.stopped.pattern) : p === signalFor('anchored', false, L).pattern));
     if (ok(pattern)) { log.gap = 0; log.ok++; return true; }
     if (log.wrong.length < 20) log.wrong.push({ t: time, pattern, want: want.pattern, by });
-    const state = anchored ? 'at anchor' : makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
+    const state = anchored ? 'at anchor' : log.cbd ? 'constrained by her draught' : makingWay ? `making way (the exercise's guide: over ${FOG_GUIDE.makingWayKn} kn)` : `stopped (the exercise's guide: under ${FOG_GUIDE.stoppedKn} kn)`;
     record?.event(time, 'note', `Fog signal ${describe(pattern)} given while ${state}: ${want.rule} asks for ${want.label}.`, { level: 'warning' });
     return false;
   }
@@ -417,7 +420,7 @@ export function createFogLog({ seed = 0, record = null } = {}) {
     log.makingWay = way;
     log.between = kn >= FOG_GUIDE.stoppedKn && kn <= FOG_GUIDE.makingWayKn;
     // Own programme.
-    const prog = PROGRAMMES[log.programme];
+    const prog = log.programmes[log.programme];
     if (prog.signal && time >= log.programmeNext) {
       const sig = prog.anchored ? signalFor('anchored', false, own.spec?.L ?? 0) : prog.signal;
       log.programmeNext = time + (prog.anchored ? FOG_GUIDE.anchorProgrammeS : FOG_GUIDE.programmeS);
@@ -553,7 +556,8 @@ export function fogRows(log) {
   const rows = [];
   const late = log.overdueS > 0, wrong = log.wrong.length;
   rows.push({
-    id: 'fog', label: `Fog signals (Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either between and ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
+    id: 'fog', label: log.cbd ? 'Fog signals (Rule 35(c), one prolonged and two short blasts at most 2 min apart; at anchor Rule 35(g), 1 min)'
+      : `Fog signals (Rule 35, at most 2 min apart, at anchor 1 min; guide: making way over ${FOG_GUIDE.makingWayKn} kn, stopped under ${FOG_GUIDE.stoppedKn} kn, either between and ${mmss(FOG_GUIDE.switchGraceS)} after a change)`,
     pass: !late && !wrong,
     value: `${log.ok} right signal${log.ok === 1 ? '' : 's'} in ${mmss(log.restrictedS)} of restricted visibility; longest gap ${mmss(log.maxGap)}`
       + (late ? `; overdue for ${mmss(log.overdueS)}` : '') + (wrong ? `; ${wrong} wrong (${describe(log.wrong[0].pattern)} for ${describe(log.wrong[0].want)})` : ''),

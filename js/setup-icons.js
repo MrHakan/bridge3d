@@ -51,6 +51,7 @@ export const CHOICE_ICONS = Object.freeze({
   'mode:training': '<path d="M4 6.5c3-1 5.5-.6 8 1 2.5-1.6 5-2 8-1v11c-3-1-5.5-.6-8 1-2.5-1.6-5-2-8-1z"/><path d="M12 7.5v11"/>',
   'mode:assessment': '<rect x="6" y="4.5" width="12" height="16" rx="1.5"/><path d="M9.5 4.5v-1h5v1"/><path d="M9 13l2 2 4-4.5"/>',
   'mob:drill': '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4.5v4M12 15.5v4M4.5 12h4M15.5 12h4"/>',
+  'dwr:drill': '<path d="M4 3v18M20 3v18" stroke-dasharray="3 3"/><path d="M12 20V4m-4 5 4-5 4 5"/>',
   // The search and rescue drill's three: a liferaft under its canopy, a person in a lifejacket in the sea, a small boat.
   'sar:raft': '<path d="M3.5 16.5h17"/><path d="M5.5 16.5a6.5 6 0 0 1 13 0"/><path d="M12 10.5V6.5"/><circle class="f" cx="12" cy="5.5" r="1.2"/>',
   'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',

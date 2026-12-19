@@ -304,7 +304,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   function buildShapes(defs, mounts, spec) {
     if (!defs?.length) return null;
     const m = mounts.shapes ?? mounts.stack;
-    const d = clamp(spec.L / 60, 0.6, 1.5) * 1.7;
+    const d = m.diameter ?? clamp(spec.L / 60, 0.6, 1.5) * 1.7;
     const group = new THREE.Group();
     let y = m.top;
     const gap = Math.max(m.step ?? 1.5, d * 1.55);
@@ -318,7 +318,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     for (const def of defs) {
       for (let i = 0; i < (def.count ?? 1); i++) {
         if (def.shape === 'ball') put(shapeGeo.ball, 1, false);
-        else if (def.shape === 'cylinder') put(shapeGeo.cylinder, 1.6, false);
+        else if (def.shape === 'cylinder') put(shapeGeo.cylinder, m.diameter ? 2 : 1.6, false);
         else if (def.shape === 'diamond') { put(shapeGeo.cone, 0.8, false, d * 0.4); put(shapeGeo.cone, 0.8, true, -d * 0.4); }
         else if (def.shape === 'cone') {
           const together = def.arrangement === 'apexes-together';
@@ -448,6 +448,13 @@ export async function createView3d({ host, entries, lite = false, models: models
       at: { e: ship.e, n: ship.n, heading: ship.heading }
     };
     if (isOwn) {
+      // Hoist the Rule 28 signals on the foremast yard, in sight of the bridge.
+      // The ordinary masthead lights are screened aft; leave those dark here.
+      if (ship.underwayStatus === 'cbd') {
+        const [, top, z] = built.mounts.mastheadFwd;
+        built.mounts.stack = { x: 1.47, z, top: top - 2.1, step: 2.4 };
+        built.mounts.shapes = { x: -1.47, z, top: top - 3.8, diameter: 1.2 };
+      }
       // Keep the original exterior for the recovery camera. The cabin is a sibling
       // of the near hull, never a child of the light-occluding geometry.
       v.decked = NEAR_DECKS.has(ship.spec.type);
@@ -730,7 +737,15 @@ export async function createView3d({ host, entries, lite = false, models: models
       }
       if (v.shapes) v.shapes.visible = showShapes;
     }
-    if (ownVisual) { for (const l of ownVisual.lights) l.sprite.visible = false; if (ownVisual.shapes) ownVisual.shapes.visible = false; }
+    if (ownVisual) {
+      const cbd = ownVisual.ship.status === 'cbd';
+      for (const l of ownVisual.lights) {
+        const show = cbd && l.def.id.startsWith('allround-red') && lit > 0.01;
+        l.sprite.visible = show;
+        if (show) { l.sprite.material.opacity = lit; l.sprite.scale.setScalar(l.base); }
+      }
+      if (ownVisual.shapes) ownVisual.shapes.visible = cbd && showShapes;
+    }
   }
 
   /* Water shader: nearest lit lights as reflections, moving hulls as wakes. */

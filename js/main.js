@@ -19,6 +19,7 @@ import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
 import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
+import { DWR_BRIEF, DWR_OPTIONS } from './dwr.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { createTelegraphLever, createKnock, LEVER_GUIDE } from './telegraph-lever.js';
@@ -76,7 +77,7 @@ import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, E
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 import { createFxWatch } from './fx-watch.js';
 
-export const APP_VERSION = '0.77.4';
+export const APP_VERSION = '0.78.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -281,8 +282,15 @@ function buildSetup() {
   f.elements.mob.addEventListener('change', () => { if (f.elements.mob.value === 'drill') f.elements.anchor.value = 'off'; });
   f.elements.anchor.addEventListener('change', () => { if (f.elements.anchor.value === 'drill') f.elements.mob.value = 'off'; });
   // The Imazu case only matters in the open-sea area; a station takes the exercise the host set up.
-  const syncDrill = () => {
+  const syncDrill = (ev) => {
     const play = f.elements.play.value;
+    const dw = f.elements.dwr;
+    const available = play === 'solo' && f.elements.area.value === 'dover';
+    $('[data-dwr-only]', f).hidden = !available;
+    dw.disabled = !available;
+    const changed = ev?.target;
+    if (!available || (changed && Object.hasOwn(DWR_OPTIONS, changed.name) && changed.value !== DWR_OPTIONS[changed.name])) dw.value = 'off';
+    if (dw.value === 'drill') for (const [name, value] of Object.entries(DWR_OPTIONS)) f.elements[name].value = value;
     for (const el of f.querySelectorAll('[data-net]')) el.hidden = play === 'solo';
     for (const el of f.querySelectorAll('[data-join]')) el.hidden = play !== 'join';
     for (const el of f.querySelectorAll('[data-host]')) el.hidden = play !== 'host';
@@ -300,7 +308,7 @@ function buildSetup() {
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
     // The Mediterranean's voyages: a single ship's, or a shared sea's that every ship starts on (js/net/frame.js).
     $('[data-med-only]', f).hidden = play === 'join' || f.elements.area.value !== 'med';
-    $('#area-caption').textContent = AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
+    $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
   f.addEventListener('change', syncDrill);
@@ -367,18 +375,21 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (!still()) { if (own && area !== given) area.close?.(); return null; }
   // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
   if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
-  app.area = area;
+  if (!net && area.id === 'dover' && opts.dwr === 'drill') opts = { ...opts, ...DWR_OPTIONS };
   // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
   const sarSc = !net && SAR_SCENARIOS[opts.sar];
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
-    ship: opts.ship, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
+    ship: opts.ship, dwr: opts.dwr, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
   });
+  area = session.area;   // The Sandettie drill has its own chart overlay and plan.
+  app.area = area;
   app.session = session;
+  keyHints();
   startVoyageLog(session, area, opts, net);
   // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
   app.anchorOpen = false;
@@ -1065,7 +1076,7 @@ function steerMode(mode) {
 
 /** Sets own ship's fog signal programme (js/fog.js). */
 function fogProgramme(id) {
-  const s = app.session, p = PROGRAMMES[id], pending = fogPick;
+  const s = app.session, p = s?.fog.programmes[id], pending = fogPick;
   if (fogPick) { clearTimeout(fogPick.timer); fogPick = null; }
   if (!s || !p || s.result) {
     // A key choice still settling when the run ended: say what stands, not what was being picked.
@@ -1217,8 +1228,8 @@ function keyHints() {
     ['[data-steer="auto"]', () => `Autopilot: steers to the set heading (${keysIn('auto')})`],
     ['#midships', () => `Midships (${keysIn('midships')})`],
     ['[data-fog="off"]', () => `No fog signal (${keysIn('fogProgramme')} steps the programme)`],
-    ['[data-fog="way"]', () => `Making way: ${programmeWords(PROGRAMMES.way)}. ${keysIn('fogProgramme')} steps the programme.`],
-    ['[data-fog="stopped"]', () => `Stopped: ${programmeWords(PROGRAMMES.stopped)}. ${keysIn('fogProgramme')} steps the programme.`],
+    ['[data-fog="way"]', () => `Making way: ${programmeWords(app.session?.fog.programmes.way ?? PROGRAMMES.way)}. ${keysIn('fogProgramme')} steps the programme.`],
+    ['[data-fog="stopped"]', () => `Stopped: ${programmeWords(app.session?.fog.programmes.stopped ?? PROGRAMMES.stopped)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['[data-fog="anchor"]', () => `At anchor: ${programmeWords(PROGRAMMES.anchor)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
@@ -2542,10 +2553,11 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
+    if (name === 'dwr' && area !== 'dover') { ignored.push(`dwr=${v}`); continue; }
     if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
@@ -3915,6 +3927,7 @@ function updateConning(s, list) {
   set('c-wind', `${pad3(sen.windFrom)}° ${sen.windKn.toFixed(0)} kn`);
   if (!app.lever?.held && !pull.dir) set('c-engine', telegraphEntry(sen.telegraph).label);
   set('c-fog', PROGRAMMES[s.fog.programme].label);
+  $('#ship-status').hidden = s.own.status !== 'cbd';
   for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
   updateSoundRx(s);
   set('sim-time', clock(s.time));

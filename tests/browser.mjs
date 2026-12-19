@@ -3949,6 +3949,24 @@ try {
   });
 
   group = 4;
+  await step('Sandettie DW: a CBD tanker, a crossing and its debrief from a link', async () => {
+    await open(page, `${srv.url}?area=dover&dwr=drill&seed=3&no3d=1&layout=bridge`);
+    await ready(page);
+    await page.waitForSelector('#conning #ship-status:visible', { timeout: T(10000) });
+    assert.equal(await page.textContent('#ship-status'), 'CBD');
+    const first = await page.evaluate(() => {
+      const s = bridge3d.session;
+      const w = s.dwr.crossings[0];
+      while (!w.ship && !s.result && s.time < 120) s.step(0.25);
+      s.end('End of the watch.');
+      return [s.own.status, s.sensors().aisNav, w.ship?.crossing, s.traffic.ships.includes(w.ship)];
+    });
+    assert.deepEqual(first, ['cbd', 4, 'ferry', true]);
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    const rows = await page.textContent('#criteria');
+    assert.match(rows, /Deep-water route/);
+    assert.match(rows, /Dover–Dunkirk ferry.*closest.*alteration.*lowest/s);
+  });
   await step('screens: two screens hold the radar and the ECDIS in one window, three give each its own, and the windows dock back', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=21&no3d=1`);
     await ready(page);
