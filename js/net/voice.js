@@ -15,6 +15,7 @@
 
 import { VOICE_RATE, encodeBlock, decodeBlock, toBase64, fromBase64 } from './adpcm.js';
 import { VHF_WEATHER } from '../gmdss/vhf.js';
+import { audioContext, output } from '../sound-out.js';
 
 export const VOICE_GUIDE = Object.freeze({
   txMaxS: 60,    // the key held this long lets go by itself: a stuck key does not hold the channel (this simulator's)
@@ -45,7 +46,7 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
   const tell = () => onState(state);
 
   function context() {
-    if (!ctx) ctx = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+    if (!ctx) ctx = audioContext();
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
@@ -190,7 +191,7 @@ export function createVoice({ send, onState = () => {}, workletUrl = new URL('./
     voice.connect(drive);
     hiss.connect(drive);
     crackle.connect(drive);
-    drive.connect(hp).connect(lp).connect(c.destination);
+    drive.connect(hp).connect(lp).connect(output(c));
     src.start();
     return { voice, hiss, crackle, src, out: lp };
   }

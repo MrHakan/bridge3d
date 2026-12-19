@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.1</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.2</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.78.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.78.2</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -361,6 +361,9 @@
         </div>
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
+        <!-- Every sound off (the setup's Sound switch, R): said here, with the way back. -->
+        <p id="sound-note" class="status fx-offer" role="status" hidden>Sound off (R)
+          <button type="button" id="btn-sound" title="Turn every sound on again (R)">Sound on</button></p>
         <!-- Full FX on a machine too slow for it (js/fx-watch.js): offered Lite once. -->
         <p id="fx-offer" class="status fx-offer" role="status" hidden><span id="fx-offer-text"></span>
           <button type="button" id="fx-offer-lite" title="Fewer 3D effects: the page reloads in Lite FX">Lite FX</button>
@@ -674,6 +677,9 @@
       <div class="setup-head">
         <h2 id="setup-title">New session</h2>
         <div class="setup-switches">
+          <label class="setup-switch" title="Every sound: alarms, sound signals, the telegraph, the VHF voice and spoken alerts. R turns it on or off during a run. Kept in this browser.">
+            <input type="checkbox" role="switch" name="sound" value="on" checked><span class="switch-track" aria-hidden="true"></span><span>Sound</span>
+          </label>
           <label class="setup-switch" title="The coach's spoken alerts and hints, in training mode. Kept in this browser.">
             <input type="checkbox" role="switch" name="voice" value="on" checked><span class="switch-track" aria-hidden="true"></span><span>Spoken alerts</span>
           </label>

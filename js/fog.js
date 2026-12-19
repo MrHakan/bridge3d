@@ -9,6 +9,7 @@
  */
 
 import { KN, NM, TELEGRAPH, stepOwnShip, mulberry32, closestApproach } from './colreg/sim-core.js';
+import { audioContext, output } from './sound-out.js';
 
 const RAD = Math.PI / 180;
 const norm360 = (a) => ((a % 360) + 360) % 360;
@@ -599,7 +600,7 @@ export function createFogSound() {
   let ctx = null;
   function unlock() {
     try {
-      ctx ??= new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+      ctx ??= audioContext();
       if (ctx.state === 'suspended') ctx.resume();
     } catch { ctx = null; }
   }
@@ -609,8 +610,8 @@ export function createFogSound() {
     if (ctx.createStereoPanner) {
       const p = ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, pan));
-      g.connect(p).connect(ctx.destination);
-    } else g.connect(ctx.destination);
+      g.connect(p).connect(output(ctx));
+    } else g.connect(output(ctx));
     return g;
   }
   function blast(dest, at, len, hz) {
