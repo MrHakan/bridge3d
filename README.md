@@ -912,6 +912,38 @@ gets the steering gear's controls under the helm.
 The debrief grades the runs, the controls, the call and whether the report
 matches the gear. The slow pump's figure is this exercise's.
 
+## Emergency steering drill
+
+SOLAS V/26.4 asks for an emergency steering drill at least once every three
+months: direct control within the steering gear compartment, the communications
+procedure with the bridge and, where fitted, the alternative power supply.
+V/26.6 asks for its date and details to be recorded. Choose **Emergency
+steering: On** in the setup (or `&emsteer=drill` in a link; solo only). Some
+minutes into the run the bridge loses its steering: HAND, AUTO and NFU no longer
+move the rudder, which stays where it was. The **Emergency steering** panel
+shows the steering gear room: its rudder angle indicator, the gyro repeater
+aft, the two power units and the change-over switch.
+
+- **First.** **Note time**, **Announce** (the master and the engine room), and
+  try the **Other system** and NFU.
+- **Send aft.** A man is on station a minute or two later, changes over to local
+  control and reports ready by telephone.
+- **Orders.** Pick a helm order (**Starboard ten**, **Midships**, **Steer**
+  a course…) and **Order**. He repeats it back a few seconds later, the rudder
+  goes to it at the pumps' rate, and he reports the rudder when it is there. A
+  course he steers by the gyro repeater. Now and then the line loses an order
+  (nothing comes back) or he asks for it again: give it again. He also runs
+  No. 2 power unit on the emergency supply when told.
+- **Back.** The engine room finds the fault after a while, or once she has been
+  steered from aft for some minutes. Order the change-over to bridge control,
+  try HAND and AUTO, then **Log the drill**.
+
+Keep her clear of the traffic all the while. The debrief grades the time noted
+and announced, the other system tried before sending aft, the man sent within
+3 min, the orders repeated back (any not given again within 20 s), the power
+supply tried, and bridge control, HAND, AUTO and the log; her track and the
+closest ship are for information. The times are this exercise's.
+
 ## Echo sounder
 
 **Sounder** in the app bar (key U), or a click on the conning panel's
@@ -1581,6 +1613,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/compass-error.js` | The compass error by the sun's azimuth: the sun from the date, the time and her position, the gyro's steady error, the bearings, the compass error book, the correction and the debrief rows (no DOM) |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
+| `js/emergency-steering.js` | The emergency steering drill: the bridge's steering lost, the man sent aft, local control, helm orders by telephone repeated back, the fault cleared, bridge control again, the log and the debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |

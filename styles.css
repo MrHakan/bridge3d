@@ -9193,3 +9193,35 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .compass-field { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
 .compass-field input { width: 52px; }
 .compass-now { margin: 0; color: var(--muted); }
+
+/* The emergency steering drill (js/emergency-steering.js): the steering gear room's mimic, the procedure, the telephone. */
+#emsteer .task-body { grid-template-columns: minmax(0, 1fr); }
+.es-mimic { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--well); }
+.es-rai { width: 112px; height: auto; display: block; }
+.es-arc { fill: none; stroke-width: 4; }
+.es-arc-p { stroke: var(--port); }
+.es-arc-s { stroke: var(--stbd); }
+.es-tick { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.es-rai text { fill: var(--muted); font: 700 9px var(--sans); }
+.es-needle { stroke: var(--text); stroke-width: 2.4; stroke-linecap: round; transform-origin: 60px 60px; transform: rotate(calc(var(--a, 0) * 1deg)); }
+.es-hub { fill: var(--text); }
+.es-gauges { display: grid; gap: 3px; min-width: 0; }
+.es-gauges p { margin: 0; }
+.es-read { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); }
+.es-read b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.es-units, .es-switch { display: flex; gap: 4px; }
+.es-unit, .es-switch span { flex: 1; min-width: 0; overflow: hidden; padding: 1px 4px; border: 1px solid var(--line); border-radius: 2px; color: var(--off); font-family: var(--mono); font-size: 10px; text-align: center; white-space: nowrap; }
+.es-unit[data-on="true"] { color: var(--ahead-hi); border-color: var(--ahead); }
+.es-unit[data-supply="emergency"] { color: var(--caution); border-color: var(--caution); }
+.es-switch span[aria-current="true"] { color: var(--on); border-color: var(--accent); }
+.es-next { margin: 0; color: var(--accent); line-height: 1.35; }
+.es-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.es-steps button { min-width: 0; padding: 2px 4px; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.es-steps button[aria-pressed="true"] { color: var(--muted); }
+.es-course { width: 52px; }
+.es-course[hidden] { display: none; }
+.es-phone { margin: 0; padding: 4px 6px; list-style: none; display: grid; gap: 2px; max-height: 168px; overflow-y: auto; border: 1px solid var(--line); border-radius: 3px; background: var(--well); font-family: var(--mono); font-size: 10px; line-height: 1.35; }
+.es-phone:empty { display: none; }
+.es-phone li[data-from="aft"] { color: var(--accent); }
+.es-phone li[data-from="engine"] { color: var(--caution); }
+.es-phone li[data-from="note"] { color: var(--muted); }

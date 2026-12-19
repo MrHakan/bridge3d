@@ -626,6 +626,59 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- The emergency steering drill (js/emergency-steering.js): the steering gear room's mimic, the procedure, orders by telephone. -->
+  <section id="emsteer" class="task-panel" aria-label="Emergency steering" hidden>
+    <header class="task-head">
+      <h3>Emergency steering</h3>
+      <button type="button" data-emsteer="fold" aria-expanded="true" aria-controls="emsteer-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="emsteer-body" class="task-body">
+      <div class="es-mimic" role="group" aria-label="Steering gear room">
+        <svg class="es-rai" viewBox="0 0 120 66" aria-hidden="true">
+          <path class="es-arc es-arc-p" d="M60 60 m-47.0 -17.1 A50 50 0 0 1 60 10"/>
+          <path class="es-arc es-arc-s" d="M60 10 A50 50 0 0 1 107.0 42.9"/>
+          <path class="es-tick" d="M60 10v7M42.9 13l2.4 6.6M77.1 13l-2.4 6.6M27.9 21.7l4.5 5.4M92.1 21.7l-4.5 5.4M16.7 35l6 3.5M103.3 35l-6 3.5"/>
+          <text x="10" y="62">P</text><text x="104" y="62">S</text>
+          <line id="es-needle" class="es-needle" x1="60" y1="60" x2="60" y2="16"/>
+          <circle class="es-hub" cx="60" cy="60" r="3"/>
+        </svg>
+        <div class="es-gauges">
+          <p class="es-read"><span>Rudder</span> <b id="es-rudder">0° MID</b></p>
+          <p class="es-read"><span>Gyro aft</span> <b id="es-gyro">000.0°</b></p>
+          <p class="es-units"><span id="es-u0" class="es-unit">No. 1</span><span id="es-u1" class="es-unit">No. 2</span></p>
+          <p class="es-switch" aria-label="Change-over switch"><span data-pos="bridge">Bridge</span><span data-pos="local">Local</span></p>
+        </div>
+      </div>
+      <p id="emsteer-next" class="es-next" aria-live="polite"></p>
+      <div class="es-steps">
+        <button type="button" data-emsteer="note" title="Note the time of the failure in the log">Note time</button>
+        <button type="button" data-emsteer="announce" title="Announce the steering failure: call the master and tell the engine room">Announce</button>
+        <button type="button" data-emsteer="other" title="Select the other steering control system on the bridge">Other system</button>
+        <button type="button" data-emsteer="send" title="Send a man to the steering gear room to take local control">Send aft</button>
+      </div>
+      <div class="task-row">
+        <select id="emsteer-order" aria-label="The order to give by telephone">
+          <optgroup label="Helm">
+            <option value="mid">Midships</option>
+            <option value="p5">Port five</option><option value="p10">Port ten</option><option value="p15">Port fifteen</option><option value="p20">Port twenty</option><option value="hp">Hard a-port</option>
+            <option value="s5">Starboard five</option><option value="s10">Starboard ten</option><option value="s15">Starboard fifteen</option><option value="s20">Starboard twenty</option><option value="hs">Hard a-starboard</option>
+            <option value="steady">Steady as she goes</option>
+            <option value="course">Steer a course…</option>
+          </optgroup>
+          <optgroup label="Steering gear">
+            <option value="report">Report the rudder angle</option>
+            <option value="emerg">No. 2 power unit on the emergency supply</option>
+            <option value="main">No. 2 power unit back on the main supply</option>
+            <option value="bridge">Change over to bridge control</option>
+          </optgroup>
+        </select>
+        <input id="emsteer-course" class="es-course" type="number" min="0" max="359" step="1" inputmode="numeric" placeholder="000" aria-label="The course to steer (°)">
+        <button type="button" data-emsteer="order" title="Give the order to the steering gear room by telephone">Order</button>
+      </div>
+      <ol id="emsteer-phone" class="es-phone"></ol>
+    </div>
+    <button type="button" data-emsteer="log" class="primary" title="Enter the drill in the log book (SOLAS V/26.6), once the bridge has the steering again">Log the drill</button>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -797,6 +850,7 @@
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
+        <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
