@@ -532,13 +532,20 @@ export function createChartRenderer(canvas) {
     ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.moveTo(x, y - 3.5); ctx.lineTo(x, y - 14); ctx.stroke();
   }
 
+  /**
+   * A traffic lane's direction (INT 1 M10, S-52 TSSLPT51): an established direction is a solid
+   * outline, not the dashed one of a recommended direction (M11). 34 px long, a fixed size on screen.
+   */
   function laneArrow(x, y, angleDeg, P) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angleDeg * RAD);
+    const s = 8 / 7;
     ctx.beginPath();
-    ctx.moveTo(0, -16); ctx.lineTo(7, -4); ctx.lineTo(2.5, -4); ctx.lineTo(2.5, 14); ctx.lineTo(-2.5, 14); ctx.lineTo(-2.5, -4); ctx.lineTo(-7, -4); ctx.closePath();
-    ctx.strokeStyle = P.TRFCD; ctx.lineWidth = 1.2; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.moveTo(0, -16 * s); ctx.lineTo(7 * s, -3 * s); ctx.lineTo(2.6 * s, -3 * s); ctx.lineTo(2.6 * s, 14 * s);
+    ctx.lineTo(-2.6 * s, 14 * s); ctx.lineTo(-2.6 * s, -3 * s); ctx.lineTo(-7 * s, -3 * s); ctx.closePath();
+    ctx.globalAlpha = 0.35; ctx.fillStyle = P.TRFCF; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = P.TRFCD; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineJoin = 'miter';
     ctx.restore();
   }
 
@@ -630,11 +637,14 @@ export function createChartRenderer(canvas) {
     ctx.clip();
     drawAreas(paths, wide ? null : b, P, S, view, show);
     if (paths.berths.length) drawDredged(paths, P, S, view, show);
-    // Traffic separation (Base).
+    // Traffic separation (Base). The separation line is S-52's 4 units wide (1.3 mm, 5 px), over a
+    // thin dark core so it holds on the pale water; the zone gets a thin edge; the boundary a bolder dash.
     if (show('tss')) {
       ctx.globalAlpha = 0.45; ctx.fillStyle = P.TRFCF; ctx.fill(paths.tssZones, 'evenodd'); ctx.globalAlpha = 1;
-      ctx.strokeStyle = P.TRFCF; ctx.lineWidth = px(3); ctx.stroke(paths.tssLines);
-      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.4); ctx.setLineDash([px(8), px(5)]); ctx.stroke(paths.tssBoundaries); ctx.setLineDash([]);
+      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1); ctx.stroke(paths.tssZones);
+      ctx.strokeStyle = P.TRFCF; ctx.lineWidth = px(5); ctx.stroke(paths.tssLines);
+      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(1.2); ctx.stroke(paths.tssLines);
+      ctx.strokeStyle = P.TRFCD; ctx.lineWidth = px(2); ctx.setLineDash([px(10), px(6)]); ctx.stroke(paths.tssBoundaries); ctx.setLineDash([]);
     }
     if (show('anchorages')) {
       ctx.strokeStyle = P.CHMGF; ctx.lineWidth = px(1.3); ctx.setLineDash([px(9), px(4)]); ctx.stroke(paths.anchorages); ctx.setLineDash([]);
@@ -689,8 +699,9 @@ export function createChartRenderer(canvas) {
     const tss = chart.tss ?? {};
     if (show('tss')) {
       const spacing = 260 * view.scale;
-      for (const lane of tss.lanes ?? []) {
-        const L = lane.line;
+      const lanes = tss.lanes ?? [];
+      for (let li = 0; li < lanes.length; li++) {
+        const L = lanes[li].line;
         let acc = spacing / 2;
         for (let i = 2; i < L.length; i += 2) {
           const ae = L[i - 2], an = L[i - 1], be = L[i], bn = L[i + 1];
