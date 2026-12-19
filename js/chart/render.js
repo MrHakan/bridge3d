@@ -542,6 +542,35 @@ export function createChartRenderer(canvas) {
     ctx.restore();
   }
 
+  // INT 1 M27. The lane already has direction arrows. Put the DW arrows to
+  // their starboard side, clear of the monitored track and its waypoints.
+  function deepWaterRoute(dw, ws, view, P) {
+    ctx.save();
+    ctx.strokeStyle = P.TRFCD; ctx.fillStyle = P.TRFCD; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < dw.limits.length; i += 2) {
+      const [x, y] = ws(dw.limits[i], dw.limits[i + 1]);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.closePath(); ctx.setLineDash([10, 4, 2, 4]); ctx.stroke(); ctx.setLineDash([]);
+    const line = dw.line, spacing = 220 * view.scale;
+    let next = Math.min(2200, spacing / 2);
+    for (let i = 2; i < line.length; i += 2) {
+      const e = line[i - 2], n = line[i - 1], de = line[i] - e, dn = line[i + 1] - n;
+      const len = Math.hypot(de, dn);
+      for (; next < len; next += spacing) {
+        const off = Math.min(650, view.scale * 34);
+        const [x, y] = ws(e + (next * de + off * dn) / len, n + (next * dn - off * de) / len);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(de, dn) - view.rot * RAD);
+        ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, -19); ctx.moveTo(-6, -9); ctx.lineTo(0, -19); ctx.lineTo(6, -9); ctx.stroke();
+        text('DW', 0, 18, P.TRFCD, { size: 14, weight: 'bold', align: 'center' });
+        ctx.restore();
+      }
+      next -= len;
+    }
+    ctx.restore();
+  }
+
   function text(str, x, y, colour, { size = 11, align = 'left', base = 'alphabetic', weight = '' } = {}) {
     ctx.font = `${weight} ${size}px "Arial Narrow", Arial, Helvetica, sans-serif`;
     ctx.fillStyle = colour;
@@ -675,6 +704,7 @@ export function createChartRenderer(canvas) {
         }
       }
     }
+    if (tss.deepWater && show('tss')) deepWaterRoute(tss.deepWater, ws, view, P);
     if (cat('anchorages')) {
       for (const a of chart.anchorages ?? []) {
         if (!at('anchorages', a)) continue;

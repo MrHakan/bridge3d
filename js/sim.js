@@ -22,7 +22,8 @@ import { createTugs } from './tugs.js';
 import { createBerthing, berthStart } from './berthing.js';
 import { berthTakes, dredgedAt, PORT_UKC } from './berths.js';
 import { createMmg, mmgApplies } from './mmg.js';
-import { createAis } from './ais.js';
+import { createAis, NAV_STATUS } from './ais.js';
+import { deepWaterArea, createDwr, DWR_OPTIONS } from './dwr.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
@@ -88,7 +89,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -213,6 +214,11 @@ export function createSession(area, opts = {}) {
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   if (!Object.hasOwn(HULL_MODELS, o.hull)) o.hull = SESSION_DEFAULTS.hull;
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
+  const dwr = !o.net && area.id === 'dover' && o.dwr === 'drill';
+  if (dwr) {
+    Object.assign(o, DWR_OPTIONS);
+    area = deepWaterArea(area);
+  } else o.dwr = 'off';
   const scenario = area.scenario;
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
@@ -256,7 +262,8 @@ export function createSession(area, opts = {}) {
   if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off' });
   const own = createOwnShip(spec, net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec));
   own.id = -1;
-  own.status = 'underway';
+  own.status = dwr ? 'cbd' : 'underway';
+  if (dwr) own.underwayStatus = own.status;
   own.entryId = colregEntryId(spec, own.status);
   // The tide where the area has one (the Dover Strait): springs or neaps and the time of HW from the
   // seed, on the host's clock in a multiplayer run. Its stream scales and turns the scenario's current,
@@ -335,6 +342,7 @@ export function createSession(area, opts = {}) {
     /** The fishing fleet's two tiers (js/fleet-agents.js), where the area has one; else null. */
     agents,
     seed, area, scenario, own, traffic, options: o, shipLabel: shipDef.label, ais, tt, plots: [], scanClock: 0, radarTx: true, keel, windage, hull, fenders, tugs, tow: [],
+    dwr: dwr ? createDwr(seed, scenario, traffic, o.familiarise) : null,
     /** The VTS's shore seat (a multiplayer exercise's, js/net/vts-seat.js): no ship of her own to steer. */
     shore: !!net?.shore,
     // The frame every position is in (js/chart/geo.js): the area's, until a passage moves it with her
@@ -431,6 +439,7 @@ export function createSession(area, opts = {}) {
       const [ce, cn] = own.env.current?.(own.e, own.n) ?? [0, 0];
       return {
         hdg: norm360(own.heading + (own.gyroErr ?? 0)), cog, sog: sog / KN, stw: own.speed / KN, rot: (own.rot ?? 0) * 60,
+        aisNav: NAV_STATUS[own.status]?.[0] ?? 15,
         rudder: own.rudder ?? 0, helm: own.helm ?? 0, telegraph: own.telegraph, engine: own.engine ?? 0,
         engineOrder: telegraphEntry(own.telegraph).frac, steerMode: s.steering.mode, setHeading: s.steering.setHeading,
         depth: area.covers?.(own.e, own.n) === false ? null : -seabed(own.e, own.n), ukc: s.ukc?.ukc ?? null,
@@ -528,7 +537,7 @@ export function createSession(area, opts = {}) {
   baseline(s.steering.mode);
   if (s.steering.mode !== 'hand') trainee.helm = Math.round(own.rudder ?? 0);
   // Fog signals given and heard, judged against Rules 35 and 19(e) for the debrief.
-  s.fog = createFogLog({ seed, record: s.familiarise ? null : s.record });
+  s.fog = createFogLog({ seed, cbd: dwr, record: s.familiarise ? null : s.record });
   // Man overboard: the drill (when chosen) or an instructor's inject (`s.mob.start({side})`). One drill
   // a run: with the anchoring drill chosen too, the anchoring drill is the run's (the setup offers one).
   // Faults the instructor injects (or the set-up's random fault): steering, power and the GNSS fix. The
@@ -800,6 +809,7 @@ export function createSession(area, opts = {}) {
     const entry = colregEntryId(spec, own.status);
     if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
+    s.dwr?.step(dt, own, s.time + dt);
     agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.
     for (const t of traffic.ships) if (!t.pose0) remember(t);

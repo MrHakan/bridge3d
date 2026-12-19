@@ -2458,6 +2458,14 @@ html[data-daylight="night"] .ro-primary {
 }
 html[data-daylight="night"] .ro-primary dt { color: #5f7590; }
 .ro-hdg dd { color: #8ce2ff; }
+#ship-status {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid #c14940;
+  border-radius: 3px;
+  color: #ff8a80;
+  font: 700 10px/1 var(--mono);
+}
 .ro-sog dd { color: #f9fafb; }
 .ro-depth dd { color: #7ef0cb; }
 html[data-daylight="night"] .ro-hdg dd { color: #67acc7; }

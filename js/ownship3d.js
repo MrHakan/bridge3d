@@ -289,6 +289,13 @@ function foremast(b, spec, mounts, deck, lite) {
   const radius = tug ? 0.12 : ferry ? 0.16 : 0.235;
   b.taper(radius * 0.46, radius, top - base, [0, (top + base) / 2, z], WHITE);
   b.cyl(radius * 4, 1.2, radius * 4, [0, base + 0.6, z], STEEL);
+  // The CBD tanker's signal halyards and three lamp housings. The glows
+  // and the day shape ride the same mounts in view3d.js.
+  if (mounts.stack.z === z && spec.type === 'tanker') {
+    const m = mounts.stack;
+    for (const x of [m.x, mounts.shapes.x]) beam(b, [x, base, z], [x, top - 1.65, z], 0.04, DARK);
+    for (let i = 0; i < 3; i++) b.cyl(0.22, 0.28, 0.22, [m.x, m.top - i * m.step, z], DARK);
+  }
   for (const dy of [0, -1.48]) {
     b.box(dy ? 3.25 : 0.58, 0.105, 0.61, [0, top + dy - 0.17, z], WHITE);
     // The forward-facing lanterns are screened on the bridge side.

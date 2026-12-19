@@ -25,6 +25,7 @@ import { ROUTE_GUIDE } from './route.js';
 import { fogRows, FOG_GUIDE } from './fog.js';
 import { mobRows, MOB_GUIDE } from './mob.js';
 import { sarRows } from './sar-drill.js';
+import { CBD_TASK, dwrRows, PASSAGE_GUIDE } from './dwr.js';
 import { bankRows } from './bank.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { berthingRows } from './berthing.js';
@@ -112,6 +113,7 @@ export function briefing(session, ctx = {}) {
   else if (session.vis.bank) tasks.splice(2, 0, 'Fog is expected: when visibility closes in, sound the fog signal (Rule 35), proceed at a safe speed (Rule 6) and follow Rule 19 for ships not in sight.');
   else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
+  if (session.dwr) tasks.unshift(CBD_TASK, 'Watch for the ferry, the trawl astern of the fishing vessel, the tug and her tow and a sailing yacht. Rules 10(i) and (j) do not relieve you of action to avoid collision (Rules 2, 8 and 17). In fog, sound one prolonged and two short blasts, even when stopped (Rule 35(c)).');
   const berth = session.anchorBerth;
   if (berth) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
@@ -127,7 +129,9 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Keep the Inmarsat-C watch at the GMDSS station (6; the master has the conn while you are there): the last passage left the terminal logged in to a region now out of view. Within ${SATC_GUIDE.setupS / 60} minutes: ${sat.tasks.map((t) => t.text).join(' ')}`);
   }
   const td = session.tide;
-  if (td) {
+  if (td && session.dwr) {
+    tasks.splice(1, 0, 'Allow for the tidal stream. Check the charted depths plus the height of tide off Sandettie Bank. Watch the south-westbound lane close to port.');
+  } else if (td) {
     const c = td.cfg;
     tasks.splice(1, 0, `Work the tide: the stream runs ${c.floodTo} from about HW ${c.port} −1 h to +5 h, ${c.ebbTo} the rest of the cycle, up to ${td.range === 'springs' ? c.springs.ebb : c.neaps.ebb} kn here today, and turns during the passage. Depths on the chart are to chart datum: the water under her keel is the charted depth plus the height of tide, so check the Varne and the banks against her draught at the time she is over them. The Varne (about 4 m at chart datum) lies under the south-west-going lane's centre line, and the plan the exercise starts with follows that line: amend it to pass north-west or south-east of the bank.`);
   }
@@ -143,6 +147,7 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
   }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  if (session.dwr) criteria.push(`Exercise guides: at most ${PASSAGE_GUIDE.outsideS} s outside the DW limits after the entrance. Keep at least ${PASSAGE_GUIDE.gearM} m off the trawl and the tow.`);
   const ship = [
     ['Ship', session.shipLabel],
     ['Loading', c.label],
@@ -438,6 +443,7 @@ export function assess(session, ctx = {}) {
   rows.push(...bankRows(session.bank));
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
+  if (session.dwr) rows.push(...dwrRows(session.dwr));
   // A search and rescue drill's rows take the passage's place, as a man overboard's do.
   const sar = sarRows(session.sarDrill, { over: !!session.result, time: session.time });
   if (sar.length) { rows.push(...sar); return rows; }
@@ -480,6 +486,10 @@ export function createCoach() {
   const given = new Set();
   const since = new Map();
   const rules = [
+    {
+      id: 'cbd', when: (c) => c.sensors.aisNav === 4 && c.time > 8,
+      text: () => CBD_TASK
+    },
     {
       id: 'start', when: (c) => c.time > 2 && c.time < 120,
       // The keys as the trainee has set them (c.keyFor), or the defaults.
@@ -525,6 +535,7 @@ export function createCoach() {
     {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
       text: (c0) => {
+        if (c0.fog?.cbd) return 'Restricted visibility. WAY and STOP both sound one prolonged and two short blasts (Rule 35(c)). Use safe speed and the radar. Follow Rule 19 for ships not in sight.';
         const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
         return `Visibility is restricted. Sound the fog signal: ${k('fogProgramme')} sets the programme (making way: one prolonged blast at least every 2 minutes; stopped: two; at anchor: the bell rung rapidly every minute, Rule 35). Proceed at a safe speed for the conditions (Rule 6), use the radar, and remember Rule 19 for ships you cannot see.`;
       }

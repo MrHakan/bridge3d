@@ -67,6 +67,7 @@ const APP_SHELL = [
   './js/fx-watch.js',
   './js/sar.js',
   './js/sar-drill.js',
+  './js/dwr.js',
   './js/sar3d.js',
   './js/exercise.js',
   './js/fog.js',
