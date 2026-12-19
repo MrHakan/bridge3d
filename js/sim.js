@@ -28,6 +28,7 @@ import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
 import { createFaults } from './faults.js';
+import { createSteerTest } from './steer-test.js';
 import { createBankWatch } from './bank.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
 import { safeDistance } from './colreg/domain.js';
@@ -89,7 +90,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -259,8 +260,11 @@ export function createSession(area, opts = {}) {
     berthNote = !takes.ok ? `${berthOf.name} does not take her: ${takes.why}. No berthing drill in this run.`
       : !berthFrom ? `No way in to ${berthOf.name} with her draught. No berthing drill in this run.` : null;
   } else if (berthDrill) berthNote = `No berth on the ${area.label} chart. No berthing drill in this run.`;
-  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off' });
-  const own = createOwnShip(spec, net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec));
+  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off' });
+  // The steering gear test (js/steer-test.js): solo, and she lies stopped for it.
+  const steerDrill = o.steer === 'test' && !net && !o.familiarise;
+  const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
+  const own = createOwnShip(spec, steerDrill ? { ...start, telegraph: 0 } : start);
   own.id = -1;
   own.status = dwr ? 'cbd' : 'underway';
   if (dwr) own.underwayStatus = own.status;
@@ -545,6 +549,8 @@ export function createSession(area, opts = {}) {
   // Bank effect (sim-core works it): noted when it sheers her noticeably (js/bank.js).
   s.bank = createBankWatch({ record: s.record });
   s.faults = createFaults(own, { steering: s.steering, note: (text) => { if (!s.familiarise) s.record.event(s.time, 'note', text); } });
+  s.steerTest = createSteerTest({ drill: steerDrill, rng: mulberry32((seed ^ 0x57ee7) >>> 0) });
+  s.faults.pumpHealth = s.steerTest.health;
   s.mob = createMob({ seed, drill: o.mob === 'drill' && o.anchor !== 'drill' && !s.familiarise, own, record: s.familiarise ? null : s.record, clock: () => s.time, steerMode: () => s.steering.mode });
   // Anchors: both bowers are there to clear away in any run; the drill gives a berth to bring her up in.
   // The forecastle's reports keep the latest few for the conning panel.
@@ -803,6 +809,8 @@ export function createSession(area, opts = {}) {
     const landed = fenders.take();
     if (landed.length && landedOn(landed)) return s.result;
     s.faults.after(dt);
+    const fl = s.faults;
+    s.steerTest.step(s.time + dt, { rudder: own.rudder ?? 0, pumps: fl.pumps, mode: s.steering.mode, held: !!fl.jam || fl.power !== 'main' || (!!fl.steering && s.steering.mode !== 'nfu') });
     s.bank.step(dt, own, s.time + dt, { quiet: s.familiarise });
     s.anchors.step(dt, own.env);
     // At anchor she shows the anchor lights and ball, and the traffic sees a vessel at anchor (Rule 30).

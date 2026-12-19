@@ -360,6 +360,10 @@ export function shipEcho(spec, heading) {
 
 /** The parallel index lines' labels on the PPI. */
 const PI_LABELS = Object.freeze(['1', '2', '3', '4']);
+/** The acquisition zones' labels on the PPI. */
+const AZ_LABELS = Object.freeze(['AZ1', 'AZ2']);
+/** A zone's arc (°), as js/arpa.js zoneSpan (not imported: arpa.js imports this module). */
+const arcOf = (z) => { const d = ((z.to - z.from) % 360 + 360) % 360; return d < 1e-6 ? 360 : d; };
 /** How many parallel index lines the radar keeps. */
 export const PI_LINES = PI_LABELS.length;
 
@@ -406,6 +410,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Parallel index lines: each parallel to its bearing (°T) at an offset from own ship (m, + to
     // starboard of the line through her). SET armed: the next click on the PPI puts the selected one there.
     pi: { on: false, sel: 0, set: false, lines: [0, 1, 2, 3].map(() => ({ on: false, bearing: 0, offset: 0 })) },
+    // Acquisition zones (the tracker keeps them): the panel open, the zone selected, and SET armed for
+    // its first corner (1) or its second (2, the first kept as a range and a relative bearing).
+    az: { on: false, sel: 0, set: 0, first: null },
     // HL OFF held: the heading and stern lines are hidden (the bezel's heading mark stays).
     hlOff: false,
     // The panel's data column is showing (set by the page): the PPI draws no readouts of its own.
@@ -438,6 +445,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       own: '#9fb2c4',
       vrm: '#c98a32',
       pi: '#7fa046',
+      az: '#8a72b8',
       sweepHead: 'rgba(218, 178, 86, 0.38)',
       sweepRgb: [218, 168, 56],
       trail: [[9, 38, 46], [29, 148, 140]]
@@ -466,6 +474,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       own: '#f1f5f9',
       vrm: '#ffbc54',
       pi: '#a8dc5e',
+      az: '#c3a6f5',
       sweepHead: 'rgba(255, 234, 140, 0.48)',
       sweepRgb: [255, 216, 94],
       trail: [[14, 53, 69], [41, 169, 162]]
@@ -489,7 +498,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
 
   let cachedDpr = 0;
   const fonts = { stby: '', target: '', bearing: '', range: '', band: '', label: '', val: '', compact: '' };
-  const dashes = { stern: [], vrm: [], ebl: [], pi: [] };
+  const dashes = { stern: [], vrm: [], ebl: [], pi: [], az: [] };
   function syncDprCache(dpr) {
     if (dpr === cachedDpr) return;
     cachedDpr = dpr;
@@ -505,6 +514,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     dashes.vrm = [7 * dpr, 4 * dpr];
     dashes.ebl = [10 * dpr, 4 * dpr, 2 * dpr, 4 * dpr];
     dashes.pi = [5 * dpr, 3 * dpr];
+    dashes.az = [2 * dpr, 4 * dpr];
   }
 
   const textCache = {
@@ -981,6 +991,33 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         const tl = Math.max(t0, t1 - 16 * dpr);
         ctx.fillStyle = P.pi; ctx.fillText(PI_LABELS[i], ox + s * tl + c * 7 * dpr, oy - c * tl + s * 7 * dpr);
       }
+    }
+    // Acquisition zones, while AUTO ACQ is on or their panel is open: dotted, carried round with her head.
+    const zones = info.zones;
+    if (zones && (info.autoAcq || state.az.on)) {
+      ctx.strokeStyle = P.az; ctx.fillStyle = P.az; ctx.setLineDash(dashes.az);
+      ctx.font = fonts.target; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
+        if (!z.on || z.inner * k > R) continue;
+        const span = arcOf(z), ro = Math.min(z.outer * k, R), ri = z.inner * k;
+        ctx.lineWidth = (state.az.on && i === state.az.sel ? 1.6 : 1.1) * dpr;
+        ctx.beginPath();
+        if (span >= 360) {
+          ctx.arc(cx, cy, ro, 0, Math.PI * 2);
+          if (ri > 0) { ctx.moveTo(cx + ri, cy); ctx.arc(cx, cy, ri, 0, Math.PI * 2); }
+        } else {
+          const a0 = (own.heading + z.from - up - 90) * RAD, a1 = a0 + span * RAD;
+          ctx.arc(cx, cy, ro, a0, a1);
+          ctx.arc(cx, cy, ri, a1, a0, true);
+          ctx.closePath();
+        }
+        ctx.stroke();
+        // Its label just inside the outer edge, mid-arc (at her head for a ring).
+        const am = (own.heading + z.from + (span >= 360 ? 0 : span / 2) - up) * RAD, rl = Math.max(ri, ro - 9 * dpr);
+        ctx.fillText(AZ_LABELS[i], cx + Math.sin(am) * rl, cy - Math.cos(am) * rl);
+      }
+      ctx.setLineDash(EMPTY_DASH);
     }
     // Targets: AIS and tracked radar targets (target-symbols.js), true or relative vectors.
     const tracked = info.tracked;

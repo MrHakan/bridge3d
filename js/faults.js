@@ -10,6 +10,9 @@
  *   · gnssLost  – no fix: the ECDIS keeps her position by dead reckoning from the last fix.
  *   · gnssSpoof – the fix walks away from her true position at `spoofKn` to an offset, and stays
  *                 there. Nothing on the receiver says so: the radar overlay on the chart does.
+ * Her steering gear has two pumps (power units). Both run by default; with one, the rudder moves at
+ * `onePump` of its rate (a slow pump at its `pumpHealth` share of that), with none it stays where it is.
+ *
  *   · gyro      – the gyro compass wanders: its heading drifts off hers at `gyroRate` (°/min) to
  *                 `gyroMax`, and stays there. A slow drift trips no alarm. The autopilot steers by it, so
  *                 she turns off by the error; her heading readouts, DR and bearings from the bridge show
@@ -75,6 +78,15 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
     target: [0, 0],
     /** A wandering gyro: its error now and where it drifts to (°, + to starboard) and the most it reached; or null. */
     gyro: null,
+    /** The steering pumps running, and each one's share of a sound pump's rate (js/steer-test.js). */
+    pumps: [true, true],
+    pumpHealth: [1, 1],
+    /** The rudder's rate on the pumps running, as a share of its rate on two sound pumps. */
+    get pumpShare() {
+      return Math.min(1, (f.pumps[0] ? f.pumpHealth[0] : 0) * guide.onePump + (f.pumps[1] ? f.pumpHealth[1] : 0) * guide.onePump);
+    },
+    /** Starts or stops a steering pump (0 or 1). */
+    setPump(i, on) { if (i === 0 || i === 1) f.pumps[i] = !!on; },
     /** The gyro's error now (°): what her heading readouts and her autopilot add to her heading. */
     get gyroErr() { return f.gyro?.err ?? 0; },
     /** The ECDIS's position source: 'gnss' or 'dr' (the mariner's choice, or no fix). */
@@ -154,14 +166,16 @@ export function createFaults(own, { steering, guide = FAULT_GUIDE, note = null }
       const nfu = steering?.mode === 'nfu';
       if (f.jam) {
         own.helm = null; own.rudder = f.jam.angle;
-      } else if (f.power === 'dead') {
+      } else if (f.power === 'dead' || (f.power === 'main' && f.pumpShare <= 0)) {
         // No pump: the rudder stays where it is (NFU's move this step is undone).
         own.helm = null; own.rudder = rudder0;
       } else {
         if (f.steering && !nfu) own.helm = null;
-        if (f.power === 'emergency') {
-          // One pump: half the rate, whichever control moves it.
-          const rate = rudderRate(own.spec.L) * guide.onePump * dt;
+        // The emergency generator runs one pump; on main power, the pumps running.
+        const share = f.power === 'emergency' ? guide.onePump : f.pumpShare;
+        if (share < 1) {
+          // Fewer pumps: a share of the rate, whichever control moves it.
+          const rate = rudderRate(own.spec.L) * share * dt;
           if (nfu) own.rudder = rudder0 + clamp((own.rudder ?? 0) - rudder0, -rate, rate);
           else if (own.helm != null) { own.rudder = (own.rudder ?? 0) + clamp(clamp(own.helm, -RUDDER_MAX, RUDDER_MAX) - (own.rudder ?? 0), -rate, rate); own.helm = null; }
         }

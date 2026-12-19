@@ -52,8 +52,10 @@ export const TT_GUIDE = Object.freeze({
   capacity: 40,
   /** A click acquires the nearest plot within this (m, and a share of the display range). */
   pickM: 250,
-  /** Automatic acquisition zone, from own ship (NM). */
+  /** The first automatic acquisition zone as a run starts: a ring round own ship (NM). */
   autoInnerNm: 3, autoOuterNm: 6,
+  /** A zone set by hand: at least this deep (m) and within the furthest plot. */
+  zoneMinM: 0.2 * 1852,
   /** AIS and a TT are one target when within these. */
   assocM: 250, assocShare: 0.015, assocCourseDeg: 25, assocSpeedKn: 3
 });
@@ -124,12 +126,57 @@ export function radarPlots(own, objects, { heightAt = null, rng = Math.random, s
  * The tracker. `scan(time, plots, own)` once per antenna revolution;
  * `acquire(e, n)` from a click; `list(time, ownNow)` for the displays.
  */
+/**
+ * The acquisition zones (IEC 62388, automatic acquisition): two, each a ring or a ring sector round own
+ * ship, its bearings relative to her head (°, clockwise from `from` to `to`; equal bearings are all
+ * round), its ranges in m. A run starts with the guide's ring as the first and the second off.
+ */
+export const ZONES = 2;
+export function startZones(guide = TT_GUIDE) {
+  return [
+    { on: true, inner: guide.autoInnerNm * NM, outer: guide.autoOuterNm * NM, from: 0, to: 0 },
+    { on: false, inner: 0, outer: 0, from: 0, to: 0 }
+  ];
+}
+
+/** A zone's arc (°, more than 0 and at most 360). */
+export function zoneSpan(z) {
+  const d = ((z.to - z.from) % 360 + 360) % 360;
+  return d < 1e-6 ? 360 : d;
+}
+
+/** Whether a point `de`, `dn` m east and north of own ship is in zone `z`, she heading `heading` (°T). */
+export function inZone(z, de, dn, heading) {
+  if (!z.on) return false;
+  const r = Math.hypot(de, dn);
+  if (r < z.inner || r > z.outer) return false;
+  const span = zoneSpan(z);
+  if (span >= 360) return true;
+  const rel = ((Math.atan2(de, dn) / RAD - heading - z.from) % 360 + 720) % 360;
+  return rel <= span;
+}
+
+/**
+ * A zone from two corners clicked on the PPI, each a range (m) and a bearing relative to her head (°):
+ * clockwise from the first to the second, between their ranges. Bearings within 3° of each other make a
+ * ring. Returns the zone, or a reason it cannot be one.
+ */
+export function zoneFrom(a, b, guide = TT_GUIDE) {
+  const inner = Math.min(a.range, b.range), outer = Math.min(Math.max(a.range, b.range), guide.maxNm * NM);
+  if (outer - inner < guide.zoneMinM) return { error: `at least ${(guide.zoneMinM / NM).toFixed(1)} NM deep` };
+  const norm = (x) => ((x % 360) + 360) % 360;
+  const from = norm(a.bearing), d = norm(b.bearing - a.bearing);
+  const to = d < 3 || d > 357 ? from : norm(b.bearing);
+  return { zone: { on: true, inner, outer, from, to } };
+}
+
 export function createTracker({ guide = TT_GUIDE } = {}) {
   const tracks = [];
   let auto = false;
   let lastPlots = [];
   let lastScanTime = null;
-  let pending = [];             // unassociated plots in the auto zone, from the last scan
+  let pending = [];             // unassociated plots in an acquisition zone, from the last scan
+  const zones = startZones(guide);
   const betaOf = (a) => (a * a) / (2 - a);
 
   function freeId() {
@@ -164,6 +211,9 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
     tracks,
     get auto() { return auto; },
     set auto(v) { auto = !!v; pending = []; },
+    /** The acquisition zones (see startZones); `setZone` changes one, and a plot waiting in it starts again. */
+    zones,
+    setZone(i, z) { Object.assign(zones[i], z); pending = []; },
     /** Acquires the plot nearest (e, n) from the latest scan; returns the track or a reason. */
     acquire(e, n, time, pickM = guide.pickM) {
       let best = null, bd = pickM;
@@ -263,13 +313,10 @@ export function createTracker({ guide = TT_GUIDE } = {}) {
           t.vRef = { ve: t.ve, vn: t.vn };
         }
       }
-      // Automatic acquisition: a plot in the zone, not tracked, seen on two scans running.
+      // Automatic acquisition: a plot in a zone, not tracked, seen on two scans running.
       if (auto) {
-        const inZone = (p) => {
-          const r = Math.hypot(p.e - own.e, p.n - own.n);
-          return r >= guide.autoInnerNm * NM && r <= guide.autoOuterNm * NM;
-        };
-        const fresh = plots.filter((p, i) => !usedP.has(i) && inZone(p));
+        const zoned = (p) => zones.some((z) => inZone(z, p.e - own.e, p.n - own.n, own.heading));
+        const fresh = plots.filter((p, i) => !usedP.has(i) && zoned(p));
         for (const p of fresh) {
           if (pending.some((q) => Math.hypot(q.e - p.e, q.n - p.n) < guide.acquireGateM)) start(p, time, time, true);
         }

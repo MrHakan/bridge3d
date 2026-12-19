@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.2</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.78.3</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.78.2</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.78.3</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -188,7 +188,8 @@
           <button type="button" data-radar="hl" title="Heading line off while held">HL OFF</button>
           <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
           <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
-          <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM (the exercise's guide)">AUTO ACQ</button>
+          <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition in the acquisition zones (AZ; a run starts with a ring from 3 to 6 NM)">AUTO ACQ</button>
+          <button type="button" data-radar="az" aria-pressed="false" title="Acquisition zones: two rings or sectors round own ship, carried round with her head, where AUTO ACQ acquires">AZ</button>
           <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); Shift-click or Shift+Delete cancels every track">CNCL TT</button>
           <button type="button" data-radar="trial" aria-pressed="false" title="Trial manoeuvre, a what-if at constant velocities (the turn and the speed change taken as instant): CPA and TCPA of every target if own ship took a trial course and speed after the delay">TRIAL</button>
           <button type="button" data-radar="pi" aria-pressed="false" title="Parallel index lines: up to four lines parallel to a bearing, at an offset from own ship. A fixed echo running along its line says she is on her track">PI</button>
@@ -202,6 +203,12 @@
           <label>SPD <input name="trialSpeed" type="number" min="0" max="30" step="0.5" value="10"></label>
           <label>DELAY <input name="trialDelay" type="number" min="0" max="10" step="0.5" value="0"> min</label>
           <output id="trial-out" class="trial-out" aria-live="polite"></output>
+        </span>
+        <span id="az-set" class="trial-set az-set" hidden>
+          <button type="button" data-radar="azsel" title="The zone to set: 1 or 2">AZ 1</button>
+          <output id="az-out" class="trial-out" aria-live="polite"></output>
+          <button type="button" data-radar="azset" aria-pressed="false" title="Then click two corners on the PPI: clockwise from the first to the second, between their ranges (the same bearing twice: all round)">SET</button>
+          <button type="button" data-radar="azclr" title="This zone off">CLR</button>
         </span>
         <span id="pi-set" class="trial-set pi-set" hidden>
           <button type="button" data-radar="pisel" title="The line to set: 1 to 4">PI 1</button>
@@ -309,6 +316,23 @@
           <button type="button" data-ap="1">+1</button>
           <button type="button" data-ap="10">+10</button>
           <button type="button" id="ap-limit" title="Rudder limit">LIM 20°</button>
+        </div>
+        <!-- The steering gear test (js/steer-test.js): the pumps, the steering gear room, the result. -->
+        <div id="steer-gear" class="steer-gear" role="group" aria-label="Steering gear test" hidden>
+          <div class="steer-gear-row">
+            <span class="clabel">Pumps</span>
+            <span class="steer-mode">
+              <button type="button" data-pump="0" aria-pressed="true" title="Steering pump 1: start or stop">P1</button>
+              <button type="button" data-pump="1" aria-pressed="true" title="Steering pump 2: start or stop">P2</button>
+            </span>
+            <button type="button" data-sg="call" title="Call the steering gear room: the rudder by its local indicator, and the pumps">SG ROOM</button>
+          </div>
+          <p id="steer-test-line" class="steer-gear-line" aria-live="polite"></p>
+          <div class="steer-gear-row" role="group" aria-label="Report the result to the master">
+            <button type="button" data-sg="ready" title="Report to the master: the steering gear is ready for sea" disabled>Ready for sea</button>
+            <button type="button" data-sg="slow1" title="Report to the master: steering pump 1 is slow" disabled>Pump 1 slow</button>
+            <button type="button" data-sg="slow2" title="Report to the master: steering pump 2 is slow" disabled>Pump 2 slow</button>
+          </div>
         </div>
         <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships · F1 keys</p>
       </div>
@@ -728,6 +752,7 @@
         <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
+        <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
