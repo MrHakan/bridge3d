@@ -3483,6 +3483,68 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    // Her own time, run fast; the panel paints once a second of the page's.
+    const run = (sec) => page.evaluate((n) => { const s = bridge3d.session; const end = s.time + n; while (s.time < end && !s.result) s.step(); }, sec);
+    const until = (fn) => page.evaluate((f) => { const s = bridge3d.session, ok = new Function('d', `return ${f}`); for (let i = 0; i < 4 * 7200 && !ok(s.trials); i++) s.step(); return ok(s.trials); }, fn);
+    const paint = () => page.waitForTimeout(1300);
+    try {
+      // The trials take her to the open ocean, wherever the link says.
+      await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&trials=on`);
+      await ready(page);
+      assert.equal(await page.isVisible('#trials'), true);
+      assert.equal(await page.evaluate(() => bridge3d.session.area.id), 'ocean');
+      assert.equal(await page.evaluate(() => bridge3d.session.traffic.ships.length), 0);
+      assert.match(await page.textContent('#trials-ship'), /^Container ship · \d+ m: test speed \d+\.\d kn \(full ahead\), L\/V \d+\.\d s\. Deep water, no wind or current\. The IMO standards apply/);
+      await page.selectOption('#trials-pick', 'turnStbd');
+      await page.click('#trials [data-trials="pick"]');
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Approach: full ahead, steady on 090° with the least helm: \d:\d\d of 2:00\.$/);
+      assert.equal(await until('d.ready'), true);
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Steady on 090° at full ahead\. Execute now: hard over, 35° to starboard\.$/);
+      // Hard a-starboard on the helm buttons, the trial measured as she turns.
+      await page.click('#helm-steps [data-helm="35"]');
+      await run(60);
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Helm 35° to starboard, engine full ahead: turned \d+° of 360°\.$/);
+      await page.waitForSelector('#trials-plot polyline.track');
+      assert.equal(await until('!d.run'), true);
+      await paint();
+      assert.match(await page.textContent('#trials-table tr.trial'), /^Turning circle to starboard, 35° — passed$/);
+      assert.equal(await page.$$eval('#trials-table td[data-pass="true"]', (l) => l.length), 2, 'the advance and the tactical diameter within the standards');
+      assert.match(await page.textContent('#trials-table tbody'), /Advance\d\.\d\d L≤ 4\.5 L\d\.\d\d L/);
+      await shot(page, 'sea-trials-turn-day.png');
+      // A 10°/10° zig-zag, the executes as the panel calls them; shown at night.
+      await page.click('#midships');
+      await page.selectOption('#trials-pick', 'zz10');
+      await page.click('#trials [data-trials="pick"]');
+      await until('d.ready');
+      await page.click('#helm-steps [data-helm="10"]');
+      await until('d.run && d.run.meter.executes.length > 1');
+      await paint();
+      assert.match(await page.textContent('#trials-say'), /^Execute now: 10° to port\./);
+      await page.click('#helm-steps [data-helm="-10"]');
+      await until('!d.run || d.run.meter.executes.length > 2');
+      await page.click('#helm-steps [data-helm="10"]');
+      await until('!d.run');
+      await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+      await paint();
+      assert.match(await page.textContent('#trials-table tr.trial'), /^Zig-zag 10°\/10° — passed$/);
+      assert.match(await page.textContent('#trials-of'), /^Run: turning circle to starboard, 35° \(passed\), zig-zag 10°\/10° \(passed\)\.$/);
+      await shot(page, 'sea-trials-zigzag-night.png');
+      await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['trials-turnStbd', 'trials-zz10']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

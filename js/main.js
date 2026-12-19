@@ -65,6 +65,7 @@ import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
+import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -270,6 +271,7 @@ function buildSetup() {
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -366,6 +368,8 @@ function newRouteStats() {
  */
 async function startSession(opts, { brief = false, net = null, area: given = null, still = () => true, rewind = null } = {}) {
   status('Loading chart…');
+  // Sea trials want deep, open, calm water with nobody about: the open ocean (js/sea-trials.js).
+  if (!net && !opts.familiarise && opts.trials === 'on') opts = { ...opts, area: 'ocean', sea: 'calm', visibility: 'clear', precip: 'none' };
   // The Mediterranean's area is each run's own: its frame and chart move with her (js/areas/med.js). A
   // shared sea's host gives the one its world is in (`given`): the two move together.
   const own = opts.area === 'med';
@@ -398,7 +402,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (!net && !opts.familiarise && opts.compass === 'sun') opts = { ...opts, daylight: 'day', visibility: 'clear', precip: 'none' };
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -424,6 +428,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
   startCompass(session);
+  startTrials(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1019,6 +1024,25 @@ function bindConning() {
       s.record.event(s.time, 'note', `Gyro correction set: ${errorWords(c.corr)}.`);
     }
     paintCompass(s);
+  });
+  // Sea trials: the trial picked to run next, or the one running given up.
+  $('#trials-pick').innerHTML = Object.entries(TRIALS).map(([id, t]) => `<option value="${id}">${esc(t.label)}</option>`).join('');
+  $('#trials-pick').addEventListener('change', () => { if (app.session) paintTrials(app.session, true); });
+  $('#trials').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.trials, b = ev.target.closest('[data-trials]');
+    if (!b || !d?.drill || s.result) return;
+    const what = b.dataset.trials;
+    if (what === 'fold') {
+      const open = $('#trials-body').hidden;
+      $('#trials-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'pick') {
+      if (!d.choose($('#trials-pick').value)) { status('A trial is running: finish it or give it up first'); return; }
+    } else if (what === 'abandon' && d.abandon()) s.record.event(s.time, 'note', 'Sea trial given up.');
+    paintTrials(s, true);
   });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
@@ -2074,6 +2098,96 @@ function paintCompass(s) {
   $('#compass-now').textContent = `Gyro correction ${errorWords(c.corr)}.`;
 }
 
+/** The sea trials panel at a run's start. */
+function startTrials(s) {
+  const d = s.trials, on = !!d?.drill;
+  $('#trials').hidden = !on;
+  if (!on) return;
+  $('#trials-body').hidden = false;
+  const fold = $('#trials [data-trials="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#trials-pick').value = 'turnStbd';
+  const v = d.testSpeed / KN, LV = d.testSpeed > 0 ? d.L / d.testSpeed : 0;
+  $('#trials-ship').textContent = `${s.shipLabel}: test speed ${v.toFixed(1)} kn (full ahead), L/V ${LV.toFixed(1)} s. Deep water, no wind or current. `
+    + (d.imo ? `The IMO standards apply to her (MSC.137(76), ${IMO_STANDARDS.minL} m and over).` : `Under ${IMO_STANDARDS.minL} m the IMO standards do not apply: her figures are for reference.`);
+  app.trialsPaint = { at: -Infinity, rev: -1, key: '' };
+  paintTrials(s, true);
+}
+
+/**
+ * The sea trials panel, once a second (`force`: now): what she is to do, the trial's track as a plot, and the
+ * figures of the trial picked (the one running, or the last of it) against the standards and her poster.
+ */
+function paintTrials(s, force = false) {
+  const d = s.trials, p = app.trialsPaint;
+  if (!d?.drill || !p) return;
+  const now = performance.now();
+  if (!force && now - p.at < 1000) return;
+  p.at = now;
+  const say = trialsPrompt(d, s.own);
+  $('#trials-say').textContent = say;
+  $('#trials-say').toggleAttribute('data-now', /Execute now/.test(say));
+  for (const b of $$('#trials [data-trials="pick"], #trials-pick')) b.disabled = !!d.run;
+  $('#trials [data-trials="abandon"]').disabled = !d.run;
+  if (d.run && $('#trials-pick').value !== d.run.id) $('#trials-pick').value = d.run.id;
+  const id = $('#trials-pick').value, r = d.run?.id === id ? d.run : d.results[id] ?? null;
+  $('#trials-plot').innerHTML = r ? trialsPlot(r.meter) : '';
+  $('#trials-plot').hidden = !r;
+  const done = Object.keys(TRIALS).filter((k) => d.results[k]);
+  $('#trials-of').textContent = done.length ? `Run: ${done.map((k) => `${TRIALS[k].label.toLowerCase()} (${trialPassed(d, d.results[k]) ? 'passed' : 'not passed'})`).join(', ')}.` : '';
+  // The table only when the trial shown has changed or finished.
+  const key = `${id}:${d.rev}:${r === d.run ? Math.floor((r?.meter.t ?? 0) / 5) : 'k'}`;
+  if (key === p.key) return;
+  p.key = key;
+  const body = $('#trials-table tbody');
+  $('#trials-table').hidden = !r;
+  if (!r) { body.innerHTML = ''; return; }
+  const checks = trialChecks(d, r);
+  const mark = (pass) => (pass === true ? ' data-pass="true"' : pass === false ? ' data-pass="false"' : '');
+  body.innerHTML = `<tr class="trial"><th scope="row" colspan="4">${esc(TRIALS[r.id].label)}${r === d.run ? ' — running' : trialPassed(d, r) ? ' — passed' : ' — not passed'}</th></tr>`
+    + checks.map((c) => `<tr><td>${esc(c.name)}</td><td${mark(c.pass)}>${esc(c.value)}</td><td>${esc(c.limit || '—')}</td><td>${esc(c.poster)}</td></tr>`).join('')
+    + r.faults.map((f) => `<tr class="fault"><td colspan="4">${esc(f)}</td></tr>`).join('');
+}
+
+/**
+ * A trial's track as SVG: a turning circle or a stop as she went (her first heading up, a grid of her
+ * length); a zig-zag as her heading off the base course against time, with the angle's lines.
+ */
+function trialsPlot(m) {
+  const W = 336, H = 150, pad = 12, n = m.points, P = m.plot;
+  if (!n) return '';
+  const zig = m.kind === 'zigzag';
+  // x, y of point i in the plot's units: across and along (m), or time (s) and heading (°).
+  const xOf = (i) => (zig ? P[4 * i] : P[4 * i + 1]), yOf = (i) => (zig ? P[4 * i + 3] : P[4 * i + 2]);
+  let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, xOf(i)); x1 = Math.max(x1, xOf(i)); y0 = Math.min(y0, yOf(i)); y1 = Math.max(y1, yOf(i)); }
+  if (zig) { const a = Math.max(m.a * 1.6, Math.abs(y0), Math.abs(y1)); y0 = -a; y1 = a; x1 = Math.max(x1, 60); }
+  else { x0 -= m.L / 2; x1 += m.L / 2; y0 -= m.L / 2; y1 += m.L / 2; }
+  // A turn or a stop to one scale both ways; a zig-zag fills the box.
+  const kx = (W - 2 * pad) / Math.max(1e-6, x1 - x0), ky = (H - 2 * pad) / Math.max(1e-6, y1 - y0);
+  const sx = zig ? kx : Math.min(kx, ky), sy = zig ? ky : sx;
+  const ox = zig ? pad : (W - (x1 - x0) * sx) / 2, oy = zig ? pad : (H - (y1 - y0) * sy) / 2;
+  const X = (x) => (ox + (x - x0) * sx).toFixed(1), Y = (y) => (H - oy - (y - y0) * sy).toFixed(1);
+  let grid = '', note = '';
+  if (zig) {
+    for (const h of [m.a, -m.a]) grid += `<line class="base" x1="${X(x0)}" y1="${Y(h)}" x2="${X(x1)}" y2="${Y(h)}"/>`;
+    grid += `<line class="grid" x1="${X(x0)}" y1="${Y(0)}" x2="${X(x1)}" y2="${Y(0)}"/>`;
+    for (const t of m.executes) grid += `<line class="grid" x1="${X(t)}" y1="${Y(y0)}" x2="${X(t)}" y2="${Y(y1)}"/>`;
+    note = `heading off the base course, ±${m.a}° · ${Math.round(x1)} s`;
+  } else {
+    for (let x = Math.ceil(x0 / m.L) * m.L; x <= x1; x += m.L) grid += `<line class="grid" x1="${X(x)}" y1="${Y(y0)}" x2="${X(x)}" y2="${Y(y1)}"/>`;
+    for (let y = Math.ceil(y0 / m.L) * m.L; y <= y1; y += m.L) grid += `<line class="grid" x1="${X(x0)}" y1="${Y(y)}" x2="${X(x1)}" y2="${Y(y)}"/>`;
+    grid += `<line class="base" x1="${X(0)}" y1="${Y(0)}" x2="${X(0)}" y2="${Y(y1)}"/>`;
+    note = `grid ${Math.round(m.L)} m (her length) · first heading up`;
+  }
+  let pts = '';
+  for (let i = 0; i < n; i++) pts += `${X(xOf(i))},${Y(yOf(i))} `;
+  const last = n - 1;
+  return `${grid}<polyline class="track" points="${pts}"/><circle class="start" cx="${X(xOf(0))}" cy="${Y(yOf(0))}" r="2.5"/>`
+    + `<circle class="ship" cx="${X(xOf(last))}" cy="${Y(yOf(last))}" r="3"/><text x="${W - 6}" y="${H - 5}" text-anchor="end">${esc(note)}</text>`;
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -2713,6 +2827,8 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
+  // The sea trials panel: what to do now, her track and the figures, once a second.
+  if (s.trials?.drill) paintTrials(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -2751,7 +2867,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'trials', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }

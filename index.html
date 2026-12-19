@@ -626,6 +626,28 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- Sea trials (js/sea-trials.js): the trial picked, the approach and the orders called, her track and the figures. -->
+  <section id="trials" class="task-panel" aria-label="Sea trials" hidden>
+    <header class="task-head">
+      <h3>Sea trials</h3>
+      <button type="button" data-trials="fold" aria-expanded="true" aria-controls="trials-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="trials-body" class="task-body">
+      <p id="trials-ship" class="trials-note"></p>
+      <div class="task-row">
+        <select id="trials-pick" aria-label="The trial to run"></select>
+        <button type="button" data-trials="pick" title="Run this trial next: steady her at full ahead, then give its orders as the panel calls them">Run it</button>
+        <button type="button" data-trials="abandon" title="Give up the trial running: nothing is kept of it">Give up</button>
+      </div>
+      <p id="trials-say" class="trials-say" aria-live="polite"></p>
+      <svg id="trials-plot" class="trials-plot" viewBox="0 0 336 150" role="img" aria-label="Her track in the trial"></svg>
+      <p id="trials-of" class="trials-note"></p>
+      <table id="trials-table" class="trials-table">
+        <thead><tr><th scope="col"></th><th scope="col">Measured</th><th scope="col">IMO</th><th scope="col">Poster</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -799,6 +821,7 @@
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+        <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
