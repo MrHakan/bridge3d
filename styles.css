@@ -6849,6 +6849,12 @@ html[data-daylight="night"] .vhf-unread {
   overflow: hidden;
 }
 [data-fx="lite"] .vhf { box-shadow: none; }
+.vhf.medevac { max-height: min(550px, calc(100% - 16px)); grid-template-rows: auto minmax(92px, 1fr) auto; overflow-y: auto; }
+.medevac .vhf-form[hidden], .medevac .vhf-log:empty::before { display: none; }
+#heli { padding: 10px; color: var(--sheet-title); font-size: 13px; line-height: 1.5; }
+#heli > div:first-child { white-space: pre-line; font-variant-numeric: tabular-nums; }
+#heli label { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+#heli button { margin-top: 8px; width: 100%; }
 /* At the instructor's station it opens over the overview, never over the panel's controls. */
 #stations[data-layout="instructor"] .vhf { right: calc(var(--ov-side-w) + 14px); }
 
@@ -9152,3 +9158,38 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .steer-gear-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .steer-gear-row > button { padding: 2px 6px; font-family: var(--mono); font-size: 10px; }
 .steer-gear-line { margin: 3px 0; font-size: 10.5px; line-height: 1.3; color: var(--muted); }
+
+/* A drill's panel at the top right: taking over the watch (js/handover.js), the compass error (js/compass-error.js). */
+.task-panel {
+  position: fixed;
+  right: 12px;
+  top: 52px;
+  z-index: 22;
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-hi);
+  border-radius: 4px;
+  font-size: 11px;
+}
+.task-head { display: flex; align-items: center; gap: 6px; }
+.task-panel h3 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.task-head button { padding: 1px 8px; font-size: 10.5px; }
+.task-body { display: grid; gap: 6px; }
+.handover-said { margin: 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.35; }
+.handover-said li.answer { color: var(--accent); list-style: none; margin-left: -16px; }
+.handover-checks { margin: 0; padding: 4px 6px 6px; border: 1px solid var(--line); border-radius: 3px; }
+.handover-checks legend { padding: 0 4px; color: var(--muted); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
+.handover-checks label { display: flex; gap: 6px; align-items: center; line-height: 1.5; }
+.task-row { display: flex; gap: 6px; }
+.task-row select { flex: 1; min-width: 0; }
+.compass-list { margin: 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.35; }
+.compass-list:empty { display: none; }
+.compass-field { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.compass-field input { width: 52px; }
+.compass-now { margin: 0; color: var(--muted); }

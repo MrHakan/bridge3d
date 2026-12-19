@@ -32,13 +32,18 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
  * `sog` kn), as the angle off her bow it comes from (`rel`, 0–360, clockwise) and its speed (kn).
  */
 export function apparentWind({ windFrom = 0, windKn = 0, cog = 0, sog = 0, hdg = 0 } = {}) {
+  return windOverDeck(windFrom, windKn, sog * Math.sin(cog * RAD), sog * Math.cos(cog * RAD), hdg, {});
+}
+
+/** Ground velocity in knots. The winch watch reuses its reading on each simulation step. */
+export function windOverDeck(windFrom, windKn, east, north, hdg, out) {
   // The air's velocity over the ground (towards), less hers: the air's velocity past her.
-  const ax = -windKn * Math.sin(windFrom * RAD) - sog * Math.sin(cog * RAD);
-  const ay = -windKn * Math.cos(windFrom * RAD) - sog * Math.cos(cog * RAD);
+  const ax = -windKn * Math.sin(windFrom * RAD) - east;
+  const ay = -windKn * Math.cos(windFrom * RAD) - north;
   const kn = Math.hypot(ax, ay);
-  if (kn < 0.05) return { rel: 0, kn: 0 };
-  const from = Math.atan2(-ax, -ay) / RAD;
-  return { rel: norm360(from - hdg), kn };
+  out.rel = kn < 0.05 ? 0 : norm360(Math.atan2(-ax, -ay) / RAD - hdg);
+  out.kn = kn < 0.05 ? 0 : kn;
+  return out;
 }
 
 /** The ROT indicator's full scale (°/min) for a ship `L` metres long: 30 for the big ones, 60, 120 for small craft. */
