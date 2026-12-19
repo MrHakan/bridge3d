@@ -70,6 +70,8 @@ export const CHOICE_ICONS = Object.freeze({
   // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
   'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
   'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',
+  // Sea trials: a ship's track round a turning circle from a straight approach.
+  'trials:on': '<path d="M12 21v-7a5 5 0 1 1 5 5h-2"/><path d="M15 17l-2 2 2 2"/><circle class="f" cx="12" cy="21" r="1"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
   'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',
   'dsc:receive': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M9.5 3.5L12 7l2.5-3.5"/><path d="M12 11v4"/><circle class="f" cx="12" cy="17.5" r=".9"/>',

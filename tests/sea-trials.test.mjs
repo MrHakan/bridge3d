@@ -8,9 +8,10 @@ import { OWN_SHIPS } from '../js/fleet.js';
 import { makeShipSpec, createOwnShip, stepOwnShip, mulberry32 } from '../js/colreg/sim-core.js';
 import { loadingCondition, rollPeriod } from '../js/keel.js';
 import { createMmg, mmgApplies, KVLCC2 } from '../js/mmg.js';
+// The meters and the overshoot limits by L/V (MSC.137(76) 5.3) are the sea trials drill's (js/sea-trials.js).
+import { steadyAhead, turnMeter, zigZagMeter, stopMeter, runTrial, firstOver10, secondOver10 } from '../js/sea-trials.js';
 
 const DT = 0.25;
-const norm180 = (d) => ((d % 360) + 540) % 360 - 180;
 
 /** Her own ship at a steady full ahead on 000°, at the origin, on the steering model or the MMG one (`trial`). */
 function approach(def, model = 'steering', ratio) {
@@ -18,13 +19,10 @@ function approach(def, model = 'steering', ratio) {
   const spec = def === KVLCC2 ? { type: 'tanker', L: def.L, B: def.B, T: def.d, maxSpeedKn: 15.5 }
     : makeShipSpec(def.type, mulberry32(7), { L: def.L });
   const st = createOwnShip(spec, { e: 0, n: 0, heading: 0, telegraph: 4 });
-  st.helm = 0;
   const keel = def === KVLCC2 ? { mean: def.d, cb: def.cb, vol: 311600 } : loadingCondition(spec, 'loaded');
   if (ratio !== undefined) st.env = { depthAt: () => -ratio * keel.mean };
   st.trial = model === 'mmg' ? createMmg(spec, keel).step : stepOwnShip;
-  for (let t = 0; t < 1500; t += DT) st.trial(st, DT);
-  Object.assign(st, { e: 0, n: 0, heading: 0 });
-  return st;
+  return steadyAhead(st, st.trial, { s: 1500, dt: DT });
 }
 
 /** 35° to starboard: advance at 90° of turn and tactical diameter at 180°, in her lengths. */
@@ -32,55 +30,24 @@ function turningCircle(def, model, ratio) {
   const st = approach(def, model, ratio), L = st.spec.L;
   const speed = st.speed;
   st.helm = 35;
-  let advance = null, tactical = null, turned = 0, last = 0, time10 = null;
-  for (let t = 0; t < 3600 && tactical === null; t += DT) {
-    st.trial(st, DT);
-    turned += norm180(st.heading - last);
-    last = st.heading;
-    if (time10 === null && turned >= 10) time10 = t + DT;
-    if (advance === null && turned >= 90) advance = st.n / L;
-    if (turned >= 180) tactical = st.e / L;
-  }
-  return { advance, tactical, time10, speed };
+  const m = runTrial(st, turnMeter(st, 1), { dt: DT, maxS: 3600, until: (x) => x.tactical !== null });
+  return { advance: m.advance === null ? null : m.advance / L, tactical: m.tactical === null ? null : m.tactical / L, time10: m.t10, speed };
 }
 
 /** Full astern from full ahead: the track reach (her lengths) until she stops. */
 function crashStop(def, model) {
   const st = approach(def, model), L = st.spec.L;
   st.telegraph = -3;
-  let reach = 0, e = st.e, n = st.n;
-  for (let t = 0; t < 7200 && st.speed > 0; t += DT) {
-    st.trial(st, DT);
-    reach += Math.hypot(st.e - e, st.n - n);
-    e = st.e; n = st.n;
-  }
-  return reach / L;
+  return runTrial(st, stopMeter(st), { dt: DT, maxS: 7200 }).dist / L;
 }
 
 /** A zig-zag of `a`° rudder at `a`° of heading: the first two overshoots (°) and her L/V (s). */
 function zigZag(def, a, model, ratio) {
-  const st = approach(def, model, ratio), LV = st.spec.L / st.speed;
-  const over = [];
-  let side = 1, checks = 0, hd = 0, peak = 0, last = 0;
+  const st = approach(def, model, ratio);
   st.helm = a;
-  for (let t = 0; t < 3600 && over.length < 2; t += DT) {
-    st.trial(st, DT);
-    hd += norm180(st.heading - last);
-    last = st.heading;
-    if (checks > 0) peak = side < 0 ? Math.max(peak, hd) : Math.min(peak, hd);
-    if ((side > 0 && hd >= a) || (side < 0 && hd <= -a)) {
-      if (++checks > 1) over.push(Math.abs(peak) - a);
-      side = -side;
-      st.helm = side * a;
-      peak = hd;
-    }
-  }
-  return { LV, over };
+  const m = runTrial(st, zigZagMeter(st, a, 1), { dt: DT, maxS: 3600 });
+  return { LV: m.LV, over: m.over };
 }
-
-// MSC.137(76) 5.3: the overshoot limits by L/V (s).
-const firstOver10 = (LV) => (LV < 10 ? 10 : LV >= 30 ? 20 : 5 + LV / 2);
-const secondOver10 = (LV) => (LV < 10 ? 25 : LV >= 30 ? 40 : 17.5 + 0.75 * LV);
 
 const TRIALS = Object.entries(OWN_SHIPS).flatMap(([id, def]) => [[id, def, 'steering'],
   ...(mmgApplies(makeShipSpec(def.type, mulberry32(7), { L: def.L })) ? [[id, def, 'mmg']] : [])]);

@@ -9270,3 +9270,23 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .cel-drum { flex-wrap: wrap; align-items: center; gap: 3px; }
 .cel-drum button { padding: 1px 5px; font-size: 10.5px; }
 .cel-reading { flex: 1; min-width: 70px; text-align: center; font: 600 13px / 1 var(--mono, ui-monospace, monospace); }
+/* Sea trials (js/sea-trials.js): the order called, her track, the figures against the standards and her poster. */
+.trials-note { margin: 0; color: var(--muted); line-height: 1.35; }
+.trials-note:empty { display: none; }
+.trials-say { margin: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--well); line-height: 1.35; }
+.trials-say[data-now] { border-color: var(--caution); color: var(--caution); font-weight: 700; }
+.trials-plot { display: block; width: 100%; height: auto; background: var(--well); border: 1px solid var(--line); border-radius: 3px; }
+.trials-plot .grid { stroke: var(--line); stroke-width: 1; }
+.trials-plot .base { stroke: var(--line-hi); stroke-width: 1; stroke-dasharray: 4 3; }
+.trials-plot .track { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; }
+.trials-plot .start { fill: var(--muted); }
+.trials-plot .ship { fill: var(--caution); }
+.trials-plot text { fill: var(--muted); font: 9.5px var(--mono); }
+.trials-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.trials-table th, .trials-table td { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.trials-table th:first-child, .trials-table td:first-child { text-align: left; white-space: normal; }
+.trials-table thead th { color: var(--muted); font-weight: 400; font-size: 10px; }
+.trials-table tr.trial th { text-align: left; font-weight: 700; }
+.trials-table td[data-pass="true"] { color: var(--stbd); }
+.trials-table td[data-pass="false"] { color: var(--alarm); }
+.trials-table tr.fault td { color: var(--warning); text-align: left; white-space: normal; }

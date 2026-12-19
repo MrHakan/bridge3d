@@ -120,7 +120,7 @@ the bow, 10° either side.
 Each also runs sea trials in the tests (IMO MSC.137(76)): a 35° turning circle, 10°/10° and 20°/20°
 zig-zags and a full-astern stop from full ahead. Those of 100 m and over keep within the standards
 (advance 4.5 L, tactical diameter 5 L, track reach 15 L, the overshoots by L/V); the small craft must
-turn and stop. Her own ship rides the sea the 3D window draws: she heaves on the mean height of the
+turn and stop. She can run them herself too (see Sea trials). Her own ship rides the sea the 3D window draws: she heaves on the mean height of the
 sea along her length and across her beam (a long ship rides through waves a small craft rides over),
 pitches with its slope along her, and rolls at her natural period from the loading's GM (IS Code
 2008, 2.3.4: T = 2 C B / √GM), driven by the slope across her and damped. A ship in ballast, stiffer,
@@ -895,6 +895,39 @@ error (within 0.3′), the sights and the fix (within 2 miles of her).
 
 ![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
 
+## Sea trials
+
+Choose **Sea trials: On** in the setup (or `&trials=on` in a link; solo
+only), for any own ship and either hull model. She starts in the open ocean,
+in deep, calm water with no wind or traffic, already at full ahead: her test
+speed. Pick a trial on the Sea trials panel and run it as MSC/Circ.1053 says:
+
+- **Approach.** Full ahead, steady on a heading with the least helm, for at
+  least two minutes. The panel counts it; any trial started sooner is
+  reported "not steady on the approach".
+- **Turning circle**, to port or starboard. Hard over, the engine left
+  alone, until she has turned 360°: the advance and the transfer at 90°,
+  the tactical diameter at 180°, and the times.
+- **Zig-zag 10°/10° and 20°/20°.** The rudder to starboard; as her heading
+  comes the angle off the base course, the panel calls "Execute now" and
+  you shift the rudder to the other side, until the second overshoot. It
+  measures the first and second overshoots and how far she runs until her
+  heading has changed by the angle (the initial turning ability).
+- **Crash stop.** Full astern from full ahead, the helm amidships, until she
+  is stopped in the water: the track reach, the head reach and the time.
+
+You give every order on the real helm and telegraph. An order more than 5
+seconds late or wrong (the side, the angle, the engine) is reported and
+the trial is not passed. The panel draws her track (a zig-zag as heading
+against time) and sets the figures against MSC.137(76) 5.3 and her
+wheelhouse poster: advance 4.5 L, tactical diameter 5 L, 2.5 L run by 10°
+of heading change on 10° of rudder, the 10°/10° overshoots by L/V (10° to
+20°, then 25° to 40°), the 20°/20° first overshoot 25°, and track reach 15
+L (the Administration may allow up to 20 L for large displacement). The
+standards apply from 100 m; for smaller craft the figures are for
+reference. The debrief lists each trial run. The meters are the ones the
+tests' sea trials use.
+
 ## Taking over the watch
 
 Choose **Watch handover: On** in the setup (or `&handover=on` in a link;
@@ -1616,6 +1649,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/celestial-drill.js` | The celestial navigation drill: the GNSS lost and her DR out, the run's time for the sky, the sextant's arc and its index error, the sights, the fix, the ECDIS plot and the debrief rows |
 | `js/sextant3d.js` | The sextant on the chart table in the celestial navigation drill |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
+| `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |

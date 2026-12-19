@@ -87,6 +87,7 @@ const APP_SHELL = [
   './js/celestial.js',
   './js/celestial-drill.js',
   './js/sextant3d.js',
+  './js/sea-trials.js',
   './js/start-chart.js',
   './js/setup-choices.js',
   './js/setup-icons.js',
