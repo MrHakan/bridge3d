@@ -1469,6 +1469,24 @@ export function createChartRenderer(canvas) {
         ctx.lineWidth = 1 * thin; ctx.stroke();
         const lx = mx + ux * 30 - tx * 2.2, ly = my + uy * 30 - ty * 2.2;
         if (view.scale < 60) text(`${o.sense} ${String(Math.round(o.brg) % 360).padStart(3, '0')}°`, lx, ly, P.CHMGD, { size: 10, align: 'center', base: 'middle', weight: 'bold' });
+      } else if (o.kind === 'pindex') {
+        // Parallel index line (js/pindex.js): dashed, parallel to its leg through the reference, a ring on
+        // the reference, its cross-index range across to the track, and the wheel-over mark as a bar
+        // across the line abreast of the wheel-over position.
+        const [ax, ay] = ws(o.line.a.e, o.line.a.n), [bx, by] = ws(o.line.b.e, o.line.b.n);
+        const [rx, ry] = ws(o.ref.e, o.ref.n), [fx, fy] = ws(o.abeam.e, o.abeam.n);
+        ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 1.3 * thin; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.moveTo(rx, ry); ctx.lineTo(fx, fy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(rx, ry, 6, 0, Math.PI * 2); ctx.stroke();
+        if (o.wo?.big) {
+          const [wx, wy] = ws(o.wo.e + (o.ref.e - o.abeam.e), o.wo.n + (o.ref.n - o.abeam.n));
+          const dl = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / dl * 7, ny = (bx - ax) / dl * 7;
+          ctx.lineWidth = 2 * thin;
+          ctx.beginPath(); ctx.moveTo(wx - nx, wy - ny); ctx.lineTo(wx + nx, wy + ny); ctx.stroke();
+          if (view.scale < 40) text('WO', wx + nx * 1.6, wy + ny * 1.6, P.CHMGD, { size: 9, align: 'center', base: 'middle', weight: 'bold' });
+        }
+        if (view.scale < 60) text(`${o.id} ${(o.cir / NM).toFixed(2)}`, (rx + fx) / 2 + 4, (ry + fy) / 2 - 4, P.CHMGD, { size: 10, weight: 'bold' });
       }
     }
     if (draft) {

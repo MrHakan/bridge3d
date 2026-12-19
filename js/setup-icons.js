@@ -81,5 +81,7 @@ export const CHOICE_ICONS = Object.freeze({
   'dsc:position': '<circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle class="f" cx="12" cy="12" r="1.3"/>',
   'vts:reports': '<path d="M12 9v11M8.5 20h7"/><path d="M9 6a4 4 0 0 1 6 0M6.5 3.5a7.5 7.5 0 0 1 11 0"/><circle class="f" cx="12" cy="8.5" r="1.2"/><path d="M4 14.5h4M16 14.5h4" stroke-dasharray="1.5 1.5"/>',
   // Identifying the vessels seen: binoculars, and two lights in a vertical line over them.
-  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>'
+  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>',
+  // Parallel indexing (js/pindex.js): the PPI's ring, an echo on a dashed index line, the wheel-over bar.
+  'pindex:drill': '<circle cx="12" cy="12" r="9"/><path d="M15.5 3.8v16.4" stroke-dasharray="2 1.6"/><path d="M13.3 8h4.4"/><circle class="f" cx="15.5" cy="14" r="1.4"/><circle class="f" cx="12" cy="12" r=".9"/>'
 });

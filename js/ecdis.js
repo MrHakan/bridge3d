@@ -14,6 +14,8 @@ import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
 import { autoObjects, checkObjects, watchObjects, abortsPassed, shiftObjects, nearestOnTrack, clearingThrough, objectLabel } from './passage.js';
+// Parallel index lines in the passage plan (js/pindex.js).
+import { autoIndexLines, indexReferences, indexLine, indexLabel, reindex, shiftIndex, legFor, PINDEX_AREAS } from './pindex.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { FILTER_GUIDE } from './target-filter.js';
 import { SEARCH_OBJECTS, SAR_PATTERNS, SAR_GUIDE, planSearch, patternRoute, parallelSweep, assignSearch, splitArea } from './sar.js';
@@ -178,12 +180,13 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           <div class="ec-obj" role="group" aria-label="Mariner's objects">
             <div class="ec-obj-head">
               <h4>Mariner's objects</h4>
-              <label title="No-go areas, abort points and clearing bearings drawn from the route and the safety contour, again whenever either changes"><input type="checkbox" role="switch" data-out="objAuto" checked aria-label="Mariner's objects drawn from the route and the safety contour"><span class="switch-track" aria-hidden="true"></span>AUTO</label>
+              <label title="No-go areas, abort points, clearing bearings and, on a strait passage, parallel index lines drawn from the route and the safety contour, again whenever either changes"><input type="checkbox" role="switch" data-out="objAuto" checked aria-label="Mariner's objects drawn from the route and the safety contour"><span class="switch-track" aria-hidden="true"></span>AUTO</label>
             </div>
             <div class="ec-obj-tools" role="toolbar" aria-label="Draw mariner's objects">
               <button type="button" data-act="objTool" data-tool="nogo" aria-pressed="false" title="Click the corners of a no-go area; click the first corner again (or press Enter) to close it">NO-GO</button>
               <button type="button" data-act="objTool" data-tool="abort" aria-pressed="false" title="Click the track where she must decide to go on or turn back">ABORT</button>
               <button type="button" data-act="objTool" data-tool="clearing" aria-pressed="false" title="Click a light, then a point on the clearing line beside the danger">CLR BRG</button>
+              <button type="button" data-act="objTool" data-tool="pindex" aria-pressed="false" title="Parallel index line: click a radar-conspicuous reference (a light, a beacon, a headland's edge) abeam of a leg; the line runs parallel to the leg at its cross-index range, with the wheel-over mark for the turn at the leg's end">PI</button>
             </div>
             <p class="ec-obj-sum" data-out="objSum"></p>
             <ul class="ec-obj-list" data-out="objs"></ul>
@@ -375,7 +378,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (drag) { drag.ce = T.e(drag.ce); drag.cn = T.n(drag.cn); }
     renderer.setFrame(P);
     const O = st.objects;
-    O.list = shiftObjects(O.list, T);
+    O.list = shiftObjects(O.list, T).map((o) => shiftIndex(o, T));
     O.draft = O.draft.map(([e, n]) => [T.e(e), T.n(n)]);
     if (O.mark) O.mark = { ...O.mark, e: T.e(O.mark.e), n: T.n(O.mark.n) };
     if (st.sar.lkp) { st.sar.lkp = { ...st.sar.lkp, e: T.e(st.sar.lkp.e), n: T.n(st.sar.lkp.n) }; sarPlan(); }
@@ -527,24 +530,36 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   function drawObjects() {
     const O = st.objects, r = st.plan.route;
     O.drawn = O.auto && r && st.area ? autoObjects(st.area, r, { safetyContour: st.settings.safetyContour, lights: st.area.chart.lights ?? [] }) : [];
+    // Parallel index lines: AUTO's on a strait passage; the hand-placed ones drawn again on the route as it is.
+    if (O.auto && r && st.area && PINDEX_AREAS.includes(st.area.id)) O.drawn = O.drawn.concat(autoIndexLines(r, indexRefs()));
+    if (O.list.some((o) => o.kind === 'pindex')) O.list = O.list.map((o) => (o.kind === 'pindex' ? (r ? reindex(r, o) : null) : o)).filter(Boolean);
     O.along = null;
     paintObjects();
+  }
+  /** The chart's references for index lines (js/pindex.js), kept for its area. */
+  function indexRefs() {
+    const O = st.objects;
+    if (O.refsOf !== st.area) { O.refs = indexReferences(st.area?.chart); O.refsOf = st.area; }
+    return O.refs;
   }
   /** Every object shown and watched: AUTO's (while on) and the mariner's own. */
   const objects = () => (st.objects.auto ? st.objects.drawn.concat(st.objects.list) : st.objects.list);
   function paintObjects() {
     const O = st.objects;
+    // The plan's parallel index lines, for the radar and the drill (js/pindex.js); `rev` counts each change.
+    O.pindex = objects().filter((o) => o.kind === 'pindex');
+    O.rev = (O.rev ?? 0) + 1;
     out.objAuto.checked = O.auto;
     for (const b of root.querySelectorAll('[data-act="objTool"]')) b.setAttribute('aria-pressed', String(O.tool === b.dataset.tool));
     const n = (k) => O.drawn.filter((o) => o.kind === k).length;
     const plural = (v, one, many) => `${v} ${v === 1 ? one : many}`;
     out.objSum.textContent = !O.auto ? 'AUTO off: only the objects drawn by hand.'
       : !st.plan.route ? 'AUTO: no route to draw them along.'
-        : `AUTO (${st.settings.safetyContour} m safety contour): ${plural(n('nogo'), 'no-go area', 'no-go areas')}, ${plural(n('abort'), 'abort point', 'abort points')}, ${plural(n('clearing'), 'clearing bearing', 'clearing bearings')}.`;
+        : `AUTO (${st.settings.safetyContour} m safety contour): ${plural(n('nogo'), 'no-go area', 'no-go areas')}, ${plural(n('abort'), 'abort point', 'abort points')}, ${plural(n('clearing'), 'clearing bearing', 'clearing bearings')}${n('pindex') ? `, ${plural(n('pindex'), 'parallel index line', 'parallel index lines')}` : ''}.`;
     const listed = objects().filter((o) => !o.auto || o.kind !== 'nogo');
-    out.objs.innerHTML = listed.map((o) => html`<li class="ec-obj-${o.kind}"><span>${esc(objectLabel(o))}</span>${o.auto
+    out.objs.innerHTML = listed.map((o) => { const label = o.kind === 'pindex' ? indexLabel(o) : objectLabel(o); return html`<li class="ec-obj-${o.kind}"><span>${esc(label)}</span>${o.auto
       ? '<span class="ec-obj-tag">AUTO</span>'
-      : html`<button type="button" data-act="objDelete" data-id="${esc(o.id)}" aria-label="Delete ${esc(objectLabel(o))}" title="Delete">×</button>`}</li>`).join('');
+      : html`<button type="button" data-act="objDelete" data-id="${esc(o.id)}" aria-label="Delete ${esc(label)}" title="Delete">×</button>`}</li>`; }).join('');
   }
   out.objAuto.addEventListener('change', () => { st.objects.auto = out.objAuto.checked; drawObjects(); if (out.check.childElementCount) runCheck(); });
   /** A click on the chart with an object tool: a corner, an abort point, a light or the clearing line. */
@@ -580,6 +595,21 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         O.list.push({ ...clearingThrough(O.mark, e, n, safe), id: `CB-U${k}` });
         O.mark = null; O.tool = null;
       }
+    } else if (O.tool === 'pindex') {
+      // The reference nearest the click (within 16 px), else the point clicked (a headland's edge); the leg it
+      // lies abeam of.
+      const r = st.plan.route;
+      if (!r) return;
+      let best = null, bestD = 16;
+      for (const q of indexRefs()) {
+        const [sx, sy] = renderer.toScreen(st.view, q.e, q.n);
+        const d = Math.hypot(sx - x, sy - y);
+        if (d < bestD) { bestD = d; best = q; }
+      }
+      const ref = best ?? { e, n, name: 'Mark', kind: 'mark' };
+      const k = (O.count.pindex = (O.count.pindex ?? 0) + 1);
+      O.list.push(indexLine(r, legFor(r, ref), ref, { id: `PI-U${k}`, auto: false }));
+      O.tool = null;
     }
     paintObjects();
     if (out.check.childElementCount) runCheck();

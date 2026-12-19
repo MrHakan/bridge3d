@@ -9453,3 +9453,7 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .id-said:empty { display: none; }
 .id-said[data-right="true"], #id-list li[data-right="true"] { color: var(--stbd); }
 .id-said[data-right="false"], #id-list li[data-right="false"] { color: var(--warning); }
+
+/* Parallel indexing (js/pindex.js): the master's question, the deviation said, and the legs done. */
+.pix-side button { flex: 1; }
+#pix-q { color: var(--text); }
