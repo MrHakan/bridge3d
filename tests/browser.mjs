@@ -4210,6 +4210,82 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // ── Gulf of Izmit (js/areas/izmit.js) ──
+  await step('Gulf of Izmit: its frame on the start chart, the passage out, the notes not charted, no scheme; the Osmangazi Bridge from the window by day and night, the ECDIS in the narrows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, `${srv.url}`);
+      await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+      await page.waitForSelector('#area-chart.on-chart');
+      // On the Marmara overview with Istanbul and Çanakkale, not an inset.
+      assert.equal(await page.getAttribute('.area-card:has(input[value="izmit"])', 'class'), 'area-card');
+      assert.equal(await page.isVisible('[data-choice="passage"]'), false);
+      await page.click('.area-card:has(input[value="izmit"])');
+      assert.match(await page.textContent('#area-caption'), /under the Osmangazi Bridge \(64 m under the span\)/);
+      assert.equal(await page.isVisible('[data-choice="passage"]'), true);
+      await page.click('[data-choice="passage"] .choice[data-value="outbound"]');
+      await page.fill('input[name="seed"]', '3');
+      await shot(page, 'izmit-start-chart.png');
+      await page.click('#setup button[type="submit"]');
+      await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+      const tasks = await page.textContent('#briefing-tasks');
+      assert.match(tasks, /Exercise note \(not charted\): no traffic separation scheme is charted in the gulf/);
+      assert.match(await page.textContent('#briefing'), /through the Dil narrows under the Osmangazi Bridge to the Marmara/);
+      await startBriefed(page);
+      await ready(page);
+      const s = await page.evaluate(() => ({
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, lanes: bridge3d.area.chart.tss.lanes.length,
+        passage: bridge3d.session.options.passage, west: bridge3d.session.own.heading > 225 && bridge3d.session.own.heading < 315,
+        bridge: bridge3d.area.chart.bridges.map((b) => [b.name, b.clearance])
+      }));
+      assert.deepEqual(s, { area: 'izmit', name: 'Gulf of Izmit', lanes: 0, passage: 'outbound', west: true, bridge: [['Osmangazi Köprüsü', 64]] });
+      assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/i);
+      // The window: on her planned track 2.2 km short of the bridge, heading along it; run a few seconds, then held.
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=izmit&seed=3&layout=window&daylight=${light}&passage=inbound`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await page.evaluate(() => {
+          const s = bridge3d.session, t = s.area.plannedTrack, [[ae, an], [be, bn]] = s.area.chart.bridges[0].towers;
+          // Where the track passes between the towers, and back along it.
+          let k = 2;
+          for (; k < t.length; k += 2) {
+            const side = (x, y) => Math.sign((be - ae) * (y - an) - (bn - an) * (x - ae));
+            if (side(t[k - 2], t[k - 1]) !== side(t[k], t[k + 1])) break;
+          }
+          let back = 2200, i = k;
+          while (i > 2 && back > Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1])) { back -= Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1]); i -= 2; }
+          const L = Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1]), ue = (t[i] - t[i - 2]) / L, un = (t[i + 1] - t[i - 1]) / L;
+          Object.assign(s.own, { e: t[i] - ue * back, n: t[i + 1] - un * back, heading: (Math.atan2(ue, un) * 180 / Math.PI + 360) % 360, rot: 0 });
+          for (let j = 0; j < 4 * 8; j++) s.step();
+          s.paused = true;
+          bridge3d.view3d.setLook({ yaw: 0, pitch: 0.06 });
+        });
+        const before = await page.evaluate(() => bridge3d.view3d.renders);
+        await page.waitForFunction((n) => bridge3d.view3d.renders > n + 20, before, { timeout: T(60000) });
+        assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+        await shot(page, `izmit-window-${light}.png`);
+      }
+      // The ECDIS in the narrows: the bridge's clearance, the towers and the anchorages on the chart.
+      await page.evaluate(() => { const s = bridge3d.session; s.paused = false; for (let i = 0; i < 4 * 4; i++) s.step(); s.paused = true; });
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('2');
+      await page.waitForTimeout(T(1500));
+      const chart = await canvasStats(page, '#ecdis-panel canvas');
+      assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+      // Her fix on the chart is where she is: west of the bridge, in the narrows, on her track.
+      const lon = await page.evaluate(() => bridge3d.area.projection.toLatLon(bridge3d.session.own.e, bridge3d.session.own.n)[1]);
+      assert.ok(lon > 29.47 && lon < 29.52, `${lon}`);
+      assert.doesNotMatch(await page.textContent('#ecdis-panel'), /Off track/);
+      await shot(page, 'izmit-ecdis-night.png');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  // ── end Gulf of Izmit ──
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

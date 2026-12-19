@@ -20,6 +20,7 @@ import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
 import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
 import { DWR_BRIEF, DWR_OPTIONS } from './dwr.js';
+import { IZMIT_PASSAGES } from './areas/izmit.js';
 import { HELI_OPTIONS } from './heli.js';
 import { heliPanel, syncHeli } from './heli-panel.js';
 import { createEcdis } from './ecdis.js';
@@ -282,6 +283,9 @@ function buildSetup() {
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  // ── Gulf of Izmit: the passages (js/areas/izmit.js) ──
+  f.elements.passage.innerHTML = Object.entries(IZMIT_PASSAGES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  // ── end Gulf of Izmit ──
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
   // Sound: every sound at once, kept in this browser (?sound=off for one page).
@@ -333,6 +337,9 @@ function buildSetup() {
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
     // The Mediterranean's voyages: a single ship's, or a shared sea's that every ship starts on (js/net/frame.js).
     $('[data-med-only]', f).hidden = play === 'join' || f.elements.area.value !== 'med';
+    // ── Gulf of Izmit: its passages, solo only (a shared exercise takes the passage in) ──
+    $('[data-izmit-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'izmit';
+    // ── end Gulf of Izmit ──
     $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
@@ -420,6 +427,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     emsteer: opts.emsteer,
     identify: opts.identify,
+    // ── Gulf of Izmit: the passage (js/areas/izmit.js) ──
+    passage: opts.passage,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -3360,6 +3369,13 @@ function linkOptions(params, area) {
     if (/^\d{1,10}$/.test(seed) && Number(seed) < 2 ** 32) opts.seed = seed;
     else ignored.push(`seed=${seed}`);
   }
+  // ── Gulf of Izmit: ?passage= (js/areas/izmit.js), in that area only ──
+  const passage = params.get('passage');
+  if (passage !== null) {
+    if (area === 'izmit' && Object.hasOwn(IZMIT_PASSAGES, passage)) opts.passage = passage;
+    else ignored.push(`passage=${passage}`);
+  }
+  // ── end Gulf of Izmit ──
   return { opts, ignored };
 }
 

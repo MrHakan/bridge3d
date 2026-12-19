@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { layerVisible } from '../js/chart/s52.js';
 import { CHART_OBJECTS } from '../scripts/build-areas.mjs';
 
-const AREAS = ['istanbul', 'canakkale', 'dover', 'gibraltar', 'singapore', 'zhoushan'];
+const AREAS = ['istanbul', 'canakkale', 'dover', 'gibraltar', 'singapore', 'zhoushan', 'izmit'];
 const load = (id) => JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url), 'utf8'));
 
 test('chart objects: cables and pipelines are Other (ALL); restricted areas, routeing, pilots and obstructions Standard', () => {
@@ -39,6 +39,8 @@ test('chart objects: every one in its area, of its kind\'s shape, with what the 
   assert.ok(seen['dover.pipelines'] >= 10 && seen['dover.cables'] >= 10, JSON.stringify(seen));
   assert.ok(seen['singapore.pilots'] >= 4 && seen['singapore.dredged'] >= 100 && seen['singapore.restricted'] >= 4, JSON.stringify(seen));
   assert.ok(seen['zhoushan.pilots'] >= 4 && seen['gibraltar.cables'] >= 4, JSON.stringify(seen));
+  // The Gulf of Izmit's Yalova pilot boarding and landing places (the ports regulation, scripts/build-areas.mjs).
+  assert.equal(seen['izmit.pilots'], 2, JSON.stringify(seen));
   const pilot = load('singapore').objects.pilots.find((p) => /Southern Boarding Ground/.test(p.name));
   assert.ok(pilot, 'Singapore: the Southern Boarding Ground');
 });

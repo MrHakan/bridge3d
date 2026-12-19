@@ -37,6 +37,7 @@ import { celestialRows, celestialTask } from './celestial-drill.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
 import { identifyRows, identifyTask } from './identify.js';
+import { IZMIT_NOTES } from './areas/izmit.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -123,6 +124,10 @@ export function briefing(session, ctx = {}) {
   else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
   if (session.dwr) tasks.unshift(CBD_TASK, 'Watch for the ferry, the trawl astern of the fishing vessel, the tug and her tow and a sailing yacht. Rules 10(i) and (j) do not relieve you of action to avoid collision (Rules 2, 8 and 17). In fog, sound one prolonged and two short blasts, even when stopped (Rule 35(c)).');
+  // ── Gulf of Izmit: the exercise's own notes on what the chart does not carry (js/areas/izmit.js) ──
+  if (area.id === 'izmit') tasks.push(...IZMIT_NOTES);
+  if (session.izmitBridge) tasks.unshift(session.izmitBridge);
+  // ── end Gulf of Izmit ──
   const berth = session.anchorBerth;
   if (berth) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);

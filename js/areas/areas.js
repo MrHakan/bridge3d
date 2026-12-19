@@ -10,7 +10,7 @@
    ========================================================================== */
 
 import {
-  SCENARIOS, KN, entity, setAt, placeAlong, spawnTow, pointInWindow, joinPoint, clearOf, anchorClear,
+  SCENARIOS, KN, entity, makeShipSpec, setAt, placeAlong, spawnTow, pointInWindow, joinPoint, clearOf, anchorClear,
   COMMERCIAL, densityCount, weighted, valueNoise
 } from '../colreg/sim-core.js';
 import { angleDelta, norm360 } from '../colreg/navigation.js';
@@ -35,6 +35,7 @@ export const AREA_LIST = Object.freeze([
   { id: 'dover', label: 'Dover Strait', brief: 'South-west through the Dover Strait from the North Foreland line: in the south-west-going lane of the world\'s busiest scheme, across the Dover–Calais and Dover–Dunkirk ferries and past the Varne, reporting to CALDOVREP, with the tide: the stream turns and the height of tide is under her keel. OpenStreetMap coastline, aids and scheme, EMODnet depths; the Downs anchorage is the exercise\'s. Approximate — not for navigation.' },
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
+  { id: 'izmit', label: 'Gulf of Izmit', brief: 'East into the Gulf of Izmit from the Sea of Marmara: past the Yalova pilot station, through the Dil narrows under the Osmangazi Bridge (64 m under the span), across the Eskihisar–Topçular ferries, to the anchorages off Hereke and Yarımca. Tankers for the refinery, vehicle carriers, ro-ros and general cargo. OpenStreetMap coastline and aids, EMODnet depths, the anchorages of the ports regulation; no traffic separation scheme is charted, and the traffic\'s tracks are the exercise\'s. Approximate — not for navigation.' },
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -151,8 +152,9 @@ export function makeArea(chart, gridData) {
   // A rebasing area's (js/rebase.js) is all of it, wherever the frame has moved.
   const covers = scenario.rebases ? () => true : (e, n) => e >= e0 && n >= n0 && e <= e0 + (cols - 1) * step && n <= n0 + (rows - 1) * step;
   const sampleCovered = (e, n) => (covers(e, n) ? sample(e, n) : -100);
-  // The Imazu cases' planned track: due north through the meeting point to the waypoint and on.
-  const plannedTrack = chart.id === 'imazu' ? [0, -IMAZU_RUN * NM, 0, IMAZU_RUN * NM, 0, (IMAZU_RUN + 2) * NM] : null;
+  // The Imazu cases' planned track: due north through the meeting point to the waypoint and on. An
+  // area with the exercise's own tracks plans along its eastbound one (`scenario.plannedTrack`).
+  const plannedTrack = chart.id === 'imazu' ? [0, -IMAZU_RUN * NM, 0, IMAZU_RUN * NM, 0, (IMAZU_RUN + 2) * NM] : scenario.plannedTrack ?? null;
   return { id: chart.id, label: chart.label, chart, sample, sampleCovered, covers, projection, scenario, depthAt, plannedTrack };
 }
 
@@ -276,6 +278,23 @@ const CANAKKALE_FERRIES = [
   [[40.4078, 26.6713], [40.3458, 26.6858]]
 ];
 
+// Gulf of Izmit crossings, along OpenStreetMap's routes (lat, lon): the car ferry Eskihisar–Topçular
+// across the gulf west of the narrows (way 4640660), and the city's passenger boats Hereke–Karamürsel
+// (way 1211249680), whose size and speed are the exercise's guess.
+const IZMIT_FERRIES = [
+  { piers: [[40.7658, 29.4223], [40.6914, 29.4336]] },
+  { piers: [[40.7822, 29.6154], [40.6947, 29.6146]], L: [30, 45], speedKn: [10, 13] }
+];
+
+/**
+ * Ships of the gulf that sim-core has no type for: a vehicle carrier and a ro-ro cargo ship, both
+ * drawn with the ro-pax ferry's hull and named for what they are, with AIS type Cargo.
+ */
+const LOOKALIKES = {
+  vehicle: { model: 'ferry', label: 'Vehicle carrier', L: [180, 200], speedKn: [15, 18] },
+  roro: { model: 'ferry', label: 'Ro-ro cargo ship', L: [140, 195], speedKn: [15, 19] }
+};
+
 /**
  * What differs between the straits. `start` and `end` are distances along the axis (m): the
  * exercise's passage. `current` is the exercise's surface current model (kn = clamp(kn × ref /
@@ -378,6 +397,30 @@ const STRAITS = {
     laneCount: [4, 6, 9], anchorCount: [0, 0, 0], fishCount: [0, 0, 0],
     laneExt: 8000, laneTries: 3,
     fleet: true
+  },
+  izmit: {
+    label: 'Gulf of Izmit',
+    // Marmara surface water (the exercise's assumption for the whole gulf, as in the Çanakkale Strait).
+    waterDensity: 1.018,
+    objective: 'Make the passage east from the Marmara through the Dil narrows under the Osmangazi Bridge to off the Hereke and Yarımca anchorages.',
+    // West of the Yalova pilot station, to abeam the line between the Hereke and Yarımca anchorages.
+    startAt: [40.728, 29.32], endAt: [40.728, 29.65],
+    // The gulf has no strong stream: the exercise's model is a weak westerly set, a little faster in the narrows.
+    current: { kn: 0.3, ref: 1500, min: 0.2, max: 0.6, sign: -1, fadeM: 6000 },
+    // A gulf 2.5 to 10 km wide with no scheme: neither Rule 9's narrow channel nor Rule 10's lanes.
+    narrow: false,
+    // No scheme is charted: the traffic keeps to the exercise's tracks, each 30% of the way from the
+    // gulf's mid-line to its starboard shore (at most 900 m off it, nearer it where the water within
+    // 200 m is under 30 m); her plan is the eastbound one.
+    tracks: { k: 0.3, maxOff: 900, floor: 30 },
+    ferries: IZMIT_FERRIES, ferryCount: [1, 2, 2], terrainStep: 250,
+    // The exercise's mix, not a count: tankers for the refinery and the chemical terminals, vehicle
+    // carriers and ro-ros, general cargo, bulk and container ships for the port terminals, tows.
+    mix: [['tanker', 28], ['vehicle', 12], ['roro', 8], ['coaster', 20], ['bulk', 12], ['container', 12], ['tow', 8]],
+    laneCount: [4, 7, 10], anchorCount: [3, 6, 9], fishCount: [1, 2, 4],
+    laneExt: 6000, laneTries: 3,
+    // The fuel barges' anchorage is the barges', not a ship's.
+    anchorSkip: ['Fuel barges anchorage']
   }
 };
 
@@ -451,7 +494,7 @@ function straitScenario(chart, sample) {
   }).filter(Boolean);
   const ferryRoutes = crossings.map((c) => c.path);
 
-  const anchorRings = (chart.anchorages ?? []).map((a) => a.ring).filter((r) => r?.length >= 6);
+  const anchorRings = (chart.anchorages ?? []).filter((a) => !cfg.anchorSkip?.includes(a.name)).map((a) => a.ring).filter((r) => r?.length >= 6);
   // The fishing fleet, where the area has one: in the chart's frame, 1 km in from its edges, and in
   // water deep enough for it.
   const fleetWater = cfg.fleet ? (e, n) => e > e0 + 1000 && e < e1 - 1000 && n > n0 + 1000 && n < n1 - 1000 && -sample(e, n) >= FLEET_GUIDE.depth : null;
@@ -468,6 +511,28 @@ function straitScenario(chart, sample) {
   /* The traffic separation scheme drives both the lane rule and the traffic: the charted one, or
      where the chart has none the exercise's own along the axis (tss.source 'exercise'). */
   const tss = chart.tss ?? { zones: [], lines: [], lanes: [] };
+
+  /* Where no scheme is charted (`cfg.tracks`), the exercise's own tracks along the axis, one each way
+     to starboard of the mid-line, for the traffic and her plan. Not charted: neither drawn nor ruled.
+     Where the water within 200 m of a track is shoaler than `floor`, it closes in on the mid-line. */
+  const tracks = cfg.tracks ? exerciseTracks(cfg.tracks) : null;
+  function exerciseTracks({ k, maxOff, floor = 0, step = 300 }) {
+    const line = (sign) => {
+      const out = [];
+      for (let d = 0; d <= axis.length; d += step) {
+        const p = axis.at(d);
+        let off = Math.min(maxOff, k * Math.max(60, p.half - 140));
+        while (off > 0 && !deepAround(p.e + p.un * sign * off, p.n - p.ue * sign * off, floor, 200)) off = Math.max(0, off - 50);
+        out.push(p.e + p.un * sign * off, p.n - p.ue * sign * off);
+      }
+      return out;
+    };
+    const south = line(-1), back = [];
+    for (let i = south.length - 2; i >= 0; i -= 2) back.push(south[i], south[i + 1]);
+    return { north: line(1), south: back };
+  }
+  /** Her start at `ll` (lat, lon) put on the line of a track, heading for its next point. */
+  const startOn = (line, ll, spec) => ({ ...onPlan({ lanes: [{ direction: 'north', line }] }, { e: P.toEN(...ll)[0], n: P.toEN(...ll)[1], heading: 0 }, true), telegraph: spec.L > 60 ? 3 : 2 });
 
   /** Distance from (e, n) to a flat polyline, and the direction of the nearest segment. */
   function nearLine(line, e, n) {
@@ -487,7 +552,7 @@ function straitScenario(chart, sample) {
    * only points with `depth` m of water. Lane lines run in the direction of traffic flow.
    */
   function chartLane(direction, off, { step = 300, ext = 4000, depth = 14 } = {}) {
-    const line = tss.lanes.find((l) => l.direction === direction)?.line;
+    const line = tss.lanes.find((l) => l.direction === direction)?.line ?? tracks?.[direction];
     if (!line) return [];
     const pts = [];
     // Only points on the chart: a ship has no depth to steer by off it.
@@ -539,8 +604,14 @@ function straitScenario(chart, sample) {
       // on the starboard side of the strait's axis. Either way she heads along the passage plan.
       const p = axis.at(START), off = 0.45 * Math.max(60, p.half - 140);
       const [e, n] = cfg.startAt ? P.toEN(...cfg.startAt) : [p.e + p.un * off, p.n - p.ue * off];
-      return { ...onPlan(tss, { e, n, heading: p.heading }, !!cfg.startAt), telegraph: spec.L > 60 ? 3 : 2 };
+      return { ...onPlan(tracks ? { lanes: [{ direction: 'north', line: tracks.north }] } : tss, { e, n, heading: p.heading }, !!cfg.startAt), telegraph: spec.L > 60 ? 3 : 2 };
     },
+    /** The exercise's tracks where no scheme is charted (null where one is), her plan the eastbound one. */
+    tracks,
+    plannedTrack: tracks?.north ?? null,
+    startOn,
+    /** Distance along the axis (m) of a position (lat, lon): a passage's ends. */
+    alongAt: at,
     isLand,
     heightAt: (e, n) => sample(e, n),
     // The keel's seabed: the grid's, with the berths' pockets, basins and channels dredged (js/berths.js).
@@ -662,10 +733,14 @@ function straitScenario(chart, sample) {
       if (route.length < 2) return null;
       const index = initial ? pointInWindow(route, own, 1500, 10500, rng) : joinPoint(ctx, route, own, 6000, 10500);
       if (index < 0 || !clearOf(ctx, route[index][0], route[index][1], 900)) return null;
-      const kind = weighted(rng, COMMERCIAL);
+      const kind = weighted(rng, cfg.mix ?? COMMERCIAL);
       const key = `lane${northbound ? 1 : -1}`;
       if (kind === 'tow') return spawnTow(ctx, add, route, index, key);
-      const s = add(entity(kind, rng, {
+      // A ship sim-core has no type for: another's hull, her own name for what she is (LOOKALIKES).
+      const like = LOOKALIKES[kind];
+      const spec = like ? { ...makeShipSpec(like.model, rng, { L: between(rng, ...like.L) }), label: like.label, aisType: 'Cargo' } : undefined;
+      const s = add(entity(like?.model ?? kind, rng, {
+        spec, speedKn: like ? between(rng, ...like.speedKn) : undefined,
         status: kind === 'tanker' && rng() < 0.35 ? 'cbd' : rng() < 0.03 ? 'nuc' : 'underway',
         route, mode: 'route', loop: 'once', routeKey: key
       }));
