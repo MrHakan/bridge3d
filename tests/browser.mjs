@@ -22,6 +22,9 @@ const FIREFOX_STEPS = [
   'radar controls and the ECDIS radar overlay',
 ];
 const browser = FIREFOX ? await firefox.launch({
+  // Headless Firefox on a runner finds no GL driver for WebGL; CI runs it headed under Xvfb (Mesa's
+  // software GL) with BROWSER_HEADED=1.
+  headless: !process.env.BROWSER_HEADED,
   // Silent as Chromium below, and a fake microphone that nothing asks for.
   firefoxUserPrefs: { 'media.volume_scale': '0.0', 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'webgl.force-enabled': true },
 }) : await chromium.launch({
@@ -132,7 +135,9 @@ try {
   context.setDefaultTimeout(T(30000));
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // Firefox reports each of the old page's unsettled promises when a test navigates away; the page did
+  // nothing wrong.
+  page.on('console', (m) => { if (m.type() === 'error' && !(FIREFOX && /Navigated away from page/.test(m.text()))) errors.push(`console: ${m.text()}`); });
   // A page that reloaded for a module that did not come (js/loader.js refetched, js/main.js refetch3d) goes
   // on, but the run says so at the end: what drops them on CI is not known yet.
   const refetches = [];

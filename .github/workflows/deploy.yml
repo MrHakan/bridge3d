@@ -57,13 +57,18 @@ jobs:
         run: npm run test:browser
         env:
           BROWSER_GROUP: ${{ matrix.group }}
+      # Firefox headless finds no GL driver on the runner: it runs headed under Xvfb, on Mesa's software GL.
       - if: matrix.group == 3 && !cancelled()
-        run: npx playwright install --with-deps firefox
+        run: |
+          npx playwright install --with-deps firefox
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl1 libglx-mesa0
       - name: Firefox smoke, the session, the displays, the keys, ECDIS and radar controls
         if: matrix.group == 3 && !cancelled()
-        run: npm run test:browser
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" npm run test:browser
         env:
           BROWSER_ENGINE: firefox
+          BROWSER_HEADED: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
       - uses: actions/upload-artifact@v7
         if: always()
         with:
