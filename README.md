@@ -450,6 +450,11 @@ yacht. The last three hold course and speed. Watch the trawl and the tow, not ju
 ships. Rules 10(i) and (j) do not excuse inaction when collision threatens (Rules 2, 8
 and 17). Run again with the same seed and orders to repeat the encounters.
 
+<p>
+  <img src="docs/readme/dwr-cbd-night.webp" width="49%" alt="Through the binoculars at night: the loaded tanker's foremast over her bow with three all-round red lights in a vertical line, constrained by her draught">
+  <img src="docs/readme/dwr-ecdis.webp" width="49%" alt="The ECDIS: own ship on her planned track in the north-eastbound lane, the deep-water route's limits and arrows in magenta beside the shoal water of Sandettie Bank">
+</p>
+
 The debrief counts seconds outside the DW limits between the end lines. For each
 crossing it shows the closest approach between ship centres, distance from own centre
 to the gear or tow, largest heading change since the crossing began and lowest speed
