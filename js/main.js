@@ -74,8 +74,9 @@ import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
+import { createFxWatch } from './fx-watch.js';
 
-export const APP_VERSION = '0.75.1';
+export const APP_VERSION = '0.76.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2385,6 +2386,7 @@ function frame() {
   const net = app.net;
   // A multiplayer exercise runs on in a hidden page too (a worker's timer drives it there).
   const dt = app.lastFrame ? Math.min(net ? (document.hidden ? 2 : 1) : 0.1, (now - app.lastFrame) / 1000) : 0;
+  if (app.fxWatch) watchFx(app.lastFrame ? now - app.lastFrame : 0);
   app.lastFrame = now;
   const s = app.session;
   app.panes?.check();
@@ -4437,6 +4439,26 @@ function drawSquatCurve(canvas, c, depth, stw) {
   $('#squat-caption').textContent = `Squat at ${depth.toFixed(1)} m depth: solid, Barrass ${primaryKey}; dotted, ${otherKey}; dashed, ICORELS bow. Shaded from Fnh ${KEEL_GUIDE.fnhCaution.toFixed(1)} (exercise guide).`;
 }
 
+/**
+ * Full FX on a machine too slow for it (#159): each frame the 3D view is drawn feeds its interval (ms) to the
+ * watch (js/fx-watch.js); when it fires, the line under the status offers Lite FX, once on this machine. Not in a
+ * multiplayer exercise, which the reload would leave.
+ */
+function watchFx(gap) {
+  const w = app.fxWatch;
+  if (!w) return;
+  if (document.hidden || app.net || !app.session || !app.view3d || app.view3d.failed || (app.layout !== 'window' && app.layout !== 'bridge')) {
+    w.reset();
+    return;
+  }
+  const fps = w.frame(gap);
+  if (!fps) return;
+  app.fxWatch = null;
+  try { localStorage.setItem('bridge3d.fxOffered', '1'); } catch { /* private mode: offered again next time */ }
+  $('#fx-offer-text').textContent = `The 3D view runs at ${Math.round(fps)} frames a second here.`;
+  $('#fx-offer').hidden = false;
+}
+
 function status(text, kind = 'info') {
   const el = $('#status');
   el.textContent = text;
@@ -4498,15 +4520,25 @@ async function registerWorker() {
 
 async function boot() {
   const params = new URLSearchParams(location.search);
-  app.lite = params.get('fx') === 'lite' || localStorage.getItem('bridge3d.fx') === 'lite';
+  // The URL's FX wins over the stored choice, either way.
+  const fxParam = params.get('fx');
+  app.lite = fxParam ? fxParam === 'lite' : localStorage.getItem('bridge3d.fx') === 'lite';
   app.modelSet = params.get('models');
   document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
   if (params.get('daylight') === 'night') document.documentElement.dataset.daylight = 'night';
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');
-    location.reload();
+    // The switch is the choice now: drop the URL's FX, which would win over it.
+    const url = new URL(location.href);
+    if (url.searchParams.has('fx')) { url.searchParams.delete('fx'); location.replace(url); }
+    else location.reload();
   });
+  // Full FX with no choice made (no URL FX, no stored one) and never offered Lite here: watch the frames.
+  app.fxWatch = !app.lite && !fxParam && !localStorage.getItem('bridge3d.fx') && !localStorage.getItem('bridge3d.fxOffered') ? createFxWatch() : null;
+  app.watchFx = watchFx;   // for tests
+  $('#fx-offer-lite').addEventListener('click', () => $('#btn-fx').click());
+  $('#fx-offer-keep').addEventListener('click', () => { $('#fx-offer').hidden = true; });
   // Less motion on her bridge: the mariner's choice, kept; or the system's reduced-motion setting.
   app.steady = steadyPref();
   try {

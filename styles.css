@@ -2591,6 +2591,10 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   line-height: 1.25;
 }
 .status[data-kind="error"] { color: var(--alarm); font-weight: 600; }
+/* Under the status line: Lite FX offered once on a machine too slow for Full (js/fx-watch.js). */
+.fx-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin: 0; color: var(--warning); }
+.fx-offer[hidden] { display: none; }
+.fx-offer button { padding: 1px 7px; font-size: 10px; }
 
 /* A bridge team (js/net/crew.js) */
 .bridge-team { display: grid; gap: 3px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 10.5px; }

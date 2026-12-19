@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.75.1</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.76.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.75.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.76.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -361,6 +361,10 @@
         </div>
         <ul id="c-alerts" class="alerts" aria-live="polite"></ul>
         <p id="status" class="status" aria-live="polite"></p>
+        <!-- Full FX on a machine too slow for it (js/fx-watch.js): offered Lite once. -->
+        <p id="fx-offer" class="status fx-offer" role="status" hidden><span id="fx-offer-text"></span>
+          <button type="button" id="fx-offer-lite" title="Fewer 3D effects: the page reloads in Lite FX">Lite FX</button>
+          <button type="button" id="fx-offer-keep" title="Keep Full FX">Keep Full</button></p>
         <div id="bridge-team" class="bridge-team" role="group" aria-label="Bridge team" hidden>
           <p id="bridge-role" class="bridge-role"></p>
           <p id="bridge-standing" class="bridge-standing" role="status" hidden></p>

@@ -198,7 +198,9 @@ straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
 `bank` for a fog bank that closes in during the run, `&precip=rain` or `heavy`
 for rain); `?fx=lite` uses fewer 3D
-effects for slower machines (also the Lite FX button). A value that is not one
+effects for slower machines (also the Lite FX button), and `?fx=full` keeps the
+full set. If Full draws the 3D view at under 30 frames a second, the status
+line offers Lite FX once (see *Frame time*). A value that is not one
 of the setup dialog's choices is ignored, with a note in the status line.
 
 ## Alerts
@@ -1356,6 +1358,7 @@ not run from `file://`):
 npx serve .            # or any static server
 npm run check          # syntax, shared-file hashes and node tests
 npm run test:browser   # Playwright: setup, both areas, ECDIS, radar, 3D, controls, layouts, offline, two-tab multiplayer
+node tests/frame-time.mjs   # by hand, on a real GPU: frame times per FX tier (see Frame time)
 ```
 
 The page loads the site's netplay from `/games/netplay.js`. The tests serve a
@@ -1403,6 +1406,56 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
 | `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM); the instructor's overview, cards and debrief table (`overview.js`) |
 | `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d and netplay sync |
+| `js/fx-watch.js` | Full FX too slow for the machine: the frames watched, Lite FX offered once (no DOM) |
+
+### Frame time
+
+The targets, on a laptop GPU at 1366×768:
+
+| FX | Median frame | 95th percentile |
+|---|---|---|
+| Full | 16.7 ms (60 a second) | 33 ms |
+| Lite | 33 ms (30 a second) | 33 ms |
+
+`tests/frame-time.mjs` measures them by hand. It opens the Istanbul Strait by
+day and by night, Full and Lite, in the 3D window and in the bridge view (window,
+ECDIS, radar and conning). It waits for the models, warms up for 5 s, records
+20 s of frames and writes `test-results/frame-time-<gpu>.json`. CI does not run
+it: CI renders with SwiftShader on a CPU, and its frame times say nothing about a
+GPU.
+
+Measured on an Apple M5 Pro (Metal, Chromium 151, a 2× screen), 20 s per row.
+Headless Chromium paces frames at the screen's 120 Hz, so the frame column
+shows dropped frames but not the headroom. The GPU and CPU columns show it.
+
+| View | FX | Frame median / p95 | GPU, 3D render | CPU, all frame work | Draw calls | Triangles |
+|---|---|---|---|---|---|---|
+| Window, day | Full | 8.3 / 8.7 ms | 2.6 / 6.8 ms | 1.4 / 2.8 ms | 303 | 666 k |
+| Window, day | Lite | 8.3 / 9.2 ms | 1.0 / 2.2 ms | 1.3 / 2.6 ms | 242 | 222 k |
+| Window, night | Full | 8.3 / 9.2 ms | 3.0 / 8.5 ms | 1.6 / 3.9 ms | 308 | 665 k |
+| Window, night | Lite | 8.3 / 8.8 ms | 1.1 / 1.9 ms | 1.3 / 2.9 ms | 250 | 222 k |
+| Bridge, day | Full | 8.3 / 8.5 ms | 2.5 / 6.5 ms | 1.7 / 2.8 ms | 315 | 762 k |
+| Bridge, day | Lite | 8.3 / 9.3 ms | 1.2 / 2.0 ms | 1.4 / 2.5 ms | 250 | 252 k |
+| Bridge, night | Full | 8.3 / 8.7 ms | 2.9 / 7.2 ms | 1.7 / 2.9 ms | 321 | 762 k |
+| Bridge, night | Lite | 8.3 / 9.3 ms | 1.2 / 2.1 ms | 1.6 / 2.7 ms | 258 | 251 k |
+
+At night, Full's p95 is 8.5 ms of GPU time. That is under a 120 Hz frame and
+half of the Full target. The same run with `--gpu=swiftshader --dpr=1` is only
+a reference: Full takes 0.85 to 1.1 s a frame and Lite 67 to 83 ms in the
+window. A software renderer also loads one model set fewer than a GPU: the
+standard set in Full, and none in Lite.
+
+Phones and weak laptops were not on hand, so these targets cover only what
+could be measured. Two guards hold the line where a GPU is not on hand:
+
+- **CI**: the browser suite's 3D window step checks the whole scene's draw calls
+  and triangles per FX tier (`FRAME_BUDGET` in `tests/browser.mjs`), not
+  wall time. A PR that needs more raises the budget and quotes the probe's
+  numbers in its body.
+- **In the page**: when Full draws the 3D view under 30 frames a second, the
+  status line offers Lite FX, once per machine. This happens when more than half
+  of 5 s of frames are over 33 ms after the first 10 s (`js/fx-watch.js`). A
+  URL `fx`, a stored FX choice or a multiplayer exercise turns it off.
 
 ## Roadmap
 
