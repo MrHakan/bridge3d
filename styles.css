@@ -9306,6 +9306,24 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .compass-field input { width: 52px; }
 .compass-now { margin: 0; color: var(--muted); }
 
+/* The open ocean and the storm watch. */
+.area-caption .tc-ocean { float: right; display: flex; gap: 5px; align-items: center; padding: 3px 4px; margin-left: 12px; cursor: pointer; }
+.tc-ocean:has(:checked) { color: var(--sheet-accent, var(--accent)); }
+#tc-body { font-size: 12px; font-variant-numeric: tabular-nums; }
+.tc-line { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.tc-rule { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 3px; }
+#tc-glass { font-size: 18px; color: var(--accent); }
+#tc-normal, #tc-status, #tc-radii { color: var(--muted); font-size: 11px; }
+#tc-body svg { width: 100%; background: var(--well); }
+#tc-body path { fill: none; stroke: var(--line-hi); }
+#tc-body text { font-size: 10px; fill: var(--muted); }
+#tc-body #tc-trace { stroke: var(--accent); stroke-width: 2; }
+#tc-body #tc-mean { stroke: var(--text); stroke-dasharray: 4 3; }
+#tc-fall[data-low="true"], #tc-reply, #tc-status[data-new="true"] { color: var(--accent); font-weight: 600; }
+#tc-reply:empty { display: none; }
+#tc-message { margin: 0; padding: 6px; background: var(--well); font: 11px/1.45 monospace; white-space: pre-wrap; }
+#tc-body button { padding: 4px 8px; }
+
 /* The sextant's telescope (js/main.js `paintSextant`): one round field; the horizon glass's right half silvered,
    the body's image in it brought down to the horizon seen through the clear half. */
 .sextant {

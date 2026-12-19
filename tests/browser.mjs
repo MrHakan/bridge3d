@@ -3953,6 +3953,62 @@ try {
     }
   });
 
+  await step('tropical cyclone watch: the glass, a SafetyNET warning, the semicircle and the 1-2-3 plot', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, `${srv.url}?area=istanbul&no3d=1&cyclone=atlantic`);
+      await ready(page);
+      assert.equal(await page.isVisible('#cyclone'), false);
+      await page.click('#btn-new');
+      await page.waitForSelector('#setup[open]');
+      await page.click('.area-card:has(input[value="istanbul"])');
+      assert.equal(await page.isVisible('[data-choice="cyclone"]'), false);
+      await page.check('#setup input[name="area"][value="ocean"]');
+      await page.click('[data-choice="cyclone"] .choice[data-value="atlantic"]');
+      assert.equal(await page.inputValue('#setup select[name="cyclone"]'), 'atlantic');
+      for (const light of ['day', 'night']) {
+        const north = light === 'day';
+        await open(page, `${srv.url}?area=ocean&seed=1&layout=window&daylight=${light}&cyclone=${north ? 'atlantic' : 'pacific'}`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => {
+          const s = bridge3d.session;
+          s.paused = true;
+          if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+        });
+        assert.match(await page.textContent('#tc-glass'), /hPa/);
+        assert.equal(await page.evaluate(() => bridge3d.session.projection.lat0 > 0), north);
+        await page.selectOption('#tc-side', 'dangerous');
+        await page.fill('#tc-brg', north ? '107' : '73');
+        await page.click('#tc-log');
+        assert.match(await page.textContent('#tc-reply'), /Logged/);
+        if (north) {
+          // Let the second warning and the first fall of the glass catch her still stopped.
+          await page.evaluate(() => {
+            const s = bridge3d.session;
+            while (s.time < 9 * 3600 && !s.result) s.step();
+          });
+          await page.waitForSelector('#tc-fall[data-low="true"]', { timeout: T(10000) });
+          assert.match(await page.textContent('#tc-warning'), /TC 02/);
+        }
+        await page.click('#tc-read');
+        assert.match(await page.innerText('#tc-message'), /64 KT[\s\S]+34 KT[\s\S]+72H/);
+        await page.evaluate(() => document.activeElement?.blur());
+        await shot(page, `cyclone-${light}.png`);
+        await page.click('#tc-plot');
+        await page.waitForFunction(() => bridge3d.ecdis.state.view.rangeNm === 768, null, { timeout: T(10000) });
+        assert.equal(await page.evaluate(() => bridge3d.session.cyclone.chart.points.length), 4);
+        await page.evaluate(() => document.activeElement?.blur());
+        await shot(page, `cyclone-plot-${light}.png`);
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        for (const row of ['side', 'bearing', 'plot']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="cyclone-${row}"]`, 'data-pass'), 'true');
+        await page.keyboard.press('Escape');
+      }
+    } finally { await page.setViewportSize(size); }
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

@@ -67,6 +67,8 @@ import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.j
 import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
 import { altAz } from './celestial.js';
+import { CYCLONE_DRILLS } from './cyclone.js';
+import { syncCyclone, bindCyclone, startCyclone, paintCyclone } from './cyclone-panel.js';
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
 import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
@@ -276,6 +278,7 @@ function buildSetup() {
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.cyclone.innerHTML = Object.entries(CYCLONE_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.identify.innerHTML = Object.entries(IDENTIFY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -320,6 +323,7 @@ function buildSetup() {
     $('[data-host-vts]', f).hidden = play !== 'host' || f.elements.hostas.value !== 'vts';
     for (const el of f.querySelectorAll('[data-exercise]')) el.hidden = play === 'join';
     for (const el of f.querySelectorAll('[data-solo]')) el.hidden = play !== 'solo';
+    syncCyclone(f, changed);
     // The VTS reports only where there is a VTS to report to.
     $('[data-vts-only]', f).hidden = play !== 'solo' || !VTS_AREAS.includes(f.elements.area.value);
     // The berthing drill only where the chart has a berth.
@@ -333,7 +337,8 @@ function buildSetup() {
     $('[data-imazu-only]', f).hidden = play === 'join' || f.elements.area.value !== 'imazu';
     // The Mediterranean's voyages: a single ship's, or a shared sea's that every ship starts on (js/net/frame.js).
     $('[data-med-only]', f).hidden = play === 'join' || f.elements.area.value !== 'med';
-    $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : AREA_LIST.find((a) => a.id === f.elements.area.value)?.brief ?? '';
+    $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : f.elements.area.value === 'ocean'
+      ? 'Deep water. Choose Tropical cyclone below for a storm watch without traffic.' : findArea(f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
   };
   f.addEventListener('change', syncDrill);
@@ -420,6 +425,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     emsteer: opts.emsteer,
     identify: opts.identify,
+    cyclone: opts.cyclone,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -446,6 +452,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startHandover(session);
   startCompass(session);
   startCelestial(session);
+  startCyclone(session);
   startTrials(session);
   startEmsteer(session);
   startIdentify(session);
@@ -515,6 +522,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   buildTelegraph();
   if (session.anchorDrillNote) status(session.anchorDrillNote, 'warning');
   else if (session.berthDrillNote) status(session.berthDrillNote, 'warning');
+  else if (session.cyclone) status(`${session.cyclone.title}: keep clear of the 34 kt winds. Up to ×72 between observations.`);
   else status(`${area.label}: ${session.berthing?.objective() ?? area.scenario.objective ?? ''}`);
   // What the bridge does from here is logged, for a rewind (js/rewind.js): a single-player run's only.
   if (!net && !session.familiarise) recordInputs(session);
@@ -866,6 +874,7 @@ function coach(s, list) {
   // A hint stays up at least 12 s before the next one replaces it.
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
+    cyclone: s.cyclone,
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
     ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, berthing: s.berthing, anchors: s.anchors, anchorBerth: s.anchorBerth,
     fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
@@ -978,6 +987,7 @@ function buildTelegraph() {
 }
 
 function bindConning() {
+  bindCyclone(app, setLayout);
   // Never a page load from the bridge team's line, whatever shows it (the words go only on a bridge with a team).
   $('#bridge-say').addEventListener('submit', (ev) => ev.preventDefault());
   app.satcPanel = createSatcPanel(document.getElementById('satc'), {
@@ -1298,7 +1308,7 @@ function bindConning() {
     if (app.session && sharedClock()) { askWarp(app.session.warpIndex > 0 ? 1 : WARPS[Math.min(1, warpLimit())]); return; }
     if (!app.session || !ownClock()) return;
     app.session.setWarp((app.session.warpIndex + 1) % (warpLimit() + 1));
-    $('#btn-warp').textContent = `×${WARPS[app.session.warpIndex]}`;
+    $('#btn-warp').textContent = `×${app.session.warps[app.session.warpIndex]}`;
   });
   for (const b of document.querySelectorAll('[data-layout-btn]')) b.addEventListener('click', () => setLayout(b.dataset.layoutBtn));
   // New session: the run (and any debrief's resume) holds while the setup is open.
@@ -1628,7 +1638,7 @@ function order(action, { fine = false, all = false } = {}) {
         if (action !== 'pause' && sharedClock()) { askWarp(action === 'warpUp' ? WARPS[Math.min(warpLimit(), s.warpIndex + 1)] : 1); break; }
         if (!ownClock()) { status('Pause and time warp are the instructor\'s in a multiplayer exercise.', 'warning'); break; }
         if (action === 'pause') { pause(!s.paused); break; }
-        s.setWarp(Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1))); $('#btn-warp').textContent = `×${WARPS[s.warpIndex]}`; break;
+        s.setWarp(Math.min(warpLimit(), s.warpIndex + (action === 'warpUp' ? 1 : -1))); $('#btn-warp').textContent = `×${s.warps[s.warpIndex]}`; break;
       case 'layoutBridge': setLayout('bridge'); break;
       case 'layoutEcdis': setLayout('ecdis'); break;
       case 'layoutRadar': setLayout('radar'); break;
@@ -3343,7 +3353,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'cyclone']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3352,6 +3362,7 @@ function linkOptions(params, area) {
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
     if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
+    if (name === 'cyclone' && v !== 'off' && area !== 'ocean') { ignored.push(`cyclone=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -3390,7 +3401,7 @@ function showWarpAsk(a) {
 /** The fastest time warp (an index of WARPS): the link's, for the host of a multiplayer exercise. */
 const warpLimit = () => {
   const link = app.net?.host ?? app.net?.station;
-  return link?.maxWarp && app.net.session === app.session ? link.maxWarp() : WARPS.length - 1;
+  return link?.maxWarp && app.net.session === app.session ? link.maxWarp() : (app.session?.warps ?? WARPS).length - 1;
 };
 
 /** The conditions the host sends its stations (codec SETUP_CHOICES), from the setup form. */
@@ -3447,7 +3458,7 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' },
+    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', cyclone: 'off' },
     want: { ship: data.ship, loading: data.loading, name: data.name ?? '' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
@@ -3543,6 +3554,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
+    cyclone: 'off',
     ship: seat.ship, loading: seat.loading, mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
@@ -4304,7 +4316,7 @@ function paintInstructor(force = false, now = performance.now()) {
   // The exercise's time is the world's: it runs on after her own run is over.
   $('#ov-time').textContent = clock(run ? host.world?.time ?? s?.time ?? 0 : 0);
   $('#ov-clock-state').textContent = !run ? 'Muster: Start exercise when the ships are in.' : ended ? 'Exercise ended.'
-    : mineOver ? 'Your run is over: the world runs on.' : s?.paused ? 'Paused.' : `Time warp ×${WARPS[s?.warpIndex ?? 0]}.`;
+    : mineOver ? 'Your run is over: the world runs on.' : s?.paused ? 'Paused.' : `Time warp ×${s?.warps[s.warpIndex] ?? 1}.`;
   const clockOff = !run || ended || mineOver;
   for (const b of document.querySelectorAll('[data-ov]')) b.disabled = clockOff;
   const pb = $('[data-ov="pause"]');
@@ -4886,7 +4898,7 @@ function playFog(s) {
   if (f.soundsTotal === app.fogCursor) return;
   const n = Math.min(f.sounds.length, f.soundsTotal - app.fogCursor);
   app.fogCursor = f.soundsTotal;
-  const warp = WARPS[s.warpIndex];
+  const warp = s.warps[s.warpIndex];
   if (warp > 2) return;
   for (let i = f.sounds.length - n; i < f.sounds.length; i++) app.fogSound.play(f.sounds[i], Math.max(0, (f.sounds[i].at - s.time) / warp));
 }
@@ -5032,6 +5044,7 @@ function updateConning(s, list) {
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   paintBino(sen.hdg);
+  if (s.cyclone) paintCyclone(s);
   paintCelestial(s);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
@@ -5047,7 +5060,7 @@ function updateConning(s, list) {
   for (const b of $$('#fog-prog [data-fog]')) b.setAttribute('aria-pressed', String(b.dataset.fog === s.fog.programme));
   updateSoundRx(s);
   set('sim-time', clock(s.time));
-  set('btn-warp', `×${WARPS[s.warpIndex]}`);
+  set('btn-warp', `×${s.warps[s.warpIndex]}`);
   for (const b of $$('#telegraph [data-order]')) b.setAttribute('aria-pressed', String(Number(b.dataset.order) === s.own.telegraph));
   app.lever?.sync();
   const helm = $('#helm');

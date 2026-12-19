@@ -225,15 +225,15 @@ function basinPlan(r, basin, drill) {
  * @param {() => number} [o.clock] the run's time (s)
  * @param {object|null} [o.basin] in the Mediterranean basin, its EGC traffic's MRCC, waters and positions (basinPlan)
  */
-export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0, over = () => false, identity = {}, basin = null }) {
+export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, record = null, clock = () => 0, over = () => false, identity = {}, basin = null, cyclone = null }) {
   const rng = mulberry32((seed ^ 0x5a7) >>> 0);
   const id = satcIdentity(seed, identity);
-  const date = satcDate(seed);
+  const date = cyclone ? cyclone.date.toISOString().slice(2, 10).split('-').reverse().join('/') : satcDate(seed);
   const view = regionsFrom(at.lat, at.lon);
   // Set up: logged in to the best region. The drill: still logged in to the region the last
   // passage used, now out of view (the one nearest the horizon).
   const start = drill ? view.find((r) => r.elevation < SATC_GUIDE.minElevationDeg) ?? view[view.length - 1] : view[0];
-  const plan = egcPlan(at.lat, at.lon, { drill, seed, basin });
+  const plan = cyclone ? { list: cyclone.warnings } : egcPlan(at.lat, at.lon, { drill, seed, basin });
   const sat = {
     drill: !!drill, id, plan,
     region: start.id, les: lesId(start.id, SATC_STATIONS[0].code),
@@ -422,7 +422,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     if (sat.sync) {
       sat.egcClock += dt;
       const next = plan.list[sat.egcNext];
-      if (next && sat.egcClock >= next.at) {
+      if (next && (cyclone ? clock() : sat.egcClock) >= next.at) {
         sat.egc.push({ ...next, uid: `egc${sat.egcNext}`, region: r.id, at: clock(), utc: hhmm(sat.utc()), readAt: null, ackAt: null });
         sat.egcNext++;
         if (next.priority === 'distress') record?.event(clock(), 'warning', `Inmarsat-C: EGC distress relay from ${next.from}.`);
@@ -465,6 +465,7 @@ export function createSatC({ seed = 1, at, drill = false, utc0 = 9.5 * 3600, rec
     return Math.hypot(dn, de) <= SATC_GUIDE.posrepNm;
   }
   sat.posrepRight = posrepRight;
+  if (cyclone) step(0, sat.nav);
   return sat;
 }
 

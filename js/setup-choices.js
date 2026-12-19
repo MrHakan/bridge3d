@@ -24,6 +24,7 @@ export const SHORT = Object.freeze({
   'ais:required': 'AIS', 'ais:none': 'Radar only',
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
   'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test', 'handover:on': 'Take over', 'compass:sun': 'Sun', 'celestial:sun': 'Sun', 'celestial:stars': 'Stars',
+  'cyclone:atlantic': 'Atlantic', 'cyclone:pacific': 'Pacific',
   'trials:on': 'Trials',
   'emsteer:drill': 'Drill',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',

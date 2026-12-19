@@ -2115,7 +2115,16 @@ export async function createView3d({ host, entries, lite = false, models: models
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     // The sea from the wind (js/sea-waves.js): the water, her motion, the floats and the spray ride it.
-    setSeaWaves(spectrumWaves(seaSpectrum({ windKn: session.sea.windKn, windFrom: session.own.env?.windFrom ?? 0 }), session.sea.chop));
+    const spectrum = seaSpectrum({ windKn: session.sea.windKn, windFrom: session.own.env?.windFrom ?? 0 });
+    const swell = session.cyclone?.now.swell;
+    if (swell) {
+      // Reserve one band for the swell, also in Lite. Redistribute the four equal wind-sea
+      // energies over three bands. Deep water: L = gT²/2π. The swell height is crest to trough.
+      for (let i = 1; i < spectrum.length; i++) spectrum[i].amp *= Math.sqrt(4 / 3);
+      spectrum[0] = { east: Math.sin(swell.from * RAD), north: Math.cos(swell.from * RAD),
+        amp: swell.height / 2, len: 9.81 * swell.period ** 2 / (2 * Math.PI) };
+    }
+    setSeaWaves(spectrumWaves(spectrum, session.sea.chop));
     if (waterUniforms?.uWaves) syncWaveVectors(waterUniforms.uWaves.value);
     scene.setHaze?.(session.vis.haze ?? 0);
     scene.setClouds?.(rainClouds(session.sea.clouds, rain));

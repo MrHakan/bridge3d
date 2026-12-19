@@ -69,6 +69,9 @@ export const CHOICE_ICONS = Object.freeze({
   'handover:on': '<circle cx="7" cy="6" r="2.5"/><circle cx="17" cy="6" r="2.5"/><path d="M3 20v-5a4 4 0 0 1 8 0v5"/><path d="M13 20v-5a4 4 0 0 1 8 0v5"/><path d="M10 12h4v4h-4z"/>',
   // The compass error by the sun: the sun over a compass card's lubber line.
   'compass:sun': '<circle cx="12" cy="14" r="7"/><path d="M12 7v3M12 18v3M5 14h3M16 14h3"/><circle cx="18" cy="5" r="2"/><path d="M18 1v1M22 5h-1M15 5h-1M18 9V8"/>',
+  // The two circulations, seen from above.
+  'cyclone:atlantic': '<circle cx="12" cy="12" r="3"/><path d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
+  'cyclone:pacific': '<circle cx="12" cy="12" r="3"/><path transform="translate(24 0) scale(-1 1)" d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
   // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
   'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
   'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',

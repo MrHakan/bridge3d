@@ -171,7 +171,7 @@ are lengthened to 30 m, their height kept.
 | T | Take the bearing of the window's centre |
 | F1 or ? | Keys sheet |
 | Space | Pause |
-| [ ] | Time warp ×1 – ×16 |
+| [ ] | Time warp ×1 – ×16 (×72 in the tropical cyclone drill) |
 | Q E | Look 15° left / right |
 | B | Binoculars |
 | . | Identify the vessel in the middle of the binoculars (the Identify drill) |
@@ -895,6 +895,50 @@ error (within 0.3′), the sights and the fix (within 2 miles of her).
 ![Three star sights worked and the fix plotted on the ECDIS, dead reckoning from it](docs/readme/celestial-fix.webp)
 
 ![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
+
+## Tropical cyclone
+
+Choose **Open ocean** by the area map, then **Tropical cyclone: North Atlantic** or **South Pacific** in the
+setup (or `?area=ocean&cyclone=atlantic` / `&cyclone=pacific` in a link; solo, on the open ocean only, not
+with another drill's panel). She lies stopped at 18°N 51°W, east of the Caribbean, or at 18°S 157°E in the
+Coral Sea, about a day's run ahead of a 950 hPa storm moving west at 12 knots that recurves towards the pole.
+The seed puts her in the dangerous semicircle, the navigable one or in the path. There is no traffic.
+
+![The storm watch panel: the glass against normal for the hour, the barograph, the wind's shift, the swell and the regional warning centre's warning](docs/readme/cyclone.webp)
+
+- **The signs.** The **Tropical cyclone** panel gives the glass and a twelve-hour barograph against the
+  normal for the hour (the tropics' twice-daily pressure tide), and says so when the glass is 3 hPa below
+  normal (suspect a storm) and 5 hPa below (consider avoiding action). The true wind and its shift in the
+  last three hours, a long low swell from where the storm was, and the sky: cirrus, altostratus, broken
+  cumulus, then scud in driving rain.
+- **The warnings.** Every six hours the regional warning centre's warning comes in on Inmarsat-C SafetyNET
+  (a copy at the NAVTEX receiver): the centre and its pressure, the movement, the strongest wind, the radii
+  of 64, 50 and 34 kt winds by quadrant, and the forecast positions at 24, 48 and 72 hours.
+- **At relief.** From the wind's shift while she lay stopped, name the semicircle (in the north a veering
+  wind puts her in the dangerous semicircle, backing in the navigable one, steady in the path; the other
+  way round in the south) and give the bearing of the centre: facing the wind, about 110° to the right in
+  the north, to the left in the south. **Log** it.
+- **The plot.** **Plot on ECDIS** draws the warning's track and its danger area by the mariner's 1-2-3 rule:
+  the largest 34 kt radius at each forecast position, plus 100, 200 and 300 miles at 24, 48 and 72 hours,
+  the circles joined by their tangents. A new warning asks for a new plot.
+- **The action.** In the dangerous semicircle, all available speed with the wind 10–45° on the starboard
+  bow (port bow in the south), turning as it veers (backs); in the path or the navigable semicircle, the
+  wind well on the starboard (port) quarter. Keep out of the 34 kt winds.
+
+The storm's wind and pressure are Holland's (1980) profile in gradient balance, turned 20° in towards the
+centre and with the storm's own speed added on its right (left) side; its wind, sea and rain are the run's,
+so the radar's sea and rain clutter, her motion and the 3D sea follow them, with the swell in the 3D sea.
+Time warp goes to ×72: the 30 hours of the watch take 25 minutes. The debrief gives the closest approach to
+the centre, the strongest wind and sea met, the time inside the 34 kt winds, the semicircle and the centre's
+bearing at relief (within 10°), the plot, and the avoiding course held ten minutes at full ahead before the
+34 kt winds reached her.
+
+Sources: The Mariner's Handbook (NP 100, 8th edition), chapter 5, the precursory signs and avoiding tropical
+storms; the National Hurricane Center's Marine Safety page (the 34 kt rule and the 1-2-3 rule); its
+forecast errors are the 1980s', now over 60% smaller, so the rule over-warns (Mariners Weather Log, August
+2016); G. J. Holland (1980), *An Analytic Model of the Wind and Pressure Profiles in Hurricanes*; the
+StormR package's model notes for the inflow angle and Chen's (1994) forward-speed taper. The storms,
+their tracks and their warnings are the exercise's, not observations or forecasts.
 
 ## Identify the vessels you see
 
@@ -1821,7 +1865,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands.
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
 
 ## License
 
