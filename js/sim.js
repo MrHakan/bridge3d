@@ -38,6 +38,7 @@ import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
 import { createSarDrill } from './sar-drill.js';
 import { createPilot } from './pilot.js';
+import { createHeli, HELI_OPTIONS, rendezvous } from './heli.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
@@ -92,7 +93,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', handover: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', handover: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', hull: 'steering' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -217,6 +218,9 @@ export function createSession(area, opts = {}) {
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   if (!Object.hasOwn(HULL_MODELS, o.hull)) o.hull = SESSION_DEFAULTS.hull;
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
+  const heli = !o.net && !o.familiarise && o.heli === 'drill';
+  if (heli) Object.assign(o, HELI_OPTIONS);
+  else o.heli = 'off';
   const dwr = !o.net && area.id === 'dover' && o.dwr === 'drill';
   if (dwr) {
     Object.assign(o, DWR_OPTIONS);
@@ -264,12 +268,12 @@ export function createSession(area, opts = {}) {
   } else if (berthDrill) berthNote = `No berth on the ${area.label} chart. No berthing drill in this run.`;
   if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off', handover: 'off' });
   // The steering gear test (js/steer-test.js): solo, and she lies stopped for it.
-  const steerDrill = o.steer === 'test' && !net && !o.familiarise;
+  const steerDrill = o.steer === 'test' && !heli && !net && !o.familiarise;
   // Taking over the watch (js/handover.js): solo, under way; her start is as handed over, but for the one
   // thing that may not agree.
-  const handover = createHandover({ drill: o.handover === 'on' && !steerDrill && !net && !o.familiarise, night: o.daylight === 'night', rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
+  const handover = createHandover({ drill: o.handover === 'on' && !steerDrill && !heli && !net && !o.familiarise, night: o.daylight === 'night', rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
   const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
-  const own = createOwnShip(spec, steerDrill ? { ...start, telegraph: 0 } : handover.start(start));
+  const own = createOwnShip(spec, steerDrill ? { ...start, telegraph: 0 } : heli ? { ...start, telegraph: 2 } : handover.start(start));
   own.id = -1;
   own.status = dwr ? 'cbd' : 'underway';
   if (dwr) own.underwayStatus = own.status;
@@ -294,6 +298,7 @@ export function createSession(area, opts = {}) {
     depthAt: seabed,
     isLand: (e, n) => scenario.isLand(e, n)
   };
+  const rv = heli ? rendezvous(own, area) : null;
   const windOn = scenario.leeway !== false;
   const windage = createWindage(spec, keel);
   // Her hull model (HULL_MODELS); `trial` makes a fresh one for a trial on a copy of her (the poster, the
@@ -668,6 +673,7 @@ export function createSession(area, opts = {}) {
     areaId: area.id, mode: o.vts === 'reports' && !s.familiarise ? 'reports' : 'off', at: { lat: lat0, lon: lon0 }, dsc: s.dsc, seed,
     record: s.familiarise ? null : s.record, clock: () => s.time, over: () => !!s.result
   });
+  if (rv) s.heli = createHeli(s, rv);
   // Pilot boarding: the pilot boat comes out to her (the drill) and calls on the channel her set is on.
   // The boat finds its way through water this deep (m) and more, this far (m) off land and shallows.
   const boatWet = (e, n) => !scenario.isLand(e, n) && seabed(e, n) < -PILOT_BOAT_DEPTH_M;
@@ -942,6 +948,8 @@ export function createSession(area, opts = {}) {
     if (mob) return finish(mob.kind, mob.text);
     const sar = s.sarDrill.step(dt, s.time);
     if (sar) return finish(sar.kind, sar.text);
+    const lift = s.heli?.step(dt);
+    if (lift) return finish(lift.kind, lift.text);
     // The anchoring drill: over once the anchor has held for the guide's time, or when one is lost; not
     // while someone is in the water.
     if (s.anchorBerth && s.mob.state !== 'overboard') {
@@ -957,7 +965,7 @@ export function createSession(area, opts = {}) {
       if (end) return finish(end.kind, end.text);
     }
     // (`passage`: her run ended by the passage made, not by a person recovered or an anchor brought up.)
-    if (s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && !s.berthing && s.sarDrill.state === 'off' && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
+    if (!s.heli && s.mob.state === 'idle' && !s.mob.drill && !s.anchorBerth && !s.berthing && s.sarDrill.state === 'off' && scenario.done(own)) { const r = finish('success', `${area.label}: transit complete.`); if (r) r.passage = true; }
     return null;
   }
 
@@ -1133,6 +1141,7 @@ export function createSession(area, opts = {}) {
     // before the first position is touched.
     if (![T.sx, T.sy, T.tx, T.ty].every(Number.isFinite)) return null;
     const seen = new WeakSet();
+    if (s.heli) shiftDeep(s.heli.rv, T, seen);
     // A multiplayer host's world besides (js/net/world.js `rebaseRoots`): the seats' ships and starts.
     for (const root of [own, traffic.ships, s.track, s.plots, ais.targets, tt.tracks, s.mob, s.pilot, s.anchors, s.navtex.hazard, s.anchorBerth, s.flotsam, aisSarts.units, s.sarDrill, ...(net?.rebaseRoots?.() ?? [])]) shiftDeep(root, T, seen);
     s.record.shift(T, seen);

@@ -13,6 +13,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 /** The button's caption: the label up to its first colon or dash, kept short. */
 export const SHORT = Object.freeze({
+  'heli:drill': 'MEDEVAC',
   'density:light': 'Light', 'density:moderate': 'Moderate', 'density:heavy': 'Heavy',
   'visibility:clear': 'Clear', 'visibility:haze': 'Haze', 'visibility:fog': 'Fog', 'visibility:bank': 'Bank',
   'sea:calm': 'Calm', 'sea:moderate': 'Moderate', 'sea:rough': 'Rough',
