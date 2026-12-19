@@ -64,6 +64,7 @@ import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
+import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -268,6 +269,7 @@ function buildSetup() {
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -392,9 +394,11 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
   const sarSc = !net && SAR_SCENARIOS[opts.sar];
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
+  // The compass error by the sun wants the sun: a clear day (js/compass-error.js).
+  if (!net && !opts.familiarise && opts.compass === 'sun') opts = { ...opts, daylight: 'day', visibility: 'clear', precip: 'none' };
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -419,6 +423,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
+  startCompass(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -984,6 +989,36 @@ function bindConning() {
   $('#steer-mode').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-steer]');
     if (b) steerMode(b.dataset.steer);
+  });
+  // The compass error: the sun's bearing taken, the error entered in the book, the gyro's correction set.
+  $('#compass').addEventListener('click', (ev) => {
+    const s = app.session, c = s?.compass, b = ev.target.closest('[data-compass]');
+    if (!b || !c?.drill || s.result) return;
+    const what = b.dataset.compass;
+    if (what === 'fold') {
+      const open = $('#compass-body').hidden;
+      $('#compass-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'obs') {
+      const [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+      const o = c.observe(s.time, { utc0: s.utc0, lat, lon, gyroErr: s.own.gyroErr ?? 0 });
+      if (!o.why) s.record.event(s.time, 'note', `Azimuth: ${observationLine(o)}`);
+      else status(o.why);
+    } else if (what === 'book') {
+      const v = Number($('#compass-err').value);
+      if (!(v >= 0) || !c.enter(s.time, $('#compass-hl').value === 'high' ? v : -v)) { status(c.obs.length ? 'Enter the error in degrees' : "Take the sun's bearing first"); return; }
+      s.record.event(s.time, 'note', `Compass error book: ${errorWords(c.book.at(-1).error)}.`);
+    } else if (what === 'corr') {
+      const v = Number($('#compass-corr').value);
+      if (!(v >= 0)) { status('Enter the correction in degrees'); return; }
+      c.setCorr($('#compass-corr-hl').value === 'high' ? v : -v);
+      s.faults.setGyro(c.err, c.corr);
+      s.record.event(s.time, 'note', `Gyro correction set: ${errorWords(c.corr)}.`);
+    }
+    paintCompass(s);
   });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
@@ -2009,6 +2044,36 @@ function bindRadar() {
   syncRadarButtons();
 }
 
+/** The compass error panel at a run's start. */
+function startCompass(s) {
+  const c = s.compass, on = !!c?.drill;
+  $('#compass').hidden = !on;
+  if (!on) return;
+  $('#compass-body').hidden = false;
+  const fold = $('#compass [data-compass="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#compass-err').value = '';
+  $('#compass-corr').value = '0.0';
+  paintCompass(s);
+}
+
+/** The bearings taken, the book and the correction on the gyro. */
+function paintCompass(s) {
+  const c = s.compass;
+  if (!c?.drill) return;
+  const fill = (list, lines) => {
+    for (let i = list.childElementCount; i < lines.length; i++) {
+      const li = document.createElement('li');
+      li.textContent = lines[i];
+      list.append(li);
+    }
+  };
+  fill($('#compass-obs'), c.obs.map(observationLine));
+  fill($('#compass-book'), c.book.map((b) => `Book: ${errorWords(b.error)} (sun ${b.obs.gyro.toFixed(1)}° by gyro, ${b.obs.az.toFixed(1)}° true)`));
+  $('#compass-now').textContent = `Gyro correction ${errorWords(c.corr)}.`;
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -2686,7 +2751,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }

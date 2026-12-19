@@ -82,6 +82,7 @@ const APP_SHELL = [
   './js/sounder.js',
   './js/steer-test.js',
   './js/handover.js',
+  './js/compass-error.js',
   './js/start-chart.js',
   './js/setup-choices.js',
   './js/setup-icons.js',

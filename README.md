@@ -841,6 +841,28 @@ training trend, not validated manoeuvring data. The conning display shows h/T an
 beside the UKC: deep (over 3), medium deep (1.5 to 3), shallow (1.2 to 1.5) and very shallow
 (under 1.2).
 
+## Compass error by the sun
+
+Choose **Compass error: On** in the setup (or `&compass=sun` in a link;
+solo only). Her gyro has a steady error, a few tenths to 3°, HIGH or LOW,
+that the autopilot and every repeater carry. The run starts on a clear day
+with the sun 12–24° up, morning or afternoon, for the exercise's date and
+her position.
+
+- **Sun's bearing.** The bearing on the gyro repeater's azimuth circle, to
+  0.1°, with the UTC and the sun's true azimuth and altitude (as from the
+  almanac or the ECDIS). The 3D sun stands where it is: its azimuth and
+  height from the date, the time and her position.
+- **The book.** The error is the gyro bearing less the true: HIGH when the
+  gyro reads more. Enter it in the compass error book.
+- **Gyro correction.** Set it: her heading, the autopilot's and every
+  repeater's come right, and on the autopilot she comes round by the error.
+
+The debrief grades the error found (within 0.3°, HIGH or LOW right), the
+check within 15 minutes, and the gyro left within 0.2° of true. The sun is
+NOAA's low-precision solar position, well under 0.01° in azimuth;
+refraction lifts the sun but does not move its azimuth.
+
 ## Taking over the watch
 
 Choose **Watch handover: On** in the setup (or `&handover=on` in a link;
@@ -1556,6 +1578,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/blind.js` | The blind replay file: the run with names and scores taken out, and read back (no DOM) |
 | `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed, a wandering gyro; the steering pumps; the ECDIS position (no DOM) |
+| `js/compass-error.js` | The compass error by the sun's azimuth: the sun from the date, the time and her position, the gyro's steady error, the bearings, the compass error book, the correction and the debrief rows (no DOM) |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
@@ -1642,6 +1665,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands.
 
 ## License
 

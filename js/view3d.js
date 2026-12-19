@@ -116,6 +116,32 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (u.uOpacity && u.uSize && !starsMesh) starsMesh = child;
     if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
   }
+  // The sun where it is, in the compass error drill (js/compass-error.js): from the date, the run's UTC and
+  // her position, once a second; otherwise colreg3d's fixed sun.
+  const sunLight = scene.scene.children.find((c) => c.isDirectionalLight) ?? null;
+  const SUN_FIXED = skyUniforms?.uSunDir.value.clone() ?? null;
+  const sunNow = new THREE.Vector3();
+  let sunPlacedAt = -Infinity, sunMoved = false;
+  function aimSun(dir) {
+    skyUniforms?.uSunDir.value.copy(dir);
+    waterUniforms?.uSunDir?.value.copy(dir);
+    sunLight?.position.copy(dir).multiplyScalar(600);
+  }
+  function placeSun(elapsed) {
+    const c = session?.compass;
+    if (!c?.drill || !session.projection) {
+      if (sunMoved && SUN_FIXED) { aimSun(SUN_FIXED); sunMoved = false; }
+      return;
+    }
+    if (elapsed - sunPlacedAt < 1) return;
+    sunPlacedAt = elapsed;
+    const [lat, lon] = session.projection.toLatLon(session.own.e, session.own.n);
+    const p = c.sunAt(session.time, session.utc0, lat, lon), ca = Math.cos(p.alt * RAD);
+    // The scene's x runs west and its z north (worldX, worldZ).
+    sunNow.set(-Math.sin(p.az * RAD) * ca, Math.sin(p.alt * RAD), Math.cos(p.az * RAD) * ca);
+    aimSun(sunNow);
+    sunMoved = true;
+  }
   const VOYAGE_FAR = camera.far;
   const VOYAGE_SKY_SCALE = skyMesh?.scale.x ?? 11;
   let horizonRangeOn = false;
@@ -1246,6 +1272,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       updateMedAtmosphere(session.own.e, session.own.n);
     }
     applyAreaAtmosphere(dayMix);
+    placeSun(f.elapsed);
     const isMed = worldArea?.id === 'med';
     const medVisFactor = isMed ? horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0) : 0;
     const medVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 130000;

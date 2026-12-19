@@ -3458,6 +3458,31 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step("compass error: the sun's bearing, the error in the book, the gyro corrected and the debrief rows", async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&compass=sun`);
+    await ready(page);
+    assert.equal(await page.isVisible('#compass'), true);
+    await page.click('#compass [data-compass="obs"]');
+    await page.waitForSelector('#compass-obs li');
+    const line = await page.textContent('#compass-obs li');
+    const m = line.match(/the sun by the gyro (\d{3}\.\d)°, its true azimuth (\d{3}\.\d)°/);
+    assert.ok(m, line);
+    const err = Math.round((((Number(m[1]) - Number(m[2]) + 540) % 360) - 180) * 10) / 10;
+    await page.fill('#compass-err', Math.abs(err).toFixed(1));
+    await page.selectOption('#compass-hl', err > 0 ? 'high' : 'low');
+    await page.click('#compass [data-compass="book"]');
+    await page.waitForSelector('#compass-book li');
+    assert.match(await page.textContent('#compass-book li'), new RegExp(`^Book: ${Math.abs(err).toFixed(1).replace('.', '\\.')}° ${err > 0 ? 'HIGH' : 'LOW'}`));
+    await page.fill('#compass-corr', Math.abs(err).toFixed(1));
+    await page.selectOption('#compass-corr-hl', err > 0 ? 'high' : 'low');
+    await page.click('#compass [data-compass="corr"]');
+    assert.ok(Math.abs(await page.evaluate(() => bridge3d.session.own.gyroErr)) <= 0.11);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['compass-found', 'compass-time', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);
