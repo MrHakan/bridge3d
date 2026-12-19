@@ -3328,6 +3328,28 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('steering gear test: the setup drill from a link, the pumps, the steering gear room and the report', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&steer=test`);
+    await ready(page);
+    assert.equal(await page.isVisible('#steer-gear'), true);
+    assert.deepEqual(await page.evaluate(() => [bridge3d.session.own.speed, bridge3d.session.steerTest.drill]), [0, true]);
+    assert.match(await page.textContent('#steer-test-line'), /^Pump 1 alone — · Pump 2 alone — · Both pumps —\. Still to do:/);
+    // Pump 2 stopped: the button and the gear.
+    await page.click('#steer-gear [data-pump="1"]');
+    await page.waitForFunction(() => document.querySelector('#steer-gear [data-pump="1"]').getAttribute('aria-pressed') === 'false');
+    assert.deepEqual(await page.evaluate(() => bridge3d.session.faults.pumps), [true, false]);
+    await page.click('#steer-gear [data-sg="call"]');
+    assert.match(await page.evaluate(() => bridge3d.session.steerTest.report), /^Steering gear room: rudder midships by the local indicator, pump 1 running\./);
+    // No report before the three runs are timed; then one, kept.
+    assert.equal(await page.isDisabled('#steer-gear [data-sg="ready"]'), true);
+    await page.evaluate(() => Object.assign(bridge3d.session.steerTest.runs, { p1: 54, p2: 90, both: 33 }));
+    await page.waitForFunction(() => !document.querySelector('#steer-gear [data-sg="slow2"]').disabled);
+    await page.click('#steer-gear [data-sg="slow2"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.steerTest.verdict), 'slow2');
+    await page.waitForFunction(() => document.querySelector('#steer-gear [data-sg="ready"]').disabled);
+    assert.match(await page.textContent('#steer-test-line'), /^Reported: Pump 2 slow\./);
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

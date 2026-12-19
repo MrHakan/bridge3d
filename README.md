@@ -792,6 +792,30 @@ training trend, not validated manoeuvring data. The conning display shows h/T an
 beside the UKC: deep (over 3), medium deep (1.5 to 3), shallow (1.2 to 1.5) and very shallow
 (under 1.2).
 
+## Steering gear test
+
+SOLAS V/26 asks for the steering gear to be checked and tested within 12 hours
+before departure. Choose **Steering gear test: On** in the setup (or
+`&steer=test` in a link; solo only): she lies stopped, and the conning panel
+gets the steering gear's controls under the helm.
+
+- **Pumps.** **P1** and **P2** start and stop the two steering pumps. With one
+  the rudder moves at half its rate; with none it stays where it is.
+- **The runs.** With pump 1 alone, pump 2 alone and both, put the rudder hard
+  over and across to 30° the other side. Each run is timed from the moment the
+  rudder leaves 35°. SOLAS II-1/29.3.2 gives the main steering gear 28 s from
+  35° on one side to 30° on the other.
+- **Controls.** Move the rudder 10° each way in **NFU**, and let the autopilot
+  move it.
+- **SG ROOM** calls the steering gear room. It answers with the rudder by its
+  local indicator and the pumps running.
+- **Report.** Once the three runs are timed, report the result to the master:
+  **Ready for sea**, **Pump 1 slow** or **Pump 2 slow**. One run in two has a
+  pump at 60 % of its rate, and only the timings show which.
+
+The debrief grades the runs, the controls, the call and whether the report
+matches the gear. The slow pump's figure is this exercise's.
+
 ## Echo sounder
 
 **Sounder** in the app bar (key U), or a click on the conning panel's
@@ -1456,7 +1480,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/vdr.js` | The run's VDR record (JSON) and bell book (text) for the debrief's exports (no DOM) |
 | `js/blind.js` | The blind replay file: the run with names and scores taken out, and read back (no DOM) |
 | `js/blind-viewer.js` | The blind replay viewer opened from New session |
-| `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed; the ECDIS position (no DOM) |
+| `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed, a wandering gyro; the steering pumps; the ECDIS position (no DOM) |
+| `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |

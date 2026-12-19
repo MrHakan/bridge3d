@@ -59,6 +59,7 @@ import { chartAt } from './net/frame.js';
 import { REGION_GUIDE } from './net/regions.js';
 import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
+import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -261,6 +262,7 @@ function buildSetup() {
   f.elements.navtex.innerHTML = Object.entries(NAVTEX_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.dsc.innerHTML = Object.entries(DSC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -385,7 +387,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -404,6 +406,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#btn-tugs').setAttribute('aria-pressed', 'false');
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
+  $('#steer-gear').hidden = !session.steerTest?.drill;
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -969,6 +972,25 @@ function bindConning() {
   $('#steer-mode').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-steer]');
     if (b) steerMode(b.dataset.steer);
+  });
+  // The steering gear test: a pump started or stopped, the steering gear room called, the result reported.
+  $('#steer-gear').addEventListener('click', (ev) => {
+    const s = app.session, t = s?.steerTest, b = ev.target.closest('[data-pump], [data-sg]');
+    if (!b || !t?.drill || s.result) return;
+    const fl = s.faults, own = s.own;
+    if (b.dataset.pump) {
+      const i = Number(b.dataset.pump);
+      fl.setPump(i, !fl.pumps[i]);
+      s.record.event(s.time, 'note', `Steering pump ${i + 1} ${fl.pumps[i] ? 'started' : 'stopped'}.`);
+    } else if (b.dataset.sg === 'call') {
+      const said = t.call(s.time, { rudder: own.rudder ?? 0, pumps: fl.pumps });
+      s.record.event(s.time, 'note', said);
+      status(said);
+    } else if (t.decide(s.time, b.dataset.sg)) {
+      s.record.event(s.time, 'note', `Steering gear test reported to the master: ${STEER_VERDICTS[t.verdict].toLowerCase()}.`);
+      status(`Steering gear test: ${STEER_VERDICTS[t.verdict]}, reported to the master`);
+    }
+    readoutClock = 0;
   });
   $('#fog-prog').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-fog]');
@@ -2565,7 +2587,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'steer', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3913,6 +3935,15 @@ function updateConning(s, list) {
     : st.mode === 'nfu' ? `NFU${st.tiller < 0 ? ' ◀' : st.tiller > 0 ? ' ▶' : ''}`
     : `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
   for (const b of $$('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
+  const sgt = s.steerTest;
+  if (sgt?.drill) {
+    for (const b of $$('#steer-gear [data-pump]')) b.setAttribute('aria-pressed', String(s.faults.pumps[Number(b.dataset.pump)]));
+    set('steer-test-line', sgt.verdict ? `Reported: ${STEER_VERDICTS[sgt.verdict]}. ${steerTestLine(sgt)}` : steerTestLine(sgt));
+    for (const b of $$('#steer-gear [data-sg]:not([data-sg="call"])')) {
+      b.disabled = !sgt.timed || !!sgt.verdict;
+      b.setAttribute('aria-pressed', String(sgt.verdict === b.dataset.sg));
+    }
+  }
   const auto = st.mode === 'auto';
   if ($('#autopilot').hidden === auto) { $('#autopilot').hidden = !auto; $('#helm-steps').hidden = auto; }
   $('#helm').disabled = st.mode === 'nfu' || app.phase === 'ended';
