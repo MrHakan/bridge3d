@@ -3632,6 +3632,80 @@ try {
     }
   });
 
+  await step('emergency steering: the bridge loses its steering, a man aft on local control, orders by telephone, bridge control again and the debrief rows', async () => {
+    await open(page, `${srv.url}?area=imazu&drill=1&seed=7&no3d=1&emsteer=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#emsteer'), true);
+    // Runs her on (paused, at full speed) until the drill reaches `what`, or `max` seconds.
+    const run = (what, max) => page.evaluate(([w, m]) => {
+      const s = bridge3d.session, e = s.emsteer, end = s.time + m, o = e.orders.at(-1);
+      const done = { failed: () => e.failedAt !== null, local: () => e.localAt !== null, restored: () => e.restoredAt !== null, bridge: () => e.bridgeAt !== null,
+        heard: () => o.repeatAt !== null || (o.line !== 'ok' && s.time >= o.at + 6), reported: () => o.reportAt !== null }[w];
+      s.paused = true;
+      while (!s.result && s.time < end && !done()) s.step();
+      s.paused = false;
+      return s.result?.text ?? (done() ? null : `not ${w} by ${s.time}`);
+    }, [what, max]);
+    const said = (text) => page.waitForFunction((t) => [...document.querySelectorAll('#emsteer-phone li')].some((li) => li.textContent.endsWith(t)), text, { timeout: T(10000) });
+    // An order by telephone, given again until it is repeated back (the line loses one now and then).
+    const give = async (id, course = null) => {
+      await page.selectOption('#emsteer-order', id);
+      if (course !== null) await page.fill('#emsteer-course', String(course));
+      for (let i = 0; i < 5; i++) {
+        await page.click('#emsteer [data-emsteer="order"]');
+        assert.equal(await run('heard', 10), null);
+        if (await page.evaluate(() => bridge3d.session.emsteer.orders.at(-1).repeatAt !== null)) return;
+      }
+      assert.fail(`${id} never repeated back`);
+    };
+    assert.equal(await run('failed', 600), null);
+    await page.waitForFunction(() => !document.querySelector('#emsteer [data-emsteer="send"]').disabled, null, { timeout: T(5000) });
+    assert.match(await page.textContent('#emsteer-next'), /^The bridge has lost its steering: note the time/);
+    for (const b of ['note', 'announce', 'other', 'send']) await page.click(`#emsteer [data-emsteer="${b}"]`);
+    await said('Steering control system No. 2 selected on the bridge: the rudder does not answer.');
+    assert.equal(await run('local', 400), null);
+    await said('Steering gear room: Steering gear room, local control, ready.');
+    await give('s10');
+    assert.equal(await run('reported', 30), null);
+    await said('Steering gear room: Starboard ten, sir.');
+    await said('Steering gear room: Rudder starboard ten, sir.');
+    assert.equal(await page.textContent('#es-rudder'), '10° S');
+    assert.equal(await page.getAttribute('#emsteer .es-switch [data-pos="local"]', 'aria-current'), 'true');
+    await page.selectOption('#emsteer-order', 'course');
+    assert.equal(await page.isVisible('#emsteer-course'), true);
+    const course = await page.evaluate(() => Math.round(bridge3d.session.emsteer.track.heading + 10) % 360);
+    await give('course', course);
+    await said(`Steering gear room: Steer ${String(course).padStart(3, '0')}, sir.`);
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.waitForTimeout(400);
+    await shot(page, 'emsteer-day.png');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+    await page.waitForTimeout(400);
+    await shot(page, 'emsteer-night.png');
+    await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    // Kept on local control until the engine room clears the fault; then bridge control, HAND and AUTO, the log.
+    await page.evaluate(() => { bridge3d.session.traffic.ships.length = 0; });
+    assert.equal(await run('restored', 20 * 60), null);
+    await give('bridge');
+    assert.equal(await run('bridge', 60), null);
+    await said('The bridge has the steering.');
+    await page.evaluate(() => {
+      const s = bridge3d.session;
+      s.steering.setMode('hand'); s.own.helm = Math.round(s.own.rudder) - 10;
+      for (let i = 0; i < 40; i++) s.step();
+      s.steering.setMode('auto');
+      for (let i = 0; i < 140; i++) s.step();
+    });
+    await page.waitForFunction(() => !document.querySelector('#emsteer [data-emsteer="log"]').disabled, null, { timeout: T(5000) });
+    await page.click('#emsteer [data-emsteer="log"]');
+    await said('The drill entered in the log book.');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['emsteer-noted', 'emsteer-tried', 'emsteer-sent', 'emsteer-back']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

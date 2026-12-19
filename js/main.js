@@ -68,6 +68,7 @@ import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js'
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
 import { altAz } from './celestial.js';
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
+import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -275,6 +276,7 @@ function buildSetup() {
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -414,6 +416,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    emsteer: opts.emsteer,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -441,6 +444,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startCompass(session);
   startCelestial(session);
   startTrials(session);
+  startEmsteer(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1115,6 +1119,30 @@ function bindConning() {
     } else if (what === 'abandon' && d.abandon()) s.record.event(s.time, 'note', 'Sea trial given up.');
     paintTrials(s, true);
   });
+  // The emergency steering drill: the procedure's steps, the orders by telephone to the steering gear room, the log.
+  $('#emsteer').addEventListener('click', (ev) => {
+    const s = app.session, e = s?.emsteer, b = ev.target.closest('[data-emsteer]');
+    if (!b || !e?.drill || s.result) return;
+    const what = b.dataset.emsteer;
+    if (what === 'fold') {
+      const open = $('#emsteer-body').hidden;
+      $('#emsteer-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'note') e.noteTime(s.time);
+    else if (what === 'announce') e.announce(s.time);
+    else if (what === 'other') e.otherSystem(s.time);
+    else if (what === 'send') e.send(s.time);
+    else if (what === 'log' && !e.log(s.time)) status('Log the drill once the bridge has the steering again');
+    else if (what === 'order') {
+      const id = $('#emsteer-order').value, raw = $('#emsteer-course').value.trim();
+      e.order(s.time, id, id === 'course' && raw !== '' ? Number(raw) : NaN);
+    }
+    paintEmsteer(s);
+  });
+  $('#emsteer-order').addEventListener('change', () => { $('#emsteer-course').hidden = $('#emsteer-order').value !== 'course'; });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
     const s = app.session, h = s?.handover, box = ev.target.closest('input[data-check]');
@@ -1866,6 +1894,8 @@ function paintCelestial(s) {
   const dr = celDr(s);
   set('#cel-dr', `DR ${latLonText(dr)} · height of eye ${c.eyeM} m (dip ${c.dip().toFixed(1)}′) · index error ${c.ieFound === null ? 'not found' : ieWords(c.ieFound)}`);
   set('#cel-reading', dm(c.reading / 60));
+  const limb = $('#cel-limb');
+  if (limb.hidden !== (c.body !== 'Sun')) limb.hidden = c.body !== 'Sun';
   // No 3D window: the horizon glass told in words, to the half minute.
   const glass = $('#cel-glass'), no3d = !app.view3d || app.view3d.failed;
   if (glass.hidden === no3d) glass.hidden = !no3d;
@@ -2388,6 +2418,60 @@ function trialsPlot(m) {
     + `<circle class="ship" cx="${X(xOf(last))}" cy="${Y(yOf(last))}" r="3"/><text x="${W - 6}" y="${H - 5}" text-anchor="end">${esc(note)}</text>`;
 }
 
+/** The emergency steering panel at a run's start. */
+function startEmsteer(s) {
+  const on = !!s.emsteer?.drill;
+  $('#emsteer').hidden = !on;
+  if (!on) return;
+  $('#emsteer-body').hidden = false;
+  const fold = $('#emsteer [data-emsteer="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#emsteer-phone').replaceChildren();
+  $('#emsteer-order').value = 'mid';
+  $('#emsteer-course').value = '';
+  $('#emsteer-course').hidden = true;
+  paintEmsteer(s);
+}
+
+/** The steering gear room's mimic, what is left to do, and the telephone: a few times a second, writing only what changed. */
+function paintEmsteer(s) {
+  const e = s.emsteer;
+  if (!e?.drill || $('#emsteer').hidden) return;
+  const put = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+  const rudder = s.own.rudder ?? 0, a = Math.round(rudder);
+  $('#es-needle').style.setProperty('--a', (rudder * 2).toFixed(1));
+  put($('#es-rudder'), `${Math.abs(a)}° ${a > 0 ? 'S' : a < 0 ? 'P' : 'MID'}`);
+  put($('#es-gyro'), `${norm360(s.own.heading + (s.own.gyroErr ?? 0)).toFixed(1).padStart(5, '0')}°`);
+  for (let i = 0; i < 2; i++) {
+    const u = $(`#es-u${i}`), run = !!s.faults.pumps[i], sup = e.supply[i];
+    u.dataset.on = String(run);
+    u.dataset.supply = sup;
+    put(u, `No. ${i + 1} ${run ? 'RUN' : 'STOP'}${sup === 'emergency' ? ' EM' : ''}`);
+  }
+  for (const p of $$('#emsteer .es-switch [data-pos]')) p.setAttribute('aria-current', String(p.dataset.pos === e.switch));
+  put($('#emsteer-next'), e.next);
+  const failed = e.state === 'failed';
+  const steps = { note: e.notedAt !== null, announce: e.announcedAt !== null, other: e.otherAt !== null, send: e.sentAt !== null };
+  for (const b of $$('#emsteer .es-steps [data-emsteer]')) {
+    const done = steps[b.dataset.emsteer];
+    b.setAttribute('aria-pressed', String(done));
+    b.disabled = !failed || (done && b.dataset.emsteer !== 'other');
+  }
+  $('#emsteer [data-emsteer="order"]').disabled = e.failedAt === null || e.state === 'done';
+  $('#emsteer [data-emsteer="log"]').disabled = e.state !== 'restored' || e.switch !== 'bridge';
+  const list = $('#emsteer-phone');
+  if (list.childElementCount < e.phone.length) {
+    for (let i = list.childElementCount; i < e.phone.length; i++) {
+      const li = document.createElement('li');
+      li.dataset.from = e.phone[i].from;
+      li.textContent = phoneLine(e.phone[i], s.utc0);
+      list.append(li);
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -2688,6 +2772,9 @@ function conditions(session, targets) {
   if (F?.jam) {
     const a = F.jam.angle, side = Math.abs(a) < 0.5 ? 'amidships' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'starboard' : 'port'}`;
     out.push({ id: 'steering-gear', level: 'alarm', text: `Steering gear failure: the rudder is jammed ${side === 'amidships' ? side : `at ${side}`}. Use the engine; anchor or show NUC if she cannot be kept clear.` });
+  } else if (F?.steering && !F.steering.nfu) {
+    // The emergency steering drill's failure takes NFU too (js/emergency-steering.js).
+    out.push({ id: 'steering-control', level: 'alarm', text: F.local !== null ? 'Steering control failure: no control from the bridge. Steered from the steering gear room on local control.' : 'Steering control failure: no control from the bridge, HAND, AUTO and NFU. Send a man to the steering gear room.' });
   } else if (F?.steering) {
     out.push({ id: 'steering-control', level: 'alarm', text: `Steering control failure: HAND and AUTO do not move the rudder${session.steering.mode === 'nfu' ? '; steering in NFU' : '. Steer in NFU'}.` });
   }
@@ -3030,6 +3117,8 @@ function frame() {
   if (list) app.lastAlerts = list;
   // The sea trials panel: what to do now, her track and the figures, once a second.
   if (s.trials?.drill) paintTrials(s);
+  // The emergency steering panel, with the readouts (js/emergency-steering.js).
+  if (readoutClock <= 0) paintEmsteer(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -3068,7 +3157,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'celestial', 'trials', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
