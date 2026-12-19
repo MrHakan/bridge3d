@@ -37,7 +37,8 @@ jobs:
     # three groups of 10–17 minutes, a slow runner held one past 20 minutes (#97); on #114 a slow runner
     # took group 3 to 24.4 minutes, every step passed, and the 25-minute limit cancelled it: 35 leaves room.
     # At about 3900 s of steps the longest of three took 25 minutes; four groups cut from the runs' own step
-    # times take about 16 each (tests/browser.mjs).
+    # times take about 16 each (tests/browser.mjs). Group 3, the shortest (12 min on #174), then runs the
+    # Firefox smoke steps, so the four end together.
     name: Browser flows (${{ matrix.group }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -56,6 +57,13 @@ jobs:
         run: npm run test:browser
         env:
           BROWSER_GROUP: ${{ matrix.group }}
+      - if: matrix.group == 3 && !cancelled()
+        run: npx playwright install --with-deps firefox
+      - name: Firefox smoke, the session, the displays, the keys, ECDIS and radar controls
+        if: matrix.group == 3 && !cancelled()
+        run: npm run test:browser
+        env:
+          BROWSER_ENGINE: firefox
       - uses: actions/upload-artifact@v7
         if: always()
         with:

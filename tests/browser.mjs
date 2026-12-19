@@ -1,6 +1,7 @@
 // Browser flows: setup dialog, both areas, ECDIS/radar/3D rendering, controls, layouts and offline start.
 // Run with `npm run test:browser`; set BROWSER_EXECUTABLE_PATH to use a cached Chromium.
-import { chromium } from 'playwright';
+// BROWSER_ENGINE=firefox runs the Firefox smoke steps only (FIREFOX_STEPS); CI runs them after group 3.
+import { chromium, firefox } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
@@ -10,7 +11,20 @@ const shots = new URL('../test-results/', import.meta.url).pathname;
 mkdirSync(shots, { recursive: true });
 
 const srv = await serve(root);
-const browser = await chromium.launch({
+const FIREFOX = process.env.BROWSER_ENGINE === 'firefox';
+/** Firefox: the session, the three displays, the conning keys and the ECDIS and radar controls. */
+const FIREFOX_STEPS = [
+  'setup dialog starts an Istanbul Strait session',
+  'Istanbul: chart, radar picture and 3D bridges render',
+  'quick start: an area from the URL',
+  'helm and telegraph answer the keyboard',
+  'ECDIS controls: category, palette, range, pick report, settings',
+  'radar controls and the ECDIS radar overlay',
+];
+const browser = FIREFOX ? await firefox.launch({
+  // Silent as Chromium below, and a fake microphone that nothing asks for.
+  firefoxUserPrefs: { 'media.volume_scale': '0.0', 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'webgl.force-enabled': true },
+}) : await chromium.launch({
   executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
   // Silent: the fog signals and alarms must not sound through the speakers of the machine running
   // the tests (--disable-audio-output swaps in a fake output device; --mute-audio alone still opens the speakers).
@@ -30,7 +44,7 @@ const CPU_SLOW = Number(process.env.BROWSER_CPU_SLOW) || 0;
     await ctx.addInitScript(() => {
       try { if (!sessionStorage.getItem('test.fxWatch')) localStorage.setItem('bridge3d.fxOffered', '1'); } catch { /* no storage */ }
     });
-    if (CPU_SLOW > 1) ctx.on('page', (p) => ctx.newCDPSession(p).then((s) => s.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOW })).catch(() => {}));
+    if (CPU_SLOW > 1 && !FIREFOX) ctx.on('page', (p) => ctx.newCDPSession(p).then((s) => s.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOW })).catch(() => {}));
     return ctx;
   };
 }
@@ -53,9 +67,9 @@ const FRAME_BUDGET = { full: { calls: 350, triangles: 740000 }, lite: { calls: 9
 let group = 1;
 
 async function step(name, fn) {
-  // ONLY=<text> runs just the steps whose name contains it (each must open its own page).
-  if (process.env.ONLY && !name.includes(process.env.ONLY) && name !== 'no page errors') return;
-  if (GROUP && group !== GROUP && name !== 'no page errors') return;
+  // ONLY=<a|b|c> runs just the steps whose name contains one of them (each must open its own page).
+  if (process.env.ONLY && !process.env.ONLY.split('|').some((o) => name.includes(o)) && name !== 'no page errors') return;
+  if (FIREFOX ? !FIREFOX_STEPS.includes(name) && name !== 'no page errors' : GROUP && group !== GROUP && name !== 'no page errors') return;
   const t0 = Date.now();
   try {
     await fn();
@@ -1707,6 +1721,16 @@ try {
       await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
       const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
       const card = `#ov-cards [data-seat="${seat}"]`;
+      // Her card's Clear, once it can be pressed. If it never can (seen once on CI, 12-19, with GYRO on her card),
+      // say what the instructor's station had for her: the run, her state and her faults.
+      const clearable = (what) => host.waitForFunction((c) => !document.querySelector(`${c} [data-fault-clear]`)?.disabled, card, { timeout: T(15000) })
+        .catch(async (err) => {
+          const seen = await host.evaluate((n) => {
+            const h = bridge3d.net?.host, c = h?.cards().find((x) => x.seat === n);
+            return JSON.stringify({ phase: h?.phase, ended: h?.ended, state: c?.state, over: c?.over, faults: c?.faults });
+          }, seat).catch((e) => e.message);
+          throw new Error(`${err.message.split('\n')[0]}; Clear stayed disabled after ${what}: ${seen}`);
+        });
 
       // Key 5: the overview and every ship's card.
       await host.evaluate(() => document.activeElement?.blur());
@@ -1742,6 +1766,7 @@ try {
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('jam'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'JAM', card, { timeout: T(15000) });
+      await clearable('jam');
       await host.click(`${card} [data-fault-clear]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
       // A wandering gyro: no alarm on her bridge, but her card says so (from her report's flag).
@@ -1749,6 +1774,7 @@ try {
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('gyro'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'GYRO', card, { timeout: T(15000) });
+      await clearable('gyro');
       await host.click(`${card} [data-fault-clear]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
 
