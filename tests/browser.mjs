@@ -119,6 +119,10 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // A page that reloaded for a module that did not come (js/loader.js refetched, js/main.js refetch3d) goes
+  // on, but the run says so at the end: what drops them on CI is not known yet.
+  const refetches = [];
+  page.on('console', (m) => { if (m.type() === 'warning' && /did not come: reloading/.test(m.text())) refetches.push(m.text().slice(0, 400)); });
   // A script or module that never arrived (not a page's own abort on leaving): logged, so a step that
   // times out on CI says why.
   page.on('requestfailed', (r) => {
@@ -640,6 +644,22 @@ try {
     assert.equal(await cat.textContent(), 'IMO ALL');
     await page.click('#ecdis-panel [data-act="palette"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.palette), 'day');
+    // Brilliance: none for DAY; DUSK and NIGHT open brighter than calibrated, and the button steps it.
+    const brill = page.locator('#ecdis-panel [data-act="brill"]');
+    assert.ok(await brill.isDisabled());
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await brill.textContent(), 'BRILL 3');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 4');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.brillDusk), 3);
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await brill.textContent(), 'BRILL 4');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 5');
+    await brill.click();
+    assert.equal(await brill.textContent(), 'BRILL 1', 'past the brightest, back to the palette as calibrated');
+    await page.click('#ecdis-panel [data-act="palette"]');
+    assert.equal(await page.evaluate(() => bridge3d.ecdis.state.settings.palette), 'day', 'and back to DAY');
     const r0 = await page.evaluate(() => bridge3d.ecdis.state.rangeIndex);
     await page.click('#ecdis-panel [data-act="zoomIn"]');
     assert.equal(await page.evaluate(() => bridge3d.ecdis.state.rangeIndex), r0 - 1);
@@ -1462,6 +1482,30 @@ try {
   });
 
   group = 2;
+  await step('3D window: a module of it that did not come is asked for again by one reload', async () => {
+    await letGo(page);
+    // A context of its own with no service worker: the worker would serve sar3d.js from its cache, past the server.
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, serviceWorkers: 'block' });
+    ctx.setDefaultTimeout(T(30000));
+    let asked = 0;
+    // A dependency of view3d.js, not one the page starts with: its first request fails (503), as on a busy server.
+    srv.override('/js/sar3d.js', (body) => (asked++ === 0 ? false : body));
+    try {
+      const p = await ctx.newPage();
+      const said = [];
+      p.on('console', (m) => { if (/\[3d\]/.test(m.text())) said.push(`${m.type()}: ${m.text().slice(0, 300)}`); });
+      await open(p, `${srv.url}?area=imazu&seed=3&layout=window&fx=lite&mode=training&sound=off&voice=off`);
+      await p.waitForFunction(() => globalThis.bridge3d?.view3d?.renders > 0, null, { timeout: T(60000) })
+        .catch((e) => { throw new Error(`${e.message}; sar3d.js asked ${asked} times; said: ${said.join(' | ')}`); });
+      assert.equal(asked, 2, 'asked once more, by the reload');
+      assert.ok(said.some((s) => /^warning: \[3d\] a module of the 3D window did not come: reloading\..*sar3d\.js 503/.test(s)), said.join(' | '));
+      assert.ok(!said.some((s) => s.startsWith('error')), said.join(' | '));
+    } finally {
+      srv.override('/js/sar3d.js', null);
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
     await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -1601,7 +1645,13 @@ try {
       const want = Math.max(-35, Math.round(helmBefore) - 5);
       // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
       // without that a report landing before her next frame put his wheel back on hers and the order was lost.
-      await helm.evaluate((v) => { bridge3d.net.station.holdWheel(); bridge3d.session.setHelm(v); }, want);
+      // His page then draws no frame for 2.5 s, as on a slow runner: the master's reports that come in the
+      // meantime must not take his wheel back before his frame sends it (js/net/session.js wheelMoved).
+      await helm.evaluate((v) => new Promise((res) => {
+        const raf = window.requestAnimationFrame.bind(window), until = performance.now() + 2500;
+        window.requestAnimationFrame = (f) => (performance.now() < until ? setTimeout(() => raf(f), until - performance.now()) : raf(f));
+        setTimeout(() => { bridge3d.net.station.holdWheel(); bridge3d.session.setHelm(v); res(); }, 100);
+      }), want);
       await until(master, (v) => bridge3d.session.own.helm === v, want, 'her wheel on the master\'s station');
       if (want === -5) await until(master, () => /Wheel port 5/.test(document.querySelector('#bridge-log').textContent), null, 'his report');
       // The engines are the master's: the helmsman's key is refused.
@@ -3643,11 +3693,23 @@ try {
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);
+    // The readouts are painted on animation frames: the page in front, and drawing.
+    await page.bringToFront();
+    await page.waitForFunction(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))), null, { timeout: T(10000) });
     await page.click('#c-hdg');
     // Graded helm orders.
     await page.click('#helm-steps [data-helm="20"]');
     assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 20);
-    await page.waitForSelector('#helm-steps [data-helm="20"][aria-pressed="true"]', { timeout: T(5000) });
+    try {
+      await page.waitForSelector('#helm-steps [data-helm="20"][aria-pressed="true"]', { timeout: T(5000) });
+    } catch (err) {
+      const saw = await page.evaluate(() => JSON.stringify({
+        helm: bridge3d.session.own.helm, mode: bridge3d.session.steering.mode, phase: bridge3d.phase, paused: bridge3d.session.paused,
+        result: bridge3d.session.result?.kind ?? null, hidden: document.hidden, pressed: [...document.querySelectorAll('#helm-steps [aria-pressed="true"]')].map((b) => b.dataset.helm),
+        status: document.querySelector('#status')?.textContent
+      }));
+      throw new Error(`port 20 not shown pressed: ${saw}`, { cause: err });
+    }
     await page.click('#helm-steps [data-helm="0"]');
     // Non-follow-up: the rudder moves while D is held and stays when let go.
     await page.keyboard.press('n');
@@ -4487,6 +4549,7 @@ try {
   });
 
   await step('no page errors', async () => {
+    if (refetches.length) console.log(`  (reloaded for a module that did not come: ${refetches.join(' | ')})`);
     assert.deepEqual(errors, []);
   });
   await context.close();

@@ -103,6 +103,11 @@ const ORDER_GAP_S = 0.2;
 export const CREW_GAP_S = 0.25;
 /** How long a helmsman's own wheel stands over her master's reports (ms): his station has her order by then. */
 export const CREW_HOLD_MS = 1500;
+/**
+ * The longest a helmsman's wheel, moved and not yet seen on her own frame, stands over his reports (ms).
+ * Normally her next frame sees it at once (`wheelMoved`); this only bounds a page that stops drawing.
+ */
+export const CREW_MOVED_MS = 10000;
 /** The fastest time warp of an exercise: on a direct link, and through the relays. */
 export const MAX_WARP = Object.freeze({ direct: 8, relays: 4 });
 /** How long a station waits for a host gone quiet before her run is over (s). */
@@ -1480,7 +1485,9 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
   // `crewRole`: she is aboard her seat's ship as one of her crew (js/net/crew.js), not her master: her ship
   // is run on her master's station and shown here as the host passes it on; her wheel goes to him.
   // `crewHeld`: until when (ms) her own wheel stands here over his reports (they lag her orders).
-  let crewRole = null, crewHeld = -Infinity, crewEnd = false;
+  // `crewMoved`: her wheel moved by her hand and not yet seen on her own frame (until when, ms): it stands
+  // over his reports until then too, however long that frame is in coming.
+  let crewRole = null, crewHeld = -Infinity, crewMoved = -Infinity, crewEnd = false;
   let take = null, told = false, downSince = null, lastOrders = '', startT0 = 0, wx = null, summary = null, debriefClock = 0, debriefMsg = null, debriefGap = DEBRIEF_GAP_S;
   // The page's time (ms) of the host's last good snapshot in her run: on relays the other stations'
   // reports keep netplay's link up after the host has gone, so his own word is what counts. A stall of
@@ -1717,7 +1724,8 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     if (!m) return;
     if (m.controls.over) crewEnd = true;
     if (!session || session.result || takeWait || !clock) return;
-    session.follow(frame.in(m.pose), m.controls, { keepWheel: now() < crewHeld });
+    const t = now();
+    session.follow(frame.in(m.pose), m.controls, { keepWheel: t < crewHeld || t < crewMoved });
   }));
   offs.push(link.on(MSG.bridge, (data, from) => {
     if (!fromHost(from) || closed) return;
@@ -2027,8 +2035,22 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
     get voice() { return voiceOn(link); },
     /** Her role aboard her seat's ship as one of her crew ('helm', 'oow'), or null: her master's. */
     get crew() { return crewRole; },
-    /** A helmsman's hand on her wheel: it stands over her master's reports for CREW_HOLD_MS. */
-    holdWheel() { if (crewRole === 'helm') crewHeld = now() + CREW_HOLD_MS; },
+    /**
+     * A helmsman's hand on her wheel: it stands over her master's reports until her own frame has seen it
+     * (`wheelMoved`), and CREW_HOLD_MS after.
+     */
+    holdWheel() { if (crewRole === 'helm') crewMoved = now() + CREW_MOVED_MS; },
+    /**
+     * Whether her wheel moved by her hand since her last frame (js/main.js crewTick, once a frame). Her wheel
+     * as it is now is then hers to send, not his report's; it stands over his reports CREW_HOLD_MS from now.
+     */
+    wheelMoved() {
+      const t = now();
+      if (!(t < crewMoved)) return false;
+      crewMoved = -Infinity;
+      crewHeld = Math.max(crewHeld, t + CREW_HOLD_MS);
+      return true;
+    },
     /**
      * A word or an order on her ship's bridge (js/net/crew.js): the host passes it to the others aboard. A
      * helmsman's wheel stands on her own bridge over her master's reports for CREW_HOLD_MS.
