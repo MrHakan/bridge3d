@@ -3359,7 +3359,8 @@ try {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&steer=test`);
     await ready(page);
     assert.equal(await page.isVisible('#steer-gear'), true);
-    assert.deepEqual(await page.evaluate(() => [bridge3d.session.own.speed, bridge3d.session.steerTest.drill]), [0, true]);
+    // She lies stopped: the telegraph at stop and no way on her (the ship model leaves a trace of speed).
+    assert.deepEqual(await page.evaluate(() => [bridge3d.session.own.telegraph, Math.abs(bridge3d.session.own.speed) < 0.05, bridge3d.session.steerTest.drill]), [0, true, true]);
     assert.match(await page.textContent('#steer-test-line'), /^Pump 1 alone — · Pump 2 alone — · Both pumps —\. Still to do:/);
     // Pump 2 stopped: the button and the gear.
     await page.click('#steer-gear [data-pump="1"]');
