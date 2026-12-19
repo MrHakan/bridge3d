@@ -37,7 +37,7 @@ import { decodeFlotsam } from '../flotsam.js';
 // 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11); `b3d:sar`, the
 //     On-Scene Coordinator's search assignment.
 // 25: a raft's first rocket, hand flare and smoke times on its flotsam row in `b3d:snap`.
-export const NET_VERSION = 25;
+export const NET_VERSION = 26;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -424,7 +424,7 @@ export function decodeSeats(m) {
  * room's frame (`fr`, [lat0, lon0]: js/net/frame.js), in which every position on the wire is, and the
  * exercise's date (`d0`, YYYY-MM-DD: every bridge's voyage log on the one calendar).
  */
-export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0, crew }) {
+export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = false, seats = [], you = -1, wk = 0, vk = 0, vy, fr, d0, crew, pick }) {
   const o = {};
   for (const key of Object.keys(SETUP_CHOICES)) if (opts[key] !== undefined) o[key] = opts[key];
   const m = { v: NET_VERSION, area, seed: seed >>> 0, o, on: on ? 1 : 0, k, w, p: p ? 1 : 0, ...encodeSeats(seats), you, wk, vk };
@@ -433,6 +433,8 @@ export function encodeSetup({ area, seed, opts, on = false, k = 0, w = 1, p = fa
   if (isDay(d0)) m.d0 = d0;
   // `cr`: the station is on the bridge of ship `you` as one of her crew (js/net/crew.js), not her master.
   if (CREW_ROLES.includes(crew)) m.cr = crew;
+  // `pk`: her place asked again in the muster (encodeHello), answered by this set-up up to that count.
+  if (isInt(pick, 1, 1e6)) m.pk = pick;
   return m;
 }
 
@@ -457,11 +459,13 @@ export function decodeSetup(m) {
   if (m.fr !== undefined && !isRoomFrame(m.fr)) return null;
   if (m.d0 !== undefined && !isDay(m.d0)) return null;
   if (m.cr !== undefined && (!CREW_ROLES.includes(m.cr) || m.you < 0)) return null;
+  if (m.pk !== undefined && !isInt(m.pk, 1, 1e6)) return null;
   const out = { area: m.area, seed: m.seed, opts, on: m.on === 1, k: m.k, w: m.w, p: m.p === 1, seats, you: m.you, wk, vk };
   if (m.vy !== undefined) out.vy = m.vy;
   if (m.fr !== undefined) out.fr = [m.fr[0], m.fr[1]];
   if (m.d0 !== undefined) out.d0 = m.d0;
   if (m.cr !== undefined) out.crew = m.cr;
+  if (m.pk !== undefined) out.pick = m.pk;
   return out;
 }
 
@@ -478,7 +482,7 @@ export const decodeReq = (m) => (m && typeof m === 'object' && REQ_WHAT.includes
 // (`verdict`: the host's verdict on her ship that came before her run's end and reached her after it.)
 // (`fault`: a fault the instructor puts on her, or clears: `fault` one of FAULT_CODES, or 'all' to clear;
 // a jam's `angle` (°), a spoofed fix's `offset` (m east, north) and `jump`.)
-export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot', 'line']);
+export const CMD_KINDS = Object.freeze(['strike', 'full', 'take', 'off', 'mob', 'verdict', 'fault', 'pilot', 'line', 'pick']);
 /** The instructor's orders to a ship's pilot boat (append only): send it, the ladder to port or starboard, late, recall. */
 export const PILOT_ORDERS = Object.freeze(['call', 'port', 'starboard', 'late', 'recall']);
 /** The most a spoofed fix is put off her, each way (m). */
@@ -758,10 +762,14 @@ const HEX32 = /^[0-9a-f]{32}$/;
  * A station asks for a seat: her ship's type, loading and name; `rejoin`, the hash of the key she will
  * keep for this exercise; and, back after a reload, `proof`: the key whose hash the host holds for her.
  */
-export function encodeHello({ ship, loading, name, rejoin = null, proof = null, crew = null }) {
+export function encodeHello({ ship, loading, name, rejoin = null, proof = null, crew = null, pick = 0 }) {
   // `crew`: she comes aboard a ship already in the exercise as one of her crew (`name`: that ship's, or
-  // any ship's for none), not as the master of a ship of her own.
-  return { v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}), ...(proof ? { proof } : {}), ...(CREW_ROLES.includes(crew) ? { cr: crew } : {}) };
+  // any ship's for none), not as the master of a ship of her own. `pk`: her place asked again in the muster,
+  // counted from 1 (a later one stands over an earlier one still on the way).
+  return {
+    v: NET_VERSION, ship, loading, name: aisText(String(name ?? '').slice(0, 40)), ...(rejoin ? { rejoin } : {}), ...(proof ? { proof } : {}),
+    ...(CREW_ROLES.includes(crew) ? { cr: crew } : {}), ...(isInt(pick, 1, 1e6) ? { pk: pick } : {})
+  };
 }
 
 /** The inverse of encodeHello: null for anything malformed, `{mismatch: true}` for another version. */
@@ -773,7 +781,11 @@ export function decodeHello(m) {
   if (typeof m.name !== 'string' || (m.rejoin !== undefined && (typeof m.rejoin !== 'string' || !HEX64.test(m.rejoin)))) return null;
   if (m.proof !== undefined && (typeof m.proof !== 'string' || !HEX32.test(m.proof))) return null;
   if (m.cr !== undefined && !CREW_ROLES.includes(m.cr)) return null;
-  return { ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null, ...(m.cr !== undefined ? { crew: m.cr } : {}) };
+  if (m.pk !== undefined && !isInt(m.pk, 1, 1e6)) return null;
+  return {
+    ship: m.ship, loading: m.loading, name: aisText(m.name.slice(0, 40)), rejoin: m.rejoin ?? null, proof: m.proof ?? null,
+    ...(m.cr !== undefined ? { crew: m.cr } : {}), ...(m.pk !== undefined ? { pick: m.pk } : {})
+  };
 }
 
 /**

@@ -60,6 +60,9 @@ test('watch handover: the session starts as handed over, and the debrief follows
   const s = by.course, h = s.handover;
   assert.match(h.query(5, 'engine'), /agrees/);
   assert.match(h.query(8, 'course'), /You are right: the autopilot is on \d{3}°, not \d{3}°/);
+  // His answers are marked as answers, whenever asked (the panel shows them by it; one before the run's first step too).
+  h.query(0, 'mode');
+  assert.deepEqual(h.said.map((x) => !!x.answer), [false, false, false, false, false, false, true, true, true]);
   for (const k of h.checks.slice(0, -1)) h.check(10, k);
   for (let i = 0; i < 12 * 20; i++) s.step();
   assert.equal(h.takeOver(s.time, s), true);
