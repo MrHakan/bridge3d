@@ -1,0 +1,47 @@
+name: Idea
+description: Something the bridge, the exercise or the equipment should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What it should do
+      description: As a watch officer would use it.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Where it comes from
+      description: A regulation, an equipment manual, a training course or real practice on the bridge. Links help.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part of the simulator
+      options:
+        - ECDIS
+        - Radar
+        - 3D bridge view
+        - Ship handling and engine
+        - Traffic and COLREGs
+        - GMDSS and VHF
+        - Exercises, assessment and debrief
+        - Multiplayer, instructor and VTS
+        - A new area
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Istanbul Strait
+        - Çanakkale Strait
+        - Dover Strait
+        - Strait of Gibraltar
+        - Singapore Strait
+        - Zhoushan
+        - Mediterranean
+        - Imazu cases
+        - Not about one area

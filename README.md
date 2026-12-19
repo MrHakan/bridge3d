@@ -1407,6 +1407,9 @@ turns it off for that run).
 
 ## Development
 
+Bug reports, ideas and pull requests: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems:
+[SECURITY.md](SECURITY.md). Accessibility: [ACCESSIBILITY.md](ACCESSIBILITY.md).
+
 No build step. Serve the folder over HTTP (modules and the service worker do
 not run from `file://`):
 
