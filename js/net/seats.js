@@ -39,10 +39,15 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     do mmsi = mid * 1e6 + Math.floor(rng() * 1e6); while (used.mmsi.has(mmsi));
     let call;
     do call = `TC${LETTERS[Math.floor(rng() * 26)]}${LETTERS[Math.floor(rng() * 26)]}${Math.floor(rng() * 10)}`; while (used.call.has(call));
-    let name = aisText(wanted || '') || `TRAINEE ${seat + 1}`;
-    for (let n = 2; used.name.has(name); n++) name = `${aisText(wanted || `TRAINEE ${seat + 1}`, 17)} ${n}`;
+    const name = nameFor(seat, wanted);
     used.mmsi.add(mmsi); used.call.add(call); used.name.add(name);
     return { mmsi, call, name };
+  }
+  /** Her ship's name as she wants it, made one of a kind (a number after it). */
+  function nameFor(seat, wanted) {
+    let name = aisText(wanted || '') || `TRAINEE ${seat + 1}`;
+    for (let n = 2; used.name.has(name); n++) name = `${aisText(wanted || `TRAINEE ${seat + 1}`, 17)} ${n}`;
+    return name;
   }
 
   const api = {
@@ -83,6 +88,18 @@ export function createSeats({ seed, mid = 271, max = MAX_SEATS, now = () => 0, r
     taken() {
       const open = (max - seats.length) + seats.filter((x) => x.state === 'free' || takeable(x)).length;
       return Math.max(0, max - open);
+    },
+    /**
+     * In the muster: her ship changed, its type, loading or name (her MMSI and call sign kept). `ship` and
+     * `loading` the set-up's ids.
+     */
+    update(s, { ship = s.ship, loading = s.loading, name = '' } = {}) {
+      used.name.delete(s.name);
+      s.ship = ship;
+      s.loading = loading;
+      s.name = nameFor(s.seat, name);
+      used.name.add(s.name);
+      return s;
     },
     /** A trainee leaves the muster, before the exercise: her seat is free for the next. */
     leave(peer) {

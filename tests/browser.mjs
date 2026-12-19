@@ -1708,6 +1708,71 @@ try {
     }
   });
 
+  await step('multiplayer: in the muster a trainee changes her ship, then goes aboard another as her helmsman; the instructor changes the conditions', async () => {
+    await letGo(page);
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    const roster = (p, re) => p.waitForFunction((src) => new RegExp(src).test(document.querySelector('#muster-roster').textContent), re.source, { timeout: T(20000) });
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const pages = [];
+      for (const name of ['Sea%20Cat', 'Gull']) {
+        const p = watch(await ctx.newPage());
+        pages.push(p);
+        await open(p, `${srv.url}?play=join&room=${code}&net=local&name=${name}&no3d=1&fx=lite`);
+        await p.waitForSelector('#setup[open]');
+        await p.click('#setup-submit');
+        await p.waitForSelector('#muster[open]');
+        await p.waitForSelector('#muster-place-box:not([hidden])');
+      }
+      const [cat, gull] = pages;
+      await roster(host, /GULL/);
+      // Her own ship, another type and name: the instructor's roster has it.
+      await gull.selectOption('#muster-ship', 'tanker');
+      await gull.fill('#muster-name', 'Gull Two');
+      await gull.click('#muster-apply');
+      await roster(host, /GULL TWO.*Suezmax tanker/);
+      await gull.waitForFunction(() => /Your ship: GULL TWO/.test(document.querySelector('#status').textContent), null, { timeout: T(20000) });
+      // Aboard Sea Cat as her helmsman: her own seat goes, Sea Cat has a helmsman.
+      const helmAt = await gull.evaluate(() => [...document.querySelectorAll('#muster-place option')].find((o) => /Helmsman aboard SEA CAT/.test(o.textContent))?.value);
+      assert.ok(helmAt, 'a helmsman\'s place aboard Sea Cat is offered');
+      await gull.selectOption('#muster-place', helmAt);
+      assert.equal(await gull.isVisible('#muster-ship'), false, 'no ship of her own to choose as crew');
+      await gull.click('#muster-apply');
+      await roster(host, /SEA CAT[^]*Helmsman/);
+      await host.waitForFunction(() => !/GULL TWO/.test(document.querySelector('#muster-roster').textContent), null, { timeout: T(20000) });
+      await gull.waitForFunction(() => /You are the helmsman aboard SEA CAT/.test(document.querySelector('#status').textContent), null, { timeout: T(20000) });
+      // The instructor's conditions: every station has them in its brief.
+      await host.selectOption('#muster-conds [data-cond="density"]', 'heavy');
+      await host.selectOption('#muster-conds [data-cond="daylight"]', 'night');
+      for (const p of [cat, gull]) await p.waitForFunction(() => /heavy traffic.*night/.test(document.querySelector('#muster-brief').textContent), null, { timeout: T(20000) });
+      await shot(gull, 'muster-place.png');
+      // Started: the places and the conditions as the muster left them.
+      await host.click('#muster-start');
+      await host.waitForFunction(() => bridge3d.session && bridge3d.phase === 'run', null, { timeout: T(30000) });
+      for (const p of [cat, gull]) await p.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session, null, { timeout: T(30000) });
+      assert.equal(await gull.evaluate(() => bridge3d.net.station.crew), 'helm');
+      assert.equal(await cat.evaluate(() => document.documentElement.dataset.daylight), 'night');
+      assert.equal(await gull.isVisible('#muster-place-box'), false);
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
     await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });

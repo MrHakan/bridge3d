@@ -1077,6 +1077,13 @@ trainee on her own bridge and every ship in the others' traffic.
   reports to the master (*Report target* reads out the target picked).
   Everyone aboard can *Say* a word on the bridge. `?crew=helm` or `?crew=oow` on
   an invite link picks the place.
+- **Changing places in the muster.** Until the exercise starts, *Your place* in
+  the muster changes where you are: your ship's type, loading or name, or
+  *Helmsman aboard …* / *Officer of the watch aboard …* any ship with a person on
+  her bridge (the instructor's too), and back to a ship of your own if a seat is
+  free. A ship whose crew is aboard keeps her master until they leave. The
+  instructor changes his own ship there, and the traffic, visibility, sea, rain
+  and light under *Conditions*: every station's muster shows the new brief.
 - **Open lobbies.** The instructor of an Internet exercise can tick *List it in
   the site's open lobbies* in the muster: the exercise shows on the open lobby
   list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's

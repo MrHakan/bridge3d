@@ -2668,7 +2668,8 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' }
+    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' },
+    want: { ship: data.ship, loading: data.loading, name: data.name ?? '' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
   net.offs.push(host.on('note', (text) => status(text, 'warning')));
@@ -2719,9 +2720,22 @@ async function joinExercise(data, turn = app.netTurn) {
   // Aboard a ship already in the exercise as one of her crew: `name` is hers (or any's, left blank).
   const crew = data.crew === 'helm' || data.crew === 'oow' ? data.crew : null;
   const station = createNetStation(link, { ship: data.ship, loading: data.loading, name: crew ? data.name ?? '' : data.name || 'Trainee', crew, ...keys });
-  const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice };
+  const net = app.net = { station, link, code, mode: data.net, offs: [], seats: [], status: '', voice: data.voice, want: { ship: data.ship, loading: data.loading, name: crew ? '' : data.name ?? '' } };
   net.offs.push(station.on('seats', (list) => { net.seats = list; paintMuster(); }));
-  net.offs.push(station.on('setup', (m) => { net.setup = m; paintMuster(); }));
+  net.offs.push(station.on('setup', (m) => { net.setup = m; net.placeKey = placeKey(net); net.condKey = JSON.stringify(m.opts); paintMuster(); paintPick(net, true); }));
+  // In the muster the instructor's set-up again: her place asked for (or kept), or the conditions changed.
+  net.offs.push(station.on('place', (m) => {
+    net.setup = m;
+    const key = placeKey(net), cond = JSON.stringify(m.opts);
+    if (key !== net.placeKey) {
+      const s = station.seat;
+      status(station.crew ? `You are the ${CREW_TEXT[station.crew].toLowerCase()} aboard ${s.name}.` : `Your ship: ${s.name}, ${OWN_SHIPS[s.ship]?.label ?? s.ship}.`);
+    } else if (cond !== net.condKey) status('The instructor has changed the conditions.');
+    net.placeKey = key;
+    net.condKey = cond;
+    paintMuster();
+    paintPick(net, true);
+  }));
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
@@ -3077,6 +3091,91 @@ function paintMuster() {
   // While the list loads the box stays as ticked.
   if (!net.listingBusy) $('#muster-list').checked = !!net.link.listing;
   $('#muster-list').disabled = !!net.listingBusy;
+  paintPick(net);
+}
+
+/** Her place as the host last said it (to tell her when it changes). */
+const placeKey = (net) => { const s = net.station?.seat; return s ? `${net.station.crew ?? ''}:${s.seat}:${s.ship}:${s.loading}:${s.name}` : ''; };
+
+/**
+ * The muster's place and conditions: her ship (type, loading, name) or a place aboard another as one of her
+ * crew, and for the instructor the exercise's conditions, until it starts. `force`: the controls as the
+ * exercise has them now, over what she has chosen and not yet asked for.
+ */
+function paintPick(net, force = false) {
+  const host = net.host, station = net.station;
+  const mustering = host ? host.phase === 'muster' && !host.ended : !net.session && !net.setup?.on;
+  const mine = host ? host.mine : station.seat;
+  const show = mustering && !!mine && mine.role !== 'vts' && !net.vtsLevel;
+  $('#muster-place-box').hidden = !show;
+  $('#muster-conds').hidden = !(host && mustering && !net.vtsLevel);
+  if (host && mustering) for (const el of document.querySelectorAll('#muster-conds [data-cond]')) {
+    if (net.opts[el.dataset.cond] !== undefined && (force || document.activeElement !== el)) el.value = net.opts[el.dataset.cond];
+  }
+  if (!show) return;
+  const role = host ? null : station.crew;
+  // Her own ship, or a place aboard a ship with a person on her bridge (the instructor's too).
+  const places = [['own', 'Master of my own ship']];
+  if (!host) {
+    for (const s of net.seats) {
+      if (s.state !== 'human' || s.role === 'vts' || (!role && s.seat === mine.seat)) continue;
+      for (const r of ['helm', 'oow']) places.push([`${r}:${s.seat}`, `${CREW_TEXT[r]} aboard ${s.name}`]);
+    }
+  }
+  const place = $('#muster-place');
+  const html = places.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+  const was = place.value;
+  if (place.dataset.html !== html) { place.innerHTML = html; place.dataset.html = html; if (!force && net.pickDirty) place.value = was; }
+  if (force || !net.pickDirty || !place.value) {
+    net.pickDirty = false;
+    place.value = role ? `${role}:${mine.seat}` : 'own';
+    const own = role ? net.want : mine;
+    $('#muster-ship').value = own.ship ?? net.want.ship;
+    $('#muster-loading').value = own.loading ?? net.want.loading;
+    $('#muster-name').value = role ? net.want.name ?? '' : mine.name;
+  }
+  for (const el of document.querySelectorAll('#muster-place-box [data-own]')) el.hidden = place.value !== 'own';
+  place.disabled = !!host;
+  const busy = !!station?.picking;
+  for (const el of document.querySelectorAll('#muster-place-box :is(select, input, button)')) if (el !== place) el.disabled = busy;
+  if (!host) place.disabled = busy;
+}
+
+/** Asks for the place she has chosen in the muster (the instructor's own ship: done at once). */
+function askPlace() {
+  const net = app.net;
+  if (!net) return;
+  const [kind, no] = $('#muster-place').value.split(':');
+  const own = { ship: $('#muster-ship').value, loading: $('#muster-loading').value, name: $('#muster-name').value.trim() };
+  if (net.host) {
+    if (!net.host.setMine({ ...own, name: own.name || net.host.mine.name })) return;
+    Object.assign(net.opts, { ship: own.ship, loading: own.loading, name: net.host.mine.name });
+    net.want = { ...own, name: net.host.mine.name };
+    net.pickDirty = false;
+    status(`Your ship: ${net.host.mine.name}, ${OWN_SHIPS[own.ship]?.label ?? own.ship}.`);
+    paintMuster();
+    return;
+  }
+  let asked = false;
+  if (kind === 'own') { net.want = own; asked = net.station.repick(own); }
+  else {
+    const s = net.seats.find((x) => x.seat === Number(no));
+    asked = !!s && net.station.repick({ crew: kind, name: s.name });
+  }
+  if (!asked) return;
+  net.pickDirty = false;
+  status('Asking the instructor for that place…');
+  paintMuster();
+}
+
+/** The instructor changes a condition in the muster: every station is told. */
+function setCondition(el) {
+  const net = app.net;
+  if (!net?.host) return;
+  const patch = { [el.dataset.cond]: el.value };
+  if (net.host.setConditions(patch)) { Object.assign(net.opts, patch); status('Conditions changed: every station has them.'); }
+  paintMuster();
+  paintPick(net, true);
 }
 
 /** A sea whose frame moves with each ship (the Mediterranean, js/net/frame.js): its lobby stays open while it runs. */
@@ -3114,6 +3213,19 @@ async function listExercise(on) {
 
 function bindMuster() {
   $('#muster-start').addEventListener('click', () => startNetExercise());
+  // Her place and the conditions: the same lists as the set-up's.
+  const f = $('#setup-form');
+  $('#muster-ship').innerHTML = f.elements.ship.innerHTML;
+  $('#muster-loading').innerHTML = f.elements.loading.innerHTML;
+  for (const el of document.querySelectorAll('#muster-conds [data-cond]')) {
+    if (el.dataset.cond !== 'daylight') el.innerHTML = f.elements[el.dataset.cond].innerHTML;
+    el.addEventListener('change', () => setCondition(el));
+  }
+  for (const el of document.querySelectorAll('#muster-place-box :is(select, input)')) {
+    el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { if (app.net) app.net.pickDirty = true; if (app.net) paintPick(app.net); });
+  }
+  $('#muster-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askPlace(); } });
+  $('#muster-apply').addEventListener('click', askPlace);
   $('#muster-close').addEventListener('click', () => $('#muster').close());
   $('#muster-list').addEventListener('change', (e) => listExercise(e.target.checked));
   $('#muster-leave').addEventListener('click', () => {
