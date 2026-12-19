@@ -29,6 +29,7 @@ import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
+import { createSarVisual } from './sar3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
@@ -950,34 +951,21 @@ export async function createView3d({ host, entries, lite = false, models: models
     puffTex = new THREE.CanvasTexture(c);
     return puffTex;
   }
-  function buildFlotsam(kind) {
+  let sarVisual = null;
+  function buildFlotsam(o) {
+    const kind = o.kind;
     if (kind === 'container') return buildContainer();
+    if (kind === 'raft' || kind === 'sart' || kind === 'aissart' || kind === 'piw' || kind === 'boat') {
+      if (!sarVisual) {
+        sarVisual = createSarVisual(THREE, root, { camera, glowTexture, lite: !!scene.lite });
+        sarVisual.begin(flotsamNight);
+      }
+      const g = sarVisual.build(o, session);
+      root.add(g);
+      return g;
+    }
     const g = new THREE.Group();
-    if (kind === 'raft' || kind === 'sart' || kind === 'aissart') {
-      // An inflated life raft (with its SART: the same raft): an orange tube ring and its canopy.
-      const orange = new THREE.MeshStandardMaterial({ color: 0xd2561f, roughness: 0.7 });
-      const tube = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.28, 8, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }));
-      tube.rotation.x = Math.PI / 2;
-      const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), orange);
-      canopy.position.y = 0.2;
-      g.add(tube, canopy);
-    } else if (kind === 'piw') {
-      // A person in the water in a lifejacket: a head over an orange collar (its light and a finer model
-      // are the visual pass's, #121 step 6).
-      const jacket = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.12, 6, 12), new THREE.MeshStandardMaterial({ color: 0xe8561a, roughness: 0.7 }));
-      jacket.rotation.x = Math.PI / 2;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshStandardMaterial({ color: 0x8a5a3c, roughness: 0.8 }));
-      head.position.y = 0.22;
-      g.add(jacket, head);
-    } else if (kind === 'boat') {
-      // A 9 m motor cruiser lying stopped: a white hull and its cabin.
-      const white = new THREE.MeshStandardMaterial({ color: 0xe4e2da, roughness: 0.6 });
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(3, 1.2, 9), white);
-      hull.position.y = 0.3;
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 3.2), white);
-      cabin.position.set(0, 1.45, -0.6);
-      g.add(hull, cabin);
-    } else if (kind === 'oil') {
+    if (kind === 'oil') {
       // An oil slick: a thin dark sheen, long downwind, its edge broken (a flat ellipse of uneven radius).
       const sh = new THREE.Shape(), n = 40;
       for (let i = 0; i <= n; i++) {
@@ -1059,17 +1047,23 @@ export async function createView3d({ host, entries, lite = false, models: models
   const dropFlotsam = (g, id) => {
     if (g.userData.stamp === flotsamStamp) return;
     root.remove(g);
+    g.userData.sar?.dispose();
     flotsamVis.delete(id);
   };
-  function placeFlotsam(list, t, chop) {
+  function placeFlotsam(list, t, chop, elapsed) {
     if (!list?.length && !flotsamVis.size) return;
     flotsamStamp++;
+    sarVisual?.begin(flotsamNight);
     for (let i = 0; i < (list?.length ?? 0); i++) {
       const o = list[i];
       let g = flotsamVis.get(o.id);
-      if (!g) { g = buildFlotsam(o.kind); flotsamVis.set(o.id, g); }
+      if (!g) { g = buildFlotsam(o); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
-      const k = o.id * 1.7, h = o.kind === 'raft' || o.kind === 'sart' || o.kind === 'aissart' ? 0.4 : o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
+      if (g.userData.sar) {
+        g.userData.sar.update(o, session, t, elapsed, worldX(o.e), worldZ(o.n), flotsamNight);
+        continue;
+      }
+      const k = o.id * 1.7, h = o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
       if (g.userData.light) {
         // Al.Bu.Y; the glow by night only (by day the lantern alone).
         const lit = ewmbLight(t, o.id * 0.37) ?? '';
@@ -1201,10 +1195,10 @@ export async function createView3d({ host, entries, lite = false, models: models
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
     flotsamNight = dayMix < 0.5;
-    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop);
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
+    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, f.elapsed);
     berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
     const outside = !!mobCinematic?.active || !!watchedVisual();
@@ -1971,6 +1965,11 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function clearShips() {
+    // The next drill can reuse the same id for a different object.
+    flotsamStamp++;
+    flotsamVis.forEach(dropFlotsam);
+    sarVisual?.dispose();
+    sarVisual = null;
     lamps3d.clear();
     gear.clear();
     fishing.clear();
