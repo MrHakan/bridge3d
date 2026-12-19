@@ -1422,6 +1422,7 @@ not run from `file://`):
 npx serve .            # or any static server
 npm run check          # syntax, shared-file hashes and node tests
 npm run test:browser   # Playwright: setup, both areas, ECDIS, radar, 3D, controls, layouts, offline, two-tab multiplayer
+BROWSER_ENGINE=firefox npm run test:browser   # Firefox smoke: the session, the displays, the keys, ECDIS and radar controls
 node tests/frame-time.mjs   # by hand, on a real GPU: frame times per FX tier (see Frame time)
 ```
 
@@ -1537,7 +1538,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 12. **M12** — Man overboard: the MOB mark, the Williamson, Anderson and Scharnow turns, the rescue boat.
 13. **M13** — Weather: rain and heavy rain that close the visibility in, radar rain clutter and the FTC control, rain in the ARPA's plots, and the visibility, sea and rain changed during the run.
 14. **M14** — Anchoring: ground tackle from the Equipment Number, the cable as a catenary, the windlass, a drill in a berth and the anchor watch.
-15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship).
+15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic: the muster and the exercise over netplay, joining late, dropping out and coming back, the referee, the end, the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, one clock by every ship's leave and the weather round one ship.
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D.
