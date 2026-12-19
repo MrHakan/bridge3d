@@ -1800,6 +1800,95 @@ try {
     }
   });
 
+  await step('multiplayer: the muster arranged live: ready marks, a word in the muster, the instructor moves a trainee, locks the places and sends one out', async () => {
+    await letGo(page);
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+    ctx.setDefaultTimeout(T(30000));
+    const errs = [];
+    const watch = (p) => {
+      p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+      p.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
+      return p;
+    };
+    const has = (p, sel, re) => p.waitForFunction(([s, src]) => new RegExp(src).test(document.querySelector(s).textContent), [sel, re.source], { timeout: T(20000) });
+    try {
+      const host = watch(await ctx.newPage());
+      await open(host, `${srv.url}?play=host&net=local&name=Instructor&no3d=1&fx=lite`);
+      await host.waitForSelector('#setup[open]');
+      await host.click('.area-card:has(input[value="istanbul"])');
+      await host.click('[data-choice="density"] .choice[data-value="light"]');
+      await host.click('#setup-submit');
+      await host.waitForSelector('#muster[open]');
+      const code = (await host.textContent('#muster-code')).trim();
+      const pages = [];
+      for (const name of ['Sea%20Cat', 'Gull']) {
+        const p = watch(await ctx.newPage());
+        pages.push(p);
+        await open(p, `${srv.url}?play=join&room=${code}&net=local&name=${name}&no3d=1&fx=lite`);
+        await p.waitForSelector('#setup[open]');
+        await p.click('#setup-submit');
+        await p.waitForSelector('#muster[open]');
+        await p.waitForSelector('#muster-ready:not([hidden])');
+      }
+      const [cat, gull] = pages;
+      await has(host, '#muster-roster', /GULL/);
+      // Ready: Sea Cat marks herself; the instructor's Start says how many are not.
+      await has(host, '#muster-start', /^Start exercise \(2 not ready\)$/);
+      await cat.click('#muster-ready');
+      await has(host, '#muster-start', /^Start exercise \(1 not ready\)$/);
+      assert.match(await host.textContent('#muster-roster'), /SEA CAT[^]*ready[^]*GULL[^]*not yet/);
+      await has(cat, '#muster-ready', /take it back/);
+      assert.equal(await cat.getAttribute('#muster-ready', 'aria-pressed'), 'true');
+      // A word in the muster: shown as text everywhere, under the station's name; never as markup.
+      await gull.fill('#muster-say', 'Gull aboard. <b>Ready</b> in two minutes.');
+      await gull.press('#muster-say', 'Enter');
+      await host.fill('#muster-say', 'Start at ten past.');
+      await host.click('#muster-say-send');
+      for (const p of [host, cat, gull]) await has(p, '#muster-lines', /GULL: Gull aboard\. <b>Ready<\/b> in two minutes\.[^]*Instructor: Start at ten past\./);
+      assert.equal(await cat.$$eval('#muster-lines b', (els) => els.length), 0, 'a line is text, not markup');
+      assert.equal(await gull.inputValue('#muster-say'), '');
+      // Locked: a trainee's place stays; her muster says so.
+      await host.check('#muster-lock');
+      await gull.waitForSelector('#muster-locked:not([hidden])');
+      assert.equal(await gull.isDisabled('#muster-apply'), true);
+      await cat.waitForSelector('#muster-locked:not([hidden])');
+      await cat.evaluate(() => { document.querySelector('#muster-lines').scrollTop = 1e6; document.querySelector('#muster .muster-body').scrollTop = 1e6; });
+      await shot(cat, 'muster-live-trainee.png');
+      // The instructor's hand on Gull's row: the screenshots, by day and by night.
+      const gullSeat = await host.evaluate(() => bridge3d.net.seats.find((s) => s.name === 'GULL').seat);
+      await host.click(`#muster-roster [data-arrange="${gullSeat}"]`);
+      await host.waitForSelector('#muster-hand:not([hidden])');
+      await host.evaluate(() => { document.querySelector('#muster-lines').scrollTop = 1e6; document.querySelector('#muster .roster-wrap').scrollIntoView({ block: 'start' }); });
+      await shot(host, 'muster-live-day.png');
+      await host.evaluate(() => { document.documentElement.dataset.daylight = 'night'; });
+      await shot(host, 'muster-live-night.png');
+      await host.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
+      await host.click('#muster-hand-done');
+      // Moved for her (her ship renamed, though the places are locked): she is told, and loses her mark.
+      const catSeat = await host.evaluate(() => bridge3d.net.seats.find((s) => s.name === 'SEA CAT').seat);
+      await host.click(`#muster-roster [data-arrange="${catSeat}"]`);
+      await host.fill('#muster-hand-name', 'Cat Two');
+      await host.click('#muster-hand-move');
+      await has(host, '#muster-roster', /CAT TWO/);
+      await has(cat, '#status', /The instructor has made you master of CAT TWO/);
+      await has(host, '#muster-start', /^Start exercise \(2 not ready\)$/);
+      await has(cat, '#muster-ready', /^I am ready$/);
+      // Sent out: told why, back to her set-up; on the instructor's list until he lets her back.
+      await host.click(`#muster-roster [data-arrange="${gullSeat}"]`);
+      await host.click('#muster-hand-out');
+      await gull.waitForSelector('#setup[open]');
+      await has(gull, '#status', /The instructor has taken you out of this exercise/);
+      await host.waitForFunction(() => !/GULL/.test(document.querySelector('#muster-roster').textContent), null, { timeout: T(20000) });
+      await has(host, '#muster-sent-out', /Sent out: GULL/);
+      await has(host, '#muster-start', /^Start exercise \(1 not ready\)$/);
+      await host.click('#muster-sent-out [data-let-back]');
+      await host.waitForSelector('#muster-sent-out[hidden]', { state: 'attached' });
+      assert.deepEqual(errs, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: the instructor station: each ship\'s card, a weather inject, a man overboard, VHF both ways, End exercise and each ship\'s debrief', async () => {
     await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });

@@ -2630,6 +2630,8 @@ function frame() {
   if (app.layout === 'window' || fps.aim || fps.cross) paintFpsAim();
   // A station says hello, and hears the set-up, before her session is made.
   if (net?.station && net.session !== s) net.station.tick(dt, now);
+  // The host tells every station how the muster stands now and then (a word lost on the way made good).
+  if (net?.host && net.host.phase === 'muster') net.host.tick(dt);
   if (!s || (document.hidden && !app.panes?.shown() && !net)) return;
   app.frames++;
   pollPad(s);
@@ -2864,6 +2866,8 @@ async function hostExercise(data, turn = app.netTurn) {
   net.offs.push(host.on('warp-ask', showWarpAsk));
   net.offs.push(host.on('debrief', () => paintInstructor(true)));
   net.offs.push(host.on('vhf', (m) => hearVhf(m)));
+  // The muster's words and the places locked (or a station let back): the muster shows them.
+  net.offs.push(host.on('muster', () => paintMuster()));
   watchLink(net);
   // On the site's open lobby list or off it (the list itself takes it off when the exercise fills).
   net.offs.push(link.on('listing', () => paintMuster()));
@@ -2925,6 +2929,7 @@ async function joinExercise(data, turn = app.netTurn) {
   net.offs.push(station.on('start', (x) => stationStart(net, x)));
   net.offs.push(station.on('refused', (text) => { leaveNet(); status(text, 'error'); $('#setup').showModal(); }));
   net.offs.push(station.on('note', (text) => status(text)));
+  net.offs.push(station.on('muster', () => paintMuster()));
   net.offs.push(station.on('bridge', onBridge));
   net.offs.push(station.on('warp-ask', showWarpAsk));
   net.offs.push(station.on('vhf', (m) => hearVhf(m)));
@@ -3259,10 +3264,17 @@ function paintMuster() {
   $('#muster-code').textContent = net.code;
   $('#muster-status').textContent = netStatusText(net);
   const mine = net.host ? net.host.mine.seat : net.station.seat?.seat;
+  // In the muster: who is ready (the instructor's own ship aside), and the instructor's hand on each trainee.
+  const mustering = net.host ? net.host.phase === 'muster' && !net.host.ended : !net.session && !net.setup?.on && !!net.station.seat;
+  const handOn = !!net.host && mustering;
+  $('#muster-ready-col').hidden = !mustering;
+  $('#muster-hand-col').hidden = !handOn;
   $('#muster-roster').innerHTML = net.seats.map((x) => `
-    <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}>
+    <tr data-seat="${x.seat}" data-state="${x.state}"${x.seat === mine ? ' data-mine="1"' : ''}${handOn && net.hand?.seat === x.seat ? ' data-hand="1"' : ''}>
       <td>${x.seat}</td><td>${esc(x.name)}${x.seat === mine ? ` (you${crewRole() && crewRole() !== 'master' ? `, ${CREW_TEXT[crewRole()].toLowerCase()}` : ''})` : ''}</td><td>${esc(OWN_SHIPS[x.ship]?.label ?? x.ship)}</td>
       <td class="mono">${x.mmsi}</td><td class="mono">${esc(x.call)}</td><td>${x.role === 'instructor' ? 'Instructor' : x.role === 'vts' ? 'VTS' : 'Trainee'}${x.crew?.length ? ` · ${x.crew.map((r) => CREW_TEXT[r]).join(', ')}` : ''}</td>
+      ${mustering ? `<td class="muster-rd">${readyText(x)}</td>` : ''}
+      ${handOn ? `<td>${x.role === 'ship' && x.state === 'human' ? `<button type="button" class="muster-arrange" data-arrange="${x.seat}">Arrange</button>` : ''}</td>` : ''}
       <td>${SEAT_STATES[x.state] ?? esc(x.state)}</td>
     </tr>`).join('');
   const setup = net.host ? { area: net.opts.area, opts: netConditions(net.opts) } : net.setup;
@@ -3271,13 +3283,168 @@ function paintMuster() {
     ? `${area?.label ?? setup.area}: ${setup.opts.density ?? '—'} traffic, ${VISIBILITY[setup.opts.visibility]?.label ?? '—'}, ${SEA_STATES[setup.opts.sea]?.label ?? '—'} sea, ${setup.opts.daylight === 'night' ? 'night' : 'day'}, ${setup.opts.mode === 'assessment' ? 'assessment' : 'training'} mode.`
     : 'Waiting for the instructor\'s set-up…';
   $('#muster-start').hidden = !net.host || net.host.phase !== 'muster';
+  // An instructor can always start: the button says how many have not marked themselves ready.
+  if (net.host && net.host.phase === 'muster') {
+    const n = net.host.notReady(), t = n ? `Start exercise (${n} not ready)` : 'Start exercise';
+    if ($('#muster-start').textContent !== t) $('#muster-start').textContent = t;
+  }
   $('#muster-wait').hidden = !net.station || !!net.session;
   // Strangers can join an Internet exercise only, and only while it musters.
   $('#muster-list-row').hidden = !listable(net);
   // While the list loads the box stays as ticked.
   if (!net.listingBusy) $('#muster-list').checked = !!net.link.listing;
   $('#muster-list').disabled = !!net.listingBusy;
+  paintMusterHand(net, mustering);
   paintPick(net);
+}
+
+/** Who aboard a ship in the roster has marked herself ready: her master, and each of her crew. */
+function readyText(x) {
+  if (x.role !== 'ship' || x.state !== 'human') return '—';
+  const mark = (on, who) => `<span data-ready="${on ? 1 : 0}">${who}${on ? 'ready' : 'not yet'}</span>`;
+  if (!x.crew?.length) return mark(x.ready, '');
+  return [mark(x.ready, 'Master '), ...x.crew.map((r) => mark(x.crewReady?.includes(r), `${CREW_TEXT[r]} `))].join(' · ');
+}
+
+/**
+ * The muster arranged live: the station's ready mark, the places locked, the instructor's hand on a trainee
+ * and those he sent out, and a word in the muster (shown as text, never as markup).
+ */
+function paintMusterHand(net, mustering) {
+  const host = net.host, station = net.station;
+  const ready = $('#muster-ready');
+  ready.hidden = !station || !mustering;
+  if (station && mustering) {
+    const on = station.readyAsked ?? station.ready;
+    ready.setAttribute('aria-pressed', String(on));
+    const t = on ? 'Ready: take it back' : 'I am ready';
+    if (ready.textContent !== t) ready.textContent = t;
+  }
+  const locked = host ? host.locked : !!station.muster.locked;
+  $('#muster-lock-row').hidden = !host || !mustering;
+  if (host) $('#muster-lock').checked = locked;
+  $('#muster-locked').hidden = !station || !mustering || !locked;
+  // The sent-out list, each with a way back.
+  const out = host && mustering ? host.sentOut : [];
+  const so = $('#muster-sent-out');
+  so.hidden = !out.length;
+  const soKey = out.map((x) => `${x.id}:${x.name}`).join('|');
+  if (so.dataset.key !== soKey) {
+    so.dataset.key = soKey;
+    so.innerHTML = out.length ? `Sent out: ${out.map((x) => `<b>${esc(x.name)}</b> <button type="button" data-let-back="${x.id}">Let her back</button>`).join(' ')}` : '';
+  }
+  // The instructor's hand: on the trainee whose Arrange he pressed, while her ship is in the muster.
+  if (net.hand && !(host && mustering && net.seats.some((s) => s.seat === net.hand.seat && s.state === 'human' && s.role === 'ship'))) net.hand = null;
+  $('#muster-hand').hidden = !net.hand;
+  if (net.hand) paintHand(net);
+  // A word in the muster.
+  $('#muster-talk').hidden = !mustering;
+  if (mustering) paintLines(net);
+}
+
+/** The muster's lines: built as text nodes (a station's words are never markup), afresh only when they change. */
+function paintLines(net) {
+  const m = net.host ? net.host.muster : net.station.muster;
+  const list = $('#muster-lines');
+  const key = m.lines.length ? `${m.lines[0].n}-${m.lines.at(-1).n}` : '';
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  const me = net.host ? (net.host.vts ? 'VTS' : 'Instructor') : musterName(net);
+  const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 4;
+  list.replaceChildren(...m.lines.map((l) => {
+    const li = document.createElement('li');
+    const from = document.createElement('span');
+    from.className = 'muster-from';
+    from.textContent = `${l.from}: `;
+    li.append(from, document.createTextNode(l.text));
+    if (l.from === me) li.dataset.mine = '1';
+    return li;
+  }));
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+
+/** The station's name as the muster's lines give it (her ship's, and her place aboard as one of her crew). */
+function musterName(net) {
+  const s = net.station?.seat;
+  if (!s) return '';
+  return net.station.crew ? `${s.name}, ${CREW_TEXT[net.station.crew].toLowerCase()}` : s.name;
+}
+
+/** The instructor's hand: the stations aboard the ship he chose (her master, her crew) and the places to give. */
+function paintHand(net) {
+  const ship = net.seats.find((s) => s.seat === net.hand.seat);
+  const who = $('#muster-hand-who');
+  const stations = [['master', `${ship.name}, master`], ...(ship.crew ?? []).map((r) => [r, `${ship.name}, ${CREW_TEXT[r].toLowerCase()}`])];
+  const whoHtml = stations.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+  if (who.dataset.html !== whoHtml) { who.innerHTML = whoHtml; who.dataset.html = whoHtml; who.value = stations.some(([v]) => v === net.hand.role) ? net.hand.role : 'master'; }
+  net.hand.role = who.value;
+  const role = who.value;
+  // Her own ship (as she has it, or another), or aboard any other ship with a person on her bridge.
+  const places = [['own', role === 'master' ? 'Master of her own ship' : 'Master of a ship of her own']];
+  for (const s of net.seats) {
+    if (s.state !== 'human' || s.role === 'vts' || (role === 'master' && s.seat === ship.seat)) continue;
+    for (const r of ['helm', 'oow']) if (!(s.seat === ship.seat && r === role)) places.push([`${r}:${s.seat}`, `${CREW_TEXT[r]} aboard ${s.name}`]);
+  }
+  const place = $('#muster-hand-place');
+  const html = places.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+  if (place.dataset.html !== html) {
+    const was = place.value;
+    place.innerHTML = html; place.dataset.html = html;
+    place.value = places.some(([v]) => v === was) ? was : 'own';
+  }
+  if (net.hand.fresh) {
+    net.hand.fresh = false;
+    $('#muster-hand-ship').value = role === 'master' ? ship.ship : 'container';
+    $('#muster-hand-loading').value = role === 'master' ? ship.loading ?? 'loaded' : 'loaded';
+    $('#muster-hand-name').value = role === 'master' ? ship.name : '';
+  }
+  for (const el of document.querySelectorAll('#muster-hand [data-hand-own]')) el.hidden = place.value !== 'own';
+}
+
+/** The instructor opens his hand on the trainee in seat `seat` (or closes it). */
+function arrange(seat) {
+  const net = app.net;
+  if (!net?.host) return;
+  net.hand = seat === null || net.hand?.seat === seat ? null : { seat, role: 'master', fresh: true };
+  paintMuster();
+  if (net.hand) $('#muster-hand-who').focus();
+}
+
+/** The instructor moves the station chosen in his hand to the place chosen for her. */
+function handMove() {
+  const net = app.net, hand = net?.hand;
+  if (!net?.host || !hand) return;
+  const ship = net.seats.find((s) => s.seat === hand.seat);
+  const [kind, no] = $('#muster-hand-place').value.split(':');
+  const h = kind === 'own'
+    ? { ship: $('#muster-hand-ship').value, loading: $('#muster-hand-loading').value, name: $('#muster-hand-name').value.trim() }
+    : { crew: kind, name: net.seats.find((s) => s.seat === Number(no))?.name ?? '' };
+  const who = $('#muster-hand-who').selectedOptions[0]?.textContent ?? ship?.name ?? 'She';
+  const why = net.host.moveStation(`${hand.seat}:${hand.role}`, h);
+  if (why) { status(why, 'warning'); return; }
+  status(`${who}: moved.`);
+  net.hand = null;
+  paintMuster();
+}
+
+/** The instructor sends the station chosen in his hand out of the exercise. */
+function handOut() {
+  const net = app.net, hand = net?.hand;
+  if (!net?.host || !hand) return;
+  const name = net.host.sendOut(`${hand.seat}:${hand.role}`);
+  if (!name) { status('That station is no longer in the muster.', 'warning'); return; }
+  status(`${name} is out of this exercise: Let her back to have her join again.`);
+  net.hand = null;
+  paintMuster();
+}
+
+/** A line said in the muster, from the box under its lines. */
+function sayInMuster() {
+  const net = app.net, box = $('#muster-say');
+  const text = box.value.trim();
+  if (!net || !text) return;
+  const said = net.host ? net.host.chat(text) : net.station.chat(text);
+  if (said) box.value = '';
 }
 
 /** Her place as the host last said it (to tell her when it changes). */
@@ -3322,7 +3489,8 @@ function paintPick(net, force = false) {
   }
   for (const el of document.querySelectorAll('#muster-place-box [data-own]')) el.hidden = place.value !== 'own';
   place.disabled = !!host;
-  const busy = !!station?.picking;
+  // Her ask on its way, or the places locked by the instructor: her place stays as it is.
+  const busy = !!station?.picking || !!station?.muster.locked;
   for (const el of document.querySelectorAll('#muster-place-box :is(select, input, button)')) if (el !== place) el.disabled = busy;
   if (!host) place.disabled = busy;
 }
@@ -3382,7 +3550,7 @@ async function listExercise(on) {
   try {
     // A shared sea's listing stays when every seat is taken ("Full"), and says once it is under way.
     const shared = sharedSea(net);
-    const listing = await listRoom(net.link, { area: net.opts.area, name: net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
+    const listing = await listRoom(net.link, { area: net.opts.area, name: net.host.listName || net.opts.name || 'Instructor', keepFull: shared, running: shared && net.host.phase === 'run' });
     // Started or left while the list loaded: not listed after all.
     if (app.net !== net || !listable(net)) { listing?.stop(app.net === net ? 'started' : 'left'); return; }
     // Started while the list's code loaded: under way after all; and its first word has the seats a
@@ -3412,6 +3580,39 @@ function bindMuster() {
   }
   $('#muster-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askPlace(); } });
   $('#muster-apply').addEventListener('click', askPlace);
+  // The muster arranged live: her ready mark, a word said, the instructor's hand, the places locked.
+  $('#muster-hand-ship').innerHTML = f.elements.ship.innerHTML;
+  $('#muster-hand-loading').innerHTML = f.elements.loading.innerHTML;
+  $('#muster-ready').addEventListener('click', () => {
+    const st = app.net?.station;
+    if (!st) return;
+    if (st.setReady(!(st.readyAsked ?? st.ready))) paintMuster();
+  });
+  $('#muster-say-form').addEventListener('submit', (e) => { e.preventDefault(); sayInMuster(); });
+  $('#muster-lock').addEventListener('change', (e) => {
+    const net = app.net;
+    if (!net?.host?.lock(e.target.checked)) return;
+    status(e.target.checked ? 'Places locked: trainees keep the place they have.' : 'Places free: trainees may change places again.');
+    paintMuster();
+  });
+  $('#muster-roster').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-arrange]');
+    if (b) arrange(Number(b.dataset.arrange));
+  });
+  $('#muster-sent-out').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-let-back]');
+    if (!b || !app.net?.host) return;
+    const x = app.net.host.sentOut.find((s) => s.id === Number(b.dataset.letBack));
+    if (x && app.net.host.letBack(x.id)) status(`${x.name} may join the exercise again.`);
+    paintMuster();
+  });
+  for (const id of ['#muster-hand-who', '#muster-hand-place']) {
+    $(id).addEventListener('change', () => { if (app.net?.hand) { app.net.hand.role = $('#muster-hand-who').value; if (id === '#muster-hand-who') app.net.hand.fresh = true; paintMuster(); } });
+  }
+  $('#muster-hand-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); handMove(); } });
+  $('#muster-hand-move').addEventListener('click', handMove);
+  $('#muster-hand-out').addEventListener('click', handOut);
+  $('#muster-hand-done').addEventListener('click', () => arrange(null));
   $('#muster-close').addEventListener('click', () => $('#muster').close());
   $('#muster-list').addEventListener('change', (e) => listExercise(e.target.checked));
   $('#muster-leave').addEventListener('click', () => {

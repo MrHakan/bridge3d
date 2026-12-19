@@ -1204,10 +1204,26 @@ trainee on her own bridge and every ship in the others' traffic.
   free. A ship whose crew is aboard keeps her master until they leave. The
   instructor changes his own ship there, and the traffic, visibility, sea, rain
   and light under *Conditions*: every station's muster shows the new brief.
+- **Ready, and a word in the muster.** Each station presses *I am ready* when
+  she is (and again to take it back); the roster's *Ready* column shows the
+  master and each of her crew. A station whose place changes loses her mark.
+  The instructor can always start: his button says how many are not ready yet,
+  *Start exercise (2 not ready)*. Under the roster any station can say one line
+  of up to 140 characters to everyone in the muster, under her ship's name; the
+  last 30 lines are kept, and none once the exercise starts (the run has its own
+  radio).
+- **The instructor's hand.** *Arrange* on a trainee's row in the roster opens
+  her ship's stations (her master and her crew): *Move her* gives one of them
+  another place, the same choices she has herself, and she is told so. *Send
+  her out* takes her out of the exercise: she is told why and goes back to her
+  set-up, and neither her link nor a reload gets her back in until the
+  instructor presses *Let her back*. *Lock the places* keeps every trainee in
+  the place she has (her muster says so); the instructor can still move them.
 - **Open lobbies.** The instructor of an Internet exercise can tick *List it in
   the site's open lobbies* in the muster: the exercise shows on the open lobby
   list of [mrhakan.github.io](https://mrhakan.github.io) under the instructor's
   ship's name, with its area, until it starts, fills or the instructor leaves.
+  A new name for his ship in the muster shows there at once.
   *Join* there opens this page in the site's games window on that exercise.
 - **One exercise.** The instructor's station runs the traffic and the clock:
   pause and time warp are the instructor's, and the instructor's station judges
