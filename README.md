@@ -418,6 +418,8 @@ are 27 and 36 m across. The outer yellow line is 0.3 m wide, four parts
 paint to one gap, where it falls on deck. The checks are an exercise
 summary, not a replacement for the ship's checklist (ICS Appendix A).
 
+![Through the binoculars: Rescue 01 in the hover over the bulk carrier's forward hatch, the winch wire down to the winchman on the yellow winching circle, at slow ahead on the autopilot](docs/readme/heli-medevac.webp)
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
