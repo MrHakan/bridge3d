@@ -188,7 +188,8 @@
           <button type="button" data-radar="hl" title="Heading line off while held">HL OFF</button>
           <button type="button" data-radar="vector" title="Target vectors true or relative">VECT T</button>
           <button type="button" data-radar="acq" aria-pressed="false" title="Acquire: then click an echo to track it">ACQ</button>
-          <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition between 3 and 6 NM (the exercise's guide)">AUTO ACQ</button>
+          <button type="button" data-radar="auto" aria-pressed="false" title="Automatic acquisition in the acquisition zones (AZ; a run starts with a ring from 3 to 6 NM)">AUTO ACQ</button>
+          <button type="button" data-radar="az" aria-pressed="false" title="Acquisition zones: two rings or sectors round own ship, carried round with her head, where AUTO ACQ acquires">AZ</button>
           <button type="button" data-radar="cancel" title="Cancel the selected track (Delete); Shift-click or Shift+Delete cancels every track">CNCL TT</button>
           <button type="button" data-radar="trial" aria-pressed="false" title="Trial manoeuvre, a what-if at constant velocities (the turn and the speed change taken as instant): CPA and TCPA of every target if own ship took a trial course and speed after the delay">TRIAL</button>
           <button type="button" data-radar="pi" aria-pressed="false" title="Parallel index lines: up to four lines parallel to a bearing, at an offset from own ship. A fixed echo running along its line says she is on her track">PI</button>
@@ -202,6 +203,12 @@
           <label>SPD <input name="trialSpeed" type="number" min="0" max="30" step="0.5" value="10"></label>
           <label>DELAY <input name="trialDelay" type="number" min="0" max="10" step="0.5" value="0"> min</label>
           <output id="trial-out" class="trial-out" aria-live="polite"></output>
+        </span>
+        <span id="az-set" class="trial-set az-set" hidden>
+          <button type="button" data-radar="azsel" title="The zone to set: 1 or 2">AZ 1</button>
+          <output id="az-out" class="trial-out" aria-live="polite"></output>
+          <button type="button" data-radar="azset" aria-pressed="false" title="Then click two corners on the PPI: clockwise from the first to the second, between their ranges (the same bearing twice: all round)">SET</button>
+          <button type="button" data-radar="azclr" title="This zone off">CLR</button>
         </span>
         <span id="pi-set" class="trial-set pi-set" hidden>
           <button type="button" data-radar="pisel" title="The line to set: 1 to 4">PI 1</button>

@@ -35,6 +35,7 @@ import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
+import { ZONES, zoneFrom, zoneSpan } from './arpa.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { FAULTS, FAULT_GUIDE } from './faults.js';
 import { vdrRecord, bellBook, utcText } from './vdr.js';
@@ -1803,7 +1804,7 @@ function bindRadar() {
       case 'ack': acknowledge(null, { at: 'radar' }); break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
       case 'stby': s.standby = !s.standby; if (s.standby) s.acq = false; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
-      case 'acq': s.acq = !s.acq; if (s.acq) s.pi.set = false; break;
+      case 'acq': s.acq = !s.acq; if (s.acq) { s.pi.set = false; s.az.set = 0; } break;
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
@@ -1819,7 +1820,12 @@ function bindRadar() {
       }
       case 'pisel': s.pi.sel = (s.pi.sel + 1) % PI_LINES; break;
       case 'pileg': Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(ev.shiftKey) }); break;
-      case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) s.acq = false; break;
+      case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) { s.acq = false; s.az.set = 0; } break;
+      // Acquisition zones: the panel, the zone, SET (two clicks on the PPI) and CLR.
+      case 'az': s.az.on = !s.az.on; s.az.set = 0; break;
+      case 'azsel': s.az.sel = (s.az.sel + 1) % ZONES; s.az.set = 0; break;
+      case 'azset': s.az.set = s.az.set ? 0 : 1; s.az.first = null; if (s.az.set) { s.acq = false; s.pi.set = false; } break;
+      case 'azclr': app.session?.tt.setZone(s.az.sel, { on: false }); s.az.set = 0; break;
       case 'piclr': Object.assign(s.pi.lines[s.pi.sel], { on: false, bearing: 0, offset: 0 }); s.pi.set = false; break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
@@ -1930,6 +1936,22 @@ function bindRadar() {
       syncRadarButtons();
       return;
     }
+    // Armed AZ SET: two corners, each a range and a bearing relative to her head; the zone runs clockwise
+    // from the first to the second.
+    if (r.state.az.set) {
+      const az = r.state.az, corner = { range: m.range, bearing: m.bearing - s.own.heading };
+      if (az.set === 1) {
+        az.first = corner; az.set = 2;
+        status(`AZ ${az.sel + 1}: now the second corner, clockwise`);
+      } else {
+        const res = zoneFrom(az.first, corner, s.tt.guide);
+        az.set = 0; az.first = null;
+        if (res.zone) s.tt.setZone(az.sel, res.zone);
+        status(res.zone ? `AZ ${az.sel + 1}: ${zoneWords(res.zone)}` : `AZ ${az.sel + 1}: ${res.error}`, res.zone ? undefined : 'error');
+      }
+      syncRadarButtons();
+      return;
+    }
     // Armed PI SET: the selected parallel index line runs through the point, on its bearing.
     if (r.state.pi.set) {
       const l = r.state.pi.lines[r.state.pi.sel];
@@ -1950,6 +1972,12 @@ function bindRadar() {
   syncRadarButtons();
 }
 
+/** An acquisition zone in words: its ranges, and its bearings relative to her head or all round. */
+function zoneWords(z) {
+  const nm = (m) => (m / NM).toFixed(1), b = (x) => String(Math.round(((x % 360) + 360) % 360) % 360).padStart(3, '0');
+  return `${nm(z.inner)}–${nm(z.outer)} NM, ${zoneSpan(z) >= 360 ? 'all round' : `${b(z.from)}°–${b(z.to)}° R`}`;
+}
+
 function syncRadarButtons() {
   const s = app.radar.state;
   const panel = $('#radar-panel');
@@ -1966,6 +1994,12 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="trailmode"]').textContent = `TRL ${s.trailMode}`;
   panel.querySelector('[data-radar="trial"]').setAttribute('aria-pressed', String(s.trial.on));
   panel.querySelector('#trial-set').hidden = !s.trial.on;
+  const az = s.az, zone = app.session?.tt.zones[az.sel];
+  panel.querySelector('[data-radar="az"]').setAttribute('aria-pressed', String(az.on));
+  panel.querySelector('#az-set').hidden = !az.on;
+  panel.querySelector('[data-radar="azsel"]').textContent = `AZ ${az.sel + 1}`;
+  panel.querySelector('[data-radar="azset"]').setAttribute('aria-pressed', String(az.set > 0));
+  panel.querySelector('#az-out').textContent = az.set === 1 ? 'click the first corner' : az.set === 2 ? 'now the second, clockwise' : zone?.on ? zoneWords(zone) : 'off';
   const pi = s.pi, line = pi.lines[pi.sel];
   panel.querySelector('[data-radar="pi"]').setAttribute('aria-pressed', String(pi.on));
   panel.querySelector('#pi-set').hidden = !pi.on;
@@ -2515,7 +2549,7 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore });
+    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore, zones: s.tt.zones, autoAcq: s.tt.auto });
   }
   paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.

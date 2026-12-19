@@ -1074,6 +1074,33 @@ try {
     assert.equal(await page.evaluate(() => bridge3d.radar.state.pi.lines[1].on), false);
     await page.click('#radar-panel [data-radar="pi"]');
     assert.equal(await page.isVisible('#pi-set'), false);
+    // Acquisition zones: AZ shows the set row (AZ 1, the starting ring); AZ 2, SET and two corners make a
+    // sector relative to her head, clockwise from the first; CLR turns it off.
+    await page.click('#radar-panel [data-radar="az"]');
+    assert.equal(await page.isVisible('#az-set'), true);
+    assert.equal(await page.textContent('#az-out'), '3.0–6.0 NM, all round');
+    await page.click('#radar-panel [data-radar="azsel"]');
+    assert.equal(await page.textContent('#az-out'), 'off');
+    await page.click('#radar-panel [data-radar="azset"]');
+    const zone = await page.evaluate(() => {
+      const own = bridge3d.session.own, canvas = document.querySelector('#radar-canvas'), rect = canvas.getBoundingClientRect();
+      const click = (rel, nm) => {
+        const b = (own.heading + rel) * Math.PI / 180;
+        const [x, y] = bridge3d.radar.screenOf(own.e + Math.sin(b) * nm * 1852, own.n + Math.cos(b) * nm * 1852, own);
+        canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+      };
+      click(-30, 0.5); click(30, 1.2);
+      return { z: bridge3d.session.tt.zones[1], set: bridge3d.radar.state.az.set, ebl: bridge3d.radar.state.ebl.bearing };
+    });
+    assert.ok(zone.z.on && Math.abs(zone.z.inner - 926) < 120 && Math.abs(zone.z.outer - 2222) < 120, JSON.stringify(zone));
+    assert.ok(Math.abs(((zone.z.from - 330 + 540) % 360) - 180) < 4 && Math.abs(((zone.z.to - 30 + 540) % 360) - 180) < 4, JSON.stringify(zone));
+    assert.equal(zone.set, 0);
+    assert.equal(zone.ebl, ebl, 'the clicks set the zone, not the EBL');
+    assert.match(await page.textContent('#az-out'), /^0\.[456]–1\.[123] NM, 3[23]\d°–0[23]\d° R$/);
+    await page.click('#radar-panel [data-radar="azclr"]');
+    assert.equal(await page.evaluate(() => bridge3d.session.tt.zones[1].on), false);
+    await page.click('#radar-panel [data-radar="az"]');
+    assert.equal(await page.isVisible('#az-set'), false);
     // Echo trails: off, 1, 3, 6 minutes; true or relative.
     await page.click('#radar-panel [data-radar="trails"]');
     await page.click('#radar-panel [data-radar="trailmode"]');
