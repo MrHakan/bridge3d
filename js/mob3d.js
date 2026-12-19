@@ -109,7 +109,7 @@ function makeWakeTexture(THREE) {
 }
 
 /** Evaluates the ocean shader's wave height and slope at world (x, z) without allocating. */
-function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
+export function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
   let fade = 1;
   if (hasCam) {
     const dist = Math.hypot(x - camX, z - camZ);
@@ -195,6 +195,90 @@ function buildBowWaveGeometry(THREE) {
   return geo;
 }
 
+/** LSA Code 2.2.3: 63 flashes a minute. */
+export const lifejacketFlash = (t) => fract(t * 1.05) < 0.42;
+
+/** One figure for the MOB drill and the search objects. The caller owns its materials and clock. */
+export function createPerson(THREE, track, solidMat, tapeMat, lampWhiteMat, makeGlowSprite, lite = false) {
+  const person = new THREE.Group();
+  person.name = 'mob-person';
+  {
+    const b = createPartBuilder(THREE);
+    const orange = 0xff540e;
+    const orangeDark = 0xe04208;
+    const suit = 0x1e2b3a;
+    const skin = 0xcf9674;
+    const hair = 0x2a2018;
+    const strap = 0x1a1e24;
+    // Submerged torso & shoulders.
+    b.cyl(0.48, 0.44, 0.30, [0, -0.08, 0], suit);
+    if (!lite) b.sphere(0.56, 0.25, 0.32, [0, 0.12, 0], suit);
+    // Buoyant SOLAS lifejacket: twin front chest lobes + high horseshoe neck collar + waist belt.
+    b.box(0.22, 0.28, 0.18, [-0.15, 0.16, 0.14], orange);
+    b.box(0.22, 0.28, 0.18, [0.15, 0.16, 0.14], orange);
+    b.box(0.48, 0.20, 0.15, [0, 0.19, -0.14], orange);
+    b.sphere(0.26, 0.20, 0.24, [-0.20, 0.25, -0.02], orange);
+    b.sphere(0.26, 0.20, 0.24, [0.20, 0.25, -0.02], orange);
+    if (!lite) b.sphere(0.36, 0.22, 0.22, [0, 0.29, -0.13], orangeDark);
+    b.box(0.52, 0.05, 0.36, [0, 0.02, 0.02], strap);
+    // Neck, head & hair.
+    b.cyl(0.11, 0.10, 0.11, [0, 0.24, 0.02], skin);
+    b.sphere(0.23, 0.25, 0.24, [0, 0.36, 0.03], skin);
+    b.sphere(0.235, 0.15, 0.245, [0, 0.43, 0.0], hair);
+    const merged = b.finish();
+    const mesh = new THREE.Mesh(track(merged.paint), solidMat);
+    person.add(mesh);
+
+    // Crisp retro-reflective SOLAS tape patches on chest lobes and collar.
+    const tb = createPartBuilder(THREE);
+    tb.box(0.14, 0.055, 0.02, [-0.14, 0.20, 0.225], 0xffffff);
+    tb.box(0.14, 0.055, 0.02, [0.14, 0.20, 0.225], 0xffffff);
+    tb.box(0.10, 0.04, 0.12, [-0.20, 0.33, -0.02], 0xffffff);
+    tb.box(0.10, 0.04, 0.12, [0.20, 0.33, -0.02], 0xffffff);
+    tb.box(0.16, 0.04, 0.08, [0, 0.365, -0.14], 0xffffff);
+    const tMerged = tb.finish();
+    person.add(new THREE.Mesh(track(tMerged.paint), tapeMat));
+  }
+
+  // Animated arms (treading water / periodically waving for help).
+  const makeArm = (side) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.27, 0.13, 0.02);
+    const ab = createPartBuilder(THREE);
+    ab.cyl(0.11, 0.36, 0.11, [side * 0.16, -0.04, 0.04], 0x1e2b3a, { rot: [0, 0, -side * 1.35] });
+    if (!lite) ab.sphere(0.10, 0.09, 0.10, [side * 0.36, -0.08, 0.08], 0xcf9674);
+    const am = ab.finish();
+    pivot.add(new THREE.Mesh(track(am.paint), solidMat));
+    return pivot;
+  };
+  const personArmL = makeArm(1);
+  const personArmR = makeArm(-1);
+  person.add(personArmL, personArmR);
+
+  // SOLAS lifejacket light on the right shoulder collar.
+  const personBulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.036, 8, 6)), lampWhiteMat);
+  personBulb.position.set(-0.19, 0.36, 0.04);
+  const personGlow = makeGlowSprite(0xfff6e0, 12);
+  personGlow.position.set(-0.19, 0.46, 0.04);
+  person.add(personBulb, personGlow);
+
+  function ride(px, pz, heading, elapsed, chop, sea) {
+    // Low in the water; short chop dips them deeper so rough-sea crests periodically hide them.
+    const dip = Math.sin(elapsed * 2.15 + 0.4) * (0.06 + 0.10 * chop) - 0.06 - 0.06 * Math.min(1.5, chop);
+    person.position.set(px, sea.h + dip, pz);
+    const pYaw = -heading * RAD + Math.sin(elapsed * 0.45) * 0.18;
+    const tiltPitch = clamp(-sea.dhdz * 0.65 + Math.sin(elapsed * 1.9) * 0.12, -0.45, 0.45);
+    const tiltRoll = clamp(sea.dhdx * 0.65 + Math.cos(elapsed * 1.6) * 0.12, -0.45, 0.45);
+    person.rotation.set(tiltPitch, pYaw, tiltRoll, 'YXZ');
+    // Arms tread water, with one arm periodically waving overhead.
+    const waveCycle = fract(elapsed * 0.16);
+    const waving = smooth(0.55, 0.65, waveCycle) * (1 - smooth(0.85, 0.95, waveCycle));
+    personArmL.rotation.z = Math.sin(elapsed * 2.6) * 0.24;
+    personArmR.rotation.z = -0.15 - waving * (1.25 + 0.35 * Math.sin(elapsed * 7.5)) + (1 - waving) * Math.sin(elapsed * 2.4 + 1.2) * 0.22;
+  }
+  return { person, personGlow, personBulb, ride };
+}
+
 /**
  * @param {typeof import('three')} THREE
  * @param {import('three').Object3D} parent
@@ -264,67 +348,8 @@ export function createMobVisual(THREE, parent) {
 
   /* ── 1. Person in the water ─────────────────────────────────────────── */
 
-  const person = new THREE.Group();
-  person.name = 'mob-person';
-  {
-    const b = createPartBuilder(THREE);
-    const orange = 0xff540e;
-    const orangeDark = 0xe04208;
-    const suit = 0x1e2b3a;
-    const skin = 0xcf9674;
-    const hair = 0x2a2018;
-    const strap = 0x1a1e24;
-    // Submerged torso & shoulders.
-    b.cyl(0.48, 0.44, 0.30, [0, -0.08, 0], suit);
-    b.sphere(0.56, 0.25, 0.32, [0, 0.12, 0], suit);
-    // Buoyant SOLAS lifejacket: twin front chest lobes + high horseshoe neck collar + waist belt.
-    b.box(0.22, 0.28, 0.18, [-0.15, 0.16, 0.14], orange);
-    b.box(0.22, 0.28, 0.18, [0.15, 0.16, 0.14], orange);
-    b.box(0.48, 0.20, 0.15, [0, 0.19, -0.14], orange);
-    b.sphere(0.26, 0.20, 0.24, [-0.20, 0.25, -0.02], orange);
-    b.sphere(0.26, 0.20, 0.24, [0.20, 0.25, -0.02], orange);
-    b.sphere(0.36, 0.22, 0.22, [0, 0.29, -0.13], orangeDark);
-    b.box(0.52, 0.05, 0.36, [0, 0.02, 0.02], strap);
-    // Neck, head & hair.
-    b.cyl(0.11, 0.10, 0.11, [0, 0.24, 0.02], skin);
-    b.sphere(0.23, 0.25, 0.24, [0, 0.36, 0.03], skin);
-    b.sphere(0.235, 0.15, 0.245, [0, 0.43, 0.0], hair);
-    const merged = b.finish();
-    const mesh = new THREE.Mesh(track(merged.paint), solidMat);
-    person.add(mesh);
-
-    // Crisp retro-reflective SOLAS tape patches on chest lobes and collar.
-    const tb = createPartBuilder(THREE);
-    tb.box(0.14, 0.055, 0.02, [-0.14, 0.20, 0.225], 0xffffff);
-    tb.box(0.14, 0.055, 0.02, [0.14, 0.20, 0.225], 0xffffff);
-    tb.box(0.10, 0.04, 0.12, [-0.20, 0.33, -0.02], 0xffffff);
-    tb.box(0.10, 0.04, 0.12, [0.20, 0.33, -0.02], 0xffffff);
-    tb.box(0.16, 0.04, 0.08, [0, 0.365, -0.14], 0xffffff);
-    const tMerged = tb.finish();
-    person.add(new THREE.Mesh(track(tMerged.paint), tapeMat));
-  }
-
-  // Animated arms (treading water / periodically waving for help).
-  const makeArm = (side) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.27, 0.13, 0.02);
-    const ab = createPartBuilder(THREE);
-    ab.cyl(0.11, 0.36, 0.11, [side * 0.16, -0.04, 0.04], 0x1e2b3a, { rot: [0, 0, -side * 1.35] });
-    ab.sphere(0.10, 0.09, 0.10, [side * 0.36, -0.08, 0.08], 0xcf9674);
-    const am = ab.finish();
-    pivot.add(new THREE.Mesh(track(am.paint), solidMat));
-    return pivot;
-  };
-  const personArmL = makeArm(1);
-  const personArmR = makeArm(-1);
-  person.add(personArmL, personArmR);
-
-  // SOLAS lifejacket light on the right shoulder collar.
-  const personBulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.036, 8, 6)), lampWhiteMat);
-  personBulb.position.set(-0.19, 0.36, 0.04);
-  const personGlow = makeGlowSprite(0xfff6e0, 12);
-  personGlow.position.set(-0.19, 0.46, 0.04);
-  person.add(personBulb, personGlow);
+  const survivor = createPerson(THREE, track, solidMat, tapeMat, lampWhiteMat, makeGlowSprite);
+  const { person, personGlow, personBulb } = survivor;
 
   /* ── 2. Lifebuoy + canister light + orange smoke ────────────────────── */
 
@@ -810,21 +835,8 @@ export function createMobVisual(THREE, parent) {
         const px = -(p.e + offsetE);
         const pz = p.n + offsetN;
         sampleSea(px, pz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
-        // Low in the water; short chop dips them deeper so rough-sea crests periodically hide them.
-        const dip = Math.sin(elapsed * 2.15 + 0.4) * (0.06 + 0.10 * chop) - 0.06 - 0.06 * Math.min(1.5, chop);
-        person.position.set(px, _sea.h + dip, pz);
-        const pYaw = -p.heading * RAD + Math.sin(elapsed * 0.45) * 0.18;
-        const tiltPitch = clamp(-_sea.dhdz * 0.65 + Math.sin(elapsed * 1.9) * 0.12, -0.45, 0.45);
-        const tiltRoll = clamp(_sea.dhdx * 0.65 + Math.cos(elapsed * 1.6) * 0.12, -0.45, 0.45);
-        person.rotation.set(tiltPitch, pYaw, tiltRoll, 'YXZ');
-        // Arms tread water, with one arm periodically waving overhead.
-        const waveCycle = fract(elapsed * 0.16);
-        const waving = smooth(0.55, 0.65, waveCycle) * (1 - smooth(0.85, 0.95, waveCycle));
-        personArmL.rotation.z = Math.sin(elapsed * 2.6) * 0.24;
-        personArmR.rotation.z = -0.15 - waving * (1.25 + 0.35 * Math.sin(elapsed * 7.5)) + (1 - waving) * Math.sin(elapsed * 2.4 + 1.2) * 0.22;
-        // SOLAS lifejacket flashing light (~63 flashes/min at night).
-        const pFlash = fract(elapsed * 1.05) < 0.42;
-        updateGlow(personGlow, personBulb, pFlash, nightMix, cam, fogFar, 0.78, 4.0);
+        survivor.ride(px, pz, p.heading, elapsed, chop, _sea);
+        updateGlow(personGlow, personBulb, lifejacketFlash(elapsed), nightMix, cam, fogFar, 0.78, 4.0);
       } else {
         personGlow.visible = false;
       }

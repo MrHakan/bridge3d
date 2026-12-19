@@ -449,6 +449,8 @@ it, the alarm sounds and the **Man overboard** panel opens:
   - the lookout: IAMSAR's track spacing by day, the light's luminous range by night;
   - the radar: a SART's dots within 5 NM; a small craft's echo within its 2 NM sweep width; nothing
     off a person.
+- **Visual cues** include sea dye by day, canopy and lifejacket lights and red flares by night, and
+  two red lights on the disabled boat in fog; none changes the detection calculation.
 - **Recovery.** Alongside (within 30 m of her hull), making 1.5 kn or less, for 60 s.
 - **Called off.** 4 h after the alert, not recovered.
 - **Debrief.** When it was found and by what, the lookout's coverage of the probable area (mean
