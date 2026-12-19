@@ -370,6 +370,53 @@ arrangement runs up to a platform and on up the accommodation ladder to her
 deck. The pilot stands on the boat's foredeck as it comes, climbs as it lies
 alongside, steps over her rail at the top, and is in the water if he falls.
 
+## Helicopter: a MEDEVAC
+
+Choose **Helicopter → MEDEVAC** (`&heli=drill`) in any area, solo. **Light**
+sets day or night. The drill selects the 229 m bulk carrier. She has no
+deck cranes and a clear hatch near midships. No winching site is modelled
+on the other ships. Choosing another ship turns the drill off.
+
+A casualty needs evacuation. You start at slow ahead, 15° to port of the
+suggested course. After 10 seconds the **VHF** window opens. MRCC gives
+the rendezvous and Rescue 01's ETA (two minutes into the run). Check the
+traffic and sea room before turning. Agree Ch 6, clear the area, secure
+loose gear, ready the fire party and rescue equipment, show the wind and
+brief the deck party. By night light the deck without dazzling the pilot.
+**Report course, speed and wind** sends the current readings and readiness
+on the set. Both sides of the exchange stay in the VHF log.
+
+Meet within **0.10 NM**. Once the helicopter is due, hold steady there
+for **15 s**. Rescue 01 comes up the port side from astern and follows
+the ship. Keep making way, not circling the rendezvous. The pilot asks
+for relative wind **30° on the port bow** and constant speed through the
+water (IAMSAR Vol. III, *Helicopter operations*, usual stern approach).
+The wind instrument includes your motion over the ground. The pilot can
+ask for a different wind for another approach or deck position.
+
+This crew accepts **20–40° port**, **6–36 kn** of wind and **4–7 kn**
+through the water. From the start of the steady period stay within
+**3°** and **0.5 kn** of the initial heading and speed. Keep the rate of
+turn at or below **6°/min** and roll within **4°**. Roll here is an
+exercise estimate from sea state, wave direction, natural period and
+heel, independent of camera motion. Outside limits on approach or in
+the hover, or off Ch 6, Rescue 01 calls a break-off and stands off for
+another steady period. The debrief gives the heading and speed spreads
+and wind range for each hover. To pass, reach the rendezvous within
+three minutes, complete the checks and report, and finish the lift
+without a break-off. These times and limits are exercise figures.
+
+Look ahead, just to port. The winch head is 16 m above the hatch. The
+winchman comes down in 20 s, spends 18 s on deck and goes up with the
+stretcher in 24 s. Let the hook discharge on deck before handling it.
+Never make the wire fast. This is a winch site, not a landing site.
+The ICS *Guide to Helicopter/Ship Operations*, sixth edition, §§2.1.3
+and 2.4.3, fig. 2.4, shows the yellow 5 m clear circle and **WINCH ONLY**.
+For an 18 m helicopter with rotors running, the inner and outer zones
+are 27 and 36 m across. The outer yellow line is 0.3 m wide, four parts
+paint to one gap, where it falls on deck. The checks are an exercise
+summary, not a replacement for the ship's checklist (ICS Appendix A).
+
 ## Man overboard
 
 ![The container ship's rescue boat with its crew being lowered on the davit falls](docs/readme/man-overboard.webp)
@@ -1532,7 +1579,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship).
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
-18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D.
+18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
 
 ## License
 

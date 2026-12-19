@@ -38,6 +38,7 @@ import { vtsInstructionRows } from './net/vts-seat.js';
 import { flotsamRows } from './flotsam.js';
 import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
 import { pilotRows, PILOT_GUIDE } from './pilot.js';
+import { HELI_LIMITS, HELI_PASS, heliRows } from './heli.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
 
 const NM = 1852;
@@ -100,7 +101,8 @@ export const CRITERIA = Object.freeze([
 export function briefing(session, ctx = {}) {
   const { area, keel: c, options: o } = session;
   const mode = MODES[ctx.mode] ? ctx.mode : 'training';
-  const objective = session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
+  const objective = session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
+    : session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
   const tasks = [
     'Plan before you start: check the route, the depths against your draught, and the traffic picture.',
     'Keep a proper lookout by sight, radar and AIS; acquire the targets that matter and watch their CPA and TCPA.',
@@ -147,6 +149,10 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
   }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  if (session.heli) {
+    tasks.unshift(`Open VHF for the rendezvous, checklist and report. ${HELI_LIMITS}`);
+    criteria.unshift(HELI_PASS);
+  }
   if (session.dwr) criteria.push(`Exercise guides: at most ${PASSAGE_GUIDE.outsideS} s outside the DW limits after the entrance. Keep at least ${PASSAGE_GUIDE.gearM} m off the trawl and the tow.`);
   const ship = [
     ['Ship', session.shipLabel],
@@ -444,6 +450,7 @@ export function assess(session, ctx = {}) {
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   if (session.dwr) rows.push(...dwrRows(session.dwr));
+  if (session.heli) return rows.concat(heliRows(session.heli, !!session.result));
   // A search and rescue drill's rows take the passage's place, as a man overboard's do.
   const sar = sarRows(session.sarDrill, { over: !!session.result, time: session.time });
   if (sar.length) { rows.push(...sar); return rows; }

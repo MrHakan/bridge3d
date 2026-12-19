@@ -2607,6 +2607,28 @@ try {
   });
 
   group = 3;
+  await step('helicopter setup selects the bulk carrier and opens the MEDEVAC watch', async () => {
+    await open(page, `${srv.url}?no3d=1`);
+    const row = page.locator('[data-choice="heli"]');
+    await row.waitFor({ timeout: T(10000) });
+    assert.equal(await row.locator('select').inputValue(), 'off');
+    await page.selectOption('select[name="play"]', 'host');
+    assert.ok(await row.isHidden());
+    await page.selectOption('select[name="play"]', 'solo');
+    await page.click('.area-card:has(input[value="imazu"])');
+    await row.locator('[data-value="drill"]').click();
+    assert.equal(await page.inputValue('select[name="ship"]'), 'bulk');
+    await page.click('#setup-submit');
+    await ready(page);
+    await startBriefed(page);
+    await page.evaluate(() => { const s = bridge3d.session; while (s.time < 11 && !s.result) s.step(); });
+    await page.waitForSelector('#heli input', { timeout: T(10000) });
+    assert.match(await page.textContent('#vhf-log'), /MRCC.*MEDEVAC.*ETA/s);
+    for (const box of await page.locator('#heli input').all()) await box.check();
+    await page.click('#heli button');
+    assert.match(await page.textContent('#vhf-log'), /COURSE.*SPEED.*WIND/);
+  });
+
   await step('targets: an Imazu case on AIS and radar, target data, acquisition and the dangerous-target alarm', async () => {
     await open(page, `${srv.url}?area=imazu&drill=5&seed=3&daylight=night&no3d=1`);
     await ready(page);

@@ -57,6 +57,7 @@ export const CHOICE_ICONS = Object.freeze({
   'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',
   'sar:boat': '<path d="M3 14h18l-3.5 5h-11z"/><path d="M8 14V9.5h5.5L16 14"/>',
   'pilot:drill': '<path d="M8 3.5v17M16 3.5v17"/><path d="M8 7h8M8 11h8M8 15h8M8 19h8"/>',
+  'heli:drill': '<path d="M6 5h15M13 5v4M2 7l2 5 6 2c1 2 3 2 9 2 5 0 2-7-3-7h-5l-1 2-6-1M12 16v3m6-3v3M9 19h12"/>',
   'anchor:drill': '<circle cx="12" cy="5.5" r="1.8"/><path d="M12 7.3V20M8.5 10.5h7"/><path d="M5 14c.5 3.5 3.5 6 7 6s6.5-2.5 7-6"/><path d="M5 14l-1.5 1.5M19 14l1.5 1.5"/>',
   'berth:drill': '<path d="M3 19h18M5 19v-3h14v3"/><path d="M7 12.5h10l2-3H5z"/><circle cx="8" cy="14.6" r=".9"/><circle cx="16" cy="14.6" r=".9"/><path d="M10 9.5V6h3"/>',
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',

@@ -20,6 +20,8 @@ import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
 import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
 import { DWR_BRIEF, DWR_OPTIONS } from './dwr.js';
+import { HELI_OPTIONS } from './heli.js';
+import { heliPanel, syncHeli } from './heli-panel.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
 import { createTelegraphLever, createKnock, LEVER_GUIDE } from './telegraph-lever.js';
@@ -289,6 +291,7 @@ function buildSetup() {
     $('[data-dwr-only]', f).hidden = !available;
     dw.disabled = !available;
     const changed = ev?.target;
+    syncHeli(f, changed);
     if (!available || (changed && Object.hasOwn(DWR_OPTIONS, changed.name) && changed.value !== DWR_OPTIONS[changed.name])) dw.value = 'off';
     if (dw.value === 'drill') for (const [name, value] of Object.entries(DWR_OPTIONS)) f.elements[name].value = value;
     for (const el of f.querySelectorAll('[data-net]')) el.hidden = play === 'solo';
@@ -375,12 +378,13 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (!still()) { if (own && area !== given) area.close?.(); return null; }
   // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
   if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
+  if (!net && !opts.familiarise && opts.heli === 'drill') opts = { ...opts, ...HELI_OPTIONS };
   if (!net && area.id === 'dover' && opts.dwr === 'drill') opts = { ...opts, ...DWR_OPTIONS };
   // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
   const sarSc = !net && SAR_SCENARIOS[opts.sar];
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
-    ship: opts.ship, dwr: opts.dwr, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
+    ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
@@ -389,6 +393,10 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   area = session.area;   // The Sandettie drill has its own chart overlay and plan.
   app.area = area;
   app.session = session;
+  if (session.heli || app.paintHeli) {
+    resetVhf();
+    app.paintHeli = heliPanel(session, (m) => appendVhf({ ...m, k: m.at / STEP, seat: m.own ? 0 : 1 }, 0, 1, true), showVhf);
+  }
   keyHints();
   startVoyageLog(session, area, opts, net);
   // The forecastle panel starts closed, the cable to pay out at the berth's guide (or 6 shackles).
@@ -2515,7 +2523,7 @@ function frame() {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
   } else app.radar.overlay(s.own, false);
   if (list) app.lastAlerts = list;
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
   if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
@@ -2553,7 +2561,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3667,6 +3675,10 @@ function hearVhf(m) {
   const s = net.session;
   const q = !set && m.seat !== mine && m.at && s?.dsc && !s.result ? s.dsc.signal({ at: m.at, ah: m.ah, pw: m.pw }) : 1;
   if (!(q > 0) && !net.host) return;
+  appendVhf(m, mine, q, onSet);
+}
+
+function appendVhf(m, mine, q, onSet) {
   const log = $('#vhf-log');
   const li = document.createElement('li');
   li.dataset.seat = String(m.seat);
@@ -4082,7 +4094,7 @@ function showDebrief() {
   const r = s.result;
   const dlg = $('#result');
   dlg.dataset.kind = r?.kind ?? 'running';
-  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.mob.state === 'recovered' ? 'Person recovered' : s.sarDrill?.state === 'recovered' ? (s.sarDrill.sc.persons === 1 ? 'Person recovered' : 'Survivors recovered') : s.anchorBerth ? 'Brought up at anchor' : s.berthing ? 'Alongside' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'sar-lost' ? 'Search called off' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
+  $('#result-title').textContent = !r ? 'Debrief so far' : r.kind === 'success' ? (s.heli ? 'Casualty evacuated' : s.mob.state === 'recovered' ? 'Person recovered' : s.sarDrill?.state === 'recovered' ? (s.sarDrill.sc.persons === 1 ? 'Person recovered' : 'Survivors recovered') : s.anchorBerth ? 'Brought up at anchor' : s.berthing ? 'Alongside' : 'Passage complete') : r.kind === 'mob-lost' ? 'Person lost' : r.kind === 'sar-lost' ? 'Search called off' : r.kind === 'anchor-lost' ? 'Anchor lost' : r.kind === 'collision' ? 'Collision' : r.kind === 'left' ? 'Left the exercise area' : r.kind === 'ended' ? 'Exercise over' : 'Grounding';
   $('#result-text').textContent = r ? r.text : `${s.area.label}: the run so far, paused at ${clock(s.time)}.`;
   $('#result-mode').textContent = s.familiarise ? 'Familiarisation run: nothing is scored.' : `${MODES[app.mode].label} run · seed ${s.seed}`;
   const minUkc = Number.isFinite(s.stats.minUkc) ? `${(Math.abs(s.stats.minUkc) < 0.05 ? 0 : s.stats.minUkc).toFixed(1)} m` : '—';

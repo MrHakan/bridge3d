@@ -34,6 +34,7 @@ import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
+import { createHeliVisual } from './heli3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
 import { rollPeriod } from './keel.js';
 import { createSeakeeping } from './seakeeping.js';
@@ -936,6 +937,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobVisual = null;
   /** The pilot ladder on her side and the pilot (js/pilot3d.js): built when a ladder is first rigged. */
   let pilotVisual = null, pilotBoatVis = null;
+  let heliVisual = null;
   let berthVisual = null;
   const pilotWater = { x: 0, z: 0 };
   let container = null;
@@ -1151,6 +1153,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (s.pilotBoat) pilotBoatVis = v;
     }
     place(ownVisual, session.own, f.elapsed, simDt, alpha);
+    heliVisual?.update(session.heli, session.time + session.acc, dayMix);
     mobCinematic?.step(f.dt, session);
     // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
     // render offset moves both a long way); on a fixed chart, after the agents, as it always was (their LOD
@@ -1995,6 +1998,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     agentList.length = 0;
     owners.length = 0;
     pilotVisual?.dispose();
+    heliVisual?.dispose();
+    heliVisual = null;
     pilotVisual = null; pilotBoatVis = null;
     berthVisual?.dispose();
     berthVisual = null;
@@ -2125,6 +2130,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
+      if (s.heli) heliVisual = createHeliVisual(THREE, ownVisual, !!scene.lite);
       if (s.area?.chart?.berths?.length || s.tugs?.tugs.length || s.options?.net) {
         berthVisual = createBerthVisual(THREE, s, ownVisual, materials, scene.lite);
         root.add(berthVisual.group);

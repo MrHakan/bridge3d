@@ -525,6 +525,7 @@
     <section id="vhf" class="vhf" aria-label="VHF" hidden>
       <header class="vhf-head"><h3>VHF · exercise channel</h3><button type="button" id="vhf-close" aria-label="Close the VHF">×</button></header>
       <ol id="vhf-log" class="vhf-log" aria-live="polite"></ol>
+      <div id="heli" hidden></div>
       <form id="vhf-form" class="vhf-form">
         <select id="vhf-marker" aria-label="VTS message marker" hidden></select>
         <select id="vhf-phrase" aria-label="SMCP phrase"></select>
@@ -719,6 +720,7 @@
         <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
         <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
         <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
+        <div class="setup-choice" data-solo data-choice="heli"><span class="setup-choice-label">Helicopter</span><select name="heli"><option value="off">Off</option><option value="drill">MEDEVAC: winch from the bulk carrier (selects her)</option></select></div>
         <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>

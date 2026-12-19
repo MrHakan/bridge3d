@@ -35,6 +35,7 @@ export const INPUT_CALLS = Object.freeze({
   navtex: ['toggleStation', 'toggleSubject', 'read', 'ack'],
   dsc: ['setChannel', 'setPower', 'read', 'ack', 'sendDistress', 'selfCancel', 'transmit', 'call', 'dscAck', 'dscRelay', 'enterPosition'],
   pilot: ['call', 'rigLadder', 'order', 'rigFault', 'setSide'],
+  heli: ['check', 'report'],
   tugs: ['assign', 'order']
 });
 
