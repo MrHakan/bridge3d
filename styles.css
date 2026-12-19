@@ -5804,6 +5804,46 @@ dialog.muster[open] { display: flex; }
   color: var(--text);
 }
 .muster-list[hidden] { display: none; }
+/* In the muster: her place (her ship, or aboard another as crew) and, for the instructor, the conditions. */
+.muster-pick {
+  margin: 0;
+  padding: 8px 11px 10px;
+  background: var(--sheet-well);
+  border: 1px solid var(--sheet-sep);
+  border-radius: 3px;
+}
+.muster-pick[hidden] { display: none; }
+dialog.muster .muster-pick h3 { margin: 0 0 6px; }
+.muster-pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+.muster-pick-row label {
+  display: grid;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--sheet-muted);
+}
+.muster-pick-row label[hidden] { display: none; }
+.muster-pick-row select,
+.muster-pick-row input {
+  min-width: 0;
+  max-width: 15rem;
+  height: 28px;
+  padding: 4px 7px;
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-border);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sheet-val);
+}
+.muster-pick-row :is(select, input):hover { border-color: var(--sheet-accent); }
+.muster-pick-row :is(select, input):disabled { opacity: 0.6; }
+.muster-pick-row input { width: 10rem; }
+#muster-apply { padding: 4px 12px; font-size: 11.5px; font-weight: 600; }
 #muster-brief {
   margin: 0;
   padding: 7px 11px;

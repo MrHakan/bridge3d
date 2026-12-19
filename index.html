@@ -990,6 +990,26 @@
       </div>
       <label id="muster-list-row" class="muster-list" hidden><input type="checkbox" id="muster-list"> List it in the site's open lobbies: anyone there sees the code, the area and your ship's name, and can join, until the exercise starts</label>
       <p id="muster-brief" class="muster-brief"></p>
+      <section id="muster-place-box" class="muster-pick" aria-labelledby="muster-place-title" hidden>
+        <h3 id="muster-place-title">Your place</h3>
+        <div class="muster-pick-row">
+          <label>Place <select id="muster-place"></select></label>
+          <label data-own>Ship <select id="muster-ship"></select></label>
+          <label data-own>Loading <select id="muster-loading"></select></label>
+          <label data-own>Name <input id="muster-name" maxlength="20" autocomplete="off" spellcheck="false"></label>
+          <button type="button" id="muster-apply">Change</button>
+        </div>
+      </section>
+      <section id="muster-conds" class="muster-pick" aria-labelledby="muster-conds-title" hidden>
+        <h3 id="muster-conds-title">Conditions</h3>
+        <div class="muster-pick-row">
+          <label>Traffic <select data-cond="density"></select></label>
+          <label>Visibility <select data-cond="visibility"></select></label>
+          <label>Sea <select data-cond="sea"></select></label>
+          <label>Rain <select data-cond="precip"></select></label>
+          <label>Light <select data-cond="daylight"><option value="day">Day</option><option value="night">Night</option></select></label>
+        </div>
+      </section>
       <div class="roster-wrap">
         <table class="roster">
           <thead><tr><th scope="col">Seat</th><th scope="col">Ship</th><th scope="col">Type</th><th scope="col">MMSI</th><th scope="col">Call sign</th><th scope="col">Role</th><th scope="col">State</th></tr></thead>
