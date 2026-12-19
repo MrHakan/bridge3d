@@ -76,7 +76,7 @@ import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, E
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 import { createFxWatch } from './fx-watch.js';
 
-export const APP_VERSION = '0.77.0';
+export const APP_VERSION = '0.77.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1616,7 +1616,13 @@ async function init3d() {
   // only the modules the page starts with.
   const { createView3d } = await import('./view3d.js').catch((err) => {
     console.warn('[3d] again:', err.message);
-    return new Promise((ok) => setTimeout(ok, 500)).then(() => import(`./view3d.js?again=${Date.now()}`));
+    return new Promise((ok) => setTimeout(ok, 500)).then(() => import(`./view3d.js?again=${Date.now()}`)).catch((again) => {
+      // Which of its modules did not come, and how (status 0: no response; seen on CI, cause not known yet).
+      const failed = performance.getEntriesByType('resource')
+        .filter((r) => /\.m?js(\?|$)/.test(r.name) && (r.responseStatus ?? 200) !== 200)
+        .map((r) => `${new URL(r.name).pathname} ${r.responseStatus}`);
+      throw new Error(`${again.message}${failed.length ? ` (not loaded: ${failed.join(', ')})` : ' (every module listed came)'}`, { cause: again });
+    });
   });
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
@@ -2828,8 +2834,10 @@ function crewTick(s) {
   if (crewRole() !== 'helm' || s.result) return;
   const st = s.steering, was = app.helmSent;
   const now = { mode: st.mode, helm: Math.round(s.own.helm ?? 0), set: Math.round(st.setHeading ?? 0) % 360, tiller: st.tiller };
-  // Her wheel as her master's report put it (his already): nothing to send back.
-  const followed = s.followN !== app.followN;
+  // Her wheel as her master's report put it (his already): nothing to send back. Unless her own hand moved
+  // it since her last frame: that stood over his reports (js/net/session.js holdWheel), however long ago.
+  const moved = app.net.station?.wheelMoved() ?? false;
+  const followed = s.followN !== app.followN && !moved;
   app.followN = s.followN;
   if (was && !followed) {
     if (now.mode !== was.mode) bridgeSend({ kind: 'mode', v: now.mode });

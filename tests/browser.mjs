@@ -1601,7 +1601,13 @@ try {
       const want = Math.max(-35, Math.round(helmBefore) - 5);
       // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
       // without that a report landing before her next frame put his wheel back on hers and the order was lost.
-      await helm.evaluate((v) => { bridge3d.net.station.holdWheel(); bridge3d.session.setHelm(v); }, want);
+      // His page then draws no frame for 2.5 s, as on a slow runner: the master's reports that come in the
+      // meantime must not take his wheel back before his frame sends it (js/net/session.js wheelMoved).
+      await helm.evaluate((v) => new Promise((res) => {
+        const raf = window.requestAnimationFrame.bind(window), until = performance.now() + 2500;
+        window.requestAnimationFrame = (f) => (performance.now() < until ? setTimeout(() => raf(f), until - performance.now()) : raf(f));
+        setTimeout(() => { bridge3d.net.station.holdWheel(); bridge3d.session.setHelm(v); res(); }, 100);
+      }), want);
       await until(master, (v) => bridge3d.session.own.helm === v, want, 'her wheel on the master\'s station');
       if (want === -5) await until(master, () => /Wheel port 5/.test(document.querySelector('#bridge-log').textContent), null, 'his report');
       // The engines are the master's: the helmsman's key is refused.
@@ -3643,11 +3649,23 @@ try {
   await step('controls: graded helm, NFU, autopilot, engine order and output, bearing, trial manoeuvre, keys', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=3&mode=assessment`);
     await ready(page);
+    // The readouts are painted on animation frames: the page in front, and drawing.
+    await page.bringToFront();
+    await page.waitForFunction(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))), null, { timeout: T(10000) });
     await page.click('#c-hdg');
     // Graded helm orders.
     await page.click('#helm-steps [data-helm="20"]');
     assert.equal(await page.evaluate(() => bridge3d.session.own.helm), 20);
-    await page.waitForSelector('#helm-steps [data-helm="20"][aria-pressed="true"]', { timeout: T(5000) });
+    try {
+      await page.waitForSelector('#helm-steps [data-helm="20"][aria-pressed="true"]', { timeout: T(5000) });
+    } catch (err) {
+      const saw = await page.evaluate(() => JSON.stringify({
+        helm: bridge3d.session.own.helm, mode: bridge3d.session.steering.mode, phase: bridge3d.phase, paused: bridge3d.session.paused,
+        result: bridge3d.session.result?.kind ?? null, hidden: document.hidden, pressed: [...document.querySelectorAll('#helm-steps [aria-pressed="true"]')].map((b) => b.dataset.helm),
+        status: document.querySelector('#status')?.textContent
+      }));
+      throw new Error(`port 20 not shown pressed: ${saw}`, { cause: err });
+    }
     await page.click('#helm-steps [data-helm="0"]');
     // Non-follow-up: the rudder moves while D is held and stays when let go.
     await page.keyboard.press('n');
