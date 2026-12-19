@@ -439,6 +439,13 @@ it, the alarm sounds and the **Man overboard** panel opens:
 | Person in the water, at night | Lifejacket and its light, 3–5 NM off | Night, clear |
 | Disabled boat in fog | 9 m cruiser, 3 persons, no light, 3–5 NM off | Fog |
 
+<p>
+  <img src="docs/readme/sar-raft-day.webp" width="49%" alt="A life raft through the binoculars by day: orange canopy, boarding ramp, its SART on a pole and yellow-green sea dye spread round it">
+  <img src="docs/readme/sar-raft-night.webp" width="49%" alt="The same life raft at night: the canopy dark orange in the dark, its white canopy light lit on top">
+</p>
+
+*The life raft through the binoculars: sea dye round it by day, its canopy light at night.*
+
 - **The alert.** 20 s into the run the MRCC's MAYDAY RELAY gives what to look for and a last known
   position with its UTC time. The incident was 30–60 min before, and the position is a fix up to
   0.3 NM off where it really was. The relay stays on the alert list until she finds it.
@@ -1478,6 +1485,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 15. **M15** — Multiplayer: an instructor and up to six ships in one exercise over the site's netplay, each trainee on her own bridge and every ship in the others' traffic (in progress: the core, the muster and the exercise over netplay, the exercise's life — joining late, dropping out and coming back, the referee, the end — the instructor station and the VHF, sound signals between the ships, the instructor's target ships, the traffic round each group of ships on a shared sea, then one clock by every ship's leave there and the weather round one ship, this release).
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill and the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC) and the VTS reports (in progress: then a ship constrained by her draught in a busy TSS and scripted crossings).
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
+18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D.
 
 ## License
 
