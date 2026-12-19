@@ -583,6 +583,25 @@
   </div>
 
   <!-- Echo sounder: opened from the app bar (U) or the conning panel's DEPTH; js/sounder-panel.js draws it. -->
+  <!-- Taking over the watch (js/handover.js): the second officer's handover, the checks, a query, take over. -->
+  <section id="handover" class="handover" aria-label="Taking over the watch" hidden>
+    <header class="handover-head">
+      <h3>Taking over the watch</h3>
+      <button type="button" data-handover="fold" aria-expanded="true" aria-controls="handover-body" title="Fold the handover away to see the radar under it, and open it again">Fold</button>
+    </header>
+    <div id="handover-body" class="handover-body">
+      <ol id="handover-said" class="handover-said" aria-live="polite"></ol>
+      <fieldset class="handover-checks">
+        <legend>Handover checks</legend>
+        <div id="handover-checks"></div>
+      </fieldset>
+      <div class="handover-row">
+        <select id="handover-query" aria-label="Query the second officer about"></select>
+        <button type="button" data-handover="query" title="Ask the second officer about it">Query</button>
+      </div>
+    </div>
+    <button type="button" data-handover="take" class="primary" title="Take over the watch: from now it is yours">Take over the watch</button>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -753,6 +772,7 @@
         <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
         <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
+        <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

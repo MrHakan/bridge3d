@@ -62,6 +62,8 @@ export const CHOICE_ICONS = Object.freeze({
   'sounder:drill': '<path d="M5 6h14l-2.5 4h-9z"/><path d="M9 13.5c2-1.2 4-1.2 6 0M7.5 16.5c3-1.8 6-1.8 9 0M6 19.5c4-2.4 8-2.4 12 0"/>',
   // The steering gear test: a rudder stock and blade under a ship's stern, swung.
   'steer:test': '<path d="M4 6h12l3 5H4z"/><path d="M12 11v3"/><path d="M9 14h6l-1.5 6h-3z"/><path d="M17.5 15.5a4 4 0 0 1 0 4"/>',
+  // Taking over the watch: two officers, one handing a clipboard to the other.
+  'handover:on': '<circle cx="7" cy="6" r="2.5"/><circle cx="17" cy="6" r="2.5"/><path d="M3 20v-5a4 4 0 0 1 8 0v5"/><path d="M13 20v-5a4 4 0 0 1 8 0v5"/><path d="M10 12h4v4h-4z"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
   'navtex:warning': '<path d="M6 9V4h12v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M8 17v3h8v-3"/><path d="M12 11.5v2.5"/><circle class="f" cx="12" cy="15.4" r=".8"/>',
   'dsc:receive': '<rect x="7" y="7" width="10" height="14" rx="1.5"/><path d="M9.5 3.5L12 7l2.5-3.5"/><path d="M12 11v4"/><circle class="f" cx="12" cy="17.5" r=".9"/>',

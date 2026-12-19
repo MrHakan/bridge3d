@@ -61,6 +61,7 @@ import { REGION_GUIDE } from './net/regions.js';
 import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
+import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -264,6 +265,7 @@ function buildSetup() {
   f.elements.dsc.innerHTML = Object.entries(DSC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -388,7 +390,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -408,6 +410,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
   $('#steer-gear').hidden = !session.steerTest?.drill;
+  startHandover(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -973,6 +976,32 @@ function bindConning() {
   $('#steer-mode').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-steer]');
     if (b) steerMode(b.dataset.steer);
+  });
+  // Taking over the watch: a check done, a query to the second officer, the watch taken over.
+  $('#handover').addEventListener('change', (ev) => {
+    const s = app.session, h = s?.handover, box = ev.target.closest('input[data-check]');
+    if (!box || !h?.drill || s.result) return;
+    if (!h.check(s.time, box.dataset.check)) box.checked = h.done[box.dataset.check] !== undefined;
+    box.disabled = box.checked;
+  });
+  $('#handover').addEventListener('click', (ev) => {
+    const s = app.session, h = s?.handover, b = ev.target.closest('[data-handover]');
+    if (!b || !h?.drill || s.result || h.takenAt !== null) return;
+    if (b.dataset.handover === 'fold') {
+      const open = $('#handover-body').hidden;
+      $('#handover-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (b.dataset.handover === 'query') {
+      const what = $('#handover-query').value, said = h.query(s.time, what);
+      s.record.event(s.time, 'note', `Queried with the second officer: ${HANDOVER_QUERIES[what].toLowerCase()}. ${said}`);
+    } else if (h.takeOver(s.time, s)) {
+      s.record.event(s.time, 'note', 'Watch taken over from the second officer.');
+      status('You have the watch');
+    }
+    paintHandover(s);
   });
   // The steering gear test: a pump started or stopped, the steering gear room called, the result reported.
   $('#steer-gear').addEventListener('click', (ev) => {
@@ -1972,6 +2001,34 @@ function bindRadar() {
   syncRadarButtons();
 }
 
+/** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
+function startHandover(s) {
+  const h = s.handover, on = !!h?.drill;
+  $('#handover').hidden = !on;
+  if (!on) return;
+  $('#handover-checks').innerHTML = h.checks.map((id) => `<label><input type="checkbox" data-check="${id}"> ${esc(HANDOVER_CHECKS[id])}</label>`).join('');
+  $('#handover-query').innerHTML = Object.entries(HANDOVER_QUERIES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  $('#handover-said').replaceChildren();
+  $('#handover-body').hidden = false;
+  const fold = $('#handover [data-handover="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  paintHandover(s);
+}
+
+/** The second officer's words so far; the panel closes when the watch is taken over. */
+function paintHandover(s) {
+  const h = s.handover, list = $('#handover-said');
+  if (!h?.drill) return;
+  for (let i = list.childElementCount; i < h.said.length; i++) {
+    const li = document.createElement('li');
+    li.textContent = h.said[i].text;
+    if (h.said[i].at > 0) li.className = 'answer';
+    list.append(li);
+  }
+  if (h.takenAt !== null) $('#handover').hidden = true;
+}
+
 /** An acquisition zone in words: its ranges, and its bearings relative to her head or all round. */
 function zoneWords(z) {
   const nm = (m) => (m / NM).toFixed(1), b = (x) => String(Math.round(((x % 360) + 360) % 360) % 360).padStart(3, '0');
@@ -2621,7 +2678,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'steer', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }

@@ -792,6 +792,32 @@ training trend, not validated manoeuvring data. The conning display shows h/T an
 beside the UKC: deep (over 3), medium deep (1.5 to 3), shallow (1.2 to 1.5) and very shallow
 (under 1.2).
 
+## Taking over the watch
+
+Choose **Watch handover: On** in the setup (or `&handover=on` in a link;
+solo only). The run starts at sea with the second officer handing over the
+watch: her position, the course on the autopilot and the engine order, the
+traffic, the weather, the gyro error and the master's night orders.
+
+- **Checks.** Tick each handover check as you make it: the master's orders;
+  position, course, speed and draught; steering and the engine; traffic by
+  eye and on the radar; the navigational equipment and its errors; weather,
+  visibility, tides and currents; and by night, eyes adjusted to the dark
+  (STCW Code A-VIII/2, part 3-1, abridged).
+- **Query.** One run in four everything he says agrees with the bridge.
+  Otherwise one thing does not: the course on the autopilot (5–8° off), the
+  engine order (one step off) or the steering mode (hand, not the
+  autopilot). Pick it and **Query**; he answers in the panel.
+- **Take over the watch** when satisfied. Not while she is turning (over
+  10°/min) or a vessel is closing within 1 NM in the next 12 min: STCW
+  defers the relief until the action is completed. **Fold** puts the panel
+  away to see the radar under it.
+- Then put right what was wrong within 3 minutes.
+
+The debrief grades the checks made before the takeover, the query, taking
+over within 5 minutes, not taking over in a manoeuvre, and the correction.
+The times and the closing vessel's figures are this exercise's.
+
 ## Steering gear test
 
 SOLAS V/26 asks for the steering gear to be checked and tested within 12 hours
@@ -1481,6 +1507,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/blind.js` | The blind replay file: the run with names and scores taken out, and read back (no DOM) |
 | `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed, a wandering gyro; the steering pumps; the ECDIS position (no DOM) |
+| `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |

@@ -3377,6 +3377,33 @@ try {
     assert.match(await page.textContent('#steer-test-line'), /^Reported: Pump 2 slow\./);
   });
 
+  await step('watch handover: the handover, the checks, a query, the takeover and the debrief rows', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&handover=on`);
+    await ready(page);
+    assert.equal(await page.isVisible('#handover'), true);
+    assert.equal(await page.locator('#handover-said li').count(), 6);
+    const wrong = await page.evaluate(() => bridge3d.session.handover.wrong);
+    // Query what does not agree (or the course when nothing does): the second officer answers below.
+    await page.selectOption('#handover-query', wrong ?? 'course');
+    await page.click('#handover [data-handover="query"]');
+    await page.waitForSelector('#handover-said li.answer');
+    assert.match(await page.textContent('#handover-said li.answer'), wrong ? /^You are right/ : /agrees/);
+    // Fold shows what is under it; Open brings the handover back.
+    await page.click('#handover [data-handover="fold"]');
+    assert.equal(await page.isVisible('#handover-checks'), false);
+    assert.equal(await page.isVisible('#handover [data-handover="take"]'), true);
+    await page.click('#handover [data-handover="fold"]');
+    assert.equal(await page.getAttribute('#handover [data-handover="fold"]', 'aria-expanded'), 'true');
+    for (const box of await page.locator('#handover-checks input').all()) await box.check();
+    assert.equal(await page.locator('#handover-checks input:disabled').count(), await page.locator('#handover-checks input').count());
+    await page.click('#handover [data-handover="take"]');
+    await page.waitForSelector('#handover', { state: 'hidden' });
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['handover-checks', 'handover-query', 'handover-time']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);
