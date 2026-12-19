@@ -76,7 +76,7 @@ import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, E
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 import { createFxWatch } from './fx-watch.js';
 
-export const APP_VERSION = '0.77.2';
+export const APP_VERSION = '0.77.4';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);

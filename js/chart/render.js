@@ -14,7 +14,7 @@
    per CSS pixel, `rot` the true direction that points up the screen.
    ========================================================================== */
 
-import { PALETTES, layerVisible, scaminVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
+import { PALETTES, paletteFor, layerVisible, scaminVisible, effectiveSafetyContour, depthToken, soundingToken, soundingParts, LIGHT_TOKEN } from './s52.js';
 import { markColours, markPattern, markTopmark, topmarkColour, describeMark } from './iala.js';
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
@@ -570,7 +570,7 @@ export function createChartRenderer(canvas) {
       litAids = chartLights(chart).map((l) => ({ ...l, label: chartLabel(l.light) }));
     }
     const S = st.settings, view = st.view;
-    const P = PALETTES[S.palette] ?? PALETTES.day;
+    const P = paletteFor(S);
     // A layer by its display category and its class's SCAMIN; a point object also by its own (`at`).
     const ratio = scaleRatio(view.scale);
     const at = (layer, o) => scaminVisible(layer, ratio, S, o?.scamin);
