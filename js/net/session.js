@@ -1037,7 +1037,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     order(o) { return phase === 'run' && !ended && !!o && bridgeWord(mine, 'master', o); },
     /** The instructor's ship's session options (`net`), from the world; call `begin` with her session. */
     prepare() {
-      world = createWorld({ area, seed, density: opts.density, drill: opts.drill, seats, frame });
+      world = createWorld({ area, seed, density: opts.density, drill: opts.drill, daylight: opts.daylight, seats, frame });
       towlines = createTowlines(); towT = null; towed.clear();
       // The VTS watches from the shore: her session's ship stands there, out of the world (sim.js `shore`).
       const pose = vtsSeat ? { ...vtsSite(area), heading: 0, speed: 0 } : world.startFor(world.seatSpec(mine));
@@ -1692,7 +1692,12 @@ export function createNetStation(link, me, { now = () => performance.now() } = {
         setup: m, seat,
         // `at`: where her run begins in the wire's frame, the ship she takes over under way if the host said (js/net/frame.js chartAt).
         // `start`: the ship she takes over under way if the host has said so by the time her run is made.
-      net: { traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; }, seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start, crew: crewRole }
+        net: {
+          traffic: mirror, specSeed: seatSpecSeed(m.seed, seat.seat), name: seat.name, get start() { return take ?? seat.start; },
+          seat, t0, date0: m.d0 ?? null, bridged, visFrom: m.vk * STEP - t0, frame, at: () => take ?? seat.start, crew: crewRole,
+          // Signals on the host's clock follow a retake too (clock.skipTo changes the offset).
+          get hostOffset() { return clock?.offset ?? t0; }
+        }
       });
     }
   }

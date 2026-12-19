@@ -484,6 +484,11 @@ track and the meetings are for the exercise, not for navigation.
   <img src="docs/readme/sar-raft-night.webp" width="49%" alt="The same life raft at night: the canopy dark orange in the dark, its white canopy light lit on top">
 </p>
 
+<p>
+  <img src="docs/readme/sar-smoke-day.webp" width="49%" alt="A life raft through the binoculars by day, her buoyant smoke signal's orange smoke lying low over the water and drifting downwind">
+  <img src="docs/readme/sar-flare-night.webp" width="49%" alt="A life raft at night, a survivor holding up a red hand flare, its smoke lit red and drifting away">
+</p>
+
 *The life raft through the binoculars: sea dye round it by day, its canopy light at night.*
 
 - **The alert.** 20 s into the run the MRCC's MAYDAY RELAY gives what to look for and a last known
@@ -496,8 +501,10 @@ track and the meetings are for the exercise, not for navigation.
   - the lookout: IAMSAR's track spacing by day, the light's luminous range by night;
   - the radar: a SART's dots within 5 NM; a small craft's echo within its 2 NM sweep width; nothing
     off a person.
-- **Visual cues** include sea dye by day, canopy and lifejacket lights and red flares by night, and
-  two red lights on the disabled boat in fog; none changes the detection calculation.
+- **Visual cues.** By day, look for sea dye and the raft's orange smoke (3 min). At night, look for
+  the canopy light, a red parachute rocket and, closer in, a red hand flare (60 s). The lifejacket
+  light flashes. The disabled boat shows two red lights in fog. In multiplayer the first trainee's ship to
+  approach sets off the same signals for every bridge. None of these cues changes detection.
 - **Recovery.** Alongside (within 30 m of her hull), making 1.5 kn or less, for 60 s.
 - **Called off.** 4 h after the alert, not recovered.
 - **Debrief.** When it was found and by what, the lookout's coverage of the probable area (mean

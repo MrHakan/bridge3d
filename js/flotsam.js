@@ -15,6 +15,8 @@
    · flotsamRows()        – the debrief row
    ========================================================================== */
 
+import { isRaft } from './sar-pyro.js';
+
 const RAD = Math.PI / 180;
 
 /**
@@ -283,16 +285,34 @@ export function flotsamRows(watch) {
   }];
 }
 
-/** On the wire: [id, kind code, e×10, n×10, heading×10]. */
-export const encodeFlotsam = (list) => (list ?? []).slice(0, FLOTSAM_GUIDE.max).map((o) => [o.id, FLOTSAM_KINDS[o.kind]?.code ?? 0, Math.round(o.e * 10), Math.round(o.n * 10), Math.round(o.heading * 10) % 3600]);
+/** [id, kind code, e×10, n×10, heading×10]. A signalling raft adds the first starts in host ms:
+ *  smoke by day, or rocket and hand flare at night (-1 until a ship closes). */
+export const encodeFlotsam = (list) => (list ?? []).slice(0, FLOTSAM_GUIDE.max).map((o) => {
+  const row = [o.id, FLOTSAM_KINDS[o.kind]?.code ?? 0, Math.round(o.e * 10), Math.round(o.n * 10), Math.round(o.heading * 10) % 3600];
+  if (o.smokeAt != null) row.push(Math.round(o.smokeAt * 1000));
+  else if (o.rocketAt != null) row.push(Math.round(o.rocketAt * 1000), o.handAt == null ? -1 : Math.round(o.handAt * 1000));
+  return row;
+});
 export function decodeFlotsam(rows) {
   if (!Array.isArray(rows) || rows.length > FLOTSAM_GUIDE.max) return null;
   const out = [];
   for (const r of rows) {
-    if (!Array.isArray(r) || r.length !== 5 || !r.every(Number.isInteger)) return null;
+    if (!Array.isArray(r) || r.length < 5 || r.length > 7 || !r.every(Number.isInteger)) return null;
     const kind = FLOTSAM_CODES[r[1]];
     if (!kind || r[0] <= 0 || Math.abs(r[2]) > 1e8 || Math.abs(r[3]) > 1e8 || r[4] < 0 || r[4] >= 3600) return null;
-    out.push({ id: r[0], kind, e: r[2] / 10, n: r[3] / 10, heading: r[4] / 10 });
+    const o = { id: r[0], kind, e: r[2] / 10, n: r[3] / 10, heading: r[4] / 10 };
+    if (r.length > 5) {
+      if (!isRaft(kind) || r[5] < 0 || r[5] > 1e12) return null;
+      if (r.length === 6) o.smokeAt = r[5] / 1000;
+      else {
+        o.rocketAt = r[5] / 1000;
+        if (r[6] !== -1) {
+          if (r[6] < r[5] + 44000 || r[6] > 1e12) return null;
+          o.handAt = r[6] / 1000;
+        }
+      }
+    }
+    out.push(o);
   }
   return out;
 }

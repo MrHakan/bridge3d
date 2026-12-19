@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
 import { lifejacketFlash } from '../js/mob3d.js';
+import { approach, handAge, smokeAge } from '../js/sar-pyro.js';
 import { createSarVisual, dyeRadius, dyeOpacity, rocketHeight } from '../js/sar3d.js';
 
 test('drill rows have no heading; both they and instructor drops ride the sea with finite transforms', () => {
@@ -69,6 +70,100 @@ test('an instructor drop keeps its own clock; the first rocket waits for a night
     assert.equal(dye.visible, false);
     g.userData.sar.dispose();
     sar.dispose();
+  }
+});
+
+test('the raft waits for the approach, then spends at most six hand flares or two smoke signals', () => {
+  const raft = {};
+  approach(raft, 12, 5600, true);
+  approach(raft, 13, 4700, false);
+  assert.deepEqual(raft, {});
+  approach(raft, 20, 5500, true);
+  approach(raft, 80, 3400, true);
+  assert.deepEqual(raft, { rocketAt: 20 });
+  approach(raft, 90, 3200, true);
+  approach(raft, 120, 200, true);
+  assert.deepEqual(raft, { rocketAt: 20, handAt: 90 });
+  const close = {};
+  approach(close, 0, 200, true);
+  assert.ok(close.handAt > 44, 'finish the rocket first');
+  const day = {};
+  approach(day, 0, 4600, false);
+  approach(day, 30, 200, false);
+  assert.deepEqual(day, { smokeAt: 0 });
+  for (const [age, duration, count] of [[handAge, 60, 6], [smokeAge, 180, 2]]) {
+    assert.equal(age(-1, 9), -1);
+    const starts = seed => Array.from({ length: 3600 }, (_, i) => i).filter(i => age(i, seed) === 0);
+    const times = starts(9);
+    assert.equal(times.length, count);
+    assert.equal(times[0], 0);
+    assert.deepEqual(times, starts(9));
+    assert.notDeepEqual(times, starts(10));
+    for (const t of times) {
+      assert.equal(age(t + duration - 0.25, 9), duration - 0.25);
+      assert.equal(age(t + duration, 9), -1);
+    }
+  }
+});
+
+test('two bridges draw the host burn at the same age, not on their own approach or join', () => {
+  function station(offset, distance, kind = 'raft') {
+    const root = new THREE.Group(), camera = new THREE.PerspectiveCamera();
+    const s = { seed: 21, time: 0, sea: { chop: 0, windKn: 6 }, vis: { fogFar: 14000 },
+      options: { net: { hostOffset: offset } }, own: { e: distance, n: 0, env: { windFrom: 90 } } };
+    const row = { id: 1, kind, e: 0, n: 0 };
+    const sar = createSarVisual(THREE, root, { camera, glowTexture: new THREE.Texture(), lite: false });
+    const g = sar.build(row, s);
+    return (t, events) => {
+      s.time = t - offset;
+      sar.begin(true);
+      g.userData.sar.update({ ...row, ...events }, s, s.time, 0, 0, 0, true);
+      const lights = root.children.filter(x => x.isPointLight);
+      assert.equal(lights.length, 2);
+      return [lights[1].intensity, ...lights[1].position.toArray()];
+    };
+  }
+  const near = station(0, 100), far = station(22, 7000);
+  near(1, {});
+  assert.equal(near(5, {})[0], 0);
+  const events = { rocketAt: 20, handAt: 68 };
+  for (const t of [24, 35, 76, 127.75]) {
+    const a = near(t, events);
+    assert.ok(a[0] > 0);
+    assert.deepEqual(a, far(t, events));
+    if (t === 24) assert.equal(a[2], 300);
+    if (t === 76) assert.ok(a[2] > 2 && a[2] < 2.8);
+  }
+  assert.equal(near(128, events)[0], 0);
+  const piw = station(0, 100, 'piw');
+  assert.equal(piw(24, events)[0], 0);
+  assert.equal(piw(76, events)[0], 0);
+});
+
+test('orange smoke travels downwind in scene coordinates; the pool is reused and clears at expiry', () => {
+  for (const lite of [false, true]) {
+    const root = new THREE.Group(), camera = new THREE.PerspectiveCamera();
+    const s = { seed: 21, time: 0, sea: { chop: 0, windKn: 6 }, vis: { fogFar: 14000 }, own: { e: 0, n: 0, env: {} } };
+    const sar = createSarVisual(THREE, root, { camera, glowTexture: new THREE.Texture(), lite });
+    const row = { id: 1, kind: 'aissart', e: 0, n: 0 }, g = sar.build(row, s);
+    const frame = (t, from) => {
+      s.time = t;
+      s.own.env.windFrom = from;
+      sar.begin(false);
+      g.userData.sar.update(row, s, t, 0, 0, 0, false);
+      return root.getObjectByName('sar-smoke');
+    };
+    frame(0, 0);
+    const smoke = frame(12, 0);
+    assert.ok(smoke?.visible);
+    const { position } = smoke.geometry.attributes;
+    assert.ok(position.getZ(0) < -2, 'north wind blows south');
+    assert.equal(frame(12, 90), smoke);
+    assert.ok(position.getX(0) > 1, 'east wind blows west');
+    assert.equal(frame(180, 90).visible, false);
+    g.userData.sar.dispose();
+    sar.dispose();
+    assert.equal(root.children.length, 0);
   }
 });
 

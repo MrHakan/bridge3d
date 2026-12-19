@@ -4,6 +4,8 @@ import { createPartBuilder, hullGeometry } from './colreg/ship-models.js';
 import { NM, KN } from './colreg/sim-core.js';
 import { createPerson, lifejacketFlash, sampleSea } from './mob3d.js';
 import { SAR_SCENARIOS, nominalRange } from './sar-drill.js';
+import { approach, handAge, smokeAge } from './sar-pyro.js';
+import { FLOTSAM_GUIDE } from './flotsam.js';
 
 const RAD = Math.PI / 180;
 const clamp01 = x => Math.min(1, Math.max(0, x));
@@ -132,6 +134,154 @@ function dyeTexture(THREE) {
   return map;
 }
 
+// Soft curls of smoke. Bake the edges once, then turn and stretch each puff as it drifts.
+function smokeTexture(THREE) {
+  const size = 64, data = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+    const x = i / 32 - 1, y = j / 32 - 1, k = (j * size + i) * 4;
+    const u = x + 0.1 * Math.cos(9 * y + Math.sin(16 * x));
+    const v = y + 0.1 * Math.sin(12 * x + Math.cos(9 * y));
+    const curl = Math.sin(16 * u + Math.cos(15 * v)) * Math.cos(17 * v + Math.sin(23 * u));
+    const density = clamp01((0.78 - Math.hypot(u, v) + 0.1 * curl) * 1.7);
+    data[k] = data[k + 1] = data[k + 2] = 220 + 34 * curl;
+    data[k + 3] = 255 * density * density;
+  }
+  const map = new THREE.DataTexture(data, size, size);
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+// One draw for all the rafts. Four camera-facing vertices per puff give each its own opacity.
+function billboards(THREE, camera, map, perRaft, glow) {
+  const n = FLOTSAM_GUIDE.max * perRaft, geo = new THREE.BufferGeometry(), indices = [];
+  const position = new THREE.BufferAttribute(new Float32Array(n * 12), 3).setUsage(THREE.DynamicDrawUsage);
+  const color = new THREE.BufferAttribute(new Float32Array(n * 16), 4).setUsage(THREE.DynamicDrawUsage);
+  const uv = new THREE.BufferAttribute(new Float32Array(n * 8), 2);
+  for (let i = 0; i < n * 4; i += 4) {
+    indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+    uv.setXY(i, 0, 0); uv.setXY(i + 1, 1, 0); uv.setXY(i + 2, 0, 1); uv.setXY(i + 3, 1, 1);
+  }
+  geo.setIndex(indices);
+  geo.setAttribute('position', position); geo.setAttribute('color', color); geo.setAttribute('uv', uv);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, vertexColors: true, transparent: true,
+    depthWrite: false, fog: !glow, toneMapped: false, blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending }));
+  mesh.name = glow ? 'sar-hand-flare' : 'sar-smoke';
+  mesh.renderOrder = glow ? 13 : 5;
+  mesh.frustumCulled = false;
+  const corner = new THREE.Vector3(), tint = new THREE.Color();
+  let used = 0;
+  function clear() { used = 0; mesh.visible = false; }
+  function add(at, w, h, angle, rgb, alpha) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    tint.setHex(rgb);
+    for (let j = 0; j < 4; j++) {
+      const x = (j & 1 ? 0.5 : -0.5) * w, y = (j & 2 ? 0.5 : -0.5) * h;
+      corner.set(x * c - y * s, y * c + x * s, 0).applyQuaternion(camera.quaternion).add(at);
+      position.setXYZ(used, corner.x, corner.y, corner.z);
+      color.setXYZW(used++, tint.r, tint.g, tint.b, alpha);
+    }
+    geo.setDrawRange(0, used * 1.5);
+    if (!mesh.visible) position.needsUpdate = color.needsUpdate = true;
+    mesh.visible = true;
+  }
+  return { mesh, clear, add };
+}
+
+// A survivor on the tube by the entrance, arm held clear of the canopy. The tip is 2.4 m up.
+function bearer(THREE, lite) {
+  const b = createPartBuilder(THREE), suit = 0x393039, jacket = 0xe94a0d;
+  b.cyl(0.42, 0.48, 0.33, [0, 0.92, 1.31], suit, { seg: 6 });
+  for (const x of [-0.12, 0.12]) {
+    line(b, [x, 0.76, 1.31], [x, 0.7, 1.66], 0.1, suit);
+    line(b, [x, 0.7, 1.66], [x, 0.3, 1.72], 0.08, suit);
+    b.box(0.16, 0.13, 0.24, [x, 0.28, 1.8], 0x201d21);
+  }
+  b.cyl(0.53, 0.44, 0.39, [0, 1.19, 1.31], jacket, { seg: 6 });
+  b.cyl(0.52, 0.06, 0.4, [0, 1.08, 1.31], suit, { seg: 6 });
+  if (lite) b.cyl(0.22, 0.27, 0.24, [0, 1.55, 1.31], 0x99573a, { seg: 6 });
+  else {
+    b.sphere(0.22, 0.29, 0.25, [0, 1.55, 1.31], 0x99573a);
+    b.sphere(0.24, 0.17, 0.26, [0, 1.64, 1.29], suit);
+    for (const x of [-0.13, 0.13]) line(b, [x, 1.44, 1.38], [x, 1.32, 1.49], 0.035, 0xb4a38c);
+  }
+  line(b, [0.21, 1.33, 1.34], [0.29, 0.83, 1.44], 0.07, suit);
+  line(b, [-0.2, 1.32, 1.34], [-0.48, 1.58, 1.47], 0.075, suit);
+  line(b, [-0.48, 1.58, 1.47], [-0.56, 1.96, 1.52], 0.06, suit);
+  b.rod(0.05, 0.12, [-0.56, 1.96, 1.52], 0x99573a);
+  b.rod(0.022, 0.48, [-0.56, 2.16, 1.52], 0xa62a12);
+  return b.finish().paint;
+}
+
+function signalPool(THREE, camera, glowTexture, paint, lite) {
+  const group = new THREE.Group(), map = smokeTexture(THREE);
+  const n = lite ? 16 : 28;
+  const smoke = billboards(THREE, camera, map, n, false), glow = billboards(THREE, camera, glowTexture, 3, true);
+  const people = new THREE.InstancedMesh(bearer(THREE, lite), paint, FLOTSAM_GUIDE.max);
+  const b = createPartBuilder(THREE);
+  b.rod(0.09, 0.25, [0, 0.04, 0], 0xff5110);
+  b.rod(0.08, 0.03, [0, 0.18, 0], 0x393339);
+  const cans = new THREE.InstancedMesh(b.finish().paint, paint, FLOTSAM_GUIDE.max);
+  people.frustumCulled = cans.frustumCulled = false;
+  group.add(people, cans, smoke.mesh, glow.mesh);
+  const matrix = new THREE.Matrix4(), source = new THREE.Vector3(), puff = new THREE.Vector3();
+  function clear() {
+    people.count = cans.count = 0;
+    people.visible = cans.visible = false;
+    smoke.clear(); glow.clear();
+  }
+  function place(mesh) {
+    mesh.setMatrixAt(mesh.count++, matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = true;
+  }
+  function raise(body, pos, angular, strength) {
+    matrix.makeRotationFromQuaternion(body.quaternion).setPosition(source.copy(body.position).add(pos));
+    place(people);
+    source.set(-0.56, 2.4, 1.52).applyMatrix4(matrix);
+    const size = Math.max(1.75, angular * 0.085);
+    glow.add(source, size, size, 0, 0xff0902, strength);
+    source.y += 0.045;
+    glow.add(source, size * 0.35, size * 0.56, 0, 0xff3006, strength);
+    glow.add(source, size * 0.12, size * 0.26, 0, 0xffb058, strength);
+    return source;
+  }
+  function float(x, y, z) {
+    source.set(x, y, z);
+    matrix.makeTranslation(x, y, z);
+    place(cans);
+    source.y += 0.2;
+  }
+  function plume(age, wind, speed, red) {
+    const dx = Math.sin(wind), dz = -Math.cos(wind);
+    // Stronger wind disperses the plume sooner. Keep enough overlap even with Lite's fewer puffs.
+    const count = red ? n / 2 : n, life = Math.min(red ? 1.6 : 8, (red ? 4 : 28) / speed);
+    const fade = clamp01(((red ? 60 : 180) - age) / life);
+    // Keep a puff at the source. Fresh smoke picks up speed as it leaves the can or flare.
+    for (let i = count - 1; i >= 0; i--) {
+      const f = i ? (i - 1 + (age * (count - 1) / life) % 1) / (count - 1) : 0;
+      if (f * life > age) continue;
+      const drift = f * (0.32 + 0.43 * f) * life * speed, phase = (age - f * life) * 4.7;
+      const spread = red ? 0.46 + 1.65 * f : 1.4 + 6 * Math.sqrt(f);
+      const side = Math.sin(phase) * f * spread * 0.12;
+      const rise = f * (red ? 0.85 : 2.1) + Math.sin(phase * 0.7) * spread * f * 0.09;
+      puff.set(source.x + dx * drift + dz * side, source.y + rise, source.z + dz * drift - dx * side);
+      smoke.add(puff, spread, spread * 0.83, phase + f * 2, red ? 0xee301b : 0xff6106,
+        (red ? 0.55 : 0.93) * (1 - f) * fade);
+    }
+  }
+  clear();
+  return { group, clear, raise, float, plume, dispose() {
+    group.removeFromParent();
+    for (const mesh of group.children) {
+      mesh.geometry.dispose();
+      if (mesh.isInstancedMesh) mesh.dispose();
+      else mesh.material.dispose();
+    }
+    map.dispose();
+  } };
+}
+
 export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
   const paint = new THREE.MeshLambertMaterial({ vertexColors: true, toneMapped: false });
   const tape = new THREE.MeshStandardMaterial({ color: 0xd5d9d7, roughness: 0.28, metalness: 0.35, toneMapped: false });
@@ -154,12 +304,10 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
     }
     position.needsUpdate = uv.needsUpdate = true;
   }
-  let dyeMap = null;
-  // Keep the light count fixed through flashes. Even with sixteen instructor drops only the nearest
-  // lamp and rocket cast local light; every one still shows its own depth-tested lens and glow.
-  // A short cutoff stands in for the opaque lamp bases. No shadow maps.
-  const lamp = new THREE.PointLight(0xfff6e0, 0, 0.14), rocket = new THREE.PointLight(0xff1808, 0, 35);
-  let nearest, nearestRocket, count = 0;
+  let dyeMap = null, pool = null;
+  // The nearest lamp and red signal cast local light. Prefer the hand flare to a rocket high above it.
+  const lamp = new THREE.PointLight(0xfff6e0, 0, 0.14), signal = new THREE.PointLight(0xff1808, 0, 35);
+  let nearest, nearestSignal, count = 0;
   // Compensate for the blue skylight on the shaded face, without emissive paint.
   function begin(night) {
     if (night) {
@@ -169,11 +317,12 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       paint.color.setRGB(5, 3.5, 2.6);
       tape.color.setRGB(4.8, 3.5, 2.6);
     }
-    nearest = nearestRocket = Infinity;
-    lamp.intensity = rocket.intensity = 0;
+    nearest = nearestSignal = Infinity;
+    lamp.intensity = signal.intensity = 0;
+    pool?.clear();
   }
   function build(row, session) {
-    if (!count++) root.add(lamp, rocket);
+    if (!count++) root.add(lamp, signal);
     const owned = [];
     const track = x => { owned.push(x); return x; };
     const group = new THREE.Group();
@@ -210,7 +359,8 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
     }
 
     const drop = session.time, seed = session.seed ^ row.id;
-    let first = null, dye, flame, core;
+    const solo = session.options?.net ? null : {};
+    let dye, flame, core;
     const trail = [];
     if (!boat) {
       dyeMap ??= dyeTexture(THREE);
@@ -222,9 +372,14 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       grid.attributes.uv.setUsage(THREE.DynamicDrawUsage);
       dye = new THREE.Mesh(grid, material);
       dye.renderOrder = 2;
+      group.add(dye);
+    }
+    if (!boat && !survivor) {
+      pool ??= signalPool(THREE, camera, glowTexture, paint, lite);
+      if (!pool.group.parent) root.add(pool.group);
       flame = glow(0xff0d02);
       core = glow(0xff7951, 13);
-      group.add(dye, flame, core);
+      group.add(flame, core);
       if (!lite) for (let i = 0; i < 8; i++) {
         const puff = new THREE.Sprite(track(new THREE.SpriteMaterial({ color: 0xb26458, map: glowTexture, transparent: true, depthWrite: false })));
         trail.push(puff);
@@ -265,16 +420,41 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       dye.material.opacity = night ? 0 : dyeOpacity(age);
       dye.visible = dye.material.opacity > 0 && d < s.vis.fogFar;
       if (dye.visible) placeDye(dye, x, z, lite ? 10 : dyeRadius(age), elapsed, chop, eye);
-      const near = Math.hypot(s.own.e - o.e, s.own.n - o.n) <= 3 * NM;
-      if (first === null && night && near && age >= 0) first = s.time;
-      const since = first === null ? -1 : t - first;
-      const height = night && near ? rocketHeight(since, seed) : 0;
+      if (survivor) return;
+
+      // A station takes the host's starts even when its own ship is outside the approach radius.
+      const distance = solo ? Math.hypot(s.own.e - o.e, s.own.n - o.n) : 0;
+      if (solo && age >= 0) approach(solo, s.time, distance, night);
+      const starts = solo ?? o, net = s.options?.net;
+      t += net?.hostOffset ?? net?.t0 ?? 0;
+      const wind = (s.own.env?.windFrom ?? 0) * RAD, speed = (s.sea.windKn ?? s.own.env?.windKn ?? 0) * KN;
+      const smoke = smokeAge(t - starts.smokeAt, seed), hand = handAge(t - starts.handAt, seed);
+      if (!night && smoke >= 0 && fog > 0) {
+        // East is -X, north is +Z. Float the can two metres downwind, clear of the tubes.
+        const cx = x + Math.sin(wind) * 2.2, cz = z - Math.cos(wind) * 2.2;
+        sampleSea(cx, cz, elapsed, chop, lite, eye.x, eye.z, true, sea);
+        pool.float(cx, sea.h, cz);
+        pool.plume(smoke, wind, speed, false);
+      }
+      if (night && hand >= 0 && fog > 0) {
+        const intensity = fog * (0.93 + 0.07 * Math.sin(hand * 21)) * clamp01(60 - hand);
+        const tip = pool.raise(body, group.position, angular, intensity);
+        pool.plume(hand, wind, speed, true);
+        if (d < nearestSignal) {
+          nearestSignal = d;
+          signal.position.copy(tip);
+          // A short red spill on the canopy, not the full 15,000 cd on unshadowed cloth.
+          signal.distance = 4;
+          signal.intensity = 5 * intensity;
+        }
+      }
+      const since = t - (starts.rocketAt ?? Infinity);
+      const height = night && distance <= 3 * NM ? rocketHeight(since, seed) : 0;
       const burning = height > 0 && fog > 0;
       flame.visible = core.visible = burning;
       for (let i = 0; i < trail.length; i++) trail[i].visible = burning;
       if (!burning) return;
-      const a = rocketAge(since, seed), wind = (s.own.env?.windFrom ?? 0) * RAD;
-      const drift = Math.max(0, a - 4) * (s.own.env?.windKn ?? 0) * KN;
+      const a = rocketAge(since, seed), drift = Math.max(0, a - 4) * speed;
       const size = Math.max(6, angular * 0.095);
       flame.position.set(Math.sin(wind) * drift, height, -Math.cos(wind) * drift);
       core.position.copy(flame.position);
@@ -282,10 +462,11 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       core.scale.setScalar(size * 0.31);
       flame.material.opacity = fog * (0.93 + 0.07 * Math.sin(t * 21)) * clamp01(44 - a);
       core.material.opacity = flame.material.opacity;
-      if (d < nearestRocket) {
-        nearestRocket = d;
-        rocket.position.copy(flame.position).add(group.position);
-        rocket.intensity = 30000 * flame.material.opacity;
+      if (d < nearestSignal) {
+        nearestSignal = d;
+        signal.position.copy(flame.position).add(group.position);
+        signal.distance = 35;
+        signal.intensity = 30000 * flame.material.opacity;
       }
       for (let i = 0; i < trail.length; i++) {
         const p = trail[i], lag = (i + 1) * 0.75;
@@ -297,12 +478,16 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
     }
     group.userData.sar = { update, dispose() {
       for (const resource of owned) resource.dispose();
-      if (!--count) root.remove(lamp, rocket);
+      if (!--count) {
+        root.remove(lamp, signal);
+        pool?.group.removeFromParent();
+      }
     } };
     return group;
   }
   return { build, begin, dispose() {
-    root.remove(lamp, rocket);
+    root.remove(lamp, signal);
+    pool?.dispose();
     paint.dispose(); tape.dispose(); white.dispose(); red.dispose(); bulb.dispose(); dyeMap?.dispose();
   } };
 }
