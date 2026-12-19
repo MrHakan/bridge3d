@@ -69,6 +69,7 @@ import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-dril
 import { altAz } from './celestial.js';
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
+import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -277,6 +278,7 @@ function buildSetup() {
   f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.identify.innerHTML = Object.entries(IDENTIFY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -417,6 +419,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     emsteer: opts.emsteer,
+    identify: opts.identify,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -445,6 +448,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startCelestial(session);
   startTrials(session);
   startEmsteer(session);
+  startIdentify(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1143,6 +1147,36 @@ function bindConning() {
     paintEmsteer(s);
   });
   $('#emsteer-order').addEventListener('change', () => { $('#emsteer-course').hidden = $('#emsteer-order').value !== 'course'; });
+  // Identify: the vessel in the binoculars (or picked) by her lights or shapes, a fog signal heard by its meaning.
+  $('#identify').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.identify, b = ev.target.closest('[data-identify]');
+    if (!b || !d?.on) return;
+    const what = b.dataset.identify;
+    if (what === 'fold') {
+      const open = $('#id-body').hidden;
+      $('#id-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (s.result) return;
+    if (what === 'open') { identifyOpen(); return; }
+    if (what === 'cancel') { idp.ask = null; $('#id-ask').hidden = true; }
+    else if (what === 'answer' && idp.ask) {
+      const pick = $('#id-what').value, aspect = $('#id-aspect').hidden ? null : $('#id-aspect').value || null;
+      if (!pick) { status('Say what she is first'); return; }
+      if (!$('#id-aspect').hidden && !aspect) { status('Say which side of her you see'); return; }
+      identifySaid(d.identify(s, idp.ask, { pick, aspect }));
+      idp.ask = null;
+      $('#id-ask').hidden = true;
+    } else if (what === 'sound') {
+      const id = Number($('#id-heard').value), means = $('#id-means').value;
+      if (!means) { status('Say what the signal means first'); return; }
+      identifySaid(d.identifySound(s, id, means));
+      $('#id-means').value = '';
+    }
+    paintIdentify(s);
+  });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
     const s = app.session, h = s?.handover, box = ev.target.closest('input[data-check]');
@@ -1568,6 +1602,7 @@ function order(action, { fine = false, all = false } = {}) {
         break;
       }
       case 'binoculars': toggleBinoculars(); break;
+      case 'identify': if (s.identify?.on) identifyOpen(); else return false; break;
       case 'bearing': takeBearing(); break;
       case 'mobMark': mobMark(); break;
       case 'launchBoat': launchBoat(); break;
@@ -2472,6 +2507,152 @@ function paintEmsteer(s) {
   }
 }
 
+/* ── Identify (js/identify.js): the vessel in the binoculars by her lights, shapes or fog signal ─────────── */
+
+/**
+ * The Identify panel's state: the vessel in the middle of the binoculars (looked for a few times a second,
+ * with the readouts), the one being answered, and what the panel last wrote (written again only on change).
+ */
+const idp = { ship: null, ask: null, pickAt: -Infinity, heardKey: '', listed: 0, sel: null };
+const idNo3d = () => !app.view3d || app.view3d.failed;
+const idWhere = (v) => `the vessel bearing ${pad3(v.brg)}°, ${(v.range / NM).toFixed(1)} nm`;
+
+/** The Identify panel at a run's start. */
+function startIdentify(s) {
+  const d = s.identify, on = !!d?.on;
+  $('#identify').hidden = !on;
+  idp.ship = idp.ask = idp.sel = null; idp.pickAt = -Infinity; idp.heardKey = ''; idp.listed = 0;
+  readout('bino-id').hidden = true;
+  if (!on) return;
+  if (app.entries) d.useEntries(app.entries);
+  $('#id-body').hidden = false;
+  const fold = $('#identify [data-identify="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#id-what').innerHTML = `<option value="">What is she?</option>${IDENTITIES.map((i) => `<option value="${i.id}">${esc(i.label)}</option>`).join('')}`;
+  $('#id-aspect').innerHTML = `<option value="">Which side of her do you see?</option>${Object.entries(ASPECTS).map(([id, t]) => `<option value="${id}">${esc(t)}</option>`).join('')}`;
+  $('#id-means').innerHTML = `<option value="">What does it mean?</option>${SOUND_ANSWERS.map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join('')}`;
+  $('#id-ask').hidden = true;
+  $('#id-sound').hidden = true;
+  $('#id-said').textContent = '';
+  delete $('#id-said').dataset.right;
+  $('#id-list').replaceChildren();
+  paintIdentify(s);
+}
+
+/**
+ * Without the 3D window: the vessels in sight to pick from (every few seconds, not while the list is open),
+ * the one picked on the radar or the ECDIS taken up, and what is seen of her in words.
+ */
+function identifyPick(s) {
+  const d = s.identify, sel = $('#id-pick');
+  const picked = app.sensorTargets?.find((t) => t.id === app.selected);
+  if (picked && picked.id !== idp.sel) {
+    // A target picked on the radar or the ECDIS: the vessel there.
+    idp.sel = picked.id;
+    const e = picked.e ?? picked.report?.e, n = picked.n ?? picked.report?.n;
+    const near = Number.isFinite(e) ? s.traffic.ships.find((t) => Math.hypot(t.e - e, t.n - n) < 300) : null;
+    if (near) { sel.value = String(near.id); idp.pickAt = -Infinity; }
+  }
+  if (s.time - idp.pickAt >= 3 && document.activeElement !== sel) {
+    idp.pickAt = s.time;
+    const keep = sel.value;
+    const seen = d.inSight(s);
+    sel.innerHTML = seen.length
+      ? seen.map((v) => `<option value="${v.ship.id}">${pad3(v.brg)}° · ${(v.range / NM).toFixed(1)} nm${d.tried(v.ship.id) ? ' · identified' : ''}</option>`).join('')
+      : '<option value="">No vessel in sight</option>';
+    if (seen.some((v) => String(v.ship.id) === keep)) sel.value = keep;
+  }
+  return s.traffic.ships.find((t) => String(t.id) === sel.value) ?? null;
+}
+
+/** The panel and the binoculars' cue, a few times a second: what is in the middle of the field, the signals heard, the answers. */
+function paintIdentify(s) {
+  const d = s.identify;
+  if (!d?.on || $('#identify').hidden) return;
+  // The rules data may come after the run's start: the lights and shapes then.
+  if (app.entries && !d.entry('fishing-trawling')) d.useEntries(app.entries);
+  const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const no3d = idNo3d(), v3 = app.view3d, bino = !no3d && binoculars() && !sx.up;
+  const pickRow = $('#id-pick-row');
+  if (pickRow.hidden === no3d) pickRow.hidden = !no3d;
+  const ship = no3d ? identifyPick(s) : bino ? d.centred(s, s.own.heading + v3.look.yaw, v3.look.fov) : null;
+  idp.ship = ship;
+  const v = ship ? d.sightOf(s, ship) : null, done = ship ? d.tried(ship.id) : null;
+  const how = d.night ? 'her lights' : 'her shapes';
+  let now;
+  if (!no3d && !bino) now = 'Raise the binoculars (B) and bring a vessel to the middle of the field.';
+  else if (!v) now = no3d ? 'No vessel in sight to pick.' : 'No vessel in the middle of the field.';
+  else if (done) now = `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}: identified, ${done.right && done.aspectRight !== false ? 'right' : 'wrong'}.`;
+  else if (!v.inSight) now = d.night ? 'A vessel there: her lights are not seen from here.' : 'A vessel there: too far to make out.';
+  else now = `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}: identify her by ${how}.`;
+  put($('#id-now'), now);
+  // No 3D window: what is seen of her, in words.
+  const seenEl = $('#id-seen'), words = no3d && v?.inSight && !done ? (d.night ? lightsWords(v.lights) : `${shapesWords(v.shapes)} Her hull about ${Math.max(10, Math.round(ship.spec.L / 10) * 10)} m long.`) : '';
+  if (seenEl.hidden !== !words) seenEl.hidden = !words;
+  put(seenEl, words);
+  const can = !!v?.inSight && !done && !idp.ask && !s.result;
+  const open = $('#identify [data-identify="open"]');
+  if (open.disabled === can) open.disabled = !can;
+  // The cue in the binoculars.
+  const cue = readout('bino-id'), cueText = bino && v?.inSight ? (done ? 'IDENTIFIED' : 'IDENTIFY ( . )') : '';
+  if (cue.hidden !== !cueText) cue.hidden = !cueText;
+  put(cue, cueText);
+  // The fog signals heard and not yet answered (Rule 35): by ear, without the binoculars.
+  const heard = d.heard(s), key = heard.map((h) => `${h.id}:${h.pattern}`).join(',');
+  const soundEl = $('#id-sound');
+  if (soundEl.hidden !== !heard.length) soundEl.hidden = !heard.length;
+  const hsel = $('#id-heard');
+  if (key !== idp.heardKey && document.activeElement !== hsel) {
+    idp.heardKey = key;
+    const keep = hsel.value;
+    hsel.innerHTML = heard.map((h) => `<option value="${h.id}">${esc(`${h.words[0].toUpperCase()}${h.words.slice(1)}, ${sideWords(h.rel)}`)}</option>`).join('');
+    if (heard.some((h) => String(h.id) === keep)) hsel.value = keep;
+  }
+  // The answers: right of tried, and each vessel once in the list.
+  const right = d.tries.filter((x) => x.right && x.aspectRight !== false).length;
+  put($('#id-count'), d.tries.length ? `${right}/${d.tries.length}` : '');
+  const list = $('#id-list');
+  for (let i = idp.listed; i < d.tries.length; i++) {
+    const x = d.tries[i], li = document.createElement('li'), ok = x.right && x.aspectRight !== false;
+    li.dataset.right = String(ok);
+    const what = x.method === 'sound' ? SOUND_ANSWERS.find((a) => a.id === x.pick)?.label : IDENTITIES.find((a) => a.id === x.pick)?.label;
+    const where = x.method === 'sound' ? `Heard ${sideWords(x.rel)}` : `${pad3(x.brg)}° ${(x.range / NM).toFixed(1)} nm`;
+    li.textContent = `${where} · by ${x.method}: ${what} · ${ok ? 'right' : 'wrong'}`;
+    list.append(li);
+  }
+  idp.listed = d.tries.length;
+}
+
+/** The choice for the vessel in the binoculars (or picked): what is she, and which side of her is seen. */
+function identifyOpen() {
+  const s = app.session, d = s?.identify;
+  if (!d?.on || s.result) return;
+  paintIdentify(s);
+  const v = idp.ship ? d.sightOf(s, idp.ship) : null;
+  if (!v?.inSight || d.tried(idp.ship.id)) {
+    status(idNo3d() ? 'Pick a vessel in sight first' : 'Bring a vessel in sight to the middle of the binoculars first (B)');
+    return;
+  }
+  idp.ask = idp.ship;
+  put1($('#id-of'), `${idWhere(v)[0].toUpperCase()}${idWhere(v).slice(1)}, by ${d.night ? 'her lights' : 'her shapes'}:`);
+  $('#id-what').value = '';
+  $('#id-aspect').value = '';
+  $('#id-aspect').hidden = !v.showsSide;
+  $('#id-ask').hidden = false;
+  $('#identify [data-identify="open"]').disabled = true;
+  $('#id-what').focus();
+}
+const put1 = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+
+/** Her answer shown: right or wrong and why. */
+function identifySaid(r) {
+  const el = $('#id-said');
+  el.textContent = r.why;
+  if (r.try) el.dataset.right = String(r.try.right && r.try.aspectRight !== false);
+  else delete el.dataset.right;
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -3119,6 +3300,8 @@ function frame() {
   if (s.trials?.drill) paintTrials(s);
   // The emergency steering panel, with the readouts (js/emergency-steering.js).
   if (readoutClock <= 0) paintEmsteer(s);
+  // The Identify panel: what is in the middle of the binoculars, a few times a second (js/identify.js).
+  if (readoutClock <= 0 && s.identify?.on) paintIdentify(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -3157,7 +3340,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }

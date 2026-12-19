@@ -141,6 +141,7 @@
         <div class="bino-scale"></div>
         <output id="bino-brg" class="bino-brg">—</output>
         <span class="bino-spec">7×50</span>
+        <output id="bino-id" class="bino-id" hidden></output>
       </div>
       <!-- The sextant's telescope: the horizon glass's clear half (the horizon itself) and its silvered half (the body). -->
       <div id="sextant" class="sextant" hidden aria-hidden="true">
@@ -746,6 +747,42 @@
     </div>
     <button type="button" data-emsteer="log" class="primary" title="Enter the drill in the log book (SOLAS V/26.6), once the bridge has the steering again">Log the drill</button>
   </section>
+  <!-- Identify (js/identify.js): the vessel in the binoculars (or picked, without the 3D window) by her lights,
+       shapes or fog signal; the answers checked, the vessels identified. -->
+  <section id="identify" class="task-panel" aria-label="Identify" hidden>
+    <header class="task-head">
+      <h3>Identify</h3>
+      <output id="id-count" class="cel-utc" title="Vessels identified: right of tried"></output>
+      <button type="button" data-identify="fold" aria-expanded="true" aria-controls="id-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="id-body" class="task-body">
+      <p id="id-now" class="compass-now" aria-live="polite"></p>
+      <div id="id-pick-row" class="task-row" hidden>
+        <select id="id-pick" aria-label="A vessel in sight, by her bearing and range"></select>
+      </div>
+      <p id="id-seen" class="id-seen" hidden></p>
+      <button type="button" data-identify="open" class="primary" disabled title="Identify the vessel in the middle of the binoculars (.)">Identify</button>
+      <div id="id-ask" class="id-ask" hidden>
+        <p id="id-of" class="compass-now"></p>
+        <select id="id-what" aria-label="What is she?"></select>
+        <select id="id-aspect" aria-label="Which side of her do you see?"></select>
+        <div class="task-row">
+          <button type="button" data-identify="answer" class="primary" title="Say what she is">Answer</button>
+          <button type="button" data-identify="cancel" title="Not now">Cancel</button>
+        </div>
+      </div>
+      <div id="id-sound" class="id-ask" hidden>
+        <p class="compass-now">Fog signals heard (Rule 35)</p>
+        <select id="id-heard" aria-label="A fog signal heard"></select>
+        <div class="task-row">
+          <select id="id-means" aria-label="What the signal means"></select>
+          <button type="button" data-identify="sound" title="Say what the signal heard means">Answer</button>
+        </div>
+      </div>
+      <p id="id-said" class="id-said" aria-live="polite"></p>
+      <ol id="id-list" class="compass-list"></ol>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -922,6 +959,7 @@
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
         <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
+        <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

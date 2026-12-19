@@ -28,7 +28,8 @@ export const SHORT = Object.freeze({
   'emsteer:drill': 'Drill',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',
   'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
-  'vts:reports': 'Reports'
+  'vts:reports': 'Reports',
+  'identify:on': 'Identify'
 });
 
 /**

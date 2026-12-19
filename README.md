@@ -174,6 +174,7 @@ are lengthened to 30 m, their height kept.
 | [ ] | Time warp ×1 – ×16 |
 | Q E | Look 15° left / right |
 | B | Binoculars |
+| . | Identify the vessel in the middle of the binoculars (the Identify drill) |
 | 1 2 3 4 5 | Bridge / ECDIS / Radar / Window / Instructor layout |
 
 These are the defaults. **Change keys and controller…** in the keys sheet
@@ -894,6 +895,34 @@ error (within 0.3′), the sights and the fix (within 2 miles of her).
 ![Three star sights worked and the fix plotted on the ECDIS, dead reckoning from it](docs/readme/celestial-fix.webp)
 
 ![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
+
+## Identify the vessels you see
+
+Choose **Identify: On** in the setup (or `&identify=on` in a link; solo, with the traffic, by day, at
+night or in fog; not with another drill's panel). A few vessels of the statuses an examiner asks about
+join the traffic round her, made as the traffic makes its own: a trawler and a vessel fishing, a vessel
+not under command, one restricted in her ability to manoeuvre, a tug towing, a pilot vessel on duty, a
+ship at anchor, one constrained by her draught, a yacht under sail and power-driven vessels over and
+under 50 m. The small craft are nearer, for their short-range lights.
+
+![At night through the binoculars: a pilot vessel's white over red, the Identify panel asking what she is and which side of her is seen](docs/readme/identify-night.webp)
+
+- **By sight.** Raise the **Binoculars** (B) and bring a vessel to the middle of the field. When she is
+  in sight (her lights in their arcs and Rule 22 ranges at night, her hull and shapes within 4 miles by
+  day, inside the visibility) the field shows **IDENTIFY**: press **.** or **Identify** in the panel.
+  Say what she is and, when her lights or hull show it, which side of her you see: head-on, her
+  starboard side, her port side or her stern. At night she reads the lights, by day the shapes.
+- **By ear.** In restricted visibility the fog signals heard (Rule 35) are listed with where they came
+  from: say what each one means, without the binoculars.
+- **The answer** is checked against what she is and what she shows from where you are: from right astern
+  a power-driven vessel, a sailing vessel and a tow all show one white light, and any of them is right.
+  The panel says right or wrong and why, with the rule from the rules data ("Red over white all-round,
+  in a vertical line; …: a vessel engaged in fishing, other than trawling, Rule 26(c)"). Each vessel is
+  answered once and listed.
+
+Without the 3D window, pick a vessel in sight from the panel's list (or on the radar or the ECDIS) and
+read her lights or shapes in words. The debrief counts, by lights or shapes and by sound, the vessels
+identified right, wrong and in sight but not tried (guide: three or more, 75% right).
 
 ## Sea trials
 
@@ -1684,6 +1713,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/emergency-steering.js` | The emergency steering drill: the bridge's steering lost, the man sent aft, local control, helm orders by telephone repeated back, the fault cleared, bridge control again, the log and the debrief rows (no DOM) |
+| `js/identify.js` | Identifying the vessels in sight: the statuses joined to the traffic, what is seen of a vessel (her lights in their arcs and ranges, her shapes, the side of her), the answers by sight and by her fog signal, and the debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
 | `js/fenders.js` | A quay's fenders against her hull: their forces, her landings graded, damage past their rating (no DOM) |

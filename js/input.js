@@ -26,6 +26,7 @@ export const ACTIONS = Object.freeze([
   { id: 'lookStbd', group: 'Lookout', label: 'Look 15° to starboard', keys: ['e'] },
   { id: 'binoculars', group: 'Lookout', label: 'Binoculars', keys: ['b'] },
   { id: 'bearing', group: 'Lookout', label: "Take the bearing of the view's centre", keys: ['t'] },
+  { id: 'identify', group: 'Lookout', label: 'Identify the vessel in the middle of the binoculars (the Identify drill)', keys: ['.'] },
   { id: 'mobMark', group: 'Man overboard', label: "Put in the MOB mark (the ship's position now)", keys: ['o'] },
   { id: 'launchBoat', group: 'Man overboard', label: 'Launch the rescue boat', keys: ['l'] },
   { id: 'anchors', group: 'Anchors', label: 'Forecastle panel: anchors and cable', keys: ['j'] },

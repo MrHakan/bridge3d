@@ -3706,6 +3706,89 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('identify: the vessels in sight by their lights at night, their shapes by day and their fog signals; the binoculars, no 3D, the debrief rows', async () => {
+    // What the vessel picked really is, and the side of her seen (js/identify.js).
+    const truth = (id) => page.evaluate(async (k) => {
+      const m = await import('./js/identify.js'), s = bridge3d.session, ship = s.traffic.ships.find((t) => t.id === k), v = s.identify.sightOf(s, ship);
+      return { what: m.identityOf(v.entryId).id, aspect: v.showsSide ? v.aspect : null, status: ship.status };
+    }, id);
+    const answer = async ({ what, aspect }, wrong = false) => {
+      await page.selectOption('#id-what', wrong ? (what === 'ram' ? 'nuc' : 'ram') : what);
+      if (await page.isVisible('#id-aspect')) await page.selectOption('#id-aspect', aspect);
+      await page.click('#identify [data-identify="answer"]');
+      return page.textContent('#id-said');
+    };
+    // No 3D window, at night: a vessel picked from the list, her lights in words.
+    await open(page, `${srv.url}?area=dover&seed=5&no3d=1&daylight=night&identify=on`);
+    await ready(page);
+    assert.equal(await page.isVisible('#identify'), true);
+    await page.waitForFunction(() => document.querySelectorAll('#id-pick option[value]:not([value=""])').length >= 4, null, { timeout: T(10000) });
+    const ids = await page.$$eval('#id-pick option', (l) => l.map((o) => Number(o.value)));
+    await page.selectOption('#id-pick', String(ids[0]));
+    await page.waitForFunction(() => /all-round|masthead|sidelight|sternlight/.test(document.querySelector('#id-seen').textContent), null, { timeout: T(5000) });
+    await page.click('#identify [data-identify="open"]');
+    assert.match(await answer(await truth(ids[0])), /^Right/);
+    await page.selectOption('#id-pick', String(ids[1]));
+    await page.waitForFunction(() => !document.querySelector('#identify [data-identify="open"]').disabled, null, { timeout: T(5000) });
+    await page.click('#identify [data-identify="open"]');
+    assert.match(await answer(await truth(ids[1]), true), /^Wrong, not a vessel .*Rule \d+/);
+    assert.equal(await page.locator('#id-list li').count(), 2);
+    assert.equal(await page.textContent('#id-count'), '1/2');
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'identify-no3d-night.png');
+    // In fog: the signals heard, identified by ear.
+    await open(page, `${srv.url}?area=dover&seed=5&no3d=1&daylight=night&visibility=fog&identify=on`);
+    await ready(page);
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; for (let i = 0; i < 4 * 240 && !s.identify.heard(s).length; i++) s.step(); s.paused = false; });
+    await page.waitForSelector('#id-sound:not([hidden])', { timeout: T(5000) });
+    const meant = await page.evaluate(async () => {
+      const m = await import('./js/identify.js'), s = bridge3d.session, h = s.identify.heard(s).find((x) => String(x.id) === document.querySelector('#id-heard').value);
+      return m.SOUND_ANSWERS.find((a) => a.pattern === h.pattern).id;
+    });
+    await page.selectOption('#id-means', meant);
+    await page.click('#identify [data-identify="sound"]');
+    assert.match(await page.textContent('#id-said'), /^Right: .*Rule 35/);
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    assert.equal(await page.getAttribute('#criteria tr[data-crit="identify-sound"]', 'data-pass'), 'true');
+    await page.keyboard.press('Escape');
+    // The 3D window: the binoculars on a vessel in sight, the cue, the key, the answer; at night and by day.
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['night', 'day']) {
+        await open(page, `${srv.url}?area=dover&seed=5&layout=window&daylight=${light}&identify=on`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        // A fishing vessel, a NUC, RAM or a pilot vessel if one is in sight, else the nearest; the binoculars on her.
+        const id = await page.evaluate(() => {
+          const s = bridge3d.session, ahead = (v) => Math.abs(((v.brg - s.own.heading + 540) % 360) - 180) < 100;
+          const near = s.identify.inSight(s).filter((v) => v.range > 900 && v.range < 3 * 1852), seen = near.some(ahead) ? near.filter(ahead) : near;
+          const v = ['trawling', 'fishing', 'nuc', 'ram', 'pilot'].map((st) => seen.find((x) => x.ship.status === st)).find(Boolean) ?? seen[0];
+          s.paused = true;
+          bridge3d.view3d.setLook({ yaw: ((v.brg - s.own.heading + 540) % 360) - 180, pitch: -0.3, fov: 9 });
+          return v.ship.id;
+        });
+        await page.waitForFunction(() => !document.querySelector('#bino-id').hidden && /IDENTIFY/.test(document.querySelector('#bino-id').textContent), null, { timeout: T(10000) });
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press('.');
+        await page.waitForSelector('#id-ask:not([hidden])', { timeout: T(5000) });
+        const t = await truth(id);
+        await page.selectOption('#id-what', t.what);
+        if (t.aspect) await page.selectOption('#id-aspect', t.aspect);
+        await page.waitForTimeout(T(1200));
+        await shot(page, `identify-${light}-ask.png`);
+        await page.click('#identify [data-identify="answer"]');
+        assert.match(await page.textContent('#id-said'), /^Right/);
+        await page.waitForFunction(() => /IDENTIFIED/.test(document.querySelector('#bino-id').textContent), null, { timeout: T(5000) });
+        await shot(page, `identify-${light}.png`);
+      }
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

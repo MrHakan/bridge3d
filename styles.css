@@ -9321,3 +9321,23 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .es-phone li[data-from="aft"] { color: var(--accent); }
 .es-phone li[data-from="engine"] { color: var(--caution); }
 .es-phone li[data-from="note"] { color: var(--muted); }
+/* Identify (js/identify.js): the vessel in the binoculars, the choice, the answer and the vessels identified. */
+.bino-id {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--r) * 0.12);
+  transform: translateX(-50%);
+  font: 600 clamp(10px, calc(var(--r) * 0.045), 14px) / 1 var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.1em;
+  color: #ffb547;
+  z-index: 1;
+}
+.bino-id[hidden] { display: none; }
+[data-daylight="night"] .bino-id { color: #e0453a; }
+.id-seen { margin: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--well); line-height: 1.35; }
+.id-ask { display: grid; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--well); }
+.id-ask[hidden], .id-seen[hidden], #id-aspect[hidden] { display: none; }
+.id-said { margin: 0; line-height: 1.35; }
+.id-said:empty { display: none; }
+.id-said[data-right="true"], #id-list li[data-right="true"] { color: var(--stbd); }
+.id-said[data-right="false"], #id-list li[data-right="false"] { color: var(--warning); }
