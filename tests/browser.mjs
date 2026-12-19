@@ -157,10 +157,17 @@ try {
     assert.match(await page.textContent('#choice-navtex-note'), /\w{4}/);
     await page.click('[data-choice="navtex"] .choice[data-value="off"]');
     // Spoken alerts: a switch, kept in this browser.
-    await page.click('.setup-switch');
+    await page.click('.setup-switch:has([name="voice"])');
     assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.voice')), 'off');
-    await page.click('.setup-switch');
+    await page.click('.setup-switch:has([name="voice"])');
     assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.voice')), 'on');
+    // Sound: every sound, kept in this browser; the conning panel says when it is off.
+    await page.click('.setup-switch:has([name="sound"])');
+    assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.sound')), 'off');
+    assert.equal(await page.isVisible('#sound-note'), true);
+    await page.click('.setup-switch:has([name="sound"])');
+    assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.sound')), 'on');
+    assert.equal(await page.isVisible('#sound-note'), false);
     await page.click('.area-card:has(input[value="istanbul"])');
     await page.selectOption('select[name="ship"]', 'coaster');
     await page.click('[data-choice="daylight"] .choice[data-value="day"]');
@@ -629,6 +636,12 @@ try {
     assert.equal(s, 0);
     await page.click('#telegraph [data-order="-1"]');
     assert.equal(await page.evaluate(() => bridge3d.session.own.telegraph), -1);
+    // R: every sound off; the conning panel's Sound on turns it on again.
+    await page.keyboard.press('r');
+    assert.equal(await page.isVisible('#sound-note'), true);
+    await page.click('#btn-sound');
+    assert.equal(await page.isVisible('#sound-note'), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.sound')), 'on');
   });
 
   await step('ECDIS controls: category, palette, range, pick report, settings', async () => {

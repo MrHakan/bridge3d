@@ -76,8 +76,9 @@ import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords 
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 import { createFxWatch } from './fx-watch.js';
+import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.78.1';
+export const APP_VERSION = '0.78.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -265,6 +266,9 @@ function buildSetup() {
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
+  // Sound: every sound at once, kept in this browser (?sound=off for one page).
+  f.elements.sound.checked = soundOn();
+  f.elements.sound.addEventListener('change', () => { setSound(f.elements.sound.checked); paintSound(); });
   // Spoken alerts: a preference of this browser, on until turned off.
   f.elements.voice.checked = voicePref();
   f.elements.voice.addEventListener('change', () => { try { localStorage.setItem(VOICE_STORE, f.elements.voice.checked ? 'on' : 'off'); } catch { /* storage off */ } });
@@ -831,11 +835,18 @@ function coach(s, list) {
   s.record.event(s.time, 'note', `Hint: ${hint.text}`, { level: 'info', id: `hint-${hint.id}` });
 }
 
+/** The conning panel's *Sound off* line (its button turns sound back on) and the setup's switch, as the sound is. */
+function paintSound() {
+  $('#sound-note').hidden = soundOn();
+  const sw = $('#setup-form')?.elements.sound;
+  if (sw) sw.checked = soundOn();
+}
+
 /** Training mode: new alarms and warnings read aloud (the alert sound still plays). */
 function speakNew(s) {
   const fresh = s.record.since(app.spoken);
   app.spoken = s.record.total;
-  if (!(MODES[app.mode].hints && app.voice) || !globalThis.speechSynthesis) return;
+  if (!(MODES[app.mode].hints && app.voice) || !soundOn() || !globalThis.speechSynthesis) return;
   for (const e of fresh) {
     if (e.kind !== 'alert' || (e.level !== 'alarm' && e.level !== 'warning')) continue;
     const u = new SpeechSynthesisUtterance(spokenAlert(e));
@@ -1353,6 +1364,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'anchorHeaveUp': anchorOrder('heaveUp'); break;
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
+      case 'sound': setSound(!soundOn()); paintSound(); break;
       case 'talk': if (!ptt(true)) return false; break;
       case 'lamp': if (!lampKey(true)) return false; break;
       case 'cancelTrack': cancelTrack(all); break;
@@ -4569,6 +4581,8 @@ async function boot() {
   app.modelSet = params.get('models');
   document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
   if (params.get('daylight') === 'night') document.documentElement.dataset.daylight = 'night';
+  $('#btn-sound').addEventListener('click', () => { setSound(true); paintSound(); });
+  paintSound();
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));
   $('#btn-fx').addEventListener('click', () => {
     localStorage.setItem('bridge3d.fx', app.lite ? 'full' : 'lite');

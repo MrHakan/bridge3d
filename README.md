@@ -186,6 +186,7 @@ in this browser. While a dialog is open, neither keys nor the controller give
 orders.
 | K | Acknowledge the top unacknowledged alert (or click an alert) |
 | M | Silence the alert sound for 30 s |
+| R | Every sound on or off: alarms, sound signals, the telegraph, the VHF voice heard and spoken alerts |
 | Delete | Cancel the selected track (with none selected, every track) |
 | F | Fog signal programme: off, making way, stopped |
 | G | Whistle: one prolonged blast (Shift: one short blast) |
@@ -1398,9 +1399,13 @@ domain) and the areas' own charts.
 The short choices (loading, traffic, visibility, sea, rain, light, AIS, mode
 and the drills) are rows of small icon buttons under their names, a radio
 group each (Tab to the row, the arrow keys to move); a line under a row gives
-the choice in full. **Spoken alerts** is a switch at the top right of the
-dialog, on by default; the browser keeps it (`?voice=off` in a link still
-turns it off for that run).
+the choice in full. **Sound**, **Spoken alerts** and **Steady bridge** are
+switches at the top right of the dialog; the browser keeps each. **Sound** turns
+every sound off at once (the alarms, the sound signals, the telegraph's knock,
+the VHF voice heard and the spoken alerts; the microphone still sends), and so
+does **R** during a run; a *Sound off* line under the alerts says so, with a
+button to turn it back on.
+`?sound=off` and `?voice=off` in a link turn them off for that page only.
 
 ![Bridge layout in the Çanakkale Strait: the 1915 Çanakkale Bridge out of the window, the OpenStreetMap and EMODnet chart on the ECDIS and the strait on the radar](docs/readme/areas-canakkale.webp)
 *The Çanakkale Strait and the 1915 Çanakkale Bridge.*
