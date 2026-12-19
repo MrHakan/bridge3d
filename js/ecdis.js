@@ -32,6 +32,19 @@ const pad3 = (v) => norm360(Math.round(v * 10) / 10).toFixed(1).padStart(5, '0')
 const html = String.raw;
 
 /** The anchoring for the chart: the drill's berth, the anchors on the bottom and the anchor watch's circle. */
+/** The celestial fix plotted and its position lines (js/celestial-drill.js), in metres: made again only when it changes. */
+const celMarks = new WeakMap();
+function celestialMarks(session) {
+  const c = session.celestial, chart = c?.on ? c.chart : null;
+  if (!chart) return null;
+  const key = `${c.fixes.length}:${session.frameRev}`, had = celMarks.get(c);
+  if (had?.key === key) return had.marks;
+  const P = session.projection, en = (p) => { const [e, n] = P.toEN(p.lat, p.lon); return { ...p, e, n }; };
+  const marks = { fix: en(chart.fix), lines: chart.lines.map(en) };
+  celMarks.set(c, { key, marks });
+  return marks;
+}
+
 function anchorMarks(session) {
   const A = session.anchors;
   const down = Object.values(A.anchors).filter((a) => a.state === 'down').map((a) => ({ e: a.e, n: a.n }));
@@ -1076,6 +1089,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       targets, vectorMin: st.vectorMin, selected: extra.selected ?? null, blink: extra.blink ?? null,
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       mob: st.chartOnly ? null : session.mob?.mark ?? null,
+      celestial: st.chartOnly ? null : celestialMarks(session),
       anchor: st.chartOnly || !session.anchors ? null : anchorMarks(session),
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {

@@ -65,6 +65,8 @@ import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
+import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
+import { altAz } from './celestial.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -270,6 +272,7 @@ function buildSetup() {
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -315,6 +318,8 @@ function buildSetup() {
     $('[data-vts-only]', f).hidden = play !== 'solo' || !VTS_AREAS.includes(f.elements.area.value);
     // The berthing drill only where the chart has a berth.
     $('[data-berth-only]', f).hidden = play !== 'solo' || !BERTH_AREAS.includes(f.elements.area.value);
+    // Celestial navigation wants a sea horizon all round: the Mediterranean's open sea, not a strait.
+    $('[data-ocean-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -396,9 +401,15 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   // The compass error by the sun wants the sun: a clear day (js/compass-error.js).
   if (!net && !opts.familiarise && opts.compass === 'sun') opts = { ...opts, daylight: 'day', visibility: 'clear', precip: 'none' };
+  // Celestial navigation wants a clear sky and a clear horizon: by day for the sun, by night (twilight) for the stars.
+  // (Only on the open sea: a strait's shores hide the horizon. The choice is left on when she changes area.)
+  if (area.id !== 'med' && opts.celestial && opts.celestial !== 'off') opts = { ...opts, celestial: 'off' };
+  if (!net && !opts.familiarise && (opts.celestial === 'sun' || opts.celestial === 'stars')) {
+    opts = { ...opts, daylight: opts.celestial === 'sun' ? 'day' : 'night', visibility: 'clear', precip: 'none' };
+  }
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -424,6 +435,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
   startCompass(session);
+  startCelestial(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1019,6 +1031,65 @@ function bindConning() {
       s.record.event(s.time, 'note', `Gyro correction set: ${errorWords(c.corr)}.`);
     }
     paintCompass(s);
+  });
+  // Celestial navigation: the sextant up and its arc, the index error, a sight marked, the fix and its plot.
+  $('#celestial').addEventListener('click', (ev) => {
+    const s = app.session, c = s?.celestial, b = ev.target.closest('[data-cel], [data-cel-step]');
+    if (!b || !c?.on || s.result) return;
+    if (b.dataset.celStep) { c.setReading(c.reading + Number(b.dataset.celStep)); paintCelestial(s); return; }
+    const what = b.dataset.cel;
+    if (what === 'fold') {
+      const open = $('#cel-body').hidden;
+      $('#cel-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (what === 'up') { sextantUp(!sx.up); return; }
+    if (what === 'ie') {
+      if (c.body !== 'Horizon') { status('Look at the horizon with the sextant first: its reflection in line with it'); return; }
+      c.enterIe(s.time, c.reading);
+      s.record.event(s.time, 'note', `Sextant index error: ${ieWords(c.ieFound)}.`);
+    } else if (what === 'mark') {
+      const g = c.mark(s.time, celPos(s), celDr(s));
+      if (g.why) { status(g.why); return; }
+      s.record.event(s.time, 'note', `Sight: ${g.body} ${dm(g.hs)} at ${hms(g.utcS)} UTC.`);
+    } else if (what === 'fix' || what === 'noon') {
+      const out = $('#cel-fix');
+      if (what === 'noon') {
+        const n = c.noonLat();
+        out.textContent = n ? `Noon latitude ${dm(Math.abs(n.lat))} ${n.lat < 0 ? 'S' : 'N'} (the sun on the meridian at ${hms(n.utcS)} UTC)` : 'Take the sun as it reaches its greatest altitude on the meridian first.';
+        if (n) s.record.event(s.time, 'note', `Noon latitude ${dm(Math.abs(n.lat))} ${n.lat < 0 ? 'S' : 'N'}.`);
+      } else {
+        const f = c.fix();
+        app.celFix = f.why ? null : f;
+        out.textContent = f.why ?? `Fix ${latLonText(f)} at ${hms(f.utcS)} UTC: ${f.lines.length} lines, cut ${f.cut}°. Plot it on the ECDIS.`;
+      }
+    } else if (what === 'plot') {
+      const f = app.celFix;
+      if (!f) { status('Work the fix first'); return; }
+      c.plot(f);
+      const [e, n] = s.projection.toEN(f.lat, f.lon);
+      s.faults.setFix(e, n);
+      s.record.event(s.time, 'note', `Fix by celestial observation ${latLonText(f)} plotted; DR from it.`);
+      app.celFix = null;
+      $('#cel-fix').textContent = `Plotted: ${latLonText(f)} at ${hms(f.utcS)} UTC. Dead reckoning goes on from it.`;
+    }
+    paintCelestial(s);
+  });
+  $('#cel-pick').addEventListener('change', () => {
+    const s = app.session, c = s?.celestial;
+    if (!c?.on) return;
+    c.aim($('#cel-pick').value);
+    if (sx.up) sextantUp(true);
+    paintCelestial(s);
+  });
+  $('#cel-limb').addEventListener('change', () => {
+    const s = app.session, c = s?.celestial;
+    if (!c?.on) return;
+    c.limb = $('#cel-limb').value === 'upper' ? 'upper' : 'lower';
+    sx.kind = '';
+    paintCelestial(s);
   });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
@@ -1712,11 +1783,140 @@ function toggleBinoculars() {
 /** Binoculars: the two-circle field with a compass bearing (`hdg` her heading), while the view is narrowed to them. */
 function paintBino(hdg) {
   const v3 = app.view3d;
-  const bino = !!v3 && !v3.failed && binoculars();
+  const bino = !!v3 && !v3.failed && binoculars() && !sx.up;
   const binoEl = readout('bino');
   if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
   if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
+/* ── Celestial navigation (js/celestial-drill.js): the sextant's telescope and the panel ─────────────── */
+
+/** The sextant's telescope field (°, vertical): a 4×40 scope's. */
+const SEXTANT_FOV = 7;
+/**
+ * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
+ * image's place is set again only when it moves half a pixel: no style strings every frame).
+ */
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN };
+const celPos = (s, e = s.own.e, n = s.own.n) => { const [lat, lon] = s.projection.toLatLon(e, n); return { lat, lon }; };
+/** Her DR: the ECDIS's position with the GNSS lost (js/faults.js). */
+const celDr = (s) => { const f = s.faults?.fix; return f ? celPos(s, f[0], f[1]) : celPos(s); };
+
+/** The celestial navigation panel at a run's start. */
+function startCelestial(s) {
+  const c = s.celestial, on = !!c?.on;
+  $('#celestial').hidden = !on;
+  sextantUp(false);
+  if (!on) return;
+  $('#cel-body').hidden = false;
+  const fold = $('#celestial [data-cel="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#cel-sights').replaceChildren();
+  $('#cel-fix').textContent = '';
+  $('#celestial [data-cel="noon"]').hidden = c.mode !== 'sun';
+  $('#cel-pick').dataset.at = '';
+  $('#cel-limb').value = 'lower';
+  c.aim('Horizon');
+  paintCelestial(s);
+}
+
+/** The pick list: the horizon, then the bodies up from her DR (altitude to the degree, azimuth), brightest first. */
+function celestialPick(s) {
+  const c = s.celestial, sel = $('#cel-pick');
+  if (sel.dataset.at !== '' && (s.time - Number(sel.dataset.at) < 30 || document.activeElement === sel)) return;
+  sel.dataset.at = String(s.time);
+  const dr = celDr(s), keep = sel.value;
+  const opts = [['Horizon', 'Horizon: the index error'], ...c.bodies(s.time, dr.lat, dr.lon).map((b) => [b.body, `${b.body} · ${Math.round(b.hc)}° · ${pad3(Math.round(b.zn))}°`])];
+  sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  sel.value = opts.some(([v]) => v === keep) ? keep : 'Horizon';
+  if (c.body !== sel.value) { c.aim(sel.value); if (sx.up) sextantUp(true); }
+}
+
+/** The chronometer, the DR, the reading, the sights worked and the fix. */
+function paintCelestial(s) {
+  const c = s.celestial;
+  if (!c?.on || $('#celestial').hidden) return;
+  celestialPick(s);
+  const set = (id, t) => { const el = $(id); if (el.textContent !== t) el.textContent = t; };
+  set('#cel-utc', `${hms(c.utc0 + s.time)} UTC`);
+  const dr = celDr(s);
+  set('#cel-dr', `DR ${latLonText(dr)} · height of eye ${c.eyeM} m (dip ${c.dip().toFixed(1)}′) · index error ${c.ieFound === null ? 'not found' : ieWords(c.ieFound)}`);
+  set('#cel-reading', dm(c.reading / 60));
+  // No 3D window: the horizon glass told in words, to the half minute.
+  const glass = $('#cel-glass'), no3d = !app.view3d || app.view3d.failed;
+  if (glass.hidden === no3d) glass.hidden = !no3d;
+  if (no3d) {
+    const p = celPos(s), im = c.image(s.time, p.lat, p.lon), r = Math.round(Math.abs(im ?? 0) * 2) / 2;
+    const what = c.body === 'Horizon' ? 'The reflected horizon' : c.body === 'Sun' ? `The sun's ${c.limb} limb` : c.body;
+    set('#cel-glass', im === null ? `${c.body} is not up.` : r === 0 ? `${what} on the horizon.` : `${what} ${r.toFixed(1)}′ ${im > 0 ? 'above' : 'below'} the horizon.`);
+  }
+  const list = $('#cel-sights');
+  for (let i = list.childElementCount; i < c.sights.length; i++) {
+    const g = c.sights[i], w = c.work(g), li = document.createElement('li');
+    const limb = g.limb === 'centre' ? '' : g.limb === 'upper' ? ' UL' : ' LL';
+    li.textContent = `${hms(g.utcS)} ${g.body}${limb} Hs ${dm(g.hs)} → Ho ${dm(w.ho)}, Hc ${dm(w.hc)}, Zn ${pad3(Math.round(w.zn))}°: ${Math.abs(w.intercept).toFixed(1)}′ ${w.intercept >= 0 ? 'towards' : 'away'}`;
+    list.append(li);
+  }
+}
+
+/** The sextant up (looking at what the pick list has, the arc set to its altitude from the DR), or down. */
+function sextantUp(on) {
+  const s = app.session, c = s?.celestial, v3 = app.view3d;
+  on = !!on && !!c?.on && !!v3 && !v3.failed;
+  if (on) {
+    const body = $('#cel-pick').value || 'Horizon';
+    c.aim(body);
+    c.limb = $('#cel-limb').value === 'upper' ? 'upper' : 'lower';
+    const dr = celDr(s), hdg = s.sensors().hdg;
+    sx.zn = null; sx.at = -Infinity; sx.kind = ''; sx.y = NaN; sx.rd = NaN;
+    if (body === 'Horizon') { c.setReading(0); look({ fov: SEXTANT_FOV, pitch: 0 }); }
+    else {
+      const b = c.bodies(s.time, dr.lat, dr.lon).find((x) => x.body === body);
+      if (b) { c.setReading(Math.round(b.hc) * 60); look({ fov: SEXTANT_FOV, pitch: 0, yaw: b.zn - hdg }); }
+    }
+  } else if (sx.up && v3 && !v3.failed && binoculars()) look({ fov: 48 });
+  sx.up = on;
+  $('#celestial [data-cel="up"]').setAttribute('aria-pressed', String(on));
+  readout('sextant').hidden = !on;
+  if (s) paintCelestial(s);
+}
+
+/** Each frame with the sextant up: the telescope kept on the body's bearing and its image on the horizon glass. */
+function paintSextant(s) {
+  if (!sx.up) return;
+  const c = s.celestial, v3 = app.view3d;
+  // Off the narrow field (zoomed out, the console, another look): the sextant comes down.
+  if (!c?.on || !v3 || v3.failed || v3.look.fov > 20 || v3.look.pitch < -10) { sextantUp(false); return; }
+  const now = performance.now();
+  if (now - sx.at > 250) {
+    sx.at = now;
+    const p = celPos(s);
+    sx.img = c.image(s.time, p.lat, p.lon);
+    if (c.body !== 'Horizon') {
+      sx.zn = altAz(c.body, c.msAt(s.time), p.lat, p.lon).zn;
+      const yaw = norm360(sx.zn - s.sensors().hdg + 180) - 180;
+      if (Math.abs(yaw - v3.look.yaw) > 0.05) look({ yaw });
+    }
+  }
+  const el = readout('sx-image'), hz = v3.horizonY, k = v3.pxPerDeg / 60;
+  const kind = c.body === 'Horizon' ? 'horizon' : c.body === 'Sun' ? 'sun' : 'star';
+  // (The camera's field follows the look at the next render: sized again when its scale has come.)
+  if (kind !== sx.kind || Math.abs(k - sx.fov) > 0.01) {
+    sx.kind = kind; sx.fov = k;
+    el.dataset.kind = kind;
+    sx.d = kind === 'sun' ? Math.max(6, Math.round(2 * c.semi * k)) : 6;
+    if (kind !== 'horizon') { el.style.width = el.style.height = `${sx.d}px`; el.style.margin = `${-sx.d / 2}px 0 0 ${-sx.d / 2}px`; }
+    else el.style.width = el.style.height = el.style.margin = '';
+    const r = readout('sx-body'), t = c.body === 'Horizon' ? 'Horizon: index error' : `${c.body}${kind === 'sun' ? (c.limb === 'upper' ? ' · upper limb' : ' · lower limb') : ''}`;
+    if (r.textContent !== t) r.textContent = t;
+  }
+  // The image's middle: the limb (or the star, or the reflected horizon) `img` minutes over the horizon.
+  const off = sx.img === null ? -1e4 : sx.img + (kind === 'sun' ? (c.limb === 'upper' ? -c.semi : c.semi) : 0);
+  const y = hz === null ? -1e4 : hz - off * k;
+  if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
+  if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
+}
+
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
 async function openPoster() {
   if (!app.session) return;
@@ -2639,6 +2839,7 @@ function frame() {
   else s.advance(dt);
   if (net?.host && net.session === s) net.host.tick(dt);
   if (app.voyage?.session === s) app.voyage.step(s);
+  paintSextant(s);
   playFog(s);
   // The antenna turns in simulated time: it stops on pause and keeps pace at a time warp.
   const simNow = s.time + s.acc;
@@ -2751,7 +2952,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'handover', 'compass', 'celestial', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -2759,6 +2960,7 @@ function linkOptions(params, area) {
     if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
+    if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -4128,6 +4330,7 @@ function updateConning(s, list) {
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   paintBino(sen.hdg);
+  paintCelestial(s);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   const ratio = sen.depth / s.keel?.mean;

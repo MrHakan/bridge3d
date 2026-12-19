@@ -863,6 +863,38 @@ check within 15 minutes, and the gyro left within 0.2° of true. The sun is
 NOAA's low-precision solar position, well under 0.01° in azimuth;
 refraction lifts the sun but does not move its azimuth.
 
+## Celestial navigation
+
+Choose **Celestial navigation: Sun** or **Stars** in the setup (or `&celestial=sun` / `&celestial=stars`
+in a link; solo, on the Mediterranean's open sea, where the horizon is clear all round). The GNSS is lost
+and her DR is 3–8 miles out, as after a day on it: the ECDIS runs on dead reckoning. Find her by the sky.
+
+![The sextant's telescope at evening twilight: the star brought down to the horizon in the silvered half](docs/readme/celestial-stars.webp)
+
+- **Index error.** Raise the **Sextant** on the horizon and bring the reflected horizon into line with the
+  horizon itself on the arc and the micrometer drum. The reading is the index error, ON or OFF the arc.
+- **Sights.** Pick a body: the list gives its altitude and azimuth from the DR, brightest first. The
+  telescope turns to its bearing with the arc set near its altitude; bring the image (the sun's lower or
+  upper limb, or the star) down to the horizon and **Mark**. The chronometer gives the UTC.
+- **Sun.** The run starts two and a half to three and a half hours before noon: a morning sight, then
+  the sun on the meridian. **Noon latitude** takes the highest sight. **Fix** runs the morning line up to
+  noon by her DR.
+- **Stars.** The run starts with the sun 4° under the horizon; the stars come out as it goes down, and
+  the horizon is lost by the end of nautical twilight. Take three or more, spread round the sky.
+- **Fix** works each sight from the DR by the intercept method (Hs to Ho with the index error, the dip
+  for her height of eye, refraction, the semi-diameter and parallax) and cuts the position lines.
+  **Plot on the ECDIS** draws the lines and the fix, and dead reckoning goes on from it.
+
+The sky is the almanac's for the run's date and UTC at her position: the sun, the moon, the planets
+and 58 navigational stars, ported from the compass error calculator in
+[SHIP-STUFF](https://github.com/MrHakan/SHIP-STUFF). Without the 3D window the horizon glass is
+told in words. A sextant (made with Meshy AI) lies on the chart table. The debrief grades the index
+error (within 0.3′), the sights and the fix (within 2 miles of her).
+
+![Three star sights worked and the fix plotted on the ECDIS, dead reckoning from it](docs/readme/celestial-fix.webp)
+
+![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
+
 ## Taking over the watch
 
 Choose **Watch handover: On** in the setup (or `&handover=on` in a link;
@@ -1579,6 +1611,10 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/blind-viewer.js` | The blind replay viewer opened from New session |
 | `js/faults.js` | Faults on own ship: steering control, jammed rudder, blackout, GNSS lost or spoofed, a wandering gyro; the steering pumps; the ECDIS position (no DOM) |
 | `js/compass-error.js` | The compass error by the sun's azimuth: the sun from the date, the time and her position, the gyro's steady error, the bearings, the compass error book, the correction and the debrief rows (no DOM) |
+| `js/almanac.js` | The sky for a date and UTC: the sun, the moon, the planets and 58 navigational stars (GHA, declination, magnitude), ported from SHIP-STUFF's compass error calculator |
+| `js/celestial.js` | Sight reduction: altitude and azimuth, the sextant altitude corrections (index error, dip, refraction, semi-diameter, parallax), the intercept, position lines run up, the fix and the noon latitude |
+| `js/celestial-drill.js` | The celestial navigation drill: the GNSS lost and her DR out, the run's time for the sky, the sextant's arc and its index error, the sights, the fix, the ECDIS plot and the debrief rows |
+| `js/sextant3d.js` | The sextant on the chart table in the celestial navigation drill |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |

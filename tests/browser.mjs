@@ -3483,6 +3483,93 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
+    await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
+    await ready(page);
+    assert.equal(await page.isVisible('#celestial'), false, 'not in a strait');
+    await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&no3d=1&celestial=stars`);
+    await ready(page);
+    assert.equal(await page.isVisible('#celestial'), true);
+    assert.equal(await page.evaluate(() => bridge3d.session.faults.dr), true, 'the GNSS lost');
+    // Stopped, with the strait to herself: the sights, not the passage.
+    await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+    // The index error: the reflected horizon brought into line, read off the drum.
+    const ie = await page.evaluate(() => bridge3d.session.celestial.ie);
+    assert.match(await page.textContent('#cel-glass'), /The reflected horizon (\d+\.\d′ (above|below) the horizon|on the horizon)/);
+    await page.evaluate((v) => bridge3d.session.celestial.setReading(v), ie);
+    await page.click('#celestial [data-cel="ie"]');
+    assert.match(await page.textContent('#cel-dr'), /index error \d\.\d′ (ON|OFF) the arc/);
+    // Ten minutes on, the stars are out: three of them, spread round the sky.
+    await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 600) s.step(); s.paused = false; });
+    await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
+    await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 4, null, { timeout: T(5000) });
+    const picks = await page.evaluate(() => {
+      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
+      const out = [opts[0]];
+      for (const o of opts) if (out.length < 3 && out.every((p) => Math.abs(((p.zn - o.zn + 540) % 360) - 180) > 45)) out.push(o);
+      return out.map((o) => o.v);
+    });
+    assert.equal(picks.length, 3, String(picks));
+    for (const body of picks) {
+      await page.selectOption('#cel-pick', body);
+      // Brought down to the horizon: what a perfect sextant reads, as she would by eye.
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+        c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie);
+      });
+      await page.waitForFunction(() => /on the horizon|0\.5′/.test(document.querySelector('#cel-glass').textContent), null, { timeout: T(5000) });
+      await page.click('#celestial [data-cel="mark"]');
+      await page.evaluate(() => { const s = bridge3d.session; s.paused = true; const end = s.time + 120; while (s.time < end) s.step(); s.paused = false; });
+    }
+    assert.equal(await page.locator('#cel-sights li').count(), 3);
+    assert.match(await page.textContent('#cel-sights li'), /Hs \d+°\d\d\.\d′ → Ho .* Zn \d{3}°: \d+\.\d′ (towards|away)/);
+    await page.click('#celestial [data-cel="fix"]');
+    assert.match(await page.textContent('#cel-fix'), /^Fix \d\d°\d\d\.\d′N 0\d\d°\d\d\.\d′E at \d\d:\d\d:\d\d UTC: 3 lines/);
+    await page.click('#celestial [data-cel="plot"]');
+    const off = await page.evaluate(() => { const s = bridge3d.session; return Math.hypot(s.faults.fix[0] - s.own.e, s.faults.fix[1] - s.own.n) / 1852; });
+    assert.ok(off < 1.5, `the DR ${off} nm from her after the fix`);
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'celestial-panel.png');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['celestial-ie', 'celestial-sights', 'celestial-fix']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await page.keyboard.press('Escape');
+    // The 3D window: the navigational stars where they are, the sextant up on one and its image in the glass;
+    // by day the sun's disc; the sextant on the chart table.
+    for (const mode of ['stars', 'sun']) {
+      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+      if (mode === 'stars') await page.evaluate(() => { const s = bridge3d.session; s.paused = true; while (s.time < 900) s.step(); s.paused = false; });
+      await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; });
+      await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 2, null, { timeout: T(5000) });
+      await page.selectOption('#cel-pick', { index: 1 });
+      await page.click('#celestial [data-cel="up"]');
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+        c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie + 3);
+      });
+      await page.waitForFunction(() => !document.querySelector('#sextant').hidden && /translateY\(\d/.test(document.querySelector('#sx-image').style.transform), null, { timeout: T(10000) });
+      assert.equal(await page.isVisible('#bino'), false, 'the sextant, not the binoculars');
+      await page.waitForTimeout(T(1500));
+      await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+      await shot(page, `celestial-sextant-${mode}.png`);
+      await page.click('#celestial [data-cel="up"]');
+      assert.equal(await page.isVisible('#sextant'), false);
+    }
+    await page.waitForFunction(() => !!bridge3d.view3d.scene.scene.getObjectByName('prop-sextant'), null, { timeout: T(20000) });
+    await page.evaluate(() => {
+      const v = bridge3d.view3d, { THREE, scene, camera } = v.scene, s = bridge3d.session;
+      const p = scene.getObjectByName('prop-sextant').getWorldPosition(new THREE.Vector3()), c = camera.getWorldPosition(new THREE.Vector3());
+      const d = p.sub(c), brg = Math.atan2(-d.x, d.z) * 180 / Math.PI;
+      v.setLook({ yaw: ((brg - s.sensors().hdg + 540) % 360) - 180, pitch: Math.atan2(d.y, Math.hypot(d.x, d.z)) * 180 / Math.PI, fov: 30 });
+    });
+    await page.waitForTimeout(T(1500));
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'celestial-chart-table.png');
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

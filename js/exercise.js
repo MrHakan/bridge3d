@@ -33,6 +33,7 @@ import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { steerTestRows, steerTestTask } from './steer-test.js';
 import { handoverRows, handoverTask } from './handover.js';
 import { compassRows, compassTask } from './compass-error.js';
+import { celestialRows, celestialTask } from './celestial-drill.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -128,6 +129,7 @@ export function briefing(session, ctx = {}) {
   if (session.steerTest?.drill) tasks.splice(1, 0, steerTestTask(session.steerTest));
   if (session.handover?.drill) tasks.unshift(handoverTask(session.handover));
   if (session.compass?.drill) tasks.splice(1, 0, compassTask(session.compass));
+  if (session.celestial?.on) tasks.splice(1, 0, celestialTask(session.celestial));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -444,6 +446,7 @@ export function assess(session, ctx = {}) {
   rows.push(...steerTestRows(session.steerTest, { over: !!session.result }));
   rows.push(...handoverRows(session.handover, { over: !!session.result }));
   rows.push(...compassRows(session.compass, { over: !!session.result }));
+  rows.push(...celestialRows(session.celestial, { over: !!session.result }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));

@@ -142,6 +142,12 @@
         <output id="bino-brg" class="bino-brg">—</output>
         <span class="bino-spec">7×50</span>
       </div>
+      <!-- The sextant's telescope: the horizon glass's clear half (the horizon itself) and its silvered half (the body). -->
+      <div id="sextant" class="sextant" hidden aria-hidden="true">
+        <div class="sx-mirror"><div id="sx-image" class="sx-image"></div></div>
+        <output id="sx-reading" class="sx-reading">—</output>
+        <span id="sx-body" class="sx-body"></span>
+      </div>
       <p id="window-note" class="note" hidden>The 3D window needs WebGL, which this browser could not start. ECDIS, radar and conning still work.</p>
       <div id="look-bar" class="look-bar" role="toolbar" aria-label="Look direction">
         <button type="button" data-look="-90" title="Look to port (Q turns left)">Port</button>
@@ -626,6 +632,45 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
+  <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
+    <header class="task-head">
+      <h3>Celestial navigation</h3>
+      <output id="cel-utc" class="cel-utc" title="The chronometer (UTC)">—</output>
+      <button type="button" data-cel="fold" aria-expanded="true" aria-controls="cel-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="cel-body" class="task-body">
+      <p id="cel-dr" class="compass-now"></p>
+      <div class="task-row">
+        <select id="cel-pick" aria-label="What to take: the horizon for the index error, or a body (its altitude and azimuth from the DR)"></select>
+        <button type="button" data-cel="up" aria-pressed="false" title="Raise the sextant: the telescope on the horizon under the body, the arc set to its altitude from the DR">Sextant</button>
+      </div>
+      <p id="cel-glass" class="compass-now" hidden></p>
+      <div class="task-row cel-drum" role="group" aria-label="The sextant's arc and micrometer drum">
+        <button type="button" data-cel-step="-60" title="The index arm 1° down the arc">−1°</button>
+        <button type="button" data-cel-step="-10" title="The drum 10′ down">−10′</button>
+        <button type="button" data-cel-step="-1" title="The drum 1′ down">−1′</button>
+        <button type="button" data-cel-step="-0.2" title="The drum 0.2′ down">−.2′</button>
+        <output id="cel-reading" class="cel-reading" aria-label="The sextant's reading">0°00.0′</output>
+        <button type="button" data-cel-step="0.2" title="The drum 0.2′ up">+.2′</button>
+        <button type="button" data-cel-step="1" title="The drum 1′ up">+1′</button>
+        <button type="button" data-cel-step="10" title="The drum 10′ up">+10′</button>
+        <button type="button" data-cel-step="60" title="The index arm 1° up the arc">+1°</button>
+      </div>
+      <div class="task-row">
+        <select id="cel-limb" aria-label="The sun's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
+        <button type="button" data-cel="ie" title="With the reflected horizon in line with the horizon itself, the reading is the sextant's index error">Index error</button>
+        <button type="button" data-cel="mark" class="primary" title="The body just on the horizon: the chronometer's time and the sextant's reading">Mark</button>
+      </div>
+      <ol id="cel-sights" class="compass-list" aria-live="polite"></ol>
+      <div class="task-row">
+        <button type="button" data-cel="fix" title="Run the sights up to the last one's time by her DR, and cut their position lines">Fix</button>
+        <button type="button" data-cel="noon" title="The sun's greatest altitude on the meridian gives her latitude">Noon latitude</button>
+        <button type="button" data-cel="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
+      </div>
+      <p id="cel-fix" class="compass-now" aria-live="polite"></p>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -799,6 +844,7 @@
         <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+        <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

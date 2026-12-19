@@ -29,6 +29,9 @@ import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
 import { createMobVisual } from './mob3d.js';
+import { BODIES } from './almanac.js';
+import { altAz } from './celestial.js';
+import { createSextantProp } from './sextant3d.js';
 import { createSarVisual } from './sar3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
@@ -128,9 +131,11 @@ export async function createView3d({ host, entries, lite = false, models: models
     sunLight?.position.copy(dir).multiplyScalar(600);
   }
   function placeSun(elapsed) {
-    const c = session?.compass;
-    if (!c?.drill || !session.projection) {
+    const k = session?.celestial?.on ? session.celestial : null;
+    const c = session?.compass?.drill ? session.compass : k;
+    if (!c || !session.projection) {
       if (sunMoved && SUN_FIXED) { aimSun(SUN_FIXED); sunMoved = false; }
+      if (skyReal) unplaceStars();
       return;
     }
     if (elapsed - sunPlacedAt < 1) return;
@@ -141,6 +146,73 @@ export async function createView3d({ host, entries, lite = false, models: models
     sunNow.set(-Math.sin(p.az * RAD) * ca, Math.sin(p.alt * RAD), Math.cos(p.az * RAD) * ca);
     aimSun(sunNow);
     sunMoved = true;
+    if (k) placeStars(k, lat, lon, p.alt);
+    else if (skyReal) unplaceStars();
+    // The sextant on the chart table, once the wheelhouse is furnished.
+    if (k && !sextant.placed && ownVisual?.cabin?.props && elapsed - sextantTried > 5) { sextantTried = elapsed; sextant.place(ownVisual.cabin); }
+    else if (!k && sextant.placed) sextant.place(null);
+    sextant.tint();
+  }
+  const sextant = createSextantProp(THREE);
+  let sextantTried = -Infinity;
+  // Celestial navigation (js/celestial-drill.js): colreg3d's starfield gives way to the navigational stars and
+  // planets where the almanac has them, from her position at the run's UTC, once a second; in twilight the
+  // stars come out as the sun goes down and the horizon keeps some light.
+  const starAttr = starsMesh?.geometry.getAttribute('position') ?? null;
+  const STARS_RANDOM = starAttr ? starAttr.array.slice() : null;
+  const SKY_BODIES = BODIES.filter((b) => b !== 'Sun' && b !== 'Moon');
+  const horizonNight = new THREE.Color(), seaHorizonNight = new THREE.Color();
+  const TWILIGHT = new THREE.Color(0x34486a);
+  let skyReal = false;
+  function placeStars(k, lat, lon, sunAlt) {
+    if (!starAttr || !skyUniforms) return;
+    if (!skyReal) {
+      skyReal = true;
+      horizonNight.copy(skyUniforms.uHorizon.value);
+      if (waterUniforms?.uHorizon) seaHorizonNight.copy(waterUniforms.uHorizon.value);
+    }
+    const a = starAttr.array, ms = k.msAt(session.time);
+    let n = 0;
+    for (const name of SKY_BODIES) {
+      const q = altAz(name, ms, lat, lon);
+      if (q.hc < 0.5 || n >= starAttr.count) continue;
+      const cq = Math.cos(q.hc * RAD);
+      a[n * 3] = -Math.sin(q.zn * RAD) * cq * 2200;
+      a[n * 3 + 1] = Math.sin(q.hc * RAD) * 2200;
+      a[n * 3 + 2] = Math.cos(q.zn * RAD) * cq * 2200;
+      n++;
+    }
+    starsMesh.geometry.setDrawRange(0, n);
+    starAttr.needsUpdate = true;
+    // The stars show from the sun 3° under; the horizon is lost by nautical twilight's end (12° under).
+    const out = Math.min(1, Math.max(0, (-sunAlt - 3) / 5));
+    starsMesh.material.uniforms.uOpacity.value = out;
+    starsMesh.visible = out > 0.02 && sunAlt < 0;
+    if (sunAlt < 0) {
+      const dusk = Math.min(1, Math.max(0, (sunAlt + 12) / 8));
+      skyUniforms.uHorizon.value.copy(horizonNight).lerp(TWILIGHT, dusk);
+      waterUniforms?.uHorizon?.value.copy(seaHorizonNight).lerp(TWILIGHT, dusk * 0.6);
+    }
+  }
+  function unplaceStars() {
+    skyReal = false;
+    starAttr.array.set(STARS_RANDOM);
+    starAttr.needsUpdate = true;
+    starsMesh.geometry.setDrawRange(0, Infinity);
+    skyUniforms.uHorizon.value.copy(horizonNight);
+    waterUniforms?.uHorizon?.value.copy(seaHorizonNight);
+  }
+  // The sea horizon on screen where she looks, for the sextant's horizon glass (js/main.js).
+  const hzAt = new THREE.Vector3(), hzDir = new THREE.Vector3();
+  function horizonY() {
+    camera.getWorldDirection(hzDir);
+    hzDir.y = 0;
+    if (hzDir.lengthSq() < 1e-9) return null;
+    hzDir.normalize();
+    camera.getWorldPosition(hzAt).addScaledVector(hzDir, 40000);
+    hzAt.y = 0;
+    hzAt.project(camera);
+    return (1 - (hzAt.y + 1) / 2) * renderer.domElement.clientHeight;
   }
   const VOYAGE_FAR = camera.far;
   const VOYAGE_SKY_SCALE = skyMesh?.scale.x ?? 11;
@@ -2191,6 +2263,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
     get binocular() { return !this.failed && binocularLook(look); },
+    /** The sea horizon's height on the 3D window where she looks (px from its top), for the sextant. */
+    get horizonY() { return horizonY(); },
+    /** Px of the 3D window a degree of arc at its middle. */
+    get pxPerDeg() { return renderer.domElement.clientHeight / 2 / Math.tan(camera.fov / 2 * RAD) * RAD; },
     /** The console display painted in detail ('ecdis', 'radar'), or none. */
     get consoleDetail() { return ownVisual?.cabin?.instruments.detail ?? null; },
     /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
@@ -2210,6 +2286,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     dispose() {
       detachRebase();
       unFrame();
+      sextant.dispose();
       weather.dispose();
       clearShips();
       finishTerrainFade();
