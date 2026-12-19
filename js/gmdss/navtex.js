@@ -300,7 +300,7 @@ export function createNavtex({
     const slot = lastSlot(home, utc0);
     const w = weather;
     const vis = w.visibility === 'fog' ? 'POOR IN FOG' : w.visibility === 'haze' ? 'MODERATE IN HAZE' : w.visibility === 'bank' ? 'GOOD, BECOMING POOR IN FOG PATCHES' : 'GOOD';
-    const sea = w.sea === 'calm' ? 'SMOOTH TO SLIGHT' : w.sea === 'rough' ? 'ROUGH' : 'MODERATE';
+    const sea = w.sea === 'calm' ? 'SMOOTH TO SLIGHT' : w.sea === 'rough' ? 'ROUGH' : w.sea === 'very-rough' ? 'VERY ROUGH' : w.sea === 'high' ? 'HIGH' : 'MODERATE';
     const f = force(w.windKn ?? 10), dir = COMPASS[Math.round(((w.windFrom ?? 0) % 360) / 45) % 8];
     plan.push({
       at: slot - utc0 + 120, station: home.id, subject: 'E', kind: 'forecast',

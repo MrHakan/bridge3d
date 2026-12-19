@@ -124,8 +124,8 @@ turn and stop. She can run them herself too (see Sea trials). Her own ship rides
 sea along her length and across her beam (a long ship rides through waves a small craft rides over),
 pitches with its slope along her, and rolls at her natural period from the loading's GM (IS Code
 2008, 2.3.4: T = 2 C B / √GM), driven by the slope across her and damped. A ship in ballast, stiffer,
-rolls quicker than the same ship loaded, and harder where her period meets the swell's; in a rough
-sea a loaded container ship rolls 2–3°, a tug or a pilot boat about 11°. **Steady bridge** (a switch at the top of New session) cuts
+rolls quicker than the same ship loaded, and harder where her period meets the swell's.
+**Steady bridge** (a switch at the top of New session) cuts
 her bridge's roll, pitch and heave to a fifth for those the motion upsets; it is kept for the next
 visit, and is on from the start where the system asks for reduced motion.
 
@@ -786,6 +786,44 @@ frame for now.
 
 ![Radar in open water on Imazu case 16: three ships converging with relative vectors](docs/readme/targets-imazu.webp)
 *Imazu case 16 on the radar, relative vectors on.*
+
+## Heavy weather
+
+Pick **Gale** or **Storm** for the sea in New session, or change the sea from the instructor's
+station. At 35 and 48 kn the fully developed Pierson–Moskowitz sea gives significant heights of
+7.3 and 13.7 m. On the open sea (the Open ocean passage or the Mediterranean Sea), choose
+**Heavy weather → Drill**, or open `?area=ocean&heavyweather=drill`: the loaded container ship
+at full ahead in a storm, the sea set so she meets a crest once each roll. The rolls build.
+Watch the inclinometer, try a course and speed on the plot, check the sea room and the traffic,
+then give the orders: the plot does not steer her. Hold her outside the shading for 45 s. The
+debrief shows the first order and when it was given, the time in each zone, the greatest roll
+and pitch, the seas shipped, the slams and the screw racing.
+
+![The ship rolling in a storm, her present and trial courses on the heavy weather plot](docs/readme/heavy-weather.webp)
+
+**ROLL** on the console (her angle of roll, with her natural roll period and the encounter
+period under it) opens the plot on any passage. North is up, distance from the centre is speed
+through the water in knots, and the arrow shows the wave train nearest the peak of the spectrum.
+The shading follows [IMO MSC.1/Circ.1228](https://wwwcdn.imo.org/localresources/en/OurWork/Safety/Documents/Stability/MSC.1-CIRC.1228.pdf),
+annex 1.6 and 4.2, figures 1–3:
+
+- the encounter period TE = 3 TW² / (3 TW + V cos α), α = 0° in a head sea;
+- **1:1 roll**: TE near her natural roll period TR (synchronous rolling, and parametric rolling at 1:1);
+- **Half period**: TE near half TR (parametric rolling, head or following seas);
+- **Surf-riding**: 135° < α < 225° and V > 1.8 √L / cos(180° − α) knots;
+- **High waves** (successive high-wave attack): TE 1.8–3.0 TW in a following or quartering sea,
+  when the mean wave length is over 0.8 L, the significant height over 0.04 L and she shows signs
+  of dangerous behaviour.
+
+The circular says "close"; the ±10% roll bands and the 45 s are the exercise's. Other wave
+trains can still set her rolling outside the shading.
+
+A crest amidships reduces her GM and can build a parametric roll. A following crest can carry
+her along and throw her stern round. In head seas she loses way, ships green water over the
+bow, the forefoot can slam as it comes down, and the governor cuts back when the screw lifts
+clear. The added resistance is Kreitner's head-sea estimate, R = 0.64 g Hs² CB ρ B² / L
+([DeKeyser, Morobé and Mittendorf 2022, equation 15](https://arxiv.org/abs/2212.13061)). The
+motions and loads are training estimates, not a ship's stability guidance.
 
 ## Loading, squat and under-keel clearance
 
@@ -1822,6 +1860,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
 19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands.
+    Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
 
 ## License
 

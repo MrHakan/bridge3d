@@ -33,6 +33,7 @@ import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { steerTestRows, steerTestTask } from './steer-test.js';
 import { handoverRows, handoverTask } from './handover.js';
 import { compassRows, compassTask } from './compass-error.js';
+import { heavyRows, HEAVY_TASK } from './heavy-weather.js';
 import { celestialRows, celestialTask } from './celestial-drill.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
@@ -132,6 +133,7 @@ export function briefing(session, ctx = {}) {
   if (session.steerTest?.drill) tasks.splice(1, 0, steerTestTask(session.steerTest));
   if (session.handover?.drill) tasks.unshift(handoverTask(session.handover));
   if (session.compass?.drill) tasks.splice(1, 0, compassTask(session.compass));
+  if (session.heavyweather?.drill) tasks.unshift(HEAVY_TASK);
   if (session.celestial?.on) tasks.splice(1, 0, celestialTask(session.celestial));
   if (session.trials?.drill) tasks.splice(1, 0, seaTrialsTask(session.trials));
   if (session.emsteer?.drill) tasks.splice(1, 0, emsteerTask(session.emsteer));
@@ -452,6 +454,7 @@ export function assess(session, ctx = {}) {
   rows.push(...steerTestRows(session.steerTest, { over: !!session.result }));
   rows.push(...handoverRows(session.handover, { over: !!session.result }));
   rows.push(...compassRows(session.compass, { over: !!session.result }));
+  rows.push(...heavyRows(session.heavyweather, { over: !!session.result }));
   rows.push(...celestialRows(session.celestial, { over: !!session.result }));
   rows.push(...seaTrialsRows(session.trials, { over: !!session.result }));
   rows.push(...emsteerRows(session.emsteer, { over: !!session.result, result: session.result }));
@@ -478,6 +481,7 @@ export function assess(session, ctx = {}) {
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
+  if (session.heavyweather?.drill) return rows;
   if (session.anchorBerth) return rows;
   // The berthing drill's rows take the passage's place.
   if (session.berthing) {
@@ -514,6 +518,7 @@ export function createCoach() {
   const given = new Set();
   const since = new Map();
   const rules = [
+    { id: 'heavyweather', when: (c) => c.heavyweather?.drill && c.heavyweather.zones && c.time > 2, text: () => HEAVY_TASK },
     {
       id: 'cbd', when: (c) => c.sensors.aisNav === 4 && c.time > 8,
       text: () => CBD_TASK

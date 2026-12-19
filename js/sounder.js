@@ -244,7 +244,7 @@ export function createSounder({ seed = 1, xdcr, static: draughts, seabed = 'mud'
    */
   function step(dt, input) {
     const S = settings;
-    const pitch = { calm: 0, moderate: 0.08, rough: 0.35 }[input.sea] ?? 0.08;
+    const pitch = { calm: 0, moderate: 0.08, rough: 0.35, 'very-rough': 0.55, high: 1 }[input.sea] ?? 0.08;
     const bowOut = { ballast: 1.5, part: 1.15 }[input.loading] ?? 1;
     const fast = input.stwKn > 18 ? (input.stwKn - 18) * 0.08 : 0;
     const eng = input.engine ?? 0;

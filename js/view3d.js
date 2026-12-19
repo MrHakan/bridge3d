@@ -21,7 +21,7 @@ import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
-import { createWeather3d, rainClouds } from './weather3d.js';
+import { createDeckWash, createWeather3d, rainClouds } from './weather3d.js';
 import { createFishingFleetVisual, selectFleetLod, buildStowNet, stowNetMounts } from './fishing3d.js';
 import { createShipMaterials, buildShip, createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
@@ -39,11 +39,9 @@ import { createLamp3d } from './lamp3d.js';
 import { createPilotVisual } from './pilot3d.js';
 import { createHeliVisual } from './heli3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
-import { rollPeriod } from './keel.js';
-import { createSeakeeping } from './seakeeping.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
-import { seaSpectrum, spectrumWaves, setSeaWaves, syncWaveVectors } from './sea-waves.js';
+import { SEA_WAVES, syncWaveVectors } from './sea-waves.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -560,6 +558,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       v.near = v.decked ? buildOwnShip(THREE, ship.spec, built.mounts, scene.lite)
         : { group: new THREE.Group(), setDaylight() {}, dispose() { this.group.removeFromParent(); } };
       v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite);
+      if (v.near.deck) v.wash = createDeckWash(THREE, v.near, ship.spec, scene.lite);
       holder.add(v.near.group, v.cabin.group);
       built.group.visible = !v.decked;
       if (models?.size) v.cabin.furnish(models);
@@ -574,6 +573,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     wearHd(v, false);
     disposeConfiguration(v);
     v.cabin?.dispose();
+    v.wash?.dispose();
     v.near?.dispose();
     v.built.dispose();
     v.holder.removeFromParent();
@@ -675,9 +675,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     return agentList;
   }
 
-  let ownRollOf = null, ownRollT = 0;
   // Her own bridge's sea motion (roll, pitch, heave and heel): 1, or less for those it upsets.
-  let ownMotion = 1, ownSea = null, ownSeaOf = null;
+  let ownMotion = 1;
   function place(v, s, t, dt, alpha) {
     const L = s.spec.L;
     const chop = session.sea.chop;
@@ -691,22 +690,19 @@ export async function createView3d({ host, entries, lite = false, models: models
     const kn = Math.max(0, s.speed / KN);
     const heel = -clamp(v.rot * kn * 0.0035, -0.08, 0.08);
     const heave = Math.sin((t * Math.PI * 2) / (5 + L * 0.02) + v.phase) * 0.35 * chop * size;
-    // Her own ship rolls at her natural period from her loading's GM (js/keel.js); the traffic, by length.
-    if (s === session.own && session.keel && session.keel !== ownRollOf) { ownRollOf = session.keel; ownRollT = clamp(rollPeriod(session.keel), 5, 40); }
-    const rollT = s === session.own && ownRollOf ? ownRollT : 6 + L * 0.035;
-    const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
-    const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
     if (s === session.own) {
-      // Her own ship rides the rendered sea (js/seakeeping.js), at her natural roll period.
-      if (!ownSea || ownSeaOf !== session.keel) { ownSeaOf = session.keel; ownSea = createSeakeeping({ L, B: s.spec.B, rollT: ownRollT || 6 + L * 0.035 }); }
-      const hd = at.heading * RAD, x = worldX(at.e), z = worldZ(at.n);
-      const m = ownSea.step(x, z, -Math.sin(hd), Math.cos(hd), t, chop, !!scene.lite);
-      const k = ownMotion, r = (m.roll + heel) * k;
-      v.holder.position.set(x, m.heave * k, z);
-      v.holder.rotation.set(m.pitch * k, -hd, r, 'YXZ');
+      // Same fixed ticks as the log and inclinometer. Steady bridge and Lite FX never alter the drill.
+      const h = session.heavyweather, p = h.prev, m = h.m, k = ownMotion;
+      const r = (p.incline + alpha * (m.incline - p.incline)) * k;
+      v.holder.position.set(worldX(at.e), (p.heave + alpha * (m.heave - p.heave)) * k, worldZ(at.n));
+      v.holder.rotation.set((p.pitch + alpha * (m.pitch - p.pitch)) * k, -at.heading * RAD, r, 'YXZ');
       v.roll = r;
+      v.wash?.update(h.wash, t, scene.dayMix);
       return;
     }
+    const rollT = 6 + L * 0.035;
+    const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
+    const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
     v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
     v.roll = roll;
@@ -986,12 +982,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     const at = tmpPos.copy(centre).addScaledVector(normal, dist);
     lean = { which, at: v.holder.worldToLocal(at.clone()) };
     look.fov = clamp(2 * Math.atan(Math.max(h, w / camera.aspect) / dist) / RAD, LOOK_LIMITS.fovMin, CLOSE_FOV);
-    // Aimed in the ship's frame: the world's direction less her pitch and the roll's share.
-    updateCamera();
-    const d = tmpDir.copy(centre).sub(camera.position);
-    look.yaw = norm360((Math.PI - Math.atan2(-d.x, -d.z)) / RAD - v.at.heading + 180) - 180;
-    const roll = (v.roll ?? 0) * Math.sin(look.yaw * RAD) * 0.8;
-    look.pitch = clamp((Math.asin(d.y / d.length()) - v.holder.rotation.x - roll) / RAD, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);
+    // Aim in the same ship-fixed frame as the camera, even well heeled over.
+    const d = v.holder.worldToLocal(tmpDir.copy(centre)).sub(lean.at);
+    look.yaw = Math.atan2(-d.x, d.z) / RAD;
+    look.pitch = clamp(Math.asin(d.y / d.length()) / RAD, LOOK_LIMITS.pitchMin, LOOK_LIMITS.pitchMax);
     updateCamera();
     return true;
   }
@@ -1016,9 +1010,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
     camera.rotation.order = 'YXZ';
-    const roll = v.roll ?? 0;
-    camera.rotation.set(look.pitch * RAD + roll * Math.sin(look.yaw * RAD) * 0.8 + v.holder.rotation.x,
-      Math.PI - (v.at.heading + look.yaw) * RAD, roll * Math.cos(look.yaw * RAD) * 0.8);
+    // Look out along the deck (+z), then take the bridge's complete attitude. Adding
+    // Euler angles in world axes made the deck swing instead of the horizon.
+    camera.rotation.set(look.pitch * RAD, Math.PI - look.yaw * RAD, 0);
+    camera.quaternion.premultiply(v.holder.quaternion);
     if (Math.abs(camera.fov - look.fov) > 0.01) { camera.fov = look.fov; camera.updateProjectionMatrix(); }
   }
 
@@ -1234,6 +1229,9 @@ export async function createView3d({ host, entries, lite = false, models: models
   const unFrame = scene.onFrame((f) => {
     if (!session || paused) return;
     const alpha = clamp(session.acc / STEP, 0, 1);
+    const seaTime = Math.max(0, session.time - STEP + alpha * STEP);
+    if (shownSea !== session.heavyweather.rev) syncSea();
+    if (waterUniforms) waterUniforms.uTime.value = seaTime;
     const simDt = Math.max(0, session.time - lastSimTime);
     lastSimTime = session.time;
     const dayMix = scene.dayMix ?? 0;
@@ -1250,7 +1248,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       place(v, s, f.elapsed, simDt, alpha);
       if (s.pilotBoat) pilotBoatVis = v;
     }
-    place(ownVisual, session.own, f.elapsed, simDt, alpha);
+    place(ownVisual, session.own, seaTime, simDt, alpha);
     heliVisual?.update(session.heli, session.time + session.acc, dayMix);
     mobCinematic?.step(f.dt, session);
     // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
@@ -1279,7 +1277,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.deckY = Math.max(4, sp.D - sp.T + 3);
       mobOpts.night = dayMix < 0.5;
       mobOpts.dayMix = dayMix;
-      mobOpts.elapsed = f.elapsed;
+      mobOpts.elapsed = seaTime;
       mobOpts.dt = f.dt;
       mobOpts.lite = !!scene.lite;
       mobOpts.camera = camera;
@@ -1314,7 +1312,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
-    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, f.elapsed);
+    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, seaTime);
     berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
     const outside = !!mobCinematic?.active || !!watchedVisual();
@@ -1380,13 +1378,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.fogFar = session.vis.fogFar;
     fishingOpts.pixelRatio = renderer.getPixelRatio();
     fishingOpts.viewHeight = host.clientHeight || 768;
-    fishingOpts.elapsed = f.elapsed;
+    fishingOpts.elapsed = seaTime;
     fishingOpts.markers = session.agents?.markers ?? null;
     fishingOpts.markerStamp = session.agents?.markerStamp ?? 0;
     fishingOpts.offsetE = renderOffset.e;
     fishingOpts.offsetN = renderOffset.n;
     fishing.update(visuals, fishingOpts);
-    gearOpts.elapsed = f.elapsed;
+    gearOpts.elapsed = seaTime;
     gearOpts.chop = session.sea.chop;
     gearOpts.dayMix = dayMix;
     gearOpts.restricted = !!session.vis.restricted;
@@ -1420,7 +1418,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     reflectLights();
     updateWaterShips();
     weatherFrame.dt = f.dt;
-    weatherFrame.elapsed = f.elapsed;
+    weatherFrame.elapsed = seaTime;
+    weatherFrame.wash = session.heavyweather.wash;
+    weatherFrame.impact = session.heavyweather.impact;
     weatherFrame.rain = session.weather?.rain ?? 0;
     weatherFrame.chop = session.sea.chop;
     weatherFrame.clouds = session.sea.clouds ?? 0.4;
@@ -2107,6 +2107,18 @@ export async function createView3d({ host, entries, lite = false, models: models
     ownVisual = null;
   }
 
+  let shownSea = -1;
+  function syncSea() {
+    const h = session.heavyweather;
+    shownSea = h.rev;
+    for (let i = 0; i < SEA_WAVES.length; i++) {
+      const w = h.waves[i];
+      Object.assign(SEA_WAVES[i], w);
+      SEA_WAVES[i].amp = w.amp / session.sea.chop;
+    }
+    if (waterUniforms?.uWaves) syncWaveVectors(waterUniforms.uWaves.value);
+  }
+
   function setConditions() {
     if (!session) return;
     shownFogFar = session.vis.fogFar;
@@ -2115,8 +2127,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     scene.setFog(session.vis.fogNear, session.vis.fogFar);
     scene.setSeaState(session.sea.chop);
     // The sea from the wind (js/sea-waves.js): the water, her motion, the floats and the spray ride it.
-    setSeaWaves(spectrumWaves(seaSpectrum({ windKn: session.sea.windKn, windFrom: session.own.env?.windFrom ?? 0 }), session.sea.chop));
-    if (waterUniforms?.uWaves) syncWaveVectors(waterUniforms.uWaves.value);
+    syncSea();
     scene.setHaze?.(session.vis.haze ?? 0);
     scene.setClouds?.(rainClouds(session.sea.clouds, rain));
     syncSeabed();

@@ -383,6 +383,8 @@
         <div class="ro"><dt>HEEL</dt><dd id="c-heel">—</dd></div>
         <div class="ro"><dt>ROT</dt><dd id="c-rot">—</dd></div>
         <div class="ro"><dt>RUDDER</dt><dd id="c-rudder">—</dd></div>
+        <div class="ro" id="ro-roll" role="button" tabindex="0" aria-controls="heavyweather" title="Open the heavy weather plot"><dt>ROLL ↗</dt><dd id="c-roll">—</dd></div>
+        <div class="ro" title="Natural roll period and interval between crests met"><dt>ROLL / ENC</dt><dd id="c-periods">—</dd></div>
         <div class="ro"><dt>WIND</dt><dd id="c-wind">—</dd></div>
       </dl>
       <div class="alerts-block">
@@ -633,6 +635,25 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- Heavy weather: the ship's point and a trial course and speed. -->
+  <section id="heavyweather" class="task-panel" aria-label="Heavy weather" hidden>
+    <header class="task-head"><h3>Heavy weather</h3><span id="hw-heel"></span><button type="button" id="hw-fold" aria-expanded="true" aria-controls="hw-body">Fold</button></header>
+    <div class="task-body" id="hw-body">
+      <div class="hw-instruments">
+        <canvas id="hw-level" width="308" height="132" aria-label="Inclinometer in degrees, port and starboard"></canvas>
+        <dl class="hw-read"><dt>Natural roll</dt><dd id="hw-roll"></dd><dt>Encounter</dt><dd id="hw-enc"></dd><dt>Pitch</dt><dd id="hw-pitch"></dd></dl>
+      </div>
+      <div id="hw-sea"></div>
+      <canvas id="hw-polar" width="640" height="504" aria-label="Courses true and speeds in knots. Point to try a course and speed."></canvas>
+      <div id="hw-course"></div>
+      <div id="hw-trial">Point on the plot to try a course and speed.</div>
+      <div id="hw-key"><span>1:1 roll</span><span>Half period</span><span>Surf-riding</span><span>High waves</span></div>
+      <strong id="hw-advice"></strong>
+      <div id="hw-events"></div>
+      <small>IMO MSC.1/Circ.1228 · Roll bands ±10% for this exercise. Watch how she rides even outside the shading.</small>
+    </div>
+  </section>
+
   <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
   <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
     <header class="task-head">
@@ -957,6 +978,7 @@
         <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+        <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
         <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>

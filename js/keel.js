@@ -14,6 +14,7 @@
 // assumption, not a value from IMO, PIANC or a classification society.
 
 import { KN, footprint } from './colreg/sim-core.js';
+import { GALE, STORM, pmHs } from './sea-waves.js';
 import { WORKING_DRAUGHT } from './fleet.js';
 
 export const G = 9.81;
@@ -64,7 +65,7 @@ export const LOADINGS = Object.freeze({
  * as a fraction of it (exercise assumptions), scaled down for long ships, which
  * heave and pitch less in short seas.
  */
-export const WAVES = Object.freeze({ calm: 0.3, moderate: 1.2, rough: 2.8 });
+export const WAVES = Object.freeze({ calm: 0.3, moderate: 1.2, rough: 2.8, 'very-rough': pmHs(GALE), high: pmHs(STORM) });
 const MOTION_FRACTION = 0.5;
 
 /** Hydrostatics of a form-coefficient hull at a mean draught T (m) in water of density rho (t/m³). */

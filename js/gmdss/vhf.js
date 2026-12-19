@@ -37,10 +37,11 @@ export const vhfPower = (w) => (w != null && Number(w) < VHF_GUIDE.highW ? VHF_G
 /** The weather on the air, by the run's ids (js/sim.js SEA_STATES, PRECIP, VISIBILITY). This simulator's guide. */
 export const VHF_WEATHER = Object.freeze({
   // Half the waves' height (m): what an antenna loses in the troughs (Douglas: calm under 0.5 m,
-  // moderate 1.25–2.5 m, rough 2.5–4 m). It tells on a low antenna, hardly on a ship's mast.
-  waveM: Object.freeze({ calm: 0.1, moderate: 0.9, rough: 1.6 }),
+  // moderate 1.25–2.5 m, rough 2.5–4 m, very rough 4–6 m, high 6–9 m). It tells on a low antenna,
+  // hardly on a ship's mast.
+  waveM: Object.freeze({ calm: 0.1, moderate: 0.9, rough: 1.6, 'very-rough': 2.5, high: 4.5 }),
   // The roll: how far a call fades and swells (0 none, 1 in and out), and its period (s).
-  fade: Object.freeze({ calm: 0, moderate: 0.15, rough: 0.35 }),
+  fade: Object.freeze({ calm: 0, moderate: 0.15, rough: 0.35, 'very-rough': 0.5, high: 0.7 }),
   rollS: 9,
   // Precipitation static: the reach it leaves, the hiss it adds (0–1), and crackles per second heard.
   rainReach: Object.freeze({ none: 1, rain: 0.94, heavy: 0.85 }),

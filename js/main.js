@@ -67,6 +67,8 @@ import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.j
 import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
 import { altAz } from './celestial.js';
+import { HEAVY_DRILLS, heavyDrill, HEAVY_START } from './heavy-weather.js';
+import { createHeavyPanel } from './heavy-panel.js';
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
 import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
@@ -275,6 +277,7 @@ function buildSetup() {
   f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.heavyweather.innerHTML = Object.entries(HEAVY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -326,6 +329,8 @@ function buildSetup() {
     $('[data-berth-only]', f).hidden = play !== 'solo' || !BERTH_AREAS.includes(f.elements.area.value);
     // Celestial navigation wants a sea horizon all round: the Mediterranean's open sea, not a strait.
     $('[data-ocean-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
+    // The heavy weather drill wants sea room: the open ocean or the Mediterranean.
+    $('[data-heavy-only]', f).hidden = play !== 'solo' || !['ocean', 'med'].includes(f.elements.area.value);
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -415,7 +420,9 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (!net && !opts.familiarise && (opts.celestial === 'sun' || opts.celestial === 'stars')) {
     opts = { ...opts, daylight: opts.celestial === 'sun' ? 'day' : 'night', visibility: 'clear', precip: 'none' };
   }
+  if (!net && heavyDrill(area.id, opts)) opts = { ...opts, ...HEAVY_START };
   const session = createSession(area, {
+    heavyweather: net ? 'off' : opts.heavyweather,
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     emsteer: opts.emsteer,
@@ -445,6 +452,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
   startCompass(session);
+  app.heavyPanel ??= createHeavyPanel();
+  app.heavyPanel.start(session);
   startCelestial(session);
   startTrials(session);
   startEmsteer(session);
@@ -866,6 +875,7 @@ function coach(s, list) {
   // A hint stays up at least 12 s before the next one replaces it.
   if (!$('#coach').hidden && performance.now() - (app.coachShown ?? 0) < 12000) return;
   const hint = app.coach.update({
+    heavyweather: s.heavyweather,
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
     ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, berthing: s.berthing, anchors: s.anchors, anchorBerth: s.anchorBerth,
     fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
@@ -3343,7 +3353,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3352,6 +3362,7 @@ function linkOptions(params, area) {
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
     if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
+    if (name === 'heavyweather' && v !== 'off' && area !== 'ocean' && area !== 'med') { ignored.push(`heavyweather=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -3447,7 +3458,7 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' },
+    opts: { ...data, seed: String(seed), heavyweather: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off' },
     want: { ship: data.ship, loading: data.loading, name: data.name ?? '' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
@@ -3543,6 +3554,7 @@ async function stationStart(net, { setup, seat, net: n }) {
   if (app.net !== net) return;
   const opts = {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
+    heavyweather: 'off',
     ship: seat.ship, loading: seat.loading, mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
@@ -5032,6 +5044,7 @@ function updateConning(s, list) {
   const v3 = app.view3d;
   set('look-brg', v3 && !v3.failed ? `BRG ${norm360(sen.hdg + v3.look.yaw).toFixed(1).padStart(5, '0')}° T` : 'BRG —');
   paintBino(sen.hdg);
+  app.heavyPanel.paint(s, set);
   paintCelestial(s);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);

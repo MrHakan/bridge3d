@@ -3647,6 +3647,61 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('heavy weather: roll in a storm, try a course on the polar and steer clear', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=ocean&seed=7&layout=window&heavyweather=drill&daylight=${light}&voice=off`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        const frames = await page.evaluate(() => {
+          const s = bridge3d.session;
+          s.paused = true;
+          while (!s.result && s.time < 34.75) s.step();
+          if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+          return bridge3d.view3d.renders;
+        });
+        await page.waitForFunction(n => bridge3d.view3d.renders > n + 1 && document.querySelector('#hw-course').textContent.includes('1:1'), frames, { timeout: T(15000) });
+        assert.ok(await page.isVisible('#hw-level'));
+        assert.match(await page.textContent('#c-periods'), /15\.2 \/ /);
+        await page.locator('#hw-polar').click({ position: { x: 194, y: 77 } });
+        await page.waitForFunction(() => document.querySelector('#hw-trial').textContent.includes('Outside shading'), null, { timeout: T(8000) });
+        await shot(page, `heavy-weather-${light}.png`);
+        if (light === 'night') continue;
+        await page.click('#hw-fold');
+        assert.equal(await page.isVisible('#hw-polar'), false);
+        assert.ok(await page.evaluate(() => {
+          const s = bridge3d.session;
+          while (!s.result && s.time < 100) s.step();
+          s.steering.turnBy(-55);
+          while (!s.result && s.time < 450 && !s.heavyweather.clear) s.step();
+          return s.heavyweather.clear;
+        }));
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="heavy-action"]', 'data-pass'), 'true');
+        assert.match(await page.textContent('#criteria tr[data-crit="heavy-seas"]'), /slams/);
+        await page.keyboard.press('Escape');
+      }
+      // On a shorter ship, see the sea come in over the bow without a drill running.
+      await open(page, `${srv.url}?area=ocean&ship=coaster&sea=high&seed=16&layout=window&daylight=day&voice=off`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      const frames = await page.evaluate(() => {
+        const s = bridge3d.session;
+        s.paused = true;
+        while (!s.result && s.time < 79.5) s.step();
+        bridge3d.view3d.setLook({ yaw: 0, pitch: -8, fov: 36 });
+        if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+        return bridge3d.view3d.renders;
+      });
+      await page.waitForFunction(n => bridge3d.view3d.renders > n + 4, frames, { timeout: T(20000) });
+      assert.ok(await page.evaluate(() => bridge3d.session.heavyweather.wash > 0));
+      await shot(page, 'heavy-weather-bow.png');
+    } finally { await page.setViewportSize(size); }
+  });
+
   await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
     await ready(page);

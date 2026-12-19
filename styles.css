@@ -9296,6 +9296,29 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .handover-said { margin: 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.35; }
 .handover-said li.answer { color: var(--accent); list-style: none; margin-left: -16px; }
 .handover-checks { margin: 0; padding: 4px 6px 6px; border: 1px solid var(--line); border-radius: 3px; }
+/* Heavy weather: the dial and plot share the console's colours. */
+#ro-roll { grid-column: span 9; order: 3; cursor: pointer; }
+#ro-roll dt, #ro-roll #c-roll { color: var(--on); }
+.ro:has(#c-periods) { grid-column: span 15; order: 3; }
+@container (max-width: 280px) {
+  #ro-roll, .ro:has(#c-periods) { flex-direction: column; gap: 0; }
+}
+#heavyweather { width: min(346px, calc(100vw - 24px)); }
+.hw-instruments { display: grid; grid-template-columns: 48% 1fr; align-items: center; gap: 10px; background: var(--well); line-height: 1.8; }
+.hw-read { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; margin: 0; }
+.hw-read dt { color: var(--text); }
+.hw-read dd { margin: 0; padding-right: 8px; text-align: right; white-space: nowrap; font: 600 13px/1.55 var(--mono); color: var(--on); }
+#heavyweather canvas { width: 100%; display: block; }
+#hw-polar { background: var(--well); cursor: crosshair; }
+#hw-heel, #hw-course { color: var(--on); font: 600 12px var(--mono); }
+#hw-key { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+#hw-key span { padding-top: 3px; border-top: 3px solid var(--warning); }
+#hw-key span:nth-child(2) { border-color: var(--caution); }
+#hw-key span:nth-child(3) { border-color: var(--alarm); }
+#hw-key span:nth-child(4) { border-color: var(--muted); }
+#hw-advice { color: var(--warning); line-height: 1.4; }
+#heavyweather small { color: var(--muted); line-height: 1.4; font-size: 10.5px; }
+
 .handover-checks legend { padding: 0 4px; color: var(--muted); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
 .handover-checks label { display: flex; gap: 6px; align-items: center; line-height: 1.5; }
 .task-row { display: flex; gap: 6px; }

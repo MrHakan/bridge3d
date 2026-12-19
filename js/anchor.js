@@ -13,6 +13,7 @@
  * the port anchor, +1 the starboard one. The figures marked "guide" are this exercise's guide.
  */
 import { KN } from './colreg/sim-core.js';
+import { GALE, STORM, pmHs } from './sea-waves.js';
 
 const RAD = Math.PI / 180, G = 9.81, RHO_W = 1025, RHO_A = 1.225;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -37,7 +38,7 @@ export const ANCHOR_GUIDE = Object.freeze({
   walkedClearM: 10,
   /** Cable to use for a depth D (m), by the weather: a·D + b metres. Fair weather 3D + 90 m and bad
    *  weather 4D + 145 m are the usual rules of thumb; moderate is taken between them. Guide. */
-  scope: Object.freeze({ calm: [3, 90], moderate: [3.5, 115], rough: [4, 145] }),
+  scope: Object.freeze({ calm: [3, 90], moderate: [3.5, 115], rough: [4, 145], 'very-rough': [4, 145], high: [4, 145] }),
   /** The anchor sinks at this speed when let go (m/s). */
   fallMs: 4,
   /** The forecastle surges cable out under the brake at most this fast (m/s), letting it go
@@ -100,7 +101,7 @@ export const SEABEDS = Object.freeze({
 });
 
 /** Significant wave height by sea state (m), for the mean wave drift force. Guide. */
-const WAVE_HS = Object.freeze({ calm: 0.5, moderate: 1.25, rough: 2.5 });
+const WAVE_HS = Object.freeze({ calm: 0.5, moderate: 1.25, rough: 2.5, 'very-rough': pmHs(GALE), high: pmHs(STORM) });
 
 /**
  * The Equipment Number (IACS UR A1 A1.2.1): Δ^(2/3) + 2(hB) + A/10, from the summer draught.

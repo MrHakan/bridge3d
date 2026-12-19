@@ -17,6 +17,7 @@ export const SHORT = Object.freeze({
   'density:light': 'Light', 'density:moderate': 'Moderate', 'density:heavy': 'Heavy',
   'visibility:clear': 'Clear', 'visibility:haze': 'Haze', 'visibility:fog': 'Fog', 'visibility:bank': 'Bank',
   'sea:calm': 'Calm', 'sea:moderate': 'Moderate', 'sea:rough': 'Rough',
+  'sea:very-rough': 'Gale', 'sea:high': 'Storm', 'heavyweather:drill': 'Drill',
   'precip:none': 'None', 'precip:rain': 'Rain', 'precip:heavy': 'Heavy',
   'daylight:day': 'Day', 'daylight:night': 'Night',
   'loading:loaded': 'Loaded', 'loading:part': 'Part', 'loading:ballast': 'Ballast',

@@ -13,6 +13,9 @@ const G = 9.81;
 const KN = 1852 / 3600;
 const RAD = Math.PI / 180;
 
+/** The two open-sea winds above rough (kn). */
+export const GALE = 35, STORM = 48;
+
 /** The water's own four swells (js/colreg/scene.js): direction (world x, z), amplitude (m at chop 1), wavelength (m). */
 export const CLASSIC_WAVES = Object.freeze([
   [1.0, 0.25, 0.62, 118],
@@ -33,17 +36,17 @@ export const SPECTRUM_GUIDE = Object.freeze({
   steepMax: 0.08
 });
 
-const vec = ([dx, dz, amp, len]) => {
+export const waveVector = ([dx, dz, amp, len]) => {
   const m = Math.hypot(dx, dz) || 1, k = TAU / len;
   return { dx: dx / m, dz: dz / m, amp, len, k, w: Math.sqrt(G * k) };
 };
 
 /** The live set: four components {dx, dz, amp, len, k, w}, changed in place (`setSeaWaves`). */
-export const SEA_WAVES = CLASSIC_WAVES.map(vec);
+export const SEA_WAVES = CLASSIC_WAVES.map(waveVector);
 
 /** Puts a new set of four [dx, dz, amp, len] in place (no allocation for the frame code that reads them). */
 export function setSeaWaves(list) {
-  for (let i = 0; i < SEA_WAVES.length; i++) Object.assign(SEA_WAVES[i], vec(list[i] ?? CLASSIC_WAVES[i]));
+  for (let i = 0; i < SEA_WAVES.length; i++) Object.assign(SEA_WAVES[i], waveVector(list[i] ?? CLASSIC_WAVES[i]));
   return SEA_WAVES;
 }
 
@@ -82,11 +85,11 @@ export const spectrumWaves = (spectrum, chop) => spectrum.map((c) => [-c.east, c
 export const setHs = (waves, chop = 1, lite = false) => 4 * Math.sqrt(waves.slice(0, lite ? 2 : 4).reduce((s, w) => s + (w.amp * chop) ** 2 / 2, 0));
 
 /** The rendered sea's height (m) at world (x, z) at scene time t; Lite FX draws the first two components only. */
-export function seaHeight(x, z, t, chop, lite = false) {
+export function seaHeight(x, z, t, chop, lite = false, waves = SEA_WAVES) {
   let h = 0;
-  const n = lite ? 2 : 4;
+  const n = lite ? Math.min(2, waves.length) : waves.length;
   for (let i = 0; i < n; i++) {
-    const w = SEA_WAVES[i];
+    const w = waves[i];
     h += w.amp * chop * Math.sin(w.k * (w.dx * x + w.dz * z) + t * w.w);
   }
   return h;
