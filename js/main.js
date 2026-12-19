@@ -2494,7 +2494,8 @@ function paintHandover(s) {
   for (let i = list.childElementCount; i < h.said.length; i++) {
     const li = document.createElement('li');
     li.textContent = h.said[i].text;
-    if (h.said[i].at > 0) li.className = 'answer';
+    // (His answers by what they are, not by their time: a query before the run's first step is one too.)
+    if (h.said[i].answer) li.className = 'answer';
     list.append(li);
   }
   if (h.takenAt !== null) $('#handover').hidden = true;

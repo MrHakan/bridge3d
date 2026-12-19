@@ -142,7 +142,7 @@ export function createHandover({ drill = false, night = false, rng = Math.random
         : id === 'course' ? `You are right: the autopilot is on ${deg(st.course + h.off)}, not ${deg(st.course)}. I altered for a fishing vessel and did not come back.`
         : id === 'engine' ? `You are right: she is at ${telegraphEntry(h.telegraph).label.toLowerCase()}, not ${telegraphEntry(st.telegraph).label.toLowerCase()}. The engine room asked for it and I did not say.`
         : 'You are right: she is in hand steering, not on the autopilot. I took it off to test the helm.';
-      h.said.push({ at: time, text });
+      h.said.push({ at: time, text, answer: true });
       return text;
     },
     /** Takes over the watch: once. `s` the session now, to see what should have deferred it. */
