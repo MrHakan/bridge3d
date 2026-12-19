@@ -1920,6 +1920,10 @@ try {
       await guest.waitForFunction(() => bridge3d.session && bridge3d.net?.session === bridge3d.session && bridge3d.net.station.clock?.synced, null, { timeout: T(30000) });
       const seat = await guest.evaluate(() => bridge3d.net.station.seat.seat);
       const card = `#ov-cards [data-seat="${seat}"]`;
+      // She lies stopped for the card's checks: left to sail on with a jammed rudder, a man overboard and a wandering
+      // gyro, her run could end (aground) just as the instructor clears her faults, and Clear rightly goes dead
+      // (seen twice on CI, 12-19, with GYRO on her card).
+      await guest.evaluate(() => { bridge3d.session.setTelegraph(0); bridge3d.session.own.speed = 0; });
       // Her card's Clear, once it can be pressed. If it never can (seen once on CI, 12-19, with GYRO on her card),
       // say what the instructor's station had for her: the run, her state and her faults.
       const clearable = (what) => host.waitForFunction((c) => !document.querySelector(`${c} [data-fault-clear]`)?.disabled, card, { timeout: T(15000) })
@@ -1930,6 +1934,14 @@ try {
           }, seat).catch((e) => e.message);
           throw new Error(`${err.message.split('\n')[0]}; Clear stayed disabled after ${what}: ${seen}`);
         });
+      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge).
+      const clear = async (what) => {
+        await clearable(what);
+        await host.click(`${card} [data-fault-clear]`, { timeout: T(15000) }).catch(async (err) => {
+          const why = await guest.evaluate(() => JSON.stringify({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
+          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${why}`);
+        });
+      };
 
       // Key 5: the overview and every ship's card.
       await host.evaluate(() => document.activeElement?.blur());
@@ -1965,16 +1977,14 @@ try {
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('jam'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'JAM', card, { timeout: T(15000) });
-      await clearable('jam');
-      await host.click(`${card} [data-fault-clear]`);
+      await clear('jam');
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
       // A wandering gyro: no alarm on her bridge, but her card says so (from her report's flag).
       await host.selectOption(`${card} [data-fault-pick]`, 'gyro');
       await host.click(`${card} [data-fault]`);
       await guest.waitForFunction(() => bridge3d.session.faults.active.includes('gyro'), null, { timeout: T(15000) });
       await host.waitForFunction((c) => document.querySelector(`${c} [data-k="faults"]`)?.textContent === 'GYRO', card, { timeout: T(15000) });
-      await clearable('gyro');
-      await host.click(`${card} [data-fault-clear]`);
+      await clear('gyro');
       await guest.waitForFunction(() => bridge3d.session.faults.active.length === 0, null, { timeout: T(15000) });
 
       // Her pilot boat, sent by the instructor: it calls her, and her bridge's ladder panel shows what it asks.
