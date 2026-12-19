@@ -36,7 +36,8 @@ import { decodeFlotsam } from '../flotsam.js';
 // 23: a life raft with an AIS-SART among the flotsam (js/flotsam.js kind code 9).
 // 24: a person in the water and a disabled boat among the flotsam (kind codes 10 and 11); `b3d:sar`, the
 //     On-Scene Coordinator's search assignment.
-export const NET_VERSION = 24;
+// 25: a raft's first rocket, hand flare and smoke times on its flotsam row in `b3d:snap`.
+export const NET_VERSION = 25;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */

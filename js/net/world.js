@@ -16,6 +16,7 @@ import { STEP } from '../sim.js';
 import { encodePose, encodeShips, encodeSnap, seatId, seatOf } from './codec.js';
 import { createWireFrame } from './frame.js';
 import { createFlotsam, encodeFlotsam } from '../flotsam.js';
+import { approach, isRaft } from '../sar-pyro.js';
 import { BUBBLE_GUIDE, createBubbles } from './bubbles.js';
 import { STALE_S } from './mirror.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
@@ -120,11 +121,12 @@ function keepAfloat(ship) {
  * @param {number} p.seed the exercise's seed
  * @param {string} [p.density] traffic density
  * @param {number} [p.drill] Imazu case
+ * @param {string} [p.daylight] day or night for the rafts' signals
  * @param {object} [p.seats] js/net/seats.js
  * @param {object} [p.frame] the wire's frame (js/net/frame.js): every position the stations are sent is
  *   in it, and every one they send; the world's own are in the host's frame
  */
-export function createWorld({ area, seed, density = 'moderate', drill = 1, seats, frame = createWireFrame() }) {
+export function createWorld({ area, seed, density = 'moderate', drill = 1, daylight = 'day', seats, frame = createWireFrame() }) {
   const scenario = area.scenario;
   // The instructor's drifting objects: afloat wherever it is not land.
   const flotsam = createFlotsam({ water: (e, n) => !scenario.isLand(e, n) });
@@ -366,6 +368,14 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       for (const ship of helmed.values()) reckon(ship, dt);
       for (const s of targets.values()) { s.held.e = s.e; s.held.n = s.n; }
       inner.step(dt, own, overtaking);
+      // Only a trainee still at the helm triggers signals, not the instructor, bots or traffic.
+      for (const raft of flotsam.list) {
+        if (!isRaft(raft.kind) || raft.handAt != null || raft.smokeAt != null) continue;
+        for (const ship of helmed.values()) {
+          if (seats.get(ship.seat)?.state !== 'human') continue;
+          approach(raft, inner.time, Math.hypot(ship.e - raft.e, ship.n - raft.n), daylight === 'night');
+        }
+      }
       if (agents) {
         // Tier A round every seat's ship, the instructor's too.
         seatShips.length = 0;
@@ -651,8 +661,9 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, seats
       if (host) rows.push(wire(host.own));
       // A seat's ship the host steers on a lane is still hers: among the seats' rows, never the traffic's.
       let ai = inner.ships.filter((s) => s.seat === undefined && s.alive !== false && s.mode !== 'helmed' && s.mode !== 'anchored' && s.mode !== 'moored');
-      if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: [] })).length);
-      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out), o: flotsam.list.length ? encodeFlotsam(flotsam.list.map(frame.out)) : undefined });
+      const o = flotsam.list.length ? encodeFlotsam(flotsam.list.map(frame.out)) : undefined;
+      if (Number.isFinite(bytes)) ai = withinBudget(k, humans(), ai, bytes - JSON.stringify(encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: [], o })).length);
+      return encodeSnap({ k, w, p, r: rev, t, humans: rows, ai: ai.map(frame.out), o });
     },
     /** The bubbles of the people's ships as the traffic was last topped up (null where there are none). */
     get bubbles() { return bubbles; },

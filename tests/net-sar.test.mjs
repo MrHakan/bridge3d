@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
-import { encodeSarPlan, GUEST_TYPES, MSG, NET_VERSION } from '../js/net/codec.js';
+import { encodeFlotsam } from '../js/flotsam.js';
+import { decodeSnap, encodeSnap, encodeSarPlan, GUEST_TYPES, MSG, NET_VERSION } from '../js/net/codec.js';
 import { createNetHost, createNetStation, SAR_GAP_MS } from '../js/net/session.js';
 import { createHub } from './helpers/fake-net.mjs';
 
@@ -19,10 +20,11 @@ const wire = (m) => JSON.parse(JSON.stringify(m));
 const OPTS = { density: 'light', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', daylight: 'night', mode: 'training', drill: 1 };
 
 /** An exercise over the in-memory netplay (as net-signals'); each station's search assignments collected. */
-function exercise({ seed = 21 } = {}) {
+function exercise({ seed = 21, daylight = OPTS.daylight } = {}) {
   const hub = createHub({ kind: 'peer' });
+  const opts = { ...OPTS, daylight };
   let x = null;
-  const host = createNetHost(hub.host(), { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' }, now: () => x?.ms ?? 0 });
+  const host = createNetHost(hub.host(), { area: istanbul, areaId: 'istanbul', seed, opts, me: { ship: 'container', loading: 'loaded', name: 'Instructor' }, now: () => x?.ms ?? 0 });
   x = { hub, host, ms: 0, stations: [], hostSar: [] };
   host.on('sar', (m) => x.hostSar.push(m));
   x.join = (id) => {
@@ -43,7 +45,7 @@ function exercise({ seed = 21 } = {}) {
   x.begin = () => {
     hub.flush();
     x.net = host.prepare();
-    x.hs = createSession(istanbul, { seed, ...OPTS, net: x.net });
+    x.hs = createSession(istanbul, { seed, ...opts, net: x.net });
     host.begin(x.hs);
     hub.flush();
     for (const s of x.stations) x.attach(s);
@@ -61,11 +63,59 @@ function exercise({ seed = 21 } = {}) {
   return x;
 }
 
+test('raft signals: the snapshot keeps the first starts, including zero; no pyrotechnics on other objects', () => {
+  assert.ok(NET_VERSION >= 25);
+  const row = { id: 1, kind: 'raft', e: 0, n: 100, heading: 90 };
+  const list = [{ ...row, rocketAt: 0, handAt: 63.25 }, { ...row, id: 2, kind: 'sart', smokeAt: 0 },
+    { ...row, id: 3, kind: 'aissart', rocketAt: 23.5 }, { ...row, id: 4, kind: 'piw' }];
+  const snap = wire(encodeSnap({ k: 300, w: 1, o: encodeFlotsam(list) }));
+  assert.deepEqual(decodeSnap(snap).o, list);
+  for (const bad of [NaN, -2, 1.1, 1e15]) {
+    const m = wire(snap);
+    m.o[0][5] = bad;
+    assert.equal(decodeSnap(m), null);
+  }
+  for (const bad of [-2, 43000, 1e15]) {
+    const m = wire(snap);
+    m.o[0][6] = bad;
+    assert.equal(decodeSnap(m), null);
+  }
+  snap.o[0][1] = 10;
+  assert.equal(decodeSnap(snap), null);
+});
+
+for (const daylight of ['night', 'day']) test(`raft signals by ${daylight}: a trainee triggers the host without a 3D view; a late station gets the same starts`, () => {
+  const x = exercise({ daylight }), a = x.join('g0');
+  x.begin();
+  x.run(2);
+  const ship = a.session.own, hd = ship.heading * Math.PI / 180;
+  let r;
+  for (const d of [800, 1200, 1600, 2000]) {
+    r = x.host.object('add', { kind: 'raft', e: ship.e + Math.sin(hd) * d, n: ship.n + Math.cos(hd) * d });
+    if (r.ok) break;
+  }
+  assert.ok(r.ok, r.why);
+  const first = x.host.world.time + 0.25;
+  x.run(2);
+  const b = x.join('g1');
+  x.run(3);
+  assert.ok(b.session.options.net.t0 > first);
+  for (const s of [x.hs, a.session, b.session]) {
+    const [raft] = s.flotsam;
+    assert.equal(raft.rocketAt, daylight === 'night' ? first : undefined);
+    assert.equal(raft.handAt, daylight === 'night' ? first + 48 : undefined);
+    assert.equal(raft.smokeAt, daylight === 'day' ? first : undefined);
+    assert.equal(s.seed, x.hs.seed);
+    if (s !== x.hs) assert.equal(s.options.net.hostOffset, s.options.net.t0);
+  }
+  assert.ok(x.host.end());
+});
+
 const AREA = { centre: { e: 0, n: 0 }, axis: 45, lengthNm: 2.5, widthNm: 1.5 };
 
 test('OSC: a bridge\'s assignment goes to every station and the instructor\'s, from her as OSC, numbered; one each 2 s; ships in the exercise only', () => {
   assert.ok(GUEST_TYPES.has(MSG.sar));
-  assert.equal(NET_VERSION, 24);
+  assert.ok(NET_VERSION >= 24);
   const x = exercise();
   const a = x.join('g0'), b = x.join('g1');
   x.begin();
