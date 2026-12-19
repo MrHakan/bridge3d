@@ -1609,20 +1609,42 @@ async function openPoster() {
 
 /* ── 3D window ────────────────────────────────────────────────────────── */
 
+/** A module that did not come, as the browsers say it (as js/loader.js NOT_FETCHED): not one that failed to run. */
+const NOT_FETCHED = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
+
+/**
+ * A module of the 3D window did not come (a dropped connection, a busy server: seen on CI as status 0). It
+ * stays failed in this page's module map: an import under a new URL asks for view3d.js again, not for the
+ * module of its that failed. Only a reload asks for it again. As the boot does (js/loader.js refetched, the
+ * same once a minute in this tab), and only while nobody is at the controls and no exercise over netplay is
+ * open. Returns true when the page is reloading.
+ */
+function refetch3d(err, why) {
+  if (!(err instanceof TypeError) || !NOT_FETCHED.test(String(err.message))) return false;
+  if (document.documentElement.dataset.used || app.net) return false;
+  try {
+    const key = 'bridge3d.boot.refetched', last = Number(sessionStorage.getItem(key)) || 0;
+    if (Date.now() - last < 60000) return false;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    return false;
+  }
+  console.warn('[3d] a module of the 3D window did not come: reloading.', why);
+  location.reload();
+  return true;
+}
+
 async function init3d() {
   const host = $('#view3d');
-  // A module that did not come (a busy server dropped it: seen on CI) is asked for once more under a
-  // new URL, as a failed fetch may be kept for the old one; the boot's reload (js/loader.js) covers
-  // only the modules the page starts with.
   const { createView3d } = await import('./view3d.js').catch((err) => {
-    console.warn('[3d] again:', err.message);
-    return new Promise((ok) => setTimeout(ok, 500)).then(() => import(`./view3d.js?again=${Date.now()}`)).catch((again) => {
-      // Which of its modules did not come, and how (status 0: no response; seen on CI, cause not known yet).
-      const failed = performance.getEntriesByType('resource')
-        .filter((r) => /\.m?js(\?|$)/.test(r.name) && (r.responseStatus ?? 200) !== 200)
-        .map((r) => `${new URL(r.name).pathname} ${r.responseStatus}`);
-      throw new Error(`${again.message}${failed.length ? ` (not loaded: ${failed.join(', ')})` : ' (every module listed came)'}`, { cause: again });
-    });
+    // Which modules did not come, and how: status 0 is no response at all; "sw" one the service worker
+    // handled; [sw] a page under the service worker.
+    const failed = performance.getEntriesByType('resource')
+      .filter((r) => /\.m?js(\?|$)/.test(r.name) && (r.responseStatus ?? 200) !== 200)
+      .map((r) => `${new URL(r.name).pathname} ${r.responseStatus}${r.workerStart > 0 ? ' sw' : ''}`);
+    const why = `${err.message}${failed.length ? ` (not loaded: ${failed.join(', ')})` : ' (every module listed came)'}${navigator.serviceWorker?.controller ? ' [sw]' : ''}`;
+    if (refetch3d(err, why)) return new Promise(() => {});
+    throw new Error(why, { cause: err });
   });
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);

@@ -119,6 +119,10 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+  // A page that reloaded for a module that did not come (js/loader.js refetched, js/main.js refetch3d) goes
+  // on, but the run says so at the end: what drops them on CI is not known yet.
+  const refetches = [];
+  page.on('console', (m) => { if (m.type() === 'warning' && /did not come: reloading/.test(m.text())) refetches.push(m.text().slice(0, 400)); });
   // A script or module that never arrived (not a page's own abort on leaving): logged, so a step that
   // times out on CI says why.
   page.on('requestfailed', (r) => {
@@ -1462,6 +1466,30 @@ try {
   });
 
   group = 2;
+  await step('3D window: a module of it that did not come is asked for again by one reload', async () => {
+    await letGo(page);
+    // A context of its own with no service worker: the worker would serve sar3d.js from its cache, past the server.
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, serviceWorkers: 'block' });
+    ctx.setDefaultTimeout(T(30000));
+    let asked = 0;
+    // A dependency of view3d.js, not one the page starts with: its first request fails (503), as on a busy server.
+    srv.override('/js/sar3d.js', (body) => (asked++ === 0 ? false : body));
+    try {
+      const p = await ctx.newPage();
+      const said = [];
+      p.on('console', (m) => { if (/\[3d\]/.test(m.text())) said.push(`${m.type()}: ${m.text().slice(0, 300)}`); });
+      await open(p, `${srv.url}?area=imazu&seed=3&layout=window&fx=lite&mode=training&sound=off&voice=off`);
+      await p.waitForFunction(() => globalThis.bridge3d?.view3d?.renders > 0, null, { timeout: T(60000) })
+        .catch((e) => { throw new Error(`${e.message}; sar3d.js asked ${asked} times; said: ${said.join(' | ')}`); });
+      assert.equal(asked, 2, 'asked once more, by the reload');
+      assert.ok(said.some((s) => /^warning: \[3d\] a module of the 3D window did not come: reloading\..*sar3d\.js 503/.test(s)), said.join(' | '));
+      assert.ok(!said.some((s) => s.startsWith('error')), said.join(' | '));
+    } finally {
+      srv.override('/js/sar3d.js', null);
+      await ctx.close();
+    }
+  });
+
   await step('multiplayer: an Internet exercise in the site\'s open lobbies while it musters, off them once it starts', async () => {
     await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -4487,6 +4515,7 @@ try {
   });
 
   await step('no page errors', async () => {
+    if (refetches.length) console.log(`  (reloaded for a module that did not come: ${refetches.join(' | ')})`);
     assert.deepEqual(errors, []);
   });
   await context.close();
