@@ -36,6 +36,7 @@ import { createSarVisual } from './sar3d.js';
 import { createMobCinematic } from './mob-cinematic.js';
 import { createGearVisual, DAN_FADE_END_M } from './gear3d.js';
 import { createLamp3d } from './lamp3d.js';
+import { createSignalLights3d } from './signals3d.js';
 import { createPilotVisual } from './pilot3d.js';
 import { createHeliVisual } from './heli3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
@@ -874,6 +875,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     for (const sp of gear.sprites) take(sp);
     for (const sp of fishing.sprites) take(sp);
     for (const sp of lamps3d.sprites) take(sp);
+    for (const sp of signalLights.sprites) take(sp);
     reflections.length = 0;
     for (let i = 0; i < n; i++) reflections.push(reflectPool[i]);
     reflections.sort((a, b) => a.d - b.d);
@@ -1219,6 +1221,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   };
   const fishing = createFishingFleetVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const lamps3d = createLamp3d(THREE, root, { glowTexture, dotTexture, lite: !!scene.lite });
+  // Rule 34(b): the traffic's manoeuvring lights (js/signals3d.js).
+  const signalLights = createSignalLights3d(THREE, { glowTexture, nearGlow, glowScale });
   const lampOpts = {
     camera, dayMix: 0, dt: 0, lineOfSight, glowScale, ownVisual: null
   };
@@ -1370,6 +1374,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       );
     }
     updateShipLights();
+    signalLights.update(session, visuals, camera, session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix), session.vis.fogFar);
     lampOpts.dayMix = dayMix;
     lampOpts.dt = f.dt;
     lampOpts.ownVisual = ownVisual;
@@ -2153,6 +2158,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
     },
     get renders() { return renders; },
+    /** The traffic's manoeuvring lights showing now (Rule 34(b), js/signals3d.js). */
+    get signalLightsLit() { return signalLights.lit; },
     get renderInfo() { return renderer.info.render; },
     get fleet() {
       return {

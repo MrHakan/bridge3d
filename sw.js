@@ -87,6 +87,9 @@ const APP_SHELL = [
   './js/celestial.js',
   './js/celestial-drill.js',
   './js/identify.js',
+  // Manoeuvring and warning signals (Rule 34): the log and drill, and the 3D manoeuvring lights.
+  './js/signals.js',
+  './js/signals3d.js',
   './js/sextant3d.js',
   './js/sea-trials.js',
   './js/emergency-steering.js',

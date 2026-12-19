@@ -166,10 +166,10 @@ test('signals heard: within the audibility range, from her side, on the sound re
   const far = alone({}, { rel: 90, range: 2.5 * NM, kn: 10 });
   run(far.s, 300);
   assert.equal(far.s.fog.heard.length, 0);
-  // In clear weather nobody sounds a fog signal.
+  // In clear weather nobody sounds a fog signal (Rule 34's signals between vessels in sight are another matter: js/signals.js).
   const clear = alone({ visibility: 'clear' }, { rel: 0, range: 0.5 * NM });
   run(clear.s, 300);
-  assert.equal(clear.s.fog.heard.length, 0);
+  assert.equal(clear.s.fog.heard.filter((h) => !h.whistle).length, 0);
   assert.deepEqual(fogRows(clear.s.fog), []);
 });
 

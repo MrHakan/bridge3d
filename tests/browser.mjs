@@ -3953,6 +3953,70 @@ try {
     }
   });
 
+  await step('signals: Rule 34 heard in the Bosphorus from a link, the overtaking request answered on the whistle, the manoeuvring light, the debrief rows', async () => {
+    // Her passage up the strait, on the autopilot along her starboard side, stepped here (js/signals.js).
+    const run = (until) => page.evaluate((u) => {
+      const s = bridge3d.session;
+      s.steering.setMode('auto');
+      while (!s.result && !(u.overtake ? s.signals.open().some((h) => h.pattern === 'PPSS') : u.light ? s.signals.lightOn(s.signals.drillShips.crossing?.id, s.time) : s.time >= u.t) && s.time < 900) {
+        if (Math.round(s.time * 4) % 8 === 0) {
+          const q = s.scenario.axis.locate(s.own.e, s.own.n);
+          s.steering.setHeading = ((q.heading + Math.max(-25, Math.min(25, (q.half * 0.45 - q.lateral) * 0.08))) % 360 + 360) % 360;
+        }
+        s.step();
+      }
+      return s.time;
+    }, until);
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['night', 'day']) {
+        await open(page, `${srv.url}?area=istanbul&seed=7&layout=window&daylight=${light}&signals=drill`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); bridge3d.session.paused = true; });
+        assert.equal(await page.isVisible('#signals'), true);
+        assert.equal(await page.isVisible('#whistle-sig'), true);
+        // The overtaker astern asks on her port side: two prolonged and two short blasts.
+        await run({ overtake: true });
+        await page.waitForSelector('#sig-ask:not([hidden])', { timeout: T(5000) });
+        const k = await page.evaluate(() => bridge3d.session.signals.open().find((h) => h.pattern === 'PPSS').k);
+        await page.selectOption('#sig-heard', String(k));
+        await page.selectOption('#sig-means', 'overtakePort');
+        // Her agreement on the whistle: prolonged, short, prolonged, short.
+        await page.selectOption('#whistle-sig', 'PSPS');
+        await page.waitForTimeout(T(1200));
+        await shot(page, `signals-${light}-ask.png`);
+        await page.click('#signals [data-signals="answer"]');
+        assert.match(await page.textContent('#sig-said'), /^Right/);
+        await run({ t: await page.evaluate(() => bridge3d.session.time + 40) });
+        assert.equal(await page.evaluate(() => bridge3d.session.signals.requests[0].answer), 'agree');
+        if (light === 'night') {
+          // The ferry crossing from her port bow alters to starboard: one short blast, and one flash of her
+          // manoeuvring light 2 m above her masthead light; the binoculars on her while it is lit.
+          await run({ light: true });
+          await page.evaluate(() => {
+            const s = bridge3d.session, f = s.signals.drillShips.crossing;
+            const brg = Math.atan2(f.e - s.own.e, f.n - s.own.n) * 180 / Math.PI;
+            bridge3d.view3d.setLook({ yaw: ((brg - s.own.heading + 540) % 360) - 180, pitch: -0.1, fov: 9 });
+          });
+          await page.waitForTimeout(T(800));
+          assert.equal(await page.evaluate(() => { const s = bridge3d.session; return s.signals.lightOn(s.signals.drillShips.crossing.id, s.time); }), true);
+          await page.waitForFunction(() => bridge3d.view3d.signalLightsLit >= 1, null, { timeout: T(5000) });
+          await shot(page, 'signals-night-light.png');
+        }
+      }
+      // The debrief: her answer right, the request agreed.
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-heard"]', 'data-pass'), 'true');
+      assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-overtake"]', 'data-pass'), 'true');
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);

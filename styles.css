@@ -9453,3 +9453,14 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .id-said:empty { display: none; }
 .id-said[data-right="true"], #id-list li[data-right="true"] { color: var(--stbd); }
 .id-said[data-right="false"], #id-list li[data-right="false"] { color: var(--warning); }
+/* Manoeuvring and warning signals (js/signals.js): a Rule 34 signal on the whistle, her manoeuvring light,
+   and the drill's panel (the identify panel's rows). */
+.fog-prog .whistle-sig { grid-column: span 3; min-width: 0; padding: 2px 2px; font-size: 10px; font-weight: 600; }
+.fog-prog .mlight[hidden] { display: none; }
+.fog-prog .mlight[data-lit] { background: #e8dca8; color: #111214; border-color: #e8dca8; }
+html[data-daylight="night"] .fog-prog .mlight[data-lit] { background: #8a6a2e; color: #140f06; border-color: #a07a34; }
+#sig-list li[data-right="true"] { color: var(--stbd); }
+#sig-list li[data-right="false"] { color: var(--warning); }
+#sig-list .sig-marks { font-family: var(--mono); letter-spacing: 0.1em; }
+.fog-prog:has(.mlight[hidden]) .whistle-sig { grid-column: span 4; }
+#sig-heard { width: 100%; min-width: 0; }
