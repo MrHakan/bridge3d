@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or discussion
+    url: https://github.com/MrHakan/bridge3d/discussions
+    about: Ask how something works, or talk an idea through before it becomes an issue.
+  - name: Security problem
+    url: https://github.com/MrHakan/bridge3d/security/advisories/new
+    about: Report it privately, not in an issue.
