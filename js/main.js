@@ -35,6 +35,7 @@ import { norm360 } from './colreg/navigation.js';
 import { IMAZU_CASE_NUMBERS, imazuLabel } from './colreg/imazu.js';
 import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
+import { ZONES, zoneFrom, zoneSpan } from './arpa.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
 import { FAULTS, FAULT_GUIDE } from './faults.js';
 import { vdrRecord, bellBook, utcText } from './vdr.js';
@@ -59,6 +60,7 @@ import { chartAt } from './net/frame.js';
 import { REGION_GUIDE } from './net/regions.js';
 import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
+import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -78,7 +80,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.78.2';
+export const APP_VERSION = '0.78.3';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -261,6 +263,7 @@ function buildSetup() {
   f.elements.navtex.innerHTML = Object.entries(NAVTEX_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.dsc.innerHTML = Object.entries(DSC_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.sounder.innerHTML = Object.entries(SOUNDER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.steer.innerHTML = Object.entries(STEER_TEST_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -385,7 +388,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
   const session = createSession(area, {
     ship: opts.ship, dwr: opts.dwr, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
-    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
+    ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -404,6 +407,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   $('#btn-tugs').setAttribute('aria-pressed', 'false');
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
   app.sounderPanel.setSounder(session.sounder, opts.daylight);
+  $('#steer-gear').hidden = !session.steerTest?.drill;
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -969,6 +973,25 @@ function bindConning() {
   $('#steer-mode').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-steer]');
     if (b) steerMode(b.dataset.steer);
+  });
+  // The steering gear test: a pump started or stopped, the steering gear room called, the result reported.
+  $('#steer-gear').addEventListener('click', (ev) => {
+    const s = app.session, t = s?.steerTest, b = ev.target.closest('[data-pump], [data-sg]');
+    if (!b || !t?.drill || s.result) return;
+    const fl = s.faults, own = s.own;
+    if (b.dataset.pump) {
+      const i = Number(b.dataset.pump);
+      fl.setPump(i, !fl.pumps[i]);
+      s.record.event(s.time, 'note', `Steering pump ${i + 1} ${fl.pumps[i] ? 'started' : 'stopped'}.`);
+    } else if (b.dataset.sg === 'call') {
+      const said = t.call(s.time, { rudder: own.rudder ?? 0, pumps: fl.pumps });
+      s.record.event(s.time, 'note', said);
+      status(said);
+    } else if (t.decide(s.time, b.dataset.sg)) {
+      s.record.event(s.time, 'note', `Steering gear test reported to the master: ${STEER_VERDICTS[t.verdict].toLowerCase()}.`);
+      status(`Steering gear test: ${STEER_VERDICTS[t.verdict]}, reported to the master`);
+    }
+    readoutClock = 0;
   });
   $('#fog-prog').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-fog]');
@@ -1781,7 +1804,7 @@ function bindRadar() {
       case 'ack': acknowledge(null, { at: 'radar' }); break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
       case 'stby': s.standby = !s.standby; if (s.standby) s.acq = false; if (app.session) app.session.radarTx = !s.standby; r.clear(); break;
-      case 'acq': s.acq = !s.acq; if (s.acq) s.pi.set = false; break;
+      case 'acq': s.acq = !s.acq; if (s.acq) { s.pi.set = false; s.az.set = 0; } break;
       case 'auto': if (app.session) app.session.tt.auto = !app.session.tt.auto; break;
       case 'cancel': cancelTrack(ev.shiftKey); break;
       case 'vector': s.vector = s.vector === 'T' ? 'R' : 'T'; break;
@@ -1797,7 +1820,12 @@ function bindRadar() {
       }
       case 'pisel': s.pi.sel = (s.pi.sel + 1) % PI_LINES; break;
       case 'pileg': Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(ev.shiftKey) }); break;
-      case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) s.acq = false; break;
+      case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) { s.acq = false; s.az.set = 0; } break;
+      // Acquisition zones: the panel, the zone, SET (two clicks on the PPI) and CLR.
+      case 'az': s.az.on = !s.az.on; s.az.set = 0; break;
+      case 'azsel': s.az.sel = (s.az.sel + 1) % ZONES; s.az.set = 0; break;
+      case 'azset': s.az.set = s.az.set ? 0 : 1; s.az.first = null; if (s.az.set) { s.acq = false; s.pi.set = false; } break;
+      case 'azclr': app.session?.tt.setZone(s.az.sel, { on: false }); s.az.set = 0; break;
       case 'piclr': Object.assign(s.pi.lines[s.pi.sel], { on: false, bearing: 0, offset: 0 }); s.pi.set = false; break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
@@ -1908,6 +1936,22 @@ function bindRadar() {
       syncRadarButtons();
       return;
     }
+    // Armed AZ SET: two corners, each a range and a bearing relative to her head; the zone runs clockwise
+    // from the first to the second.
+    if (r.state.az.set) {
+      const az = r.state.az, corner = { range: m.range, bearing: m.bearing - s.own.heading };
+      if (az.set === 1) {
+        az.first = corner; az.set = 2;
+        status(`AZ ${az.sel + 1}: now the second corner, clockwise`);
+      } else {
+        const res = zoneFrom(az.first, corner, s.tt.guide);
+        az.set = 0; az.first = null;
+        if (res.zone) s.tt.setZone(az.sel, res.zone);
+        status(res.zone ? `AZ ${az.sel + 1}: ${zoneWords(res.zone)}` : `AZ ${az.sel + 1}: ${res.error}`, res.zone ? undefined : 'error');
+      }
+      syncRadarButtons();
+      return;
+    }
     // Armed PI SET: the selected parallel index line runs through the point, on its bearing.
     if (r.state.pi.set) {
       const l = r.state.pi.lines[r.state.pi.sel];
@@ -1928,6 +1972,12 @@ function bindRadar() {
   syncRadarButtons();
 }
 
+/** An acquisition zone in words: its ranges, and its bearings relative to her head or all round. */
+function zoneWords(z) {
+  const nm = (m) => (m / NM).toFixed(1), b = (x) => String(Math.round(((x % 360) + 360) % 360) % 360).padStart(3, '0');
+  return `${nm(z.inner)}–${nm(z.outer)} NM, ${zoneSpan(z) >= 360 ? 'all round' : `${b(z.from)}°–${b(z.to)}° R`}`;
+}
+
 function syncRadarButtons() {
   const s = app.radar.state;
   const panel = $('#radar-panel');
@@ -1944,6 +1994,12 @@ function syncRadarButtons() {
   panel.querySelector('[data-radar="trailmode"]').textContent = `TRL ${s.trailMode}`;
   panel.querySelector('[data-radar="trial"]').setAttribute('aria-pressed', String(s.trial.on));
   panel.querySelector('#trial-set').hidden = !s.trial.on;
+  const az = s.az, zone = app.session?.tt.zones[az.sel];
+  panel.querySelector('[data-radar="az"]').setAttribute('aria-pressed', String(az.on));
+  panel.querySelector('#az-set').hidden = !az.on;
+  panel.querySelector('[data-radar="azsel"]').textContent = `AZ ${az.sel + 1}`;
+  panel.querySelector('[data-radar="azset"]').setAttribute('aria-pressed', String(az.set > 0));
+  panel.querySelector('#az-out').textContent = az.set === 1 ? 'click the first corner' : az.set === 2 ? 'now the second, clockwise' : zone?.on ? zoneWords(zone) : 'off';
   const pi = s.pi, line = pi.lines[pi.sel];
   panel.querySelector('[data-radar="pi"]').setAttribute('aria-pressed', String(pi.on));
   panel.querySelector('#pi-set').hidden = !pi.on;
@@ -2493,7 +2549,7 @@ function frame() {
     const trial = showRadar ? trialPicture(s, targets) : null;
     app.trial = trial;
     if (trial) { const o = $('#trial-out'); const txt = trial.danger ? `${trial.danger} dangerous` : 'none dangerous'; if (o.textContent !== txt) { o.textContent = txt; o.dataset.danger = String(trial.danger > 0); } }
-    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore });
+    if (showRadar || consoleDraw) app.radar.draw({ own: s.own, sensors: s.sensors(), tracked: radarTargets(trial, shown), selected: app.selected, blink, vectorMin: app.ecdis.state.vectorMin, trial, shore: s.shore, zones: s.tt.zones, autoAcq: s.tt.auto });
   }
   paintFilterChips();
   // The alert clock stops with the run: at a pause, and for good once it has a result.
@@ -2565,7 +2621,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'satc', 'navtex', 'dsc', 'vts']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'anchor', 'berth', 'sounder', 'steer', 'satc', 'navtex', 'dsc', 'vts']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3913,6 +3969,15 @@ function updateConning(s, list) {
     : st.mode === 'nfu' ? `NFU${st.tiller < 0 ? ' ◀' : st.tiller > 0 ? ' ▶' : ''}`
     : `${Math.abs(sen.helm).toFixed(0)}° ${sen.helm > 0 ? 'STBD' : sen.helm < 0 ? 'PORT' : 'MID'}`);
   for (const b of $$('#steer-mode [data-steer]')) b.setAttribute('aria-pressed', String(b.dataset.steer === st.mode));
+  const sgt = s.steerTest;
+  if (sgt?.drill) {
+    for (const b of $$('#steer-gear [data-pump]')) b.setAttribute('aria-pressed', String(s.faults.pumps[Number(b.dataset.pump)]));
+    set('steer-test-line', sgt.verdict ? `Reported: ${STEER_VERDICTS[sgt.verdict]}. ${steerTestLine(sgt)}` : steerTestLine(sgt));
+    for (const b of $$('#steer-gear [data-sg]:not([data-sg="call"])')) {
+      b.disabled = !sgt.timed || !!sgt.verdict;
+      b.setAttribute('aria-pressed', String(sgt.verdict === b.dataset.sg));
+    }
+  }
   const auto = st.mode === 'auto';
   if ($('#autopilot').hidden === auto) { $('#autopilot').hidden = !auto; $('#helm-steps').hidden = auto; }
   $('#helm').disabled = st.mode === 'nfu' || app.phase === 'ended';

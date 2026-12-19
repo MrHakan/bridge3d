@@ -30,6 +30,7 @@ import { bankRows } from './bank.js';
 import { anchorRows, ANCHOR_GUIDE, SHACKLE } from './anchor.js';
 import { berthingRows } from './berthing.js';
 import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
+import { steerTestRows, steerTestTask } from './steer-test.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -120,6 +121,7 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Anchor in ${berth.name} (${berth.depth} m, within ${berth.r} m of its centre): about ${sh} shackles of cable there, and brought up, the anchor holding for ${ANCHOR_GUIDE.holdS / 60} minutes.${anchorShortWords(session.anchors, berth)}`);
   }
   if (session.berthing) tasks.splice(1, 0, session.berthing.brief(ctx.keyFor));
+  if (session.steerTest?.drill) tasks.splice(1, 0, steerTestTask(session.steerTest));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -429,6 +431,7 @@ export function assess(session, ctx = {}) {
   });
   rows.push(...fogRows(session.fog));
   rows.push(...sounderRows(session.sounder, { over: !!session.result, time: session.time }));
+  rows.push(...steerTestRows(session.steerTest, { over: !!session.result }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
