@@ -11,6 +11,7 @@
    · LEVER_GUIDE            – its feel
    · createTelegraphLever() – the handle on an element
    ========================================================================== */
+import { audioContext, output } from './sound-out.js';
 
 export const LEVER_GUIDE = Object.freeze({
   /** Pulled this far past a detent (× the gap between two) before it leaves it. */
@@ -31,7 +32,7 @@ export function createKnock() {
   return {
     unlock() {
       try {
-        ctx ??= new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+        ctx ??= audioContext();
         if (ctx.state === 'suspended') ctx.resume();
         if (!noise) {
           noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.03), ctx.sampleRate);
@@ -50,13 +51,13 @@ export function createKnock() {
       g.gain.setValueAtTime(0.0001, at);
       g.gain.exponentialRampToValueAtTime(0.16, at + 0.006);
       g.gain.exponentialRampToValueAtTime(0.0001, at + 0.11);
-      o.connect(g).connect(ctx.destination);
+      o.connect(g).connect(output(ctx));
       o.start(at); o.stop(at + 0.12);
       const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), ng = ctx.createGain();
       n.buffer = noise;
       f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.2;
       ng.gain.value = 0.05;
-      n.connect(f).connect(ng).connect(ctx.destination);
+      n.connect(f).connect(ng).connect(output(ctx));
       n.start(at);
     }
   };

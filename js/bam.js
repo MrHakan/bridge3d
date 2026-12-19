@@ -18,6 +18,7 @@
    Pure state: the caller feeds the current conditions with the time (s) and
    renders the list; sound is played by the caller from `audible`.
    ========================================================================== */
+import { audioContext, output } from './sound-out.js';
 
 export const PRIORITY = Object.freeze({ alarm: 3, warning: 2, caution: 1 });
 export const BAM_TIMING = Object.freeze({ silenceS: 30, warningRepeatS: 300, historySize: 20 });
@@ -142,7 +143,7 @@ export function createAlertSound() {
   const heard = new Set();
   function unlock() {
     try {
-      ctx ??= new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+      ctx ??= audioContext();
       if (ctx.state === 'suspended') ctx.resume();
     } catch { ctx = null; }
   }
@@ -153,7 +154,7 @@ export function createAlertSound() {
     g.gain.linearRampToValueAtTime(0.06, at + 0.01);
     g.gain.setValueAtTime(0.06, at + len - 0.02);
     g.gain.linearRampToValueAtTime(0, at + len);
-    o.connect(g).connect(ctx.destination);
+    o.connect(g).connect(output(ctx));
     o.start(at); o.stop(at + len + 0.02);
   }
   function update(list) {

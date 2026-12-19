@@ -23,8 +23,8 @@ what does not, and how to report a barrier.
 - **Low light and contrast.** The ECDIS has the S-52 day, dusk and night palettes, and **BRILL**
   brightens dusk and night in steps. The night palettes have no white, to keep night vision.
 - **Sound.** Alarms also show in the alert list, and the sound signals heard are written out in the
-  sound reception panel. *Spoken alerts* can be switched off in the setup. In multiplayer, the VHF
-  also runs as text.
+  sound reception panel. *Sound* in the setup, or **R** during a run, turns every sound off at once;
+  *Spoken alerts* turns off only the spoken ones. In multiplayer, the VHF also runs as text.
 
 ## Known limits
 
@@ -33,8 +33,7 @@ what does not, and how to report a barrier.
 - Some chart and radar information is told apart by colour only, as on the real equipment
   (S-52 colours, radar echo trails).
 - The window view needs a GPU for full FX. Lite FX and a software renderer work, slower.
-- There is no volume control or mute switch for the alarms yet; the browser's or the system's mute
-  works.
+- There is no volume control: sound is on or off.
 - Time pressure is part of the exercise. Pause (**Space**) stops it in solo; in multiplayer the
   instructor controls the clock.
 
