@@ -91,13 +91,3 @@ test('watch handover: the session starts as handed over, and the debrief follows
   assert.deepEqual(handoverRows(off.handover), []);
   assert.equal(off.encounters.orders.length, 0);
 });
-
-test('watch handover: a vessel closing defers the relief', () => {
-  const s = createSession(istanbul, { seed: 3, handover: 'on', density: 'light' });
-  const own = s.own, a = own.heading * Math.PI / 180;
-  // A vessel 2 NM dead ahead, coming straight at her.
-  s.traffic.ships.length = 0;
-  s.traffic.ships.push({ e: own.e + Math.sin(a) * 2 * NM, n: own.n + Math.cos(a) * 2 * NM, heading: own.heading + 180, speed: 10 * KN });
-  s.handover.takeOver(20, s);
-  assert.match(s.handover.deferWhy, /a vessel closing to 0\.0 NM in \d+ min/);
-});

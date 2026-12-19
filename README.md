@@ -808,15 +808,14 @@ traffic, the weather, the gyro error and the master's night orders.
   Otherwise one thing does not: the course on the autopilot (5–8° off), the
   engine order (one step off) or the steering mode (hand, not the
   autopilot). Pick it and **Query**; he answers in the panel.
-- **Take over the watch** when satisfied. Not while she is turning (over
-  10°/min) or a vessel is closing within 1 NM in the next 12 min: STCW
-  defers the relief until the action is completed. **Fold** puts the panel
-  away to see the radar under it.
+- **Take over the watch** when satisfied, not while she is altering course
+  (turning over 10°/min): STCW defers the relief until the action is
+  completed. **Fold** puts the panel away to see the radar under it.
 - Then put right what was wrong within 3 minutes.
 
 The debrief grades the checks made before the takeover, the query, taking
 over within 5 minutes, not taking over in a manoeuvre, and the correction.
-The times and the closing vessel's figures are this exercise's.
+The times and the rate of turn are this exercise's.
 
 ## Steering gear test
 

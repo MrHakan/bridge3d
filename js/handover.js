@@ -6,11 +6,12 @@
  * speed, steering, traffic, weather and the master's orders. One run in four everything he says agrees
  * with the bridge; otherwise one thing does not (the autopilot's course, the engine order or the
  * steering mode). The relieving officer goes through the handover checks, queries what does not agree,
- * and takes over when satisfied, but not while she is turning or a vessel is closing (para 24: the
- * relief is deferred until the action is completed). Then he puts right what was wrong.
+ * and takes over when satisfied, but not while she is altering course (para 24: the relief is deferred
+ * until the action is completed). Then he puts right what was wrong.
  *
- * Kept free of the DOM so node tests can run it. The time allowed and the closing vessel's figures are
- * this exercise's guides.
+ * Kept free of the DOM so node tests can run it. The times and the rate of turn are this exercise's
+ * guides. A vessel's CPA alone does not defer it: in a strait the straight-line CPA of ships following
+ * the channel is often small and means little.
  */
 
 import { NM, telegraphEntry } from './colreg/sim-core.js';
@@ -22,9 +23,8 @@ export const HANDOVER_DRILLS = Object.freeze({ off: 'Off', on: 'On: take over th
 export const HANDOVER_GUIDE = Object.freeze({
   /** The watch taken over within this time (s) of the start. */
   takeOverS: 5 * 60,
-  /** A vessel closing within `cpaNm` in under `tcpaMin` minutes, or her turning faster than `rotDegMin`,
-   *  defers the relief. */
-  cpaNm: 1, tcpaMin: 12, rotDegMin: 10,
+  /** Her turning faster than this (°/min) is a manoeuvre under way: the relief waits for it. */
+  rotDegMin: 10,
   /** Put right within this time (s) of taking over; the course within `courseDeg`. */
   fixS: 3 * 60, courseDeg: 2,
   /** The autopilot's course off the one handed over by this much (°, either side). */
@@ -85,7 +85,7 @@ export function createHandover({ drill = false, night = false, rng = Math.random
     /** The telegraph order she starts at. */
     telegraph: null,
     takenAt: null,
-    /** At the takeover: why it should have waited (a vessel closing, her turning), or null. */
+    /** At the takeover: why it should have waited (her turning), or null. */
     deferWhy: null,
     /** When what did not agree was put right after the takeover (s), or null. */
     fixedAt: null,
@@ -149,10 +149,8 @@ export function createHandover({ drill = false, night = false, rng = Math.random
     takeOver(time, s) {
       if (!drill || h.takenAt !== null) return false;
       h.takenAt = time;
-      const own = s.own, rot = Math.abs((own.rot ?? 0) * 60), risk = closest(s, 12 * NM)?.risk;
-      const closing = risk && risk.cpa < G.cpaNm * NM && risk.tcpa < G.tcpaMin * 60 ? risk : null;
-      h.deferWhy = rot > G.rotDegMin ? `turning at ${Math.round(rot)}°/min`
-        : closing ? `a vessel closing to ${(closing.cpa / NM).toFixed(1)} NM in ${Math.ceil(closing.tcpa / 60)} min` : null;
+      const rot = Math.abs((s.own.rot ?? 0) * 60);
+      h.deferWhy = rot > G.rotDegMin ? `turning at ${Math.round(rot)}°/min` : null;
       return true;
     },
     /** After the ship model's step: whether what did not agree has been put right. */
@@ -196,7 +194,7 @@ function closest(s, within) {
 /** The briefing's task for the drill. */
 export function handoverTask(h) {
   if (!h?.drill) return '';
-  return `Take over the watch from the second officer (STCW A-VIII/2): go through the handover checks, query anything that does not agree with what he says, and take over only when satisfied, not while she is turning or a vessel is closing. Then put right what was wrong.`;
+  return `Take over the watch from the second officer (STCW A-VIII/2): go through the handover checks, query anything that does not agree with what he says, and take over only when satisfied, not while she is altering course. Then put right what was wrong.`;
 }
 
 /** The debrief's rows for the drill. */
@@ -225,7 +223,7 @@ export function handoverRows(h, { over = false } = {}) {
       value: taken ? `At ${mmss(h.takenAt)}` : 'Not taken over', at: h.takenAt
     },
     {
-      id: 'handover-defer', label: 'Not taken over while she was turning or a vessel was closing (para 24)',
+      id: 'handover-defer', label: 'Not taken over while she was altering course (para 24)',
       pass: taken ? !h.deferWhy : over ? false : null,
       value: !taken ? 'Not taken over' : h.deferWhy ? `Taken over ${h.deferWhy}` : 'Clear when taken over', at: h.takenAt
     }
