@@ -28,7 +28,44 @@ export const PALETTES = Object.freeze(Object.fromEntries(Object.entries(TABLE).m
   return [name, Object.freeze(Object.fromEntries(TOKENS.map((t, i) => [t, values[i]])))];
 })));
 
+/** The brilliance step (index into BRILL_FACTORS) the settings `S` give the palette `id`; DAY has none. */
+export const brillOf = (S, id = S.palette) => (id === 'dusk' ? S.brillDusk : id === 'night' ? S.brillNight : null);
+
+const brightened = new Map();
+/**
+ * The palette the settings `S` draw in: their S-52 table at their brilliance, each made once. The no-data fill
+ * (NODTA, the dusk table's lightest) is raised half as many steps: off the chart it would otherwise be the
+ * brightest thing on a dark display.
+ */
+export function paletteFor(S) {
+  const base = PALETTES[S.palette] ?? PALETTES.day;
+  const k = BRILL_FACTORS[brillOf(S)] ?? 1;
+  if (k === 1) return base;
+  const key = `${S.palette}:${k}`;
+  let p = brightened.get(key);
+  if (!p) brightened.set(key, (p = Object.freeze(Object.fromEntries(Object.entries(base).map(([t, hex]) => [t, brighten(hex, t === 'NODTA' ? Math.sqrt(k) : k)])))));
+  return p;
+}
+
 export const PALETTE_IDS = Object.freeze(['day', 'dusk', 'night']);
+
+/**
+ * Display brilliance (IEC 62288: a display's brilliance can be adjusted). DUSK and NIGHT, as calibrated, are for a
+ * darkened bridge and eyes adapted to it; in a lit room, or next to brighter panels, they read as black. Each step
+ * up doubles the light of every colour, as a brighter backlight would: in linear light, hue and order kept, black
+ * still the darkest. Step 1 is the table as calibrated. DAY is always as calibrated.
+ */
+export const BRILL_FACTORS = Object.freeze([1, 2, 4, 8, 16]);
+
+const linear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const gamma = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+
+/** `#rrggbb` with its light times `k`; a channel that would pass full takes the others down with it (hue kept). */
+export function brighten(hex, k) {
+  const rgb = [1, 3, 5].map((i) => linear(parseInt(hex.slice(i, i + 2), 16) / 255) * k);
+  const over = Math.max(1, ...rgb);
+  return `#${rgb.map((c) => Math.round(gamma(c / over) * 255).toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** IMO display categories: each category shows everything of the ones before it. */
 export const CATEGORIES = Object.freeze(['base', 'standard', 'all']);
@@ -77,6 +114,8 @@ export function scaminVisible(layer, ratio, settings, own) {
 // The chart opens on IMO ALL; STND DISP (js/ecdis.js) still returns to the IMO Standard Display.
 export const DEFAULT_SETTINGS = Object.freeze({
   palette: 'day', category: 'all', custom: null, scamin: true,
+  // Brilliance steps for DUSK and NIGHT (BRILL_FACTORS): ×4 and ×8, readable on a screen in a lit room.
+  brillDusk: 2, brillNight: 3,
   shades: 4, shallowPattern: false,
   shallowContour: 2, safetyContour: 30, deepContour: 30, safetyDepth: 30
 });

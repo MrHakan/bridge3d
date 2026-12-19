@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createProjection, metresPerDegree, formatLat, formatLon } from '../js/chart/geo.js';
 import { isoRings, ringArea } from '../js/chart/grid.js';
-import { PALETTES, layerVisible, scaminVisible, SCAMIN, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
+import { PALETTES, paletteFor, brighten, brillOf, BRILL_FACTORS, layerVisible, scaminVisible, SCAMIN, effectiveSafetyContour, depthToken, soundingToken, soundingParts, DEFAULT_SETTINGS, TOKENS } from '../js/chart/s52.js';
 import { worldToScreen, screenToWorld, scaleForRange, scaleRatio, RANGES_NM, SMALL_RANGES_NM, rangesFor } from '../js/chart/render.js';
 
 test('projection round-trips and keeps scale within 0.5 % over the Istanbul area', () => {
@@ -40,6 +40,39 @@ test('S-52 palettes carry every token in all three palettes', () => {
   // Night is darker than day for the deep-water fill.
   const lum = (hex) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16);
   assert.ok(lum(PALETTES.night.DEPDW) < lum(PALETTES.day.DEPDW) / 4);
+});
+
+test('brilliance: DUSK and NIGHT brighter by default, DAY as calibrated, hue and order kept, nothing white at night', () => {
+  const S = (palette, extra = {}) => ({ ...DEFAULT_SETTINGS, palette, ...extra });
+  const lin = (hex) => [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  const Y = (hex) => { const [r, g, b] = lin(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  // DAY has no brilliance step and is the table itself.
+  assert.equal(brillOf(S('day')), null);
+  assert.equal(paletteFor(S('day')), PALETTES.day);
+  // Step 1 is the table as calibrated; the default is brighter, and made once.
+  assert.equal(paletteFor(S('night', { brillNight: 0 })), PALETTES.night);
+  assert.equal(paletteFor(S('night')), paletteFor(S('night')));
+  for (const id of ['dusk', 'night']) {
+    const P = paletteFor(S(id)), k = BRILL_FACTORS[brillOf(S(id))];
+    assert.ok(k >= 4, `${id} brighter by default`);
+    for (const t of TOKENS) {
+      assert.match(P[t], /^#[0-9a-f]{6}$/, `${id}.${t}`);
+      assert.ok(Y(P[t]) >= Y(PALETTES[id][t]) - 1e-9, `${id}.${t} not darker`);
+    }
+    // Land still lighter than deep water, shallow water than deep (the safety contour reads by it).
+    assert.ok(Y(P.LANDA) > Y(P.DEPDW) && Y(P.DEPVS) !== Y(P.DEPDW));
+  }
+  // Night at its default: dark still, no colour near white (the deep water under 5 % of white).
+  const N = paletteFor(S('night'));
+  assert.ok(Y(N.DEPDW) < 0.05, `deep water ${N.DEPDW}`);
+  for (const t of TOKENS) assert.ok(Y(N[t]) < 0.6, `night.${t} ${N[t]}`);
+  // Doubling the light keeps the hue: a red stays red, and a channel past full takes the others down with it.
+  assert.equal(brighten('#000000', 8), '#000000');
+  assert.equal(brighten('#808080', 1), '#808080');
+  const [r, g, b] = lin(brighten('#400000', 4));
+  assert.ok(r > 0 && g === 0 && b === 0);
+  const sat = lin(brighten('#c06030', 16));
+  assert.ok(Math.abs(Math.max(...sat) - 1) < 1e-3 && sat[0] > sat[1] && sat[1] > sat[2]);
 });
 
 test('safety contour falls back to the next deeper contour available', () => {

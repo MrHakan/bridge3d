@@ -9,7 +9,7 @@
 
 import { createChartRenderer, rangesFor, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
 import { chart1Catalogue } from './chart/chart1.js';
-import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL } from './chart/s52.js';
+import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL, BRILL_FACTORS, brillOf } from './chart/s52.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
 import { buildRoute, createMonitor, checkRoute, laneRoute, trackSamples, ROUTE_GUIDE } from './route.js';
@@ -69,6 +69,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <button type="button" class="ec-toggle" data-act="stnd" title="Back to the standard display">STND DISP</button>
       <button type="button" class="ec-cat" data-act="category" title="IMO display category">IMO ALL</button>
       <button type="button" class="ec-toggle" data-act="palette" title="Colour palette">DAY</button>
+      <button type="button" class="ec-toggle" data-act="brill" title="Brilliance for DUSK and NIGHT: each step doubles the display's light (step 1 is the palette as calibrated for a dark bridge)" disabled>BRILL</button>
       <span class="ec-sb ec-sb-scale" title="Range and scale"><span data-out="sbRange">***</span><span data-out="sbScale">***</span></span>
       <span class="ec-sb ec-sb-motion" data-out="sbMotion" title="Orientation and motion">N UP TM</span>
       <span class="ec-spacer"></span>
@@ -681,6 +682,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     form.elements.lookAheadMin.value = String(st.lookAheadMin);
     buttons.category.textContent = CATEGORY_LABEL[S.category];
     buttons.palette.textContent = S.palette.toUpperCase();
+    const brill = brillOf(S);
+    buttons.brill.textContent = brill === null ? 'BRILL' : `BRILL ${brill + 1}`;
+    buttons.brill.disabled = brill === null;
     const orientText = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
     orientCap.textContent = orientText;
     out.orient.textContent = ORIENTATIONS[st.orientation];
@@ -859,6 +863,13 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     category() { const S = st.settings; S.category = CATEGORIES[(CATEGORIES.indexOf(S.category) + 1) % CATEGORIES.length]; syncForm(); },
     // One palette for the bridge's displays: the radar follows (its day, or night for dusk and night).
     palette() { const S = st.settings; S.palette = PALETTE_IDS[(PALETTE_IDS.indexOf(S.palette) + 1) % PALETTE_IDS.length]; syncForm(); onPalette?.(S.palette); },
+    // DUSK's or NIGHT's brilliance, one step up, from the brightest back to the palette as calibrated.
+    brill() {
+      const S = st.settings, key = S.palette === 'dusk' ? 'brillDusk' : S.palette === 'night' ? 'brillNight' : null;
+      if (!key) return;
+      S[key] = (S[key] + 1) % BRILL_FACTORS.length;
+      syncForm();
+    },
     zoomIn() { st.rangeIndex = Math.max(0, st.rangeIndex - 1); },
     zoomOut() { st.rangeIndex = Math.min(rangesFor(st.area).length - 1, st.rangeIndex + 1); },
     centre() { st.follow = true; syncForm(); },
