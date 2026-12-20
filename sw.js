@@ -109,6 +109,7 @@ const APP_SHELL = [
   './js/emergency-steering.js',
   './js/start-chart.js',
   './js/setup-choices.js',
+  './js/setup-drills.js',
   './js/setup-icons.js',
   './js/gmdss/satc.js',
   './js/gmdss/satc-panel.js',
