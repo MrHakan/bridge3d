@@ -9615,10 +9615,15 @@ html[data-daylight="night"] .fog-prog .mlight[data-lit] { background: #8a6a2e; c
 #sig-list .sig-marks { font-family: var(--mono); letter-spacing: 0.1em; }
 .fog-prog:has(.mlight[hidden]) .whistle-sig { grid-column: span 4; }
 /* The fog column narrows with the window (100 px inside at 1101, 138 at 1280, 149 at 1366): the four programme
-   buttons drop the letter spacing, then go two abreast, rather than clip ANCH and LAMP. */
+   buttons drop the letter spacing, then their padding and half a pixel, then go two abreast, rather than clip ANCH
+   and LAMP. Sized for the widest common system face (DejaVu Sans, Linux's system-ui), not only Segoe or SF. */
 .fog-block { container: fog / inline-size; }
 @container fog (max-width: 160px) {
   .fog-prog button { padding-inline: 1px; font-size: 9.5px; letter-spacing: 0; }
+}
+@container fog (max-width: 144px) {
+  .fog-prog { gap: 3px 2px; }
+  .fog-prog button { padding-inline: 0; font-size: 9px; }
 }
 @container fog (max-width: 132px) {
   .fog-prog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
