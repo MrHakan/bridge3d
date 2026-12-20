@@ -106,7 +106,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.82.0';
+export const APP_VERSION = '0.82.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
