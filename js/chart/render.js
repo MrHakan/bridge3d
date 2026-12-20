@@ -19,6 +19,7 @@ import { markColours, markPattern, markTopmark, topmarkColour, describeMark } fr
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
 import { TOWER_RADIUS } from './geo.js';
+import { drawCyclone } from './cyclone.js';
 import { quayOf, bollardsOf, dredgedAt, ALONGSIDE_M } from '../berths.js';
 
 const RAD = Math.PI / 180;
@@ -822,6 +823,7 @@ export function createChartRenderer(canvas) {
     // Mariner's objects under the route; route, targets, own ship, track and tools.
     if (st.objects?.length || st.objDraft) drawObjects(st.objects ?? [], st.objDraft, P, ws, view);
     if (st.sar?.lkp) drawSar(st.sar, P, ws, view);
+    if (st.cyclone) drawCyclone(ctx, st.cyclone, P, view, w, h);
     if (st.sar?.assigned) drawAssigned(st.sar.assigned, P, ws);
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);

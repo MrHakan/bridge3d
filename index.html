@@ -654,6 +654,35 @@
     </div>
   </section>
 
+  <!-- The storm watch (js/cyclone-panel.js). -->
+  <section id="cyclone" class="task-panel" aria-label="Tropical cyclone" hidden>
+    <div class="task-head"><h3 id="tc-title"></h3><button type="button" id="tc-fold" aria-controls="tc-body" aria-expanded="true">Fold</button></div>
+    <div class="task-body" id="tc-body">
+      <div class="tc-line"><strong id="tc-glass"></strong><span id="tc-normal"></span></div>
+      <svg viewBox="0 0 332 84" role="img" aria-label="Barograph for the last twelve hours. Dashed line: normal for the hour.">
+        <path class="tc-grid" d="M34 9H329M34 34H329M34 59H329M34 9V59M108 9V59M182 9V59M255 9V59M329 9V59"/>
+        <text x="0" y="13" id="tc-top"></text><text x="0" y="38" id="tc-mid"></text><text x="0" y="63" id="tc-base"></text>
+        <text x="34" y="77">−12 h</text><text x="170" y="77">−6 h</text><text x="305" y="77">Now</text>
+        <path id="tc-mean"/><path id="tc-trace"/>
+      </svg>
+      <div id="tc-fall"></div>
+      <div class="tc-line"><span>True wind</span><b id="tc-wind"></b></div>
+      <div class="tc-line"><span>Swell from</span><b id="tc-swell"></b></div>
+      <div class="tc-line"><span>Sky</span><b id="tc-sky"></b></div>
+      <div class="tc-line tc-rule"><strong>At relief</strong><span id="tc-watch"></span></div>
+      <div class="task-row">
+        <select id="tc-side" aria-label="Semicircle at relief"><option value="">Semicircle…</option><option value="dangerous">Dangerous</option><option value="navigable">Navigable</option><option value="path">In the path</option></select>
+        <label class="compass-field">Centre <input type="number" min="0" max="359" id="tc-brg" placeholder="000">°T</label>
+        <button type="button" id="tc-log">Log</button>
+      </div>
+      <div id="tc-reply" role="status"></div>
+      <div class="tc-line tc-rule"><strong id="tc-warning"></strong><button type="button" id="tc-read" aria-controls="tc-message" aria-expanded="false">Read</button></div>
+      <pre id="tc-message" hidden></pre>
+      <div class="tc-line"><span id="tc-radii"></span><button type="button" id="tc-plot">Plot on ECDIS</button></div>
+      <div id="tc-status"></div>
+    </div>
+  </section>
+
   <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
   <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
     <header class="task-head">
@@ -950,7 +979,7 @@
           <canvas id="area-canvas" aria-hidden="true"></canvas>
           <div id="area-cards" class="area-cards"></div>
         </div>
-        <p id="area-caption" class="area-caption"></p>
+        <div class="area-caption"><label class="tc-ocean" data-solo><input type="radio" name="area" value="ocean"> Open ocean</label><span id="area-caption"></span></div>
       </fieldset>
       <div class="setup-grid">
         <label>Own ship <select name="ship"></select></label>
@@ -980,6 +1009,7 @@
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
         <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
         <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
+        <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>

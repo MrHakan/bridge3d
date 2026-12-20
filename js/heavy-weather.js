@@ -100,11 +100,24 @@ export function createHeavyWeather(s, drill) {
     north += (own.n - T.ty) / T.sy - own.n;
     if (Math.hypot(east, north) > 400000) { east = north = 0; lastBow = null; }
   });
+  // A tropical cyclone's swell (js/cyclone.js), as last built in: height to a decimetre, period, direction to a degree.
+  let swellH = 0, swellT = 0, swellFrom = 0;
+  const swellMoved = (sw) => sw ? Math.round(sw.height * 10) !== swellH || sw.period !== swellT || Math.round(sw.from) !== swellFrom : swellH !== 0;
   function weather() {
-    if (sea === s.sea && windFrom === own.env.windFrom) return;
-    if (sea !== s.sea) {
+    const sw = s.cyclone?.now.swell;
+    const swellNew = swellMoved(sw);
+    if (sea === s.sea && windFrom === own.env.windFrom && !swellNew) return;
+    if (sea !== s.sea || swellNew) {
+      if (sea !== s.sea) { lastBow = null; wet = false; signUntil = -1; h.signs = false; }
       sea = s.sea;
+      swellH = sw ? Math.round(sw.height * 10) : 0; swellT = sw?.period ?? 0; swellFrom = sw ? Math.round(sw.from) : 0;
       const spectrum = seaSpectrum({ windKn: sea.windKn, windFrom: 0 });
+      if (swellH) {
+        // The swell takes the first band, also in Lite; the wind sea's four equal energies go into the other
+        // three. Deep water: L = gT²/2π. The swell's height is from crest to trough.
+        for (let i = 1; i < spectrum.length; i++) spectrum[i].amp *= Math.sqrt(4 / 3);
+        spectrum[0].amp = swellH / 20; spectrum[0].len = G * swellT ** 2 / (2 * Math.PI);
+      }
       const list = spectrumWaves(spectrum, 1);
       h.meanLength = 0;
       for (let i = 0; i < list.length; i++) {
@@ -113,12 +126,11 @@ export function createHeavyWeather(s, drill) {
       }
       h.hs = setHs(waves);
       h.tw = 2 * Math.PI / waves[train].w;
-      lastBow = null; wet = false; signUntil = -1; h.signs = false;
     }
     windFrom = own.env.windFrom;
     h.from = (windFrom + SPECTRUM_GUIDE.spread[train] + 360) % 360;
     for (let i = 0; i < waves.length; i++) {
-      const a = (windFrom + SPECTRUM_GUIDE.spread[i]) * RAD;
+      const a = (i === 0 && swellH ? swellFrom : windFrom + SPECTRUM_GUIDE.spread[i]) * RAD;
       waves[i].dx = -Math.sin(a); waves[i].dz = Math.cos(a);
     }
     h.rev++;

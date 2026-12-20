@@ -73,6 +73,9 @@ export const CHOICE_ICONS = Object.freeze({
   'sea:very-rough': '<path d="M2 13Q8 1 15 9Q10 8 11 13T22 13M2 19q5-4 10 0t10 0"/>',
   'sea:high': '<path d="M1 4h12q4 0 3-3M7 7h15M2 17Q9 6 16 12Q10 11 12 16T22 16M2 21q5-4 10 0t10 0"/>',
   'heavyweather:drill': '<path d="m3 9 18 6-5 4-10-3zM9 11l2-6 6 2-2 6M2 21q5-3 10 0t10 0"/>',
+  // The two circulations, seen from above.
+  'cyclone:atlantic': '<circle cx="12" cy="12" r="3"/><path d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
+  'cyclone:pacific': '<circle cx="12" cy="12" r="3"/><path transform="translate(24 0) scale(-1 1)" d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
   // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
   'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
   'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',

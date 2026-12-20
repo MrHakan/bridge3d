@@ -35,6 +35,7 @@ import { handoverRows, handoverTask } from './handover.js';
 import { compassRows, compassTask } from './compass-error.js';
 import { heavyRows, HEAVY_TASK } from './heavy-weather.js';
 import { celestialRows, celestialTask } from './celestial-drill.js';
+import { cycloneRows, degrees } from './cyclone.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
 import { identifyRows, identifyTask } from './identify.js';
@@ -109,7 +110,8 @@ export const CRITERIA = Object.freeze([
 export function briefing(session, ctx = {}) {
   const { area, keel: c, options: o } = session;
   const mode = MODES[ctx.mode] ? ctx.mode : 'training';
-  const objective = session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
+  const objective = session.cyclone ? `${session.cyclone.title}: keep clear of the 34 kt winds. Do not cross ahead of the storm.`
+    : session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
     : session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
   const tasks = [
     'Plan before you start: check the route, the depths against your draught, and the traffic picture.',
@@ -138,6 +140,10 @@ export function briefing(session, ctx = {}) {
   if (session.trials?.drill) tasks.splice(1, 0, seaTrialsTask(session.trials));
   if (session.emsteer?.drill) tasks.splice(1, 0, emsteerTask(session.emsteer));
   if (session.identify?.on) tasks.splice(1, 0, identifyTask(session.identify));
+  if (session.cyclone) tasks.splice(0, 4,
+    'She lies stopped. From the change of true wind in the last three hours, name the semicircle and estimate the bearing of the centre at relief.',
+    'Read the six-hourly SafetyNET warnings. Plot each on the ECDIS. Compare the glass with normal for the hour; watch the swell and sky.',
+    'Act early at the best speed practicable. Follow the wind round. Use heading control and up to ×72 between observations: 30 hours take 25 minutes.');
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -165,6 +171,9 @@ export function briefing(session, ctx = {}) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
   }
   const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  if (session.cyclone) criteria.splice(0, criteria.length,
+    'Name the semicircle, find the centre within 10° and plot the warning. The old 1-2-3 construction is for practice, not present warning-centre guidance.',
+    'Stay outside the 34 kt winds. Exercise guide for early action in open water: hold the wind on the proper bow (10–45°) or quarter (110–160°) for ten minutes at full ahead, making at least 60% of full speed.');
   if (session.heli) {
     tasks.unshift(`Open VHF for the rendezvous, checklist and report. ${HELI_LIMITS}`);
     criteria.unshift(HELI_PASS);
@@ -189,9 +198,9 @@ export function briefing(session, ctx = {}) {
     ['Visibility', session.vis.brief ?? session.vis.label],
     ['Sea', session.sea.label],
     ['Rain', session.weather?.label ?? 'None'],
-    ['Wind', windKn ? `${String(windFrom).padStart(3, '0')}° ${Math.round(windKn)} kn` : 'Calm'],
+    ['Wind', windKn ? `${degrees(windFrom)} ${Math.round(windKn)} kn` : 'Calm'],
     ...(session.tide ? [['Tide', session.tide.describe(session.tideClock.t)]] : []),
-    ['Traffic', o.density[0].toUpperCase() + o.density.slice(1)],
+    ['Traffic', session.cyclone ? 'None' : o.density[0].toUpperCase() + o.density.slice(1)],
     ['AIS', o.ais === 'none' ? 'None (radar only)' : 'Carried as required'],
     ['Water density', `${c.rho.toFixed(3)} t/m³`]
   ];
@@ -474,6 +483,7 @@ export function assess(session, ctx = {}) {
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   if (session.dwr) rows.push(...dwrRows(session.dwr));
+  if (session.cyclone) return rows.concat(cycloneRows(session.cyclone, { over: !!session.result }));
   if (session.heli) return rows.concat(heliRows(session.heli, !!session.result));
   // A search and rescue drill's rows take the passage's place, as a man overboard's do.
   const sar = sarRows(session.sarDrill, { over: !!session.result, time: session.time });
@@ -519,6 +529,12 @@ export function createCoach() {
   const since = new Map();
   const rules = [
     { id: 'heavyweather', when: (c) => c.heavyweather?.drill && c.heavyweather.zones && c.time > 2, text: () => HEAVY_TASK },
+    {
+      id: 'cyclone', when: (c) => c.cyclone && c.time > 1,
+      text: (c) => c.cyclone.origin.lat > 0
+        ? 'Facing the wind, look about 110° right for the centre. Veering puts her in danger: keep the wind on the starboard bow. Backing or steady: starboard quarter.'
+        : 'Facing the wind, look about 110° left for the centre. Backing puts her in danger: keep the wind on the port bow. Veering or steady: port quarter.'
+    },
     {
       id: 'cbd', when: (c) => c.sensors.aisNav === 4 && c.time > 8,
       text: () => CBD_TASK

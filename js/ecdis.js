@@ -9,6 +9,7 @@
 
 import { createChartRenderer, rangesFor, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
 import { chart1Catalogue } from './chart/chart1.js';
+import { cycloneMarks } from './chart/cyclone.js';
 import { DEFAULT_SETTINGS, PALETTE_IDS, CATEGORIES, CATEGORY_LABEL, BRILL_FACTORS, brillOf } from './chart/s52.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { norm360 } from './colreg/navigation.js';
@@ -1090,6 +1091,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       vrm: st.chartOnly ? null : st.vrm, ebl: st.chartOnly ? null : st.ebl,
       mob: st.chartOnly ? null : session.mob?.mark ?? null,
       celestial: st.chartOnly ? null : celestialMarks(session),
+      cyclone: st.chartOnly ? null : cycloneMarks(session),
       anchor: st.chartOnly || !session.anchors ? null : anchorMarks(session),
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {
@@ -1219,6 +1221,16 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
 
   return {
     state: st, renderer, setArea, setSession, update, setRoute, monitorRoute, monitorObjects, runCheck, syncFilter,
+    // True motion: centre the overview between the limits of the forecast and her fix.
+    showCyclone() {
+      const { points } = cycloneMarks(session);
+      const [e, n] = session.faults.fix;
+      st.chartOnly = false; st.orientation = 'north'; st.follow = false;
+      st.rangeIndex = rangesFor(st.area).length - 1;
+      st.view.ce = (Math.min(e, ...points.map((p) => p.x - p.r)) + Math.max(e, ...points.map((p) => p.x + p.r))) / 2;
+      st.view.cn = -(Math.min(-n, ...points.map((p) => p.y - p.r)) + Math.max(-n, ...points.map((p) => p.y + p.r))) / 2;
+      syncForm();
+    },
     setSarAssigned: setAssigned,
     setRadarImage(img) { radarImage = img; },
     setPalette(p) { st.settings.palette = p; syncForm(); }
