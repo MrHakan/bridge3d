@@ -39,8 +39,14 @@ const browser = FIREFOX ? await firefox.launch({
 const CPU_SLOW = Number(process.env.BROWSER_CPU_SLOW) || 0;
 {
   const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (...args) => {
-    const ctx = await newContext(...args);
+  browser.newContext = async (options = {}, ...rest) => {
+    const ctx = await newContext(options, ...rest);
+    // No service worker unless a step asks for one with serviceWorkers: 'allow' (the updates and offline steps):
+    // the pages run as in a browser without them. On a first visit the worker installs, takes the page over
+    // mid-boot and fetches the whole model set, in every context the suite opens; a module it answered 504
+    // (its own fetch failed) dropped a page's boot on CI with no failed request to show for it, and its caches
+    // carried one step's files into the next. (Playwright's 'block' leaves register() resolving to nothing.)
+    if (options.serviceWorkers !== 'allow') await ctx.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
     // Every page starts as if Lite FX had been offered already (js/fx-watch.js): CI's software renderer draws
     // Full slowly enough to be offered it, and the line would come and go under the steps. The step that tests
     // the offer opts in with sessionStorage's test.fxWatch.
@@ -2478,7 +2484,7 @@ try {
 
   await step('updates: a new version loads behind the loading screen as the site opens, before the app starts; a page in use waits for the next open', async () => {
     await page.goto('about:blank');
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow' });
     ctx.setDefaultTimeout(T(30000));
     // What each page had when it went: had the app started, and what did the loading screen say.
     await ctx.addInitScript(() => addEventListener('pagehide', () => {
@@ -2760,7 +2766,7 @@ try {
     // Only this page runs the bridge: with the previous step's 3D still running in the other context, the
     // new context's service worker sat 'installing' past a minute.
     await page.goto('about:blank');
-    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, serviceWorkers: 'allow' });
     ctx.setDefaultTimeout(T(30000));
     // The worst first visit on any machine: the worker registers only once the page has its atlases.
     await ctx.addInitScript(() => {
@@ -4513,9 +4519,13 @@ try {
     await run(130);
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
-    await page.waitForSelector('#navtex:not([hidden]) .navtex-msg', { timeout: T(5000) }).catch(async (e) => {
-      const saw = await page.evaluate(() => ({ hidden: document.querySelector('#navtex')?.hidden, panel: document.querySelector('#gmdss-panel')?.hidden, dialog: document.querySelector('dialog[open]')?.id, box: (({ width, height }) => [width, height].map(Math.round))(document.querySelector('.navtex-msg')?.getBoundingClientRect() ?? {}), screen: Math.round(document.querySelector('#navtex .navtex-screen')?.getBoundingClientRect().height), msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
-      throw new Error(`${e.message}; saw ${JSON.stringify(saw)}`);
+    // Looked for in the page's own world, as often as the page can answer: twice on CI (#189 on 12-20, and
+    // 12-13/14) Playwright's selector wait found no list for its 20 s, yet the page, asked at once after, had it laid
+    // out (184×26), its three messages heard and the station open.
+    await page.waitForFunction(() => document.querySelector('#navtex:not([hidden]) .navtex-msg')?.getClientRects().length > 0, null, { polling: 100, timeout: T(5000) }).catch(async (e) => {
+      const util = await page.locator('#navtex:not([hidden]) .navtex-msg').count().catch((x) => x.message.split('\n')[0]);
+      const saw = await page.evaluate(() => ({ vis: document.visibilityState, hidden: document.querySelector('#navtex')?.hidden, panel: document.querySelector('#gmdss-panel')?.hidden, dialog: document.querySelector('dialog[open]')?.id, box: (({ width, height }) => [width, height].map(Math.round))(document.querySelector('.navtex-msg')?.getBoundingClientRect() ?? {}), screen: Math.round(document.querySelector('#navtex .navtex-screen')?.getBoundingClientRect().height), msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
+      throw new Error(`${e.message}; saw ${JSON.stringify({ ...saw, util })}`);
     });
     // The last broadcast's messages and the container warning, unread.
     assert.ok(Number(await page.textContent('#navtex .navtex-unread')) >= 3);
