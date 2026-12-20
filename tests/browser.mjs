@@ -993,7 +993,7 @@ try {
     await page.click('#ecdis-panel [data-act="planLane"]');
     const sum = () => page.textContent('#ecdis-panel [data-out="objSum"]');
     const contour = await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour);
-    assert.match(await sum(), new RegExp(`^AUTO \\(${contour} m safety contour\\): \\d+ no-go areas?, \\d+ abort points?, \\d+ clearing bearings?\\.$`));
+    assert.match(await sum(), new RegExp(`^AUTO \\(${contour} m safety contour\\): \\d+ no-go areas?, \\d+ abort points?, \\d+ clearing bearings?(, \\d+ parallel index lines?)?\\.$`));
     // A deeper safety contour: AUTO draws them again, over more water.
     const setContour = (v) => page.evaluate((v) => {
       const f = document.querySelector('#ecdis-panel select[name="safetyContour"]');
@@ -3791,7 +3791,6 @@ try {
     await shot(page, 'celestial-chart-table.png');
   });
 
-  group = 3;
   await step('coastal navigation: the GNSS lost, a running fix, cross bearings and a radar bearing and range, plotted on the ECDIS', async () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     try {
@@ -3876,7 +3875,6 @@ try {
     await shot(page, 'coastal-night.png');
     } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
   });
-  group = 4;
 
   group = 1;
   await step("the sky's other work: the compass error by the sun's amplitude and by Polaris, the latitude by Polaris, an unknown star identified", async () => {
@@ -4206,7 +4204,6 @@ try {
     }
   });
 
-  group = 3;
   await step('tropical cyclone watch: the glass, a SafetyNET warning, the semicircle and the 1-2-3 plot', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -4263,6 +4260,7 @@ try {
     } finally { await page.setViewportSize(size); }
   });
 
+  group = 4;
   await step('signals: Rule 34 heard in the Bosphorus from a link, the overtaking request answered on the whistle, the manoeuvring light, the debrief rows', async () => {
     // Her passage up the strait, on the autopilot along her starboard side, stepped here (js/signals.js).
     const run = (until) => page.evaluate((u) => {
@@ -4326,8 +4324,10 @@ try {
       await page.setViewportSize(size);
     }
   });
+  group = 3;
 
   // Parallel indexing (js/pindex.js).
+  group = 2;
   await step('parallel indexing: the plan\'s index lines on the ECDIS, PLAN on the radar stepped on at the wheel-over, one drawn by hand, the drill\'s question and debrief rows', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -5136,6 +5136,7 @@ try {
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
+  group = 1;
   await step('bridge emergencies: detector, muster and CO₂ interlock, flooding and the watertight doors', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });
