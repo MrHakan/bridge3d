@@ -35,6 +35,7 @@ import { handoverRows, handoverTask } from './handover.js';
 import { compassRows, compassTask } from './compass-error.js';
 import { heavyRows, HEAVY_TASK } from './heavy-weather.js';
 import { celestialRows, celestialTask } from './celestial-drill.js';
+import { emergencyRows, emergencyTask } from './emergency.js';
 import { cycloneRows, degrees } from './cyclone.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
@@ -116,6 +117,7 @@ export function briefing(session, ctx = {}) {
   const { area, keel: c, options: o } = session;
   const mode = MODES[ctx.mode] ? ctx.mode : 'training';
   const objective = session.cyclone ? `${session.cyclone.title}: keep clear of the 34 kt winds. Do not cross ahead of the storm.`
+    : session.emergency?.on ? `Keep the ship safe while dealing with ${session.emergency.fire ? 'an engine room fire' : 'flooding after contact'}.`
     : session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
     : session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
   const tasks = [
@@ -146,6 +148,7 @@ export function briefing(session, ctx = {}) {
   if (session.compass?.drill) tasks.splice(1, 0, compassTask(session.compass));
   if (session.heavyweather?.drill) tasks.unshift(HEAVY_TASK);
   if (session.celestial?.on) tasks.splice(1, 0, celestialTask(session.celestial));
+  if (session.emergency?.on) tasks.splice(1, 0, emergencyTask(session.emergency));
   if (session.trials?.drill) tasks.splice(1, 0, seaTrialsTask(session.trials));
   if (session.emsteer?.drill) tasks.splice(1, 0, emsteerTask(session.emsteer));
   if (session.identify?.on) tasks.splice(1, 0, identifyTask(session.identify));
@@ -185,7 +188,12 @@ export function briefing(session, ctx = {}) {
   if (ntx?.drill) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
   }
-  const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  const criteria = CRITERIA.map((c) => c.id === 'done' && session.emergency?.on ? null : c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  if (session.emergency?.on) {
+    const d = session.emergency;
+    const limits = d.orders.map(([, name, seconds]) => `${name} ${seconds} s`);
+    criteria.unshift(`Exercise guide, from ${d.fire ? 'the detector alarm' : 'contact'}: ${limits.join('; ')}.`);
+  }
   if (session.cyclone) criteria.splice(0, criteria.length,
     'Name the semicircle, find the centre within 10° and plot the warning. The old 1-2-3 construction is for practice, not present warning-centre guidance.',
     'Stay outside the 34 kt winds. Exercise guide for early action in open water: hold the wind on the proper bow (10–45°) or quarter (110–160°) for ten minutes at full ahead, making at least 60% of full speed.');
@@ -489,8 +497,10 @@ export function assess(session, ctx = {}) {
   rows.push(...pindexRows(session.pindex, { over: !!session.result }));
   // Coastal navigation (js/coastal.js).
   rows.push(...coastalRows(session.coastal, { over: !!session.result, time: session.time }));
+  // An emergency needing immediate help is not the GMDSS false alert drill.
+  rows.push(...emergencyRows(session.emergency, { over: !!session.result }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
-  const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
+  const genuine = !!session.emergency?.at?.distress || (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
@@ -512,6 +522,7 @@ export function assess(session, ctx = {}) {
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
+  if (session.emergency?.on) return rows;
   if (session.heavyweather?.drill) return rows;
   if (session.anchorBerth) return rows;
   // The berthing drill's rows take the passage's place.

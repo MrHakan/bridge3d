@@ -26,6 +26,7 @@ export const SHORT = Object.freeze({
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
   'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test', 'handover:on': 'Take over', 'compass:sun': 'Sun', 'compass:amplitude': 'Amplitude', 'compass:polaris': 'Polaris', 'celestial:sun': 'Sun', 'celestial:stars': 'Stars',
   'cyclone:atlantic': 'Atlantic', 'cyclone:pacific': 'Pacific',
+  'emergency:fire': 'Fire', 'emergency:flooding': 'Flooding',
   'trials:on': 'Trials',
   'emsteer:drill': 'Drill',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',

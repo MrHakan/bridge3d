@@ -33,6 +33,7 @@ import { createSteerTest } from './steer-test.js';
 import { createHandover } from './handover.js';
 import { createCompassCheck } from './compass-error.js';
 import { createCelestialDrill, eyeHeight } from './celestial-drill.js';
+import { createEmergency } from './emergency.js';
 import { GALE, STORM } from './sea-waves.js';
 import { createHeavyWeather, heavyDrill, HEAVY_START } from './heavy-weather.js';
 import { createCyclone, CYCLONE_GUIDE } from './cyclone.js';
@@ -110,7 +111,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', izmit: 'GULF OF IZMIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off', coastal: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off', coastal: 'off', emergency: 'off' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -341,6 +342,10 @@ export function createSession(area, opts = {}) {
   // navigation, emergency steering, the handover or Identify).
   const coastalDrill = freePanel && o.coastal === 'drill' && COASTAL_AREAS.includes(area.id) && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill && !signalsDrill && !pindexDrill;
   // ── (end coastal navigation)
+  // Fire or flooding takes the remaining solo panel. Keep the VHF clear of scripted DSC traffic.
+  const emergencyDrill = freePanel && ['fire', 'flooding'].includes(o.emergency) && !berthFrom && !dwr && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill && !signalsDrill && !pindexDrill && !coastalDrill;
+  if (emergencyDrill) Object.assign(o, { mob: 'off', sar: 'off', anchor: 'off', pilot: 'off', dsc: 'off' });
+  else o.emergency = 'off';
   const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
   const own = createOwnShip(spec, heavyweatherDrill ? { ...start, telegraph: 4 } : steerDrill || cyclone ? { ...start, telegraph: 0 } : trialsDrill ? { ...start, telegraph: TRIALS_GUIDE.ahead } : heli ? { ...start, telegraph: 2 } : handover.start(start));
   own.id = -1;
@@ -804,6 +809,7 @@ export function createSession(area, opts = {}) {
     // The weather as it is now: rain's static, the sea's troughs and roll, a fog's inversion.
     weather: () => ({ sea: o.sea, precip: s.weather.precip, visibility: o.visibility, foggy: !!s.vis?.restricted })
   });
+  s.emergency = createEmergency(o.emergency, s);
   // The VTS's sectors and the reports she gives them, on the VHF set's RT (the Turkish Straits).
   s.vts = createVts({
     areaId: area.id, mode: o.vts === 'reports' && !s.familiarise ? 'reports' : 'off', at: { lat: lat0, lon: lon0 }, dsc: s.dsc, seed,
@@ -945,6 +951,8 @@ export function createSession(area, opts = {}) {
     s.faults.mark();
     s.steering.step(dt);
     s.faults.before(dt);
+    // Fuel isolated for the fire: restoring a blackout cannot restart the engine.
+    if (s.emergency.at?.isolate) own.telegraph = own.engine = 0;
     s.trials.before(s.time, own, s.steering.mode);
     const anchored = s.anchors.anchors.port.state !== 'stowed' || s.anchors.anchors.stbd.state !== 'stowed';
     own.env.leeway = windOn && anchored;
@@ -996,6 +1004,7 @@ export function createSession(area, opts = {}) {
     for (const t of traffic.ships) if (!t.pose0) remember(t);
     nameShips();
     s.time += dt;
+    if (s.emergency.on) s.emergency.step(dt);
     tideClock.t = s.time + (net?.t0 ?? 0);
     if (cyclone && s.time >= cyclone.next) stepCyclone();
     // A fog bank or a squall the instructor put in (js/flotsam.js): her weather while she is in it.

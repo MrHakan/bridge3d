@@ -9293,6 +9293,30 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .task-panel h3 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .task-head button { padding: 1px 8px; font-size: 10.5px; }
 .task-body { display: grid; gap: 6px; }
+
+/* The bridge emergency panel. Leave the VHF set clear. */
+body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
+#emergency { width: min(374px, calc(100vw - 24px)); font-size: 12px; line-height: 1.4; }
+#emergency .task-body { gap: 4px; }
+#emergency .task-row { align-items: center; }
+#emergency .task-row button { flex: 1 0 auto; font-size: 11px; padding: 4px 5px; }
+#emergency .task-row output { flex: 2; }
+#emergency #em-parties { flex: 1 1 auto; }
+#emergency [data-em="count"] { flex-grow: 0; }
+#emergency strong { border-top: 1px solid var(--line-hi); padding-top: 6px; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+#emergency button.done { opacity: 1; color: var(--on); border-color: var(--on); }
+#emergency button.done::before { content: '✓ '; }
+.em-board { display: grid; grid-template-columns: 1.65fr 1fr 1fr; background: var(--well); font-variant-numeric: tabular-nums; }
+.em-board > * { padding: 2px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+.em-board > :nth-child(3n+1) { text-align: left; }
+.em-board span { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+.em-board output { font: 600 12px/1.4 var(--mono); color: var(--on); }
+#em-state, #em-detector, #em-signal, #emergency [data-em="release"]:enabled { color: var(--alarm); font-weight: 700; }
+#em-news { background: var(--well); border-left: 3px solid var(--warning); padding: 5px 8px; }
+#em-loop, #em-lock { color: var(--warning); }
+#em-parties, #em-ballast { color: var(--on); font-variant-numeric: tabular-nums; }
+#em-radio { color: var(--muted); font-size: 11px; }
+
 .handover-said { margin: 0; padding-left: 16px; display: grid; gap: 2px; line-height: 1.35; }
 .handover-said li.answer { color: var(--accent); list-style: none; margin-left: -16px; }
 .handover-checks { margin: 0; padding: 4px 6px 6px; border: 1px solid var(--line); border-radius: 3px; }

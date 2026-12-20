@@ -115,6 +115,67 @@ export function loadingCondition(spec, loading = 'loaded', rho = RHO_SW) {
   };
 }
 
+// Flooding after contact. ITTC 7.5-02-07-04.4 (2021), p. 8, eq. (5): Bernoulli flow
+// through a small opening. Take Cd = 0.60, both spaces vented. Ingress only, m³/s.
+export const floodRate = (area, head) => 0.6 * area * Math.sqrt(2 * G * Math.max(0, head));
+
+/**
+ * Added weight, not lost buoyancy: the sounding gives the water actually aboard at each
+ * intermediate stage. Keep the intact waterplane, add the immersed slice and take moments
+ * from the original loading every time. See Derrett & Barrass, Ship Stability for Masters
+ * and Mates, 6th ed., chs 2 (centre of gravity), 12 (KB and BM), 14 (list),
+ * 16 (trim) and 21 (free surface). The dimensions and tank limits are the drill's.
+ * Exercise geometry: two empty rectangular starboard wing spaces, one abaft the other.
+ * Small angles, LCF amidships; approximate longitudinal I by a rectangle of breadth Cw B.
+ * This is not a residual stability calculation or a model of large angles or downflooding.
+ */
+export function createFlooding(c) {
+  const base = { ...c }, { L, B, D, rho, cw } = base;
+  const l = 0.12 * L, b = 0.2 * B, a = l * b, x = 0.25 * L, y = 0.35 * B;
+  const floor = 0.1 * base.mean, top = D - floor, hole = 0.00006 * L * B;
+  let transferS = 0;
+  const f = {
+    hole, forward: 0, next: 0, tonnes: 0, rate: 0, list: 0, shifted: 0,
+    // A finite cross-transfer between matched low tanks, at the same height. Their
+    // free surfaces are in the original allowance. Stop at upright or the tank limit.
+    reserve: 0.01 * base.disp,
+    load(forward, next) {
+      f.forward = forward; f.next = next;
+      const u = a * forward, v = a * next, added = u + v;
+      const slack = Number(forward > 0 && forward < top) + Number(next > 0 && next < top);
+      f.tonnes = rho * added;
+      c.disp = base.disp + f.tonnes; c.vol = base.vol + added;
+      const sink = added / (cw * L * B);
+      c.mean = base.mean + sink;
+      c.kb = (base.vol * base.kb + added * (base.mean + sink / 2)) / c.vol;
+      c.bm = base.bm * base.vol / c.vol; c.km = c.kb + c.bm;
+      c.kg = (base.kg * base.vol + u * (floor + forward / 2) + v * (floor + next / 2)) / c.vol;
+      c.fsc = (base.fsc * base.vol + slack * l * b ** 3 / 12) / c.vol;
+      c.gm = c.km - c.kg; c.gmFluid = c.gm - c.fsc;
+      const gml = c.kb - c.kg + (cw * B * L ** 3 - slack * b * l ** 3) / (12 * c.vol);
+      c.trim = base.trim - L * (u * x + v * (x - l)) / (c.vol * gml);
+      c.fwd = c.mean - c.trim / 2; c.aft = c.mean + c.trim / 2;
+      c.listRatio = (f.tonnes - 2 * f.shifted) * y / (c.disp * Math.max(0.05, c.gmFluid));
+      f.list = Math.atan(c.listRatio) / RAD;
+    },
+    step(dt, closed, patched, transfer) {
+      // Outside water at the breach, against the hole centre until it is submerged inside.
+      const sea = c.mean - x * c.trim / L + y * (c.listRatio ?? 0);
+      const head = sea - Math.max(2 * floor, floor + f.forward);
+      const rise = patched ? 0 : Math.min(top - f.forward, floodRate(hole, head) * dt / (closed ? a : 2 * a));
+      f.rate = dt > 0 ? rise * (closed ? a : 2 * a) / dt : floodRate(hole, head);
+      // The open door equalises soundings. Closing it traps the water already through.
+      if (transfer) {
+        transferS += dt;
+        f.shifted = Math.min(f.tonnes / 2, f.reserve * Math.min(1, transferS / 120));
+      }
+      if (rise || transfer) f.load(f.forward + rise, f.next + (closed ? 0 : rise));
+    }
+  };
+  f.step(0, false, false, false);
+  return f;
+}
+
 /**
  * Natural roll period (s) of condition `c`, after the IS Code 2008 (Part A, 2.3.4):
  * T = 2 C B / √GM, C = 0.373 + 0.023 (B/d) − 0.043 (L/100), with the free-surface-corrected GM.
@@ -179,8 +240,8 @@ export function heel(c, { speed, rot, heading }, windFrom = 0, windKn = 0) {
   const p = 0.5 * 1.225 * vw * vw * 1.2;   // N/m²
   // Heeling moment (N m) over the righting moment per radian, Δ g GM (Δ in kg).
   const windRatio = -(p * area * beam * lever) / (c.disp * 1000 * G * gm);
-  // The two moments add before one arctangent: the angles themselves do not.
-  return { turn: Math.atan(turnRatio) / RAD, wind: Math.atan(windRatio) / RAD, total: Math.atan(turnRatio + windRatio) / RAD };
+  // The steady moments, including the list after damage, add before one arctangent.
+  return { turn: Math.atan(turnRatio) / RAD, wind: Math.atan(windRatio) / RAD, total: Math.atan(turnRatio + windRatio + (c.listRatio ?? 0)) / RAD };
 }
 
 /** Extra draught at the low bilge for a heel φ (Barrass: ½ B sin φ). */

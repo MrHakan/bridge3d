@@ -46,7 +46,7 @@ import { blindRecord, canBlind, BlindError } from './blind.js';
 import { createBlindViewer, readFileJson } from './blind-viewer.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve, depthClass } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
-import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
+import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength, timeline, whistleHz } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { createScreens } from './screens.js';
@@ -66,6 +66,7 @@ import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { COMPASS_DRILLS, observationLine, errorWords, eastWest } from './compass-error.js';
+import { EMERGENCY_DRILLS, GENERAL_ALARM } from './emergency.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords, UNKNOWN } from './celestial-drill.js';
 import { altAz, hasLimb } from './celestial.js';
 /** The areas with a sea horizon all round: celestial navigation and the compass error by amplitude. */
@@ -288,6 +289,7 @@ function buildSetup() {
   f.elements.handover.innerHTML = Object.entries(HANDOVER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.compass.innerHTML = Object.entries(COMPASS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.heavyweather.innerHTML = Object.entries(HEAVY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.emergency.innerHTML = Object.entries(EMERGENCY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.celestial.innerHTML = Object.entries(CELESTIAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.cyclone.innerHTML = Object.entries(CYCLONE_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -332,6 +334,11 @@ function buildSetup() {
     $('[data-dwr-only]', f).hidden = !available;
     dw.disabled = !available;
     const changed = ev?.target;
+    // Emergency: choosing another drill gives it the panel and the radio, and vice versa.
+    const other = ['heli', 'steer', 'compass', 'trials', 'celestial', 'emsteer', 'handover', 'identify', 'signals', 'pindex', 'heavyweather', 'cyclone', 'dwr', 'berth', 'mob', 'sar', 'pilot', 'anchor', 'dsc'];
+    if (changed?.name === 'emergency' && changed.value !== 'off') {
+      for (const key of other) f.elements[key].value = 'off';
+    } else if (other.includes(changed?.name) && changed.value !== 'off') f.elements.emergency.value = 'off';
     syncHeli(f, changed);
     if (!available || (changed && Object.hasOwn(DWR_OPTIONS, changed.name) && changed.value !== DWR_OPTIONS[changed.name])) dw.value = 'off';
     if (dw.value === 'drill') for (const [name, value] of Object.entries(DWR_OPTIONS)) f.elements[name].value = value;
@@ -464,6 +471,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     ship: opts.ship, dwr: opts.dwr, heli: opts.heli, density: opts.density, visibility: opts.visibility, sea: opts.sea, precip: opts.precip,
     ais: opts.ais, drill: Number(opts.drill) || 1, loading: opts.loading, hull: opts.hull, mob: opts.mob, sar: opts.sar, pilot: opts.pilot, anchor: opts.anchor, berth: opts.berth, sounder: opts.sounder, steer: opts.steer, handover: opts.handover, compass: opts.compass, celestial: opts.celestial, trials: opts.trials, satc: opts.satc, navtex: opts.navtex, dsc: opts.dsc, vts: opts.vts, daylight: opts.daylight, seed: opts.seed ? Number(opts.seed) : undefined,
     emsteer: opts.emsteer,
+    emergency: net ? 'off' : opts.emergency,
     identify: opts.identify,
     cyclone: opts.cyclone,
     signals: opts.signals,
@@ -500,6 +508,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.heavyPanel ??= createHeavyPanel();
   app.heavyPanel.start(session);
   startCelestial(session);
+  startEmergency(session);
   startCyclone(session);
   startTrials(session);
   startEmsteer(session);
@@ -1112,6 +1121,22 @@ function bindConning() {
       s.record.event(s.time, 'note', `Gyro correction set: ${errorWords(c.corr)}.`);
     }
     paintCompass(s);
+  });
+  // Fire and flooding: only the VHF set can send a call.
+  $('#emergency').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.emergency, b = ev.target.closest('[data-em]');
+    if (!d?.on || !b || s.result) return;
+    const id = b.dataset.em;
+    if (id === 'fold') {
+      const body = $('#em-body'); body.hidden = !body.hidden;
+      b.textContent = body.hidden ? 'Open' : 'Fold';
+      b.setAttribute('aria-expanded', String(!body.hidden));
+    } else if (id === 'radio') { setLayout('gmdss'); app.dscPanel.focus(); }
+    else if (id === 'silence') app.bam.silence(app.bamClock);
+    else if (id === 'ack') acknowledge('emergency');
+    else if (d.act(id) && id === 'alarm') emNext = emBlast = 0;
+    readoutClock = 0;
+    paintEmergency(s);
   });
   // Celestial navigation: the sextant up and its arc, the index error, a sight marked, the fix and its plot.
   $('#celestial').addEventListener('click', (ev) => {
@@ -2071,6 +2096,75 @@ function paintBino(hdg) {
   if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
   if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
+/* ── Fire and flooding (js/emergency.js) ─────────────────────────────────────────────────── */
+const generalBlasts = timeline(GENERAL_ALARM);
+let emNext = 0, emBlast = 0, emButtons;
+function startEmergency(s) {
+  const d = s.emergency;
+  $('#emergency').hidden = !d.on;
+  if (!d.on) return;
+  emNext = emBlast = 0;
+  emButtons = $('#em-body').querySelectorAll('[data-em]');
+  $('#em-body').hidden = false;
+  const fold = $('[data-em="fold"]');
+  fold.setAttribute('aria-expanded', 'true'); fold.textContent = 'Fold';
+  $('#em-title').textContent = d.fire ? 'Fire detection' : 'Damage control';
+  $('#em-fire').hidden = $('#em-zones').hidden = $('[data-em="patrol"]').hidden = !d.fire;
+  $('#em-flood').hidden = $('#em-damage').hidden = d.fire;
+  paintEmergency(s);
+}
+
+function emText(id, text) {
+  const el = document.getElementById(`em-${id}`);
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function paintEmergency(s) {
+  const d = s.emergency, a = d.at, f = d.flood, c = s.keel;
+  // One blast at a time, on the audible clock even at fast time. Do not put a
+  // general alarm into the log of manoeuvring signals to other vessels.
+  if (d.alarmOn && !s.paused && !s.result && app.bamClock >= emNext) {
+    const p = generalBlasts[emBlast];
+    if (soundOn() && !navigator.webdriver) app.fogSound.play({ own: true, bells: true, pattern: p.kind, hz: whistleHz(c.L) });
+    emBlast = (emBlast + 1) % generalBlasts.length;
+    emNext = app.bamClock + p.len + (emBlast ? 1 : 2);
+  }
+  emText('state', !a.start ? '' : `${d.fire ? 'FIRE' : 'FLOODING'} · ${a.ack ? 'ACK' : 'ALARM'}`);
+  if ($('#em-body').hidden) return;
+  for (const b of emButtons) {
+    const id = b.dataset.em;
+    const disabled = id === 'stop' ? !d.alarmOn : id === 'radio' ? false : !d.ready(id);
+    if (b.disabled !== disabled) b.disabled = disabled;
+    b.classList.toggle('done', id !== 'alarm' && !!a[id]);
+  }
+  $('[data-em="alarm"]').hidden = d.alarmOn;
+  $('[data-em="stop"]').hidden = $('#em-signal').hidden = !d.alarmOn;
+  emText('report', d.report === d.patrol ? '' : d.report);
+  emText('parties', d.tally);
+  const tx = d.dsc.distress;
+  emText('radio', tx ? tx.cancelledAt != null ? 'Alert cancelled' : tx.maydayAt != null ? 'Distress · MAYDAY sent' : 'Distress sent · follow on 16'
+    : a.distress ? 'Immediate assistance required' : d.dsc.tx.some((m) => m.category === 'urgency' && m.to === 'all') ? 'Urgency call sent' : a.assessed ? 'Contained · advise shipping' : 'Assess the danger before calling');
+  if (d.fire) {
+    emText('detector', a.start ? 'FIRE' : '—');
+    emText('loop', a.start ? 'OPEN' : '—');
+    emText('reply', d.patrol || (a.patrol ? 'Patrol checking from outside…' : ''));
+    emText('lock', a.release ? 'CO₂ discharged · No entry' : d.warning ? `CO₂ warning · ${d.warning} s remaining` : a.arm ? 'Master: release CO₂.'
+      : d.ready('arm') ? 'Master: prepare to release CO₂.' : `CO₂ locked · ${a.count ? 'All clear' : 'Check count'} · ${d.sealed ? 'Sealed' : 'Not sealed'} · ${a.isolate ? 'Oil isolated' : 'Oil open'}`);
+  } else {
+    emText('reply', d.sounding || (a.sound ? 'Waiting for soundings…' : ''));
+    emText('hole', a.start ? `Hole ${f.hole.toPrecision(3)} m²` : 'Intact');
+    emText('flow', `${(a.start ? f.rate : 0).toFixed(2)} m³/s`);
+    emText('water', `${f.tonnes.toFixed(1)} t`);
+    emText('drafts', `${c.fwd.toFixed(2)} / ${c.aft.toFixed(2)} m`);
+    emText('trim', `${Math.abs(c.trim).toFixed(2)} ${c.trim < 0 ? 'F' : 'A'}`);
+    emText('ukc', s.ukc ? `${s.ukc.net.toFixed(1)} m` : '—');
+    emText('list', `${f.list.toFixed(2)}°${f.list ? ' STBD' : ''}`);
+    emText('gm', `${c.gmFluid.toFixed(2)} m`); emText('fsc', `${c.fsc.toFixed(3)} m`);
+    emText('wt', `Watertight doors · ${a.close ? 'All shut' : 'Open'}${a.patched ? ' · Patch holding' : a.patch ? ' · Patching' : ''}`);
+    emText('ballast', `${f.shifted.toFixed(1)} of ${f.reserve.toFixed(1)} t shifted${d.moving ? ' · Running' : ''}`);
+  }
+}
+
 /* ── Celestial navigation (js/celestial-drill.js): the sextant's telescope and the panel ─────────────── */
 
 /** The sextant's telescope field (°, vertical): a 4×40 scope's. */
@@ -3371,6 +3465,13 @@ function conditions(session, targets) {
   const own = session.own;
   const S = app.ecdis.state.settings;
   const k = session.ukc;
+  // Emergency panel: silence and acknowledgement use the bridge's own alarm clock.
+  const em = session.emergency;
+  if (em?.at?.start) {
+    out.push(em.alert);
+    if (em.fire) out.push({ id: 'em-loop', level: 'warning', text: 'Galley detector circuit open' });
+    if (em.warning) out.push({ id: 'em-co2', level: 'alarm', text: 'CO₂ warning: keep clear of the engine room' });
+  }
   // Man overboard: an alarm until the person is recovered (or lost).
   // The pilot in the water off the ladder: an alarm until the pilot boat has him.
   if (session.pilot?.state === 'fell') out.push({ id: 'pilot-water', level: 'alarm', category: 'A', text: `Pilot in the water, ${session.pilot.side > 0 ? 'starboard' : 'port'} side: stop the engine` });
@@ -3531,6 +3632,7 @@ function acknowledge(id = null, { at = 'key' } = {}) {
   if (done === 'egc-distress') s?.satc?.ack();
   if (done === 'navtex-sar') s?.navtex?.ack();
   if (done === 'dsc-distress') s?.dsc?.ack();
+  if (done === 'emergency' && !s?.recordClosed) s.emergency.act('ack');
   // Once the run's record is closed (see frame) the debrief's grades do not change.
   if (s && done && !s.familiarise && !s.recordClosed) noteAck(s.record, pick, s.time, app.bamClock);
   const n = /^new-tt(\d+)$/.exec(done ?? '');
@@ -3800,6 +3902,7 @@ function frame() {
   if (s.trials?.drill) paintTrials(s);
   // The emergency steering panel, with the readouts (js/emergency-steering.js).
   if (readoutClock <= 0) paintEmsteer(s);
+  if (readoutClock <= 0 && s.emergency.on) paintEmergency(s);
   // The Identify panel: what is in the middle of the binoculars, a few times a second (js/identify.js).
   if (readoutClock <= 0 && s.identify?.on) paintIdentify(s);
   // The Signals panel and her manoeuvring light, with the readouts (js/signals.js).
@@ -3846,7 +3949,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'coastal', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals', 'pindex']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'coastal', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals', 'pindex', 'emergency']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3963,7 +4066,7 @@ async function hostExercise(data, turn = app.netTurn) {
   const net = app.net = {
     host, link, code: link.code, mode: data.net, area, offs: [], seats: host.seats.public(), status: '',
     vtsLevel: vts ? (Object.hasOwn(VTS_LEVELS, data.vtslevel) ? data.vtslevel : VTS_DEFAULT_LEVEL) : null,
-    opts: { ...data, seed: String(seed), heavyweather: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', cyclone: 'off' },
+    opts: { ...data, seed: String(seed), emergency: 'off', heavyweather: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', cyclone: 'off' },
     want: { ship: data.ship, loading: data.loading, name: data.name ?? '' }
   };
   net.offs.push(host.on('seats', (list) => { net.seats = list; paintMuster(); fillWeatherWhere(); }));
@@ -4061,7 +4164,7 @@ async function stationStart(net, { setup, seat, net: n }) {
     ...SESSION_DEFAULTS, ...setup.opts, drill: String(setup.opts.drill ?? 1), area: setup.area, seed: String(setup.seed), voyage: setup.vy,
     heavyweather: 'off',
     cyclone: 'off',
-    ship: seat.ship, loading: seat.loading, mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
+    ship: seat.ship, loading: seat.loading, emergency: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', sounder: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', voice: net.voice
   };
   const was = app.session;
   await startSession(opts, { net: n, still: () => app.net === net });
@@ -5853,7 +5956,7 @@ function showCondition() {
     <dt>Mean depth / depth Froude no.</dt><dd>${k ? `${f1(k.modelDepth)} m / ${f2(k.fnh)}` : 'off the chart'}</dd>
     <dt>Least depth under her</dt><dd>${k ? `${f1(k.depth)} m` : '—'}</dd>
     <dt>Squat bow / stern</dt><dd>${k ? `${f2(k.squatBow)} / ${f2(k.squatStern)} m` : '—'}</dd>
-    <dt>Heel (turn + wind)</dt><dd>${k ? `${f1(Math.abs(k.heel.total))}°, bilge ${f2(k.heelSink)} m` : '—'}</dd>
+    <dt>Heel (turn + wind${s.emergency.flood ? ' + list' : ''})</dt><dd>${k ? `${f1(Math.abs(k.heel.total))}°, bilge ${f2(k.heelSink)} m` : '—'}</dd>
     <dt>UKC now (least, at the ${k?.at ?? '—'})</dt><dd>${k ? `${f1(k.ukc)} m` : '—'}</dd>
     <dt>Wave allowance / net UKC</dt><dd>${k ? `${f1(k.allowance)} / ${f1(k.net)} m` : '—'}</dd>`;
   // The curve uses the same depth and speed magnitude as the live squat.
