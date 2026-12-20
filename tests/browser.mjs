@@ -42,10 +42,11 @@ const CPU_SLOW = Number(process.env.BROWSER_CPU_SLOW) || 0;
   browser.newContext = async (options = {}, ...rest) => {
     const ctx = await newContext(options, ...rest);
     // No service worker unless a step asks for one with serviceWorkers: 'allow' (the updates and offline steps):
-    // the pages run as in a browser without them. On a first visit the worker installs, takes the page over
-    // mid-boot and fetches the whole model set, in every context the suite opens; a module it answered 504
-    // (its own fetch failed) dropped a page's boot on CI with no failed request to show for it, and its caches
-    // carried one step's files into the next. (Playwright's 'block' leaves register() resolving to nothing.)
+    // the pages run as in a browser without them. Every module CI dropped (Failed to fetch dynamically imported
+    // module) was asked for by a page under the worker and never reached its fetch event (status 0, no failed
+    // request); in every context the suite opens the worker installs, takes the page over mid-boot and caches,
+    // and its caches carried one step's files into the next. (Playwright's 'block' leaves register() resolving
+    // to nothing, which the app's update check would trip on.)
     if (options.serviceWorkers !== 'allow') await ctx.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
     // Every page starts as if Lite FX had been offered already (js/fx-watch.js): CI's software renderer draws
     // Full slowly enough to be offered it, and the line would come and go under the steps. The step that tests
