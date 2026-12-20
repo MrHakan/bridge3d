@@ -93,6 +93,10 @@ const APP_SHELL = [
   './js/identify.js',
   './js/cyclone.js',
   './js/cyclone-panel.js',
+  './js/emergency-panel.js',
+  './js/coastal-panel.js',
+  './js/signals-panel.js',
+  './js/pindex-panel.js',
   './js/chart/cyclone.js',
   // Manoeuvring and warning signals (Rule 34): the log and drill, and the 3D manoeuvring lights.
   './js/signals.js',

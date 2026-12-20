@@ -15,7 +15,6 @@ import { AREA_LIST, findArea, loadArea } from './areas/areas.js';
 import { createSession, STEP, WARPS, VISIBILITY, SEA_STATES, PRECIP, DENSITIES, SESSION_DEFAULTS, AIS_FITS, AREA_GUIDE, MOB_DRILLS, ANCHOR_DRILLS, HULL_MODELS } from './sim.js';
 import { AGENT_GUIDE } from './fleet-agents.js';
 import { AIS_GUIDE } from './ais.js';
-import { MOB_GUIDE } from './mob.js';
 import { SHACKLE } from './anchor.js';
 import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
 import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
@@ -40,13 +39,13 @@ import { pickTarget, targetData } from './target-symbols.js';
 import { TARGET_GUIDE, trialApproach, isDangerous } from './targets.js';
 import { ZONES, zoneFrom, zoneSpan } from './arpa.js';
 import { STEER_MODES, STEERING_GUIDE } from './steering.js';
-import { FAULTS, FAULT_GUIDE } from './faults.js';
+import { FAULT_GUIDE } from './faults.js';
 import { vdrRecord, bellBook, utcText } from './vdr.js';
 import { blindRecord, canBlind, BlindError } from './blind.js';
 import { createBlindViewer, readFileJson } from './blind-viewer.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve, depthClass } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
-import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength, timeline, whistleHz } from './fog.js';
+import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { createScreens } from './screens.js';
@@ -66,23 +65,27 @@ import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
 import { COMPASS_DRILLS, observationLine, errorWords, eastWest } from './compass-error.js';
-import { EMERGENCY_DRILLS, GENERAL_ALARM } from './emergency.js';
+import { EMERGENCY_DRILLS } from './emergency.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords, UNKNOWN } from './celestial-drill.js';
 import { altAz, hasLimb } from './celestial.js';
 /** The areas with a sea horizon all round: celestial navigation and the compass error by amplitude. */
 const OCEAN_AREAS = Object.freeze(['med', 'ocean']);
 import { HEAVY_DRILLS, heavyDrill, HEAVY_START } from './heavy-weather.js';
 import { createHeavyPanel } from './heavy-panel.js';
+import { initEmergencyPanel, startEmergency, paintEmergency, rearmAlarm } from './emergency-panel.js';
+import { initCoastalPanel, startCoastal, paintCoastal, coastalTake, bindCoastal } from './coastal-panel.js';
+import { initSignalsPanel, startSignals, paintSignals, bindSignals } from './signals-panel.js';
+import { initPindexPanel, startPindex, pindexTick, piPlanToggle, paintPindex, pindexEchoes, bindPindex } from './pindex-panel.js';
 import { CYCLONE_DRILLS } from './cyclone.js';
 import { syncCyclone, bindCyclone, startCyclone, paintCyclone } from './cyclone-panel.js';
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
-import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
-import { SIGNALS_DRILLS, SIGNALS_AREAS, SIGNAL_MEANINGS, SIGNALS_GUIDE } from './signals.js';
+import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, lightsWords, shapesWords } from './identify.js';
+import { SIGNALS_DRILLS, SIGNALS_AREAS } from './signals.js';
 // Parallel indexing (js/pindex.js): the plan's index lines on the radar leg by leg, and the drill's panel.
-import { PINDEX_DRILLS, PINDEX_DRILL_AREAS, radarPlan, legAt, linesOf, lineWords, woWords } from './pindex.js';
+import { PINDEX_DRILLS, PINDEX_DRILL_AREAS } from './pindex.js';
 // Coastal navigation (js/coastal.js).
-import { COASTAL_DRILLS, COASTAL_AREAS, COASTAL_GUIDE, specialWords } from './coastal.js';
+import { COASTAL_DRILLS, COASTAL_AREAS } from './coastal.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -1134,7 +1137,7 @@ function bindConning() {
     } else if (id === 'radio') { setLayout('gmdss'); app.dscPanel.focus(); }
     else if (id === 'silence') app.bam.silence(app.bamClock);
     else if (id === 'ack') acknowledge('emergency');
-    else if (d.act(id) && id === 'alarm') emNext = emBlast = 0;
+    else if (d.act(id) && id === 'alarm') rearmAlarm();
     readoutClock = 0;
     paintEmergency(s);
   });
@@ -1283,83 +1286,8 @@ function bindConning() {
     }
     paintIdentify(s);
   });
-  // Parallel indexing (js/pindex.js): the cross-index deviation said to the master, by the index.
-  $('#pindex').addEventListener('click', (ev) => {
-    const s = app.session, d = s?.pindex, b = ev.target.closest('[data-pindex]');
-    if (!b || !d?.on) return;
-    const what = b.dataset.pindex;
-    if (what === 'fold') {
-      const open = $('#pix-body').hidden;
-      $('#pix-body').hidden = !open;
-      b.setAttribute('aria-expanded', String(open));
-      b.textContent = open ? 'Fold' : 'Open';
-      return;
-    }
-    if (s.result || !['port', 'on', 'stbd'].includes(what)) return;
-    const r = d.callOut(s.time, s.own, $('#pix-nm').value === '' ? NaN : Number($('#pix-nm').value), what);
-    const el = $('#pix-said');
-    el.textContent = r.why;
-    if (r.call) { el.dataset.right = String(r.call.ok); $('#pix-nm').value = ''; } else delete el.dataset.right;
-    paintPindex(s);
-  });
-  // ── Coastal navigation (js/coastal.js): a bearing or range taken, named or dropped, picked for the fix, plotted.
-  $('#coastal').addEventListener('click', (ev) => {
-    const s = app.session, c = s?.coastal, b = ev.target.closest('[data-coastal]');
-    if (!b || !c?.on) return;
-    const what = b.dataset.coastal;
-    if (what === 'fold') {
-      const open = $('#cst-body').hidden;
-      $('#cst-body').hidden = !open;
-      b.setAttribute('aria-expanded', String(open));
-      b.textContent = open ? 'Fold' : 'Open';
-      return;
-    }
-    if (s.result) return;
-    const r = app.radar?.state;
-    if (what === 'ebl' || what === 'vrm' || what === 'both') {
-      // The radar's EBL (true) and VRM as set: on the object's echo by a click on it, or by the wheel.
-      if ((what !== 'vrm' && !r?.ebl.on) || (what !== 'ebl' && !r?.vrm.on)) { status(`Set the radar's ${what === 'vrm' ? 'VRM' : what === 'ebl' ? 'EBL' : 'EBL and VRM'} on the object first (a click on its echo sets both)`); return; }
-      if (what === 'both') coastalTake('both', 'radar', r.ebl.bearing, r.vrm.range / NM);
-      else coastalTake(what === 'ebl' ? 'bearing' : 'range', 'radar', what === 'ebl' ? r.ebl.bearing : r.vrm.range / NM);
-    } else if (what === 'eye') {
-      const id = $('#cst-eye').value;
-      if (id === '') { status('No charted object in sight'); return; }
-      const dr = coastalDr(s), x = c.visual(Number(id), s.time, s.own, dr, s.own.heading);
-      if (x) s.record.event(s.time, 'note', `Coastal: bearing taken, ${c.words(x)}.`);
-    } else if (what === 'name') {
-      const x = c.unnamed, id = $('#cst-obj').value;
-      if (!x) return;
-      if (id === '') { status('Say which charted object it was first'); return; }
-      c.name(x, Number(id));
-      s.record.event(s.time, 'note', `Coastal: ${c.words(x)}.`);
-      status(`${c.words(x)}: on the list for the next fix`);
-    } else if (what === 'discard') c.discard(c.unnamed);
-    else if (what === 'fix') {
-      const f = c.fix();
-      cst.fix = f.why ? null : f;
-      $('#cst-fix').textContent = f.why ?? coastalFixWords(s, f);
-    } else if (what === 'plot') {
-      const f = cst.fix;
-      if (!f) { status('Work the fix first'); return; }
-      c.plot(f);
-      // The fix is for the last line's time: the DR goes on from it by her run since.
-      const now = coastalDr(s);
-      s.faults.setFix(f.e + now.e - f.dr.e, f.n + now.n - f.dr.n);
-      s.record.event(s.time, 'note', `Coastal fix ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)} plotted; DR from it.`);
-      cst.fix = null;
-      $('#cst-fix').textContent = `Plotted: ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)}. Dead reckoning goes on from it.`;
-    }
-    paintCoastal(s, true);
-  });
-  // A line ticked in or out of the next fix.
-  $('#cst-list').addEventListener('change', (ev) => {
-    const s = app.session, c = s?.coastal, box = ev.target.closest('input[data-obs]');
-    if (!box || !c?.on || s.result) return;
-    const x = c.obs[Number(box.dataset.obs)];
-    if (x) { x.use = box.checked; if (x.pair !== null && c.obs[x.pair]) c.obs[x.pair].use = box.checked; }
-    cst.fix = null;
-    paintCoastal(s, true);
-  });
+  bindPindex();   // js/pindex-panel.js
+  bindCoastal();   // js/coastal-panel.js
   // ── (end coastal navigation)
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
@@ -1453,28 +1381,7 @@ function bindConning() {
     const on = s.setManoeuvringLight(ev.currentTarget.getAttribute('aria-pressed') !== 'true');
     ev.currentTarget.setAttribute('aria-pressed', String(on));
   });
-  // The signals drill: what a signal heard meant.
-  $('#signals').addEventListener('click', (ev) => {
-    const s = app.session, g = s?.signals, b = ev.target.closest('[data-signals]');
-    if (!b || !g?.drill) return;
-    if (b.dataset.signals === 'fold') {
-      const open = $('#sig-body').hidden;
-      $('#sig-body').hidden = !open;
-      b.setAttribute('aria-expanded', String(open));
-      b.textContent = open ? 'Fold' : 'Open';
-      return;
-    }
-    if (s.result || b.dataset.signals !== 'answer') return;
-    const k = Number($('#sig-heard').value), means = $('#sig-means').value;
-    if (!means) { status('Say what she signalled first'); return; }
-    const r = g.answer(k, means);
-    const el = $('#sig-said');
-    el.textContent = r.why;
-    if (r.h?.answer) el.dataset.right = String(r.h.right); else delete el.dataset.right;
-    $('#sig-means').value = '';
-    sgp.key = '';
-    paintSignals(s);
-  });
+  bindSignals();   // js/signals-panel.js
   // The signal lamp: lit while the button is held.
   const lampBtn = $('#btn-lamp');
   lampBtn.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { lampBtn.setPointerCapture?.(ev.pointerId); lampKey(true); } });
@@ -2096,75 +2003,6 @@ function paintBino(hdg) {
   if (binoEl.hidden === bino) { binoEl.hidden = !bino; readout('look-bar').querySelector('[data-look="bino"]').setAttribute('aria-pressed', String(bino)); }
   if (bino) { const t = `${pad3(Math.round(norm360(hdg + v3.look.yaw)) % 360)}°`, el = readout('bino-brg'); if (el.textContent !== t) el.textContent = t; }
 }
-/* ── Fire and flooding (js/emergency.js) ─────────────────────────────────────────────────── */
-const generalBlasts = timeline(GENERAL_ALARM);
-let emNext = 0, emBlast = 0, emButtons;
-function startEmergency(s) {
-  const d = s.emergency;
-  $('#emergency').hidden = !d.on;
-  if (!d.on) return;
-  emNext = emBlast = 0;
-  emButtons = $('#em-body').querySelectorAll('[data-em]');
-  $('#em-body').hidden = false;
-  const fold = $('[data-em="fold"]');
-  fold.setAttribute('aria-expanded', 'true'); fold.textContent = 'Fold';
-  $('#em-title').textContent = d.fire ? 'Fire detection' : 'Damage control';
-  $('#em-fire').hidden = $('#em-zones').hidden = $('[data-em="patrol"]').hidden = !d.fire;
-  $('#em-flood').hidden = $('#em-damage').hidden = d.fire;
-  paintEmergency(s);
-}
-
-function emText(id, text) {
-  const el = document.getElementById(`em-${id}`);
-  if (el.textContent !== text) el.textContent = text;
-}
-
-function paintEmergency(s) {
-  const d = s.emergency, a = d.at, f = d.flood, c = s.keel;
-  // One blast at a time, on the audible clock even at fast time. Do not put a
-  // general alarm into the log of manoeuvring signals to other vessels.
-  if (d.alarmOn && !s.paused && !s.result && app.bamClock >= emNext) {
-    const p = generalBlasts[emBlast];
-    if (soundOn() && !navigator.webdriver) app.fogSound.play({ own: true, bells: true, pattern: p.kind, hz: whistleHz(c.L) });
-    emBlast = (emBlast + 1) % generalBlasts.length;
-    emNext = app.bamClock + p.len + (emBlast ? 1 : 2);
-  }
-  emText('state', !a.start ? '' : `${d.fire ? 'FIRE' : 'FLOODING'} · ${a.ack ? 'ACK' : 'ALARM'}`);
-  if ($('#em-body').hidden) return;
-  for (const b of emButtons) {
-    const id = b.dataset.em;
-    const disabled = id === 'stop' ? !d.alarmOn : id === 'radio' ? false : !d.ready(id);
-    if (b.disabled !== disabled) b.disabled = disabled;
-    b.classList.toggle('done', id !== 'alarm' && !!a[id]);
-  }
-  $('[data-em="alarm"]').hidden = d.alarmOn;
-  $('[data-em="stop"]').hidden = $('#em-signal').hidden = !d.alarmOn;
-  emText('report', d.report === d.patrol ? '' : d.report);
-  emText('parties', d.tally);
-  const tx = d.dsc.distress;
-  emText('radio', tx ? tx.cancelledAt != null ? 'Alert cancelled' : tx.maydayAt != null ? 'Distress · MAYDAY sent' : 'Distress sent · follow on 16'
-    : a.distress ? 'Immediate assistance required' : d.dsc.tx.some((m) => m.category === 'urgency' && m.to === 'all') ? 'Urgency call sent' : a.assessed ? 'Contained · advise shipping' : 'Assess the danger before calling');
-  if (d.fire) {
-    emText('detector', a.start ? 'FIRE' : '—');
-    emText('loop', a.start ? 'OPEN' : '—');
-    emText('reply', d.patrol || (a.patrol ? 'Patrol checking from outside…' : ''));
-    emText('lock', a.release ? 'CO₂ discharged · No entry' : d.warning ? `CO₂ warning · ${d.warning} s remaining` : a.arm ? 'Master: release CO₂.'
-      : d.ready('arm') ? 'Master: prepare to release CO₂.' : `CO₂ locked · ${a.count ? 'All clear' : 'Check count'} · ${d.sealed ? 'Sealed' : 'Not sealed'} · ${a.isolate ? 'Oil isolated' : 'Oil open'}`);
-  } else {
-    emText('reply', d.sounding || (a.sound ? 'Waiting for soundings…' : ''));
-    emText('hole', a.start ? `Hole ${f.hole.toPrecision(3)} m²` : 'Intact');
-    emText('flow', `${(a.start ? f.rate : 0).toFixed(2)} m³/s`);
-    emText('water', `${f.tonnes.toFixed(1)} t`);
-    emText('drafts', `${c.fwd.toFixed(2)} / ${c.aft.toFixed(2)} m`);
-    emText('trim', `${Math.abs(c.trim).toFixed(2)} ${c.trim < 0 ? 'F' : 'A'}`);
-    emText('ukc', s.ukc ? `${s.ukc.net.toFixed(1)} m` : '—');
-    emText('list', `${f.list.toFixed(2)}°${f.list ? ' STBD' : ''}`);
-    emText('gm', `${c.gmFluid.toFixed(2)} m`); emText('fsc', `${c.fsc.toFixed(3)} m`);
-    emText('wt', `Watertight doors · ${a.close ? 'All shut' : 'Open'}${a.patched ? ' · Patch holding' : a.patch ? ' · Patching' : ''}`);
-    emText('ballast', `${f.shifted.toFixed(1)} of ${f.reserve.toFixed(1)} t shifted${d.moving ? ' · Running' : ''}`);
-  }
-}
-
 /* ── Celestial navigation (js/celestial-drill.js): the sextant's telescope and the panel ─────────────── */
 
 /** The sextant's telescope field (°, vertical): a 4×40 scope's. */
@@ -2299,92 +2137,6 @@ function paintSextant(s) {
   const y = hz === null ? -1e4 : hz - off * k;
   if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
-}
-
-/* ── Coastal navigation (js/coastal.js): the panel ──────────────────────────────────────────────────── */
-
-/** The panel's state: the fix worked and not yet plotted, and what its lists were last made from. */
-const cst = { fix: null, eyeAt: -Infinity, askId: -1, listKey: '' };
-/** Her DR in metres: the ECDIS's position with the GNSS lost (js/faults.js). */
-const coastalDr = (s) => { const f = s.faults?.fix; return f ? { e: f[0], n: f[1] } : { e: s.own.e, n: s.own.n }; };
-/** A charted object as the pick lists name it: its name, and its light's character when it has both. */
-const coastalLabel = (o) => (o.chart && o.label !== `${o.chart} light` ? `${o.label} · ${o.chart}` : o.label);
-
-/** The coastal navigation panel at a run's start. */
-function startCoastal(s) {
-  const c = s.coastal, on = !!c?.on;
-  $('#coastal').hidden = !on;
-  cst.fix = null; cst.eyeAt = -Infinity; cst.askId = -1; cst.listKey = '';
-  if (!on) return;
-  $('#cst-body').hidden = false;
-  const fold = $('#coastal [data-coastal="fold"]');
-  fold.setAttribute('aria-expanded', 'true');
-  fold.textContent = 'Fold';
-  $('#cst-list').replaceChildren();
-  $('#cst-fix').textContent = '';
-  paintCoastal(s, true);
-}
-
-/** A bearing (°) or range (nm), or both (`kind` 'both': a, b), taken now: into the list, to be named. */
-function coastalTake(kind, how, a, b) {
-  const s = app.session, c = s?.coastal;
-  if (!c?.on || s.result) return;
-  const dr = coastalDr(s);
-  const x = kind === 'both' ? c.takeBoth(a, b, how, s.time, s.own, dr, s.own.heading)?.[0] : c.take(kind, how, a, s.time, s.own, dr, s.own.heading);
-  if (!x) return;
-  status(`${c.words(x)}: name the object in the coastal navigation panel`);
-  paintCoastal(s, true);
-}
-
-/** The fix worked, in words (not how far off it is: that is for the debrief). */
-function coastalFixWords(s, f) {
-  const c = s.coastal, G = COASTAL_GUIDE;
-  const cut = f.cut < G.cutMin ? ` A poor cut (under ${G.cutMin}°): take objects farther apart in bearing.` : '';
-  return `Fix ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)}: ${f.lines.length} lines${f.running ? ', a running fix' : ''}, cut ${f.cut}°${f.hat !== null ? `, cocked hat ${f.hat.toFixed(2)} nm` : ''}.${f.special ? ` ${specialWords(f.special)}.` : ''}${cut} Plot it on the ECDIS.`;
-}
-
-/** The DR, the objects in sight (no 3D window), the line to name, the lines taken: a few times a second. */
-function paintCoastal(s, force = false) {
-  const c = s.coastal;
-  if (!c?.on || $('#coastal').hidden) return;
-  const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
-  const dr = coastalDr(s), last = c.fixes.at(-1);
-  put($('#cst-clock'), c.clock(s.time));
-  const since = Math.floor((s.time - (last?.at ?? 0)) / 60);
-  put($('#cst-dr'), `DR ${latLonText(celPos(s, dr.e, dr.n))} · ${last ? `last fix ${since} min ago` : `no fix for ${since} min`}`);
-  // No 3D window: the charted objects in sight by eye, by name, every few seconds (not while the list is open).
-  const no3d = idNo3d(), row = $('#cst-eye-row'), eye = $('#cst-eye');
-  if (row.hidden === no3d) row.hidden = !no3d;
-  if (no3d && (force || s.time - cst.eyeAt >= 3) && document.activeElement !== eye) {
-    cst.eyeAt = s.time;
-    const keep = eye.value, seen = c.inSight(s.own.e, s.own.n, { visNm: s.vis?.nm ?? 10 });
-    eye.innerHTML = seen.length ? seen.map((v) => `<option value="${v.obj.id}">${esc(coastalLabel(v.obj))}</option>`).join('') : '<option value="">No charted object in sight</option>';
-    if (seen.some((v) => String(v.obj.id) === keep)) eye.value = keep;
-  }
-  // The last line taken and not named: which charted object was it?
-  const x = c.unnamed, ask = $('#cst-ask');
-  if (ask.hidden !== !x) ask.hidden = !x;
-  if (x && x.id !== cst.askId) {
-    cst.askId = x.id;
-    put($('#cst-of'), `${c.words(x)}: which charted object?`);
-    const cand = c.candidates(x, dr);
-    $('#cst-obj').innerHTML = `<option value="">Which object?</option>${cand.map((o) => `<option value="${o.id}">${esc(coastalLabel(o))}</option>`).join('')}`;
-  } else if (!x) cst.askId = -1;
-  // The lines taken (a bearing and range of one object as one), ticked for the next fix.
-  let key = '';
-  for (const y of c.obs) key += `${y.obj}${y.use ? '+' : '-'}${y.dropped ? 'x' : ''},`;
-  if (key !== cst.listKey) {
-    cst.listKey = key;
-    const list = $('#cst-list');
-    list.replaceChildren(...c.obs.filter((y) => !y.dropped && y.obj !== null && !(y.kind === 'range' && y.pair !== null)).map((y) => {
-      const li = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input');
-      box.type = 'checkbox'; box.dataset.obs = String(y.id); box.checked = y.use;
-      label.append(box, ` ${c.words(y)}`);
-      li.append(label);
-      li.dataset.used = String(!y.use);
-      return li;
-    }));
-  }
 }
 
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
@@ -3059,189 +2811,6 @@ function identifySaid(r) {
   if (r.try) el.dataset.right = String(r.try.right && r.try.aspectRight !== false);
   else delete el.dataset.right;
 }
-
-/* ── Signals (js/signals.js): the whistle signals heard in the strait, and what they mean ─────────── */
-
-/** The Signals panel's state: what it last wrote (written again only on change). */
-const sgp = { key: '', listed: 0, light: null };
-
-/** The Signals panel at a run's start, and her manoeuvring light's button. */
-function startSignals(s) {
-  const g = s.signals, on = !!g?.drill;
-  $('#signals').hidden = !on;
-  sgp.key = ''; sgp.listed = 0; sgp.light = null;
-  const ml = $('#btn-mlight');
-  ml.hidden = !s.own || s.own.spec.L < SIGNALS_GUIDE.lightFromL;
-  ml.setAttribute('aria-pressed', 'false');
-  ml.removeAttribute('data-lit');
-  if (!on) return;
-  $('#sig-body').hidden = false;
-  const fold = $('#signals [data-signals="fold"]');
-  fold.setAttribute('aria-expanded', 'true');
-  fold.textContent = 'Fold';
-  $('#sig-means').innerHTML = `<option value="">What did she signal, and what does she mean?</option>${SIGNAL_MEANINGS.map((m) => `<option value="${m.id}">${esc(m.short)}</option>`).join('')}`;
-  $('#sig-ask').hidden = true;
-  $('#sig-said').textContent = '';
-  delete $('#sig-said').dataset.right;
-  $('#sig-list').replaceChildren();
-  $('#sig-count').textContent = '';
-  paintSignals(s);
-}
-
-/** The signals heard and not yet answered to pick from, the answered ones listed; her light lit while it flashes. */
-function paintSignals(s) {
-  const g = s.signals;
-  const lit = g.ownLit(s.time), ml = readout('btn-mlight');
-  if (ml && sgp.light !== lit) { sgp.light = lit; ml.toggleAttribute('data-lit', lit); }
-  if (!g.drill || $('#signals').hidden) return;
-  const open = g.open();
-  const key = `${g.heardTotal}/${open.length}`;
-  if (key !== sgp.key) {
-    sgp.key = key;
-    const sel = $('#sig-heard'), was = sel.value;
-    sel.innerHTML = open.map((h) => `<option value="${h.k}">${esc(`${patternMarks(h.pattern)} — ${h.name}, ${sideWords(h.rel)}, ${(h.range / NM).toFixed(1)} nm (${clock(h.t)})`)}</option>`).join('');
-    if (open.some((h) => String(h.k) === was)) sel.value = was;
-    $('#sig-ask').hidden = !open.length;
-    put1($('#sig-now'), open.length ? `${open.length === 1 ? 'A signal' : `${open.length} signals`} heard: what did she signal, and what does she mean?` : g.heardTotal ? 'Listen for the next signal.' : 'Listen for the vessels in sight.');
-    const done = g.heard.filter((h) => h.answer);
-    put1($('#sig-count'), done.length ? `${done.filter((h) => h.right).length}/${done.length}` : '');
-    const list = $('#sig-list');
-    if (done.length !== sgp.listed) {
-      sgp.listed = done.length;
-      list.replaceChildren(...done.slice(-8).reverse().map((h) => {
-        const li = document.createElement('li');
-        const m = SIGNAL_MEANINGS.find((x) => x.id === h.meaning);
-        li.dataset.right = String(h.right);
-        li.innerHTML = `<span class="sig-marks">${esc(patternMarks(h.pattern))}</span> ${esc(h.name)}: ${esc(m ? `${m.short} (${m.rule})` : 'no Rule 34 signal')}`;
-        return li;
-      }));
-    }
-  }
-}
-
-/* ── Parallel indexing (js/pindex.js): the plan's index lines on the radar leg by leg; the drill's panel ─── */
-
-/**
- * What the page last gave the radar and the drill: the ECDIS's objects' revision and route, the leg the
- * radar's planned lines are for, and the panel's text as last written (written again only on change).
- */
-const pip = { rev: -1, route: null, leg: null, now: '', ask: '', listed: 0 };
-
-/** The parallel indexing panel at a run's start. */
-function startPindex(s) {
-  const d = s.pindex, on = !!d?.on;
-  $('#pindex').hidden = !on;
-  pip.rev = -1; pip.route = null; pip.leg = null; pip.now = ''; pip.ask = ''; pip.listed = 0;
-  if (!on) return;
-  $('#pix-body').hidden = false;
-  const fold = $('#pindex [data-pindex="fold"]');
-  fold.setAttribute('aria-expanded', 'true');
-  fold.textContent = 'Fold';
-  $('#pix-ask').hidden = true;
-  $('#pix-nm').value = '';
-  $('#pix-said').textContent = '';
-  delete $('#pix-said').dataset.right;
-  $('#pix-list').replaceChildren();
-  // After the run's setup has reset the radar and given the ECDIS its plan.
-  queueMicrotask(() => { if (app.session === s) { pindexTick(s); paintPindex(s); } });
-}
-
-/**
- * A few times a second: the ECDIS's plan to the drill when it changed; with PLAN on, the radar's index
- * lines called up for the leg she is on and the next, stepped on at each wheel-over position; and the
- * radar's lines as they are to the drill.
- */
-function pindexTick(s) {
-  const O = app.ecdis.state.objects, route = app.ecdis.state.plan.route, pi = app.radar.state.pi;
-  const changed = O.rev !== pip.rev || route !== pip.route;
-  if (changed) {
-    pip.rev = O.rev; pip.route = route;
-    if (s.pindex?.on) s.pindex.setPlan(route, O.pindex);
-  }
-  if (pi.plan) {
-    const k = route ? legAt(route, s.own.e, s.own.n, changed ? null : pip.leg) : null;
-    if (changed || k !== pip.leg) piPlanLoad(k, !changed && pip.leg !== null);
-  }
-  if (s.pindex?.on && s.pindex.radar !== pi) s.pindex.seeRadar(pi);
-}
-
-/** The plan's lines for leg `k` (and the next) on the radar's four; `stepped`: said as a step at the wheel-over. */
-function piPlanLoad(k, stepped = false) {
-  const pi = app.radar.state.pi, lines = app.ecdis.state.objects.pindex ?? [];
-  pip.leg = k;
-  const plan = k === null ? [] : radarPlan(lines, k, PI_LINES);
-  pi.lines.forEach((l, i) => {
-    const p = plan[i];
-    Object.assign(l, p ? { on: true, bearing: p.bearing, offset: p.offset, mark: p.mark } : { on: false, bearing: 0, offset: 0, mark: null });
-  });
-  syncRadarButtons();
-  if (stepped) status(plan.length ? `PI PLAN: leg ${k + 1}'s index lines up` : `PI PLAN: no index lines planned for leg ${k + 1}`);
-}
-
-/** PLAN on the radar: the passage plan's index lines called up, leg by leg; off, the lines stay to set by hand. */
-function piPlanToggle() {
-  const pi = app.radar.state.pi;
-  pi.plan = !pi.plan;
-  if (app.session?.pindex?.on) app.session.pindex.seeRadar(pi);
-  if (!pi.plan) return;
-  pi.on = true; pi.set = false;
-  if (!(app.ecdis.state.objects.pindex ?? []).length) status('PI PLAN: no index lines in the passage plan (ECDIS, Mariner\'s objects: AUTO or PI)', 'warning');
-  const s = app.session, route = app.ecdis.state.plan.route;
-  piPlanLoad(s && route ? legAt(route, s.own.e, s.own.n, null) : null);
-}
-
-/** The panel: the leg and its line, the wheel-over mark, the master's question, and the legs done. */
-function paintPindex(s) {
-  const d = s.pindex;
-  if (!d?.on || $('#pindex').hidden) return;
-  const r = d.plan.route, k = d.leg;
-  const head = r ? `Leg ${k + 1} of ${r.legs.length}` : '';
-  if ($('#pix-leg').textContent !== head) $('#pix-leg').textContent = head;
-  let now = 'No passage plan on the ECDIS.';
-  if (r) {
-    const leg = r.legs[k], next = r.legs[k + 1], o = linesOf(d.plan.lines, k)[0];
-    if (d.phase === 'turn' && next) now = `Turning for ${r.waypoints[leg.to].name}: steady her on ${pad3(next.course)}°T, the next leg's line ready.`;
-    else if (o) now = `Leg ${k + 1}, ${pad3(leg.course)}°T. ${lineWords(o)}.`;
-    else now = `Leg ${k + 1}, ${pad3(leg.course)}°T: no index line planned for this leg; keep her on the track by the radar and the chart.`;
-  }
-  if (now !== pip.now) { pip.now = now; $('#pix-now').textContent = now; }
-  const ask = d.ask ? `Master: "What is your cross-index deviation off ${d.ask.name}?"` : '';
-  if (ask !== pip.ask) {
-    pip.ask = ask;
-    $('#pix-ask').hidden = !ask;
-    $('#pix-q').textContent = ask;
-  }
-  // The legs done: the largest cross-track error by the index and the wheel-over.
-  const done = d.leg;
-  if (done > pip.listed) {
-    const list = $('#pix-list');
-    for (let i = pip.listed; i < done; i++) {
-      const L = d.legs[i];
-      if (!L) continue;
-      const li = document.createElement('li');
-      li.textContent = `Leg ${i + 1}: ${L.onS > 0 ? `largest ${Math.round(L.max)} m off by the index` : 'no index line'}${L.wo ? `; wheel over for ${L.wo.wop} ${woWords(L.wo)}` : ''}${L.set === false ? '; its lines not up before it began' : ''}`;
-      list.append(li);
-    }
-    pip.listed = done;
-  }
-}
-
-/**
- * The plan's index references on the radar: a light structure or a beacon chosen as radar conspicuous
- * paints as a point echo (the chart's lights are not echoes of their own). Built again only when the
- * plan's lines or the echoes under them change.
- */
-const piEcho = { rev: -1, base: null, out: null };
-function pindexEchoes(buoys) {
-  const O = app.ecdis?.state.objects;
-  if (!O?.pindex?.length) return buoys;
-  if (O.rev !== piEcho.rev || piEcho.base !== buoys) {
-    piEcho.rev = O.rev; piEcho.base = buoys;
-    piEcho.out = buoys.concat(O.pindex.filter((o) => o.ref.kind !== 'mark').map((o) => ({ e: o.ref.e, n: o.ref.n, rcs: 0.6, size: 6, height: 15 })));
-  }
-  return piEcho.out;
-}
-/* ── end Parallel indexing ───────────────────────────────────────────────────────────────────────────── */
 
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
@@ -6420,6 +5989,12 @@ function oneVersion() {
   console.warn(`[boot] page v${page}, app v${APP_VERSION}${takenOver ? ', a new version took over' : ''}: reloading`);
   location.reload();
   return false;
+}
+
+/* ── The drill panels in modules of their own (js/*-panel.js): the page's helpers they use ── */
+{
+  const page = { app, $, esc, pad3, NM, status, readout, clock, put1, idNo3d, celPos, syncRadarButtons };
+  initEmergencyPanel(page); initCoastalPanel(page); initSignalsPanel(page); initPindexPanel(page);
 }
 
 // (A takeover the loading screen heard and is still marking, js/loader.js: its mark waited for, then read.)
