@@ -2478,12 +2478,12 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   grid-column: span 8;
   order: 2;
 }
+/* Each order is whole rows of the 24 columns (12 + 12, 9 + 15, 8 + 16, 7 + 10 + 7): a row that does not
+   add up to 24 pushes the rest of the panel off its rows. */
 .ro:has(#c-rudder),
 .ro:has(#c-wind) {
   grid-column: span 12;
   order: 3;
-  border-bottom: 0;
-  padding-bottom: 1px;
 }
 /* Grouped keel bank (UKC, h/T, SQUAT, DRAFT F/A, HEEL) */
 .ro:has(#c-ukc),
@@ -2491,7 +2491,7 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
 .ro:has(#c-squat),
 .ro:has(#c-draft),
 .ro:has(#c-heel) {
-  order: 4;
+  order: 5;
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
@@ -2554,7 +2554,7 @@ html[data-daylight="night"] .ro-depth dd { color: #5fb89c; }
   .ro:has(#c-cog) dd,
   .ro:has(#c-stw) dd,
   .ro:has(#c-rot) dd { text-align: left; }
-  .ro:has(#c-depth-ratio) { grid-column: span 24; order: 5; }
+  .ro:has(#c-depth-ratio) { grid-column: span 24; order: 6; }
   .ro:has(#c-ukc),
   .ro:has(#c-squat),
   .ro:has(#c-draft),
@@ -9393,9 +9393,11 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
 .handover-said li.answer { color: var(--accent); list-style: none; margin-left: -16px; }
 .handover-checks { margin: 0; padding: 4px 6px 6px; border: 1px solid var(--line); border-radius: 3px; }
 /* Heavy weather: the dial and plot share the console's colours. */
-#ro-roll { grid-column: span 9; order: 3; cursor: pointer; }
+/* Their own row under RUDDER and WIND, the last line above the keel bank. */
+#ro-roll { grid-column: span 9; order: 4; cursor: pointer; }
 #ro-roll dt, #ro-roll #c-roll { color: var(--on); }
-.ro:has(#c-periods) { grid-column: span 15; order: 3; }
+.ro:has(#c-periods) { grid-column: span 15; order: 4; }
+#ro-roll, .ro:has(#c-periods) { border-bottom: 0; padding-bottom: 1px; }
 @container (max-width: 280px) {
   #ro-roll, .ro:has(#c-periods) { flex-direction: column; gap: 0; }
 }

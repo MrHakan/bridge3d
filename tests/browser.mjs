@@ -3005,6 +3005,24 @@ try {
     await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(99); for (let i = 0; i < 300 && !s.result; i++) s.step(); });
     await page.waitForFunction(() => document.querySelector('#c-squat').textContent.endsWith(' m'), null, { timeout: T(10000) });
     assert.match(await page.textContent('#c-draft'), /^\d+\.\d\/\d+\.\d m$/);
+    // Every row of the readouts runs the panel's full width (a readout added on a span that does not add up
+    // to 24 columns pushes the rest off their rows), at the panel's own width and a narrow and a wide one.
+    for (const width of ['', '260px', '935px']) {
+      const ragged = await page.evaluate((width) => {
+        const dl = document.querySelector('.readouts');
+        dl.style.width = width;
+        const right = dl.getBoundingClientRect().right - parseFloat(getComputedStyle(dl).paddingRight);
+        const rows = new Map();
+        for (const ro of dl.querySelectorAll('.ro')) {
+          const r = ro.getBoundingClientRect();
+          const top = Math.round(r.top);
+          rows.set(top, [...(rows.get(top) ?? []), { dt: ro.querySelector('dt').textContent.trim(), right: r.right }]);
+        }
+        dl.style.width = '';
+        return [...rows.values()].filter((row) => right - Math.max(...row.map((x) => x.right)) > 2).map((row) => row.map((x) => x.dt).join(' + '));
+      }, width);
+      assert.deepEqual(ragged, [], `readout rows short of the panel's width ${width || 'as laid out'}`);
+    }
     await page.click('#btn-condition');
     await page.waitForSelector('#condition[open]');
     const stats = await page.textContent('#condition-stats');
