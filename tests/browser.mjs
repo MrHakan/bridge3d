@@ -3791,6 +3791,7 @@ try {
     await shot(page, 'celestial-chart-table.png');
   });
 
+  group = 3;
   await step('coastal navigation: the GNSS lost, a running fix, cross bearings and a radar bearing and range, plotted on the ECDIS', async () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     try {
@@ -3875,6 +3876,7 @@ try {
     await shot(page, 'coastal-night.png');
     } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
   });
+  group = 4;
 
   await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {
     const size = page.viewportSize();
