@@ -168,7 +168,7 @@ are lengthened to 30 m, their height kept.
 | X | Midships (takes over in hand steering) |
 | H N P | Hand steering, non-follow-up, autopilot |
 | ↑ ↓ or W S | Engine telegraph |
-| T | Take the bearing of the window's centre |
+| T | Take the bearing of the window's centre (in the coastal navigation drill, a bearing to name and fix by) |
 | F1 or ? | Keys sheet |
 | Space | Pause |
 | [ ] | Time warp ×1 – ×16 (×72 in the tropical cyclone drill) |
@@ -978,6 +978,37 @@ forecast errors are the 1980s', now over 60% smaller, so the rule over-warns (Ma
 2016); G. J. Holland (1980), *An Analytic Model of the Wind and Pressure Profiles in Hurricanes*; the
 StormR package's model notes for the inflow angle and Chen's (1994) forward-speed taper. The storms,
 their tracks and their warnings are the exercise's, not observations or forecasts.
+
+## Coastal navigation
+
+Choose **Coastal navigation: Fix her** in the setup (or `&coastal=drill` in a link; solo, in Istanbul,
+Çanakkale, Gibraltar or Singapore, where charted lights and landmarks are in sight from the start). The
+GNSS is lost and her DR is two to five cables out: the ECDIS runs on dead reckoning. Fix her by the
+charted marks round her, at least every 6 minutes.
+
+![A running fix and a fix by three bearings and a radar bearing and range, plotted on the ECDIS](docs/readme/coastal-fix.webp)
+
+- **Bearings.** **T** takes the bearing of the 3D window's centre; **EBL** takes the radar's EBL (°T).
+  Without the 3D window, pick an object in sight by name and take its **Bearing**.
+- **Ranges.** **VRM** takes the radar's VRM; **EBL + VRM** takes both on one echo, a fix from one
+  object. A click on the radar sets the EBL and VRM on the point.
+- **Name what you took.** Each bearing or range waits to be named from the charted objects near it (from
+  the DR). A wrong one gives a wrong line, as at sea. By day the lighthouses, towers and landmarks are seen;
+  at night only the lights, each within its charted range and the visibility.
+- **Fix.** Tick the lines for the fix. **Fix** runs any line taken earlier up to the last one's time by her
+  DR (a running fix, R FIX) and crosses them. It gives the angle of cut, the cocked hat of three or more
+  lines, and the special cases of two bearings of one object: the angle on the bow doubled (the run
+  between is her distance off at the second bearing) and bow and beam (the run is her distance off
+  abeam). **Plot on the ECDIS** draws the lines (a range as an arc, a line run up dashed) and the fix,
+  and dead reckoning goes on from it.
+
+How far each fix was from her is not shown until the debrief. The debrief checks fixes at least every
+6 minutes, an angle of cut between 30° and 150°, a cocked hat under 0.2 miles, each fix within a quarter
+of a mile of her, each object named right, and a running fix done. The running fix takes no account of the
+current, as at sea. Sources: US Army FM 55-501, *Marine Crewman's Handbook*, Chapter 6 (Piloting):
+lines of position and fixes, the 30° rule and three lines spread 60° (6-164 to 6-170), the running fix and
+its 30-minute limit (6-171 to 6-177), bow and beam bearings and doubling the angle on the bow (6-190,
+6-191). The 6-minute interval, the hat and the fix's error are the exercise's own guides.
 
 ## Identify the vessels you see
 
@@ -2018,7 +2049,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; coastal navigation, fixing her by bearings and radar ranges with the GNSS lost; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
     Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
 
 ## License

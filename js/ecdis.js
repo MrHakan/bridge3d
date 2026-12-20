@@ -1122,6 +1122,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       mob: st.chartOnly ? null : session.mob?.mark ?? null,
       celestial: st.chartOnly ? null : celestialMarks(session),
       cyclone: st.chartOnly ? null : cycloneMarks(session),
+      // Coastal navigation (js/coastal.js): its last fix and lines, already in metres.
+      coastal: st.chartOnly || !session.coastal?.on ? null : session.coastal.chart,
       anchor: st.chartOnly || !session.anchors ? null : anchorMarks(session),
       cursor: st.cursor, radar: st.overlay && !st.chartOnly ? extra.radar ?? radarImage : null,
       route: st.plan.route && !st.chartOnly ? {

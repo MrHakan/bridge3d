@@ -43,6 +43,7 @@ import { signalRows, signalsTask } from './signals.js';
 // Parallel indexing (js/pindex.js).
 import { pindexRows, pindexTask } from './pindex.js';
 import { IZMIT_NOTES } from './areas/izmit.js';
+import { coastalRows, coastalTask } from './coastal.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -156,6 +157,8 @@ export function briefing(session, ctx = {}) {
   if (session.signals?.drill) tasks.splice(1, 0, signalsTask(session.signals));
   // Parallel indexing (js/pindex.js).
   if (session.pindex?.on) tasks.splice(1, 0, pindexTask(session.pindex));
+  // Coastal navigation (js/coastal.js).
+  if (session.coastal?.on) tasks.splice(1, 0, coastalTask(session.coastal));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -484,6 +487,8 @@ export function assess(session, ctx = {}) {
   if (!session.familiarise) rows.push(...signalRows(session.signals, { over: !!session.result }));
   // Parallel indexing (js/pindex.js).
   rows.push(...pindexRows(session.pindex, { over: !!session.result }));
+  // Coastal navigation (js/coastal.js).
+  rows.push(...coastalRows(session.coastal, { over: !!session.result, time: session.time }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));

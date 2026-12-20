@@ -34,7 +34,8 @@ export const SHORT = Object.freeze({
   'identify:on': 'Identify',
   'signals:drill': 'Drill',
   // Parallel indexing (js/pindex.js).
-  'pindex:drill': 'Drill'
+  'pindex:drill': 'Drill',
+  'coastal:drill': 'Fix her'
 });
 
 /**

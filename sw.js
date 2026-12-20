@@ -98,6 +98,7 @@ const APP_SHELL = [
   './js/signals3d.js',
   // Parallel indexing.
   './js/pindex.js',
+  './js/coastal.js',
   './js/sextant3d.js',
   './js/sea-trials.js',
   './js/emergency-steering.js',

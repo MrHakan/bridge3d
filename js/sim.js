@@ -42,6 +42,8 @@ import { createIdentifyDrill, identifyMix } from './identify.js';
 import { createSignalLog, straitBends, SIGNALS_AREAS, SIGNALS_GUIDE } from './signals.js';
 // Parallel indexing (js/pindex.js): the passage plan's index lines kept on the radar with the GNSS lost.
 import { createPindexDrill, indexReferences, PINDEX_DRILL_AREAS } from './pindex.js';
+// Coastal navigation: fixing her by bearings and radar ranges (js/coastal.js).
+import { createCoastal, coastalObjects, COASTAL_AREAS } from './coastal.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { createBankWatch } from './bank.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
@@ -108,7 +110,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
 const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', izmit: 'GULF OF IZMIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
-export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off' });
+export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off', coastal: 'off' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
 export const HULL_MODELS = Object.freeze({ steering: 'Steering model: how she answers the helm, as she does on the poster', mmg: 'MMG: hull, screw and rudder forces, with drift in a turn (ships of 80 m and over)' });
@@ -307,7 +309,7 @@ export function createSession(area, opts = {}) {
     berthNote = !takes.ok ? `${berthOf.name} does not take her: ${takes.why}. No berthing drill in this run.`
       : !berthFrom ? `No way in to ${berthOf.name} with her draught. No berthing drill in this run.` : null;
   } else if (berthDrill) berthNote = `No berth on the ${area.label} chart. No berthing drill in this run.`;
-  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', identify: 'off', signals: 'off' });
+  if (berthFrom) Object.assign(o, { mob: 'off', anchor: 'off', sar: 'off', pilot: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', identify: 'off', signals: 'off', coastal: 'off' });
   // The steering gear test (js/steer-test.js): solo, and she lies stopped for it.
   const steerDrill = freePanel && o.steer === 'test' && !heli;
   // Taking over the watch (js/handover.js): solo, under way; her start is as handed over, but for the one
@@ -333,6 +335,11 @@ export function createSession(area, opts = {}) {
   // drill panel (not with the steering gear test, the compass error, the sea trials, celestial navigation,
   // emergency steering, the handover or Identify).
   const pindexDrill = freePanel && o.pindex === 'drill' && PINDEX_DRILL_AREAS.includes(area.id) && !berthFrom && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill && !signalsDrill;
+  // ── Coastal navigation (js/coastal.js): solo, in a strait with charted lights and landmarks; its panel is the
+  // run's one drill panel (not with the steering gear test, the compass error, the sea trials, celestial
+  // navigation, emergency steering, the handover or Identify).
+  const coastalDrill = freePanel && o.coastal === 'drill' && COASTAL_AREAS.includes(area.id) && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill && !signalsDrill && !pindexDrill;
+  // ── (end coastal navigation)
   const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
   const own = createOwnShip(spec, heavyweatherDrill ? { ...start, telegraph: 4 } : steerDrill || cyclone ? { ...start, telegraph: 0 } : trialsDrill ? { ...start, telegraph: TRIALS_GUIDE.ahead } : heli ? { ...start, telegraph: 2 } : handover.start(start));
   own.id = -1;
@@ -724,6 +731,17 @@ export function createSession(area, opts = {}) {
     s.faults.inject('gnssLost');
     s.onRebase.push((T) => s.pindex.rebase(T));
   }
+  // ── Coastal navigation: the GNSS lost a few minutes before the start, the ECDIS on dead reckoning from a
+  // DR a few cables out; the chart's lights and landmarks to fix her by.
+  s.coastal = createCoastal({
+    on: coastalDrill, objects: coastalDrill ? coastalObjects(area.chart) : [], night: o.daylight === 'night', utc0: s.utc0,
+    rng: mulberry32((seed ^ 0xc0a57) >>> 0), isLand: (e, n) => scenario.isLand(e, n)
+  });
+  if (s.coastal.on) {
+    s.faults.inject('gnssLost');
+    s.faults.setFix(own.e + s.coastal.drOff.de * 1852, own.n + s.coastal.drOff.dn * 1852);
+  }
+  // ── (end coastal navigation)
   // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
   const basinEgc = area.id === 'med' ? (() => {
     const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };

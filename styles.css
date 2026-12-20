@@ -9509,3 +9509,7 @@ html[data-daylight="night"] .fog-prog .mlight[data-lit] { background: #8a6a2e; c
 /* Parallel indexing (js/pindex.js): the master's question, the deviation said, and the legs done. */
 .pix-side button { flex: 1; }
 #pix-q { color: var(--text); }
+/* Coastal navigation (js/coastal.js): the lines taken, ticked for the next fix; those plotted muted. */
+.cst-list label { display: flex; gap: 6px; align-items: baseline; }
+.cst-list input { margin: 0; }
+.cst-list li[data-used="true"] { color: var(--muted); }

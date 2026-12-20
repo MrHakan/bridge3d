@@ -894,6 +894,43 @@
       <ol id="pix-list" class="compass-list"></ol>
     </div>
   </section>
+
+  <!-- Coastal navigation (js/coastal.js): with the GNSS lost, bearings and radar ranges of charted lights and
+       landmarks, each named, crossed for a fix (or run up for a running fix) and plotted on the ECDIS. -->
+  <section id="coastal" class="task-panel" aria-label="Coastal navigation" hidden>
+    <header class="task-head">
+      <h3>Coastal navigation</h3>
+      <output id="cst-clock" class="cel-utc" title="The ship's clock"></output>
+      <button type="button" data-coastal="fold" aria-expanded="true" aria-controls="cst-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="cst-body" class="task-body">
+      <p id="cst-dr" class="compass-now"></p>
+      <p class="compass-now">Bearings: T (the window's centre) or the radar's EBL. Ranges: the VRM (a click on an echo sets both).</p>
+      <div id="cst-eye-row" class="task-row" hidden>
+        <select id="cst-eye" aria-label="A charted object in sight, by name"></select>
+        <button type="button" data-coastal="eye" title="Take its bearing with the azimuth ring">Bearing</button>
+      </div>
+      <div class="task-row">
+        <button type="button" data-coastal="ebl" title="Take the radar's EBL as a bearing">EBL</button>
+        <button type="button" data-coastal="vrm" title="Take the radar's VRM as a range">VRM</button>
+        <button type="button" data-coastal="both" title="Take the radar's EBL and VRM on one object: a bearing and a range">EBL + VRM</button>
+      </div>
+      <div id="cst-ask" class="id-ask" hidden>
+        <p id="cst-of" class="compass-now"></p>
+        <select id="cst-obj" aria-label="The charted object taken"></select>
+        <div class="task-row">
+          <button type="button" data-coastal="name" class="primary" title="Name the object: its line goes on the list">Name</button>
+          <button type="button" data-coastal="discard" title="Drop this bearing or range">Drop</button>
+        </div>
+      </div>
+      <ol id="cst-list" class="compass-list cst-list" aria-live="polite"></ol>
+      <div class="task-row">
+        <button type="button" data-coastal="fix" title="Run the ticked lines up to the last one's time by her DR, and cut them">Fix</button>
+        <button type="button" data-coastal="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
+      </div>
+      <p id="cst-fix" class="compass-now" aria-live="polite"></p>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -1078,6 +1115,7 @@
         <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
         <!-- Parallel indexing (js/pindex.js): on the strait passages. -->
         <div class="setup-choice" data-solo data-pindex-only data-choice="pindex"><span class="setup-choice-label">Parallel indexing</span><select name="pindex"></select></div>
+        <div class="setup-choice" data-solo data-coastal-only data-choice="coastal"><span class="setup-choice-label">Coastal navigation</span><select name="coastal"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

@@ -78,6 +78,8 @@ import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, li
 import { SIGNALS_DRILLS, SIGNALS_AREAS, SIGNAL_MEANINGS, SIGNALS_GUIDE } from './signals.js';
 // Parallel indexing (js/pindex.js): the plan's index lines on the radar leg by leg, and the drill's panel.
 import { PINDEX_DRILLS, PINDEX_DRILL_AREAS, radarPlan, legAt, linesOf, lineWords, woWords } from './pindex.js';
+// Coastal navigation (js/coastal.js).
+import { COASTAL_DRILLS, COASTAL_AREAS, COASTAL_GUIDE, specialWords } from './coastal.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -292,6 +294,7 @@ function buildSetup() {
   f.elements.signals.innerHTML = Object.entries(SIGNALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   // Parallel indexing (js/pindex.js).
   f.elements.pindex.innerHTML = Object.entries(PINDEX_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.coastal.innerHTML = Object.entries(COASTAL_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -349,6 +352,8 @@ function buildSetup() {
     $('[data-strait-only]', f).hidden = play !== 'solo' || !SIGNALS_AREAS.includes(f.elements.area.value);
     // Parallel indexing (js/pindex.js): on the strait passages whose plans index every leg.
     $('[data-pindex-only]', f).hidden = play !== 'solo' || !PINDEX_DRILL_AREAS.includes(f.elements.area.value);
+    // Coastal navigation wants charted lights and landmarks in sight: the straits (js/coastal.js COASTAL_AREAS).
+    $('[data-coastal-only]', f).hidden = play !== 'solo' || !COASTAL_AREAS.includes(f.elements.area.value);
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -455,6 +460,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     pindex: PINDEX_DRILL_AREAS.includes(area.id) ? opts.pindex : 'off',
     // ── Gulf of Izmit: the passage (js/areas/izmit.js) ──
     passage: opts.passage,
+    coastal: opts.coastal,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -489,6 +495,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startIdentify(session);
   startSignals(session);
   startPindex(session);
+  startCoastal(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1240,6 +1247,65 @@ function bindConning() {
     if (r.call) { el.dataset.right = String(r.call.ok); $('#pix-nm').value = ''; } else delete el.dataset.right;
     paintPindex(s);
   });
+  // ── Coastal navigation (js/coastal.js): a bearing or range taken, named or dropped, picked for the fix, plotted.
+  $('#coastal').addEventListener('click', (ev) => {
+    const s = app.session, c = s?.coastal, b = ev.target.closest('[data-coastal]');
+    if (!b || !c?.on) return;
+    const what = b.dataset.coastal;
+    if (what === 'fold') {
+      const open = $('#cst-body').hidden;
+      $('#cst-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (s.result) return;
+    const r = app.radar?.state;
+    if (what === 'ebl' || what === 'vrm' || what === 'both') {
+      // The radar's EBL (true) and VRM as set: on the object's echo by a click on it, or by the wheel.
+      if ((what !== 'vrm' && !r?.ebl.on) || (what !== 'ebl' && !r?.vrm.on)) { status(`Set the radar's ${what === 'vrm' ? 'VRM' : what === 'ebl' ? 'EBL' : 'EBL and VRM'} on the object first (a click on its echo sets both)`); return; }
+      if (what === 'both') coastalTake('both', 'radar', r.ebl.bearing, r.vrm.range / NM);
+      else coastalTake(what === 'ebl' ? 'bearing' : 'range', 'radar', what === 'ebl' ? r.ebl.bearing : r.vrm.range / NM);
+    } else if (what === 'eye') {
+      const id = $('#cst-eye').value;
+      if (id === '') { status('No charted object in sight'); return; }
+      const dr = coastalDr(s), x = c.visual(Number(id), s.time, s.own, dr, s.own.heading);
+      if (x) s.record.event(s.time, 'note', `Coastal: bearing taken, ${c.words(x)}.`);
+    } else if (what === 'name') {
+      const x = c.unnamed, id = $('#cst-obj').value;
+      if (!x) return;
+      if (id === '') { status('Say which charted object it was first'); return; }
+      c.name(x, Number(id));
+      s.record.event(s.time, 'note', `Coastal: ${c.words(x)}.`);
+      status(`${c.words(x)}: on the list for the next fix`);
+    } else if (what === 'discard') c.discard(c.unnamed);
+    else if (what === 'fix') {
+      const f = c.fix();
+      cst.fix = f.why ? null : f;
+      $('#cst-fix').textContent = f.why ?? coastalFixWords(s, f);
+    } else if (what === 'plot') {
+      const f = cst.fix;
+      if (!f) { status('Work the fix first'); return; }
+      c.plot(f);
+      // The fix is for the last line's time: the DR goes on from it by her run since.
+      const now = coastalDr(s);
+      s.faults.setFix(f.e + now.e - f.dr.e, f.n + now.n - f.dr.n);
+      s.record.event(s.time, 'note', `Coastal fix ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)} plotted; DR from it.`);
+      cst.fix = null;
+      $('#cst-fix').textContent = `Plotted: ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)}. Dead reckoning goes on from it.`;
+    }
+    paintCoastal(s, true);
+  });
+  // A line ticked in or out of the next fix.
+  $('#cst-list').addEventListener('change', (ev) => {
+    const s = app.session, c = s?.coastal, box = ev.target.closest('input[data-obs]');
+    if (!box || !c?.on || s.result) return;
+    const x = c.obs[Number(box.dataset.obs)];
+    if (x) { x.use = box.checked; if (x.pair !== null && c.obs[x.pair]) c.obs[x.pair].use = box.checked; }
+    cst.fix = null;
+    paintCoastal(s, true);
+  });
+  // ── (end coastal navigation)
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
     const s = app.session, h = s?.handover, box = ev.target.closest('input[data-check]');
@@ -1537,6 +1603,8 @@ function takeBearing() {
   const text = `Bearing ${brg.toFixed(1).padStart(5, '0')}° T (${side})`;
   status(text);
   s.record.event(s.time, 'note', text, { level: 'info', id: 'bearing' });
+  // Coastal navigation: the bearing goes in the panel's list, to be named (js/coastal.js).
+  if (s.coastal?.on && !s.result) coastalTake('bearing', 'visual', brg);
   const mark = $('#bearing-mark');
   mark.classList.remove('is-taken'); void mark.offsetWidth; mark.classList.add('is-taken');
 }
@@ -2102,6 +2170,92 @@ function paintSextant(s) {
   const y = hz === null ? -1e4 : hz - off * k;
   if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
+}
+
+/* ── Coastal navigation (js/coastal.js): the panel ──────────────────────────────────────────────────── */
+
+/** The panel's state: the fix worked and not yet plotted, and what its lists were last made from. */
+const cst = { fix: null, eyeAt: -Infinity, askId: -1, listKey: '' };
+/** Her DR in metres: the ECDIS's position with the GNSS lost (js/faults.js). */
+const coastalDr = (s) => { const f = s.faults?.fix; return f ? { e: f[0], n: f[1] } : { e: s.own.e, n: s.own.n }; };
+/** A charted object as the pick lists name it: its name, and its light's character when it has both. */
+const coastalLabel = (o) => (o.chart && o.label !== `${o.chart} light` ? `${o.label} · ${o.chart}` : o.label);
+
+/** The coastal navigation panel at a run's start. */
+function startCoastal(s) {
+  const c = s.coastal, on = !!c?.on;
+  $('#coastal').hidden = !on;
+  cst.fix = null; cst.eyeAt = -Infinity; cst.askId = -1; cst.listKey = '';
+  if (!on) return;
+  $('#cst-body').hidden = false;
+  const fold = $('#coastal [data-coastal="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#cst-list').replaceChildren();
+  $('#cst-fix').textContent = '';
+  paintCoastal(s, true);
+}
+
+/** A bearing (°) or range (nm), or both (`kind` 'both': a, b), taken now: into the list, to be named. */
+function coastalTake(kind, how, a, b) {
+  const s = app.session, c = s?.coastal;
+  if (!c?.on || s.result) return;
+  const dr = coastalDr(s);
+  const x = kind === 'both' ? c.takeBoth(a, b, how, s.time, s.own, dr, s.own.heading)?.[0] : c.take(kind, how, a, s.time, s.own, dr, s.own.heading);
+  if (!x) return;
+  status(`${c.words(x)}: name the object in the coastal navigation panel`);
+  paintCoastal(s, true);
+}
+
+/** The fix worked, in words (not how far off it is: that is for the debrief). */
+function coastalFixWords(s, f) {
+  const c = s.coastal, G = COASTAL_GUIDE;
+  const cut = f.cut < G.cutMin ? ` A poor cut (under ${G.cutMin}°): take objects farther apart in bearing.` : '';
+  return `Fix ${latLonText(celPos(s, f.e, f.n))} at ${c.clock(f.at)}: ${f.lines.length} lines${f.running ? ', a running fix' : ''}, cut ${f.cut}°${f.hat !== null ? `, cocked hat ${f.hat.toFixed(2)} nm` : ''}.${f.special ? ` ${specialWords(f.special)}.` : ''}${cut} Plot it on the ECDIS.`;
+}
+
+/** The DR, the objects in sight (no 3D window), the line to name, the lines taken: a few times a second. */
+function paintCoastal(s, force = false) {
+  const c = s.coastal;
+  if (!c?.on || $('#coastal').hidden) return;
+  const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const dr = coastalDr(s), last = c.fixes.at(-1);
+  put($('#cst-clock'), c.clock(s.time));
+  const since = Math.floor((s.time - (last?.at ?? 0)) / 60);
+  put($('#cst-dr'), `DR ${latLonText(celPos(s, dr.e, dr.n))} · ${last ? `last fix ${since} min ago` : `no fix for ${since} min`}`);
+  // No 3D window: the charted objects in sight by eye, by name, every few seconds (not while the list is open).
+  const no3d = idNo3d(), row = $('#cst-eye-row'), eye = $('#cst-eye');
+  if (row.hidden === no3d) row.hidden = !no3d;
+  if (no3d && (force || s.time - cst.eyeAt >= 3) && document.activeElement !== eye) {
+    cst.eyeAt = s.time;
+    const keep = eye.value, seen = c.inSight(s.own.e, s.own.n, { visNm: s.vis?.nm ?? 10 });
+    eye.innerHTML = seen.length ? seen.map((v) => `<option value="${v.obj.id}">${esc(coastalLabel(v.obj))}</option>`).join('') : '<option value="">No charted object in sight</option>';
+    if (seen.some((v) => String(v.obj.id) === keep)) eye.value = keep;
+  }
+  // The last line taken and not named: which charted object was it?
+  const x = c.unnamed, ask = $('#cst-ask');
+  if (ask.hidden !== !x) ask.hidden = !x;
+  if (x && x.id !== cst.askId) {
+    cst.askId = x.id;
+    put($('#cst-of'), `${c.words(x)}: which charted object?`);
+    const cand = c.candidates(x, dr);
+    $('#cst-obj').innerHTML = `<option value="">Which object?</option>${cand.map((o) => `<option value="${o.id}">${esc(coastalLabel(o))}</option>`).join('')}`;
+  } else if (!x) cst.askId = -1;
+  // The lines taken (a bearing and range of one object as one), ticked for the next fix.
+  let key = '';
+  for (const y of c.obs) key += `${y.obj}${y.use ? '+' : '-'}${y.dropped ? 'x' : ''},`;
+  if (key !== cst.listKey) {
+    cst.listKey = key;
+    const list = $('#cst-list');
+    list.replaceChildren(...c.obs.filter((y) => !y.dropped && y.obj !== null && !(y.kind === 'range' && y.pair !== null)).map((y) => {
+      const li = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox'; box.dataset.obs = String(y.id); box.checked = y.use;
+      label.append(box, ` ${c.words(y)}`);
+      li.append(label);
+      li.dataset.used = String(!y.use);
+      return li;
+    }));
+  }
 }
 
 /** The wheelhouse poster (js/poster-view.js) for her ship; the run pauses while it is open, as for her condition. */
@@ -3593,6 +3747,8 @@ function frame() {
   if (readoutClock <= 0 && s.signals) paintSignals(s);
   // Parallel indexing: the plan's lines on the radar leg by leg, and the drill's panel (js/pindex.js).
   if (readoutClock <= 0) { pindexTick(s); if (s.pindex?.on) paintPindex(s); }
+  // The coastal navigation panel: the DR, the objects in sight, the lines taken (js/coastal.js).
+  if (readoutClock <= 0 && s.coastal?.on) paintCoastal(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -3631,7 +3787,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals', 'pindex']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'coastal', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals', 'pindex']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3644,6 +3800,7 @@ function linkOptions(params, area) {
     if (name === 'cyclone' && v !== 'off' && area !== 'ocean') { ignored.push(`cyclone=${v}`); continue; }
     if (name === 'signals' && v !== 'off' && !SIGNALS_AREAS.includes(area)) { ignored.push(`signals=${v}`); continue; }
     if (name === 'pindex' && v !== 'off' && !PINDEX_DRILL_AREAS.includes(area)) { ignored.push(`pindex=${v}`); continue; }
+    if (name === 'coastal' && v !== 'off' && !COASTAL_AREAS.includes(area)) { ignored.push(`coastal=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
