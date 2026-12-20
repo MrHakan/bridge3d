@@ -58,7 +58,12 @@ function muster({ seed = 41 } = {}) {
     }
   };
   /** The wire flushed until the hashes the host works out (a reload's proof) are done. */
-  x.settle = async () => { for (let i = 0; i < 6; i++) { hub.flush(); await new Promise((r) => setImmediate(r)); } };
+  // Delivers the queue and lets the host's key hashing (WebCrypto, async) finish, until `done()`: a fixed
+  // count of turns was not always enough on a busy machine (as tests/net-life.test.mjs found on CI).
+  x.settle = async (done = () => false, tries = 200) => {
+    for (let i = 0; i < tries && !done(); i++) { hub.flush(); await new Promise((r) => setTimeout(r, 0)); }
+    hub.flush();
+  };
   x.row = (name) => x.seats.find((r) => r.name === name);
   return x;
 }
@@ -304,11 +309,11 @@ test('sent out of the exercise: told why, back to her set-up, and kept out until
   assert.equal(a2.refused, OUT_TEXT);
   // A reload under another netplay name, proving her rejoin key: no place either (as master or crew).
   const a3 = x.join('a3', { name: 'SEA CAT', ...keys(ka.key) });
-  await x.settle();
+  await x.settle(() => a3.refused !== null);
   x.run(0.5);
   assert.equal(a3.refused, OUT_TEXT);
   const o2 = x.join('o2', { name: 'GULF', crew: 'oow', ...keys(ko.key) });
-  await x.settle();
+  await x.settle(() => o2.refused !== null);
   x.run(0.5);
   assert.equal(o2.refused, OUT_TEXT);
   assert.ok(!x.row('GULF').crew);
@@ -317,7 +322,7 @@ test('sent out of the exercise: told why, back to her set-up, and kept out until
   a2.link.leave(); a3.link.leave();
   x.hub.flush();
   const a4 = x.join('a3', { name: 'SEA CAT', ...keys(ka.key) });
-  await x.settle();
+  await x.settle(() => !!a4.st.seat);
   x.run(1);
   assert.equal(a4.refused, null);
   assert.equal(a4.st.seat?.name, 'SEA CAT');
