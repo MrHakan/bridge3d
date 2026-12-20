@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea, AREA_LIST } from '../js/areas/areas.js';
 import {
-  SUEZ_PASSAGES, SUEZ_NOTES, CANAL_RULES, CONVOY_GUIDE, KMH, suezPassageId, canalSpeedKmh, canalRows, timetableMeetings
+  SUEZ_PASSAGES, SUEZ_NOTES, CANAL_RULES, CONVOY_GUIDE, KMH, suezPassageId, canalSpeedKmh, canalRows, timetableMeetings, CANAL_TARGET_GUIDE
 } from '../js/areas/suez.js';
+import { TARGET_GUIDE, isDangerous } from '../js/targets.js';
 import { canalAt, sectionDepth } from '../js/canal.js';
 import { createSession, airDraught } from '../js/sim.js';
 import { laneRoute, checkRoute } from '../js/route.js';
@@ -282,4 +283,30 @@ test('her speed over the limit and her place lost are marked so', () => {
   const rows = Object.fromEntries(canalRows(s.canal).map((r) => [r.id, r]));
   assert.equal(rows['canal-speed'].pass, false, rows['canal-speed'].value);
   assert.equal(rows['canal-spacing'].pass, false, rows['canal-spacing'].value);
+});
+
+test('the target alarm in the canal: its own guide between the ends, the sea\'s off them; quiet through a transit', () => {
+  // At the Port Said anchorage she is at sea; on the bridge transit she starts in the canal.
+  const sea = createSession(suez, { seed: 4, passage: 'southbound' });
+  for (let i = 0; i < 8; i++) sea.step();
+  assert.equal(sea.targetGuide(), TARGET_GUIDE);
+  for (const id of ['bridge', 'newchannel']) {
+    const s = createSession(suez, { seed: 4, passage: id });
+    let samples = 0, canal = 0, open = 0;
+    sail(s, 30, (q) => {
+      assert.equal(q.targetGuide(), CANAL_TARGET_GUIDE, id);
+      samples++;
+      const ts = q.sensorTargets().filter((a) => !a.lost);
+      if (ts.some((a) => a.dangerous)) canal++;
+      // The same targets judged on the open sea's guide.
+      if (ts.some((a) => isDangerous(a, TARGET_GUIDE))) open++;
+      // Each flag agrees with the canal's guide.
+      for (const a of ts) assert.equal(a.dangerous, isDangerous(a, CANAL_TARGET_GUIDE), `${id}: ${a.id}`);
+    });
+    // The other convoy in its channel and the ferries at their landings keep the sea's alarm on for a
+    // good part of the run; the canal's is on for a few minutes at most.
+    assert.ok(open / samples > 0.25, `${id}: sea guide ${(100 * open / samples).toFixed(0)}%`);
+    assert.ok(canal / samples < 0.1, `${id}: canal guide ${(100 * canal / samples).toFixed(0)}%`);
+  }
+  assert.ok(SUEZ_NOTES.some((t) => t.includes(`CPA ${CANAL_TARGET_GUIDE.cpaNm} NM within ${CANAL_TARGET_GUIDE.tcpaMin} min`)));
 });

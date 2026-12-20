@@ -242,6 +242,10 @@ after squat and heel), less a wave allowance for the sea state. The limits (CPA 
 narrowed where the lane is tight, look-ahead 3 min, wheel-over 60 s, off
 heading 10° for 20 s) are this
 exercise's guides, not figures from COLREG, IMO or a type-approval standard.
+In the Suez Canal and its lakes the target alarm's guide is CPA 0.05 NM within 3 min: the
+other convoy in its own channel and the ferries held at their landings pass
+well inside 0.5 NM by design, and would keep the alarm on through most of a
+transit. Back at sea off either end it is 0.5 NM within 12 min again.
 
 ## Restricted visibility
 

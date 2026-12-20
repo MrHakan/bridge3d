@@ -2957,10 +2957,11 @@ function trialPicture(s, targets) {
   const own = { e: now.e, n: now.n, ve: Math.sin(c) * now.sog, vn: Math.cos(c) * now.sog };
   const trial = { course: T.course, speed: T.speed * KN, delay: T.delayMin * 60 };
   let danger = 0;
+  const tg = s.targetGuide?.() ?? GUIDE;
   const list = targets.map((t) => {
     if ((t.kind === 'tt' && t.state === 'acquiring') || t.state === 'lost') return t;
-    const a = trialApproach(own, trial, t);
-    const dangerous = isDangerous(a);   // within the guide's TCPA window, on either leg
+    const a = trialApproach(own, trial, t, { horizon: tg.tcpaMin * 60 });
+    const dangerous = isDangerous(a, tg);   // within the guide's TCPA window, on either leg
     if (dangerous) danger++;
     return { ...t, dangerous, trialCpa: a.cpa, trialTcpa: a.tcpa };
   });
@@ -3109,11 +3110,13 @@ function conditions(session, targets) {
   }
   // Targets from the sensors (AIS and radar tracks), as IEC 62388 alerts on them: a dangerous
   // target is an alarm, a lost tracked or activated target a warning.
+  // The guide the targets were judged on: the canal's inside the Suez Canal (sim.js), else the exercise's.
+  const tg = session.targetGuide?.() ?? GUIDE;
   for (const t of targets) {
     const name = targetName(t);
     if (t.dangerous) {
       // Category A (MSC.302(87)): acknowledged where the target is shown, the radar or the ECDIS.
-      out.push({ id: `cpa-${t.id}`, level: 'alarm', category: 'A', source: 'target', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${GUIDE.cpaNm} NM / ${GUIDE.tcpaMin} min)` });
+      out.push({ id: `cpa-${t.id}`, level: 'alarm', category: 'A', source: 'target', text: `Dangerous target ${name}: CPA ${(t.cpa / NM).toFixed(2)} NM in ${(t.tcpa / 60).toFixed(1)} min, brg ${pad3(t.bearing)}° (guide ${tg.cpaNm} NM / ${tg.tcpaMin} min)` });
     }
     // An automatically acquired target is announced until acknowledged (its symbol flashes meanwhile).
     // The alert follows the track, also once it is shown as the AIS target it is paired with.
