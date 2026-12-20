@@ -427,6 +427,71 @@ const ZHOUSHAN = {
   notice: 'Coastline and aids from OpenStreetMap; depths from GEBCO, approximate. The coastal route and its lanes are the exercise\'s, not charted; the collision warning zones as China MSA publishes them. Not for navigation.'
 };
 
+/* ── Gulf of Izmit (EMODnet depths, no scheme) ───────────────────────────── */
+
+/** Degrees, minutes and seconds (north and east) to decimal degrees. */
+const dms = (d, m, s = 0) => d + m / 60 + s / 3600;
+
+/**
+ * The Gulf of Izmit from the Sea of Marmara off Tuzla and Yalova, through the Dil narrows under the
+ * Osmangazi Bridge, to the head of the gulf at Izmit. EMODnet's DTM covers it all at its finest
+ * (1/16′, about 115 m), so its depths are used throughout. No traffic separation scheme is charted
+ * here (OpenStreetMap has none, nor does the ports regulation): the axis is only the gulf's
+ * mid-line, for the exercise's current and scenery, and lays no lanes.
+ */
+const IZMIT = {
+  id: 'izmit', label: 'Gulf of Izmit',
+  origin: { lat: 40.73, lon: 29.58 },
+  // Inside the fetched box (40.62–40.84 N, 29.20–29.96 E), where the coastline is whole.
+  bounds: { e0: -31800, e1: 31800, n0: -12000, n1: 12000 },
+  axisDepth: () => 60,
+  outside: () => true,
+  wide: true,
+  // The Samanlı hills south of the gulf: EMODnet's land heights reach 1049 m in the box.
+  landMax: 1000,
+  // The gulf's deepest water, west to east: the Marmara off Tuzla, the entrance off Yelkenkaya
+  // Burnu, the Dil narrows under the bridge, the Hereke–Karamürsel basin, off Yarımca and Derince,
+  // and the inner basin off Izmit.
+  axisLine: [[40.733, 29.215], [40.732, 29.30], [40.733, 29.36], [40.725, 29.42], [40.735, 29.46], [40.752, 29.49],
+    [40.7545, 29.515], [40.745, 29.54], [40.728, 29.58], [40.728, 29.65], [40.733, 29.71], [40.733, 29.77],
+    [40.737, 29.84], [40.739, 29.90]],
+  axisSmoothW: 6,
+  // EMODnet's depths, with the shore taper only within 400 m of the coast (the gulf's slopes are steep).
+  shoreTaperM: 400,
+  // Osman Gazi Bridge: main span 1550 m, side spans 566 m, towers 252 m high, clearance 64 m under
+  // the deck (Wikipedia, "Osman Gazi Bridge", after its builders' figures); both towers stand in
+  // the water. OpenStreetMap charts the deck's outline (way 451782650).
+  bridges: { 'Osmangazi Köprüsü': { clearance: 64, mainSpan: 1550, towerTop: 252, sideSpan: 566 } },
+  // The anchorages of the ports regulation (Limanlar Yönetmeliği, RG 31.10.2012 No. 28453, Ek-1),
+  // Kocaeli's Hereke and Yarımca and the fuel barges' as amended (RG 24.9.2019 No. 30898), and
+  // Yalova's Nos. 1 and 2 as amended then. (OpenStreetMap has Hereke's and Yarımca's as relations,
+  // which the pipeline leaves out.) Eskihisar's, a line and the shore north of it, is not drawn.
+  anchorages: [
+    { name: 'Izmit anchorage', ring: [[dms(40, 45), dms(29, 52, 48)], [dms(40, 44), dms(29, 52, 48)], [dms(40, 44), dms(29, 55)], [dms(40, 45), dms(29, 55)]],
+      source: 'Non-dangerous cargo (Limanlar Yönetmeliği Ek-1, Kocaeli)' },
+    { name: 'Yarımca anchorage', ring: [[dms(40, 46, 27), dms(29, 39, 30)], [dms(40, 45, 14), dms(29, 39, 30)], [dms(40, 45, 2), dms(29, 41, 30)], [dms(40, 46, 19), dms(29, 41, 30)]],
+      source: 'Dangerous cargo, quarantine (Limanlar Yönetmeliği Ek-1, Kocaeli, as amended 2019)' },
+    { name: 'Hereke anchorage', ring: [[dms(40, 46, 22), dms(29, 37, 11)], [dms(40, 45, 25), dms(29, 37, 11)], [dms(40, 45, 14), dms(29, 39, 30)], [dms(40, 46, 16), dms(29, 39, 30)]],
+      source: 'Non-dangerous cargo (Limanlar Yönetmeliği Ek-1, Kocaeli, as amended 2019)' },
+    { name: 'Fuel barges anchorage', ring: [[dms(40, 46, 41.25), dms(29, 37, 46)], [dms(40, 46, 20.5), dms(29, 37, 46)], [dms(40, 46, 16), dms(29, 39, 30)], [dms(40, 46, 40), dms(29, 39, 30)]],
+      source: 'Fuel barges (Limanlar Yönetmeliği Ek-1, Kocaeli, as amended 2019)' },
+    { name: 'Yalova anchorage No. 1', ring: [[dms(40, 42, 5), dms(29, 20, 7)], [dms(40, 40, 53), dms(29, 20, 13)], [dms(40, 40, 30), dms(29, 18, 24)], [dms(40, 41, 30), dms(29, 18, 24)]],
+      source: 'Non-dangerous cargo, naval (Limanlar Yönetmeliği Ek-1, Yalova, as amended 2019)' },
+    { name: 'Yalova anchorage No. 2', ring: [[dms(40, 42, 36), dms(29, 21, 53)], [dms(40, 41, 43), dms(29, 21, 47)], [dms(40, 41, 0), dms(29, 20, 30)], [dms(40, 40, 53), dms(29, 20, 13)], [dms(40, 42, 5), dms(29, 20, 7)]],
+      source: 'Dangerous cargo, quarantine, gas-freeing (Limanlar Yönetmeliği Ek-1, Yalova, as amended 2019)' }
+  ],
+  // The pilot boarding and landing places of Yalova's port authority at the gulf's entrance (Ek-1).
+  pilots: [
+    { name: 'Pilot boarding (Yalova)', at: [dms(40, 43, 24), dms(29, 21, 24)] },
+    { name: 'Pilot landing (Yalova)', at: [dms(40, 44, 24), dms(29, 21, 24)] }
+  ],
+  gridFactor: 3, soundCell: 600, contourTol: 10,
+  // Class B transponders and the local craft are Turkish (MID 271).
+  mid: 271,
+  depthNote: 'Depths are EMODnet\'s throughout, with a taper within 400 m of the shore where its cells read too shallow.',
+  notice: 'Coastline and aids from OpenStreetMap; depths from EMODnet, approximate; anchorages and pilot places from the ports regulation. No traffic separation scheme is charted here; the traffic\'s tracks are the exercise\'s. Not for navigation.'
+};
+
 /**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
  * south to north): the axis is the separation line (a line, as in the real scheme inside the
@@ -980,7 +1045,16 @@ function buildStrait(src, cfg) {
     tss.lanes = [...main, ...tss.lanes.filter((l) => l.direction === 'local').map(({ direction, line }) => ({ direction, line }))];
   }
   if (cfg.laneNames) for (const l of tss.lanes) if (cfg.laneNames[l.direction]) l.bound = cfg.laneNames[l.direction];
-  for (const a of cfg.anchorages ?? []) anchorages.push({ name: a.name, ring: a.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round), info: a.info, exercise: true });
+  // The exercise's own anchorages, or (with `source`) those a regulation publishes.
+  for (const a of cfg.anchorages ?? []) {
+    const ring = a.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round);
+    anchorages.push(a.source ? { name: a.name, ring, info: a.source } : { name: a.name, ring, info: a.info, exercise: true });
+  }
+  // Pilot places a regulation publishes, where OpenStreetMap has none.
+  for (const p of cfg.pilots ?? []) {
+    const [e, n] = P.toEN(...p.at).map(Math.round);
+    if (inside([e, n])) objects.pilots.push({ name: p.name, e, n });
+  }
   // Caution areas the exercise charts from a published notice (CTNARE).
   const cautions = (cfg.cautions ?? []).map((c) => {
     if (!c.circle) return { name: c.name, ring: c.ring.flatMap(([lat, lon]) => P.toEN(lat, lon)).map(Math.round) };
@@ -1021,7 +1095,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan'];
+  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit'];
   if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
     throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
@@ -1032,6 +1106,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (id === 'dover') buildStrait(srcAt >= 0 ? src : `${src}-dover`, DOVER);
     else if (id === 'singapore') buildStrait(srcAt >= 0 ? src : `${src}-singapore`, SINGAPORE);
     else if (id === 'zhoushan') buildStrait(srcAt >= 0 ? src : `${src}-zhoushan`, ZHOUSHAN);
+    else if (id === 'izmit') buildStrait(srcAt >= 0 ? src : `${src}-izmit`, IZMIT);
     else throw new Error(`Unknown area ${id}`);
   }
 }

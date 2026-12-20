@@ -52,6 +52,11 @@ export const CHOICE_ICONS = Object.freeze({
   'mode:assessment': '<rect x="6" y="4.5" width="12" height="16" rx="1.5"/><path d="M9.5 4.5v-1h5v1"/><path d="M9 13l2 2 4-4.5"/>',
   'mob:drill': '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4.5v4M12 15.5v4M4.5 12h4M15.5 12h4"/>',
   'dwr:drill': '<path d="M4 3v18M20 3v18" stroke-dasharray="3 3"/><path d="M12 20V4m-4 5 4-5 4 5"/>',
+  // ── Gulf of Izmit passages: under a suspension bridge in, out, or a free start ──
+  'passage:inbound': '<path d="M7 4v11M17 4v11M3 11h18M7 4q5 7 10 0"/><path d="M3 19h16m-3-3 3 3-3 3"/>',
+  'passage:outbound': '<path d="M7 4v11M17 4v11M3 11h18M7 4q5 7 10 0"/><path d="M21 19H5m3-3-3 3 3 3"/>',
+  'passage:free': '<circle cx="12" cy="12" r="8"/><path d="M12 7l3 8-3-1.8L9 15z"/>',
+  // ── end Gulf of Izmit ──
   // The search and rescue drill's three: a liferaft under its canopy, a person in a lifejacket in the sea, a small boat.
   'sar:raft': '<path d="M3.5 16.5h17"/><path d="M5.5 16.5a6.5 6 0 0 1 13 0"/><path d="M12 10.5V6.5"/><circle class="f" cx="12" cy="5.5" r="1.2"/>',
   'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',
@@ -69,9 +74,23 @@ export const CHOICE_ICONS = Object.freeze({
   'handover:on': '<circle cx="7" cy="6" r="2.5"/><circle cx="17" cy="6" r="2.5"/><path d="M3 20v-5a4 4 0 0 1 8 0v5"/><path d="M13 20v-5a4 4 0 0 1 8 0v5"/><path d="M10 12h4v4h-4z"/>',
   // The compass error by the sun: the sun over a compass card's lubber line.
   'compass:sun': '<circle cx="12" cy="14" r="7"/><path d="M12 7v3M12 18v3M5 14h3M16 14h3"/><circle cx="18" cy="5" r="2"/><path d="M18 1v1M22 5h-1M15 5h-1M18 9V8"/>',
+  // Heavy weather: a breaking sea, wind over it and a ship rolling to starboard.
+  'sea:very-rough': '<path d="M2 13Q8 1 15 9Q10 8 11 13T22 13M2 19q5-4 10 0t10 0"/>',
+  'sea:high': '<path d="M1 4h12q4 0 3-3M7 7h15M2 17Q9 6 16 12Q10 11 12 16T22 16M2 21q5-4 10 0t10 0"/>',
+  'heavyweather:drill': '<path d="m3 9 18 6-5 4-10-3zM9 11l2-6 6 2-2 6M2 21q5-3 10 0t10 0"/>',
+  // The two circulations, seen from above.
+  'cyclone:atlantic': '<circle cx="12" cy="12" r="3"/><path d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
+  'cyclone:pacific': '<circle cx="12" cy="12" r="3"/><path transform="translate(24 0) scale(-1 1)" d="M3 14a9 9 0 0 0 17-5C18 4 7 6 7 12M21 10A9 9 0 0 0 4 15c2 5 13 3 13-3"/>',
+  // The compass error by amplitude: the sun half risen over the sea horizon, its bearing line; by Polaris: the
+  // Pole Star over the compass card's north.
+  'compass:amplitude': '<path d="M2 16h20"/><path d="M7 16a5 5 0 0 1 10 0"/><path d="M12 7v2M5.5 9.5l1.4 1.4M18.5 9.5l-1.4 1.4"/><path d="M12 16l-6 6"/>',
+  'compass:polaris': '<circle cx="12" cy="15" r="7"/><path d="M12 8v4M12 18v3M5 15h3M16 15h3"/><path d="M12 0.5v5M9.5 3h5M10.2 1.2l3.6 3.6M13.8 1.2l-3.6 3.6"/>',
   // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
   'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
   'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',
+  // Fire and flooding.
+  'emergency:fire': '<path d="M11 2c3 7-6 7-3 12l-4-3c-2 7 3 11 8 11 8 0 11-8 5-15l-1 5c0-5-2-8-5-10zM10 21q-2-3 2-7 4 4 2 7"/>',
+  'emergency:flooding': '<path d="M3 6h18l-3 8H6zM12 6v7M2 17q3-3 6 0t6 0 6 0M2 21q3-3 6 0t6 0 6 0"/>',
   // Sea trials: a ship's track round a turning circle from a straight approach.
   'trials:on': '<path d="M12 21v-7a5 5 0 1 1 5 5h-2"/><path d="M15 17l-2 2 2 2"/><circle class="f" cx="12" cy="21" r="1"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',
@@ -81,5 +100,11 @@ export const CHOICE_ICONS = Object.freeze({
   'dsc:position': '<circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle class="f" cx="12" cy="12" r="1.3"/>',
   'vts:reports': '<path d="M12 9v11M8.5 20h7"/><path d="M9 6a4 4 0 0 1 6 0M6.5 3.5a7.5 7.5 0 0 1 11 0"/><circle class="f" cx="12" cy="8.5" r="1.2"/><path d="M4 14.5h4M16 14.5h4" stroke-dasharray="1.5 1.5"/>',
   // Identifying the vessels seen: binoculars, and two lights in a vertical line over them.
-  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>'
+  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>',
+  // Manoeuvring and warning signals: a whistle on its mast, its blasts going out (prolonged, short).
+  'signals:drill': '<path d="M12 21V11"/><path d="M9 11h6l-1-3h-4z"/><path d="M17 6h4M17 9.5h2M3 6h4M5 9.5h2"/>',
+  // Parallel indexing (js/pindex.js): the PPI's ring, an echo on a dashed index line, the wheel-over bar.
+  'pindex:drill': '<circle cx="12" cy="12" r="9"/><path d="M15.5 3.8v16.4" stroke-dasharray="2 1.6"/><path d="M13.3 8h4.4"/><circle class="f" cx="15.5" cy="14" r="1.4"/><circle class="f" cx="12" cy="12" r=".9"/>',
+  // Coastal navigation: a lighthouse on the shore, and two position lines crossing at the fix (a circle).
+  'coastal:drill': '<path d="M4 21l1.5-10h3L10 21"/><path d="M4.5 11h5M5.5 8h3"/><path d="M7 8V6"/><path d="M12 9l10 8M22 9l-10 8"/><circle cx="17" cy="13" r="2.2"/>'
 });

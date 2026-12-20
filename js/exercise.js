@@ -33,10 +33,18 @@ import { sounderRows, SOUNDER_GUIDE } from './sounder.js';
 import { steerTestRows, steerTestTask } from './steer-test.js';
 import { handoverRows, handoverTask } from './handover.js';
 import { compassRows, compassTask } from './compass-error.js';
+import { heavyRows, HEAVY_TASK } from './heavy-weather.js';
 import { celestialRows, celestialTask } from './celestial-drill.js';
+import { emergencyRows, emergencyTask } from './emergency.js';
+import { cycloneRows, degrees } from './cyclone.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
 import { identifyRows, identifyTask } from './identify.js';
+import { signalRows, signalsTask } from './signals.js';
+// Parallel indexing (js/pindex.js).
+import { pindexRows, pindexTask } from './pindex.js';
+import { IZMIT_NOTES } from './areas/izmit.js';
+import { coastalRows, coastalTask } from './coastal.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -108,7 +116,9 @@ export const CRITERIA = Object.freeze([
 export function briefing(session, ctx = {}) {
   const { area, keel: c, options: o } = session;
   const mode = MODES[ctx.mode] ? ctx.mode : 'training';
-  const objective = session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
+  const objective = session.cyclone ? `${session.cyclone.title}: keep clear of the 34 kt winds. Do not cross ahead of the storm.`
+    : session.emergency?.on ? `Keep the ship safe while dealing with ${session.emergency.fire ? 'an engine room fire' : 'flooding after contact'}.`
+    : session.heli ? 'A casualty needs a MEDEVAC. Meet Rescue 01 and hold steady for the winch.'
     : session.berthing ? `${area.label}: ${session.berthing.objective()}` : area.scenario.objective ?? `${area.label}: complete the passage.`;
   const tasks = [
     'Plan before you start: check the route, the depths against your draught, and the traffic picture.',
@@ -123,6 +133,10 @@ export function briefing(session, ctx = {}) {
   else if (session.weather?.rain > 0) tasks.splice(2, 0, `Rain: a ship beyond about ${Math.round(session.vis.nm)} nm is not in sight, and Rule 19 applies to her until she is seen. No fog signals are asked for.`);
   if (o.ais === 'none') tasks.splice(1, 1, 'No AIS in this exercise: acquire echoes on the radar to get their CPA and TCPA.');
   if (session.dwr) tasks.unshift(CBD_TASK, 'Watch for the ferry, the trawl astern of the fishing vessel, the tug and her tow and a sailing yacht. Rules 10(i) and (j) do not relieve you of action to avoid collision (Rules 2, 8 and 17). In fog, sound one prolonged and two short blasts, even when stopped (Rule 35(c)).');
+  // ── Gulf of Izmit: the exercise's own notes on what the chart does not carry (js/areas/izmit.js) ──
+  if (area.id === 'izmit') tasks.push(...IZMIT_NOTES);
+  if (session.izmitBridge) tasks.unshift(session.izmitBridge);
+  // ── end Gulf of Izmit ──
   const berth = session.anchorBerth;
   if (berth) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
@@ -132,10 +146,22 @@ export function briefing(session, ctx = {}) {
   if (session.steerTest?.drill) tasks.splice(1, 0, steerTestTask(session.steerTest));
   if (session.handover?.drill) tasks.unshift(handoverTask(session.handover));
   if (session.compass?.drill) tasks.splice(1, 0, compassTask(session.compass));
+  if (session.heavyweather?.drill) tasks.unshift(HEAVY_TASK);
   if (session.celestial?.on) tasks.splice(1, 0, celestialTask(session.celestial));
+  if (session.emergency?.on) tasks.splice(1, 0, emergencyTask(session.emergency));
   if (session.trials?.drill) tasks.splice(1, 0, seaTrialsTask(session.trials));
   if (session.emsteer?.drill) tasks.splice(1, 0, emsteerTask(session.emsteer));
   if (session.identify?.on) tasks.splice(1, 0, identifyTask(session.identify));
+  if (session.cyclone) tasks.splice(0, 4,
+    'She lies stopped. From the change of true wind in the last three hours, name the semicircle and estimate the bearing of the centre at relief.',
+    'Read the six-hourly SafetyNET warnings. Plot each on the ECDIS. Compare the glass with normal for the hour; watch the swell and sky.',
+    'Act early at the best speed practicable. Follow the wind round. Use heading control and up to ×72 between observations: 30 hours take 25 minutes.');
+  // Manoeuvring and warning signals (js/signals.js): the drill's task; her own signals are not reminded.
+  if (session.signals?.drill) tasks.splice(1, 0, signalsTask(session.signals));
+  // Parallel indexing (js/pindex.js).
+  if (session.pindex?.on) tasks.splice(1, 0, pindexTask(session.pindex));
+  // Coastal navigation (js/coastal.js).
+  if (session.coastal?.on) tasks.splice(1, 0, coastalTask(session.coastal));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -162,7 +188,15 @@ export function briefing(session, ctx = {}) {
   if (ntx?.drill) {
     tasks.splice(1, 0, `Keep the NAVTEX watch at the GMDSS station (6): the receiver holds the messages of the last broadcast, and more come in on receipt. Read them and act on them: a hazard reported on her passage is passed ${NAVTEX_GUIDE.clearM} m or more off, and a SAR message's alarm answered within ${NAVTEX_GUIDE.sarReadS / 60} minutes.`);
   }
-  const criteria = CRITERIA.map((c) => c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  const criteria = CRITERIA.map((c) => c.id === 'done' && session.emergency?.on ? null : c.brief({ ...ctx, fog, fleet: !!session.fleetRules })).filter(Boolean);
+  if (session.emergency?.on) {
+    const d = session.emergency;
+    const limits = d.orders.map(([, name, seconds]) => `${name} ${seconds} s`);
+    criteria.unshift(`Exercise guide, from ${d.fire ? 'the detector alarm' : 'contact'}: ${limits.join('; ')}.`);
+  }
+  if (session.cyclone) criteria.splice(0, criteria.length,
+    'Name the semicircle, find the centre within 10° and plot the warning. The old 1-2-3 construction is for practice, not present warning-centre guidance.',
+    'Stay outside the 34 kt winds. Exercise guide for early action in open water: hold the wind on the proper bow (10–45°) or quarter (110–160°) for ten minutes at full ahead, making at least 60% of full speed.');
   if (session.heli) {
     tasks.unshift(`Open VHF for the rendezvous, checklist and report. ${HELI_LIMITS}`);
     criteria.unshift(HELI_PASS);
@@ -187,9 +221,9 @@ export function briefing(session, ctx = {}) {
     ['Visibility', session.vis.brief ?? session.vis.label],
     ['Sea', session.sea.label],
     ['Rain', session.weather?.label ?? 'None'],
-    ['Wind', windKn ? `${String(windFrom).padStart(3, '0')}° ${Math.round(windKn)} kn` : 'Calm'],
+    ['Wind', windKn ? `${degrees(windFrom)} ${Math.round(windKn)} kn` : 'Calm'],
     ...(session.tide ? [['Tide', session.tide.describe(session.tideClock.t)]] : []),
-    ['Traffic', o.density[0].toUpperCase() + o.density.slice(1)],
+    ['Traffic', session.cyclone ? 'None' : o.density[0].toUpperCase() + o.density.slice(1)],
     ['AIS', o.ais === 'none' ? 'None (radar only)' : 'Carried as required'],
     ['Water density', `${c.rho.toFixed(3)} t/m³`]
   ];
@@ -452,12 +486,21 @@ export function assess(session, ctx = {}) {
   rows.push(...steerTestRows(session.steerTest, { over: !!session.result }));
   rows.push(...handoverRows(session.handover, { over: !!session.result }));
   rows.push(...compassRows(session.compass, { over: !!session.result }));
+  rows.push(...heavyRows(session.heavyweather, { over: !!session.result }));
   rows.push(...celestialRows(session.celestial, { over: !!session.result }));
   rows.push(...seaTrialsRows(session.trials, { over: !!session.result }));
   rows.push(...emsteerRows(session.emsteer, { over: !!session.result, result: session.result }));
   rows.push(...identifyRows(session.identify, { over: !!session.result }));
+  // Rule 34: her manoeuvring and warning signals, and in the drill the signals heard (js/signals.js).
+  if (!session.familiarise) rows.push(...signalRows(session.signals, { over: !!session.result }));
+  // Parallel indexing (js/pindex.js).
+  rows.push(...pindexRows(session.pindex, { over: !!session.result }));
+  // Coastal navigation (js/coastal.js).
+  rows.push(...coastalRows(session.coastal, { over: !!session.result, time: session.time }));
+  // An emergency needing immediate help is not the GMDSS false alert drill.
+  rows.push(...emergencyRows(session.emergency, { over: !!session.result }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
-  const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
+  const genuine = !!session.emergency?.at?.distress || (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));
   rows.push(...navtexRows(session.navtex, { over: !!session.result, time: session.time }));
   rows.push(...dscRows(session.dsc, { over: !!session.result, time: session.time, genuine, satc: session.satc }));
@@ -471,6 +514,7 @@ export function assess(session, ctx = {}) {
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   if (session.dwr) rows.push(...dwrRows(session.dwr));
+  if (session.cyclone) return rows.concat(cycloneRows(session.cyclone, { over: !!session.result }));
   if (session.heli) return rows.concat(heliRows(session.heli, !!session.result));
   // A search and rescue drill's rows take the passage's place, as a man overboard's do.
   const sar = sarRows(session.sarDrill, { over: !!session.result, time: session.time });
@@ -478,6 +522,8 @@ export function assess(session, ctx = {}) {
   // A man overboard turns the run into the recovery: its rows take the passage's place.
   const mob = mobRows(session.mob, { over: !!session.result });
   if (mob.length) { rows.push(...mob); return rows; }
+  if (session.emergency?.on) return rows;
+  if (session.heavyweather?.drill) return rows;
   if (session.anchorBerth) return rows;
   // The berthing drill's rows take the passage's place.
   if (session.berthing) {
@@ -514,6 +560,13 @@ export function createCoach() {
   const given = new Set();
   const since = new Map();
   const rules = [
+    { id: 'heavyweather', when: (c) => c.heavyweather?.drill && c.heavyweather.zones && c.time > 2, text: () => HEAVY_TASK },
+    {
+      id: 'cyclone', when: (c) => c.cyclone && c.time > 1,
+      text: (c) => c.cyclone.origin.lat > 0
+        ? 'Facing the wind, look about 110° right for the centre. Veering puts her in danger: keep the wind on the starboard bow. Backing or steady: starboard quarter.'
+        : 'Facing the wind, look about 110° left for the centre. Backing puts her in danger: keep the wind on the port bow. Veering or steady: port quarter.'
+    },
     {
       id: 'cbd', when: (c) => c.sensors.aisNav === 4 && c.time > 8,
       text: () => CBD_TASK

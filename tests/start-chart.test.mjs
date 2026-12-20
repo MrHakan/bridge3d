@@ -12,12 +12,15 @@ test('the start chart frames every area, the straits where they lie and the open
   assert.deepEqual(Object.keys(L.frames).sort(), AREA_LIST.map((a) => a.id).sort());
   const inside = (r, box) => r.x >= box.x - 0.01 && r.y >= box.y - 0.01 && r.x + r.w <= box.x + box.w + 0.01 && r.y + r.h <= box.y + box.h + 0.01;
   // The straits on the overview, Istanbul north-east of Çanakkale, each big enough to click.
-  for (const id of ['istanbul', 'canakkale']) {
+  for (const id of ['istanbul', 'canakkale', 'izmit']) {
     assert.ok(inside(L.frames[id], L.overview), id);
     assert.ok(L.frames[id].w >= 24 && L.frames[id].h >= 24, `${id} ${L.frames[id].w}×${L.frames[id].h}`);
   }
   assert.ok(L.frames.istanbul.x > L.frames.canakkale.x + L.frames.canakkale.w);
   assert.ok(L.frames.istanbul.y < L.frames.canakkale.y);
+  // The Gulf of Izmit east of Istanbul's and below it, clear of it though both are stretched to a click target.
+  const iz = L.frames.izmit, ist = L.frames.istanbul;
+  assert.ok(iz.x + iz.w > ist.x + ist.w && iz.y + iz.h > ist.y + ist.h && iz.y > ist.y + ist.h, 'Izmit under Istanbul, apart');
   // The open waters in their own column, one above the other, never on the overview: the Mediterranean
   // at its own true shape over the Imazu cases.
   for (const id of ['med', 'imazu']) {
@@ -42,7 +45,7 @@ test('the start chart frames every area, the straits where they lie and the open
     const f = L.frames[id], [fw, fs, fe, fn] = previews.insets[id].frame;
     assert.ok(f.far && inside(f, L.overview), id);
     assert.ok(Math.abs(f.w / f.h - ((fe - fw) * Math.cos(((fs + fn) / 2) * Math.PI / 180)) / (fn - fs)) < 1e-9, id);
-    assert.ok(apart(f, L.frames.canakkale) && apart(f, L.frames.istanbul), id);
+    assert.ok(apart(f, L.frames.canakkale) && apart(f, L.frames.istanbul) && apart(f, L.frames.izmit), id);
     assert.ok(f.w >= 80 && f.h >= 80, `${id} ${f.w}×${f.h}`);
   }
   assert.ok(apart(g, dv) && apart(dv, sg) && apart(g, sg) && apart(zs, sg) && apart(zs, dv) && apart(zs, g));
@@ -65,8 +68,9 @@ test('the overview keeps the true shape: one scale both ways at the overview\'s 
 
 test('previews.json stays small and carries each strait\'s own coastline', () => {
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
-  assert.ok(size < 42_000, `${size} bytes`);
-  assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0);
+  // Three straits' coastlines (Istanbul, Çanakkale, the Gulf of Izmit) and the open waters' insets.
+  assert.ok(size < 48_000, `${size} bytes`);
+  assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0 && previews.straits.izmit.length > 0);
   for (const id of ['gibraltar', 'dover', 'singapore', 'zhoushan']) {
     assert.ok(previews.insets[id].land.length > 0, id);
     assert.deepEqual(previews.insets[id].lanes.map((l) => l.direction).sort(), ['north', 'south'], id);

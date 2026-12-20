@@ -20,9 +20,10 @@ const gibraltar = load('gibraltar');
 const singapore = load('singapore');
 const dover = load('dover');
 const zhoushan = load('zhoushan');
+const izmit = load('izmit');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['med', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['med', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
   assert.equal(istanbul.scenario.id, 'istanbul');
   assert.equal(canakkale.scenario.id, 'canakkale');
@@ -516,7 +517,7 @@ test('Çanakkale: the axis keeps to mid-channel, and the Aegean coast is open se
 });
 
 test('render poses stay apart from colreg3d state and stay finite', () => {
-  for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
+  for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan, izmit]) {
     const s = createSession(area, { seed: 11, density: 'heavy' });
     for (let i = 0; i < 40; i++) s.step();
     for (const ship of [s.own, ...s.traffic.ships]) {
@@ -545,7 +546,7 @@ test('a closed opening bridge stops the ship; coverage ends at the grid', () => 
   assert.equal(off.sensors().ukc, null);
 });
 
-for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan]) {
+for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan, izmit]) {
   test(`${area.id}: traffic starts afloat and clear of own ship; session steps deterministically`, () => {
     const a = createSession(area, { seed: 11, density: 'heavy' });
     const b = createSession(area, { seed: 11, density: 'heavy' });

@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.81.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.82.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.81.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.82.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -224,6 +224,8 @@
           <button type="button" data-radar="pileg" title="Parallel to the route's present leg (Shift: the next leg)">LEG</button>
           <button type="button" data-radar="piset" aria-pressed="false" title="Then click an echo, a headland's edge say: the line runs through it">SET</button>
           <button type="button" data-radar="piclr" title="Clear this line">CLR</button>
+          <!-- Parallel indexing (js/pindex.js): the passage plan's index lines, called up leg by leg. -->
+          <button type="button" data-radar="piplan" aria-pressed="false" title="The passage plan's index lines (ECDIS, Mariner's objects) for this leg and the next, each with its wheel-over mark; stepped on to the next leg at each wheel-over position">PLAN</button>
         </span>
         <div class="rctl-tune" role="group" aria-label="Receiver tuning">
           <label class="rctl-slider"><span>GAIN</span><input type="range" name="gain" min="0" max="100" step="1"></label>
@@ -362,6 +364,19 @@
           <button type="button" id="btn-whistle" class="whistle" title="Whistle: one prolonged blast (G; Shift for one short blast)">WHISTLE</button>
           <button type="button" id="btn-short" class="whistle-short" title="Whistle: one short blast (Shift+G)" aria-label="Whistle: one short blast">•</button>
           <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y), aimed where the bridge looks">LAMP</button>
+          <!-- Manoeuvring and warning signals (js/signals.js): a Rule 34 signal on the whistle, and her manoeuvring light with it. -->
+          <select id="whistle-sig" class="whistle-sig" aria-label="Sound a whistle signal (Rule 34)" title="Sound a whistle signal: Rule 34's manoeuvring and warning signals, vessels in sight of one another">
+            <option value="">SIGNAL…</option>
+            <option value="S">• starboard</option>
+            <option value="SS">• • port</option>
+            <option value="SSS">• • • astern</option>
+            <option value="PPS">▬ ▬ • overtake stbd</option>
+            <option value="PPSS">▬ ▬ • • overtake port</option>
+            <option value="PSPS">▬ • ▬ • agree</option>
+            <option value="SSSSS">• • • • • doubt</option>
+            <option value="P">▬ bend</option>
+          </select>
+          <button type="button" id="btn-mlight" class="mlight" aria-pressed="false" title="Manoeuvring light: flash it with the whistle's one, two and three short blasts and the doubt signal (Rule 34(b))">M.LT</button>
         </div>
         <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
         <div id="sound-rx" class="sound-rx" aria-label="Sound reception">
@@ -383,6 +398,8 @@
         <div class="ro"><dt>HEEL</dt><dd id="c-heel">—</dd></div>
         <div class="ro"><dt>ROT</dt><dd id="c-rot">—</dd></div>
         <div class="ro"><dt>RUDDER</dt><dd id="c-rudder">—</dd></div>
+        <div class="ro" id="ro-roll" role="button" tabindex="0" aria-controls="heavyweather" title="Open the heavy weather plot"><dt>ROLL ↗</dt><dd id="c-roll">—</dd></div>
+        <div class="ro" title="Natural roll period and interval between crests met"><dt>ROLL / ENC</dt><dd id="c-periods">—</dd></div>
         <div class="ro"><dt>WIND</dt><dd id="c-wind">—</dd></div>
       </dl>
       <div class="alerts-block">
@@ -610,7 +627,8 @@
     </div>
     <button type="button" data-handover="take" class="primary" title="Take over the watch: from now it is yours">Take over the watch</button>
   </section>
-  <!-- The compass error by the sun's azimuth (js/compass-error.js): the azimuth circle, the book, the gyro's correction. -->
+  <!-- The compass error by the sun's azimuth, its amplitude or Polaris (js/compass-error.js): the azimuth circle, the
+       standard compass, the book, the gyro's correction. -->
   <section id="compass" class="task-panel" aria-label="Compass error" hidden>
     <header class="task-head">
       <h3>Compass error</h3>
@@ -618,7 +636,12 @@
     </header>
     <div id="compass-body" class="task-body">
       <button type="button" data-compass="obs" title="Take the sun's bearing on the gyro repeater's azimuth circle; its true azimuth comes as from the almanac or the ECDIS">Sun's bearing</button>
+      <p id="compass-sky" class="compass-now" aria-live="off" hidden></p>
       <ol id="compass-obs" class="compass-list" aria-live="polite"></ol>
+      <div id="compass-mag-row" class="task-row" hidden>
+        <label class="compass-field">Standard compass error <input id="compass-mag" type="number" min="0" max="30" step="0.1" inputmode="decimal" aria-label="The standard compass error found (°)"></label>
+        <select id="compass-ew" aria-label="East or west"><option value="east">E</option><option value="west">W</option></select>
+      </div>
       <div class="task-row">
         <label class="compass-field">Error <input id="compass-err" type="number" min="0" max="10" step="0.1" inputmode="decimal" aria-label="The gyro error found (°)"></label>
         <select id="compass-hl" aria-label="High or low"><option value="high">HIGH</option><option value="low">LOW</option></select>
@@ -633,6 +656,97 @@
       <p id="compass-now" class="compass-now"></p>
     </div>
   </section>
+  <!-- Heavy weather: the ship's point and a trial course and speed. -->
+  <section id="heavyweather" class="task-panel" aria-label="Heavy weather" hidden>
+    <header class="task-head"><h3>Heavy weather</h3><span id="hw-heel"></span><button type="button" id="hw-fold" aria-expanded="true" aria-controls="hw-body">Fold</button></header>
+    <div class="task-body" id="hw-body">
+      <div class="hw-instruments">
+        <canvas id="hw-level" width="308" height="132" aria-label="Inclinometer in degrees, port and starboard"></canvas>
+        <dl class="hw-read"><dt>Natural roll</dt><dd id="hw-roll"></dd><dt>Encounter</dt><dd id="hw-enc"></dd><dt>Pitch</dt><dd id="hw-pitch"></dd></dl>
+      </div>
+      <div id="hw-sea"></div>
+      <canvas id="hw-polar" width="640" height="504" aria-label="Courses true and speeds in knots. Point to try a course and speed."></canvas>
+      <div id="hw-course"></div>
+      <div id="hw-trial">Point on the plot to try a course and speed.</div>
+      <div id="hw-key"><span>1:1 roll</span><span>Half period</span><span>Surf-riding</span><span>High waves</span></div>
+      <strong id="hw-advice"></strong>
+      <div id="hw-events"></div>
+      <small>IMO MSC.1/Circ.1228 · Roll bands ±10% for this exercise. Watch how she rides even outside the shading.</small>
+    </div>
+  </section>
+
+  <!-- The storm watch (js/cyclone-panel.js). -->
+  <section id="cyclone" class="task-panel" aria-label="Tropical cyclone" hidden>
+    <div class="task-head"><h3 id="tc-title"></h3><button type="button" id="tc-fold" aria-controls="tc-body" aria-expanded="true">Fold</button></div>
+    <div class="task-body" id="tc-body">
+      <div class="tc-line"><strong id="tc-glass"></strong><span id="tc-normal"></span></div>
+      <svg viewBox="0 0 332 84" role="img" aria-label="Barograph for the last twelve hours. Dashed line: normal for the hour.">
+        <path class="tc-grid" d="M34 9H329M34 34H329M34 59H329M34 9V59M108 9V59M182 9V59M255 9V59M329 9V59"/>
+        <text x="0" y="13" id="tc-top"></text><text x="0" y="38" id="tc-mid"></text><text x="0" y="63" id="tc-base"></text>
+        <text x="34" y="77">−12 h</text><text x="170" y="77">−6 h</text><text x="305" y="77">Now</text>
+        <path id="tc-mean"/><path id="tc-trace"/>
+      </svg>
+      <div id="tc-fall"></div>
+      <div class="tc-line"><span>True wind</span><b id="tc-wind"></b></div>
+      <div class="tc-line"><span>Swell from</span><b id="tc-swell"></b></div>
+      <div class="tc-line"><span>Sky</span><b id="tc-sky"></b></div>
+      <div class="tc-line tc-rule"><strong>At relief</strong><span id="tc-watch"></span></div>
+      <div class="task-row">
+        <select id="tc-side" aria-label="Semicircle at relief"><option value="">Semicircle…</option><option value="dangerous">Dangerous</option><option value="navigable">Navigable</option><option value="path">In the path</option></select>
+        <label class="compass-field">Centre <input type="number" min="0" max="359" id="tc-brg" placeholder="000">°T</label>
+        <button type="button" id="tc-log">Log</button>
+      </div>
+      <div id="tc-reply" role="status"></div>
+      <div class="tc-line tc-rule"><strong id="tc-warning"></strong><button type="button" id="tc-read" aria-controls="tc-message" aria-expanded="false">Read</button></div>
+      <pre id="tc-message" hidden></pre>
+      <div class="tc-line"><span id="tc-radii"></span><button type="button" id="tc-plot">Plot on ECDIS</button></div>
+      <div id="tc-status"></div>
+    </div>
+  </section>
+
+  <!-- Fire detection and damage control (js/emergency.js). -->
+  <section id="emergency" class="task-panel" aria-label="Emergency drill" hidden>
+    <header class="task-head">
+      <h3 id="em-title">Emergency</h3><output id="em-state"></output>
+      <button type="button" data-em="fold" aria-controls="em-body" aria-expanded="true">Fold</button>
+    </header>
+    <div class="task-body" id="em-body">
+      <div id="em-zones" class="em-board">
+        <span>Detector zone</span><span>Alarm</span><span>Fault</span>
+        <b>Engine room</b><output id="em-detector">—</output><span>—</span>
+        <b>Accommodation decks</b><span>—</span><span>—</span>
+        <b>Galley</b><span>—</span><output id="em-loop">—</output>
+        <b>Cargo hold</b><span>—</span><span>—</span>
+      </div>
+      <div id="em-damage" class="em-board" hidden>
+        <span>Starboard wing</span><span>Ingress</span><span>Water</span>
+        <b id="em-hole"></b><output id="em-flow"></output><output id="em-water"></output>
+        <span>Draught F / A</span><span>Trim</span><span>Net UKC</span>
+        <output id="em-drafts"></output><output id="em-trim"></output><output id="em-ukc"></output>
+        <span>List</span><span>GM fluid</span><span>FSC</span>
+        <output id="em-list"></output><output id="em-gm"></output><output id="em-fsc"></output>
+      </div>
+      <div class="task-row"><button data-em="silence">Silence</button><button data-em="ack">Acknowledge</button><button data-em="master">Call master</button></div>
+      <div class="task-row"><button data-em="patrol">Call patrol</button><button data-em="alarm">General alarm</button><button data-em="stop" hidden>Stop alarm</button><button data-em="muster">Muster</button></div>
+      <output id="em-signal" hidden>Whistle and bells · • • • • • • • —</output>
+      <div id="em-news" aria-live="polite"><div id="em-reply"></div><div id="em-report"></div></div>
+      <div class="task-row"><output id="em-parties"></output><button data-em="count">Confirm count</button></div>
+      <div id="em-fire" class="task-body">
+        <strong>Engine room · fire control</strong>
+        <div class="task-row"><button data-em="fans">Stop fans</button><button data-em="dampers">Shut dampers</button><button data-em="doors">Shut fire doors</button></div>
+        <div class="task-row"><button data-em="pump">Emergency fire pump</button><button data-em="isolate">Cut oil / stop machinery</button></div>
+        <output id="em-lock"></output>
+        <div class="task-row"><button data-em="arm">Select engine room / warn</button><button data-em="release">Release CO₂</button></div>
+      </div>
+      <div id="em-flood" class="task-body" hidden>
+        <strong id="em-wt">Watertight doors</strong>
+        <div class="task-row"><button data-em="close">Shut all doors</button><button data-em="sound">Sound spaces</button><button data-em="patch">Order patch</button></div>
+        <div class="task-row"><button data-em="transfer">Transfer to port</button><output id="em-ballast"></output></div>
+      </div>
+      <div class="task-row"><button data-em="radio">VHF DSC · 6</button><output id="em-radio"></output></div>
+    </div>
+  </section>
+
   <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
   <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
     <header class="task-head">
@@ -659,7 +773,7 @@
         <button type="button" data-cel-step="60" title="The index arm 1° up the arc">+1°</button>
       </div>
       <div class="task-row">
-        <select id="cel-limb" aria-label="The sun's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
+        <select id="cel-limb" aria-label="The sun's or the moon's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
         <button type="button" data-cel="ie" title="With the reflected horizon in line with the horizon itself, the reading is the sextant's index error">Index error</button>
         <button type="button" data-cel="mark" class="primary" title="The body just on the horizon: the chronometer's time and the sextant's reading">Mark</button>
       </div>
@@ -667,6 +781,8 @@
       <div class="task-row">
         <button type="button" data-cel="fix" title="Run the sights up to the last one's time by her DR, and cut their position lines">Fix</button>
         <button type="button" data-cel="noon" title="The sun's greatest altitude on the meridian gives her latitude">Noon latitude</button>
+        <button type="button" data-cel="polaris" title="Polaris's altitude, with its place from the almanac, gives her latitude" hidden>Polaris latitude</button>
+        <button type="button" data-cel="identify" title="The star identifier: the unknown star's altitude and azimuth give its declination and SHA, and its name" hidden>Identify star</button>
         <button type="button" data-cel="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
       </div>
       <p id="cel-fix" class="compass-now" aria-live="polite"></p>
@@ -781,6 +897,89 @@
       </div>
       <p id="id-said" class="id-said" aria-live="polite"></p>
       <ol id="id-list" class="compass-list"></ol>
+    </div>
+  </section>
+  <!-- Signals (js/signals.js): each whistle signal heard from the vessels in sight, and what it means. -->
+  <section id="signals" class="task-panel" aria-label="Signals" hidden>
+    <header class="task-head">
+      <h3>Signals</h3>
+      <output id="sig-count" class="cel-utc" title="Signals understood: right of tried"></output>
+      <button type="button" data-signals="fold" aria-expanded="true" aria-controls="sig-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="sig-body" class="task-body">
+      <p id="sig-now" class="compass-now" aria-live="polite">Listen for the vessels in sight.</p>
+      <div id="sig-ask" class="id-ask" hidden>
+        <select id="sig-heard" aria-label="A whistle signal heard"></select>
+        <div class="task-row">
+          <select id="sig-means" aria-label="What she signalled, and what she means"></select>
+          <button type="button" data-signals="answer" class="primary" title="Say what she signalled, and what she means">Answer</button>
+        </div>
+      </div>
+      <p id="sig-said" class="id-said" aria-live="polite"></p>
+      <ol id="sig-list" class="compass-list"></ol>
+    </div>
+  </section>
+
+  <!-- Parallel indexing (js/pindex.js): the GNSS lost, the plan's index lines kept on the radar, the wheel put
+       over at each mark, and the cross-index deviation said when the master asks. -->
+  <section id="pindex" class="task-panel" aria-label="Parallel indexing" hidden>
+    <header class="task-head">
+      <h3>Parallel indexing</h3>
+      <output id="pix-leg" class="cel-utc" title="The leg she is on"></output>
+      <button type="button" data-pindex="fold" aria-expanded="true" aria-controls="pix-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="pix-body" class="task-body">
+      <p id="pix-now" class="compass-now" aria-live="polite"></p>
+      <div id="pix-ask" class="id-ask" hidden>
+        <p id="pix-q" class="compass-now"></p>
+        <div class="task-row">
+          <label class="compass-field">Off the track <input id="pix-nm" type="number" min="0" max="5" step="0.01" inputmode="decimal" aria-label="How far off the track, by the index (NM)"> NM</label>
+        </div>
+        <div class="task-row pix-side">
+          <button type="button" data-pindex="port" title="She is to port of the track">To port</button>
+          <button type="button" data-pindex="on" title="The echo is on its line">On track</button>
+          <button type="button" data-pindex="stbd" title="She is to starboard of the track">To starboard</button>
+        </div>
+      </div>
+      <p id="pix-said" class="id-said" aria-live="polite"></p>
+      <ol id="pix-list" class="compass-list"></ol>
+    </div>
+  </section>
+
+  <!-- Coastal navigation (js/coastal.js): with the GNSS lost, bearings and radar ranges of charted lights and
+       landmarks, each named, crossed for a fix (or run up for a running fix) and plotted on the ECDIS. -->
+  <section id="coastal" class="task-panel" aria-label="Coastal navigation" hidden>
+    <header class="task-head">
+      <h3>Coastal navigation</h3>
+      <output id="cst-clock" class="cel-utc" title="The ship's clock"></output>
+      <button type="button" data-coastal="fold" aria-expanded="true" aria-controls="cst-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="cst-body" class="task-body">
+      <p id="cst-dr" class="compass-now"></p>
+      <p class="compass-now">Bearings: T (the window's centre) or the radar's EBL. Ranges: the VRM (a click on an echo sets both).</p>
+      <div id="cst-eye-row" class="task-row" hidden>
+        <select id="cst-eye" aria-label="A charted object in sight, by name"></select>
+        <button type="button" data-coastal="eye" title="Take its bearing with the azimuth ring">Bearing</button>
+      </div>
+      <div class="task-row">
+        <button type="button" data-coastal="ebl" title="Take the radar's EBL as a bearing">EBL</button>
+        <button type="button" data-coastal="vrm" title="Take the radar's VRM as a range">VRM</button>
+        <button type="button" data-coastal="both" title="Take the radar's EBL and VRM on one object: a bearing and a range">EBL + VRM</button>
+      </div>
+      <div id="cst-ask" class="id-ask" hidden>
+        <p id="cst-of" class="compass-now"></p>
+        <select id="cst-obj" aria-label="The charted object taken"></select>
+        <div class="task-row">
+          <button type="button" data-coastal="name" class="primary" title="Name the object: its line goes on the list">Name</button>
+          <button type="button" data-coastal="discard" title="Drop this bearing or range">Drop</button>
+        </div>
+      </div>
+      <ol id="cst-list" class="compass-list cst-list" aria-live="polite"></ol>
+      <div class="task-row">
+        <button type="button" data-coastal="fix" title="Run the ticked lines up to the last one's time by her DR, and cut them">Fix</button>
+        <button type="button" data-coastal="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
+      </div>
+      <p id="cst-fix" class="compass-now" aria-live="polite"></p>
     </div>
   </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
@@ -929,7 +1128,7 @@
           <canvas id="area-canvas" aria-hidden="true"></canvas>
           <div id="area-cards" class="area-cards"></div>
         </div>
-        <p id="area-caption" class="area-caption"></p>
+        <div class="area-caption"><label class="tc-ocean" data-solo><input type="radio" name="area" value="ocean"> Open ocean</label><span id="area-caption"></span></div>
       </fieldset>
       <div class="setup-grid">
         <label>Own ship <select name="ship"></select></label>
@@ -947,6 +1146,8 @@
         <div class="setup-choice" data-exercise data-choice="mode"><span class="setup-choice-label">Mode</span><select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></div>
         <div class="setup-choice" data-solo data-choice="mob"><span class="setup-choice-label">Man overboard</span><select name="mob"></select></div>
         <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
+        <!-- Gulf of Izmit: the passage (js/areas/izmit.js; its options filled in by js/main.js) -->
+        <div class="setup-choice" data-izmit-only data-choice="passage" hidden><span class="setup-choice-label">Passage · solo only</span><select name="passage"></select></div>
         <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
         <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
         <div class="setup-choice" data-solo data-choice="heli"><span class="setup-choice-label">Helicopter</span><select name="heli"><option value="off">Off</option><option value="drill">MEDEVAC: winch from the bulk carrier (selects her)</option></select></div>
@@ -957,9 +1158,16 @@
         <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
         <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+        <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
         <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
+        <div class="setup-choice" data-solo data-choice="emergency"><span class="setup-choice-label">Emergency</span><select name="emergency"></select></div>
+        <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
+        <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
+        <!-- Parallel indexing (js/pindex.js): on the strait passages. -->
+        <div class="setup-choice" data-solo data-pindex-only data-choice="pindex"><span class="setup-choice-label">Parallel indexing</span><select name="pindex"></select></div>
+        <div class="setup-choice" data-solo data-coastal-only data-choice="coastal"><span class="setup-choice-label">Coastal navigation</span><select name="coastal"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

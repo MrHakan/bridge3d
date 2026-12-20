@@ -409,7 +409,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     trails: 0, trailMode: 'T', palette: 'night', standby: false,
     // Parallel index lines: each parallel to its bearing (°T) at an offset from own ship (m, + to
     // starboard of the line through her). SET armed: the next click on the PPI puts the selected one there.
-    pi: { on: false, sel: 0, set: false, lines: [0, 1, 2, 3].map(() => ({ on: false, bearing: 0, offset: 0 })) },
+    // PLAN: the passage plan's lines called up leg by leg (js/pindex.js), each with its wheel-over mark
+    // (`mark`, m ahead of her beam along the line; null for none).
+    pi: { on: false, sel: 0, set: false, plan: false, lines: [0, 1, 2, 3].map(() => ({ on: false, bearing: 0, offset: 0, mark: null })) },
     // Acquisition zones (the tracker keeps them): the panel open, the zone selected, and SET armed for
     // its first corner (1) or its second (2, the first kept as a range and a relative bearing).
     az: { on: false, sel: 0, set: 0, first: null },
@@ -988,6 +990,14 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         ctx.setLineDash(dashes.pi);
         ctx.beginPath(); ctx.moveTo(ox + s * t0, oy - c * t0); ctx.lineTo(ox + s * t1, oy - c * t1); ctx.stroke();
         ctx.setLineDash(EMPTY_DASH);
+        // The wheel-over mark (js/pindex.js): a bar across the line where the echo stands at the wheel-over.
+        if (l.mark !== null && l.mark !== undefined) {
+          const tm = l.mark * k;
+          if (tm > Math.min(t0, t1) && tm < Math.max(t0, t1)) {
+            const mx = ox + s * tm, my = oy - c * tm, w = 8 * dpr;
+            ctx.beginPath(); ctx.moveTo(mx - c * w, my - s * w); ctx.lineTo(mx + c * w, my + s * w); ctx.stroke();
+          }
+        }
         const tl = Math.max(t0, t1 - 16 * dpr);
         ctx.fillStyle = P.pi; ctx.fillText(PI_LABELS[i], ox + s * tl + c * 7 * dpr, oy - c * tl + s * 7 * dpr);
       }

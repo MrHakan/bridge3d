@@ -23,6 +23,7 @@ export const REWIND_GUIDE = Object.freeze({
 export const INPUT_CALLS = Object.freeze({
   '': ['setHelm', 'setTelegraph', 'setThruster', 'setFogProgramme', 'whistle', 'acquire', 'setWeather'],
   steering: ['setMode', 'turnBy', 'setTo', 'setLimit'],
+  cyclone: ['answer', 'plot'],
   record: ['event'],
   ais: ['dismissLost', 'activate'],
   tt: ['acquire', 'cancel', 'confirm', 'dismissLost'],

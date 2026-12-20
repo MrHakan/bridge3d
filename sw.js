@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.81.0';
+const APP_VERSION = '0.82.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -14,7 +14,7 @@ const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // shell, and the Mediterranean's tiles, data/med/) are cached on first use, not at install, and kept
 // across app versions until the data changes: AREAS_VERSION is a hash of those files
 // (tests/offline.test.mjs checks it and gives the new value).
-const AREAS_VERSION = '026c4b888d61';
+const AREAS_VERSION = '8d12c9643146';
 const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
@@ -47,6 +47,7 @@ const APP_SHELL = [
   './js/areas/areas.js',
   './js/areas/ocean.js',
   './js/areas/med.js',
+  './js/areas/izmit.js',   // Gulf of Izmit passages
   './js/chart/geo.js',
   './js/chart/grid.js',
   './js/chart/s52.js',
@@ -61,6 +62,8 @@ const APP_SHELL = [
   './js/targets.js',
   './js/keel.js',
   './js/seakeeping.js',
+  './js/heavy-weather.js',
+  './js/heavy-panel.js',
   './js/windage.js',
   './js/mmg.js',
   './js/sea-waves.js',
@@ -86,7 +89,21 @@ const APP_SHELL = [
   './js/almanac.js',
   './js/celestial.js',
   './js/celestial-drill.js',
+  './js/emergency.js',
   './js/identify.js',
+  './js/cyclone.js',
+  './js/cyclone-panel.js',
+  './js/emergency-panel.js',
+  './js/coastal-panel.js',
+  './js/signals-panel.js',
+  './js/pindex-panel.js',
+  './js/chart/cyclone.js',
+  // Manoeuvring and warning signals (Rule 34): the log and drill, and the 3D manoeuvring lights.
+  './js/signals.js',
+  './js/signals3d.js',
+  // Parallel indexing.
+  './js/pindex.js',
+  './js/coastal.js',
   './js/sextant3d.js',
   './js/sea-trials.js',
   './js/emergency-steering.js',

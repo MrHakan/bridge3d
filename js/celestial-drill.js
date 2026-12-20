@@ -9,16 +9,24 @@
  * horizon in the evening (nautical twilight, 6–12° under, soon after: the stars and the horizon both seen). The sextant has a small index error (on or
  * off the arc) she must find and apply; her height of eye is the bridge's.
  *
+ * The moon (by day with the sun, or at twilight) and the planets in view are taken and worked like the rest,
+ * the moon by its lower or upper limb with its parallax and semi-diameter of the second (js/celestial.js). At
+ * twilight Polaris gives her latitude, and one bright star is shown unnamed: she takes its altitude and its
+ * azimuth, and the panel's star identifier names it, as a star finder does.
+ *
  * Kept free of the DOM so node tests can run it.
  */
 
-import { altAz, sextantAltitude, reduceSight, fixFrom, advanceLine, offNm, visibleBodies, dip, hasLimb, noonLatitude, SEMI_DIAMETER } from './celestial.js';
+import { altAz, sextantAltitude, reduceSight, fixFrom, advanceLine, offNm, visibleBodies, dip, hasLimb, noonLatitude, semiDiameter, horizontalParallax, altitudeCorrection, polarisLatitude, identifyStar, isPlanet } from './celestial.js';
 
 export const CELESTIAL_DRILLS = Object.freeze({
   off: 'Off',
   sun: 'Sun sights: a morning sight run up to the sun on the meridian at noon',
-  stars: 'Star sights at evening twilight: a fix from three stars or more'
+  stars: 'Star sights at evening twilight: a fix from three stars or more, Polaris, an unknown star'
 });
+
+/** The pick list's name for the unnamed star she is to identify. */
+export const UNKNOWN = 'Unknown star';
 
 export const CELESTIAL_GUIDE = Object.freeze({
   /** How far her DR is out at the start (nm). */
@@ -40,7 +48,11 @@ export const CELESTIAL_GUIDE = Object.freeze({
   /** Lines run up from sights within this of each other (s); older ones are not used for a fix. */
   spanS: 5 * 3600,
   /** The sextant's drum: the smallest step (′). */
-  drumMin: 0.1
+  drumMin: 0.1,
+  /** The azimuth circle reads to this (°): the unknown star's bearing. */
+  azReadDeg: 0.5,
+  /** The unknown star: one this bright (magnitude) and this high (°) at twilight, not among the three brightest. */
+  unknownMag: 1.6, unknownMin: 15, unknownMax: 70
 });
 
 const RAD = Math.PI / 180;
@@ -120,6 +132,17 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
   }
   const on = utc0 !== null;
   const day = Date.parse(`${date0}T00:00:00Z`);
+  // At twilight (ten minutes in): Polaris if it is up, and the unknown star (drawn last: a seed keeps its run).
+  let unknown = null, polarisUp = false;
+  if (on && want === 'stars') {
+    const ms = day + (utc0 + 600) * 1000;
+    polarisUp = altAz('Polaris', ms, lat, lon).hc >= 8;
+    const up = visibleBodies(ms, lat, lon, { minAlt: G.unknownMin, maxAlt: G.unknownMax })
+      .filter((b) => b.body !== 'Moon' && b.body !== 'Polaris' && !isPlanet(b.body));
+    const pool = up.slice(3).filter((b) => b.mag <= G.unknownMag);
+    const from = pool.length ? pool : up.slice(1);
+    if (from.length) unknown = from[Math.floor(rng() * from.length)].body;
+  }
   const c = {
     on, mode: on ? want : 'off', date0,
     /** The run's start, seconds of the day UTC; null when off (the exercise's own). */
@@ -145,6 +168,18 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
     noon: null,
     /** The meridian passage (s UTC) at her start's longitude. */
     merPass: on && want === 'sun' ? meridianPassage(date0, lat, lon) : null,
+    /** Polaris up at twilight (stars): her latitude by it. */
+    polarisUp,
+    /** The latitude by Polaris, when she worked it: {at, utcS, lat, trueLat, offNm}. */
+    polaris: null,
+    /** The star she is to identify (its name, kept from her), or null; and what the identifier made of it. */
+    unknown,
+    found: null,
+
+    /** The body's name for `name` from the pick list: the unknown star's own. */
+    real(name) { return name === UNKNOWN ? c.unknown : name; },
+    /** What the sextant is on (its real name), or null. */
+    get target() { return c.body ? c.real(c.body) : null; },
 
     /** ms since 1970 at the run's `time` (s). */
     msAt(time, u0 = c.utc0 ?? 0) { return day + (u0 + time) * 1000; },
@@ -152,11 +187,23 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
     sunAt(time, u0, la, lo) { const p = altAz('Sun', c.msAt(time, u0), la, lo); return { alt: p.hc, az: p.zn }; },
     /** The bodies she can take now, brightest first. */
     bodies(time, la, lo) {
-      return c.on ? visibleBodies(c.msAt(time), la, lo, { minAlt: 8, maxAlt: 80 }).filter((b) => b.body !== 'Moon' && (c.mode === 'sun' ? b.body === 'Sun' : b.body !== 'Sun')) : [];
+      if (!c.on) return [];
+      // By day the sun and the moon; at twilight the stars, the planets and the moon (the unknown star unnamed).
+      return visibleBodies(c.msAt(time), la, lo, { minAlt: 8, maxAlt: 80 })
+        .filter((b) => (c.mode === 'sun' ? b.body === 'Sun' || b.body === 'Moon' : b.body !== 'Sun'))
+        .map((b) => (b.body === c.unknown ? { ...b, body: UNKNOWN } : b));
     },
     /** What a perfect sextant reads for `body` now (°): its limb (or centre) on her sea horizon. */
     truth(body, time, la, lo) {
-      return sextantAltitude(body, altAz(body, c.msAt(time), la, lo).hc, { eyeM: c.eyeM, limb: c.limb });
+      const b = c.real(body), ms = c.msAt(time);
+      return sextantAltitude(b, altAz(b, ms, la, lo).hc, { eyeM: c.eyeM, limb: c.limb, ms });
+    },
+    /** The disc's semi-diameter (′) now: the sun's, the moon's (with its augmentation), 0 for a point. */
+    semiAt(time, la = 0, lo = 0) {
+      const b = c.target;
+      if (!b || !hasLimb(b)) return 0;
+      const ms = c.msAt(time);
+      return semiDiameter(b, horizontalParallax(b, ms), b === 'Moon' ? altAz(b, ms, la, lo).hc : 0);
     },
     /**
      * Where the body's image stands in the horizon mirror (′ above her sea horizon, its limb or centre): 0
@@ -165,12 +212,10 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
     image(time, la, lo) {
       if (!c.body) return null;
       if (c.body === 'Horizon') return -(c.reading - c.ie);
-      const p = altAz(c.body, c.msAt(time), la, lo);
+      const p = altAz(c.target, c.msAt(time), la, lo);
       if (p.hc < -1) return null;
       return (c.truth(c.body, time, la, lo) - (c.reading - c.ie) / 60) * 60;
     },
-    /** The image's semi-diameter (′): the sun's disc, a star a point. */
-    get semi() { return c.body && hasLimb(c.body) ? SEMI_DIAMETER[c.body] : 0; },
     /** Sets the sextant's reading (′), to its drum's step. */
     setReading(min) {
       const r = Math.round(Math.max(-5 * 60, Math.min(120 * 60, min)) / G.drumMin) * G.drumMin;
@@ -191,19 +236,21 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
      */
     mark(time, truePos, dr) {
       if (!c.on || !c.body || c.body === 'Horizon') return { why: 'Bring a body down to the horizon first.' };
-      const p = altAz(c.body, c.msAt(time), truePos.lat, truePos.lon);
+      const b = c.target, p = altAz(b, c.msAt(time), truePos.lat, truePos.lon);
       if (p.hc < 3) return { why: `${c.body} is too low to take.` };
       const s = {
-        body: c.body, limb: hasLimb(c.body) ? c.limb : 'centre', at: time, utcS: c.utc0 + time, hs: c.reading / 60,
+        body: c.body, star: b, limb: hasLimb(b) ? c.limb : 'centre', at: time, utcS: c.utc0 + time, hs: c.reading / 60,
         truth: c.truth(c.body, time, truePos.lat, truePos.lon) + c.ie / 60,
         true: { lat: truePos.lat, lon: truePos.lon }, dr: { lat: dr.lat, lon: dr.lon }
       };
+      // The unknown star's bearing, on the azimuth circle as she takes its altitude (the gyro is true here).
+      if (c.body === UNKNOWN) s.zn = Math.round(p.zn / G.azReadDeg) * G.azReadDeg % 360;
       c.sights.push(s);
       return s;
     },
     /** A sight worked from the DR it was taken at, with the index error she found and her height of eye. */
     work(s) {
-      return reduceSight({ body: s.body, ms: c.msAt(s.at), hs: s.hs, at: s.dr, eyeM: c.eyeM, ie: c.ieFound ?? 0, limb: s.limb === 'upper' ? 'upper' : 'lower' });
+      return reduceSight({ body: s.star ?? s.body, ms: c.msAt(s.at), hs: s.hs, at: s.dr, eyeM: c.eyeM, ie: c.ieFound ?? 0, limb: s.limb === 'upper' ? 'upper' : 'lower' });
     },
     /**
      * The fix: every sight within `spanS` of the last worked and run up to the last one's time by her DR's
@@ -212,7 +259,8 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
     fix() {
       const last = c.sights.at(-1);
       if (!last) return { why: 'Take a sight first.' };
-      const use = c.sights.filter((s) => last.at - s.at <= G.spanS);
+      // The unknown star is worked once it has a name.
+      const use = c.sights.filter((s) => last.at - s.at <= G.spanS && (s.body !== UNKNOWN || c.found));
       if (use.length < 2) return { why: c.mode === 'sun' ? 'One line: take the sun again later and run the first one up.' : 'Take two stars or more.' };
       const lines = use.map((s) => {
         const w = c.work(s);
@@ -246,6 +294,34 @@ export function createCelestialDrill({ mode = 'off', rng = Math.random, date0 = 
       c.noon = { at: s.at, utcS: s.utcS, lat, trueLat: s.true.lat, offNm: round1(Math.abs(lat - s.true.lat) * 60) };
       return c.noon;
     },
+    /**
+     * The latitude by Polaris: its last sight worked from the DR (Ho; its declination and LHA from the almanac
+     * at the second); null if she has not taken it.
+     */
+    polarisLat() {
+      const s = c.sights.findLast((g) => g.body === 'Polaris');
+      if (!s) return null;
+      const w = c.work(s);
+      const lat = polarisLatitude(w.ho, w.dec, w.lha);
+      c.polaris = { at: s.at, utcS: s.utcS, lat, trueLat: s.true.lat, offNm: round1(Math.abs(lat - s.true.lat) * 60) };
+      return c.polaris;
+    },
+    /**
+     * The star identifier on the unknown star's last sight: its true altitude (the sextant's corrected: index
+     * error, dip, refraction) and its true bearing, from her DR at the second, give its declination, LHA and
+     * SHA, and the catalogue's nearest star its name. Null if she has not taken it.
+     */
+    identify() {
+      const s = c.sights.findLast((g) => g.body === UNKNOWN);
+      if (!s) return null;
+      const ha = s.hs - (c.ieFound ?? 0) / 60 - dip(c.eyeM) / 60;
+      const ho = ha + altitudeCorrection(s.star, ha);
+      const f = identifyStar(ho, s.zn, s.dr.lat, s.dr.lon, c.msAt(s.at));
+      c.found = { ...f, ho, zn: s.zn, at: s.at, utcS: s.utcS, right: f.name === s.star };
+      return c.found;
+    },
+    /** A sight's name in the list: the unknown star's, with what the identifier named it. */
+    label(s) { return s.body === UNKNOWN && c.found ? `${UNKNOWN} (${c.found.name})` : s.body; },
     /** The plot on the ECDIS: each line of the last fix (lat, lon of its intercept's foot, Zn) and the fix. */
     get chart() {
       const f = c.fixes.at(-1);
@@ -263,8 +339,9 @@ export function celestialTask(c) {
   if (!c?.on) return '';
   const what = c.mode === 'sun'
     ? `take a morning sight of the sun, then the sun on the meridian (about ${hms(c.merPass).slice(0, 5)} UTC), and run the morning line up to it for a fix`
-    : 'take three stars or more spread round the horizon while the horizon is still clear, and fix her by them';
-  return `The GNSS is lost and her DR is some miles out. Find the sextant's index error on the horizon, then ${what}. Plot the fix on the ECDIS (Celestial panel; the sextant in the 3D window).`;
+    : `take three stars or more (or planets, or the moon) spread round the horizon while the horizon is still clear, and fix her by them${c.polarisUp ? '; work her latitude by Polaris' : ''}${c.unknown ? '; take the altitude and the azimuth of the unknown star and name it with the star identifier' : ''}`;
+  const moon = c.mode === 'sun' ? ' The moon, when it is up and clear of the sun, gives a second line by day.' : '';
+  return `The GNSS is lost and her DR is some miles out. Find the sextant's index error on the horizon, then ${what}. Plot the fix on the ECDIS (Celestial panel; the sextant in the 3D window).${moon}`;
 }
 
 /** The debrief's rows. */
@@ -285,7 +362,7 @@ export function celestialRows(c, { over = false } = {}) {
     {
       id: 'celestial-sights', label: `Sights well taken (within ${G.sightMin}′ of the true altitude)`,
       pass: c.sights.length ? good >= Math.min(c.sights.length, c.mode === 'sun' ? 2 : 3) : over ? false : null,
-      value: c.sights.length ? `${good} of ${c.sights.length}: ${c.sights.map((s, i) => `${s.body} ${errs[i].toFixed(1)}′`).join(', ')}` : 'None taken', at: c.sights[0]?.at ?? null
+      value: c.sights.length ? `${good} of ${c.sights.length}: ${c.sights.map((s, i) => `${c.label(s)}${s.limb === 'centre' ? '' : s.limb === 'upper' ? ' UL' : ' LL'} ${errs[i].toFixed(1)}′`).join(', ')}` : 'None taken', at: c.sights[0]?.at ?? null
     },
     {
       id: 'celestial-fix', label: `Fix plotted within ${G.fixNm} nm of her position`,
@@ -298,5 +375,19 @@ export function celestialRows(c, { over = false } = {}) {
     pass: c.noon ? c.noon.offNm <= G.fixNm : over ? false : null,
     value: c.noon ? `${dm(Math.abs(c.noon.lat))} ${c.noon.lat < 0 ? 'S' : 'N'}, ${c.noon.offNm} nm off` : 'The sun not taken on the meridian', at: c.noon?.at ?? null
   });
+  if (c.mode === 'stars' && c.polarisUp) rows.push({
+    id: 'celestial-polaris', label: `Latitude by Polaris within ${G.fixNm} nm`,
+    pass: c.polaris ? c.polaris.offNm <= G.fixNm : over ? false : null,
+    value: c.polaris ? `${dm(Math.abs(c.polaris.lat))} ${c.polaris.lat < 0 ? 'S' : 'N'} at ${hms(c.polaris.utcS).slice(0, 5)} UTC, ${c.polaris.offNm} nm off` : 'Polaris not worked', at: c.polaris?.at ?? null
+  });
+  if (c.mode === 'stars' && c.unknown) {
+    const f = c.found;
+    rows.push({
+      id: 'celestial-identify', label: 'The unknown star named by its altitude and azimuth (the star identifier)',
+      pass: f ? f.right : over ? false : null,
+      value: f ? `Dec ${f.dec < 0 ? 'S' : 'N'} ${dm(Math.abs(f.dec))}, SHA ${dm(f.sha)}: named ${f.name} (${f.off.toFixed(1)}° off its place); it was ${c.unknown}` : `Not identified; it was ${c.unknown}`,
+      at: f?.at ?? null
+    });
+  }
   return rows;
 }

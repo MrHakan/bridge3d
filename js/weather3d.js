@@ -850,6 +850,47 @@ function createWhitecapsLayer(THREE, lite, fallbackSeabed) {
   };
 }
 
+// One sheet over the actual loft of the forecastle, with a broken white edge
+// running aft. No draw while dry; reuse both buffers through successive seas.
+export function createDeckWash(THREE, { group, deck }, { L, B }, lite) {
+  const nx = lite ? 6 : 16, nz = lite ? 8 : 24;
+  const geo = new THREE.PlaneGeometry(1, 1, nx, nz), pos = geo.attributes.position;
+  const base = new Float32Array(pos.count), colour = new THREE.BufferAttribute(new Float32Array(3 * pos.count), 3);
+  geo.setAttribute('color', colour);
+  for (let j = 0; j <= nz; j++) {
+    const z = L * (0.495 - 0.15 * j / nz), half = Math.min(B / 2, deck.halfAt(z));
+    const y = deck(z);
+    for (let i = 0; i <= nx; i++) {
+      const k = j * (nx + 1) + i;
+      pos.setXYZ(k, half * (2 * i / nx - 1), y, z);
+      base[k] = y;
+    }
+  }
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  mat.forceSinglePass = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'weather-green-water';
+  mesh.visible = false;
+  group.add(mesh);
+  return {
+    update(wash, t, day = 1) {
+      mesh.visible = wash > 0;
+      if (!mesh.visible) return;
+      const light = 0.09 + 0.91 * day;
+      mat.opacity = Math.min(0.9, wash * 1.6);
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k), z = pos.getZ(k);
+        const crest = Math.sin(z * 0.85 + t * 5 + 0.9 * Math.cos(x * 1.2 + t));
+        const foam = Math.max(0, crest) ** 4;
+        pos.setY(k, base[k] + wash * (0.64 + 0.36 * crest + 0.24 * foam));
+        colour.setXYZ(k, (0.02 + 0.61 * foam) * light, (0.28 + 0.5 * foam) * light, (0.29 + 0.55 * foam) * light);
+      }
+      pos.needsUpdate = colour.needsUpdate = true;
+    },
+    dispose() { mesh.removeFromParent(); geo.dispose(); mat.dispose(); }
+  };
+}
+
 /* ── Layer 4: Own-ship bow spray in rough seas at speed ────────────────── */
 
 function createBowSprayLayer(THREE, lite) {
@@ -1001,7 +1042,9 @@ function createBowSprayLayer(THREE, lite) {
       // Spray triggers in rough seas at speed when pitching into waves.
       const seaFactor = smoothstep(1.15, 1.85, chop);
       const speedFactor = smoothstep(3.0, 10.0, speedKn);
-      const intensity = seaFactor * speedFactor;
+      // A heavy sea: the spray flies higher on impact and as green water comes aboard.
+      const blow = Math.max(info.wash ?? 0, info.impact ?? 0);
+      const intensity = seaFactor * Math.max(speedFactor, blow);
 
       const pitch = ownVisual.holder.rotation.x;
       const pitchRate = hasPrevPitch && dt > 0.001 ? (pitch - prevPitch) / dt : 0;
@@ -1029,13 +1072,14 @@ function createBowSprayLayer(THREE, lite) {
       if (intensity > 0.01 && dt > 0) {
         const hullScale = clamp(B / 20, 0.55, 1.65);
         const lenScale = clamp(L / 150, 0.55, 1.55);
-        const burst = 0.28 + 0.72 * smoothstep(0.08, 0.92, plunge);
+        const burst = 0.28 + 0.72 * smoothstep(0.08, 0.92, plunge) + blow * 0.8;
         const rate = (lite ? 22 : 64) * intensity * burst;
         emitAcc = Math.min(emitAcc + rate * dt, lite ? 8 : 18);
 
         const shipX = ownVisual.holder.position.x;
         const shipY = ownVisual.holder.position.y;
         const shipZ = ownVisual.holder.position.z;
+        const heelSin = Math.sin(ownVisual.holder.rotation.z);
         const shipVx = fwdX * info.speed;
         const shipVz = fwdZ * info.speed;
 
@@ -1051,7 +1095,7 @@ function createBowSprayLayer(THREE, lite) {
           const bowDip = -along * Math.sin(pitch);
 
           px[idx] = shipX + fwdX * along + portX * lat;
-          py[idx] = Math.max(0.8, shipY + bowDip + fb * (0.55 + rng() * 0.65));
+          py[idx] = Math.max(0.8, shipY + bowDip + lat * heelSin + fb * (0.55 + rng() * 0.65));
           pz[idx] = shipZ + fwdZ * along + portZ * lat;
 
           const outSpd = (5.8 + rng() * 7.8) * hullScale;

@@ -251,6 +251,8 @@ export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
     heard: [], heardTotal: 0,
     /** Signals sounding now (own and heard), for the page's voice: a cursor that only grows. */
     sounds: [], soundsTotal: 0,
+    /** Own whole signals as given, newest last: {t, pattern, by}; `signalsTotal` only grows (js/signals.js reads them). */
+    signals: [], signalsTotal: 0,
     // Rule 35: time in restricted visibility, the gap since the last right signal, and its worst.
     restrictedS: 0, gap: 0, maxGap: 0, maxGapEnd: null, overdueS: 0, firstOverdue: null, ok: 0, wrong: [],
     // Rule 19(e): one case per ship heard forward of the beam with a risk of collision.
@@ -280,6 +282,12 @@ export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
       sound({ pattern: kind, at, own: true });
     }
   };
+
+  function givenSignal(t, pattern, by) {
+    log.signals.push({ t, pattern, by });
+    log.signalsTotal++;
+    if (log.signals.length > 40) log.signals.splice(0, log.signals.length - 40);
+  }
 
   function sound(o) {
     log.sounds.push(o);
@@ -365,6 +373,19 @@ export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
   }
 
   /**
+   * A whistle signal sounded by a ship of the traffic in sight (Rule 34, js/signals.js): heard, logged and
+   * on the sound reception like any other when it carries to her (Annex III's range). Returns the heard
+   * entry, or null when it does not carry.
+   */
+  log.hearWhistle = (ship, pattern, time, own, { meaning = true } = {}) => {
+    const n = log.heardTotal;
+    const sig = heardSignal(pattern, { restricted: false });
+    // In the signals drill her answer gives the meaning: the log keeps the pattern and the side only.
+    hear(ship, meaning ? sig : { ...sig, whistle: 'what it means: the Signals panel asks' }, time, own, null);
+    return log.heardTotal > n ? log.heard[log.heard.length - 1] : null;
+  };
+
+  /**
    * Signals from other ships' bridges (a multiplayer exercise), as they come: `pattern` sounded from
    * `at` (s, own clock). Each sounds at once and is on the sound reception from its first blast (its
    * meaning still to come: `label` null); blasts close together are one signal, judged when the next
@@ -426,6 +447,7 @@ export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
       const sig = prog.anchored ? signalFor('anchored', false, own.spec?.L ?? 0) : prog.signal;
       log.programmeNext = time + (prog.anchored ? FOG_GUIDE.anchorProgrammeS : FOG_GUIDE.programmeS);
       sound({ pattern: sig.pattern, at: time, own: true });
+      givenSignal(time, sig.pattern, 'programme');
       given(sig.pattern, time, 'programme', ctx, way, log.between);
     }
     // Manual blasts: a signal once the next blast is late. Rule 34's manoeuvring and warning
@@ -433,6 +455,7 @@ export function createFogLog({ seed = 0, record = null, cbd = false } = {}) {
     const g = log.blasts, grp = log.group;
     if (g.length && time > g[g.length - 1].t + g[g.length - 1].len + FOG_GUIDE.signalGapS) {
       const pattern = g.map((b) => b.kind).join('');
+      givenSignal(g[0].t, pattern, 'whistle');
       // Rule 34's signals, and at anchor Rule 35(g)'s warning to an approaching vessel: recorded, not judged.
       const r34 = rule34(pattern) ?? (log.anchored && pattern === 'SPS' ? 'Rule 35(g), at anchor: a warning to an approaching vessel' : null);
       if (r34) {
@@ -643,7 +666,7 @@ export function createFogSound() {
     }
   }
   /**
-   * @param {{pattern:string, rel?:number, range?:number, audible?:number, hz?:number, own?:boolean}} snd
+   * @param {{pattern:string, bells?:boolean, rel?:number, range?:number, audible?:number, hz?:number, own?:boolean}} snd
    * @param {number} [delay] seconds from now
    */
   function play(snd, delay = 0) {
@@ -655,7 +678,11 @@ export function createFogSound() {
     for (const p of timeline(snd.pattern)) {
       if (p.kind === 'B') strokes(dest, at0 + p.at, p.len, 1900, 0.16, 0.35);
       else if (p.kind === 'G') strokes(dest, at0 + p.at, p.len, 330, 0.7, 1.4);
-      else blast(dest, at0 + p.at, p.len, hz);
+      else {
+        blast(dest, at0 + p.at, p.len, hz);
+        // General emergency: the electric bells ring for the length of each blast.
+        if (snd.bells) strokes(dest, at0 + p.at, p.len, 1900, 0.16, 0.35);
+      }
     }
   }
   return { unlock, play, get running() { return ctx?.state === 'running'; } };

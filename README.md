@@ -6,7 +6,7 @@ bridge windows**, all driven by one ship and traffic simulation. Sail the
 **Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
 Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
-data, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
+data, the **Gulf of Izmit** under the Osmangazi Bridge, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
 encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
@@ -124,8 +124,8 @@ turn and stop. She can run them herself too (see Sea trials). Her own ship rides
 sea along her length and across her beam (a long ship rides through waves a small craft rides over),
 pitches with its slope along her, and rolls at her natural period from the loading's GM (IS Code
 2008, 2.3.4: T = 2 C B / √GM), driven by the slope across her and damped. A ship in ballast, stiffer,
-rolls quicker than the same ship loaded, and harder where her period meets the swell's; in a rough
-sea a loaded container ship rolls 2–3°, a tug or a pilot boat about 11°. **Steady bridge** (a switch at the top of New session) cuts
+rolls quicker than the same ship loaded, and harder where her period meets the swell's.
+**Steady bridge** (a switch at the top of New session) cuts
 her bridge's roll, pitch and heave to a fifth for those the motion upsets; it is kept for the next
 visit, and is on from the start where the system asks for reduced motion.
 
@@ -168,10 +168,10 @@ are lengthened to 30 m, their height kept.
 | X | Midships (takes over in hand steering) |
 | H N P | Hand steering, non-follow-up, autopilot |
 | ↑ ↓ or W S | Engine telegraph |
-| T | Take the bearing of the window's centre |
+| T | Take the bearing of the window's centre (in the coastal navigation drill, a bearing to name and fix by) |
 | F1 or ? | Keys sheet |
 | Space | Pause |
-| [ ] | Time warp ×1 – ×16 |
+| [ ] | Time warp ×1 – ×16 (×72 in the tropical cyclone drill) |
 | Q E | Look 15° left / right |
 | B | Binoculars |
 | . | Identify the vessel in the middle of the binoculars (the Identify drill) |
@@ -592,6 +592,7 @@ spoofed GNSS fix moves them with it).
 | No-go area | **NO-GO**: click the corners, then the first corner again (or Enter). | Inside: warning. On the look-ahead along COG: caution. A planned corridor into one fails CHECK ROUTE. |
 | Abort point | **ABORT**: click the track. | Within 0.5 NM: caution. Passing it is noted in the record. |
 | Clearing bearing | **CLR BRG**: click a light, then a point on the line beside the danger. NMT or NLT is set from the side the track is on. | Bearing the light on the danger side: warning. |
+| Parallel index line | **PI**: click a light, a beacon or a headland's edge abeam of a leg. The line runs parallel to the leg at the reference's cross-index range, with the wheel-over mark for the turn at the leg's end. | On the radar with **PLAN** (see [Parallel indexing](#parallel-indexing)). |
 
 - **AUTO** (a switch, on by default) draws them from the route and the safety
   contour, again whenever either changes:
@@ -787,6 +788,44 @@ frame for now.
 ![Radar in open water on Imazu case 16: three ships converging with relative vectors](docs/readme/targets-imazu.webp)
 *Imazu case 16 on the radar, relative vectors on.*
 
+## Heavy weather
+
+Pick **Gale** or **Storm** for the sea in New session, or change the sea from the instructor's
+station. At 35 and 48 kn the fully developed Pierson–Moskowitz sea gives significant heights of
+7.3 and 13.7 m. On the open sea (the Open ocean passage or the Mediterranean Sea), choose
+**Heavy weather → Drill**, or open `?area=ocean&heavyweather=drill`: the loaded container ship
+at full ahead in a storm, the sea set so she meets a crest once each roll. The rolls build.
+Watch the inclinometer, try a course and speed on the plot, check the sea room and the traffic,
+then give the orders: the plot does not steer her. Hold her outside the shading for 45 s. The
+debrief shows the first order and when it was given, the time in each zone, the greatest roll
+and pitch, the seas shipped, the slams and the screw racing.
+
+![The ship rolling in a storm, her present and trial courses on the heavy weather plot](docs/readme/heavy-weather.webp)
+
+**ROLL** on the console (her angle of roll, with her natural roll period and the encounter
+period under it) opens the plot on any passage. North is up, distance from the centre is speed
+through the water in knots, and the arrow shows the wave train nearest the peak of the spectrum.
+The shading follows [IMO MSC.1/Circ.1228](https://wwwcdn.imo.org/localresources/en/OurWork/Safety/Documents/Stability/MSC.1-CIRC.1228.pdf),
+annex 1.6 and 4.2, figures 1–3:
+
+- the encounter period TE = 3 TW² / (3 TW + V cos α), α = 0° in a head sea;
+- **1:1 roll**: TE near her natural roll period TR (synchronous rolling, and parametric rolling at 1:1);
+- **Half period**: TE near half TR (parametric rolling, head or following seas);
+- **Surf-riding**: 135° < α < 225° and V > 1.8 √L / cos(180° − α) knots;
+- **High waves** (successive high-wave attack): TE 1.8–3.0 TW in a following or quartering sea,
+  when the mean wave length is over 0.8 L, the significant height over 0.04 L and she shows signs
+  of dangerous behaviour.
+
+The circular says "close"; the ±10% roll bands and the 45 s are the exercise's. Other wave
+trains can still set her rolling outside the shading.
+
+A crest amidships reduces her GM and can build a parametric roll. A following crest can carry
+her along and throw her stern round. In head seas she loses way, ships green water over the
+bow, the forefoot can slam as it comes down, and the governor cuts back when the screw lifts
+clear. The added resistance is Kreitner's head-sea estimate, R = 0.64 g Hs² CB ρ B² / L
+([DeKeyser, Morobé and Mittendorf 2022, equation 15](https://arxiv.org/abs/2212.13061)). The
+motions and loads are training estimates, not a ship's stability guidance.
+
 ## Loading, squat and under-keel clearance
 
 Pick the loading condition in setup (loaded, part loaded or ballast; or
@@ -867,7 +906,7 @@ refraction lifts the sun but does not move its azimuth.
 ## Celestial navigation
 
 Choose **Celestial navigation: Sun** or **Stars** in the setup (or `&celestial=sun` / `&celestial=stars`
-in a link; solo, on the Mediterranean's open sea, where the horizon is clear all round). The GNSS is lost
+in a link; solo, on the Mediterranean's open sea or the open ocean, where the horizon is clear all round). The GNSS is lost
 and her DR is 3–8 miles out, as after a day on it: the ECDIS runs on dead reckoning. Find her by the sky.
 
 ![The sextant's telescope at evening twilight: the star brought down to the horizon in the silvered half](docs/readme/celestial-stars.webp)
@@ -896,6 +935,116 @@ error (within 0.3′), the sights and the fix (within 2 miles of her).
 
 ![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
 
+## Amplitude, Polaris, the moon and the planets, an unknown star
+
+The rest of the sky work an officer does, on the same almanac.
+
+- **Compass error by amplitude** (**Compass error: Amplitude**, `&compass=amplitude`; solo, on the open
+  sea or the open ocean). The run starts six minutes before the sun's centre reaches the celestial horizon,
+  at sunrise or sunset. Its centre is there when its lower limb stands about two thirds of a diameter above
+  the visible horizon (Bowditch, *The American Practical Navigator*, vol. 1 §2017); the panel tells how far
+  up the lower limb is. Take the **Sun's bearing** then: the gyro repeater's azimuth circle and the standard
+  compass both read it, and the line works its true bearing from the amplitude, sin A = sin dec / cos lat.
+- **Compass error by Polaris** (**Compass error: Polaris**, `&compass=polaris`; north of 5° N). At night,
+  the Pole Star's bearing by the gyro and by the standard compass against its true azimuth from the almanac.
+- In both, enter the gyro error (HIGH or LOW) and the standard compass error (E or W) in the book. The
+  variation is given; the deviation is what is left, and it is read off the standard compass's deviation
+  card on her head by that compass (the card in the owner's compass observation app,
+  [SHIP-STUFF](https://github.com/MrHakan/SHIP-STUFF)). The debrief grades the gyro error (within 0.3°), the
+  standard compass error (within 0.5°, E or W right) and, by amplitude, the sun's centre within 0.25° of the
+  celestial horizon when the bearing was taken.
+- **The moon and the planets** come into the celestial navigation drill's pick list when they are up: the
+  moon by day with the sun (clear of its glare) and at twilight, Venus, Mars, Jupiter and Saturn at twilight.
+  The moon is taken by its lower or upper limb; its horizontal parallax comes from its distance on the day,
+  its semi-diameter from that, grown as it climbs (its augmentation). A planet's parallax is small and kept.
+  In the 3D sky the moon stands where it is, lit on the sun's side.
+- **Latitude by Polaris.** At star time take Polaris and press **Polaris latitude**: its altitude worked with
+  the star's place from the almanac (what the Nautical Almanac's Polaris tables do with a0, a1 and a2).
+- **An unknown star.** One bright star is listed as **Unknown star**. Take its altitude with the sextant;
+  its azimuth is read on the azimuth circle as you mark it. **Identify star** works the triangle backwards,
+  as a star finder does: its declination and LHA from the altitude, azimuth and latitude, its SHA from LHA
+  Aries, and the catalogue's nearest star names it. Only then does its sight go into the fix.
+
+![The sun's lower limb two thirds of a diameter up at sunrise, its amplitude worked in the compass error panel](docs/readme/amplitude.webp)
+
+The amplitude agrees with the A, B, C azimuth of the SHIP-STUFF calculator to 0.01° at sunrise and
+sunset, and with Bowditch's worked examples (1995 edition, §1701, §1702 and §1704); the node tests hold them.
+
+## Tropical cyclone
+
+Choose **Open ocean** by the area map, then **Tropical cyclone: North Atlantic** or **South Pacific** in the
+setup (or `?area=ocean&cyclone=atlantic` / `&cyclone=pacific` in a link; solo, on the open ocean only, not
+with another drill's panel). She lies stopped at 18°N 51°W, east of the Caribbean, or at 18°S 157°E in the
+Coral Sea, about a day's run ahead of a 950 hPa storm moving west at 12 knots that recurves towards the pole.
+The seed puts her in the dangerous semicircle, the navigable one or in the path. There is no traffic.
+
+![The storm watch panel: the glass against normal for the hour, the barograph, the wind's shift, the swell and the regional warning centre's warning](docs/readme/cyclone.webp)
+
+- **The signs.** The **Tropical cyclone** panel gives the glass and a twelve-hour barograph against the
+  normal for the hour (the tropics' twice-daily pressure tide), and says so when the glass is 3 hPa below
+  normal (suspect a storm) and 5 hPa below (consider avoiding action). The true wind and its shift in the
+  last three hours, a long low swell from where the storm was, and the sky: cirrus, altostratus, broken
+  cumulus, then scud in driving rain.
+- **The warnings.** Every six hours the regional warning centre's warning comes in on Inmarsat-C SafetyNET
+  (a copy at the NAVTEX receiver): the centre and its pressure, the movement, the strongest wind, the radii
+  of 64, 50 and 34 kt winds by quadrant, and the forecast positions at 24, 48 and 72 hours.
+- **At relief.** From the wind's shift while she lay stopped, name the semicircle (in the north a veering
+  wind puts her in the dangerous semicircle, backing in the navigable one, steady in the path; the other
+  way round in the south) and give the bearing of the centre: facing the wind, about 110° to the right in
+  the north, to the left in the south. **Log** it.
+- **The plot.** **Plot on ECDIS** draws the warning's track and its danger area by the mariner's 1-2-3 rule:
+  the largest 34 kt radius at each forecast position, plus 100, 200 and 300 miles at 24, 48 and 72 hours,
+  the circles joined by their tangents. A new warning asks for a new plot.
+- **The action.** In the dangerous semicircle, all available speed with the wind 10–45° on the starboard
+  bow (port bow in the south), turning as it veers (backs); in the path or the navigable semicircle, the
+  wind well on the starboard (port) quarter. Keep out of the 34 kt winds.
+
+The storm's wind and pressure are Holland's (1980) profile in gradient balance, turned 20° in towards the
+centre and with the storm's own speed added on its right (left) side; its wind, sea and rain are the run's,
+so the radar's sea and rain clutter, her motion and the 3D sea follow them, with the swell in the 3D sea.
+Time warp goes to ×72: the 30 hours of the watch take 25 minutes. The debrief gives the closest approach to
+the centre, the strongest wind and sea met, the time inside the 34 kt winds, the semicircle and the centre's
+bearing at relief (within 10°), the plot, and the avoiding course held ten minutes at full ahead before the
+34 kt winds reached her.
+
+Sources: The Mariner's Handbook (NP 100, 8th edition), chapter 5, the precursory signs and avoiding tropical
+storms; the National Hurricane Center's Marine Safety page (the 34 kt rule and the 1-2-3 rule); its
+forecast errors are the 1980s', now over 60% smaller, so the rule over-warns (Mariners Weather Log, August
+2016); G. J. Holland (1980), *An Analytic Model of the Wind and Pressure Profiles in Hurricanes*; the
+StormR package's model notes for the inflow angle and Chen's (1994) forward-speed taper. The storms,
+their tracks and their warnings are the exercise's, not observations or forecasts.
+
+## Coastal navigation
+
+Choose **Coastal navigation: Fix her** in the setup (or `&coastal=drill` in a link; solo, in Istanbul,
+Çanakkale, Gibraltar or Singapore, where charted lights and landmarks are in sight from the start). The
+GNSS is lost and her DR is two to five cables out: the ECDIS runs on dead reckoning. Fix her by the
+charted marks round her, at least every 6 minutes.
+
+![A running fix and a fix by three bearings and a radar bearing and range, plotted on the ECDIS](docs/readme/coastal-fix.webp)
+
+- **Bearings.** **T** takes the bearing of the 3D window's centre; **EBL** takes the radar's EBL (°T).
+  Without the 3D window, pick an object in sight by name and take its **Bearing**.
+- **Ranges.** **VRM** takes the radar's VRM; **EBL + VRM** takes both on one echo, a fix from one
+  object. A click on the radar sets the EBL and VRM on the point.
+- **Name what you took.** Each bearing or range waits to be named from the charted objects near it (from
+  the DR). A wrong one gives a wrong line, as at sea. By day the lighthouses, towers and landmarks are seen;
+  at night only the lights, each within its charted range and the visibility.
+- **Fix.** Tick the lines for the fix. **Fix** runs any line taken earlier up to the last one's time by her
+  DR (a running fix, R FIX) and crosses them. It gives the angle of cut, the cocked hat of three or more
+  lines, and the special cases of two bearings of one object: the angle on the bow doubled (the run
+  between is her distance off at the second bearing) and bow and beam (the run is her distance off
+  abeam). **Plot on the ECDIS** draws the lines (a range as an arc, a line run up dashed) and the fix,
+  and dead reckoning goes on from it.
+
+How far each fix was from her is not shown until the debrief. The debrief checks fixes at least every
+6 minutes, an angle of cut between 30° and 150°, a cocked hat under 0.2 miles, each fix within a quarter
+of a mile of her, each object named right, and a running fix done. The running fix takes no account of the
+current, as at sea. Sources: US Army FM 55-501, *Marine Crewman's Handbook*, Chapter 6 (Piloting):
+lines of position and fixes, the 30° rule and three lines spread 60° (6-164 to 6-170), the running fix and
+its 30-minute limit (6-171 to 6-177), bow and beam bearings and doubling the angle on the bow (6-190,
+6-191). The 6-minute interval, the hat and the fix's error are the exercise's own guides.
+
 ## Identify the vessels you see
 
 Choose **Identify: On** in the setup (or `&identify=on` in a link; solo, with the traffic, by day, at
@@ -923,6 +1072,91 @@ under 50 m. The small craft are nearer, for their short-range lights.
 Without the 3D window, pick a vessel in sight from the panel's list (or on the radar or the ECDIS) and
 read her lights or shapes in words. The debrief counts, by lights or shapes and by sound, the vessels
 identified right, wrong and in sight but not tried (guide: three or more, 75% right).
+
+## Manoeuvring and warning signals
+
+Vessels in sight of one another talk on the whistle (Rule 34), and the traffic does so in every run, by day and
+at night, in clear weather as in fog:
+
+- **Altering course or going astern (Rule 34(a)).** A power-driven vessel that alters for another vessel
+  (giving way, or keeping clear) sounds one short blast for starboard, two for port, and three when she
+  goes astern to take her way off; following her route round the fairway is not a manoeuvre. She sounds to
+  you when you are in sight within a mile. A ship of 50 m or more also flashes her **manoeuvring light**
+  with the blasts (Rule 34(b)): an all-round white light, 2 m above her forward masthead light (Annex I
+  section 12), flashes of a second a second apart, the signal again 10 s after it ends while she turns.
+- **In a narrow channel (Rule 34(c), Rule 9(e)).** In the Istanbul and Çanakkale straits a faster ship
+  coming up astern asks before she overtakes: two prolonged and one short blast (on your starboard side) or
+  two short (on your port side). Answer with prolonged, short, prolonged, short to agree, or the doubt
+  signal.
+- **Doubt (Rule 34(d)).** A vessel that should give way to you and has done nothing at a close quarters
+  approach is told so with at least five short and rapid blasts; the traffic does the same to you.
+- **Bends (Rule 34(e), Rule 9(f)).** Nearing a bend of the strait where the land hides what is coming, a
+  vessel sounds one prolonged blast. The bends are the strait's from the chart: where its middle line turns
+  45° or more within 1.2 km and the land stands across the straight line 2 km either side: four in the
+  Bosphorus, the hard turn off Kandilli among them. The Çanakkale Strait has none by this measure.
+
+Each signal heard goes in the log with its pattern, where it came from and what it means, and on the sound
+reception indicator as the fog signals do. Her own: the whistle's **SIGNAL…** list on the bridge sounds a
+whole signal, and **M.LT** (a ship of 50 m or more) flashes her manoeuvring light with her short blasts and
+the doubt signal. **G** and Shift+G still sound one prolonged or one short blast.
+
+The debrief checks her own signals where the run had the case: one, two or three short blasts when she
+altered 15° or more from her heading along the strait (or from a steady heading at sea), or went astern,
+with a vessel in sight within 2 miles; the answer to an overtaking request, within a minute; the doubt
+signal when a vessel that should give way, or meets her, had not acted within a mile and was to pass under
+0.15 miles; and a prolonged blast nearing each bend.
+
+**The drill.** Choose **Signals: Drill** in the setup (or `&signals=drill`; Istanbul or Çanakkale, solo,
+not with another drill's panel). On her passage up the strait a container ship comes up astern and asks to
+overtake, a bulk carrier sounds beyond the next bend (in the Bosphorus), a ferry crosses from her port bow and gives way, and
+a tanker meets her in her own lane and does not keep to her side. The **Signals** panel lists each signal
+heard (its blasts, the vessel, where she is) and asks what she signalled and what she means; the log keeps
+the meaning back until you answer. It says nothing of the signals she must give herself: those are in the
+debrief, with the signals heard and understood (guide: 75% right).
+
+![At night in the Bosphorus: the Signals panel asking about two prolonged and two short blasts from astern, the whistle's signal list on the bridge](docs/readme/signals.webp)
+
+Sources: COLREG 1972 as amended, Rules 9, 32, 34 and Annex I section 12 (the manoeuvring light). The
+ranges, angles and times the exercise looks at are its own guide, not COLREG, SOLAS or IMO numbers.
+
+## Parallel indexing
+
+A fixed echo runs across the PPI parallel to her ground track. An index line drawn at the planning stage
+runs parallel to the leg at the **cross-index range** (CIR), the reference's distance off the planned track
+abeam. While the echo runs along its line she is on her track; inside or outside it, she is set off by that
+much. A wheel-over mark on the line, where the echo stands when she is at the wheel-over position, says
+when to put the wheel over. This works with or without the GNSS.
+
+![The radar on PLAN in the Istanbul Strait: the first leg's index line through the coast at Ahırkapı and the next leg's, the wheel-over marks across them, and the master asking for the cross-index deviation](docs/readme/parallel-index.webp)
+
+- **In the plan.** On the strait passages (Istanbul, Çanakkale, Gibraltar, Dover, Singapore) the ECDIS's
+  **AUTO** Mariner's objects draw a line for each leg. The reference is the nearest good one abeam: a
+  charted light, a fixed beacon or a racon, never a buoy. It must lie 0.2 to 3 NM off the track, and one
+  near the wheel-over is preferred. Each line is listed as `PI1 Ahırkapı Feneri 002° CIR 0.53 NM P` and
+  drawn on the chart: the line, a ring on the reference, its CIR across to the track and **WO** across
+  the line. **PI** under Mariner's objects adds a line by hand. The lines follow the route when it is
+  edited.
+- **On the radar.** **PI**, then **PLAN**, puts the plan's lines for the present leg on the radar's index
+  lines, then the next leg's, each with its wheel-over mark as a bar across it. At each wheel-over
+  position they step on to the next leg. The references paint as point echoes. **PLAN** off leaves the
+  lines to set by hand, as before.
+- **The drill.** Choose **Parallel indexing: Drill** in the setup (or `&pindex=drill` in a link; solo, in
+  the Istanbul, Çanakkale or Singapore Strait; not with another drill's panel). The GNSS is lost from the
+  start and the ECDIS is on dead reckoning. Put the lines up before each leg begins and keep each echo on
+  its line. Put the wheel over as the echo reaches its mark. Every five minutes or so the master asks for
+  the cross-index deviation: say it in the panel, how far and to which side (0.05 NM either way is right).
+  The debrief has rows for:
+  - her largest cross-track error by the index, against each leg's limit;
+  - the time she was more than 0.05 NM off the line (guide: under 10% of the time on the legs);
+  - each wheel-over within 0.1 NM of the planned position;
+  - each leg's lines on the radar before it began;
+  - the deviations said.
+
+The numbers are this simulator's guides (`PINDEX_GUIDE` in `js/pindex.js`), not IMO values. Position
+fixing by bearings and ranges is not part of this drill. Sources: the UK MCA's MGN 379 (M+F) Amendment 1,
+§3.8 and §3.8.1 (index lines pre-set and called up leg by leg; the cross-index range); The Nautical
+Institute, *The Navigator*, June 2021, "Parallel Indexing and Lines of Position" (the wheel-over mark);
+IMO A.893(21), annex section 3 (course alteration points and the method of position fixing in the plan).
 
 ## Sea trials
 
@@ -1005,6 +1239,37 @@ gets the steering gear's controls under the helm.
 
 The debrief grades the runs, the controls, the call and whether the report
 matches the gear. The slow pump's figure is this exercise's.
+
+## Fire and flooding
+
+Choose **Emergency** in solo setup. Call the master, sound the general alarm
+(seven short blasts and one long on the whistle and bells), muster and check
+the count. **Silence** quiets the bridge alarms, not the general alarm.
+
+- **Fire** (`&emergency=fire`). The galley circuit has a fault. The engine room
+  detector is in alarm. Call the patrol. Stop the fans, shut the dampers and
+  fire doors, start the emergency fire pump and cut the oil. She loses her
+  engine. No fixed CO₂ until the space is clear and sealed, all hands accounted
+  for and the master gives the order. Keep her sealed afterwards.
+- **Flooding** (`&emergency=flooding`). Contact forward to starboard. Shut the
+  watertight doors and sound both wing spaces. Water already through stays
+  there. Watch the list, trim, GM and net UKC. Have the hole patched before
+  shifting ballast to port. There may not be enough to bring her upright.
+
+Use **VHF DSC** at the GMDSS station (6). In this exercise, make an all-ships
+urgency call for flooding held in check. An oil fire beyond control or water
+still spreading aft after a minute calls for immediate help: send distress
+with the nature selected, then MAYDAY on 16. The debrief checks the order
+and times against the exercise guide, not statutory time limits.
+
+The signal follows LSA Code 7.2.1.1. The CO₂ precautions draw on MCA guidance
+for fishing and small vessels (MGN 354 (M+F), 2.4–2.6). Flow through the hole
+follows ITTC 7.5-02-07-04.4, eq. (5). Each sounding gives added weight and a
+free surface (Derrett and Barrass, *Ship Stability for Masters and Mates*,
+6th ed., chapters 2, 12, 14, 16 and 21).
+These are small-angle estimates for the drill, not a damage stability booklet.
+
+![Engine room alarm, patrol report and muster on the bridge](docs/readme/emergency-fire.webp)
 
 ## Emergency steering drill
 
@@ -1538,11 +1803,13 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan
-data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
+modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan
+and Gulf of Izmit data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
 and, in the Singapore Strait and off Zhoushan, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
-the mid-channel axis, not the charted one.
+the mid-channel axis, not the charted one. The Gulf of Izmit's anchorages and
+pilot places are the Turkish ports regulation's (Limanlar Yönetmeliği, Ek-1,
+as amended in 2019), and the Osmangazi Bridge's figures the published ones.
 
 Besides the aids, the wrecks and the routeing, the chart carries the other
 objects OSM's seamarks hold in each area (`scripts/build-areas.mjs`
@@ -1618,6 +1885,31 @@ cod-end. Beyond 1.5 NM (1 NM in Lite FX) the fleet is one instanced low-poly
 hull (`js/fishing3d.js`), so a hundred boats cost a few draw calls; at night
 their lights 2.5–12 NM off make a band along the horizon.
 
+The **Gulf of Izmit** is a passage east from the Sea of Marmara off Tuzla,
+past the Yalova pilot station and through the Dil narrows under the
+**Osmangazi Bridge** (64 m under the span, its two towers in the water 1,550 m
+apart), across the Eskihisar–Topçular car ferries, to off the Hereke and
+Yarımca anchorages (about 18 nm). **Passage** in the set-up also offers the way
+out, from off Yarımca to the Marmara, and a free start in the basin off Hereke
+with no plan (solo only: a shared exercise takes the passage in), or
+[start the passage out](https://mrhakan.github.io/bridge3d/?area=izmit&passage=outbound&seed=3)
+(`passage=inbound|outbound|free` in a link). No traffic separation scheme is charted
+in the gulf, and none is made up: the traffic keeps to the starboard side on the
+exercise's own tracks, which are not drawn, and her plan follows the one her way.
+The traffic is the gulf's: tankers for the refinery and the chemical terminals,
+vehicle carriers and ro-ros, cargo, bulk and container ships, tows, the narrows
+ferry and the Hereke–Karamürsel boats; ships lie in the anchorages of the ports
+regulation, as charted. The briefing says what the chart does not carry, as the
+exercise's notes, and warns when her air draught will not go under the bridge
+(the gas carrier in part load or ballast). Istanbul Radio keeps the VHF DSC
+watch, in VHF range west of the narrows, and Istanbul NAVTEX (D) the broadcasts.
+
+<p>
+  <img src="docs/readme/izmit.webp" width="100%" alt="The Osmangazi Bridge ahead from the wheelhouse, eastbound in the Dil narrows of the Gulf of Izmit">
+</p>
+
+*Eastbound in the Dil narrows of the Gulf of Izmit, the Osmangazi Bridge ahead.*
+
 The **Mediterranean** is the whole basin, from the Strait of Gibraltar to Port
 Said and the Çanakkale Strait: a voyage is a long passage (Gibraltar to Port
 Said, some 1,900 nm, or Gibraltar to Çanakkale through the Kafireas Strait) or
@@ -1653,7 +1945,7 @@ every one, the rest by turns, the one longest unsent first. A station draws the
 traffic within 24 nm of her own ship (`js/net/bubbles.js`).
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
-the Istanbul and Çanakkale charts framed where they lie, the Straits of
+the Istanbul, Çanakkale and Gulf of Izmit charts framed where they lie, the Straits of
 Gibraltar and Dover in insets along its lower-left corner and Singapore's,
 Zhoushan's along its upper-left, and an *Open
 waters* column with the whole Mediterranean over the open sea, which shows the
@@ -1661,7 +1953,7 @@ chosen Imazu case. On the Mediterranean panel every voyage's start is marked, an
 the chosen one is drawn: a passage's route with its direction, a free-sailing
 start with her heading; a start is picked by clicking it (again at Gibraltar for
 its next voyage). The frames are radio buttons (Tab and the arrow keys). The
-chart comes from `data/areas/previews.json`, a 41 kB file built by
+chart comes from `data/areas/previews.json`, a 46 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
@@ -1736,6 +2028,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/emergency-steering.js` | The emergency steering drill: the bridge's steering lost, the man sent aft, local control, helm orders by telephone repeated back, the fault cleared, bridge control again, the log and the debrief rows (no DOM) |
+| `js/signals.js` | Manoeuvring and warning signals (Rule 34): the patterns and meanings, the traffic's signals and manoeuvring lights, the strait's bends from the chart, her own signals judged, the signals drill and its debrief rows (no DOM) |
+| `js/signals3d.js` | The traffic's manoeuvring lights in 3D: a small pool of all-round white lights lent to the ships whose light is flashing |
 | `js/identify.js` | Identifying the vessels in sight: the statuses joined to the traffic, what is seen of a vessel (her lights in their arcs and ranges, her shapes, the side of her), the answers by sight and by her fog signal, and the debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
@@ -1821,7 +2115,9 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands.
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the compass error by the sun's amplitude and by Polaris, the moon and the planets, Polaris for latitude and an unknown star identified; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; coastal navigation, fixing her by bearings and radar ranges with the GNSS lost; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
+    Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
+    Bridge emergencies: an engine room fire and flooding after contact.
 
 ## License
 
@@ -1829,5 +2125,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL),
 EMODnet (CC BY 4.0) and GEBCO (public domain) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan area
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan and Gulf of Izmit area
 files are derivative databases under the ODbL 1.0.

@@ -30,14 +30,24 @@ export const SEAKEEPING_GUIDE = Object.freeze({
   across: Object.freeze([-0.5, 0.5])
 });
 
+/** With GM modulation, allow the light damping of a ship prone to parametric rolling. The
+ * quadratic term still checks her as the rolls build. Exercise estimates, not a stability limit. */
+const VARIABLE_GM = Object.freeze({ ...SEAKEEPING_GUIDE, zeta: 0.065, quad: 1.5, rollMax: 0.56, pitchMax: 0.2 });
+
 /**
- * @param {{L: number, B: number, rollT: number, guide?: typeof SEAKEEPING_GUIDE}} o her length and beam (m)
- *   and natural roll period (s)
+ * A session supplies its own wave set and free-surface-corrected GM (m). The oscillator runs on
+ * simulation time, even without a window. A sea without GM keeps the constant-stiffness model.
  */
-export function createSeakeeping({ L, B, rollT, guide = SEAKEEPING_GUIDE }) {
+export function createSeakeeping({ L, B, rollT, gm, immersion, waves = SEA_WAVES, guide = gm > 0 ? VARIABLE_GM : SEAKEEPING_GUIDE }) {
   const wn = TAU / Math.max(1, rollT);
-  const m = { heave: 0, pitch: 0, roll: 0, rate: 0 };
+  const m = { heave: 0, pitch: 0, roll: 0, rate: 0, stiffness: 1 };
+  const height = (x, z, t, chop, lite) => seaHeight(x, z, t, chop, lite, waves);
   let lastT = null;
+  // Hydrostatic spring ρg·waterplane area, mass ρ·volume plus an estimated half-beam
+  // of entrained water. Use the same distributed spring for pitch. Without this lag a
+  // short hull follows every slope exactly and the screw and forefoot can never lift out.
+  const vertical = immersion > 0 ? Math.sqrt(9.81 / (immersion + B / 2)) : 0;
+  let heaveRate = 0, pitchRate = 0;
   let along2 = 0;
   for (const a of guide.along) along2 += (a * L) ** 2;
   return {
@@ -54,26 +64,40 @@ export function createSeakeeping({ L, B, rollT, guide = SEAKEEPING_GUIDE }) {
       // Port, in the holder's sense: her bow +z and up +y put port at +x (here, the bow turned to fx, fz).
       const px = fz, pz = -fx;
       let sum = 0, slope = 0, count = 0;
-      for (const a of guide.along) {
-        const s = a * L, h = seaHeight(x + fx * s, z + fz * s, t, chop, lite);
+      for (let i = 0; i < guide.along.length; i++) {
+        const s = guide.along[i] * L, h = height(x + fx * s, z + fz * s, t, chop, lite);
         sum += h; slope += s * h; count++;
       }
       let port = 0, stbd = 0;
-      for (const c of guide.across) {
-        const h = seaHeight(x + px * c * B, z + pz * c * B, t, chop, lite);
+      for (let i = 0; i < guide.across.length; i++) {
+        const c = guide.across[i], h = height(x + px * c * B, z + pz * c * B, t, chop, lite);
         sum += h; count++;
         if (c > 0) port = h; else stbd = h;
       }
-      if (chop > 0.001) {
-        m.heave = sum / count;
-        // Bow up (the sea higher forward) is a negative x rotation.
-        m.pitch = Math.max(-guide.pitchMax, Math.min(guide.pitchMax, -Math.atan(slope / along2)));
+      const heave = sum / count;
+      // Bow up (the sea higher forward) is a negative x rotation.
+      const pitch = Math.max(-guide.pitchMax, Math.min(guide.pitchMax, -Math.atan(slope / along2)));
+      if (!vertical || !dt) { m.heave = heave; m.pitch = pitch; }
+      // Mathieu oscillator: the crest amidships narrows the immersed ends and reduces GM. Use the
+      // longitudinal part of each wave, strongest at one ship length (Circ.1228 §3.1.2: 0.6–2.3 L).
+      // The shape of the taper, GM change per metre and damping are training estimates, not IMO data.
+      let loss = 0;
+      if (gm > 0) for (let i = 0; i < waves.length; i++) {
+        const w = waves[i], along = w.dx * fx + w.dz * fz, ratio = w.len / L;
+        const match = Math.max(0, Math.min((ratio - 0.6) / 0.4, (2.3 - ratio) / 1.3));
+        loss += match * along * along * w.amp * chop * Math.sin(w.k * (w.dx * x + w.dz * z) + t * w.w);
       }
-      // Roll: towards the sea's slope across her, at her own period, damped.
+      m.stiffness = gm > 0 ? 1 - Math.max(-0.72, Math.min(0.72, 0.34 * loss / gm)) : 1;
       const target = Math.atan((port - stbd) / Math.max(1, B));
       const steps = Math.max(1, Math.ceil(dt / 0.05)), h = dt / steps;
       for (let i = 0; i < steps; i++) {
-        const acc = wn * wn * (target - m.roll) - 2 * guide.zeta * wn * m.rate - guide.quad * Math.abs(m.rate) * m.rate;
+        if (vertical) {
+          heaveRate += h * vertical * (vertical * (heave - m.heave) - 1.2 * heaveRate);
+          pitchRate += h * vertical * (vertical * (pitch - m.pitch) - 1.2 * pitchRate);
+          m.heave += h * heaveRate;
+          m.pitch += h * pitchRate;
+        }
+        const acc = wn * wn * (target - m.stiffness * m.roll) - 2 * guide.zeta * wn * m.rate - guide.quad * Math.abs(m.rate) * m.rate;
         m.rate += acc * h;
         m.roll += m.rate * h;
       }

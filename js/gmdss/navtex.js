@@ -253,7 +253,7 @@ export function lightAhead({ scenario, chart, own, seed = 1 }) {
  */
 export function createNavtex({
   seed = 1, mode = 'off', at, areaId = '', waters = 'THE STRAIT', hazard = null, unlit = null, sarAt = null,
-  current = null, water = null, date = new Date(),
+  current = null, water = null, date = new Date(), cyclone = null,
   toLatLon = () => [at.lat, at.lon], weather = {}, utc0 = 9.5 * 3600, record = null, clock = () => 0
 }) {
   const rng = mulberry32((seed ^ 0x7e8) >>> 0);
@@ -295,12 +295,15 @@ export function createNavtex({
   };
   const bump = () => { nav.rev++; };
 
-  if (home) {
+  if (cyclone) {
+    // Offshore: a training copy of SafetyNET, not reception from a made-up B1 station.
+    for (const w of cyclone.warnings) plan.push({ at: w.at, subject: 'B', kind: 'cyclone', text: w.text, copy: w.id, sign: w.from });
+  } else if (home) {
     // The last scheduled broadcast before the run: the forecast and what was in force.
     const slot = lastSlot(home, utc0);
     const w = weather;
     const vis = w.visibility === 'fog' ? 'POOR IN FOG' : w.visibility === 'haze' ? 'MODERATE IN HAZE' : w.visibility === 'bank' ? 'GOOD, BECOMING POOR IN FOG PATCHES' : 'GOOD';
-    const sea = w.sea === 'calm' ? 'SMOOTH TO SLIGHT' : w.sea === 'rough' ? 'ROUGH' : 'MODERATE';
+    const sea = w.sea === 'calm' ? 'SMOOTH TO SLIGHT' : w.sea === 'rough' ? 'ROUGH' : w.sea === 'very-rough' ? 'VERY ROUGH' : w.sea === 'high' ? 'HIGH' : 'MODERATE';
     const f = force(w.windKn ?? 10), dir = COMPASS[Math.round(((w.windFrom ?? 0) % 360) / 45) % 8];
     plan.push({
       at: slot - utc0 + 120, station: home.id, subject: 'E', kind: 'forecast',
@@ -368,13 +371,13 @@ export function createNavtex({
   function deliver(now) {
     while (next < plan.length && plan[next].at <= now) {
       const p = plan[next++];
-      const id = `${p.station}${p.subject}${String(p.serial).padStart(2, '0')}`;
+      const id = p.copy ?? `${p.station}${p.subject}${String(p.serial).padStart(2, '0')}`;
       const atUtc = utc0 + p.at;
       // B3B4 00 is printed whatever the station and subject settings (MSC.1/Circ.1403/Rev.2, 5.4.3).
-      const ok = p.serial === 0 || (nav.accept.stations.has(p.station) && (NAVTEX_LOCKED.includes(p.subject) || nav.accept.subjects.has(p.subject)));
+      const ok = p.copy || p.serial === 0 || (nav.accept.stations.has(p.station) && (NAVTEX_LOCKED.includes(p.subject) || nav.accept.subjects.has(p.subject)));
       if (!ok) { nav.rejected.push({ id, at: p.at, kind: p.kind }); bump(); continue; }
       // The station that sent it, as it signs (its B1 letter is shared across the world's areas).
-      const m = { ...p, uid: `ntx${next}`, id, sign: signOf(home), utc: hhmm(atUtc), dtg: dtg(atUtc), readAt: null, ackAt: null, stored: p.at <= 0 };
+      const m = { ...p, uid: `ntx${next}`, id, sign: p.sign ?? signOf(home), utc: hhmm(atUtc), dtg: dtg(atUtc), readAt: null, ackAt: null, stored: p.at <= 0 };
       nav.messages.push(m);
       if (p.subject === 'D') {
         alarmNow();
@@ -427,6 +430,7 @@ export function createNavtex({
 
   /** The message as printed: the frame, the date-time group, the station's line, the text. */
   function frame(m) {
+    if (m.copy) return `SAFETYNET COPY · EXERCISE\n${m.dtg}\n${m.sign}\n${m.text}`;
     return `ZCZC ${m.id}\n${m.dtg}\n${m.sign}\n${m.text}\nNNNN`;
   }
 

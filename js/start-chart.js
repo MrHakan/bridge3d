@@ -75,7 +75,12 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
     const fwPx = Math.max(x1 - x0, MIN_FRAME.w);
     const fhPx = Math.max(y1 - y0, MIN_FRAME.h);
     const fx = Math.max(ov.x + 2, Math.min(ov.x + ov.w - fwPx - 2, (x0 + x1 - fwPx) / 2));
-    const fy = Math.max(ov.y + 2, Math.min(ov.y + ov.h - fhPx - 2, (y0 + y1 - fhPx) / 2));
+    let fy = Math.max(ov.y + 2, Math.min(ov.y + ov.h - fhPx - 2, (y0 + y1 - fhPx) / 2));
+    // A frame so stretched that it reaches over another's (the Gulf of Izmit's under Istanbul's) grows away from it.
+    for (const o of Object.values(frames)) {
+      if (fx >= o.x + o.w || o.x >= fx + fwPx || fy >= o.y + o.h || o.y >= fy + fhPx) continue;
+      fy = o.y < fy ? Math.min(Math.max(fy, o.y + o.h + 2), y0) : Math.max(Math.min(fy, o.y - fhPx - 2), y1 - fhPx);
+    }
     frames[id] = { x: fx, y: fy, w: fwPx, h: fhPx };
   }
   // Areas far off the overview: insets along its lower-left corner, each at its own true shape, clear

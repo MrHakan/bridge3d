@@ -71,7 +71,9 @@ const COAST = {
   singapore: { name: 'SINGAPORE POCC', mmsi: '005630002', lat: 1.3442, lon: 103.9725, mrcc: 'MRCC SINGAPORE' },
   // Shanghai MRCC keeps the VHF DSC watch for the coast (MMSI 004122100, ALRS); the Zhoushan grounds
   // lie some 90 NM from its antenna, beyond VHF range, so she is on her own there.
-  zhoushan: { name: 'SHANGHAI MRCC', mmsi: '004122100', lat: 31.1, lon: 121.5333, mrcc: 'MRCC SHANGHAI' }
+  zhoushan: { name: 'SHANGHAI MRCC', mmsi: '004122100', lat: 31.1, lon: 121.5333, mrcc: 'MRCC SHANGHAI' },
+  // The Gulf of Izmit: Istanbul Radio, as for the Istanbul Strait; it reaches the gulf's western half.
+  izmit: { name: 'ISTANBUL RADIO', mmsi: '002711000', lat: 41.1175, lon: 28.9411, mrcc: 'MRCC ANKARA' }
 };
 /** The vessel in distress: a fishing vessel, by area. */
 const CASUALTY = {

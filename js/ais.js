@@ -105,7 +105,8 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** A transponder's static data for a ship (message 5 / 24). */
 export function staticData(ship, cls, rng, localMid) {
   const { spec } = ship;
-  const local = cls === 'B' || spec.type === 'pilot' || spec.type === 'tug' || spec.type === 'ferry';
+  // A ship drawn with another type's hull (a vehicle carrier with the ferry's) sends her own type, under her flag.
+  const local = cls === 'B' || spec.type === 'pilot' || spec.type === 'tug' || (spec.type === 'ferry' && !spec.aisType);
   const flag = local ? null : MIDS[Math.floor(rng() * MIDS.length)];
   // Fishing vessels are the coast's own, Class A or B (the draw above kept, so the others' numbers stay the same).
   const mid = local || spec.type === 'trawler' ? localMid : flag;
@@ -114,7 +115,7 @@ export function staticData(ship, cls, rng, localMid) {
   const a = Math.round(spec.L * (ANTENNA_FROM_BOW[spec.type] ?? 0.5));
   const c = Math.round(spec.B / 2);
   return {
-    mmsi, cls, callsign, name: aisText(spec.name), type: TYPE_TEXT[spec.type] ?? 'Other',
+    mmsi, cls, callsign, name: aisText(spec.name), type: spec.aisType ?? TYPE_TEXT[spec.type] ?? 'Other',
     dims: { a, b: Math.round(spec.L) - a, c, d: Math.round(spec.B) - c }, length: Math.round(spec.L), beam: Math.round(spec.B),
     draught: cls === 'A' ? Math.round(spec.T * 10) / 10 : null,
     // Some class B units are fitted without a heading sensor: their HDG reads "not available".

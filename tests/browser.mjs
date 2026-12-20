@@ -993,7 +993,7 @@ try {
     await page.click('#ecdis-panel [data-act="planLane"]');
     const sum = () => page.textContent('#ecdis-panel [data-out="objSum"]');
     const contour = await page.evaluate(() => bridge3d.ecdis.state.settings.safetyContour);
-    assert.match(await sum(), new RegExp(`^AUTO \\(${contour} m safety contour\\): \\d+ no-go areas?, \\d+ abort points?, \\d+ clearing bearings?\\.$`));
+    assert.match(await sum(), new RegExp(`^AUTO \\(${contour} m safety contour\\): \\d+ no-go areas?, \\d+ abort points?, \\d+ clearing bearings?(, \\d+ parallel index lines?)?\\.$`));
     // A deeper safety contour: AUTO draws them again, over more water.
     const setContour = (v) => page.evaluate((v) => {
       const f = document.querySelector('#ecdis-panel select[name="safetyContour"]');
@@ -3647,6 +3647,63 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  group = 3;
+  await step('heavy weather: roll in a storm, try a course on the polar and steer clear', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=ocean&seed=7&layout=window&heavyweather=drill&daylight=${light}&voice=off`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        const frames = await page.evaluate(() => {
+          const s = bridge3d.session;
+          s.paused = true;
+          while (!s.result && s.time < 34.75) s.step();
+          if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+          return bridge3d.view3d.renders;
+        });
+        await page.waitForFunction(n => bridge3d.view3d.renders > n + 1 && document.querySelector('#hw-course').textContent.includes('1:1'), frames, { timeout: T(15000) });
+        assert.ok(await page.isVisible('#hw-level'));
+        assert.match(await page.textContent('#c-periods'), /15\.2 \/ /);
+        await page.locator('#hw-polar').click({ position: { x: 194, y: 77 } });
+        await page.waitForFunction(() => document.querySelector('#hw-trial').textContent.includes('Outside shading'), null, { timeout: T(8000) });
+        await shot(page, `heavy-weather-${light}.png`);
+        if (light === 'night') continue;
+        await page.click('#hw-fold');
+        assert.equal(await page.isVisible('#hw-polar'), false);
+        assert.ok(await page.evaluate(() => {
+          const s = bridge3d.session;
+          while (!s.result && s.time < 100) s.step();
+          s.steering.turnBy(-55);
+          while (!s.result && s.time < 450 && !s.heavyweather.clear) s.step();
+          return s.heavyweather.clear;
+        }));
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="heavy-action"]', 'data-pass'), 'true');
+        assert.match(await page.textContent('#criteria tr[data-crit="heavy-seas"]'), /slams/);
+        await page.keyboard.press('Escape');
+      }
+      // On a shorter ship, see the sea come in over the bow without a drill running.
+      await open(page, `${srv.url}?area=ocean&ship=coaster&sea=high&seed=16&layout=window&daylight=day&voice=off`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      const frames = await page.evaluate(() => {
+        const s = bridge3d.session;
+        s.paused = true;
+        while (!s.result && s.time < 79.5) s.step();
+        bridge3d.view3d.setLook({ yaw: 0, pitch: -8, fov: 36 });
+        if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+        return bridge3d.view3d.renders;
+      });
+      await page.waitForFunction(n => bridge3d.view3d.renders > n + 4, frames, { timeout: T(20000) });
+      assert.ok(await page.evaluate(() => bridge3d.session.heavyweather.wash > 0));
+      await shot(page, 'heavy-weather-bow.png');
+    } finally { await page.setViewportSize(size); }
+  });
+  group = 4;
+
   await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
     await ready(page);
@@ -3668,7 +3725,7 @@ try {
     await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
     await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 4, null, { timeout: T(5000) });
     const picks = await page.evaluate(() => {
-      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
+      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).filter((o) => o.value !== 'Unknown star').map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
       const out = [opts[0]];
       for (const o of opts) if (out.length < 3 && out.every((p) => Math.abs(((p.zn - o.zn + 540) % 360) - 180) > 45)) out.push(o);
       return out.map((o) => o.v);
@@ -3733,6 +3790,199 @@ try {
     await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
     await shot(page, 'celestial-chart-table.png');
   });
+
+  await step('coastal navigation: the GNSS lost, a running fix, cross bearings and a radar bearing and range, plotted on the ECDIS', async () => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+    await open(page, `${srv.url}?area=dover&seed=3&no3d=1&coastal=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#coastal'), false, 'not off Dover: no charted object in sight at the start');
+    await open(page, `${srv.url}?area=istanbul&seed=3&no3d=1&coastal=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#coastal'), true);
+    assert.equal(await page.evaluate(() => bridge3d.session.faults.dr), true, 'the GNSS lost');
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; });
+    const run = (sec) => page.evaluate((d) => { const s = bridge3d.session; s.paused = true; const end = s.time + d; while (s.time < end) s.step(); s.paused = false; }, sec);
+    const eye = async (id) => {
+      await page.evaluate(() => { const el = document.querySelector('#cst-eye'); el.blur(); });
+      await page.waitForFunction((v) => [...document.querySelectorAll('#cst-eye option')].some((o) => o.value === String(v)), id, { timeout: T(5000) });
+      await page.selectOption('#cst-eye', String(id));
+      await page.click('#coastal [data-coastal="eye"]');
+    };
+    // A running fix: the object nearest her beam, twice, three minutes and more apart.
+    const beam = await page.evaluate(() => {
+      const s = bridge3d.session, c = s.coastal, rel = (b) => Math.abs(((b - s.own.heading + 540) % 360) - 180);
+      return c.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }).filter((v) => v.nm < 3).sort((a, b) => Math.abs(rel(a.brg) - 90) - Math.abs(rel(b.brg) - 90))[0].obj.id;
+    });
+    await eye(beam);
+    await run(190);
+    await eye(beam);
+    assert.equal(await page.locator('#cst-list li').count(), 2);
+    await page.click('#coastal [data-coastal="fix"]');
+    assert.match(await page.textContent('#cst-fix'), /^Fix \d\d°\d\d\.\d′N 0\d\d°\d\d\.\d′E at \d\d:\d\d: 2 lines, a running fix, cut \d+°/);
+    await page.click('#coastal [data-coastal="plot"]');
+    // Cross bearings: three objects spread round her; and the radar's EBL and VRM on a fourth, named from the list.
+    const picks = await page.evaluate(() => {
+      const s = bridge3d.session, seen = s.coastal.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }), out = [seen[0]];
+      for (const v of seen) if (out.length < 3 && out.every((p) => { const d = Math.abs(((p.brg - v.brg) % 180 + 180) % 180); return Math.min(d, 180 - d) > 40; })) out.push(v);
+      const radar = seen.find((v) => !out.includes(v) && v.nm > 0.4);
+      return { eye: out.map((v) => v.obj.id), radar: { id: radar.obj.id, brg: radar.brg, nm: radar.nm } };
+    });
+    assert.equal(picks.eye.length, 3, String(picks.eye));
+    for (const id of picks.eye) await eye(id);
+    await page.evaluate((r) => { const st = bridge3d.radar.state; Object.assign(st.ebl, { on: true, bearing: r.brg }); Object.assign(st.vrm, { on: true, range: r.nm * 1852 }); }, picks.radar);
+    await page.click('#coastal [data-coastal="both"]');
+    await page.waitForSelector('#cst-ask:not([hidden])', { timeout: T(5000) });
+    assert.match(await page.textContent('#cst-of'), /^\d\d:\d\d not named \d{3}\.\d° \d+\.\d\d nm EBL and VRM: which charted object\?$/);
+    await page.selectOption('#cst-obj', String(picks.radar.id));
+    await page.click('#coastal [data-coastal="name"]');
+    assert.equal(await page.isVisible('#cst-ask'), false);
+    await page.click('#coastal [data-coastal="fix"]');
+    assert.match(await page.textContent('#cst-fix'), /^Fix .* at \d\d:\d\d: 5 lines, cut \d+°, cocked hat \d\.\d\d nm\./);
+    await page.click('#coastal [data-coastal="plot"]');
+    assert.match(await page.textContent('#cst-fix'), /^Plotted: .* Dead reckoning goes on from it\.$/);
+    const off = await page.evaluate(() => { const s = bridge3d.session; return Math.hypot(s.faults.fix[0] - s.own.e, s.faults.fix[1] - s.own.n) / 1852; });
+    assert.ok(off < 0.25, `the DR ${off} nm from her after the fix`);
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-panel.png');
+    // The lines and the fix on the ECDIS's own screen.
+    await page.click('[data-layout-btn="ecdis"]');
+    await page.click('#coastal [data-coastal="fold"]');
+    await page.click('#ecdis-panel [data-act="zoomIn"]');
+    await page.waitForTimeout(T(800));
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-ecdis.png');
+    await page.click('#ecdis-panel [data-act="zoomOut"]');
+    await page.click('#coastal [data-coastal="fold"]');
+    await page.click('[data-layout-btn="bridge"]');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['coastal-interval', 'coastal-cut', 'coastal-hat', 'coastal-fix', 'coastal-objects', 'coastal-running']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await shot(page, 'coastal-debrief.png');
+    await page.keyboard.press('Escape');
+    // By night: the lights in their ranges, three bearings, the fix on the ECDIS.
+    await open(page, `${srv.url}?area=istanbul&seed=3&no3d=1&coastal=drill&daylight=night`);
+    await ready(page);
+    const night = await page.evaluate(() => {
+      const s = bridge3d.session, seen = s.coastal.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }), out = [seen[0]];
+      for (const v of seen) if (out.length < 3 && out.every((p) => { const d = Math.abs(((p.brg - v.brg) % 180 + 180) % 180); return Math.min(d, 180 - d) > 40; })) out.push(v);
+      return out.map((v) => v.obj.id);
+    });
+    for (const id of night) await eye(id);
+    await page.click('#coastal [data-coastal="fix"]');
+    await page.click('#coastal [data-coastal="plot"]');
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-night.png');
+    } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
+  });
+
+  group = 1;
+  await step("the sky's other work: the compass error by the sun's amplitude and by Polaris, the latitude by Polaris, an unknown star identified", async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const ahead = (sec) => page.evaluate((n) => { const s = bridge3d.session; s.paused = true; const end = s.time + n; while (s.time < end) s.step(); s.paused = false; }, sec);
+    const coach = () => page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    /** The errors off the bearing line: the gyro's (+ high) and the standard compass's (true less compass, + E). */
+    const errors = (line) => {
+      const m = line.match(/by the gyro (\d{3}\.\d)°, by the standard compass (\d{3}\.\d)° .*(?:true|its true azimuth) (\d{3}\.\d)°/);
+      assert.ok(m, line);
+      const d = (a, b) => Math.round((((a - b + 540) % 360) - 180) * 10) / 10;
+      return { gyro: d(Number(m[1]), Number(m[3])), mag: d(Number(m[3]), Number(m[2])) };
+    };
+    const book = async (e) => {
+      await page.fill('#compass-err', Math.abs(e.gyro).toFixed(1));
+      await page.selectOption('#compass-hl', e.gyro > 0 ? 'high' : 'low');
+      await page.fill('#compass-mag', Math.abs(e.mag).toFixed(1));
+      await page.selectOption('#compass-ew', e.mag >= 0 ? 'east' : 'west');
+      await page.click('#compass [data-compass="book"]');
+      await page.waitForSelector('#compass-book li');
+      assert.match(await page.textContent('#compass-book li'), /^Book: gyro \d\.\d° (HIGH|LOW), standard compass \d+\.\d° [EW]: deviation /);
+      await page.fill('#compass-corr', Math.abs(e.gyro).toFixed(1));
+      await page.selectOption('#compass-corr-hl', e.gyro > 0 ? 'high' : 'low');
+      await page.click('#compass [data-compass="corr"]');
+    };
+    try {
+      // The amplitude wants a sea horizon: not in a strait.
+      await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&compass=amplitude`);
+      await ready(page);
+      assert.equal(await page.isVisible('#compass'), false, 'no amplitude in a strait');
+      // On the open ocean, before sunrise or sunset: the sun brought to the celestial horizon (its lower limb about
+      // two thirds of a diameter over the sea horizon), its bearing by the gyro and the standard compass.
+      await open(page, `${srv.url}?area=ocean&seed=7&layout=window&compass=amplitude`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      assert.equal(await page.isVisible('#compass-mag-row'), true);
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+      assert.match(await page.textContent('#compass-sky'), /under the horizon|upper limb is showing/);
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.compass;
+        s.paused = true;
+        for (let i = 0; i < 12 * 900; i++) { const [la, lo] = s.projection.toLatLon(s.own.e, s.own.n); if (c.limbAbove(s.time, s.utc0, la, lo) >= 0.7) break; s.step(); }
+        s.paused = false;
+        const [la, lo] = s.projection.toLatLon(s.own.e, s.own.n), p = c.sunAt(s.time, s.utc0, la, lo);
+        bridge3d.view3d.setLook({ yaw: ((p.az - s.own.heading + 540) % 360) - 180, pitch: 0, fov: 20 });
+      });
+      await page.waitForFunction(() => /lower limb 0\.[6-8] of a diameter/.test(document.querySelector('#compass-sky').textContent), null, { timeout: T(5000) });
+      await page.click('#compass [data-compass="obs"]');
+      await page.waitForSelector('#compass-obs li');
+      const amp = await page.textContent('#compass-obs li');
+      assert.match(amp, /amplitude [EW] \d+\.\d° [NS], true \d{3}\.\d°\.$/);
+      await book(errors(amp));
+      await page.waitForTimeout(T(1500));
+      await coach();
+      await shot(page, 'compass-amplitude.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['compass-found', 'compass-mag', 'compass-horizon', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+      // Polaris at night, the stars where they stand, looking north.
+      await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&layout=window&compass=polaris`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; bridge3d.view3d.setLook({ yaw: ((360 - s.own.heading + 540) % 360) - 180, pitch: 14, fov: 60 }); });
+      await page.click('#compass [data-compass="obs"]');
+      await page.waitForSelector('#compass-obs li');
+      const pol = await page.textContent('#compass-obs li');
+      assert.match(pol, /UTC: Polaris by the gyro/);
+      await book(errors(pol));
+      await page.waitForTimeout(T(2500));
+      await coach();
+      await shot(page, 'compass-polaris.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['compass-found', 'compass-mag']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+      // At star time: Polaris for her latitude, and an unknown star named by its altitude and azimuth.
+      await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&no3d=1&celestial=stars`);
+      await ready(page);
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; s.celestial.enterIe(0, s.celestial.ie); });
+      assert.equal(await page.isVisible('#celestial [data-cel="polaris"]'), true);
+      await ahead(600);
+      await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
+      await page.waitForFunction(() => [...document.querySelectorAll('#cel-pick option')].some((o) => o.value === 'Unknown star'), null, { timeout: T(5000) });
+      for (const body of ['Polaris', 'Unknown star']) {
+        await page.selectOption('#cel-pick', body);
+        await page.evaluate(() => { const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n); c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie); });
+        await page.click('#celestial [data-cel="mark"]');
+        await ahead(60);
+      }
+      await page.click('#celestial [data-cel="polaris"]');
+      assert.match(await page.textContent('#cel-fix'), /^Latitude by Polaris \d+°\d\d\.\d′ N/);
+      await page.click('#celestial [data-cel="identify"]');
+      const star = await page.evaluate(() => bridge3d.session.celestial.unknown);
+      assert.match(await page.textContent('#cel-fix'), new RegExp(`^Unknown star at .* SHA \\d+°\\d\\d\\.\\d′: ${star}\\.$`));
+      await page.waitForFunction((n) => document.querySelector('#cel-sights').textContent.includes(`Unknown star (${n})`), star, { timeout: T(5000) });
+      await coach();
+      await shot(page, 'celestial-identify.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['celestial-polaris', 'celestial-identify']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  group = 4;
 
   await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {
     const size = page.viewportSize();
@@ -3870,6 +4120,7 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  group = 2;
   await step('identify: the vessels in sight by their lights at night, their shapes by day and their fog signals; the binoculars, no 3D, the debrief rows', async () => {
     // What the vessel picked really is, and the side of her seen (js/identify.js).
     const truth = (id) => page.evaluate(async (k) => {
@@ -3952,6 +4203,229 @@ try {
       await page.setViewportSize(size);
     }
   });
+
+  await step('tropical cyclone watch: the glass, a SafetyNET warning, the semicircle and the 1-2-3 plot', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, `${srv.url}?area=istanbul&no3d=1&cyclone=atlantic`);
+      await ready(page);
+      assert.equal(await page.isVisible('#cyclone'), false);
+      await page.click('#btn-new');
+      await page.waitForSelector('#setup[open]');
+      await page.click('.area-card:has(input[value="istanbul"])');
+      assert.equal(await page.isVisible('[data-choice="cyclone"]'), false);
+      await page.check('#setup input[name="area"][value="ocean"]');
+      await page.click('[data-choice="cyclone"] .choice[data-value="atlantic"]');
+      assert.equal(await page.inputValue('#setup select[name="cyclone"]'), 'atlantic');
+      for (const light of ['day', 'night']) {
+        const north = light === 'day';
+        await open(page, `${srv.url}?area=ocean&seed=1&layout=window&daylight=${light}&cyclone=${north ? 'atlantic' : 'pacific'}`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => {
+          const s = bridge3d.session;
+          s.paused = true;
+          if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click();
+        });
+        assert.match(await page.textContent('#tc-glass'), /hPa/);
+        assert.equal(await page.evaluate(() => bridge3d.session.projection.lat0 > 0), north);
+        await page.selectOption('#tc-side', 'dangerous');
+        await page.fill('#tc-brg', north ? '107' : '73');
+        await page.click('#tc-log');
+        assert.match(await page.textContent('#tc-reply'), /Logged/);
+        if (north) {
+          // Let the second warning and the first fall of the glass catch her still stopped.
+          await page.evaluate(() => {
+            const s = bridge3d.session;
+            while (s.time < 9 * 3600 && !s.result) s.step();
+          });
+          await page.waitForSelector('#tc-fall[data-low="true"]', { timeout: T(10000) });
+          assert.match(await page.textContent('#tc-warning'), /TC 02/);
+        }
+        await page.click('#tc-read');
+        assert.match(await page.innerText('#tc-message'), /64 KT[\s\S]+34 KT[\s\S]+72H/);
+        await page.evaluate(() => document.activeElement?.blur());
+        await shot(page, `cyclone-${light}.png`);
+        await page.click('#tc-plot');
+        await page.waitForFunction(() => bridge3d.ecdis.state.view.rangeNm === 768, null, { timeout: T(10000) });
+        assert.equal(await page.evaluate(() => bridge3d.session.cyclone.chart.points.length), 4);
+        await page.evaluate(() => document.activeElement?.blur());
+        await shot(page, `cyclone-plot-${light}.png`);
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        for (const row of ['side', 'bearing', 'plot']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="cyclone-${row}"]`, 'data-pass'), 'true');
+        await page.keyboard.press('Escape');
+      }
+    } finally { await page.setViewportSize(size); }
+  });
+
+  group = 4;
+  await step('signals: Rule 34 heard in the Bosphorus from a link, the overtaking request answered on the whistle, the manoeuvring light, the debrief rows', async () => {
+    // Her passage up the strait, on the autopilot along her starboard side, stepped here (js/signals.js).
+    const run = (until) => page.evaluate((u) => {
+      const s = bridge3d.session;
+      s.steering.setMode('auto');
+      while (!s.result && !(u.overtake ? s.signals.open().some((h) => h.pattern === 'PPSS') : u.light ? s.signals.lightOn(s.signals.drillShips.crossing?.id, s.time) : s.time >= u.t) && s.time < 900) {
+        if (Math.round(s.time * 4) % 8 === 0) {
+          const q = s.scenario.axis.locate(s.own.e, s.own.n);
+          s.steering.setHeading = ((q.heading + Math.max(-25, Math.min(25, (q.half * 0.45 - q.lateral) * 0.08))) % 360 + 360) % 360;
+        }
+        s.step();
+      }
+      return s.time;
+    }, until);
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['night', 'day']) {
+        await open(page, `${srv.url}?area=istanbul&seed=7&layout=window&daylight=${light}&signals=drill`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); bridge3d.session.paused = true; });
+        assert.equal(await page.isVisible('#signals'), true);
+        assert.equal(await page.isVisible('#whistle-sig'), true);
+        // The overtaker astern asks on her port side: two prolonged and two short blasts.
+        await run({ overtake: true });
+        await page.waitForSelector('#sig-ask:not([hidden])', { timeout: T(5000) });
+        const k = await page.evaluate(() => bridge3d.session.signals.open().find((h) => h.pattern === 'PPSS').k);
+        await page.selectOption('#sig-heard', String(k));
+        await page.selectOption('#sig-means', 'overtakePort');
+        // Her agreement on the whistle: prolonged, short, prolonged, short.
+        await page.selectOption('#whistle-sig', 'PSPS');
+        await page.waitForTimeout(T(1200));
+        await shot(page, `signals-${light}-ask.png`);
+        await page.click('#signals [data-signals="answer"]');
+        assert.match(await page.textContent('#sig-said'), /^Right/);
+        await run({ t: await page.evaluate(() => bridge3d.session.time + 40) });
+        assert.equal(await page.evaluate(() => bridge3d.session.signals.requests[0].answer), 'agree');
+        if (light === 'night') {
+          // The ferry crossing from her port bow alters to starboard: one short blast, and one flash of her
+          // manoeuvring light 2 m above her masthead light; the binoculars on her while it is lit.
+          await run({ light: true });
+          await page.evaluate(() => {
+            const s = bridge3d.session, f = s.signals.drillShips.crossing;
+            const brg = Math.atan2(f.e - s.own.e, f.n - s.own.n) * 180 / Math.PI;
+            bridge3d.view3d.setLook({ yaw: ((brg - s.own.heading + 540) % 360) - 180, pitch: -0.1, fov: 9 });
+          });
+          await page.waitForTimeout(T(800));
+          assert.equal(await page.evaluate(() => { const s = bridge3d.session; return s.signals.lightOn(s.signals.drillShips.crossing.id, s.time); }), true);
+          await page.waitForFunction(() => bridge3d.view3d.signalLightsLit >= 1, null, { timeout: T(5000) });
+          await shot(page, 'signals-night-light.png');
+        }
+      }
+      // The debrief: her answer right, the request agreed.
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-heard"]', 'data-pass'), 'true');
+      assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-overtake"]', 'data-pass'), 'true');
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  group = 3;
+
+  // Parallel indexing (js/pindex.js).
+  group = 2;
+  await step('parallel indexing: the plan\'s index lines on the ECDIS, PLAN on the radar stepped on at the wheel-over, one drawn by hand, the drill\'s question and debrief rows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&daylight=${light}&pindex=drill`);
+        await ready(page);
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        assert.equal(await page.isVisible('#pindex'), true);
+        await page.click('#radar-panel [data-radar="pi"]');
+        await page.click('#radar-panel [data-radar="piplan"]');
+        // The GNSS lost; AUTO's lines in the plan, one a leg nearly; the drill holds the ECDIS's.
+        const plan = await page.evaluate(() => {
+          const s = bridge3d.session, O = bridge3d.ecdis.state.objects;
+          return { gnss: s.faults.gnss, lines: O.pindex.length, legs: bridge3d.ecdis.state.plan.route.legs.length, drill: s.pindex.plan.lines.length, listed: document.querySelectorAll('.ec-obj-list li.ec-obj-pindex').length };
+        });
+        assert.equal(plan.gnss, 'lost');
+        assert.ok(plan.lines >= 0.6 * plan.legs && plan.drill === plan.lines && plan.listed === plan.lines, JSON.stringify(plan));
+        await page.waitForFunction(() => /CIR \d\.\d\d NM/.test(document.querySelector('#pix-now').textContent), null, { timeout: T(5000) });
+        // PI, then PLAN (set first, as the leg is under way): the first leg's lines (and the next's) on the
+        // radar, the wheel-over marks with them.
+        const radar = await page.evaluate(async () => {
+          const m = await import('./js/pindex.js'), pi = bridge3d.radar.state.pi, O = bridge3d.ecdis.state.objects, s = bridge3d.session;
+          const want = m.radarPlan(O.pindex, m.legAt(bridge3d.ecdis.state.plan.route, s.own.e, s.own.n, null), 4);
+          return { want, have: pi.lines.slice(0, want.length), plan: pi.plan, pressed: document.querySelector('#radar-panel [data-radar="piplan"]').getAttribute('aria-pressed') };
+        });
+        assert.ok(radar.plan && radar.pressed === 'true' && radar.want.length >= 1, JSON.stringify(radar));
+        radar.want.forEach((w, i) => assert.ok(radar.have[i].on && radar.have[i].bearing === w.bearing && Math.abs(radar.have[i].offset - w.offset) < 1 && radar.have[i].mark === w.mark, JSON.stringify(radar)));
+        // A few minutes on the first leg: the lines up in time, measured by the index.
+        await page.evaluate(() => { const s = bridge3d.session; s.paused = true; for (let i = 0; i < 4 * 150; i++) s.step(); s.paused = false; });
+        const set = await page.evaluate(() => { const d = bridge3d.session.pindex; return { first: d.first, leg: d.leg, set: d.legs[d.first]?.set, time: bridge3d.session.time }; });
+        assert.ok(set.set?.at >= 0, JSON.stringify(set));
+        await page.waitForTimeout(T(800));
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, `pindex-radar-${light}.png`);
+        if (light === 'night') break;
+        // The master asks; she says it by the index (the truth worked here from the plan's line).
+        await page.evaluate(() => { const s = bridge3d.session; s.pindex.nextAsk = s.time; s.paused = true; for (let i = 0; i < 12; i++) s.step(); s.paused = false; });
+        await page.waitForSelector('#pix-ask:not([hidden])', { timeout: T(5000) });
+        const truth = await page.evaluate(async () => {
+          const m = await import('./js/pindex.js'), s = bridge3d.session, d = s.pindex, o = d.plan.lines.find((x) => x.id === d.ask.id);
+          return m.indexReading(o, s.own.e, s.own.n).xte;
+        });
+        await page.fill('#pix-nm', (Math.abs(truth) / 1852).toFixed(2));
+        await page.click(`#pindex [data-pindex="${Math.abs(truth) < 0.005 * 1852 ? 'on' : truth > 0 ? 'stbd' : 'port'}"]`);
+        assert.match(await page.textContent('#pix-said'), /^Right: by the index she was/);
+        assert.equal(await page.getAttribute('#pix-said', 'data-right'), 'true');
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, 'pindex-panel-day.png');
+        // Past the first wheel-over, round onto the next leg: PLAN steps on to leg 2's lines.
+        const stepped = await page.evaluate(() => {
+          const s = bridge3d.session, k = s.pindex.leg, r = bridge3d.ecdis.state.plan.route, t = r.turns[k], next = r.legs[k + 1];
+          s.paused = true;
+          Object.assign(s.own, { e: t.end.e + next.ue * 50, n: t.end.n + next.un * 50, heading: next.course });
+          for (let i = 0; i < 8; i++) s.step();
+          s.paused = false;
+          return { from: k, leg: s.pindex.leg, wo: s.pindex.legs[k].wo };
+        });
+        assert.equal(stepped.leg, stepped.from + 1, JSON.stringify(stepped));
+        await page.waitForFunction(async (k) => {
+          const m = await import('./js/pindex.js'), want = m.radarPlan(bridge3d.ecdis.state.objects.pindex, k, 4)[0];
+          const l = bridge3d.radar.state.pi.lines[0];
+          return !want || (l.on && l.bearing === want.bearing && Math.abs(l.offset - want.offset) < 1);
+        }, stepped.leg, { timeout: T(5000) });
+        // A line drawn by hand on the ECDIS: PI, then a light abeam of a leg.
+        const hand = await page.evaluate(() => {
+          const E = bridge3d.ecdis, st = E.state, canvas = document.querySelector('#ecdis-panel canvas');
+          const auto = new Set(st.objects.pindex.map((o) => `${o.ref.e},${o.ref.n}`));
+          const r = st.plan.route, leg = r.legs[bridge3d.session.pindex.leg], a = r.waypoints[leg.from];
+          const ref = st.objects.refs.find((q) => {
+            const al = (q.e - a.e) * leg.ue + (q.n - a.n) * leg.un, off = Math.abs((q.e - a.e) * leg.un - (q.n - a.n) * leg.ue);
+            return !auto.has(`${q.e},${q.n}`) && al > 0 && al < leg.length && off > 300 && off < 3000;
+          });
+          if (!ref) return { none: true };
+          st.view.ce = ref.e; st.view.cn = ref.n;
+          document.querySelector('[data-act="objTool"][data-tool="pindex"]').click();
+          const [x, y] = E.renderer.toScreen(st.view, ref.e, ref.n), rect = canvas.getBoundingClientRect();
+          const at = { clientX: rect.left + x, clientY: rect.top + y, bubbles: true, pointerId: 1 };
+          canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+          canvas.dispatchEvent(new PointerEvent('pointerup', at));
+          const mine = st.objects.list.find((o) => o.kind === 'pindex');
+          return { mine: mine && { leg: mine.leg, name: mine.ref.name, auto: mine.auto }, ref: ref.name, listed: [...document.querySelectorAll('.ec-obj-list li.ec-obj-pindex')].some((li) => li.textContent.startsWith('PI-U1')) };
+        });
+        assert.ok(hand.none || (hand.mine && hand.mine.name === hand.ref && hand.mine.auto === false && hand.listed), JSON.stringify(hand));
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        for (const id of ['pindex-xte', 'pindex-off', 'pindex-wo', 'pindex-set', 'pindex-call']) assert.equal(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), 1, id);
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="pindex-call"]', 'data-pass'), 'true');
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="pindex-set"]', 'data-pass'), 'true');
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, 'pindex-debrief.png');
+        await page.keyboard.press('Escape');
+      }
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  group = 4;
 
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
@@ -4209,6 +4683,82 @@ try {
     await page.waitForFunction(() => /TANGIER TRAFFIC\. ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
     await page.keyboard.press('Escape');
   });
+
+  // ── Gulf of Izmit (js/areas/izmit.js) ──
+  await step('Gulf of Izmit: its frame on the start chart, the passage out, the notes not charted, no scheme; the Osmangazi Bridge from the window by day and night, the ECDIS in the narrows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, `${srv.url}`);
+      await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+      await page.waitForSelector('#area-chart.on-chart');
+      // On the Marmara overview with Istanbul and Çanakkale, not an inset.
+      assert.equal(await page.getAttribute('.area-card:has(input[value="izmit"])', 'class'), 'area-card');
+      assert.equal(await page.isVisible('[data-choice="passage"]'), false);
+      await page.click('.area-card:has(input[value="izmit"])');
+      assert.match(await page.textContent('#area-caption'), /under the Osmangazi Bridge \(64 m under the span\)/);
+      assert.equal(await page.isVisible('[data-choice="passage"]'), true);
+      await page.click('[data-choice="passage"] .choice[data-value="outbound"]');
+      await page.fill('input[name="seed"]', '3');
+      await shot(page, 'izmit-start-chart.png');
+      await page.click('#setup button[type="submit"]');
+      await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+      const tasks = await page.textContent('#briefing-tasks');
+      assert.match(tasks, /Exercise note \(not charted\): no traffic separation scheme is charted in the gulf/);
+      assert.match(await page.textContent('#briefing'), /through the Dil narrows under the Osmangazi Bridge to the Marmara/);
+      await startBriefed(page);
+      await ready(page);
+      const s = await page.evaluate(() => ({
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent, lanes: bridge3d.area.chart.tss.lanes.length,
+        passage: bridge3d.session.options.passage, west: bridge3d.session.own.heading > 225 && bridge3d.session.own.heading < 315,
+        bridge: bridge3d.area.chart.bridges.map((b) => [b.name, b.clearance])
+      }));
+      assert.deepEqual(s, { area: 'izmit', name: 'Gulf of Izmit', lanes: 0, passage: 'outbound', west: true, bridge: [['Osmangazi Köprüsü', 64]] });
+      assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /^(?!.*NOT FOR NAVIGATION).*OpenStreetMap.*EMODnet/i);
+      // The window: on her planned track 2.2 km short of the bridge, heading along it; run a few seconds, then held.
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=izmit&seed=3&layout=window&daylight=${light}&passage=inbound`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await page.evaluate(() => {
+          const s = bridge3d.session, t = s.area.plannedTrack, [[ae, an], [be, bn]] = s.area.chart.bridges[0].towers;
+          // Where the track passes between the towers, and back along it.
+          let k = 2;
+          for (; k < t.length; k += 2) {
+            const side = (x, y) => Math.sign((be - ae) * (y - an) - (bn - an) * (x - ae));
+            if (side(t[k - 2], t[k - 1]) !== side(t[k], t[k + 1])) break;
+          }
+          let back = 2200, i = k;
+          while (i > 2 && back > Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1])) { back -= Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1]); i -= 2; }
+          const L = Math.hypot(t[i] - t[i - 2], t[i + 1] - t[i - 1]), ue = (t[i] - t[i - 2]) / L, un = (t[i + 1] - t[i - 1]) / L;
+          Object.assign(s.own, { e: t[i] - ue * back, n: t[i + 1] - un * back, heading: (Math.atan2(ue, un) * 180 / Math.PI + 360) % 360, rot: 0 });
+          for (let j = 0; j < 4 * 8; j++) s.step();
+          s.paused = true;
+          bridge3d.view3d.setLook({ yaw: 0, pitch: 0.06 });
+        });
+        const before = await page.evaluate(() => bridge3d.view3d.renders);
+        await page.waitForFunction((n) => bridge3d.view3d.renders > n + 20, before, { timeout: T(60000) });
+        assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+        await shot(page, `izmit-window-${light}.png`);
+      }
+      // The ECDIS in the narrows: the bridge's clearance, the towers and the anchorages on the chart.
+      await page.evaluate(() => { const s = bridge3d.session; s.paused = false; for (let i = 0; i < 4 * 4; i++) s.step(); s.paused = true; });
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('2');
+      await page.waitForTimeout(T(1500));
+      const chart = await canvasStats(page, '#ecdis-panel canvas');
+      assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+      // Her fix on the chart is where she is: west of the bridge, in the narrows, on her track.
+      const lon = await page.evaluate(() => bridge3d.area.projection.toLatLon(bridge3d.session.own.e, bridge3d.session.own.n)[1]);
+      assert.ok(lon > 29.47 && lon < 29.52, `${lon}`);
+      assert.doesNotMatch(await page.textContent('#ecdis-panel'), /Off track/);
+      await shot(page, 'izmit-ecdis-night.png');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  // ── end Gulf of Izmit ──
 
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
@@ -4584,6 +5134,57 @@ try {
     await page.dblclick('.pane-split-col');
     assert.ok(Math.abs(await width('#ecdis-panel') - e0) < 4, 'double-click resets');
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
+  });
+
+  group = 1;
+  await step('bridge emergencies: detector, muster and CO₂ interlock, flooding and the watertight doors', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const press = (id) => page.click(`#emergency [data-em="${id}"]`);
+    const advance = (seconds) => page.evaluate((n) => {
+      const s = bridge3d.session, end = s.time + n;
+      s.paused = true;
+      while (!s.result && s.time < end) s.step();
+    }, seconds);
+    for (const [mode, light] of [['fire', 'day'], ['fire', 'night'], ['flooding', 'day'], ['flooding', 'night']]) {
+      await open(page, `${srv.url}?area=istanbul&layout=bridge&seed=9&fx=lite&sound=off&voice=off&emergency=${mode}&daylight=${light}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await advance(6);
+      await page.waitForSelector('#emergency [data-em="ack"]:enabled', { timeout: T(10000) });
+      await press('silence'); await press('ack'); await press('master');
+      assert.match(await page.textContent('#em-state'), /ACK/);
+      if (mode === 'fire') {
+        await press('patrol'); await advance(9);
+        await page.waitForFunction(() => document.querySelector('#em-reply').textContent.includes('beyond control'));
+      } else { await press('close'); await press('sound'); }
+      await press('alarm'); await press('muster'); await advance(30);
+      if (mode === 'fire') {
+        await press('fans'); await press('dampers'); await press('pump');
+        assert.equal(await page.isEnabled('[data-em="release"]'), false);
+      } else {
+        await press('patch');
+        assert.match(await page.textContent('#em-list'), /STBD/);
+        assert.match(await page.textContent('#em-wt'), /All shut/);
+      }
+      await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+      await shot(page, `emergency-${mode}-${light}.png`);
+      if (mode === 'flooding' && light === 'day') {
+        await press('radio');
+        assert.equal(await page.isVisible('#dsc'), true);
+        assert.equal(await page.isVisible('#emergency'), false);
+      }
+      if (mode === 'fire' && light === 'day') {
+        await advance(20); await press('count'); await press('doors'); await press('isolate'); await press('arm');
+        assert.equal(await page.isEnabled('[data-em="release"]'), false);
+        await advance(21); await press('release');
+        assert.equal(await page.evaluate(() => bridge3d.session.own.engine), 0);
+        await page.click('#btn-debrief'); await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="em-release"]', 'data-pass'), 'true');
+        await page.keyboard.press('Escape');
+      }
+    }
+    await page.setViewportSize(size);
   });
 
   group = 4;

@@ -55,7 +55,7 @@ export const PILOT_GUIDE = Object.freeze({
   weatherSin: 0.17, leeSin: 0.34,
   /** In this sea (the setup's), a climb with the ladder to weather throws him off it after this long (s): the
    *  exercise's model of the boat ranging and the ladder slamming against her side. */
-  fallS: Object.freeze({ calm: Infinity, moderate: 14, rough: 6 }),
+  fallS: Object.freeze({ calm: Infinity, moderate: 14, rough: 6, 'very-rough': 6, high: 6 }),
   /** With the pilot in the water: the engine stopped within this long (s) keeps the propeller off him. */
   stopS: 30,
   /** The boat has him out of the water after this long (s). */

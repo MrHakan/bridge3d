@@ -19,12 +19,15 @@ import { markColours, markPattern, markTopmark, topmarkColour, describeMark } fr
 import { chartLights, chartLabel, describeLight, drawnElevation } from './lights.js';
 import { drawTargetSymbol } from '../target-symbols.js';
 import { TOWER_RADIUS } from './geo.js';
+import { drawCyclone } from './cyclone.js';
 import { quayOf, bollardsOf, dredgedAt, ALONGSIDE_M } from '../berths.js';
 
 const RAD = Math.PI / 180;
 const NM = 1852;
 // The search's dashes (drawSar): circles of probable error, the area, the pattern's track; set once, not each frame.
 const SAR_DASH_E = [4, 4], SAR_DASH_AREA = [8, 5], SAR_DASH_TRACK = [3, 4], SAR_SOLID = [];
+/** A position line run up for a running fix (js/coastal.js), and a solid one. */
+const RUN_UP_DASH = [8, 4], NO_DASH = [];
 const MM = 3.78;   // CSS px per millimetre at 96 dpi
 
 export const RANGES_NM = Object.freeze([0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24]);
@@ -822,6 +825,7 @@ export function createChartRenderer(canvas) {
     // Mariner's objects under the route; route, targets, own ship, track and tools.
     if (st.objects?.length || st.objDraft) drawObjects(st.objects ?? [], st.objDraft, P, ws, view);
     if (st.sar?.lkp) drawSar(st.sar, P, ws, view);
+    if (st.cyclone) drawCyclone(ctx, st.cyclone, P, view, w, h);
     if (st.sar?.assigned) drawAssigned(st.sar.assigned, P, ws);
     if (st.route) drawRoute(st.route, P, ws, view);
     if (st.track?.length && st.pastTrack !== false) drawTrack(st.track, P, ws, st.time);
@@ -836,6 +840,7 @@ export function createChartRenderer(canvas) {
     }
     if (st.mob) drawMobMark(st.mob, st.own, P, ws);
     if (st.celestial) drawCelestial(st.celestial, P, ws);
+    if (st.coastal) drawCelestial(st.coastal, P, ws);
     if (st.anchor) drawAnchor(st.anchor, P, ws);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
@@ -1469,6 +1474,24 @@ export function createChartRenderer(canvas) {
         ctx.lineWidth = 1 * thin; ctx.stroke();
         const lx = mx + ux * 30 - tx * 2.2, ly = my + uy * 30 - ty * 2.2;
         if (view.scale < 60) text(`${o.sense} ${String(Math.round(o.brg) % 360).padStart(3, '0')}°`, lx, ly, P.CHMGD, { size: 10, align: 'center', base: 'middle', weight: 'bold' });
+      } else if (o.kind === 'pindex') {
+        // Parallel index line (js/pindex.js): dashed, parallel to its leg through the reference, a ring on
+        // the reference, its cross-index range across to the track, and the wheel-over mark as a bar
+        // across the line abreast of the wheel-over position.
+        const [ax, ay] = ws(o.line.a.e, o.line.a.n), [bx, by] = ws(o.line.b.e, o.line.b.n);
+        const [rx, ry] = ws(o.ref.e, o.ref.n), [fx, fy] = ws(o.abeam.e, o.abeam.n);
+        ctx.strokeStyle = P.CHMGD; ctx.lineWidth = 1.3 * thin; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.moveTo(rx, ry); ctx.lineTo(fx, fy); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(rx, ry, 6, 0, Math.PI * 2); ctx.stroke();
+        if (o.wo?.big) {
+          const [wx, wy] = ws(o.wo.e + (o.ref.e - o.abeam.e), o.wo.n + (o.ref.n - o.abeam.n));
+          const dl = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / dl * 7, ny = (bx - ax) / dl * 7;
+          ctx.lineWidth = 2 * thin;
+          ctx.beginPath(); ctx.moveTo(wx - nx, wy - ny); ctx.lineTo(wx + nx, wy + ny); ctx.stroke();
+          if (view.scale < 40) text('WO', wx + nx * 1.6, wy + ny * 1.6, P.CHMGD, { size: 9, align: 'center', base: 'middle', weight: 'bold' });
+        }
+        if (view.scale < 60) text(`${o.id} ${(o.cir / NM).toFixed(2)}`, (rx + fx) / 2 + 4, (ry + fy) / 2 - 4, P.CHMGD, { size: 10, weight: 'bold' });
       }
     }
     if (draft) {
@@ -1577,6 +1600,8 @@ export function createChartRenderer(canvas) {
   /**
    * Celestial navigation (js/celestial-drill.js): each sight's position line, 4 nm either side of its
    * intercept's foot square to the body's azimuth and named for it, and the fix they gave (a circle round a dot).
+   * Coastal navigation (js/coastal.js) draws its fix the same way: a bearing's line `half` either side, a
+   * radar range's arc (`pts`), and a line run up for a running fix dashed.
    */
   function drawCelestial(cel, P, ws) {
     const half = 4 * 1852;
@@ -1586,12 +1611,22 @@ export function createChartRenderer(canvas) {
     ctx.font = '11px ui-monospace, Menlo, monospace';
     ctx.textBaseline = 'middle';
     for (const l of cel.lines) {
-      const z = l.zn * Math.PI / 180, ue = Math.cos(z), un = -Math.sin(z);
-      const [ax, ay] = ws(l.e - ue * half, l.n - un * half), [bx, by] = ws(l.e + ue * half, l.n + un * half);
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      let bx, by;
+      ctx.setLineDash(l.moved ? RUN_UP_DASH : NO_DASH);
+      ctx.beginPath();
+      if (l.pts) {
+        for (let i = 0; i < l.pts.length; i++) { const [x, y] = ws(l.pts[i][0], l.pts[i][1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); bx = x; by = y; }
+      } else {
+        const h = l.half ?? half, z = l.zn * Math.PI / 180, ue = Math.cos(z), un = -Math.sin(z);
+        const [ax, ay] = ws(l.e - ue * h, l.n - un * h);
+        [bx, by] = ws(l.e + ue * h, l.n + un * h);
+        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
       ctx.textAlign = 'left';
       ctx.fillText(l.label, bx + 4, by);
     }
+    ctx.setLineDash(NO_DASH);
     const [x, y] = ws(cel.fix.e, cel.fix.n);
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();

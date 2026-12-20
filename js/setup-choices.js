@@ -17,19 +17,26 @@ export const SHORT = Object.freeze({
   'density:light': 'Light', 'density:moderate': 'Moderate', 'density:heavy': 'Heavy',
   'visibility:clear': 'Clear', 'visibility:haze': 'Haze', 'visibility:fog': 'Fog', 'visibility:bank': 'Bank',
   'sea:calm': 'Calm', 'sea:moderate': 'Moderate', 'sea:rough': 'Rough',
+  'sea:very-rough': 'Gale', 'sea:high': 'Storm', 'heavyweather:drill': 'Drill',
   'precip:none': 'None', 'precip:rain': 'Rain', 'precip:heavy': 'Heavy',
   'daylight:day': 'Day', 'daylight:night': 'Night',
   'loading:loaded': 'Loaded', 'loading:part': 'Part', 'loading:ballast': 'Ballast',
   'hull:steering': 'Steering', 'hull:mmg': 'MMG',
   'ais:required': 'AIS', 'ais:none': 'Radar only',
   'mode:training': 'Training', 'mode:assessment': 'Assessment',
-  'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test', 'handover:on': 'Take over', 'compass:sun': 'Sun', 'celestial:sun': 'Sun', 'celestial:stars': 'Stars',
+  'mob:drill': 'Drill', 'sar:raft': 'Raft', 'sar:piw': 'PIW', 'sar:boat': 'Boat', 'pilot:drill': 'Drill', 'anchor:drill': 'Drill', 'berth:drill': 'Alongside', 'sounder:drill': 'Set it up', 'steer:test': 'Test', 'handover:on': 'Take over', 'compass:sun': 'Sun', 'compass:amplitude': 'Amplitude', 'compass:polaris': 'Polaris', 'celestial:sun': 'Sun', 'celestial:stars': 'Stars',
+  'cyclone:atlantic': 'Atlantic', 'cyclone:pacific': 'Pacific',
+  'emergency:fire': 'Fire', 'emergency:flooding': 'Flooding',
   'trials:on': 'Trials',
   'emsteer:drill': 'Drill',
   'satc:drill': 'Watch', 'navtex:warning': 'MSI',
   'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
   'vts:reports': 'Reports',
-  'identify:on': 'Identify'
+  'identify:on': 'Identify',
+  'signals:drill': 'Drill',
+  // Parallel indexing (js/pindex.js).
+  'pindex:drill': 'Drill',
+  'coastal:drill': 'Fix her'
 });
 
 /**

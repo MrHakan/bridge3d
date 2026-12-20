@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
-import { sunPosition, sunAt, createCompassCheck, compassRows, errorWords, observationLine, COMPASS_GUIDE } from '../js/compass-error.js';
+import { sunPosition, sunAt, createCompassCheck, compassRows, compassTask, errorWords, eastWest, observationLine, deviationAt, compassHead, COMPASS_GUIDE } from '../js/compass-error.js';
+import { altAz } from '../js/celestial.js';
 
 function load(id) {
   const chart = JSON.parse(readFileSync(new URL(`../data/areas/${id}.json`, import.meta.url)));
@@ -89,4 +90,77 @@ test('compass error drill: the session runs at the low sun with the gyro off, an
   const off = createSession(area, { seed: 5 });
   assert.equal(off.own.gyroErr ?? 0, 0);
   assert.equal(off.utc0, 9.5 * 3600);
+});
+
+test('the standard compass: the deviation card of the owner\'s compass observation app, the compass head', () => {
+  // SHIP-STUFF deviation.js: 2.5° E on 000° C, 2.0° W on 090° C, 1.0° W on 180° C, 2.5° E on 270° C; between, a straight line.
+  assert.equal(deviationAt(0), 2.5);
+  assert.equal(deviationAt(90), -2.0);
+  assert.equal(deviationAt(180), -1.0);
+  assert.equal(deviationAt(270), 2.5);
+  assert.ok(Math.abs(deviationAt(95) + 1.8) < 1e-9);
+  assert.ok(Math.abs(deviationAt(360) - 2.5) < 1e-9);
+  // True 100°, variation 3° E: magnetic 097°; the compass head C with C + dev = 097°.
+  const h = compassHead(100, 3);
+  assert.ok(Math.abs(h.head + h.dev - 97) < 0.01, JSON.stringify(h));
+  assert.equal(eastWest(1.26), '1.3° E');
+  assert.equal(eastWest(-0.44), '0.4° W');
+});
+
+test('compass error by amplitude: the run before sunrise, the bearing with the centre on the celestial horizon, both errors', () => {
+  const seq = (...v) => () => v.shift() ?? 0.5;
+  // rng: error size, HIGH, rising, (altitude), the variation's size, east.
+  const c = createCompassCheck({ drill: true, mode: 'amplitude', rng: seq(0.5, 0.2, 0.1, 0.5, 0.5, 0.2), date0: '2026-06-21', lat: 38.0, lon: 15.0, eyeM: 20 });
+  assert.equal(c.drill, true);
+  assert.equal(c.mode, 'amplitude');
+  assert.equal(c.am, true, 'sunrise');
+  assert.ok(c.variation > 0, `variation ${c.variation}`);
+  assert.match(compassTask(c), /amplitude as it rises/);
+  // The sun under at the start; its centre on the celestial horizon six minutes on.
+  const at = (t) => altAz('Sun', c.msAt(t), 38, 15).hc;
+  assert.ok(at(0) < -0.5, `the sun ${at(0)}° at the start`);
+  assert.match(c.observe(0, { utc0: c.utc0, lat: 38, lon: 15, gyroErr: c.err, head: 100 }).why, /below the horizon/);
+  let t = 0;
+  while (at(t) < 0) t += 1;
+  // With her eye at 20 m the lower limb stands about two thirds of a diameter or more over the sea horizon.
+  const limb = c.limbAbove(t, c.utc0, 38, 15);
+  assert.ok(limb > 0.55 && limb < 0.95, `the lower limb ${limb} of a diameter up`);
+  const o = c.observe(t, { utc0: c.utc0, lat: 38, lon: 15, gyroErr: c.err, head: 100 });
+  assert.ok(Math.abs(o.worked - o.az) < 0.05, `by the amplitude ${o.worked}, the almanac ${o.az}`);
+  assert.ok(Math.abs(((o.gyro - o.worked + 540) % 360) - 180 - c.err) < 0.11);
+  assert.match(observationLine(o), /^\d\d:\d\d:\d\d UTC: the sun by the gyro \d{3}\.\d°, by the standard compass \d{3}\.\d° \(ship's head \d{3}° C\), its lower limb 0\.\d of a diameter above the horizon\. Dec N \d+°\d\d\.\d′, lat 38°00\.0′N: amplitude E \d+\.\d° N, true \d{3}\.\d°\.$/);
+  // The standard compass error: true less compass, E +.
+  const magErr = ((o.worked - o.compass + 540) % 360) - 180;
+  assert.ok(Math.abs(magErr - o.magErr) <= 0.26, `${magErr} vs ${o.magErr}`);
+  assert.equal(c.enter(t + 30, c.err), false, 'both errors wanted');
+  assert.equal(c.enter(t + 30, c.err, magErr), true);
+  c.setCorr(c.err);
+  const rows = compassRows(c, { over: true });
+  assert.deepEqual(rows.map((r) => r.id), ['compass-found', 'compass-time', 'compass-mag', 'compass-horizon', 'compass-corr']);
+  assert.deepEqual(rows.map((r) => r.pass), [true, true, true, true, true]);
+  // Taken late, the sun a degree up: not on the celestial horizon.
+  const late = createCompassCheck({ drill: true, mode: 'amplitude', rng: seq(0.5, 0.2, 0.1, 0.5, 0.5, 0.2), date0: '2026-06-21', lat: 38.0, lon: 15.0 });
+  while (at(t) < 1) t += 10;
+  late.observe(t, { utc0: late.utc0, lat: 38, lon: 15, gyroErr: late.err, head: 100 });
+  late.enter(t + 30, late.err, late.obs[0].magErr);
+  assert.equal(compassRows(late, { over: true }).find((r) => r.id === 'compass-horizon').pass, false);
+});
+
+test('compass error by Polaris: at night its azimuth from the almanac; no Polaris south of the line', () => {
+  const c = createCompassCheck({ drill: true, mode: 'polaris', rng: () => 0.3, date0: '2026-11-10', lat: 36.5, lon: 20 });
+  assert.equal(c.mode, 'polaris');
+  assert.ok(altAz('Sun', c.msAt(0), 36.5, 20).hc < -11, 'the night');
+  const o = c.observe(60, { utc0: c.utc0, lat: 36.5, lon: 20, gyroErr: c.err, head: 250 });
+  assert.equal(o.body, 'Polaris');
+  assert.ok(Math.abs(o.alt - 36.5) <= 1.5, `Polaris ${o.alt}° up in 36.5° N`);
+  assert.ok(o.az < 2 || o.az > 358, `its azimuth ${o.az}`);
+  assert.match(observationLine(o), /^\d\d:\d\d:\d\d UTC: Polaris by the gyro \d{3}\.\d°, by the standard compass \d{3}\.\d° \(ship's head \d{3}° C\); its true azimuth \d{3}\.\d° \(the almanac\), altitude \d+°\.$/);
+  c.enter(120, c.err, o.magErr + 2);
+  const rows = compassRows(c, { over: true });
+  assert.equal(rows.find((r) => r.id === 'compass-mag').pass, false, 'the standard compass error 2° out');
+  assert.equal(createCompassCheck({ drill: true, mode: 'polaris', date0: '2026-11-10', lat: -20, lon: 20 }).drill, false);
+  // In a run: the time of the night, the stars in the sky.
+  const s = createSession(load('istanbul'), { seed: 5, compass: 'polaris', date0: '2026-11-10' });
+  assert.equal(s.compass.mode, 'polaris');
+  assert.equal(s.utc0, s.compass.utc0);
 });
