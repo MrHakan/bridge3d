@@ -20,6 +20,7 @@ import { TOWER_RADIUS, formatLat, formatLon } from './chart/geo.js';
 import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
 import { DWR_BRIEF, DWR_OPTIONS } from './dwr.js';
 import { IZMIT_PASSAGES } from './areas/izmit.js';
+import { SUEZ_PASSAGES } from './areas/suez.js';
 import { HELI_OPTIONS } from './heli.js';
 import { heliPanel, syncHeli } from './heli-panel.js';
 import { createEcdis } from './ecdis.js';
@@ -106,7 +107,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.82.1';
+export const APP_VERSION = '0.83.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -317,6 +318,9 @@ function buildSetup() {
   // ── Gulf of Izmit: the passages (js/areas/izmit.js) ──
   f.elements.passage.innerHTML = Object.entries(IZMIT_PASSAGES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   // ── end Gulf of Izmit ──
+  // ── Suez Canal: the transits (js/areas/suez.js) ──
+  f.elements.canal.innerHTML = Object.entries(SUEZ_PASSAGES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  // ── end Suez Canal ──
   f.elements.name.value = localStorage.getItem('bridge3d.name') ?? '';
   for (const [k, v] of Object.entries(SESSION_DEFAULTS)) if (f.elements[k]) f.elements[k].value = String(v);
   // Sound: every sound at once, kept in this browser (?sound=off for one page).
@@ -392,6 +396,9 @@ function buildSetup() {
     // ── Gulf of Izmit: its passages, solo only (a shared exercise takes the passage in) ──
     $('[data-izmit-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'izmit';
     // ── end Gulf of Izmit ──
+    // ── Suez Canal: its transits, solo only (a shared exercise takes the southbound one) ──
+    $('[data-suez-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'suez';
+    // ── end Suez Canal ──
     $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : f.elements.area.value === 'ocean'
       ? 'Deep water. Choose Tropical cyclone below for a storm watch without traffic.' : findArea(f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
@@ -493,7 +500,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     // Parallel indexing (js/pindex.js): only where the drill runs (the choice is left on when she changes area).
     pindex: PINDEX_DRILL_AREAS.includes(area.id) ? opts.pindex : 'off',
     // ── Gulf of Izmit: the passage (js/areas/izmit.js) ──
-    passage: opts.passage,
+    // ── Suez Canal: the transit (js/areas/suez.js), from its own choice ──
+    passage: area.id === 'suez' ? opts.canal : opts.passage,
     coastal: opts.coastal,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
@@ -3557,6 +3565,8 @@ function linkOptions(params, area) {
   const passage = params.get('passage');
   if (passage !== null) {
     if (area === 'izmit' && Object.hasOwn(IZMIT_PASSAGES, passage)) opts.passage = passage;
+    // ── Suez Canal: ?passage= names its transit ──
+    else if (area === 'suez' && Object.hasOwn(SUEZ_PASSAGES, passage)) opts.canal = passage;
     else ignored.push(`passage=${passage}`);
   }
   // ── end Gulf of Izmit ──

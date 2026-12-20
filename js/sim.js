@@ -25,6 +25,7 @@ import { createMmg, mmgApplies } from './mmg.js';
 import { createAis, NAV_STATUS } from './ais.js';
 import { deepWaterArea, createDwr, DWR_OPTIONS } from './dwr.js';
 import { izmitArea, izmitPassageId, izmitBridgeTask } from './areas/izmit.js';
+import { suezArea, suezPassageId, suezBridgeTask, createCanalWatch, DUST_WEATHER } from './areas/suez.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
@@ -110,7 +111,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 /** The pilot boat's water: this deep (m) and more, this far (m) off land and shallows (a launch's draught and room). */
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', izmit: 'GULF OF IZMIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', izmit: 'GULF OF IZMIT', suez: 'SUEZ CANAL', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off', coastal: 'off', emergency: 'off' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
@@ -268,8 +269,16 @@ export function createSession(area, opts = {}) {
   if (area.id === 'izmit') {
     o.passage = izmitPassageId(o.passage, o.net);
     area = izmitArea(area, o.passage);
-  } else delete o.passage;
+  } else if (area.id !== 'suez') delete o.passage;
   // ── end Gulf of Izmit ──
+  // ── Suez Canal: the transit's own start, plan, convoys and end (js/areas/suez.js); the first for a shared exercise ──
+  if (area.id === 'suez') {
+    o.passage = suezPassageId(o.passage, o.net);
+    area = suezArea(area, o.passage);
+    // The dust transit's weather: a rough sea's wind, gusting (below), and the visibility closed in.
+    if (area.scenario.voyage?.dust) Object.assign(o, { sea: DUST_WEATHER.sea, visibility: DUST_WEATHER.visibility, precip: 'none' });
+  }
+  // ── end Suez Canal ──
   const scenario = area.scenario;
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
@@ -364,7 +373,7 @@ export function createSession(area, opts = {}) {
   const seabed = tide ? (e, n) => { const h = charted(e, n); return h < 0 ? h - tide.height(tideClock.t) : h; } : charted;
   own.env = {
     current: tide ? (e, n) => { const [ce, cn] = scenario.current(e, n), k = -tide.stream(tideClock.t); return [ce * k, cn * k]; } : scenario.current ?? null,
-    windFrom: Math.round(mulberry32(seed ^ 0x3d1)() * 36) * 10 % 360,
+    windFrom: scenario.voyage?.dust ? DUST_WEATHER.windFrom : Math.round(mulberry32(seed ^ 0x3d1)() * 36) * 10 % 360,
     windKn: SEA_STATES[o.sea]?.windKn ?? 0,
     // The steering model's own leeway only at anchor (js/anchor.js models the rest there); under way
     // js/windage.js puts the wind and the stream's shear on her as forces.
@@ -398,6 +407,10 @@ export function createSession(area, opts = {}) {
   // the host's clock and leaves out those.
   const agentsOn = !!(scenario.fleet && scenario.fleetWater && !o.familiarise);
   const traffic = net?.traffic ?? createTraffic(agentsOn ? Object.create(scenario, { fleetAgents: { value: true } }) : scenario, { seed, density: o.density, own, drillCase: Number(o.drill) || 1 });
+  // ── Suez Canal: the convoys' timetable runs on the traffic's clock (js/areas/suez.js) ──
+  const convoys = scenario.convoyState?.(traffic.ships);
+  if (convoys) convoys.clock = () => traffic.time;
+  // ── end Suez Canal ──
   const agents = agentsOn ? createFleetAgents({
     seed, water: scenario.fleetWater, density: o.density, cap: o.fleetCap ?? AGENT_GUIDE.caps.desktop, localMid: area.chart?.mid ?? 412,
     // The host's fleet, on every station alike (js/net/world.js).
@@ -905,6 +918,11 @@ export function createSession(area, opts = {}) {
   // ── Gulf of Izmit: her air draught against the Osmangazi Bridge's clearance, for the briefing (js/areas/izmit.js) ──
   s.izmitBridge = area.id === 'izmit' ? izmitBridgeTask(area, air, o.passage) : null;
   // ── end Gulf of Izmit ──
+  // ── Suez Canal: the El Qantara bridge for the briefing, and her transit against the canal's figures (js/areas/suez.js) ──
+  s.suezBridge = area.id === 'suez' ? suezBridgeTask(area, air, o.passage) : null;
+  s.canal = area.id === 'suez' && !net ? createCanalWatch(area, { spec, draughtM: spec.T, air }) : null;
+  if (s.canal && scenario.voyage?.dust) s.vis.label = 'Dust — about 2 nm';
+  // ── end Suez Canal ──
 
   // Bridge towers standing in the water (a suspension bridge's charted `foundations`; the towers ashore
   // are land already): a ship whose hull comes within TOWER_RADIUS of one has struck its foundation,
@@ -999,6 +1017,12 @@ export function createSession(area, opts = {}) {
     if (s.identify.on) s.identify.step(s.time + dt, s);
     if (s.pindex.on) s.pindex.step(s.time + dt, s);
     s.dwr?.step(dt, own, s.time + dt);
+    // ── Suez Canal: her transit against the canal's figures; the dust transit's wind gusting from a rough sea's 28 kn to over 40 ──
+    if (s.canal) {
+      s.canal.step(dt, own, traffic.ships, s.time + dt, s.ukc);
+      if (scenario.voyage?.dust && !cellBase) own.env.windKn = s.sea.windKn + DUST_WEATHER.gustKn * Math.max(0, Math.sin((2 * Math.PI * s.time) / DUST_WEATHER.gustPeriodS));
+    }
+    // ── end Suez Canal ──
     agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.
     for (const t of traffic.ships) if (!t.pose0) remember(t);

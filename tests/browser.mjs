@@ -4784,6 +4784,95 @@ try {
   });
   // ── end Gulf of Izmit ──
 
+  // ── Suez Canal (js/areas/suez.js) ──
+  group = 2;
+  await step('Suez Canal: its inset on the start chart, the transit under the bridge, the notes not charted; the convoy and the El Qantara bridge from the window by day and by night under her searchlight, the ECDIS in the canal', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, `${srv.url}`);
+      await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+      await page.waitForSelector('#area-chart.on-chart');
+      assert.equal(await page.isVisible('[data-choice="canal"]'), false);
+      await page.click('.area-card:has(input[value="suez"])');
+      assert.match(await page.textContent('#area-caption'), /under the El Qantara bridge \(70 m under the span\)/);
+      assert.equal(await page.isVisible('[data-choice="canal"]'), true);
+      assert.equal(await page.isVisible('[data-choice="passage"]'), false);
+      await page.click('[data-choice="canal"] .choice[data-value="bridge"]');
+      await page.fill('input[name="seed"]', '3');
+      await shot(page, 'suez-start-chart.png');
+      await page.click('#setup button[type="submit"]');
+      await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+      const tasks = await page.textContent('#briefing-tasks');
+      assert.match(tasks, /Exercise note \(not charted\)/);
+      assert.match(tasks, /El Qantara bridge/);
+      await startBriefed(page);
+      await ready(page);
+      const s = await page.evaluate(() => ({
+        area: bridge3d.area.id, name: document.querySelector('#area-name').textContent,
+        passage: bridge3d.session.options.passage, convoy: bridge3d.session.traffic.ships.filter((x) => x.convoy === 'convoy-south').length > 1,
+        bridge: bridge3d.area.chart.bridges.filter((b) => b.clearance).map((b) => [b.name, b.clearance])
+      }));
+      assert.deepEqual(s, { area: 'suez', name: 'Suez Canal', passage: 'bridge', convoy: true, bridge: [['Suez Canal Bridge', 70]] });
+      assert.match(await page.textContent('#ecdis-panel .ec-permanent'), /OpenStreetMap/i);
+      // The window: 32 minutes down the canal in her convoy on the autopilot (some 8.5 km at 16 km/h), so the
+      // ship ahead and the bridge are ahead of her; then held.
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=suez&seed=3&layout=window&daylight=${light}&passage=bridge`);
+        await ready(page);
+        await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await page.evaluate(() => {
+          const s = bridge3d.session, p = s.scenario.canalPath, own = s.own;
+          // Where she is along her convoy's path, and the point 300 m (or 50 s) on.
+          const along = () => {
+            let best = Infinity, bs = 0;
+            for (let k = 1; k < p.n; k++) {
+              const ae = p.flat[2 * k - 2], an = p.flat[2 * k - 1], ex = p.flat[2 * k] - ae, en = p.flat[2 * k + 1] - an, L2 = ex * ex + en * en || 1;
+              const t = Math.max(0, Math.min(1, ((own.e - ae) * ex + (own.n - an) * en) / L2)), d = Math.hypot(own.e - ae - ex * t, own.n - an - en * t);
+              if (d < best) { best = d; bs = p.cum[k - 1] + t * Math.sqrt(L2); }
+            }
+            return bs;
+          };
+          const at = (sAt) => {
+            let k = 1;
+            while (k < p.n - 1 && p.cum[k] < sAt) k++;
+            const t = (sAt - p.cum[k - 1]) / (p.cum[k] - p.cum[k - 1] || 1);
+            return [p.flat[2 * k - 2] + (p.flat[2 * k] - p.flat[2 * k - 2]) * t, p.flat[2 * k - 1] + (p.flat[2 * k + 1] - p.flat[2 * k - 1]) * t];
+          };
+          s.steering.setMode('auto');
+          for (let i = 0; i < 4 * 60 * 32; i++) {
+            if (i % 8 === 0) {
+              const [te, tn] = at(along() + Math.max(300, own.speed * 50));
+              s.steering.setHeading = ((Math.atan2(te - own.e, tn - own.n) * 180) / Math.PI + 360) % 360;
+            }
+            s.step();
+          }
+          s.paused = true;
+          bridge3d.view3d.setLook({ yaw: 0, pitch: 0.03 });
+        });
+        const before = await page.evaluate(() => bridge3d.view3d.renders);
+        await page.waitForFunction((n) => bridge3d.view3d.renders > n + 20, before, { timeout: T(60000) });
+        assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
+        assert.equal(await page.evaluate(() => bridge3d.session.result), null);
+        await shot(page, `suez-window-${light}.png`);
+      }
+      // The ECDIS in the canal north of the bridge: the canal's banks, its aids and the bridge's clearance.
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.keyboard.press('2');
+      await page.waitForTimeout(T(1500));
+      const chart = await canvasStats(page, '#ecdis-panel canvas');
+      assert.ok(chart.colours > 12, `chart colours ${chart.colours}`);
+      const lat = await page.evaluate(() => bridge3d.area.projection.toLatLon(bridge3d.session.own.e, bridge3d.session.own.n)[0]);
+      assert.ok(lat > 30.83 && lat < 30.9, `${lat}`);
+      await shot(page, 'suez-ecdis-night.png');
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+  group = 1;
+  // ── end Suez Canal ──
+
   await step('man overboard 3D: recovery cinematic, title card, Esc/Skip, reduced motion, no replay, mob-lost skips cinematic', async () => {
     await open(page, `${srv.url}?area=imazu&drill=1&seed=7&mode=assessment&mob=drill&daylight=day`);
     await ready(page);

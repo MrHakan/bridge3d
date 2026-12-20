@@ -371,6 +371,20 @@ function drawFarInset(ctx, inset, r, C, medOpt = null) {
   }
   insetBox(ctx, r, C);
   ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+  // A canal framed wider than its chart: the land either side of it (Natural Earth's), unstroked so it
+  // runs on into the chart's own coast.
+  if (inset.pad?.length) {
+    ctx.fillStyle = C.land;
+    ctx.beginPath();
+    for (const ring of inset.pad) {
+      for (let i = 0; i < ring.length; i += 2) {
+        const [x, y] = toXY(ring[i], ring[i + 1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    }
+    ctx.fill('evenodd');
+  }
   ctx.fillStyle = basin ? (C.landBasin ?? C.land) : C.land;
   ctx.strokeStyle = basin ? (C.shoreBasin ?? C.shore) : C.shore;
   ctx.lineWidth = basin ? 1.0 : 0.8;
@@ -442,6 +456,13 @@ function drawFarInset(ctx, inset, r, C, medOpt = null) {
     if (p.length < 4) continue;
     const [x0, y0] = toXY(p[mid], p[mid + 1]), [x1, y1] = toXY(p[mid + 2], p[mid + 3]);
     arrow(ctx, (x0 + x1) / 2, (y0 + y1) / 2, Math.atan2(y1 - y0, x1 - x0), 15, C.tss);
+  }
+  // Framed wider than its chart: the chart's own bounds, dashed, so what lies round it reads as context.
+  if (inset.area) {
+    const [a, b] = toXY(inset.area[0], inset.area[3]), [c, d] = toXY(inset.area[2], inset.area[1]);
+    ctx.strokeStyle = C.neatline; ctx.lineWidth = 0.8; ctx.setLineDash([3, 2]);
+    ctx.strokeRect(Math.round(a) + 0.5, b, Math.round(c - a), d - b);
+    ctx.setLineDash([]);
   }
   ctx.restore();
   ctx.strokeStyle = C.neatline; ctx.lineWidth = 1;

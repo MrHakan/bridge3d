@@ -6,7 +6,7 @@ bridge windows**, all driven by one ship and traffic simulation. Sail the
 **Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
 Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
-data, the **Gulf of Izmit** under the Osmangazi Bridge, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
+data, the **Gulf of Izmit** under the Osmangazi Bridge, the **Suez Canal** in a convoy, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
 encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
@@ -1803,8 +1803,8 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan
-and Gulf of Izmit data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
+modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan,
+Gulf of Izmit and Suez Canal data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
 and, in the Singapore Strait and off Zhoushan, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
 the mid-channel axis, not the charted one. The Gulf of Izmit's anchorages and
@@ -1910,6 +1910,47 @@ watch, in VHF range west of the narrows, and Istanbul NAVTEX (D) the broadcasts.
 
 *Eastbound in the Dil narrows of the Gulf of Izmit, the Osmangazi Bridge ahead.*
 
+The **Suez Canal** is the whole canal, from the Port Said anchorage to Port
+Tewfik and the Suez anchorage, with the Ballah bypass, Lake Timsah, the 2015
+channel and the Great Bitter Lake. She goes in a **convoy**: a southbound and a
+northbound one, the ships in line ahead 2,000 m apart (the exercise's own
+figure: the Rules give none), at the canal's limit of 16 km/h, or 14 km/h for a
+gas carrier and a loaded tanker or bulk carrier over 44 ft (the Suez Canal
+Authority's Rules of Navigation, Art. 54). The ship ahead and the ship astern
+of her are traffic ships, and she keeps her place by the telegraph. The convoys
+pass each other only where the canal has two channels; in a single channel the
+other convoy waits, and in the Great Bitter Lake ships lie waiting for it.
+**Transit** in the set-up (solo only: a shared exercise takes the first) picks
+where she joins: southbound from the Port Said anchorage; under the **El Qantara
+bridge** (70 m under the span; the Rules' air-draught limit is 68 m, Art. 52)
+into the Ballah bypass; northbound through the 2015 channel past the southbound
+convoy; from the Great Bitter Lake south to Suez after the northbound convoy
+has passed; northbound from Suez in a gusting wind with the visibility closed
+in by dust, through the single channel where a large container ship grounded in
+a sandstorm on 23 March 2021; or a free start in the lake with no plan
+([under the bridge](https://mrhakan.github.io/bridge3d/?area=suez&passage=bridge&seed=3),
+`passage=southbound|bridge|newchannel|bitterlake|dust|free` in a link). The El
+Ferdan railway swing bridge stands open. At night and in dust she shows her
+searchlight on the bow, split in two beams with a dark sector ahead (Art. 28).
+The canal's small ferries cross where OSM has their routes, and wait at their
+landing while a convoy ship is near. The debrief adds the canal's rows: her
+speed against her limit, her distance to the ship ahead against the spacing,
+her largest distance off the canal's axis, her least under-keel clearance and,
+under the bridge, her air-draught margin. A channel 300 m wide is finer than the
+chart's 125 m grid and GEBCO's cells, so the depths in the canal, its
+approaches and the lakes' channels are the Authority's published sections
+(depth, bed width and side slopes, Rules of Navigation Art. 79) laid along
+OpenStreetMap's canal ways; the sea, the lakes outside the channels and the
+Gulf of Suez are EMODnet's. The only signal station charted is the one OSM
+places, the traffic control at Port Said; the canal's other stations are not
+drawn. No VHF DSC coast station is set for the canal.
+
+<p>
+  <img src="docs/readme/suez.webp" width="100%" alt="Southbound in convoy in the Suez Canal from the wheelhouse, the ship ahead and the El Qantara bridge in the distance">
+</p>
+
+*Southbound in convoy in the Suez Canal, the El Qantara bridge ahead.*
+
 The **Mediterranean** is the whole basin, from the Strait of Gibraltar to Port
 Said and the Çanakkale Strait: a voyage is a long passage (Gibraltar to Port
 Said, some 1,900 nm, or Gibraltar to Çanakkale through the Kafireas Strait) or
@@ -1947,7 +1988,7 @@ traffic within 24 nm of her own ship (`js/net/bubbles.js`).
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
 the Istanbul, Çanakkale and Gulf of Izmit charts framed where they lie, the Straits of
 Gibraltar and Dover in insets along its lower-left corner and Singapore's,
-Zhoushan's along its upper-left, and an *Open
+Zhoushan's and the Suez Canal's along its upper-left, and an *Open
 waters* column with the whole Mediterranean over the open sea, which shows the
 chosen Imazu case. On the Mediterranean panel every voyage's start is marked, and
 the chosen one is drawn: a passage's route with its direction, a free-sailing
@@ -2145,5 +2186,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL),
 EMODnet (CC BY 4.0) and GEBCO (public domain) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan and Gulf of Izmit area
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan, Gulf of Izmit and Suez Canal area
 files are derivative databases under the ODbL 1.0.

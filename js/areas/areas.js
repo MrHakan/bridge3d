@@ -22,6 +22,10 @@ import { laneJoin } from '../route.js';
 import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
 import { loadMed } from './med.js';
 import { withBerths } from '../berths.js';
+// ── Suez Canal: its published sections over the grid (js/canal.js), its convoys (js/areas/suez.js) ──
+import { withCanal } from '../canal.js';
+import { suezScenario } from './suez.js';
+// ── end Suez Canal ──
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -36,6 +40,9 @@ export const AREA_LIST = Object.freeze([
   { id: 'singapore', label: 'Singapore Strait', brief: 'Eastbound through the Phillip Channel and past Singapore to the South China Sea: in one of the busiest traffic separation schemes there is, past the anchorages, across the high-speed ferries to Batam, reporting to STRAITREP sector by sector against the west-going stream. OpenStreetMap coastline, aids and scheme, GEBCO depths. Approximate — not for navigation.' },
   { id: 'zhoushan', label: 'Zhoushan Fishing Grounds', brief: 'North on the coastal route along 123°00′E off the Zhoushan archipelago, through China MSA\'s collision warning zones, where the East China Sea\'s fishing fleets work: pair trawlers 200 m apart with one net between them, trawlers turning without warning and drift-netters lying to a kilometre of nets. Most show lights and shapes, fewer show on AIS. OpenStreetMap coastline and aids, GEBCO depths; the coastal route is the exercise\'s. Approximate — not for navigation.' },
   { id: 'izmit', label: 'Gulf of Izmit', brief: 'East into the Gulf of Izmit from the Sea of Marmara: past the Yalova pilot station, through the Dil narrows under the Osmangazi Bridge (64 m under the span), across the Eskihisar–Topçular ferries, to the anchorages off Hereke and Yarımca. Tankers for the refinery, vehicle carriers, ro-ros and general cargo. OpenStreetMap coastline and aids, EMODnet depths, the anchorages of the ports regulation; no traffic separation scheme is charted, and the traffic\'s tracks are the exercise\'s. Approximate — not for navigation.' },
+  // ── Suez Canal: the area (js/areas/suez.js) ──
+  { id: 'suez', label: 'Suez Canal', brief: 'The Suez Canal from the Port Said anchorage to Port Tewfik and the Suez anchorage: a convoy transit at the canal\'s set speed in a channel a few hundred metres wide, under the El Qantara bridge (70 m under the span), past the El Ferdan swing bridge standing open, through the Ballah bypass, Lake Timsah, the 2015 channel and the Great Bitter Lake. The convoys pass only where the canal has two channels. OpenStreetMap coastline and aids, the canal authority\'s published sections for the channel\'s depths, EMODnet outside it. Approximate — not for navigation.' },
+  // ── end Suez Canal ──
   { id: 'imazu', label: 'Open sea: Imazu cases', generated: true, brief: `One of the ${IMAZU_CASE_COUNT} Imazu encounters in open water: one to three ships on collision courses, timed to meet you at the same point. They hold course and speed whatever you do. Track them on radar and AIS.` }
 ]);
 
@@ -142,7 +149,7 @@ function onPlan(tss, { e, n, heading }, snap) {
 }
 
 export function makeArea(chart, gridData) {
-  const sample = createSampler(chart.grid, gridData);
+  const sample = withCanal(chart.canal, createSampler(chart.grid, gridData));
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
   const scenario = chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
@@ -286,6 +293,21 @@ const IZMIT_FERRIES = [
   { piers: [[40.7822, 29.6154], [40.6947, 29.6146]], L: [30, 45], speedKn: [10, 13] }
 ];
 
+// ── Suez Canal: the ferries across the canal, along OpenStreetMap's routes (lat, lon of each end; way ids) ──
+const SUEZ_FERRIES = [
+  { piers: [[31.2540, 32.3135], [31.2592, 32.3102]], L: [40, 60], speedKn: [6, 8] },   // Port Said–Port Fouad, way 87556966
+  { piers: [[31.2035, 32.3359], [31.2024, 32.3408]], L: [30, 45], speedKn: [5, 7] },   // way 1058496148
+  { piers: [[30.8574, 32.3148], [30.8573, 32.3181]], L: [30, 45], speedKn: [5, 7] },   // El Qantara, way 88091952
+  { piers: [[30.8416, 32.3152], [30.8417, 32.3188]], L: [30, 45], speedKn: [5, 7] },   // way 313088249
+  { piers: [[30.6686, 32.3345], [30.6680, 32.3382]], L: [30, 45], speedKn: [5, 7] },   // way 89200966
+  { piers: [[30.6636, 32.3449], [30.6633, 32.3484]], L: [30, 45], speedKn: [5, 7] },   // way 500748722
+  { piers: [[30.5870, 32.3294], [30.5873, 32.3333]], L: [30, 45], speedKn: [5, 7] },   // way 500748730
+  { piers: [[30.4708, 32.3486], [30.4702, 32.3451]], L: [30, 45], speedKn: [5, 7] },   // way 88741029
+  { piers: [[30.4706, 32.3534], [30.4710, 32.3568]], L: [30, 45], speedKn: [5, 7] },   // way 500748736
+  { piers: [[30.0431, 32.5737], [30.0429, 32.5772]], L: [30, 45], speedKn: [5, 7] }    // way 88699441
+];
+// ── end Suez Canal ──
+
 /**
  * Ships of the gulf that sim-core has no type for: a vehicle carrier and a ro-ro cargo ship, both
  * drawn with the ro-pax ferry's hull and named for what they are, with AIS type Cargo.
@@ -421,7 +443,23 @@ const STRAITS = {
     laneExt: 6000, laneTries: 3,
     // The fuel barges' anchorage is the barges', not a ship's.
     anchorSkip: ['Fuel barges anchorage']
+  },
+  // ── Suez Canal: the base the convoys' scenario (js/areas/suez.js) builds on ──
+  suez: {
+    label: 'Suez Canal',
+    // Sea water from both ends (the exercise's assumption for the whole canal).
+    waterDensity: 1.027,
+    objective: 'Transit the canal in your convoy.',
+    startAt: [31.30, 32.312], endAt: [29.93, 32.57],
+    // No stream in the canal (the exercise's model); the convoys' scenario sets it to nothing.
+    current: { kn: 0, ref: 1, min: 0, max: 0 },
+    // A canal with its own Rules of Navigation; Rule 9's narrow channel as well.
+    narrow: true,
+    // The canal's ferries are small: 5 m of water 15 m round their landings at the banks (the exercise's).
+    ferries: SUEZ_FERRIES, ferryWater: [5, 15], ferryCount: [0, 0, 0], terrainStep: 125,
+    laneCount: [0, 0, 0], anchorCount: [0, 0, 0], fishCount: [0, 0, 0]
   }
+  // ── end Suez Canal ──
 };
 
 function straitScenario(chart, sample) {
@@ -449,7 +487,9 @@ function straitScenario(chart, sample) {
   }
 
   /** Nearest point within `r` m of (e, n) with room for a hull: `depth` m of water `clear` m all round. */
-  function snapWater(e, n, depth = FERRY_DEPTH, r = 800, clear = 50) {
+  // A small canal ferry's landings lie at the bank: an area may set the water her piers need (`ferryWater`).
+  const [ferryDepth, ferryClear] = cfg.ferryWater ?? [FERRY_DEPTH, 50];
+  function snapWater(e, n, depth = ferryDepth, r = 800, clear = ferryClear) {
     for (let rad = 0; rad <= r; rad += 25) {
       for (let a = 0; a < 360; a += rad ? Math.max(6, 900 / rad) : 360) {
         const pe = e + rad * Math.sin(a * RAD), pn = n + rad * Math.cos(a * RAD);
@@ -460,7 +500,7 @@ function straitScenario(chart, sample) {
   }
 
   /** Whether a straight leg keeps `depth` m of water under it, sampled every 25 m. */
-  const clearLeg = (a, b, depth = FERRY_DEPTH) => {
+  const clearLeg = (a, b, depth = ferryDepth) => {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     for (let d = 0; d <= L; d += 25) {
       const t = L ? d / L : 0;
@@ -580,7 +620,7 @@ function straitScenario(chart, sample) {
 
   const separationLine = tss.source === 'exercise' ? 'the exercise\'s separation line' : 'the charted separation line';
 
-  return {
+  const scenario = {
     id: chart.id,
     label: cfg.label,
     waterDensity: cfg.waterDensity,
@@ -756,4 +796,11 @@ function straitScenario(chart, sample) {
     },
     noise: valueNoise
   };
+  // ── Suez Canal: the convoys and the first transit on this base (js/areas/suez.js) ──
+  if (chart.id === 'suez') {
+    const ctx = { chart, P, sample, lookalikes: LOOKALIKES };
+    return Object.assign(suezScenario(scenario, ctx), { canalBase: scenario, canalCtx: ctx });
+  }
+  // ── end Suez Canal ──
+  return scenario;
 }
