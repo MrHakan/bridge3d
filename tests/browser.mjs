@@ -3668,7 +3668,7 @@ try {
     await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
     await page.waitForFunction(() => document.querySelectorAll('#cel-pick option').length >= 4, null, { timeout: T(5000) });
     const picks = await page.evaluate(() => {
-      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
+      const opts = [...document.querySelectorAll('#cel-pick option')].slice(1).filter((o) => o.value !== 'Unknown star').map((o) => ({ v: o.value, zn: parseFloat(o.textContent.split('·')[2]) }));
       const out = [opts[0]];
       for (const o of opts) if (out.length < 3 && out.every((p) => Math.abs(((p.zn - o.zn + 540) % 360) - 180) > 45)) out.push(o);
       return out.map((o) => o.v);
@@ -3732,6 +3732,112 @@ try {
     await page.waitForTimeout(T(1500));
     await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
     await shot(page, 'celestial-chart-table.png');
+  });
+
+  await step("the sky's other work: the compass error by the sun's amplitude and by Polaris, the latitude by Polaris, an unknown star identified", async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const ahead = (sec) => page.evaluate((n) => { const s = bridge3d.session; s.paused = true; const end = s.time + n; while (s.time < end) s.step(); s.paused = false; }, sec);
+    const coach = () => page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    /** The errors off the bearing line: the gyro's (+ high) and the standard compass's (true less compass, + E). */
+    const errors = (line) => {
+      const m = line.match(/by the gyro (\d{3}\.\d)°, by the standard compass (\d{3}\.\d)° .*(?:true|its true azimuth) (\d{3}\.\d)°/);
+      assert.ok(m, line);
+      const d = (a, b) => Math.round((((a - b + 540) % 360) - 180) * 10) / 10;
+      return { gyro: d(Number(m[1]), Number(m[3])), mag: d(Number(m[3]), Number(m[2])) };
+    };
+    const book = async (e) => {
+      await page.fill('#compass-err', Math.abs(e.gyro).toFixed(1));
+      await page.selectOption('#compass-hl', e.gyro > 0 ? 'high' : 'low');
+      await page.fill('#compass-mag', Math.abs(e.mag).toFixed(1));
+      await page.selectOption('#compass-ew', e.mag >= 0 ? 'east' : 'west');
+      await page.click('#compass [data-compass="book"]');
+      await page.waitForSelector('#compass-book li');
+      assert.match(await page.textContent('#compass-book li'), /^Book: gyro \d\.\d° (HIGH|LOW), standard compass \d+\.\d° [EW]: deviation /);
+      await page.fill('#compass-corr', Math.abs(e.gyro).toFixed(1));
+      await page.selectOption('#compass-corr-hl', e.gyro > 0 ? 'high' : 'low');
+      await page.click('#compass [data-compass="corr"]');
+    };
+    try {
+      // The amplitude wants a sea horizon: not in a strait.
+      await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&compass=amplitude`);
+      await ready(page);
+      assert.equal(await page.isVisible('#compass'), false, 'no amplitude in a strait');
+      // On the open ocean, before sunrise or sunset: the sun brought to the celestial horizon (its lower limb about
+      // two thirds of a diameter over the sea horizon), its bearing by the gyro and the standard compass.
+      await open(page, `${srv.url}?area=ocean&seed=7&layout=window&compass=amplitude`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      assert.equal(await page.isVisible('#compass-mag-row'), true);
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
+      assert.match(await page.textContent('#compass-sky'), /under the horizon|upper limb is showing/);
+      await page.evaluate(() => {
+        const s = bridge3d.session, c = s.compass;
+        s.paused = true;
+        for (let i = 0; i < 12 * 900; i++) { const [la, lo] = s.projection.toLatLon(s.own.e, s.own.n); if (c.limbAbove(s.time, s.utc0, la, lo) >= 0.7) break; s.step(); }
+        s.paused = false;
+        const [la, lo] = s.projection.toLatLon(s.own.e, s.own.n), p = c.sunAt(s.time, s.utc0, la, lo);
+        bridge3d.view3d.setLook({ yaw: ((p.az - s.own.heading + 540) % 360) - 180, pitch: 0, fov: 20 });
+      });
+      await page.waitForFunction(() => /lower limb 0\.[6-8] of a diameter/.test(document.querySelector('#compass-sky').textContent), null, { timeout: T(5000) });
+      await page.click('#compass [data-compass="obs"]');
+      await page.waitForSelector('#compass-obs li');
+      const amp = await page.textContent('#compass-obs li');
+      assert.match(amp, /amplitude [EW] \d+\.\d° [NS], true \d{3}\.\d°\.$/);
+      await book(errors(amp));
+      await page.waitForTimeout(T(1500));
+      await coach();
+      await shot(page, 'compass-amplitude.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['compass-found', 'compass-mag', 'compass-horizon', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+      // Polaris at night, the stars where they stand, looking north.
+      await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&layout=window&compass=polaris`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; bridge3d.view3d.setLook({ yaw: ((360 - s.own.heading + 540) % 360) - 180, pitch: 14, fov: 60 }); });
+      await page.click('#compass [data-compass="obs"]');
+      await page.waitForSelector('#compass-obs li');
+      const pol = await page.textContent('#compass-obs li');
+      assert.match(pol, /UTC: Polaris by the gyro/);
+      await book(errors(pol));
+      await page.waitForTimeout(T(2500));
+      await coach();
+      await shot(page, 'compass-polaris.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['compass-found', 'compass-mag']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+      // At star time: Polaris for her latitude, and an unknown star named by its altitude and azimuth.
+      await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&no3d=1&celestial=stars`);
+      await ready(page);
+      await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; s.celestial.enterIe(0, s.celestial.ie); });
+      assert.equal(await page.isVisible('#celestial [data-cel="polaris"]'), true);
+      await ahead(600);
+      await page.evaluate(() => { const el = document.querySelector('#cel-pick'); el.dataset.at = ''; el.blur(); });
+      await page.waitForFunction(() => [...document.querySelectorAll('#cel-pick option')].some((o) => o.value === 'Unknown star'), null, { timeout: T(5000) });
+      for (const body of ['Polaris', 'Unknown star']) {
+        await page.selectOption('#cel-pick', body);
+        await page.evaluate(() => { const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n); c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie); });
+        await page.click('#celestial [data-cel="mark"]');
+        await ahead(60);
+      }
+      await page.click('#celestial [data-cel="polaris"]');
+      assert.match(await page.textContent('#cel-fix'), /^Latitude by Polaris \d+°\d\d\.\d′ N/);
+      await page.click('#celestial [data-cel="identify"]');
+      const star = await page.evaluate(() => bridge3d.session.celestial.unknown);
+      assert.match(await page.textContent('#cel-fix'), new RegExp(`^Unknown star at .* SHA \\d+°\\d\\d\\.\\d′: ${star}\\.$`));
+      await page.waitForFunction((n) => document.querySelector('#cel-sights').textContent.includes(`Unknown star (${n})`), star, { timeout: T(5000) });
+      await coach();
+      await shot(page, 'celestial-identify.png');
+      await page.click('#btn-debrief');
+      await page.waitForSelector('#result[open]', { timeout: T(20000) });
+      for (const id of ['celestial-polaris', 'celestial-identify']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+      await page.keyboard.press('Escape');
+    } finally {
+      await page.setViewportSize(size);
+    }
   });
 
   await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {

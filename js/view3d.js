@@ -133,6 +133,9 @@ export async function createView3d({ host, entries, lite = false, models: models
   function placeSun(elapsed) {
     const k = session?.celestial?.on ? session.celestial : null;
     const c = session?.compass?.drill ? session.compass : k;
+    // The real sky (the stars, the planets and the moon where they stand): celestial navigation, and the
+    // compass error by amplitude or by Polaris.
+    const sky = k ?? (c && c.mode !== 'sun' ? c : null);
     if (!c || !session.projection) {
       if (sunMoved && SUN_FIXED) { aimSun(SUN_FIXED); sunMoved = false; }
       if (skyReal) unplaceStars();
@@ -146,7 +149,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     sunNow.set(-Math.sin(p.az * RAD) * ca, Math.sin(p.alt * RAD), Math.cos(p.az * RAD) * ca);
     aimSun(sunNow);
     sunMoved = true;
-    if (k) placeStars(k, lat, lon, p.alt);
+    if (sky) { placeStars(sky, lat, lon, p.alt); placeSunDisc(p.alt); }
     else if (skyReal) unplaceStars();
     // The sextant on the chart table, once the wheelhouse is furnished.
     if (k && !sextant.placed && ownVisual?.cabin?.props && elapsed - sextantTried > 5) { sextantTried = elapsed; sextant.place(ownVisual.cabin); }
@@ -184,6 +187,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     starsMesh.geometry.setDrawRange(0, n);
     starAttr.needsUpdate = true;
+    placeMoon(k, lat, lon, ms);
     // The stars show from the sun 3° under; the horizon is lost by nautical twilight's end (12° under).
     const out = Math.min(1, Math.max(0, (-sunAlt - 3) / 5));
     starsMesh.material.uniforms.uOpacity.value = out;
@@ -192,10 +196,52 @@ export async function createView3d({ host, entries, lite = false, models: models
       const dusk = Math.min(1, Math.max(0, (sunAlt + 12) / 8));
       skyUniforms.uHorizon.value.copy(horizonNight).lerp(TWILIGHT, dusk);
       waterUniforms?.uHorizon?.value.copy(seaHorizonNight).lerp(TWILIGHT, dusk * 0.6);
+    } else {
+      // The sun risen (the compass error by amplitude at sunrise): the horizon's own colours again.
+      skyUniforms.uHorizon.value.copy(horizonNight);
+      waterUniforms?.uHorizon?.value.copy(seaHorizonNight);
     }
+  }
+  // The moon where it stands, lit on the sun's side (its phase), in the real sky: a small sphere at the
+  // stars' distance inside the sky dome (it follows the eye with it), its real size (0.52°).
+  let moon = null;
+  function placeMoon(k, lat, lon, ms) {
+    if (!skyMesh || !skyUniforms) return;
+    if (!moon) {
+      moon = new THREE.Mesh(
+        new THREE.SphereGeometry(2100 * Math.tan(0.26 * RAD), 24, 12),
+        new THREE.ShaderMaterial({
+          uniforms: { uSunDir: skyUniforms.uSunDir },
+          vertexShader: 'varying vec3 vN; void main() { vN = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          // The sunlit half only: the dark limb shows the sky behind it.
+          fragmentShader: 'uniform vec3 uSunDir; varying vec3 vN; void main() { float l = dot(normalize(vN), normalize(uSunDir)); if (l < 0.0) discard; gl_FragColor = vec4(vec3(0.86, 0.84, 0.76) * (0.75 + 0.25 * l), 1.0); }',
+          fog: false
+        })
+      );
+      moon.name = 'sky-moon';
+      skyMesh.add(moon);
+    }
+    const q = altAz('Moon', ms, lat, lon), cq = Math.cos(q.hc * RAD);
+    moon.visible = q.hc > -1;
+    moon.position.set(-Math.sin(q.zn * RAD) * cq * 2100, Math.sin(q.hc * RAD) * 2100, Math.cos(q.zn * RAD) * cq * 2100);
+  }
+  // The sun's disc in the real sky, its real size (0.53°), where she sees it: rising or setting, its lower limb
+  // against the sea horizon (the compass error by amplitude).
+  let sunDisc = null;
+  function placeSunDisc(alt) {
+    if (!skyMesh) return;
+    if (!sunDisc) {
+      sunDisc = new THREE.Mesh(new THREE.SphereGeometry(2100 * Math.tan(0.267 * RAD), 24, 12), new THREE.MeshBasicMaterial({ color: 0xffc070, fog: false, toneMapped: false }));
+      sunDisc.name = 'sky-sun';
+      skyMesh.add(sunDisc);
+    }
+    sunDisc.visible = alt > -1;
+    sunDisc.position.copy(sunNow).multiplyScalar(2100);
   }
   function unplaceStars() {
     skyReal = false;
+    if (moon) moon.visible = false;
+    if (sunDisc) sunDisc.visible = false;
     starAttr.array.set(STARS_RANDOM);
     starAttr.needsUpdate = true;
     starsMesh.geometry.setDrawRange(0, Infinity);

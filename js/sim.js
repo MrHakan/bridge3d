@@ -276,8 +276,9 @@ export function createSession(area, opts = {}) {
   const steerDrill = o.steer === 'test' && !heli && !net && !o.familiarise;
   // Taking over the watch (js/handover.js): solo, under way; her start is as handed over, but for the one
   // thing that may not agree.
-  // The compass error by the sun (js/compass-error.js): solo; it sets the run's time for the sun.
-  const compassDrill = o.compass === 'sun' && !net && !o.familiarise;
+  // The compass error by the sun (js/compass-error.js): solo; it sets the run's time for the sun. By the sun's
+  // amplitude at sunrise or sunset, or by Polaris at night, it takes the standard compass's error too.
+  const compassDrill = (o.compass === 'sun' || o.compass === 'amplitude' || o.compass === 'polaris') && !net && !o.familiarise;
   // Sea trials (js/sea-trials.js): solo, at full ahead with nobody about, in calm water.
   const trialsDrill = o.trials === 'on' && !steerDrill && !heli && !compassDrill && !net && !o.familiarise;
   // Celestial navigation (js/celestial-drill.js): solo, under way; it sets the run's time for the sky.
@@ -635,7 +636,7 @@ export function createSession(area, opts = {}) {
   const [lat0, lon0] = area.projection.toLatLon(own.e, own.n);
   // The GMDSS sets' UTC as her run began: the exercise's, at the host's time `net.t0` for a station that
   // joins under way (her session's time 0 lies there), so every station's clocks read alike.
-  s.compass = createCompassCheck({ drill: compassDrill, rng: mulberry32((seed ^ 0x5a1e7) >>> 0), date0: o.date0 ?? new Date().toISOString().slice(0, 10), lat: lat0, lon: lon0 });
+  s.compass = createCompassCheck({ drill: compassDrill, mode: o.compass, rng: mulberry32((seed ^ 0x5a1e7) >>> 0), date0: o.date0 ?? new Date().toISOString().slice(0, 10), lat: lat0, lon: lon0, eyeM: eyeHeight(spec) });
   s.faults.setGyro(s.compass.err, 0);
   s.trials = createSeaTrials({ drill: trialsDrill, spec, model: hull.trial, testSpeed: own.speed, note: (at, text) => s.record.event(at, 'note', text) });
   if (s.trials.drill) s.onRebase.push((T) => s.trials.rebase(T));

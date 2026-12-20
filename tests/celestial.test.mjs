@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bodyAt, BODIES, STARS } from '../js/almanac.js';
-import { altAz, reduceSight, sextantAltitude, refraction, dip, noonLatitude, fixFrom, advanceLine, offNm, visibleBodies } from '../js/celestial.js';
+import { altAz, reduceSight, sextantAltitude, refraction, dip, noonLatitude, fixFrom, advanceLine, offNm, visibleBodies, amplitude, amplitudeBearing, amplitudeWords, abcAzimuth, polarisLatitude, identifyStar, horizontalParallax, semiDiameter, moonElongation } from '../js/celestial.js';
 import { sunPosition } from '../js/compass-error.js';
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b} (±${tol})`);
@@ -36,7 +36,7 @@ test('sight: the sextant altitude worked back gives no intercept from her true p
   for (const body of ['Sun', 'Vega', 'Arcturus', 'Moon']) {
     const { hc } = altAz(body, ms, lat, lon);
     if (hc < 5) continue;
-    const hs = sextantAltitude(body, hc, { eyeM: 18, ie: 1.5 });
+    const hs = sextantAltitude(body, hc, { eyeM: 18, ie: 1.5, ms });
     const s = reduceSight({ body, ms, hs, at: { lat, lon }, eyeM: 18, ie: 1.5 });
     near(s.intercept, 0, 0.05, `${body} intercept from her position`);
     // Worked from a position 5 nm towards the body, the intercept is 5 nm away (−5).
@@ -72,4 +72,68 @@ test('noon latitude, the fix from three stars and a running fix', () => {
   const l2 = reduceSight({ body: 'Sun', ms: noon, hs: sextantAltitude('Sun', altAz('Sun', noon, at1.lat, at1.lon).hc), at: { lat: 38.5, lon: 25.2 } });
   const rf = fixFrom([advanceLine(l1, run), l2]);
   assert.ok(rf && offNm(rf, at1) < 0.5, `running fix off ${rf && offNm(rf, at1)} nm`);
+});
+
+test('amplitude: Bowditch\'s worked example, and the owner\'s compass observation app at sunrise and sunset', () => {
+  // Bowditch, The American Practical Navigator (1995), §1704: DR 51°24.6′N, the setting sun's declination
+  // N 19°40.4′: amplitude W 32.6° N (by Table 22 and by sin A = sin d / cos L, §1706).
+  // (Its 32.6° is the table's, interpolated to the tenth; the formula gives 32.65°.)
+  const a = amplitude(51 + 24.6 / 60, 19 + 40.4 / 60);
+  near(a, 32.6, 0.07, 'amplitude');
+  assert.match(amplitudeWords(a, false), /^W 32\.[67]° N$/);
+  near(amplitudeBearing(51 + 24.6 / 60, 19 + 40.4 / 60, false), 302.6, 0.07, 'its true bearing');
+  assert.equal(amplitudeWords(amplitude(36, -23.43), true), 'E 29.4° S');
+  assert.equal(amplitude(70, 23.4), null, 'the midnight sun neither rises nor sets');
+  // The SHIP-STUFF calculator (COMPASS ERROR CALCULATOR, public/almanac.js and script.js calcABC), run on
+  // these dates at the instant the sun's centre is on the celestial horizon: its A, B, C true azimuth.
+  for (const [lat, dec, rising, abc] of [
+    [41.0, 23.4357, true, 58.20], [41.0, 23.4353, false, 301.80], [36.0, -23.4253, true, 119.43], [36.0, -23.4298, false, 240.56],
+    [38.5, -0.1561, true, 90.20], [-33.9, 2.8367, false, 273.42], [51.0, -21.9703, true, 126.47], [51.0, -21.9203, false, 233.61]
+  ]) near(amplitudeBearing(lat, dec, rising), abc, 0.015, `amplitude ${lat} ${dec}`);
+});
+
+test('the A, B, C azimuth: Bowditch\'s worked example; it agrees with the almanac\'s azimuth', () => {
+  // Bowditch (1995) §1701: DR 33°24.0′N, the sun's declination 20°13.8′N, LHA 316°41.2′: Zn 097.7°.
+  const r = abcAzimuth(33.4, 20 + 13.8 / 60, 316 + 41.2 / 60);
+  near(r.zn, 97.7, 0.06, 'Zn by A, B, C');
+  for (const [body, iso, lat, lon] of [['Sun', '2026-06-21T05:00:00Z', 41.1, 29.05], ['Arcturus', '2026-09-15T17:30:00Z', -20, 40], ['Sun', '2026-12-20T14:00:00Z', 60, -5]]) {
+    const p = altAz(body, Date.parse(iso), lat, lon);
+    assert.ok(angle(abcAzimuth(lat, p.dec, p.lha).zn, p.zn) < 0.01, `${body} ${iso}`);
+  }
+  assert.equal(abcAzimuth(40, 10, 0), null, 'on the meridian');
+});
+
+test('Polaris: its azimuth as in Bowditch\'s example; the latitude by it from her DR', () => {
+  // Bowditch (1995) §1702: 17 March 1994, 02-00-00 GMT, 33°15.0′N 045°00.0′W: Polaris's azimuth 359.3° (the
+  // Nautical Almanac's Polaris table).
+  const z = altAz('Polaris', Date.parse('1994-03-17T02:00:00Z'), 33.25, -45).zn;
+  assert.ok(angle(z, 359.3) < 0.15, `Polaris ${z}`);
+  // The latitude: Ho from her true position, worked with the LHA from a DR 10′ out in longitude.
+  for (const [iso, lat, lon] of [['2026-09-15T17:30:00Z', 37.6, 24.2], ['2026-12-20T03:00:00Z', 12.0, -60], ['2027-04-01T20:00:00Z', 55.0, 5]]) {
+    const ms = Date.parse(iso), p = altAz('Polaris', ms, lat, lon), q = altAz('Polaris', ms, lat, lon + 10 / 60);
+    near(polarisLatitude(p.hc, p.dec, p.lha), lat, 1e-9, `latitude ${iso}`);
+    near(polarisLatitude(p.hc, q.dec, q.lha), lat, 0.5 / 60, `latitude from the DR ${iso}`);
+  }
+});
+
+test('a star found from its altitude and azimuth names it; the moon\'s parallax and semi-diameter', () => {
+  const ms = Date.parse('2026-09-15T17:40:00Z'), lat = 37.6, lon = 24.2;
+  for (const b of visibleBodies(ms, lat, lon, { minAlt: 10, maxAlt: 80 }).filter((x) => x.body !== 'Moon').slice(0, 12)) {
+    const p = altAz(b.body, ms, lat, lon);
+    // A DR 6′ out, the bearing to the half degree: still the star.
+    const f = identifyStar(p.hc, Math.round(p.zn * 2) / 2, lat + 0.1, lon, ms);
+    assert.equal(f.name, b.body, `${b.body}: ${f.name} ${f.off}°`);
+    near(f.dec, p.dec, 0.5, `${b.body} dec`);
+  }
+  // The moon's HP between perigee's 61.5′ and apogee's 54′; its semi-diameter 0.2724 of it, grown as it climbs.
+  for (let d = 0; d < 28; d += 3) {
+    const hp = horizontalParallax('Moon', Date.parse('2026-01-01T00:00:00Z') + d * 86400000);
+    assert.ok(hp > 53.5 && hp < 61.6, `HP ${hp}`);
+  }
+  near(semiDiameter('Moon', 57, 0), 15.53, 0.01, 'the moon\'s SD on the horizon');
+  near(semiDiameter('Moon', 57, 90) - semiDiameter('Moon', 57, 0), 0.26, 0.02, 'its augmentation overhead');
+  assert.equal(semiDiameter('Venus', 0.3, 20), 0);
+  // Venus's parallax a few tenths of a minute at most; the moon full is 180° from the sun.
+  assert.ok(horizontalParallax('Venus', ms) < 0.6 && horizontalParallax('Jupiter', ms) < 0.05);
+  assert.ok(moonElongation(Date.parse('2026-03-03T11:38:00Z'), 0, 0) > 175, 'the full moon of 2026-03-03');
 });
