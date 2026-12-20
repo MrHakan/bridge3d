@@ -14,13 +14,63 @@
  * mean elements), well under 0.01° in azimuth for this century. Refraction is left out: it lifts the
  * sun, it does not move its azimuth.
  *
+ * Two more ways (`mode`), each with the standard (magnetic) compass's bearing too:
+ *   - amplitude: the run starts a few minutes before sunrise or sunset, on the open sea; she takes the sun's
+ *     bearing as its centre stands on the celestial horizon ("its lower limb is approximately two thirds of a
+ *     diameter above the visible horizon": Bowditch, The American Practical Navigator, 2024 ed., vol. 1
+ *     §2017), and its true bearing is its amplitude, sin A = sin dec / cos lat (js/celestial.js);
+ *   - polaris: at night, the Pole Star's bearing; its true azimuth from the almanac's place of the star.
+ * There the sun and the star come from the almanac (js/almanac.js), as the declination she works with.
+ * The standard compass reads true less the variation (this exercise's, a few degrees east or west, not the
+ * chart's) and the deviation off the deviation card in the owner's compass observation app (MrHakan/
+ * SHIP-STUFF, `COMPASS ERROR CALCULATOR/public/deviation.js`, a standard compass's card of 2026, indexed by
+ * the ship's head by that compass); the compass error is the variation and the deviation together, E +.
+ *
  * Kept free of the DOM so node tests can run it. The error range, the sun's altitude band and the
  * tolerances are this exercise's guides.
  */
 
 import { norm360 } from './colreg/navigation.js';
+import { altAz, amplitude, amplitudeBearing, amplitudeWords, sextantAltitude, SEMI_DIAMETER } from './celestial.js';
+import { sunTime } from './celestial-drill.js';
 
-export const COMPASS_DRILLS = Object.freeze({ off: 'Off', sun: "On: find the gyro error by the sun's azimuth" });
+export const COMPASS_DRILLS = Object.freeze({
+  off: 'Off',
+  sun: "On: find the gyro error by the sun's azimuth",
+  amplitude: "Amplitude: the sun's bearing as it rises or sets, gyro and standard compass (open sea)",
+  polaris: "Polaris: the Pole Star's bearing at night, gyro and standard compass"
+});
+
+/**
+ * The standard compass's deviation card (°, E +) by the ship's head by that compass, 0° to 360° in 10°
+ * steps, as the owner's compass observation app has it (SHIP-STUFF deviation.js); read between the steps
+ * in a straight line.
+ */
+export const DEVIATION_CARD = Object.freeze([
+  2.5, 2.1, 1.6, 1.2, 0.7, 0.2, -0.3, -0.9, -1.4,
+  -2.0, -1.6, -1.1, -0.7, -0.2, -0.1, -0.3, -0.6, -0.8,
+  -1.0, -0.9, -0.8, -0.7, -0.6, -0.2, 0.5, 1.2, 1.8,
+  2.5, 2.1, 1.6, 1.2, 0.7, 0.7, 1.2, 1.6, 2.1,
+  2.5
+]);
+
+/** The deviation (°, E +) on the ship's head `head` (° by the standard compass), off the card. */
+export function deviationAt(head) {
+  const h = norm360(head), i = Math.floor(h / 10), f = (h - i * 10) / 10;
+  return DEVIATION_CARD[i] + (DEVIATION_CARD[i + 1] - DEVIATION_CARD[i]) * f;
+}
+
+/**
+ * The ship's head by the standard compass for her true head `trueHead` and the variation `variation` (°, E +):
+ * the deviation is read off the card by the compass head, so worked a few times (as the owner's app does).
+ * @returns {{head: number, dev: number}}
+ */
+export function compassHead(trueHead, variation) {
+  const mag = norm360(trueHead - variation);
+  let head = mag;
+  for (let k = 0; k < 5; k++) head = norm360(mag - deviationAt(head));
+  return { head, dev: deviationAt(head) };
+}
 
 export const COMPASS_GUIDE = Object.freeze({
   /** The gyro's steady error (°): this much either way, in tenths. */
@@ -34,7 +84,21 @@ export const COMPASS_GUIDE = Object.freeze({
   /** The gyro left within this much of true by the correction (°). */
   leftDeg: 0.2,
   /** The azimuth circle reads to this (°). */
-  readDeg: 0.1
+  readDeg: 0.1,
+  /** The standard compass's azimuth mirror reads to this (°). */
+  magReadDeg: 0.5,
+  /** The standard compass's error found within this (°), named right (E or W). */
+  magDeg: 0.5,
+  /** This exercise's variation (°): this much east or west. */
+  varMin: 0.5, varMax: 6,
+  /** Amplitude: the run starts this long (s) before the sun's centre is on the celestial horizon. */
+  ampLeadS: 6 * 60,
+  /** Amplitude: the bearing taken with the sun's centre within this (°) of the celestial horizon. */
+  ampAltDeg: 0.25,
+  /** Polaris: the run starts with the sun this far (°) under the horizon in the evening. */
+  polarisSun: -12,
+  /** Polaris: high enough to take (°); in low latitudes it is too near the horizon, in the south not seen. */
+  polarisMin: 5
 });
 
 const RAD = Math.PI / 180;
@@ -42,6 +106,7 @@ const DAY_MS = 86400000;
 const deg = (a) => `${norm360(a).toFixed(1).padStart(5, '0')}°`;
 const utc = (s) => new Date(Math.round(s) * 1000).toISOString().slice(11, 19);
 const round1 = (x) => Math.round(x * 10) / 10;
+const dm1 = (x) => { const a = Math.abs(x); let d = Math.floor(a), m = Math.round((a - d) * 600) / 10; if (m >= 60) { d += 1; m = 0; } return `${d}°${m.toFixed(1).padStart(4, '0')}′`; };
 
 /**
  * The sun's true azimuth and altitude (°) at `ms` (ms since 1970, UTC) seen from `lat`, `lon` (°, east +).
@@ -96,52 +161,124 @@ function noonAlt(date0, lat, lon) {
 }
 
 /**
- * The drill: the gyro's steady error, the run's start (UTC, with the sun low), the observations, the
- * book and its debrief.
- * @param {{drill?: boolean, rng?: () => number, date0?: string, lat?: number, lon?: number, guide?: typeof COMPASS_GUIDE}} [o]
+ * The drill: the gyro's steady error, the run's start (UTC, with the sun low; or just before the sun rises or
+ * sets; or at night for Polaris), the observations, the book and its debrief.
+ * @param {{drill?: boolean, mode?: string, rng?: () => number, date0?: string, lat?: number, lon?: number, eyeM?: number, guide?: typeof COMPASS_GUIDE}} [o]
  */
-export function createCompassCheck({ drill = false, rng = Math.random, date0 = new Date().toISOString().slice(0, 10), lat = 0, lon = 0, guide = COMPASS_GUIDE } = {}) {
+export function createCompassCheck({ drill = false, mode = 'sun', rng = Math.random, date0 = new Date().toISOString().slice(0, 10), lat = 0, lon = 0, eyeM = 20, guide = COMPASS_GUIDE } = {}) {
   const G = guide;
+  const kind = mode === 'amplitude' || mode === 'polaris' ? mode : 'sun';
   const size = round1(G.errMin + rng() * (G.errMax - G.errMin)), high = rng() < 0.5;
   const am = rng() < 0.5, want = G.altMin + rng() * (G.altMax - G.altMin);
-  // A winter's day in high latitudes may not lift the sun that far: then a little under its noon height.
-  const alt = drill ? Math.min(want, noonAlt(date0, lat, lon) - 3) : want;
-  const at = drill && alt >= 5 ? sunAt(date0, lat, lon, alt, am) ?? sunAt(date0, lat, lon, alt, !am) : null;
+  // The exercise's variation (drawn after the sun's, so a seed gives the same sun drill as before).
+  const variation = round1((G.varMin + rng() * (G.varMax - G.varMin)) * (rng() < 0.5 ? 1 : -1));
+  let at = null, rising = am;
+  if (drill && kind === 'sun') {
+    // A winter's day in high latitudes may not lift the sun that far: then a little under its noon height.
+    const alt = Math.min(want, noonAlt(date0, lat, lon) - 3);
+    at = alt >= 5 ? sunAt(date0, lat, lon, alt, am) ?? sunAt(date0, lat, lon, alt, !am) : null;
+  } else if (drill && kind === 'amplitude') {
+    // The sun's centre on the celestial horizon (true altitude 0°), rising or setting by seed; either if the
+    // day has only one of them in its UTC hours.
+    let t = sunTime(date0, lat, lon, 0, am);
+    if (t === null) { rising = !am; t = sunTime(date0, lat, lon, 0, rising); }
+    at = t === null ? null : t - G.ampLeadS;
+  } else if (drill && kind === 'polaris' && lat >= G.polarisMin) {
+    at = sunTime(date0, lat, lon, G.polarisSun, false) ?? sunTime(date0, lat, lon, -8, false);
+  }
+  const on = drill && at !== null;
+  const day = Date.parse(`${date0}T00:00:00Z`);
   const c = {
-    drill: drill && at !== null,
+    drill: on,
+    mode: on ? kind : 'off',
     date0,
     /** The gyro's steady error (°, + high: it reads more than true). */
     err: drill ? (high ? size : -size) : 0,
     /** The run's start, seconds of the day UTC, with the sun low; or null (the exercise's own). */
     utc0: at,
-    am,
-    /** The sun's bearings taken: when (s), the gyro bearing and the true azimuth (°), the altitude. */
+    am: kind === 'amplitude' ? rising : am,
+    /** The variation (°, + east) and her height of eye (m), for the standard compass and the sun's limb. */
+    variation, eyeM,
+    /** The sun's (or Polaris's) bearings taken: when (s), the gyro bearing and the true azimuth (°), the altitude. */
     obs: [],
     /** The compass error book: when (s), the error (°, + high), the observation it rests on. */
     book: [],
     /** The correction set on the gyro (°, + high): the gyro reads her heading less this. */
     corr: 0,
-    /** The sun at the run's `time` (s), as `sunPosition` gives it; `utc0` the run's (the drill's, or the exercise's). */
+    /** ms since 1970 at the run's `time` (s), from the run's UTC `utc0`. */
+    msAt(time, utc0 = c.utc0 ?? 0) { return day + (utc0 + time) * 1000; },
+    /**
+     * The sun at the run's `time` (s): the almanac's with the amplitude or Polaris, else `sunPosition`'s. With the
+     * amplitude its `alt` is where she sees its centre over the sea horizon (refraction and dip), for the 3D sky.
+     */
     sunAt(time, utc0, latNow, lonNow) {
-      return sunPosition(Date.parse(`${date0}T00:00:00Z`) + (utc0 + time) * 1000, latNow, lonNow);
+      if (c.mode === 'amplitude' || c.mode === 'polaris') {
+        const p = altAz('Sun', c.msAt(time, utc0), latNow, lonNow);
+        const alt = c.mode === 'amplitude' && p.hc > -2 ? sextantAltitude('Sun', p.hc, { eyeM: c.eyeM }) + SEMI_DIAMETER.Sun / 60 : p.hc;
+        return { az: p.zn, alt, dec: p.dec };
+      }
+      return sunPosition(day + (utc0 + time) * 1000, latNow, lonNow);
     },
     /**
-     * Takes the sun's bearing on the azimuth circle: the gyro's reading of it (to 0.1°) and its true
-     * azimuth (as from the almanac or the ECDIS), or why not. `gyroErr` the gyro's error now (°).
+     * The sun's lower limb above her visible horizon (in its diameters) at the run's `time`: what she sees as
+     * it rises or sets (refraction, dip, its semi-diameter). Negative when it is under.
      */
-    observe(time, { utc0, lat: la, lon: lo, gyroErr, clear = true }) {
+    limbAbove(time, utc0, latNow, lonNow) {
+      const p = altAz('Sun', c.msAt(time, utc0), latNow, lonNow);
+      return sextantAltitude('Sun', p.hc, { eyeM: c.eyeM }) * 60 / (2 * SEMI_DIAMETER.Sun);
+    },
+    /**
+     * Takes the bearing on the azimuth circle: the gyro's reading of it (to 0.1°), the standard compass's
+     * (to 0.5°, with the amplitude and Polaris) and its true bearing (as from the almanac or the ECDIS; worked
+     * from the amplitude), or why not. `gyroErr` the gyro's error now (°); `head` her true heading (°).
+     */
+    observe(time, { utc0, lat: la, lon: lo, gyroErr, head = 0, clear = true }) {
       if (!c.drill) return null;
-      const sun = c.sunAt(time, utc0, la, lo);
-      if (!clear || sun.alt < 1) return { at: time, why: sun.alt < 1 ? 'The sun is below the horizon.' : 'The sun is hidden.' };
-      const read = Math.round(norm360(sun.az + gyroErr) / G.readDeg) * G.readDeg;
-      const o = { at: time, utcS: utc0 + time, gyro: norm360(read), az: round1(sun.az), alt: Math.round(sun.alt) };
+      if (c.mode === 'sun') {
+        const sun = c.sunAt(time, utc0, la, lo);
+        if (!clear || sun.alt < 1) return { at: time, why: sun.alt < 1 ? 'The sun is below the horizon.' : 'The sun is hidden.' };
+        const read = Math.round(norm360(sun.az + gyroErr) / G.readDeg) * G.readDeg;
+        const o = { at: time, utcS: utc0 + time, gyro: norm360(read), az: round1(sun.az), alt: Math.round(sun.alt) };
+        c.obs.push(o);
+        return o;
+      }
+      const ms = c.msAt(time, utc0);
+      const body = c.mode === 'polaris' ? 'Polaris' : 'Sun';
+      const p = altAz(body, ms, la, lo);
+      if (!clear) return { at: time, why: `${body === 'Sun' ? 'The sun' : 'Polaris'} is hidden.` };
+      let extra;
+      if (body === 'Sun') {
+        const limb = c.limbAbove(time, utc0, la, lo);
+        if (limb < 0) return { at: time, why: 'The sun is below the horizon.' };
+        const a = amplitude(la, p.dec);
+        if (a === null) return { at: time, why: 'The sun neither rises nor sets here today.' };
+        // The amplitude worked from her latitude and the declination at the second (the almanac's).
+        extra = { limb: round1(limb), dec: p.dec, lat: la, amp: a, rising: c.am, worked: amplitudeBearing(la, p.dec, c.am) };
+      } else {
+        if (altAz('Sun', ms, la, lo).hc > -6) return { at: time, why: 'Polaris is not seen yet: wait for the dark.' };
+        extra = { worked: p.zn };
+      }
+      const ch = compassHead(head, c.variation);
+      const read = Math.round(norm360(p.zn + gyroErr) / G.readDeg) * G.readDeg;
+      const mag = Math.round(norm360(p.zn - c.variation - ch.dev) / G.magReadDeg) * G.magReadDeg;
+      const o = {
+        at: time, utcS: utc0 + time, body, gyro: norm360(read), compass: norm360(mag), az: p.zn, hc: p.hc, alt: Math.round(p.hc),
+        head: norm360(head), compassHead: Math.round(ch.head), dev: ch.dev, magErr: c.variation + ch.dev, ...extra
+      };
       c.obs.push(o);
       return o;
     },
-    /** An entry in the compass error book: the error (°, + high). Kept against the last observation. */
-    enter(time, error) {
+    /**
+     * An entry in the compass error book: the gyro error (°, + high) and, with the amplitude and Polaris, the
+     * standard compass's error (°, + east). Kept against the last observation.
+     */
+    enter(time, error, mag = null) {
       if (!c.drill || !Number.isFinite(error) || !c.obs.length) return false;
-      c.book.push({ at: time, error: round1(error), obs: c.obs.at(-1) });
+      if (c.mode !== 'sun' && !Number.isFinite(mag)) return false;
+      const o = c.obs.at(-1);
+      const e = { at: time, error: round1(error), obs: o };
+      if (c.mode !== 'sun') { e.mag = round1(mag); e.dev = round1(mag - c.variation); }
+      c.book.push(e);
       return true;
     },
     /** The correction on the gyro (°, + high), to 0.1°, within ±10°. */
@@ -161,16 +298,32 @@ export function errorWords(x) {
   return v === 0 ? '0.0°' : `${Math.abs(v).toFixed(1)}° ${v > 0 ? 'HIGH' : 'LOW'}`;
 }
 
+/** A compass error, a variation or a deviation in words: 1.5° E, 0.4° W, 0.0°. */
+export function eastWest(x) {
+  const v = round1(x);
+  return v === 0 ? '0.0°' : `${Math.abs(v).toFixed(1)}° ${v > 0 ? 'E' : 'W'}`;
+}
+
 /** An observation in words, for the panel and the log. */
 export function observationLine(o) {
   if (!o) return '';
   if (o.why) return o.why;
-  return `${utc(o.utcS)} UTC: the sun by the gyro ${deg(o.gyro)}, its true azimuth ${deg(o.az)}, altitude ${o.alt}°.`;
+  if (!o.body) return `${utc(o.utcS)} UTC: the sun by the gyro ${deg(o.gyro)}, its true azimuth ${deg(o.az)}, altitude ${o.alt}°.`;
+  const seen = `by the gyro ${deg(o.gyro)}, by the standard compass ${deg(o.compass)} (ship's head ${String(o.compassHead).padStart(3, '0')}° C)`;
+  if (o.body === 'Polaris') return `${utc(o.utcS)} UTC: Polaris ${seen}; its true azimuth ${deg(o.worked)} (the almanac), altitude ${o.alt}°.`;
+  const lat = `${dm1(o.lat)}${o.lat < 0 ? 'S' : 'N'}`, dec = `${o.dec < 0 ? 'S' : 'N'} ${dm1(o.dec)}`;
+  return `${utc(o.utcS)} UTC: the sun ${seen}, its lower limb ${o.limb.toFixed(1)} of a diameter above the horizon. Dec ${dec}, lat ${lat}: amplitude ${amplitudeWords(o.amp, o.rising)}, true ${deg(o.worked)}.`;
 }
 
 /** The briefing's task for the drill. */
 export function compassTask(c) {
   if (!c?.drill) return '';
+  if (c.mode === 'amplitude') {
+    return `Find the gyro and the standard compass errors by the sun's amplitude as it ${c.am ? 'rises' : 'sets'}: take its bearing with its centre on the celestial horizon (the lower limb about two thirds of a diameter above the visible horizon), work its true bearing from the amplitude (sin A = sin dec / cos lat), enter both errors in the compass error book (the variation is ${eastWest(c.variation)}), and set the gyro's correction.`;
+  }
+  if (c.mode === 'polaris') {
+    return `Find the gyro and the standard compass errors by Polaris: take its bearing, compare it with its true azimuth from the almanac, enter both errors in the compass error book (the variation is ${eastWest(c.variation)}), and set the gyro's correction.`;
+  }
   return "Find the gyro error by the sun's azimuth: take the sun's bearing on the azimuth circle, compare it with its true azimuth, enter the error (HIGH or LOW) in the compass error book, and set it on the gyro's correction.";
 }
 
@@ -180,9 +333,10 @@ export function compassRows(c, { over = false } = {}) {
   const G = COMPASS_GUIDE, first = c.book[0] ?? null;
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const right = first && Math.abs(first.error - c.err) <= G.findDeg + 1e-9 && Math.sign(first.error) === Math.sign(c.err);
-  return [
+  const by = c.mode === 'amplitude' ? "the sun's amplitude" : c.mode === 'polaris' ? 'Polaris' : "the sun's azimuth";
+  const rows = [
     {
-      id: 'compass-found', label: `Gyro error found by the sun's azimuth (within ${G.findDeg}°, HIGH or LOW right)`,
+      id: 'compass-found', label: `Gyro error found by ${by} (within ${G.findDeg}°, HIGH or LOW right)`,
       pass: first ? !!right : over ? false : null,
       value: `${first ? `Entered ${errorWords(first.error)} at ${mmss(first.at)}` : 'Not entered'}; her gyro's error ${errorWords(c.err).toLowerCase()}`,
       at: first?.at ?? null
@@ -191,11 +345,31 @@ export function compassRows(c, { over = false } = {}) {
       id: 'compass-time', label: `Compass error checked within ${G.checkS / 60} min`,
       pass: first ? first.at <= G.checkS : over ? false : null,
       value: first ? `At ${mmss(first.at)}` : 'Not checked', at: first?.at ?? null
-    },
-    {
-      id: 'compass-corr', label: `Gyro corrected: within ${G.leftDeg}° of true`,
-      pass: Math.abs(c.left) <= G.leftDeg + 1e-9 ? true : over ? false : null,
-      value: `Correction ${errorWords(c.corr).toLowerCase()}; the gyro now ${errorWords(c.left).toLowerCase()}`, at: null
     }
   ];
+  if (c.mode !== 'sun') {
+    const want = first ? first.obs.magErr : null;
+    const ok = first && Math.abs(first.mag - want) <= G.magDeg + 1e-9 && (Math.abs(want) < 0.05 || Math.sign(first.mag) === Math.sign(want));
+    rows.push({
+      id: 'compass-mag', label: `Standard compass error found (within ${G.magDeg}°, E or W right), and its deviation`,
+      pass: first ? !!ok : over ? false : null,
+      value: first ? `Entered ${eastWest(first.mag)} (deviation ${eastWest(first.dev)} on ${String(first.obs.compassHead).padStart(3, '0')}° C); it was ${eastWest(want)}: variation ${eastWest(c.variation)}, deviation ${eastWest(first.obs.dev)}` : 'Not entered',
+      at: first?.at ?? null
+    });
+  }
+  if (c.mode === 'amplitude') {
+    const o = first?.obs ?? null, onIt = o && Math.abs(o.hc) <= G.ampAltDeg + 1e-9;
+    rows.push({
+      id: 'compass-horizon', label: `Bearing taken with the sun's centre on the celestial horizon (within ${G.ampAltDeg}°: its lower limb about two thirds of a diameter up)`,
+      pass: o ? !!onIt : over ? false : null,
+      value: o ? `The centre ${Math.abs(o.hc).toFixed(2)}° ${o.hc >= 0 ? 'above' : 'below'} it, the lower limb ${o.limb.toFixed(1)} of a diameter above the visible horizon; true bearing then ${deg(o.az)}, by the amplitude ${deg(o.worked)}` : 'No bearing in the book',
+      at: first?.at ?? null
+    });
+  }
+  rows.push({
+    id: 'compass-corr', label: `Gyro corrected: within ${G.leftDeg}° of true`,
+    pass: Math.abs(c.left) <= G.leftDeg + 1e-9 ? true : over ? false : null,
+    value: `Correction ${errorWords(c.corr).toLowerCase()}; the gyro now ${errorWords(c.left).toLowerCase()}`, at: null
+  });
+  return rows;
 }

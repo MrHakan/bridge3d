@@ -627,7 +627,8 @@
     </div>
     <button type="button" data-handover="take" class="primary" title="Take over the watch: from now it is yours">Take over the watch</button>
   </section>
-  <!-- The compass error by the sun's azimuth (js/compass-error.js): the azimuth circle, the book, the gyro's correction. -->
+  <!-- The compass error by the sun's azimuth, its amplitude or Polaris (js/compass-error.js): the azimuth circle, the
+       standard compass, the book, the gyro's correction. -->
   <section id="compass" class="task-panel" aria-label="Compass error" hidden>
     <header class="task-head">
       <h3>Compass error</h3>
@@ -635,7 +636,12 @@
     </header>
     <div id="compass-body" class="task-body">
       <button type="button" data-compass="obs" title="Take the sun's bearing on the gyro repeater's azimuth circle; its true azimuth comes as from the almanac or the ECDIS">Sun's bearing</button>
+      <p id="compass-sky" class="compass-now" aria-live="off" hidden></p>
       <ol id="compass-obs" class="compass-list" aria-live="polite"></ol>
+      <div id="compass-mag-row" class="task-row" hidden>
+        <label class="compass-field">Standard compass error <input id="compass-mag" type="number" min="0" max="30" step="0.1" inputmode="decimal" aria-label="The standard compass error found (°)"></label>
+        <select id="compass-ew" aria-label="East or west"><option value="east">E</option><option value="west">W</option></select>
+      </div>
       <div class="task-row">
         <label class="compass-field">Error <input id="compass-err" type="number" min="0" max="10" step="0.1" inputmode="decimal" aria-label="The gyro error found (°)"></label>
         <select id="compass-hl" aria-label="High or low"><option value="high">HIGH</option><option value="low">LOW</option></select>
@@ -724,7 +730,7 @@
         <button type="button" data-cel-step="60" title="The index arm 1° up the arc">+1°</button>
       </div>
       <div class="task-row">
-        <select id="cel-limb" aria-label="The sun's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
+        <select id="cel-limb" aria-label="The sun's or the moon's limb on the horizon"><option value="lower">Lower limb</option><option value="upper">Upper limb</option></select>
         <button type="button" data-cel="ie" title="With the reflected horizon in line with the horizon itself, the reading is the sextant's index error">Index error</button>
         <button type="button" data-cel="mark" class="primary" title="The body just on the horizon: the chronometer's time and the sextant's reading">Mark</button>
       </div>
@@ -732,6 +738,8 @@
       <div class="task-row">
         <button type="button" data-cel="fix" title="Run the sights up to the last one's time by her DR, and cut their position lines">Fix</button>
         <button type="button" data-cel="noon" title="The sun's greatest altitude on the meridian gives her latitude">Noon latitude</button>
+        <button type="button" data-cel="polaris" title="Polaris's altitude, with its place from the almanac, gives her latitude" hidden>Polaris latitude</button>
+        <button type="button" data-cel="identify" title="The star identifier: the unknown star's altitude and azimuth give its declination and SHA, and its name" hidden>Identify star</button>
         <button type="button" data-cel="plot" title="Plot the fix on the ECDIS: dead reckoning goes on from it">Plot on the ECDIS</button>
       </div>
       <p id="cel-fix" class="compass-now" aria-live="polite"></p>

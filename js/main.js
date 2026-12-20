@@ -65,9 +65,11 @@ import { SETUP_CHOICES, seatId, seatOf } from './net/codec.js';
 import { SOUNDER_DRILLS } from './sounder.js';
 import { STEER_TEST_DRILLS, STEER_VERDICTS, steerTestLine } from './steer-test.js';
 import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.js';
-import { COMPASS_DRILLS, observationLine, errorWords } from './compass-error.js';
-import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords } from './celestial-drill.js';
-import { altAz } from './celestial.js';
+import { COMPASS_DRILLS, observationLine, errorWords, eastWest } from './compass-error.js';
+import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords, UNKNOWN } from './celestial-drill.js';
+import { altAz, hasLimb } from './celestial.js';
+/** The areas with a sea horizon all round: celestial navigation and the compass error by amplitude. */
+const OCEAN_AREAS = Object.freeze(['med', 'ocean']);
 import { HEAVY_DRILLS, heavyDrill, HEAVY_START } from './heavy-weather.js';
 import { createHeavyPanel } from './heavy-panel.js';
 import { CYCLONE_DRILLS } from './cyclone.js';
@@ -344,8 +346,13 @@ function buildSetup() {
     $('[data-vts-only]', f).hidden = play !== 'solo' || !VTS_AREAS.includes(f.elements.area.value);
     // The berthing drill only where the chart has a berth.
     $('[data-berth-only]', f).hidden = play !== 'solo' || !BERTH_AREAS.includes(f.elements.area.value);
-    // Celestial navigation wants a sea horizon all round: the Mediterranean's open sea, not a strait.
-    $('[data-ocean-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
+    // Celestial navigation wants a sea horizon all round: the Mediterranean's open sea or the open ocean, not a
+    // strait; so does the compass error by the sun's amplitude.
+    const oceanOk = OCEAN_AREAS.includes(f.elements.area.value);
+    $('[data-ocean-only]', f).hidden = play !== 'solo' || !oceanOk;
+    const ampBtn = $('[data-choice="compass"] .choice[data-value="amplitude"]', f);
+    if (ampBtn) ampBtn.hidden = !oceanOk;
+    if (!oceanOk && f.elements.compass.value === 'amplitude') f.elements.compass.value = 'off';
     // The heavy weather drill wants sea room: the open ocean or the Mediterranean.
     $('[data-heavy-only]', f).hidden = play !== 'solo' || !['ocean', 'med'].includes(f.elements.area.value);
     // The signals drill in a narrow strait (js/signals.js).
@@ -439,11 +446,15 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
   const sarSc = !net && SAR_SCENARIOS[opts.sar];
   if (sarSc) opts = { ...opts, daylight: sarSc.daylight ?? opts.daylight, visibility: sarSc.visibility ?? opts.visibility };
-  // The compass error by the sun wants the sun: a clear day (js/compass-error.js).
-  if (!net && !opts.familiarise && opts.compass === 'sun') opts = { ...opts, daylight: 'day', visibility: 'clear', precip: 'none' };
+  // The compass error by the sun wants the sun: a clear day (js/compass-error.js); by its amplitude a sea horizon
+  // and the sun rising or setting; by Polaris a clear night.
+  if (!OCEAN_AREAS.includes(area.id) && opts.compass === 'amplitude') opts = { ...opts, compass: 'off' };
+  if (!net && !opts.familiarise && (opts.compass === 'sun' || opts.compass === 'amplitude' || opts.compass === 'polaris')) {
+    opts = { ...opts, daylight: opts.compass === 'polaris' ? 'night' : 'day', visibility: 'clear', precip: 'none' };
+  }
   // Celestial navigation wants a clear sky and a clear horizon: by day for the sun, by night (twilight) for the stars.
   // (Only on the open sea: a strait's shores hide the horizon. The choice is left on when she changes area.)
-  if (area.id !== 'med' && opts.celestial && opts.celestial !== 'off') opts = { ...opts, celestial: 'off' };
+  if (!OCEAN_AREAS.includes(area.id) && opts.celestial && opts.celestial !== 'off') opts = { ...opts, celestial: 'off' };
   if (!net && !opts.familiarise && (opts.celestial === 'sun' || opts.celestial === 'stars')) {
     opts = { ...opts, daylight: opts.celestial === 'sun' ? 'day' : 'night', visibility: 'clear', precip: 'none' };
   }
@@ -1080,13 +1091,19 @@ function bindConning() {
     }
     if (what === 'obs') {
       const [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
-      const o = c.observe(s.time, { utc0: s.utc0, lat, lon, gyroErr: s.own.gyroErr ?? 0 });
-      if (!o.why) s.record.event(s.time, 'note', `Azimuth: ${observationLine(o)}`);
+      const o = c.observe(s.time, { utc0: s.utc0, lat, lon, gyroErr: s.own.gyroErr ?? 0, head: s.own.heading });
+      if (!o.why) s.record.event(s.time, 'note', `${c.mode === 'amplitude' ? 'Amplitude' : 'Azimuth'}: ${observationLine(o)}`);
       else status(o.why);
     } else if (what === 'book') {
-      const v = Number($('#compass-err').value);
-      if (!(v >= 0) || !c.enter(s.time, $('#compass-hl').value === 'high' ? v : -v)) { status(c.obs.length ? 'Enter the error in degrees' : "Take the sun's bearing first"); return; }
-      s.record.event(s.time, 'note', `Compass error book: ${errorWords(c.book.at(-1).error)}.`);
+      const v = Number($('#compass-err').value), two = c.mode !== 'sun';
+      const m = $('#compass-mag').value === '' ? NaN : Number($('#compass-mag').value);
+      const mag = two ? ($('#compass-ew').value === 'west' ? -m : m) : null;
+      if (!(v >= 0) || (two && !(m >= 0)) || !c.enter(s.time, $('#compass-hl').value === 'high' ? v : -v, mag)) {
+        status(!c.obs.length ? `Take the ${c.mode === 'polaris' ? "Pole Star's" : "sun's"} bearing first` : two ? 'Enter the gyro and the standard compass errors in degrees' : 'Enter the error in degrees');
+        return;
+      }
+      const b = c.book.at(-1);
+      s.record.event(s.time, 'note', `Compass error book: gyro ${errorWords(b.error)}${two ? `; standard compass ${eastWest(b.mag)}, deviation ${eastWest(b.dev)}` : ''}.`);
     } else if (what === 'corr') {
       const v = Number($('#compass-corr').value);
       if (!(v >= 0)) { status('Enter the correction in degrees'); return; }
@@ -1118,6 +1135,19 @@ function bindConning() {
       const g = c.mark(s.time, celPos(s), celDr(s));
       if (g.why) { status(g.why); return; }
       s.record.event(s.time, 'note', `Sight: ${g.body} ${dm(g.hs)} at ${hms(g.utcS)} UTC.`);
+    } else if (what === 'polaris' || what === 'identify') {
+      const out = $('#cel-fix');
+      if (what === 'polaris') {
+        const p = c.polarisLat();
+        out.textContent = p ? `Latitude by Polaris ${dm(Math.abs(p.lat))} ${p.lat < 0 ? 'S' : 'N'} (taken at ${hms(p.utcS)} UTC)` : 'Take Polaris with the sextant first.';
+        if (p) s.record.event(s.time, 'note', `Latitude by Polaris ${dm(Math.abs(p.lat))} ${p.lat < 0 ? 'S' : 'N'}.`);
+      } else {
+        const f = c.identify();
+        out.textContent = f
+          ? `${UNKNOWN} at ${hms(f.utcS)} UTC: Ho ${dm(f.ho)}, Zn ${pad3(Math.round(f.zn))}° → Dec ${f.dec < 0 ? 'S' : 'N'} ${dm(Math.abs(f.dec))}, LHA ${dm(f.lha)}, SHA ${dm(f.sha)}: ${f.name}.`
+          : `Take the unknown star's altitude with the sextant first (its azimuth is read as you mark it).`;
+        if (f) { s.record.event(s.time, 'note', `Star identified: ${f.name} (Dec ${f.dec < 0 ? 'S' : 'N'} ${dm(Math.abs(f.dec))}, SHA ${dm(f.sha)}).`); $('#cel-sights').replaceChildren(); }
+      }
     } else if (what === 'fix' || what === 'noon') {
       const out = $('#cel-fix');
       if (what === 'noon') {
@@ -2049,7 +2079,7 @@ const SEXTANT_FOV = 7;
  * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
  * image's place is set again only when it moves half a pixel: no style strings every frame).
  */
-const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN };
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0 };
 const celPos = (s, e = s.own.e, n = s.own.n) => { const [lat, lon] = s.projection.toLatLon(e, n); return { lat, lon }; };
 /** Her DR: the ECDIS's position with the GNSS lost (js/faults.js). */
 const celDr = (s) => { const f = s.faults?.fix; return f ? celPos(s, f[0], f[1]) : celPos(s); };
@@ -2067,6 +2097,8 @@ function startCelestial(s) {
   $('#cel-sights').replaceChildren();
   $('#cel-fix').textContent = '';
   $('#celestial [data-cel="noon"]').hidden = c.mode !== 'sun';
+  $('#celestial [data-cel="polaris"]').hidden = !c.polarisUp;
+  $('#celestial [data-cel="identify"]').hidden = !c.unknown;
   $('#cel-pick').dataset.at = '';
   $('#cel-limb').value = 'lower';
   c.aim('Horizon');
@@ -2095,21 +2127,21 @@ function paintCelestial(s) {
   const dr = celDr(s);
   set('#cel-dr', `DR ${latLonText(dr)} · height of eye ${c.eyeM} m (dip ${c.dip().toFixed(1)}′) · index error ${c.ieFound === null ? 'not found' : ieWords(c.ieFound)}`);
   set('#cel-reading', dm(c.reading / 60));
-  const limb = $('#cel-limb');
-  if (limb.hidden !== (c.body !== 'Sun')) limb.hidden = c.body !== 'Sun';
+  const limb = $('#cel-limb'), disc = !!c.target && hasLimb(c.target);
+  if (limb.hidden !== !disc) limb.hidden = !disc;
   // No 3D window: the horizon glass told in words, to the half minute.
   const glass = $('#cel-glass'), no3d = !app.view3d || app.view3d.failed;
   if (glass.hidden === no3d) glass.hidden = !no3d;
   if (no3d) {
     const p = celPos(s), im = c.image(s.time, p.lat, p.lon), r = Math.round(Math.abs(im ?? 0) * 2) / 2;
-    const what = c.body === 'Horizon' ? 'The reflected horizon' : c.body === 'Sun' ? `The sun's ${c.limb} limb` : c.body;
+    const what = c.body === 'Horizon' ? 'The reflected horizon' : c.body === 'Sun' || c.body === 'Moon' ? `The ${c.body.toLowerCase()}'s ${c.limb} limb` : c.body;
     set('#cel-glass', im === null ? `${c.body} is not up.` : r === 0 ? `${what} on the horizon.` : `${what} ${r.toFixed(1)}′ ${im > 0 ? 'above' : 'below'} the horizon.`);
   }
   const list = $('#cel-sights');
   for (let i = list.childElementCount; i < c.sights.length; i++) {
     const g = c.sights[i], w = c.work(g), li = document.createElement('li');
     const limb = g.limb === 'centre' ? '' : g.limb === 'upper' ? ' UL' : ' LL';
-    li.textContent = `${hms(g.utcS)} ${g.body}${limb} Hs ${dm(g.hs)} → Ho ${dm(w.ho)}, Hc ${dm(w.hc)}, Zn ${pad3(Math.round(w.zn))}°: ${Math.abs(w.intercept).toFixed(1)}′ ${w.intercept >= 0 ? 'towards' : 'away'}`;
+    li.textContent = `${hms(g.utcS)} ${c.label(g)}${limb} Hs ${dm(g.hs)} → Ho ${dm(w.ho)}, Hc ${dm(w.hc)}, Zn ${pad3(Math.round(w.zn))}°: ${Math.abs(w.intercept).toFixed(1)}′ ${w.intercept >= 0 ? 'towards' : 'away'}`;
     list.append(li);
   }
 }
@@ -2148,25 +2180,28 @@ function paintSextant(s) {
     const p = celPos(s);
     sx.img = c.image(s.time, p.lat, p.lon);
     if (c.body !== 'Horizon') {
-      sx.zn = altAz(c.body, c.msAt(s.time), p.lat, p.lon).zn;
+      sx.zn = altAz(c.target, c.msAt(s.time), p.lat, p.lon).zn;
       const yaw = norm360(sx.zn - s.sensors().hdg + 180) - 180;
       if (Math.abs(yaw - v3.look.yaw) > 0.05) look({ yaw });
     }
   }
   const el = readout('sx-image'), hz = v3.horizonY, k = v3.pxPerDeg / 60;
-  const kind = c.body === 'Horizon' ? 'horizon' : c.body === 'Sun' ? 'sun' : 'star';
+  const kind = c.body === 'Horizon' ? 'horizon' : c.body === 'Sun' ? 'sun' : c.body === 'Moon' ? 'moon' : 'star';
+  const disc = kind === 'sun' || kind === 'moon';
   // (The camera's field follows the look at the next render: sized again when its scale has come.)
   if (kind !== sx.kind || Math.abs(k - sx.fov) > 0.01) {
     sx.kind = kind; sx.fov = k;
     el.dataset.kind = kind;
-    sx.d = kind === 'sun' ? Math.max(6, Math.round(2 * c.semi * k)) : 6;
+    const p = celPos(s);
+    sx.semi = c.semiAt(s.time, p.lat, p.lon);
+    sx.d = disc ? Math.max(6, Math.round(2 * sx.semi * k)) : 6;
     if (kind !== 'horizon') { el.style.width = el.style.height = `${sx.d}px`; el.style.margin = `${-sx.d / 2}px 0 0 ${-sx.d / 2}px`; }
     else el.style.width = el.style.height = el.style.margin = '';
-    const r = readout('sx-body'), t = c.body === 'Horizon' ? 'Horizon: index error' : `${c.body}${kind === 'sun' ? (c.limb === 'upper' ? ' · upper limb' : ' · lower limb') : ''}`;
+    const r = readout('sx-body'), t = c.body === 'Horizon' ? 'Horizon: index error' : `${c.body}${disc ? (c.limb === 'upper' ? ' · upper limb' : ' · lower limb') : ''}`;
     if (r.textContent !== t) r.textContent = t;
   }
   // The image's middle: the limb (or the star, or the reflected horizon) `img` minutes over the horizon.
-  const off = sx.img === null ? -1e4 : sx.img + (kind === 'sun' ? (c.limb === 'upper' ? -c.semi : c.semi) : 0);
+  const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0);
   const y = hz === null ? -1e4 : hz - off * k;
   if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
@@ -2598,7 +2633,30 @@ function startCompass(s) {
   fold.textContent = 'Fold';
   $('#compass-err').value = '';
   $('#compass-corr').value = '0.0';
+  // By the amplitude or Polaris: the standard compass's error too, and the body's bearing button named for it.
+  const two = c.mode !== 'sun';
+  $('#compass-mag-row').hidden = !two;
+  $('#compass-mag').value = '';
+  $('#compass-sky').hidden = c.mode !== 'amplitude';
+  $('#compass-sky').textContent = '';
+  const obs = $('#compass [data-compass="obs"]');
+  obs.textContent = c.mode === 'polaris' ? "Polaris's bearing" : "Sun's bearing";
+  obs.title = c.mode === 'amplitude' ? "Take the sun's bearing on the gyro repeater's azimuth circle and on the standard compass, its centre on the celestial horizon"
+    : c.mode === 'polaris' ? "Take the Pole Star's bearing on the gyro repeater's azimuth circle and on the standard compass; its true azimuth comes as from the almanac"
+      : "Take the sun's bearing on the gyro repeater's azimuth circle; its true azimuth comes as from the almanac or the ECDIS";
   paintCompass(s);
+}
+
+/** By the amplitude: the sun's lower limb over the sea horizon, as she sees it (a few times a second, text on change). */
+function paintCompassSky(s) {
+  const c = s.compass;
+  if (c?.mode !== 'amplitude' || $('#compass').hidden) return;
+  const [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
+  const d = c.limbAbove(s.time, s.utc0, lat, lon);
+  const t = d < -1 ? 'The sun is under the horizon.' : d < 0 ? "The sun's upper limb is showing over the horizon."
+    : `The sun's lower limb ${(Math.round(d * 10) / 10).toFixed(1)} of a diameter above the horizon.`;
+  const el = $('#compass-sky');
+  if (el.textContent !== t) el.textContent = t;
 }
 
 /** The bearings taken, the book and the correction on the gyro. */
@@ -2613,8 +2671,9 @@ function paintCompass(s) {
     }
   };
   fill($('#compass-obs'), c.obs.map(observationLine));
-  fill($('#compass-book'), c.book.map((b) => `Book: ${errorWords(b.error)} (sun ${b.obs.gyro.toFixed(1)}° by gyro, ${b.obs.az.toFixed(1)}° true)`));
-  $('#compass-now').textContent = `Gyro correction ${errorWords(c.corr)}.`;
+  fill($('#compass-book'), c.book.map((b) => (b.mag === undefined ? `Book: ${errorWords(b.error)} (sun ${b.obs.gyro.toFixed(1)}° by gyro, ${b.obs.az.toFixed(1)}° true)`
+    : `Book: gyro ${errorWords(b.error)}, standard compass ${eastWest(b.mag)}: deviation ${eastWest(b.dev)} on ${pad3(b.obs.compassHead)}° C (${b.obs.body === 'Sun' ? 'sun' : 'Polaris'} ${b.obs.worked.toFixed(1)}° true)`)));
+  $('#compass-now').textContent = `Gyro correction ${errorWords(c.corr)}.${c.mode === 'sun' ? '' : ` Variation ${eastWest(c.variation)}.`}`;
 }
 
 /** The sea trials panel at a run's start. */
@@ -3795,7 +3854,8 @@ function linkOptions(params, area) {
     if (name === 'voyage' && area !== 'med') { ignored.push(`voyage=${v}`); continue; }
     if (name === 'vts' && v !== 'off' && !VTS_AREAS.includes(area)) { ignored.push(`vts=${v}`); continue; }
     if (name === 'berth' && v !== 'off' && !BERTH_AREAS.includes(area)) { ignored.push(`berth=${v}`); continue; }
-    if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
+    if (name === 'celestial' && v !== 'off' && !OCEAN_AREAS.includes(area)) { ignored.push(`celestial=${v}`); continue; }
+    if (name === 'compass' && v === 'amplitude' && !OCEAN_AREAS.includes(area)) { ignored.push(`compass=${v}`); continue; }
     if (name === 'heavyweather' && v !== 'off' && area !== 'ocean' && area !== 'med') { ignored.push(`heavyweather=${v}`); continue; }
     if (name === 'cyclone' && v !== 'off' && area !== 'ocean') { ignored.push(`cyclone=${v}`); continue; }
     if (name === 'signals' && v !== 'off' && !SIGNALS_AREAS.includes(area)) { ignored.push(`signals=${v}`); continue; }
@@ -5493,6 +5553,7 @@ function updateConning(s, list) {
   app.heavyPanel.paint(s, set);
   if (s.cyclone) paintCyclone(s);
   paintCelestial(s);
+  paintCompassSky(s);
   set('c-depth', sen.depth === null ? 'no data' : `${sen.depth.toFixed(1)} m`);
   set('c-ukc', sen.ukc === null ? '—' : `${sen.ukc.toFixed(1)} m`);
   const ratio = sen.depth / s.keel?.mean;

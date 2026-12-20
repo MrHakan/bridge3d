@@ -906,7 +906,7 @@ refraction lifts the sun but does not move its azimuth.
 ## Celestial navigation
 
 Choose **Celestial navigation: Sun** or **Stars** in the setup (or `&celestial=sun` / `&celestial=stars`
-in a link; solo, on the Mediterranean's open sea, where the horizon is clear all round). The GNSS is lost
+in a link; solo, on the Mediterranean's open sea or the open ocean, where the horizon is clear all round). The GNSS is lost
 and her DR is 3–8 miles out, as after a day on it: the ECDIS runs on dead reckoning. Find her by the sky.
 
 ![The sextant's telescope at evening twilight: the star brought down to the horizon in the silvered half](docs/readme/celestial-stars.webp)
@@ -934,6 +934,41 @@ error (within 0.3′), the sights and the fix (within 2 miles of her).
 ![Three star sights worked and the fix plotted on the ECDIS, dead reckoning from it](docs/readme/celestial-fix.webp)
 
 ![The sextant on the chart table](docs/readme/celestial-chart-table.webp)
+
+## Amplitude, Polaris, the moon and the planets, an unknown star
+
+The rest of the sky work an officer does, on the same almanac.
+
+- **Compass error by amplitude** (**Compass error: Amplitude**, `&compass=amplitude`; solo, on the open
+  sea or the open ocean). The run starts six minutes before the sun's centre reaches the celestial horizon,
+  at sunrise or sunset. Its centre is there when its lower limb stands about two thirds of a diameter above
+  the visible horizon (Bowditch, *The American Practical Navigator*, vol. 1 §2017); the panel tells how far
+  up the lower limb is. Take the **Sun's bearing** then: the gyro repeater's azimuth circle and the standard
+  compass both read it, and the line works its true bearing from the amplitude, sin A = sin dec / cos lat.
+- **Compass error by Polaris** (**Compass error: Polaris**, `&compass=polaris`; north of 5° N). At night,
+  the Pole Star's bearing by the gyro and by the standard compass against its true azimuth from the almanac.
+- In both, enter the gyro error (HIGH or LOW) and the standard compass error (E or W) in the book. The
+  variation is given; the deviation is what is left, and it is read off the standard compass's deviation
+  card on her head by that compass (the card in the owner's compass observation app,
+  [SHIP-STUFF](https://github.com/MrHakan/SHIP-STUFF)). The debrief grades the gyro error (within 0.3°), the
+  standard compass error (within 0.5°, E or W right) and, by amplitude, the sun's centre within 0.25° of the
+  celestial horizon when the bearing was taken.
+- **The moon and the planets** come into the celestial navigation drill's pick list when they are up: the
+  moon by day with the sun (clear of its glare) and at twilight, Venus, Mars, Jupiter and Saturn at twilight.
+  The moon is taken by its lower or upper limb; its horizontal parallax comes from its distance on the day,
+  its semi-diameter from that, grown as it climbs (its augmentation). A planet's parallax is small and kept.
+  In the 3D sky the moon stands where it is, lit on the sun's side.
+- **Latitude by Polaris.** At star time take Polaris and press **Polaris latitude**: its altitude worked with
+  the star's place from the almanac (what the Nautical Almanac's Polaris tables do with a0, a1 and a2).
+- **An unknown star.** One bright star is listed as **Unknown star**. Take its altitude with the sextant;
+  its azimuth is read on the azimuth circle as you mark it. **Identify star** works the triangle backwards,
+  as a star finder does: its declination and LHA from the altitude, azimuth and latitude, its SHA from LHA
+  Aries, and the catalogue's nearest star names it. Only then does its sight go into the fix.
+
+![The sun's lower limb two thirds of a diameter up at sunrise, its amplitude worked in the compass error panel](docs/readme/amplitude.webp)
+
+The amplitude agrees with the A, B, C azimuth of the SHIP-STUFF calculator to 0.01° at sunrise and
+sunset, and with Bowditch's worked examples (1995 edition, §1701, §1702 and §1704); the node tests hold them.
 
 ## Tropical cyclone
 
@@ -2049,7 +2084,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; coastal navigation, fixing her by bearings and radar ranges with the GNSS lost; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the compass error by the sun's amplitude and by Polaris, the moon and the planets, Polaris for latitude and an unknown star identified; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; coastal navigation, fixing her by bearings and radar ranges with the GNSS lost; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
     Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
 
 ## License

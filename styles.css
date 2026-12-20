@@ -9389,6 +9389,7 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
   will-change: transform;
 }
 .sx-image[data-kind="sun"] { background: #e2852a; }
+.sx-image[data-kind="moon"] { background: #c9c2a8; }
 .sx-image[data-kind="horizon"] {
   left: 0;
   width: 100%;

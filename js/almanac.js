@@ -118,7 +118,8 @@ function moonPos(d) {
     const zq = ye * Math.sin(eclm) + ze * Math.cos(eclm);
     const ra = atan2d(yq, xe);
     const dec = atan2d(zq, Math.hypot(xe, yq));
-    return { gha: mod360(gmst(d) - ra), dec: dec };
+    // dist: its distance in Earth radii (rr, perturbed), for its horizontal parallax
+    return { gha: mod360(gmst(d) - ra), dec: dec, dist: rr };
 }
 
 // Orbital elements (Schlyter), value at ds = base + rate·ds
@@ -188,7 +189,8 @@ function planetPos(name, d, serial2000) {
     const zq = yg * Math.sin(ecl) + zp * Math.cos(ecl);
     const ra = atan2d(yq, xg);
     const dec = atan2d(zq, Math.hypot(xg, yq));
-    return { gha: mod360(gmst(d) - ra), dec: dec };
+    // dist: its distance from the Earth in AU, for its horizontal parallax
+    return { gha: mod360(gmst(d) - ra), dec: dec, dist: Math.hypot(xg, yg, zp) };
 }
 
 // 57 navigational stars — J2000 RA (h,m,s) and Dec (deg, min), from D/E columns.
@@ -285,8 +287,9 @@ function starPos(star, d, serial2000) {
 export const BODIES = Object.freeze(['Sun', 'Moon', 'Venus', 'Mars', 'Jupiter', 'Saturn', ...Object.keys(STARS)]);
 
 /**
- * GHA and declination (°) of `body` at `ms` (ms since 1970, UTC), with GHA Aries (and a star's SHA).
- * @returns {{gha: number, dec: number, ghaAries: number, sha?: number}}
+ * GHA and declination (°) of `body` at `ms` (ms since 1970, UTC), with GHA Aries (and a star's SHA; the
+ * moon's distance in Earth radii, a planet's in AU).
+ * @returns {{gha: number, dec: number, ghaAries: number, sha?: number, dist?: number}}
  */
 export function bodyAt(body, ms) {
   const t = new Date(ms);
