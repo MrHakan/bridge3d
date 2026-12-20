@@ -3734,6 +3734,91 @@ try {
     await shot(page, 'celestial-chart-table.png');
   });
 
+  await step('coastal navigation: the GNSS lost, a running fix, cross bearings and a radar bearing and range, plotted on the ECDIS', async () => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+    await open(page, `${srv.url}?area=dover&seed=3&no3d=1&coastal=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#coastal'), false, 'not off Dover: no charted object in sight at the start');
+    await open(page, `${srv.url}?area=istanbul&seed=3&no3d=1&coastal=drill`);
+    await ready(page);
+    assert.equal(await page.isVisible('#coastal'), true);
+    assert.equal(await page.evaluate(() => bridge3d.session.faults.dr), true, 'the GNSS lost');
+    await page.evaluate(() => { const s = bridge3d.session; s.traffic.ships.length = 0; });
+    const run = (sec) => page.evaluate((d) => { const s = bridge3d.session; s.paused = true; const end = s.time + d; while (s.time < end) s.step(); s.paused = false; }, sec);
+    const eye = async (id) => {
+      await page.evaluate(() => { const el = document.querySelector('#cst-eye'); el.blur(); });
+      await page.waitForFunction((v) => [...document.querySelectorAll('#cst-eye option')].some((o) => o.value === String(v)), id, { timeout: T(5000) });
+      await page.selectOption('#cst-eye', String(id));
+      await page.click('#coastal [data-coastal="eye"]');
+    };
+    // A running fix: the object nearest her beam, twice, three minutes and more apart.
+    const beam = await page.evaluate(() => {
+      const s = bridge3d.session, c = s.coastal, rel = (b) => Math.abs(((b - s.own.heading + 540) % 360) - 180);
+      return c.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }).filter((v) => v.nm < 3).sort((a, b) => Math.abs(rel(a.brg) - 90) - Math.abs(rel(b.brg) - 90))[0].obj.id;
+    });
+    await eye(beam);
+    await run(190);
+    await eye(beam);
+    assert.equal(await page.locator('#cst-list li').count(), 2);
+    await page.click('#coastal [data-coastal="fix"]');
+    assert.match(await page.textContent('#cst-fix'), /^Fix \d\d°\d\d\.\d′N 0\d\d°\d\d\.\d′E at \d\d:\d\d: 2 lines, a running fix, cut \d+°/);
+    await page.click('#coastal [data-coastal="plot"]');
+    // Cross bearings: three objects spread round her; and the radar's EBL and VRM on a fourth, named from the list.
+    const picks = await page.evaluate(() => {
+      const s = bridge3d.session, seen = s.coastal.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }), out = [seen[0]];
+      for (const v of seen) if (out.length < 3 && out.every((p) => { const d = Math.abs(((p.brg - v.brg) % 180 + 180) % 180); return Math.min(d, 180 - d) > 40; })) out.push(v);
+      const radar = seen.find((v) => !out.includes(v) && v.nm > 0.4);
+      return { eye: out.map((v) => v.obj.id), radar: { id: radar.obj.id, brg: radar.brg, nm: radar.nm } };
+    });
+    assert.equal(picks.eye.length, 3, String(picks.eye));
+    for (const id of picks.eye) await eye(id);
+    await page.evaluate((r) => { const st = bridge3d.radar.state; Object.assign(st.ebl, { on: true, bearing: r.brg }); Object.assign(st.vrm, { on: true, range: r.nm * 1852 }); }, picks.radar);
+    await page.click('#coastal [data-coastal="both"]');
+    await page.waitForSelector('#cst-ask:not([hidden])', { timeout: T(5000) });
+    assert.match(await page.textContent('#cst-of'), /^\d\d:\d\d not named \d{3}\.\d° \d+\.\d\d nm EBL and VRM: which charted object\?$/);
+    await page.selectOption('#cst-obj', String(picks.radar.id));
+    await page.click('#coastal [data-coastal="name"]');
+    assert.equal(await page.isVisible('#cst-ask'), false);
+    await page.click('#coastal [data-coastal="fix"]');
+    assert.match(await page.textContent('#cst-fix'), /^Fix .* at \d\d:\d\d: 5 lines, cut \d+°, cocked hat \d\.\d\d nm\./);
+    await page.click('#coastal [data-coastal="plot"]');
+    assert.match(await page.textContent('#cst-fix'), /^Plotted: .* Dead reckoning goes on from it\.$/);
+    const off = await page.evaluate(() => { const s = bridge3d.session; return Math.hypot(s.faults.fix[0] - s.own.e, s.faults.fix[1] - s.own.n) / 1852; });
+    assert.ok(off < 0.25, `the DR ${off} nm from her after the fix`);
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-panel.png');
+    // The lines and the fix on the ECDIS's own screen.
+    await page.click('[data-layout-btn="ecdis"]');
+    await page.click('#coastal [data-coastal="fold"]');
+    await page.click('#ecdis-panel [data-act="zoomIn"]');
+    await page.waitForTimeout(T(800));
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-ecdis.png');
+    await page.click('#ecdis-panel [data-act="zoomOut"]');
+    await page.click('#coastal [data-coastal="fold"]');
+    await page.click('[data-layout-btn="bridge"]');
+    await page.click('#btn-debrief');
+    await page.waitForSelector('#result[open]', { timeout: T(20000) });
+    for (const id of ['coastal-interval', 'coastal-cut', 'coastal-hat', 'coastal-fix', 'coastal-objects', 'coastal-running']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
+    await shot(page, 'coastal-debrief.png');
+    await page.keyboard.press('Escape');
+    // By night: the lights in their ranges, three bearings, the fix on the ECDIS.
+    await open(page, `${srv.url}?area=istanbul&seed=3&no3d=1&coastal=drill&daylight=night`);
+    await ready(page);
+    const night = await page.evaluate(() => {
+      const s = bridge3d.session, seen = s.coastal.inSight(s.own.e, s.own.n, { visNm: s.vis.nm }), out = [seen[0]];
+      for (const v of seen) if (out.length < 3 && out.every((p) => { const d = Math.abs(((p.brg - v.brg) % 180 + 180) % 180); return Math.min(d, 180 - d) > 40; })) out.push(v);
+      return out.map((v) => v.obj.id);
+    });
+    for (const id of night) await eye(id);
+    await page.click('#coastal [data-coastal="fix"]');
+    await page.click('#coastal [data-coastal="plot"]');
+    await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    await shot(page, 'coastal-night.png');
+    } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
+  });
+
   await step('sea trials: the approach, the turning circle on the real helm, the zig-zag, the plot, the figures and the debrief rows', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });

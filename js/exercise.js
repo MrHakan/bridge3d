@@ -37,6 +37,7 @@ import { celestialRows, celestialTask } from './celestial-drill.js';
 import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
 import { identifyRows, identifyTask } from './identify.js';
+import { coastalRows, coastalTask } from './coastal.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -136,6 +137,8 @@ export function briefing(session, ctx = {}) {
   if (session.trials?.drill) tasks.splice(1, 0, seaTrialsTask(session.trials));
   if (session.emsteer?.drill) tasks.splice(1, 0, emsteerTask(session.emsteer));
   if (session.identify?.on) tasks.splice(1, 0, identifyTask(session.identify));
+  // Coastal navigation (js/coastal.js).
+  if (session.coastal?.on) tasks.splice(1, 0, coastalTask(session.coastal));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -456,6 +459,8 @@ export function assess(session, ctx = {}) {
   rows.push(...seaTrialsRows(session.trials, { over: !!session.result }));
   rows.push(...emsteerRows(session.emsteer, { over: !!session.result, result: session.result }));
   rows.push(...identifyRows(session.identify, { over: !!session.result }));
+  // Coastal navigation (js/coastal.js).
+  rows.push(...coastalRows(session.coastal, { over: !!session.result, time: session.time }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));

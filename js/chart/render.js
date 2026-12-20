@@ -25,6 +25,8 @@ const RAD = Math.PI / 180;
 const NM = 1852;
 // The search's dashes (drawSar): circles of probable error, the area, the pattern's track; set once, not each frame.
 const SAR_DASH_E = [4, 4], SAR_DASH_AREA = [8, 5], SAR_DASH_TRACK = [3, 4], SAR_SOLID = [];
+/** A position line run up for a running fix (js/coastal.js), and a solid one. */
+const RUN_UP_DASH = [8, 4], NO_DASH = [];
 const MM = 3.78;   // CSS px per millimetre at 96 dpi
 
 export const RANGES_NM = Object.freeze([0.25, 0.5, 0.75, 1.5, 3, 6, 12, 24]);
@@ -836,6 +838,7 @@ export function createChartRenderer(canvas) {
     }
     if (st.mob) drawMobMark(st.mob, st.own, P, ws);
     if (st.celestial) drawCelestial(st.celestial, P, ws);
+    if (st.coastal) drawCelestial(st.coastal, P, ws);
     if (st.anchor) drawAnchor(st.anchor, P, ws);
     if (st.own) drawOwnShip(st.own, P, ws, view, st.vectorMin ?? 6);
     if (st.own && st.vrm?.on) {
@@ -1577,6 +1580,8 @@ export function createChartRenderer(canvas) {
   /**
    * Celestial navigation (js/celestial-drill.js): each sight's position line, 4 nm either side of its
    * intercept's foot square to the body's azimuth and named for it, and the fix they gave (a circle round a dot).
+   * Coastal navigation (js/coastal.js) draws its fix the same way: a bearing's line `half` either side, a
+   * radar range's arc (`pts`), and a line run up for a running fix dashed.
    */
   function drawCelestial(cel, P, ws) {
     const half = 4 * 1852;
@@ -1586,12 +1591,22 @@ export function createChartRenderer(canvas) {
     ctx.font = '11px ui-monospace, Menlo, monospace';
     ctx.textBaseline = 'middle';
     for (const l of cel.lines) {
-      const z = l.zn * Math.PI / 180, ue = Math.cos(z), un = -Math.sin(z);
-      const [ax, ay] = ws(l.e - ue * half, l.n - un * half), [bx, by] = ws(l.e + ue * half, l.n + un * half);
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      let bx, by;
+      ctx.setLineDash(l.moved ? RUN_UP_DASH : NO_DASH);
+      ctx.beginPath();
+      if (l.pts) {
+        for (let i = 0; i < l.pts.length; i++) { const [x, y] = ws(l.pts[i][0], l.pts[i][1]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); bx = x; by = y; }
+      } else {
+        const h = l.half ?? half, z = l.zn * Math.PI / 180, ue = Math.cos(z), un = -Math.sin(z);
+        const [ax, ay] = ws(l.e - ue * h, l.n - un * h);
+        [bx, by] = ws(l.e + ue * h, l.n + un * h);
+        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
       ctx.textAlign = 'left';
       ctx.fillText(l.label, bx + 4, by);
     }
+    ctx.setLineDash(NO_DASH);
     const [x, y] = ws(cel.fix.e, cel.fix.n);
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.stroke();

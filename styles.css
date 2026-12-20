@@ -9453,3 +9453,7 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .id-said:empty { display: none; }
 .id-said[data-right="true"], #id-list li[data-right="true"] { color: var(--stbd); }
 .id-said[data-right="false"], #id-list li[data-right="false"] { color: var(--warning); }
+/* Coastal navigation (js/coastal.js): the lines taken, ticked for the next fix; those plotted muted. */
+.cst-list label { display: flex; gap: 6px; align-items: baseline; }
+.cst-list input { margin: 0; }
+.cst-list li[data-used="true"] { color: var(--muted); }
