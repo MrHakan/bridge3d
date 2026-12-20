@@ -1006,6 +1006,52 @@ Without the 3D window, pick a vessel in sight from the panel's list (or on the r
 read her lights or shapes in words. The debrief counts, by lights or shapes and by sound, the vessels
 identified right, wrong and in sight but not tried (guide: three or more, 75% right).
 
+## Manoeuvring and warning signals
+
+Vessels in sight of one another talk on the whistle (Rule 34), and the traffic does so in every run, by day and
+at night, in clear weather as in fog:
+
+- **Altering course or going astern (Rule 34(a)).** A power-driven vessel that alters for another vessel
+  (giving way, or keeping clear) sounds one short blast for starboard, two for port, and three when she
+  goes astern to take her way off; following her route round the fairway is not a manoeuvre. She sounds to
+  you when you are in sight within a mile. A ship of 50 m or more also flashes her **manoeuvring light**
+  with the blasts (Rule 34(b)): an all-round white light, 2 m above her forward masthead light (Annex I
+  section 12), flashes of a second a second apart, the signal again 10 s after it ends while she turns.
+- **In a narrow channel (Rule 34(c), Rule 9(e)).** In the Istanbul and Çanakkale straits a faster ship
+  coming up astern asks before she overtakes: two prolonged and one short blast (on your starboard side) or
+  two short (on your port side). Answer with prolonged, short, prolonged, short to agree, or the doubt
+  signal.
+- **Doubt (Rule 34(d)).** A vessel that should give way to you and has done nothing at a close quarters
+  approach is told so with at least five short and rapid blasts; the traffic does the same to you.
+- **Bends (Rule 34(e), Rule 9(f)).** Nearing a bend of the strait where the land hides what is coming, a
+  vessel sounds one prolonged blast. The bends are the strait's from the chart: where its middle line turns
+  45° or more within 1.2 km and the land stands across the straight line 2 km either side: four in the
+  Bosphorus, the hard turn off Kandilli among them. The Çanakkale Strait has none by this measure.
+
+Each signal heard goes in the log with its pattern, where it came from and what it means, and on the sound
+reception indicator as the fog signals do. Her own: the whistle's **SIGNAL…** list on the bridge sounds a
+whole signal, and **M.LT** (a ship of 50 m or more) flashes her manoeuvring light with her short blasts and
+the doubt signal. **G** and Shift+G still sound one prolonged or one short blast.
+
+The debrief checks her own signals where the run had the case: one, two or three short blasts when she
+altered 15° or more from her heading along the strait (or from a steady heading at sea), or went astern,
+with a vessel in sight within 2 miles; the answer to an overtaking request, within a minute; the doubt
+signal when a vessel that should give way, or meets her, had not acted within a mile and was to pass under
+0.15 miles; and a prolonged blast nearing each bend.
+
+**The drill.** Choose **Signals: Drill** in the setup (or `&signals=drill`; Istanbul or Çanakkale, solo,
+not with another drill's panel). On her passage up the strait a container ship comes up astern and asks to
+overtake, a bulk carrier sounds beyond the next bend (in the Bosphorus), a ferry crosses from her port bow and gives way, and
+a tanker meets her in her own lane and does not keep to her side. The **Signals** panel lists each signal
+heard (its blasts, the vessel, where she is) and asks what she signalled and what she means; the log keeps
+the meaning back until you answer. It says nothing of the signals she must give herself: those are in the
+debrief, with the signals heard and understood (guide: 75% right).
+
+![At night in the Bosphorus: the Signals panel asking about two prolonged and two short blasts from astern, the whistle's signal list on the bridge](docs/readme/signals.webp)
+
+Sources: COLREG 1972 as amended, Rules 9, 32, 34 and Annex I section 12 (the manoeuvring light). The
+ranges, angles and times the exercise looks at are its own guide, not COLREG, SOLAS or IMO numbers.
+
 ## Sea trials
 
 Choose **Sea trials: On** in the setup (or `&trials=on` in a link; solo
@@ -1818,6 +1864,8 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |
 | `js/emergency-steering.js` | The emergency steering drill: the bridge's steering lost, the man sent aft, local control, helm orders by telephone repeated back, the fault cleared, bridge control again, the log and the debrief rows (no DOM) |
+| `js/signals.js` | Manoeuvring and warning signals (Rule 34): the patterns and meanings, the traffic's signals and manoeuvring lights, the strait's bends from the chart, her own signals judged, the signals drill and its debrief rows (no DOM) |
+| `js/signals3d.js` | The traffic's manoeuvring lights in 3D: a small pool of all-round white lights lent to the ships whose light is flashing |
 | `js/identify.js` | Identifying the vessels in sight: the statuses joined to the traffic, what is seen of a vessel (her lights in their arcs and ranges, her shapes, the side of her), the answers by sight and by her fog signal, and the debrief rows (no DOM) |
 | `js/areas/areas.js` | Area loading, the Istanbul and Çanakkale scenarios (axis, lanes, current, traffic) |
 | `js/berths.js` | The areas' berths: the quay, its bollards, the depth alongside and what ship it takes, the dredged water (no DOM) |
@@ -1903,7 +1951,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
     Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
 
 ## License

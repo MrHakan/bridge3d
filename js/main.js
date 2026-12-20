@@ -74,6 +74,7 @@ import { syncCyclone, bindCyclone, startCyclone, paintCyclone } from './cyclone-
 import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsPrompt } from './sea-trials.js';
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
 import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
+import { SIGNALS_DRILLS, SIGNALS_AREAS, SIGNAL_MEANINGS, SIGNALS_GUIDE } from './signals.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -285,6 +286,7 @@ function buildSetup() {
   f.elements.trials.innerHTML = Object.entries(TRIALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.identify.innerHTML = Object.entries(IDENTIFY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  f.elements.signals.innerHTML = Object.entries(SIGNALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -335,6 +337,8 @@ function buildSetup() {
     $('[data-ocean-only]', f).hidden = play !== 'solo' || f.elements.area.value !== 'med';
     // The heavy weather drill wants sea room: the open ocean or the Mediterranean.
     $('[data-heavy-only]', f).hidden = play !== 'solo' || !['ocean', 'med'].includes(f.elements.area.value);
+    // The signals drill in a narrow strait (js/signals.js).
+    $('[data-strait-only]', f).hidden = play !== 'solo' || !SIGNALS_AREAS.includes(f.elements.area.value);
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -433,6 +437,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     emsteer: opts.emsteer,
     identify: opts.identify,
     cyclone: opts.cyclone,
+    signals: opts.signals,
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -465,6 +470,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startTrials(session);
   startEmsteer(session);
   startIdentify(session);
+  startSignals(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1276,6 +1282,41 @@ function bindConning() {
     if (b) anchorOrder(b.dataset.anchor);
   });
   $('#btn-short').addEventListener('click', () => { if (!app.session?.result) app.session?.whistle('S'); readoutClock = 0; });
+  // Rule 34: a whole whistle signal, and her manoeuvring light with it (js/signals.js).
+  $('#whistle-sig').addEventListener('change', (ev) => {
+    const p = ev.target.value;
+    ev.target.value = '';
+    if (p && !app.session?.result) app.session?.whistleSignal(p);
+    readoutClock = 0;
+  });
+  $('#btn-mlight').addEventListener('click', (ev) => {
+    const s = app.session;
+    if (!s || s.result) return;
+    const on = s.setManoeuvringLight(ev.currentTarget.getAttribute('aria-pressed') !== 'true');
+    ev.currentTarget.setAttribute('aria-pressed', String(on));
+  });
+  // The signals drill: what a signal heard meant.
+  $('#signals').addEventListener('click', (ev) => {
+    const s = app.session, g = s?.signals, b = ev.target.closest('[data-signals]');
+    if (!b || !g?.drill) return;
+    if (b.dataset.signals === 'fold') {
+      const open = $('#sig-body').hidden;
+      $('#sig-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (s.result || b.dataset.signals !== 'answer') return;
+    const k = Number($('#sig-heard').value), means = $('#sig-means').value;
+    if (!means) { status('Say what she signalled first'); return; }
+    const r = g.answer(k, means);
+    const el = $('#sig-said');
+    el.textContent = r.why;
+    if (r.h?.answer) el.dataset.right = String(r.h.right); else delete el.dataset.right;
+    $('#sig-means').value = '';
+    sgp.key = '';
+    paintSignals(s);
+  });
   // The signal lamp: lit while the button is held.
   const lampBtn = $('#btn-lamp');
   lampBtn.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { lampBtn.setPointerCapture?.(ev.pointerId); lampKey(true); } });
@@ -2673,6 +2714,65 @@ function identifySaid(r) {
   else delete el.dataset.right;
 }
 
+/* ── Signals (js/signals.js): the whistle signals heard in the strait, and what they mean ─────────── */
+
+/** The Signals panel's state: what it last wrote (written again only on change). */
+const sgp = { key: '', listed: 0, light: null };
+
+/** The Signals panel at a run's start, and her manoeuvring light's button. */
+function startSignals(s) {
+  const g = s.signals, on = !!g?.drill;
+  $('#signals').hidden = !on;
+  sgp.key = ''; sgp.listed = 0; sgp.light = null;
+  const ml = $('#btn-mlight');
+  ml.hidden = !s.own || s.own.spec.L < SIGNALS_GUIDE.lightFromL;
+  ml.setAttribute('aria-pressed', 'false');
+  ml.removeAttribute('data-lit');
+  if (!on) return;
+  $('#sig-body').hidden = false;
+  const fold = $('#signals [data-signals="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#sig-means').innerHTML = `<option value="">What did she signal, and what does she mean?</option>${SIGNAL_MEANINGS.map((m) => `<option value="${m.id}">${esc(m.short)}</option>`).join('')}`;
+  $('#sig-ask').hidden = true;
+  $('#sig-said').textContent = '';
+  delete $('#sig-said').dataset.right;
+  $('#sig-list').replaceChildren();
+  $('#sig-count').textContent = '';
+  paintSignals(s);
+}
+
+/** The signals heard and not yet answered to pick from, the answered ones listed; her light lit while it flashes. */
+function paintSignals(s) {
+  const g = s.signals;
+  const lit = g.ownLit(s.time), ml = readout('btn-mlight');
+  if (ml && sgp.light !== lit) { sgp.light = lit; ml.toggleAttribute('data-lit', lit); }
+  if (!g.drill || $('#signals').hidden) return;
+  const open = g.open();
+  const key = `${g.heardTotal}/${open.length}`;
+  if (key !== sgp.key) {
+    sgp.key = key;
+    const sel = $('#sig-heard'), was = sel.value;
+    sel.innerHTML = open.map((h) => `<option value="${h.k}">${esc(`${patternMarks(h.pattern)} — ${h.name}, ${sideWords(h.rel)}, ${(h.range / NM).toFixed(1)} nm (${clock(h.t)})`)}</option>`).join('');
+    if (open.some((h) => String(h.k) === was)) sel.value = was;
+    $('#sig-ask').hidden = !open.length;
+    put1($('#sig-now'), open.length ? `${open.length === 1 ? 'A signal' : `${open.length} signals`} heard: what did she signal, and what does she mean?` : g.heardTotal ? 'Listen for the next signal.' : 'Listen for the vessels in sight.');
+    const done = g.heard.filter((h) => h.answer);
+    put1($('#sig-count'), done.length ? `${done.filter((h) => h.right).length}/${done.length}` : '');
+    const list = $('#sig-list');
+    if (done.length !== sgp.listed) {
+      sgp.listed = done.length;
+      list.replaceChildren(...done.slice(-8).reverse().map((h) => {
+        const li = document.createElement('li');
+        const m = SIGNAL_MEANINGS.find((x) => x.id === h.meaning);
+        li.dataset.right = String(h.right);
+        li.innerHTML = `<span class="sig-marks">${esc(patternMarks(h.pattern))}</span> ${esc(h.name)}: ${esc(m ? `${m.short} (${m.rule})` : 'no Rule 34 signal')}`;
+        return li;
+      }));
+    }
+  }
+}
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -3325,6 +3425,8 @@ function frame() {
   if (readoutClock <= 0) paintEmsteer(s);
   // The Identify panel: what is in the middle of the binoculars, a few times a second (js/identify.js).
   if (readoutClock <= 0 && s.identify?.on) paintIdentify(s);
+  // The Signals panel and her manoeuvring light, with the readouts (js/signals.js).
+  if (readoutClock <= 0 && s.signals) paintSignals(s);
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -3363,7 +3465,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3374,6 +3476,7 @@ function linkOptions(params, area) {
     if (name === 'celestial' && v !== 'off' && area !== 'med') { ignored.push(`celestial=${v}`); continue; }
     if (name === 'heavyweather' && v !== 'off' && area !== 'ocean' && area !== 'med') { ignored.push(`heavyweather=${v}`); continue; }
     if (name === 'cyclone' && v !== 'off' && area !== 'ocean') { ignored.push(`cyclone=${v}`); continue; }
+    if (name === 'signals' && v !== 'off' && !SIGNALS_AREAS.includes(area)) { ignored.push(`signals=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }

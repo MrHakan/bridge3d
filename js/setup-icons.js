@@ -88,5 +88,7 @@ export const CHOICE_ICONS = Object.freeze({
   'dsc:position': '<circle cx="12" cy="12" r="6"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle class="f" cx="12" cy="12" r="1.3"/>',
   'vts:reports': '<path d="M12 9v11M8.5 20h7"/><path d="M9 6a4 4 0 0 1 6 0M6.5 3.5a7.5 7.5 0 0 1 11 0"/><circle class="f" cx="12" cy="8.5" r="1.2"/><path d="M4 14.5h4M16 14.5h4" stroke-dasharray="1.5 1.5"/>',
   // Identifying the vessels seen: binoculars, and two lights in a vertical line over them.
-  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>'
+  'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>',
+  // Manoeuvring and warning signals: a whistle on its mast, its blasts going out (prolonged, short).
+  'signals:drill': '<path d="M12 21V11"/><path d="M9 11h6l-1-3h-4z"/><path d="M17 6h4M17 9.5h2M3 6h4M5 9.5h2"/>'
 });

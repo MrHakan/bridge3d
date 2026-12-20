@@ -362,6 +362,19 @@
           <button type="button" id="btn-whistle" class="whistle" title="Whistle: one prolonged blast (G; Shift for one short blast)">WHISTLE</button>
           <button type="button" id="btn-short" class="whistle-short" title="Whistle: one short blast (Shift+G)" aria-label="Whistle: one short blast">•</button>
           <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y), aimed where the bridge looks">LAMP</button>
+          <!-- Manoeuvring and warning signals (js/signals.js): a Rule 34 signal on the whistle, and her manoeuvring light with it. -->
+          <select id="whistle-sig" class="whistle-sig" aria-label="Sound a whistle signal (Rule 34)" title="Sound a whistle signal: Rule 34's manoeuvring and warning signals, vessels in sight of one another">
+            <option value="">SIGNAL…</option>
+            <option value="S">• starboard</option>
+            <option value="SS">• • port</option>
+            <option value="SSS">• • • astern</option>
+            <option value="PPS">▬ ▬ • overtake stbd</option>
+            <option value="PPSS">▬ ▬ • • overtake port</option>
+            <option value="PSPS">▬ • ▬ • agree</option>
+            <option value="SSSSS">• • • • • doubt</option>
+            <option value="P">▬ bend</option>
+          </select>
+          <button type="button" id="btn-mlight" class="mlight" aria-pressed="false" title="Manoeuvring light: flash it with the whistle's one, two and three short blasts and the doubt signal (Rule 34(b))">M.LT</button>
         </div>
         <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
         <div id="sound-rx" class="sound-rx" aria-label="Sound reception">
@@ -833,6 +846,26 @@
       <ol id="id-list" class="compass-list"></ol>
     </div>
   </section>
+  <!-- Signals (js/signals.js): each whistle signal heard from the vessels in sight, and what it means. -->
+  <section id="signals" class="task-panel" aria-label="Signals" hidden>
+    <header class="task-head">
+      <h3>Signals</h3>
+      <output id="sig-count" class="cel-utc" title="Signals understood: right of tried"></output>
+      <button type="button" data-signals="fold" aria-expanded="true" aria-controls="sig-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="sig-body" class="task-body">
+      <p id="sig-now" class="compass-now" aria-live="polite">Listen for the vessels in sight.</p>
+      <div id="sig-ask" class="id-ask" hidden>
+        <select id="sig-heard" aria-label="A whistle signal heard"></select>
+        <div class="task-row">
+          <select id="sig-means" aria-label="What she signalled, and what she means"></select>
+          <button type="button" data-signals="answer" class="primary" title="Say what she signalled, and what she means">Answer</button>
+        </div>
+      </div>
+      <p id="sig-said" class="id-said" aria-live="polite"></p>
+      <ol id="sig-list" class="compass-list"></ol>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -1012,6 +1045,7 @@
         <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
+        <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
