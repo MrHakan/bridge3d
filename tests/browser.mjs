@@ -3647,6 +3647,7 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  group = 3;
   await step('heavy weather: roll in a storm, try a course on the polar and steer clear', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -3701,6 +3702,7 @@ try {
       await shot(page, 'heavy-weather-bow.png');
     } finally { await page.setViewportSize(size); }
   });
+  group = 4;
 
   await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
@@ -3925,6 +3927,7 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  group = 2;
   await step('identify: the vessels in sight by their lights at night, their shapes by day and their fog signals; the binoculars, no 3D, the debrief rows', async () => {
     // What the vessel picked really is, and the side of her seen (js/identify.js).
     const truth = (id) => page.evaluate(async (k) => {
@@ -4008,6 +4011,7 @@ try {
     }
   });
 
+  group = 3;
   await step('tropical cyclone watch: the glass, a SafetyNET warning, the semicircle and the 1-2-3 plot', async () => {
     const size = page.viewportSize();
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -4226,6 +4230,7 @@ try {
       await page.setViewportSize(size);
     }
   });
+  group = 4;
 
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
