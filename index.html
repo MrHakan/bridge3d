@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.82.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.82.1</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.82.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.82.1</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -1130,51 +1130,75 @@
         </div>
         <div class="area-caption"><label class="tc-ocean" data-solo><input type="radio" name="area" value="ocean"> Open ocean</label><span id="area-caption"></span></div>
       </fieldset>
-      <div class="setup-grid">
-        <label>Own ship <select name="ship"></select></label>
-        <label data-imazu-only>Imazu case <select name="drill"></select></label>
-        <label data-med-only>Voyage <select name="voyage"></select></label>
-        <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
-        <div class="setup-choice"  data-choice="loading"><span class="setup-choice-label">Loading</span><select name="loading"></select></div>
-        <div class="setup-choice"  data-choice="hull"><span class="setup-choice-label">Hull model</span><select name="hull"></select></div>
-        <div class="setup-choice" data-exercise data-choice="density"><span class="setup-choice-label">Traffic</span><select name="density"></select></div>
-        <div class="setup-choice" data-exercise data-choice="visibility"><span class="setup-choice-label">Visibility</span><select name="visibility"></select></div>
-        <div class="setup-choice" data-exercise data-choice="sea"><span class="setup-choice-label">Sea</span><select name="sea"></select></div>
-        <div class="setup-choice" data-exercise data-choice="precip"><span class="setup-choice-label">Rain</span><select name="precip"></select></div>
-        <div class="setup-choice" data-exercise data-choice="daylight"><span class="setup-choice-label">Light</span><select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></div>
-        <div class="setup-choice" data-exercise data-choice="ais"><span class="setup-choice-label">AIS</span><select name="ais"></select></div>
-        <div class="setup-choice" data-exercise data-choice="mode"><span class="setup-choice-label">Mode</span><select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></div>
-        <div class="setup-choice" data-solo data-choice="mob"><span class="setup-choice-label">Man overboard</span><select name="mob"></select></div>
-        <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
-        <!-- Gulf of Izmit: the passage (js/areas/izmit.js; its options filled in by js/main.js) -->
-        <div class="setup-choice" data-izmit-only data-choice="passage" hidden><span class="setup-choice-label">Passage · solo only</span><select name="passage"></select></div>
-        <!-- Suez Canal: the transit (js/areas/suez.js; its options filled in by js/main.js) -->
-        <div class="setup-choice" data-suez-only data-choice="canal" hidden><span class="setup-choice-label">Transit · solo only</span><select name="canal"></select></div>
-        <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
-        <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
-        <div class="setup-choice" data-solo data-choice="heli"><span class="setup-choice-label">Helicopter</span><select name="heli"><option value="off">Off</option><option value="drill">MEDEVAC: winch from the bulk carrier (selects her)</option></select></div>
-        <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
-        <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
-        <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
-        <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
-        <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
-        <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
-        <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
-        <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
-        <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
-        <div class="setup-choice" data-solo data-choice="emergency"><span class="setup-choice-label">Emergency</span><select name="emergency"></select></div>
-        <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
-        <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
-        <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
-        <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
-        <!-- Parallel indexing (js/pindex.js): on the strait passages. -->
-        <div class="setup-choice" data-solo data-pindex-only data-choice="pindex"><span class="setup-choice-label">Parallel indexing</span><select name="pindex"></select></div>
-        <div class="setup-choice" data-solo data-coastal-only data-choice="coastal"><span class="setup-choice-label">Coastal navigation</span><select name="coastal"></select></div>
-        <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
-        <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
-        <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
-        <div class="setup-choice" data-solo data-vts-only data-choice="vts"><span class="setup-choice-label">VTS reports</span><select name="vts"></select></div>
-      </div>
+      <!-- The run: her ship, the voyage and the conditions; the drills below, a tab each kind (js/setup-drills.js). -->
+      <section class="setup-sec" aria-labelledby="cond-title">
+        <h3 id="cond-title" class="setup-sec-title">Ship and conditions</h3>
+        <div class="setup-grid cond-grid">
+          <label>Own ship <select name="ship"></select></label>
+          <label data-imazu-only>Imazu case <select name="drill"></select></label>
+          <label data-med-only>Voyage <select name="voyage"></select></label>
+          <!-- Gulf of Izmit: the passage (js/areas/izmit.js; its options filled in by js/main.js) -->
+          <div class="setup-choice" data-izmit-only data-choice="passage" hidden><span class="setup-choice-label">Passage · solo only</span><select name="passage"></select></div>
+          <!-- Suez Canal: the transit (js/areas/suez.js; its options filled in by js/main.js) -->
+          <div class="setup-choice" data-suez-only data-choice="canal" hidden><span class="setup-choice-label">Transit · solo only</span><select name="canal"></select></div>
+          <label data-exercise>Seed <input name="seed" inputmode="numeric" placeholder="random" pattern="[0-9]*"></label>
+          <div class="setup-choice"  data-choice="loading"><span class="setup-choice-label">Loading</span><select name="loading"></select></div>
+          <div class="setup-choice"  data-choice="hull"><span class="setup-choice-label">Hull model</span><select name="hull"></select></div>
+          <div class="setup-choice" data-exercise data-choice="density"><span class="setup-choice-label">Traffic</span><select name="density"></select></div>
+          <div class="setup-choice" data-exercise data-choice="visibility"><span class="setup-choice-label">Visibility</span><select name="visibility"></select></div>
+          <div class="setup-choice" data-exercise data-choice="sea"><span class="setup-choice-label">Sea</span><select name="sea"></select></div>
+          <div class="setup-choice" data-exercise data-choice="precip"><span class="setup-choice-label">Rain</span><select name="precip"></select></div>
+          <div class="setup-choice" data-exercise data-choice="daylight"><span class="setup-choice-label">Light</span><select name="daylight"><option value="day">Day</option><option value="night">Night</option></select></div>
+          <div class="setup-choice" data-exercise data-choice="ais"><span class="setup-choice-label">AIS</span><select name="ais"></select></div>
+          <div class="setup-choice" data-exercise data-choice="mode"><span class="setup-choice-label">Mode</span><select name="mode"><option value="training">Training</option><option value="assessment">Assessment</option></select></div>
+        </div>
+      </section>
+      <section class="setup-sec drill-set" data-solo aria-labelledby="drill-title">
+        <div class="drill-head">
+          <h3 id="drill-title" class="setup-sec-title">Drills</h3>
+          <div class="drill-tabs" role="tablist" aria-labelledby="drill-title">
+            <button type="button" role="tab" id="drill-tab-emergencies" data-drill-tab="emergencies" aria-controls="drill-panel-emergencies" aria-selected="false" tabindex="-1">Emergencies<span class="drill-count" hidden></span></button>
+            <button type="button" role="tab" id="drill-tab-navigation" data-drill-tab="navigation" aria-controls="drill-panel-navigation" aria-selected="false" tabindex="-1">Navigation<span class="drill-count" hidden></span></button>
+            <button type="button" role="tab" id="drill-tab-handling" data-drill-tab="handling" aria-controls="drill-panel-handling" aria-selected="false" tabindex="-1">Shiphandling<span class="drill-count" hidden></span></button>
+            <button type="button" role="tab" id="drill-tab-radio" data-drill-tab="radio" aria-controls="drill-panel-radio" aria-selected="false" tabindex="-1">Radio<span class="drill-count" hidden></span></button>
+          </div>
+          <span id="drill-on" class="drill-on" role="status"></span>
+        </div>
+        <div class="setup-grid drill-grid" role="tabpanel" id="drill-panel-emergencies" data-drill-panel="emergencies" aria-labelledby="drill-tab-emergencies" hidden>
+          <div class="setup-choice" data-solo data-choice="mob"><span class="setup-choice-label">Man overboard</span><select name="mob"></select></div>
+          <div class="setup-choice" data-solo data-choice="sar"><span class="setup-choice-label">Search and rescue</span><select name="sar"></select></div>
+          <div class="setup-choice" data-solo data-choice="emergency"><span class="setup-choice-label">Emergency</span><select name="emergency"></select></div>
+          <div class="setup-choice" data-solo data-choice="heli"><span class="setup-choice-label">Helicopter</span><select name="heli"><option value="off">Off</option><option value="drill">MEDEVAC: winch from the bulk carrier (selects her)</option></select></div>
+          <div class="setup-choice" data-solo data-choice="emsteer"><span class="setup-choice-label">Emergency steering</span><select name="emsteer"></select></div>
+          <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
+          <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
+        </div>
+        <div class="setup-grid drill-grid" role="tabpanel" id="drill-panel-navigation" data-drill-panel="navigation" aria-labelledby="drill-tab-navigation" hidden>
+          <div class="setup-choice" data-solo data-choice="handover"><span class="setup-choice-label">Watch handover</span><select name="handover"></select></div>
+          <div class="setup-choice" data-solo data-choice="sounder"><span class="setup-choice-label">Echo sounder</span><select name="sounder"></select></div>
+          <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
+          <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
+          <div class="setup-choice" data-solo data-coastal-only data-choice="coastal"><span class="setup-choice-label">Coastal navigation</span><select name="coastal"></select></div>
+          <!-- Parallel indexing (js/pindex.js): on the strait passages. -->
+          <div class="setup-choice" data-solo data-pindex-only data-choice="pindex"><span class="setup-choice-label">Parallel indexing</span><select name="pindex"></select></div>
+          <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
+          <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
+          <div class="setup-choice" data-dwr-only data-choice="dwr" hidden><span class="setup-choice-label">Deep-water route · solo only</span><select name="dwr"><option value="off">Off: south-westbound passage</option><option value="drill">Sandettie: loaded Suezmax, four crossings</option></select></div>
+        </div>
+        <div class="setup-grid drill-grid" role="tabpanel" id="drill-panel-handling" data-drill-panel="handling" aria-labelledby="drill-tab-handling" hidden>
+          <div class="setup-choice" data-solo data-choice="pilot"><span class="setup-choice-label">Pilot boarding</span><select name="pilot"></select></div>
+          <div class="setup-choice" data-solo data-choice="anchor"><span class="setup-choice-label">Anchoring</span><select name="anchor"></select></div>
+          <div class="setup-choice" data-solo data-berth-only data-choice="berth"><span class="setup-choice-label">Berthing</span><select name="berth"></select></div>
+          <div class="setup-choice" data-solo data-choice="steer"><span class="setup-choice-label">Steering gear test</span><select name="steer"></select></div>
+          <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
+        </div>
+        <div class="setup-grid drill-grid" role="tabpanel" id="drill-panel-radio" data-drill-panel="radio" aria-labelledby="drill-tab-radio" hidden>
+          <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
+          <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
+          <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>
+          <div class="setup-choice" data-solo data-vts-only data-choice="vts"><span class="setup-choice-label">VTS reports</span><select name="vts"></select></div>
+        </div>
+      </section>
       </div>
       <p class="fine">Training simulator. Charts are simulated or approximate and must never be used for navigation. Istanbul and Çanakkale Strait data: © OpenStreetMap contributors (ODbL); EMODnet Bathymetry (CC BY 4.0). <a href="./THIRD_PARTY_NOTICES" target="_blank" rel="noopener">Licences and sources</a> · <a href="https://buymeacoffee.com/mrhakan" target="_blank" rel="noopener">Buy me a coffee</a></p>
       <p class="fine" data-net hidden>Multiplayer goes through this site's netplay: a direct connection between the browsers where it can, otherwise public relays. The exercise code, the ships' names and their positions pass that way while the exercise runs; nothing is stored and no account is needed. Over the Internet the page loads PeerJS (from unpkg or jsDelivr), which finds the other browsers through the PeerJS broker and public STUN servers. Two tabs of one browser stay in this browser. An exercise the instructor lists in the site's open lobbies puts its code, its area and the instructor's ship's name on public relays until it starts.</p>

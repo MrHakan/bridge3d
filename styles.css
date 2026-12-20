@@ -5563,7 +5563,6 @@ dialog.help {
   font-size: 10px;
   line-height: 1.32;
 }
-#setup .actions { margin-top: 8px; }
 /* Apart from Cancel and Start: it opens a file, not a session. */
 #setup .actions .setup-aside { margin-right: auto; }
 #setup #blind-msg { margin: 6px 0 0; color: var(--sheet-no); }
@@ -7209,10 +7208,83 @@ html[data-daylight="night"] .vhf-ptt[aria-pressed="true"] { color: #0c0d0f; }
 
 /* ── Start chart: the areas as frames on a chart-folio index (js/start-chart.js) ── */
 #setup:has(.area-chart.on-chart) { width: min(1160px, calc(100vw - 18px)); max-width: none; }
-.setup-main { display: grid; grid-template-columns: minmax(0, 680px) minmax(0, 1fr); gap: 0 16px; align-items: start; }
-.setup-main:has(> fieldset[hidden]) { grid-template-columns: minmax(0, 1fr); }
-.setup-main > .setup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
-.setup-main > .setup-grid [data-imazu-only], .setup-main > .setup-grid [data-med-only] { grid-column: span 2; }
+/* New session: the area across the whole dialog, the run's settings under it: her ship and the
+   conditions, then the drills under their tabs (js/setup-drills.js). */
+.setup-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.setup-main > .area-set { margin-bottom: 0; }
+.setup-sec { display: grid; gap: 6px; min-width: 0; }
+.setup-sec[hidden] { display: none; }
+.setup-sec-title {
+  margin: 0;
+  color: var(--sheet-group);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+#setup .cond-grid, #setup .drill-grid { grid-template-columns: repeat(auto-fill, minmax(min(206px, 100%), 1fr)); align-content: start; }
+.drill-grid[hidden] { display: none; }
+#setup .cond-grid > label { align-content: start; }
+.drill-grid { padding: 8px 9px 9px; border: 1px solid var(--sheet-sep); border-top: 0; border-radius: 0 0 3px 3px; }
+.drill-head { display: flex; align-items: flex-end; gap: 6px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--sheet-sep); }
+.drill-head .setup-sec-title { padding-bottom: 5px; }
+.drill-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; margin-bottom: -1px; }
+.drill-tabs [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  color: var(--sheet-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: color 0.12s, border-color 0.12s;
+}
+.drill-tabs [role="tab"]:hover { background: transparent; color: var(--sheet-val); border-color: var(--sheet-sep); }
+.drill-tabs [role="tab"][aria-selected="true"] {
+  background: var(--sheet-bg);
+  border-color: var(--sheet-sep);
+  color: var(--sheet-title);
+  padding-bottom: 6px;
+}
+.drill-tabs [role="tab"]:active { transform: none; }
+.drill-count {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--sheet-accent);
+  color: var(--sheet-bg);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+.drill-count[hidden] { display: none; }
+.drill-on {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding-bottom: 5px;
+  overflow: hidden;
+  color: var(--sheet-muted);
+  font-size: 11px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 560px) { .drill-tabs [role="tab"] { padding-inline: 7px; } }
+/* Start stays in reach under a long dialog. */
+#setup .actions {
+  position: sticky;
+  bottom: -13px;
+  z-index: 3;
+  margin: 8px -18px -13px;
+  padding: 8px 18px 12px;
+  background: var(--sheet-bg);
+  border-top: 1px solid var(--sheet-sep);
+}
 .area-chart { position: relative; }
 .area-chart:not(.on-chart) #area-canvas { display: none; }
 .area-chart.on-chart { width: 100%; aspect-ratio: 680 / 440; }

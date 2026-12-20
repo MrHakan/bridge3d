@@ -97,8 +97,9 @@ import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
 import { BERTH_DRILLS, BERTH_AREAS } from './berthing.js';
 import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
-import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS } from './start-chart.js';
+import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS, START_CHART, START_CHART_WIDE } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
+import { createDrillTabs } from './setup-drills.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
 import { PILOT_DRILLS, PILOT_GUIDE, LADDER_ARRANGEMENTS, freeboardM, plainWords } from './pilot.js';
 import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, ENGINE_ACTIONS, CREW_TEXT } from './net/crew.js';
@@ -106,7 +107,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.82.0';
+export const APP_VERSION = '0.82.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -172,14 +173,21 @@ async function buildStartChart(f) {
   let layout = null;
   let hoveredVoyage = null;
   const pct = (v, of) => `${(100 * v / of).toFixed(3)}%`;
+  const chartBox = $('#area-chart');
+  // The chart across the whole dialog where it has the room (a long, low folio), else the compact one.
+  const sizeFor = () => ((chartBox.clientWidth || innerWidth) >= START_CHART_WIDE.minWidth ? START_CHART_WIDE : START_CHART);
+  let size = null;
   const draw = () => {
     const night = document.documentElement.dataset.daylight === 'night';
     const medVoyage = f.elements.area.value === 'med' ? f.elements.voyage.value : null;
+    const want = sizeFor();
+    if (want !== size) { size = want; chartBox.style.aspectRatio = `${size.width} / ${size.height}`; }
     layout = drawStartChart(canvas, previews, {
       imazuCase: Number(f.elements.drill.value) || 1,
       medVoyage,
       hoveredMedVoyage: hoveredVoyage,
-      night
+      night,
+      size
     });
     for (const el of $('#area-cards').querySelectorAll('.area-card')) {
       const r = layout.frames[el.dataset.area];
@@ -202,7 +210,6 @@ async function buildStartChart(f) {
   if (medCard) {
     // On the whole chart, not only the Med card: Gibraltar and Port Said lie at its border, their 24 px
     // targets reaching into the gap round it. Another area's card keeps its own clicks.
-    const chartBox = $('#area-chart');
     const elsewhere = (ev) => { const card = ev.target.closest?.('.area-card'); return !!card && card !== medCard; };
     const clearHover = () => {
       chartBox.removeAttribute('title');
@@ -244,6 +251,8 @@ async function buildStartChart(f) {
   });
   new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-daylight'] });
   new MutationObserver(() => { if ($('#setup').open) draw(); }).observe($('#setup'), { attributes: true, attributeFilter: ['open'] });
+  // A window made narrower or wider may want the other chart (only then is it drawn again).
+  addEventListener('resize', () => { if ($('#setup').open && sizeFor() !== size) draw(); });
 }
 
 const VOICE_STORE = 'bridge3d.voice';
@@ -329,7 +338,9 @@ function buildSetup() {
   });
   // The short choices as rows of icon buttons; they follow values set in code when the dialog opens.
   const choices = app.setupChoices = createChoices(f);
-  new MutationObserver(() => { if (dlg.open) choices.paint(); }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
+  // The drills under their tabs; a drill set in code (a link, an invite) opens its tab with the dialog.
+  const drillTabs = createDrillTabs(f);
+  new MutationObserver(() => { if (dlg.open) { choices.paint(); drillTabs.paint({ reveal: true }); } }).observe(dlg, { attributes: true, attributeFilter: ['open'] });
   // One drill a run: choosing the man overboard or the anchoring drill turns the other off.
   f.elements.mob.addEventListener('change', () => { if (f.elements.mob.value === 'drill') f.elements.anchor.value = 'off'; });
   f.elements.anchor.addEventListener('change', () => { if (f.elements.anchor.value === 'drill') f.elements.mob.value = 'off'; });
@@ -391,6 +402,7 @@ function buildSetup() {
     $('#area-caption').textContent = dw.value === 'drill' ? DWR_BRIEF : f.elements.area.value === 'ocean'
       ? 'Deep water. Choose Tropical cyclone below for a storm watch without traffic.' : findArea(f.elements.area.value)?.brief ?? '';
     $('#setup-submit').textContent = play === 'host' ? 'Open the exercise' : play === 'join' ? 'Join' : 'Start';
+    drillTabs.paint();
   };
   f.addEventListener('change', syncDrill);
   f.elements.room.addEventListener('input', () => { f.elements.room.value = roomCode(f.elements.room.value); });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startChartLayout, START_CHART, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
+import { startChartLayout, START_CHART, START_CHART_WIDE, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
 import { AREA_LIST } from '../js/areas/areas.js';
 import { MED_VOYAGES } from '../js/areas/med.js';
 
@@ -53,6 +53,30 @@ test('the start chart frames every area, the straits where they lie and the open
   assert.ok(!L.frames.med.far && !inside(L.frames.med, L.overview), 'the Mediterranean off the overview');
   assert.ok(dv.x + dv.w < L.overview.x + L.overview.w - 120, 'clear of the scale bar');
   assert.equal(L.width, START_CHART.width);
+});
+
+test('the long, low chart across a wide dialog frames every area, each clear of the others', () => {
+  const W = START_CHART_WIDE, L = startChartLayout(previews, W.width, W.height, W.overview);
+  assert.deepEqual(Object.keys(L.frames).sort(), AREA_LIST.map((a) => a.id).sort());
+  assert.equal(L.overview.w, Math.round(W.width * W.overview));
+  const inside = (r, box) => r.x >= box.x - 0.01 && r.y >= box.y - 0.01 && r.x + r.w <= box.x + box.w + 0.01 && r.y + r.h <= box.y + box.h + 0.01;
+  const apart = (a, b) => a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y;
+  const onOverview = Object.entries(L.frames).filter(([, f]) => !f.column && f !== L.frames.imazu);
+  for (const [id, f] of onOverview) assert.ok(inside(f, L.overview), id);
+  // Every frame and inset clear of every other: on this chart the lower row of insets would reach under
+  // Çanakkale's frame, so it starts past it.
+  for (const [a, fa] of onOverview) for (const [b, fb] of onOverview) if (a < b) assert.ok(apart(fa, fb), `${a} and ${b}`);
+  for (const id of ['med', 'imazu']) assert.ok(inside(L.frames[id], L.column), id);
+  // Bigger than the compact chart's: the straits at least as large, the whole chart wider.
+  const C = startChartLayout(previews);
+  assert.ok(L.frames.izmit.w >= C.frames.izmit.w && L.frames.canakkale.w >= C.frames.canakkale.w);
+  assert.ok(L.width > C.width && L.width / L.height > 2.5);
+  // Drawn at its own size.
+  const r = recordingCanvas();
+  const D = drawStartChart(r.canvas, previews, { size: W, night: true });
+  assert.equal(r.canvas.width, W.width);
+  assert.equal(r.canvas.height, W.height);
+  assert.equal(D.width, W.width);
 });
 
 test('the overview keeps the true shape: one scale both ways at the overview\'s latitude', () => {

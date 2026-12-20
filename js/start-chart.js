@@ -12,6 +12,11 @@ import { MED_VOYAGES } from './areas/med.js';
 
 /** The chart's size in CSS pixels, and the share the Marmara overview takes. */
 export const START_CHART = Object.freeze({ width: 680, height: 440, overview: 0.68, gap: 8, pad: 9, caption: 18, header: 20 });
+/**
+ * The chart across the whole of a wide dialog: a long, low folio, the overview wider than the compact
+ * one's so the far insets and the straits have room side by side. Used from `minWidth` CSS px across.
+ */
+export const START_CHART_WIDE = Object.freeze({ width: 1120, height: 380, overview: 0.72, minWidth: 900 });
 
 /** Minimum hit radius (CSS px) for picking a Mediterranean voyage start on the basin (diameter 26 px ≥ 24 px). */
 export const MED_VOYAGE_HIT_RADIUS = 13;
@@ -55,9 +60,9 @@ const FAR_INSET = Object.freeze({ h: 96, minH: 80, margin: 6, scaleBar: 120 });
  * Where everything sits on a chart of w by h CSS pixels: the overview's projection, each
  * area's frame (x, y, w, h) and the insets of the open waters.
  */
-export function startChartLayout(previews, w = START_CHART.width, h = START_CHART.height) {
+export function startChartLayout(previews, w = START_CHART.width, h = START_CHART.height, overview = START_CHART.overview) {
   const { gap, pad, caption, header } = START_CHART;
-  const ovW = Math.round(w * START_CHART.overview);
+  const ovW = Math.round(w * overview);
   const ov = { x: 0, y: 0, w: ovW, h };
   // The overview: both straits with a margin, widened to fill its box at its true aspect.
   const fr = Object.values(previews.frames);
@@ -86,6 +91,10 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
   // Areas far off the overview: insets along its lower-left corner, each at its own true shape, clear
   // of the scale bar; those that do not fit there go along its upper-left corner, over Thrace.
   const rows = [ov.y + ov.h - FAR_INSET.h - FAR_INSET.margin, ov.y + FAR_INSET.margin];
+  const straits = Object.values(frames);
+  // A strait's frame in the way (on the long, low chart the lower row reaches under Çanakkale's): the inset
+  // goes on past it.
+  const inTheWay = (x, y, w, h) => straits.find((o) => x < o.x + o.w + 2 && o.x < x + w + 2 && y < o.y + o.h + 2 && o.y < y + h + 2);
   let fx = ov.x + FAR_INSET.margin, row = 0;
   for (const [id, inset] of Object.entries(previews.insets ?? {})) {
     // A basin (the Mediterranean, with its passages) is the open waters' column's, not the overview's.
@@ -93,11 +102,17 @@ export function startChartLayout(previews, w = START_CHART.width, h = START_CHAR
     const [fw, fs, fe, fn] = inset.frame;
     const cos = Math.cos(((fs + fn) / 2) * Math.PI / 180);
     const aspect = ((fe - fw) * cos) / (fn - fs);
-    let fh = FAR_INSET.h, fwPx = fh * aspect;
-    if (row === 0 && fx > ov.x + FAR_INSET.margin && fx + fwPx > ov.x + ov.w - FAR_INSET.scaleBar) { row = 1; fx = ov.x + FAR_INSET.margin; }
-    // The top row has no scale bar: an inset too wide for what is left of it is shrunk to fit.
-    const room = ov.x + ov.w - FAR_INSET.margin - fx;
-    if (row === 1 && fwPx > room) { fh = Math.max(FAR_INSET.minH, room / aspect); fwPx = fh * aspect; }
+    let fh, fwPx;
+    for (let tries = 0; tries < 8; tries++) {
+      fh = FAR_INSET.h; fwPx = fh * aspect;
+      if (row === 0 && fx > ov.x + FAR_INSET.margin && fx + fwPx > ov.x + ov.w - FAR_INSET.scaleBar) { row = 1; fx = ov.x + FAR_INSET.margin; }
+      // The top row has no scale bar: an inset too wide for what is left of it is shrunk to fit.
+      const room = ov.x + ov.w - FAR_INSET.margin - fx;
+      if (row === 1 && fwPx > room) { fh = Math.max(FAR_INSET.minH, room / aspect); fwPx = fh * aspect; }
+      const o = inTheWay(fx, rows[row], fwPx, fh);
+      if (!o) break;
+      fx = o.x + o.w + FAR_INSET.margin;
+    }
     frames[id] = { x: fx, y: rows[row], w: fwPx, h: fh, far: true };
     fx += fwPx + FAR_INSET.margin;
   }
@@ -630,15 +645,15 @@ function drawImazu(ctx, r, caseNumber, C) {
  * @param {object} previews data/areas/previews.json
  * @param {{ imazuCase?: number, medVoyage?: string|null, hoveredMedVoyage?: string|null, night?: boolean }} o
  */
-export function drawStartChart(canvas, previews, { imazuCase = 1, medVoyage = null, hoveredMedVoyage = null, night = false } = {}) {
-  const w = START_CHART.width, h = START_CHART.height;
+export function drawStartChart(canvas, previews, { imazuCase = 1, medVoyage = null, hoveredMedVoyage = null, night = false, size = START_CHART } = {}) {
+  const w = size.width, h = size.height;
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
-  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const C = night ? START_NIGHT_COLOURS : START_COLOURS;
-  const L = startChartLayout(previews, w, h);
+  const L = startChartLayout(previews, w, h, size.overview ?? START_CHART.overview);
   drawOverview(ctx, previews, L, C);
   for (const [id, inset] of Object.entries(previews.insets ?? {})) if (L.frames[id] && !L.frames[id].column) drawFarInset(ctx, inset, L.frames[id], C);
   const col = L.column;

@@ -110,6 +110,12 @@ async function startBriefed(page) {
 // before left running there starved the new tabs (a muster dialog not open in two minutes, a click that
 // waited as long, a station's wheel order not seen in 80 s).
 const letGo = (page) => page.goto('about:blank').catch(() => {});
+/** New session keeps its drills under tabs (js/setup-drills.js): opens the tab with the drill's row. */
+async function drillTab(page, name) {
+  const tab = await page.evaluate((n) => document.querySelector(`#setup [data-choice="${n}"]`)?.closest('[data-drill-panel]')?.dataset.drillPanel, name);
+  if (tab) await page.click(`#setup [data-drill-tab="${tab}"]`);
+}
+
 async function open(page, url) {
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -172,9 +178,15 @@ try {
     await page.keyboard.press('ArrowLeft');
     assert.equal(await page.inputValue('#setup select[name="visibility"]'), first);
     // A drill's full wording under its row.
+    await drillTab(page, 'navtex');
     await page.click('[data-choice="navtex"] .choice[data-value="warning"]');
     assert.match(await page.textContent('#choice-navtex-note'), /\w{4}/);
+    // The drills' tabs: the radio tab counts the drill chosen, and the line beside the tabs names it.
+    assert.equal(await page.textContent('[data-drill-tab="radio"] .drill-count'), '1');
+    assert.match(await page.textContent('#drill-on'), /NAVTEX/);
     await page.click('[data-choice="navtex"] .choice[data-value="off"]');
+    assert.equal(await page.isVisible('[data-drill-tab="radio"] .drill-count'), false);
+    assert.match(await page.textContent('#drill-on'), /None chosen/);
     // Spoken alerts: a switch, kept in this browser.
     await page.click('.setup-switch:has([name="voice"])');
     assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.voice')), 'off');
@@ -191,9 +203,12 @@ try {
     await page.selectOption('select[name="ship"]', 'coaster');
     await page.click('[data-choice="daylight"] .choice[data-value="day"]');
     // One drill a run: the anchoring drill turns the man overboard drill off, and the other way round.
+    await drillTab(page, 'mob');
     await page.click('[data-choice="mob"] .choice[data-value="drill"]');
+    await drillTab(page, 'anchor');
     await page.click('[data-choice="anchor"] .choice[data-value="drill"]');
     assert.equal(await page.inputValue('select[name="mob"]'), 'off');
+    await drillTab(page, 'mob');
     await page.click('[data-choice="mob"] .choice[data-value="drill"]');
     assert.equal(await page.inputValue('select[name="anchor"]'), 'off');
     await page.click('[data-choice="mob"] .choice[data-value="off"]');
@@ -2845,6 +2860,8 @@ try {
   await step('helicopter setup selects the bulk carrier and opens the MEDEVAC watch', async () => {
     await open(page, `${srv.url}?no3d=1`);
     const row = page.locator('[data-choice="heli"]');
+    await page.waitForSelector('#setup[open]', { timeout: T(10000) });
+    await drillTab(page, 'heli');
     await row.waitFor({ timeout: T(10000) });
     assert.equal(await row.locator('select').inputValue(), 'off');
     await page.selectOption('select[name="play"]', 'host');
@@ -3124,6 +3141,7 @@ try {
     assert.equal(await page.getAttribute('.area-card:has(input[value="singapore"])', 'class'), 'area-card far');
     await page.click('.area-card:has(input[value="singapore"])');
     assert.match(await page.textContent('#area-caption'), /Phillip Channel/);
+    await drillTab(page, 'vts');
     await page.click('[data-choice="vts"] .choice[data-value="reports"]');
     await page.fill('input[name="seed"]', '3');
     await page.click('#setup button[type="submit"]');
@@ -3256,13 +3274,15 @@ try {
     assert.equal(await page.isVisible('select[name="voyage"]'), false);
     // Picking a voyage start on the Mediterranean basin selects both the Mediterranean and that voyage.
     const medPick = async (voyageId) => page.evaluate(async (id) => {
-      const [{ startChartLayout, medVoyageGeometry }, previews] = await Promise.all([
+      const [{ startChartLayout, medVoyageGeometry, START_CHART, START_CHART_WIDE }, previews] = await Promise.all([
         import('./js/start-chart.js'),
         fetch('./data/areas/previews.json').then((r) => r.json())
       ]);
-      const L = startChartLayout(previews);
-      const g = medVoyageGeometry(previews, L).find((v) => v.id === id);
+      // The long, low chart in a wide dialog, else the compact one: told by the canvas's shape.
       const rect = document.querySelector('#area-canvas').getBoundingClientRect();
+      const S = Math.abs(rect.width / rect.height - START_CHART_WIDE.width / START_CHART_WIDE.height) < 0.05 ? START_CHART_WIDE : START_CHART;
+      const L = startChartLayout(previews, S.width, S.height, S.overview);
+      const g = medVoyageGeometry(previews, L).find((v) => v.id === id);
       return { x: rect.left + g.x * (rect.width / L.width), y: rect.top + g.y * (rect.height / L.height), label: g.label };
     }, voyageId);
     const heraklion = await medPick('free-heraklion');
@@ -3391,6 +3411,7 @@ try {
     assert.equal(await page.getAttribute('.area-card:has(input[value="dover"])', 'class'), 'area-card far');
     await page.click('.area-card:has(input[value="dover"])');
     assert.match(await page.textContent('#area-caption'), /CALDOVREP.*tide/);
+    await drillTab(page, 'vts');
     await page.click('[data-choice="vts"] .choice[data-value="reports"]');
     await page.fill('input[name="seed"]', '3');
     await page.click('#setup button[type="submit"]');
@@ -4216,6 +4237,7 @@ try {
       await page.click('.area-card:has(input[value="istanbul"])');
       assert.equal(await page.isVisible('[data-choice="cyclone"]'), false);
       await page.check('#setup input[name="area"][value="ocean"]');
+      await drillTab(page, 'cyclone');
       await page.click('[data-choice="cyclone"] .choice[data-value="atlantic"]');
       assert.equal(await page.inputValue('#setup select[name="cyclone"]'), 'atlantic');
       for (const light of ['day', 'night']) {
@@ -4604,6 +4626,7 @@ try {
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
     await page.waitForSelector('#area-chart.on-chart');
     await page.click('.area-card:has(input[value="istanbul"])');
+    await drillTab(page, 'vts');
     assert.equal(await page.isVisible('[data-choice="vts"]'), true);
     await page.click('.area-card:has(input[value="imazu"])');
     assert.equal(await page.isVisible('[data-choice="vts"]'), false);
@@ -4641,6 +4664,7 @@ try {
     assert.equal(await page.getAttribute('.area-card:has(input[value="gibraltar"])', 'class'), 'area-card far');
     await page.click('.area-card:has(input[value="gibraltar"])');
     assert.match(await page.textContent('#area-caption'), /Tarifa to Europa Point/);
+    await drillTab(page, 'vts');
     assert.equal(await page.isVisible('[data-choice="vts"]'), true);
     await page.click('[data-choice="vts"] .choice[data-value="reports"]');
     await page.fill('input[name="seed"]', '3');

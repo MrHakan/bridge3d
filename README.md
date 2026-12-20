@@ -1998,10 +1998,30 @@ chart comes from `data/areas/previews.json`, a 46 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
+In a window wide enough the chart runs across the whole dialog, a long, low
+folio with the far straits' insets clear of the Marmara charts; on a phone it
+keeps the compact shape. Under it the run is set in two parts. **Ship and
+conditions**: her ship, the voyage or Imazu case, the seed, loading, hull model,
+traffic, visibility, sea, rain, light, AIS and mode. **Drills**, under four tabs,
+one kind at a time: *Emergencies* (man overboard, search and rescue, fire and
+flooding, the helicopter, emergency steering, heavy weather, the tropical
+cyclone), *Navigation* (the watch handover, echo sounder, compass error,
+celestial and coastal navigation, parallel indexing, signals, identify, the
+deep-water route), *Shiphandling* (pilot boarding, anchoring, berthing, the
+steering gear test, sea trials) and *Radio* (Inmarsat-C, NAVTEX, VHF DSC, VTS
+reports). A tab hides when the area has none of its drills; a tab with a drill
+chosen shows how many, and the line beside the tabs names every drill chosen,
+whichever tab is open. A drill set by a link opens its tab with the dialog.
+**Start** stays in reach at the foot of the dialog however far it is scrolled.
+
+![New session in a wide window: the area chart across the top, the ship and conditions under it and the drills under their tabs](docs/readme/new-session.webp)
+*New session: the area first, then the ship and conditions, then one tab of drills.*
+
 The short choices (loading, traffic, visibility, sea, rain, light, AIS, mode
 and the drills) are rows of small icon buttons under their names, a radio
 group each (Tab to the row, the arrow keys to move); a line under a row gives
-the choice in full. **Sound**, **Spoken alerts** and **Steady bridge** are
+the choice in full. The drills' tabs are a tab list (Tab to it, the left and
+right arrows to move). **Sound**, **Spoken alerts** and **Steady bridge** are
 switches at the top right of the dialog; the browser keeps each. **Sound** turns
 every sound off at once (the alarms, the sound signals, the telegraph's knock,
 the VHF voice heard and the spoken alerts; the microphone still sends), and so
