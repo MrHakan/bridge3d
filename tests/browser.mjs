@@ -3023,6 +3023,21 @@ try {
       }, width);
       assert.deepEqual(ragged, [], `readout rows short of the panel's width ${width || 'as laid out'}`);
     }
+    // On a laptop's window the fog programme keeps its labels (ANCH and LAMP were clipped at 1280 px), and the radar
+    // station shows both its columns whole (RAIN and the alert box scrolled out of sight at 1366 x 768).
+    const size = page.viewportSize();
+    try {
+      for (const [width, height] of [[1101, 700], [1280, 720], [1366, 768]]) {
+        await page.setViewportSize({ width, height });
+        const clipped = await page.evaluate(() => [...document.querySelectorAll('#fog-prog > button')].filter((b) => b.checkVisibility() && b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim()));
+        assert.deepEqual(clipped, [], `fog programme labels clipped at ${width} x ${height}`);
+        if (width < 1280) continue;
+        await page.click('[data-layout-btn="radar"]');
+        const hidden = await page.evaluate(() => ['.radar-ctl', '.radar-side'].filter((c) => { const e = document.querySelector(`#radar-panel ${c}`); return e.scrollHeight > e.clientHeight + 1; }));
+        await page.click('[data-layout-btn="bridge"]');
+        assert.deepEqual(hidden, [], `radar columns scroll at ${width} x ${height}`);
+      }
+    } finally { await page.setViewportSize(size); }
     await page.click('#btn-condition');
     await page.waitForSelector('#condition[open]');
     const stats = await page.textContent('#condition-stats');
@@ -3757,6 +3772,8 @@ try {
     await open(page, `${srv.url}?area=med&voyage=free-heraklion&seed=7&no3d=1&celestial=stars`);
     await ready(page);
     assert.equal(await page.isVisible('#celestial'), true);
+    // The sextant's drum on one line: four steps down, the reading, four steps up (+1° once wrapped alone).
+    assert.equal(await page.evaluate(() => new Set([...document.querySelectorAll('#celestial .cel-drum > button')].map((b) => Math.round(b.getBoundingClientRect().top))).size), 1, 'the drum on one line');
     assert.equal(await page.evaluate(() => bridge3d.session.faults.dr), true, 'the GNSS lost');
     // Stopped, with the strait to herself: the sights, not the passage.
     await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
