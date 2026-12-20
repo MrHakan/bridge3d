@@ -8,7 +8,8 @@
 // - Each strait's frame: its chart's bounds as latitude and longitude, and
 //   its own coastline inside it (the overview's 1:10m land closes the narrows).
 // - The insets of areas far off the overview (the Straits of Gibraltar and Singapore): the
-//   frame, its own coastline and its traffic lanes, as latitude and longitude.
+//   frame, its own coastline and its traffic lanes, as latitude and longitude. The Suez Canal,
+//   too narrow for an inset, is framed wider, Natural Earth's land either side of its chart.
 // - The Mediterranean's inset: the basin's coast from its 1′ overview (data/med/), coarsened to
 //   6′, with the passages' tracks.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -76,7 +77,11 @@ const simplifyRing = (r, tol) => {
 
 /** The Marmara overview's land: rings of [lon, lat, …] to 4 decimals (about 10 m). */
 function overviewLand(geojson) {
-  const box = [OVERVIEW[0] - 0.05, OVERVIEW[1] - 0.05, OVERVIEW[2] + 0.05, OVERVIEW[3] + 0.05];
+  return naturalLand(geojson, [OVERVIEW[0] - 0.05, OVERVIEW[1] - 0.05, OVERVIEW[2] + 0.05, OVERVIEW[3] + 0.05]);
+}
+
+/** Natural Earth's land clipped to a box [west, south, east, north]: rings of [lon, lat, …] to 4 decimals. */
+function naturalLand(geojson, box, tol = 0.0025) {
   const rings = [];
   for (const f of geojson.features) {
     const g = f.geometry;
@@ -89,7 +94,7 @@ function overviewLand(geojson) {
         if (!inBox) continue;
         const clipped = clipRing(ring.slice(0, -1), box);
         if (clipped.length < 3) continue;
-        const s = simplifyRing(clipped, 0.0025);
+        const s = simplifyRing(clipped, tol);
         if (s.length >= 3 && Math.abs(area(s)) > 2e-5) rings.push(flatten(s, 1e4));
       }
     }
@@ -106,16 +111,31 @@ function straitLand(chart, tol = 60, minArea = 1e-6) {
     .map((r) => flatten(r, 1e4));
 }
 
-/** An area far off the overview, for its inset: its frame, coastline and traffic lanes (lon, lat). */
-function farInset(chart, { tol = 250, minArea = 2e-5 } = {}) {
+/**
+ * An area far off the overview, for its inset: its frame, coastline and traffic lanes (lon, lat).
+ * An area too narrow for an inset of its own (a canal, `minAspect`: width over height at its
+ * latitude) is framed wider: `area` keeps its own chart's bounds, and `pad` is Natural Earth's land
+ * (`ne`) either side of them, so the frame round it shows the country it runs through.
+ */
+function farInset(chart, { tol = 250, minArea = 2e-5, minAspect = 0, ne = null } = {}) {
   const p = createProjection(chart.origin.lat, chart.origin.lon);
   const ll = (flat) => pairs(flat).map(([e, n]) => { const [lat, lon] = p.toLatLon(e, n); return [lon, lat]; });
-  return {
-    frame: frameOf(chart),
+  const own = frameOf(chart), [w, s, e, n] = own;
+  const inset = {
+    frame: own,
     land: straitLand(chart, tol, minArea),
     // The scheme's through lanes only, not a port's approach lanes.
     lanes: chart.tss.lanes.filter((l) => l.direction !== 'local').map((l) => ({ direction: l.direction, line: flatten(simplify(ll(l.line), 0.004), 1e3) }))
   };
+  const cos = Math.cos(((s + n) / 2) * Math.PI / 180);
+  if (ne && ((e - w) * cos) / (n - s) < minAspect) {
+    const side = Math.round(((minAspect * (n - s)) / cos - (e - w)) / 2 * 1e4) / 1e4;
+    inset.frame = [w - side, s, e + side, n].map((v) => Math.round(v * 1e4) / 1e4);
+    inset.area = own;
+    // At an inset's scale (some 60 px to the degree) a hundredth of a degree is under a pixel.
+    inset.pad = [...naturalLand(ne, [w - side, s, w, n], 0.01), ...naturalLand(ne, [e, s, e + side, n], 0.01)];
+  }
+  return inset;
 }
 
 /** A strait's frame: its chart's bounds as [west, south, east, north]. */
@@ -161,7 +181,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')), izmit: frameOf(read('izmit')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')), izmit: straitLand(read('izmit'), 150, 2e-6) },
-    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), suez: farInset(read('suez'), { tol: 500, minArea: 2e-4 }), med: medInset() }
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), suez: farInset(read('suez'), { tol: 500, minArea: 2e-4, minAspect: 0.85, ne: land }), med: medInset() }
   };
 }
 

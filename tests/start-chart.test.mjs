@@ -92,8 +92,9 @@ test('the overview keeps the true shape: one scale both ways at the overview\'s 
 
 test('previews.json stays small and carries each strait\'s own coastline', () => {
   const size = readFileSync(new URL('../data/areas/previews.json', import.meta.url)).length;
-  // Three straits' coastlines (Istanbul, Çanakkale, the Gulf of Izmit) and the open waters' insets.
-  assert.ok(size < 48_000, `${size} bytes`);
+  // Three straits' coastlines (Istanbul, Çanakkale, the Gulf of Izmit) and the open waters' insets
+  // (the Suez Canal's with the land either side of it).
+  assert.ok(size < 52_000, `${size} bytes`);
   assert.ok(previews.straits.istanbul.length > 0 && previews.straits.canakkale.length > 0 && previews.straits.izmit.length > 0);
   for (const id of ['gibraltar', 'dover', 'singapore', 'zhoushan']) {
     assert.ok(previews.insets[id].land.length > 0, id);
@@ -101,6 +102,10 @@ test('previews.json stays small and carries each strait\'s own coastline', () =>
   }
   // The Suez Canal: its land either side of the canal, at the inset's scale (no lanes: a canal's convoys).
   assert.ok(previews.insets.suez.land.length > 0, 'suez');
+  // Too narrow for an inset of its own: framed wider round its chart, Natural Earth's land either side.
+  const z = previews.insets.suez, [w, s, e, n] = z.frame, cos = Math.cos(((s + n) / 2) * Math.PI / 180);
+  assert.ok(((e - w) * cos) / (n - s) >= 0.84 && z.area[0] > w && z.area[2] < e && z.area[1] === s && z.area[3] === n);
+  assert.ok(z.pad.length > 0);
   assert.equal(previews.fictional, undefined);
   // The Mediterranean: the basin's coast, its frame from Gibraltar to the Levant, and the two passages.
   const med = previews.insets.med;
