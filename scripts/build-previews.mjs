@@ -161,7 +161,7 @@ export function buildPreviews({ land }) {
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
     frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')), izmit: frameOf(read('izmit')) },
     straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')), izmit: straitLand(read('izmit'), 150, 2e-6) },
-    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), med: medInset() }
+    insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), suez: farInset(read('suez'), { tol: 500, minArea: 2e-4 }), med: medInset() }
   };
 }
 

@@ -426,7 +426,11 @@ export function laneJoin(pts, e, n) {
  * land, the separation zones or line, and with a safety contour the contour
  * too, as a planner would.
  */
-export function laneRoute(area, own, { direction = 'north', extM = 2500, tol = 60, guide = area.scenario?.routeGuide ?? ROUTE_GUIDE, safetyContour = null } = {}) {
+export function laneRoute(area, own, { direction = 'north', extM, tol, guide = area.scenario?.routeGuide ?? ROUTE_GUIDE, safetyContour = null } = {}) {
+  // How far the plan may cut a lane's bends: 60 m, or the area guide's own (a canal's channel is narrower);
+  // and how far it runs on past the passage's end: 2500 m, or the guide's own (a canal bends sooner).
+  tol ??= guide.simplifyM ?? 60;
+  extM ??= guide.extM ?? 2500;
   const lane = area.chart.tss?.lanes?.find((l) => l.direction === direction)?.line;
   const line = lane ?? area.plannedTrack;
   if (!line) return null;

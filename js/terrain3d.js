@@ -52,6 +52,18 @@ const TERRAIN_TEXTURES = Object.freeze({
     offset: [2953.0, 1187.0],
     scale: 1.0
   }),
+  // Suez Canal: pale desert sand on the Sinai bank, sparse dry scrub, a little farmland green on the
+  // Ismailia side, buff limestone on Jebel Ataqa.
+  suez: Object.freeze({
+    id: 'suez',
+    low: [0.52, 0.47, 0.33],
+    high: [0.66, 0.58, 0.42],
+    dry: [0.74, 0.64, 0.46],
+    rock: [0.70, 0.62, 0.50],
+    mix: [0.62, 0.20, 0.80, 0.78],
+    offset: [3571.0, 1913.0],
+    scale: 1.0
+  }),
   // A temperate coast (areas without a style of their own): lush coastal meadow, upland scrub, grey coastal granite.
   coastal: Object.freeze({
     id: 'coastal',
@@ -179,6 +191,15 @@ const AREA_ATMOSPHERE = Object.freeze({
     horizon: 0xc7c8bf,
     zenith: 0x7693a3,
     dayHaze: 0.22
+  }),
+  // Suez Canal: the canal's green-blue water and a pale dusty desert haze.
+  suez: Object.freeze({
+    deep: 0x2f5a5a,
+    shallow: 0x4f7f73,
+    fog: 0xd6cdb8,
+    horizon: 0xd8cfba,
+    zenith: 0x7fa0b8,
+    dayHaze: 0.26
   }),
   // Mediterranean Sea default (Alboran / western basin preset).
   med: MED_REGIONS.west

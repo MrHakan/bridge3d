@@ -23,6 +23,7 @@ import { createProjection, TOWER_RADIUS } from '../js/chart/geo.js';
 import { isoRings, simplifyRing, ringArea, distanceTransform } from '../js/chart/grid.js';
 import { valueNoise } from '../js/colreg/sim-core.js';
 import { parseLight, COLOUR_LETTER } from '../js/chart/lights.js';
+import { indexCanal, canalAt } from '../js/canal.js';
 
 const OUT = resolve('data/areas');
 const CONTOURS = [2, 5, 10, 20, 30, 50, 100];
@@ -492,6 +493,237 @@ const IZMIT = {
   notice: 'Coastline and aids from OpenStreetMap; depths from EMODnet, approximate; anchorages and pilot places from the ports regulation. No traffic separation scheme is charted here; the traffic\'s tracks are the exercise\'s. Not for navigation.'
 };
 
+/* ── Suez Canal: the canal authority's sections over EMODnet ───────────── */
+
+/**
+ * The Suez Canal from the Port Said anchorages in the Mediterranean to the Suez anchorages in the
+ * Gulf of Suez (29°48′–31°29′N, 32°15′–32°37′E): 186 km long and 35 km wide, but the water is a
+ * channel 270–313 m wide between two seas and three lakes. The build grid is 25 m, so the chart's
+ * coastline holds the banks; the runtime grid is 125 m, too coarse for the channel, so the canal's
+ * published sections are carried in the chart as reaches (js/canal.js) and laid over the grid at run
+ * time, as they are laid over the build's seabed here.
+ *
+ * The sections are the Suez Canal Authority's, Rules of Navigation (2024 flipbook), Part II, Ch. VI,
+ * Art. 79 "Canal and approaches", Tables 4/1/1–4/4 and the approach channels' characteristics:
+ * - Port Said East Approach Channel (Hm 230 to Hm 0.00 E): 25 m, 300 m wide at 25 m at Hm 230–195,
+ *   205 m at Hm 80 E, 150 m at Hm 0.00 E; side slopes 4/1 near the shore to about 50/1 offshore.
+ * - Port Said West Approach Channel (Hm 94.90 to Hm 21.50): 16.50 m, 190 m wide at 16.50 m at Hm 80.
+ * - West Channel, Port Said branch (Km 6 to Km 16.45): 15.50 m, 201 m wide at 14 m.
+ * - East Channel (Km 2.8 E to Km 15.19 E), single channel (Km 17 to Km 51.66), Ballah: 24 m,
+ *   135 m wide at 22.25 m.
+ * - West channel, Km 64.5–71.96: 24 m, 142.50 m; the S curves and Lake Timsah, Km 71.96–92.97:
+ *   24 m, 167.50 m; Deversoir West, Km 99–102.6: 23.50 m, 137.50 m; Bitter Lake West, Km 104.16–114.2:
+ *   23 m, 266.25 m; Kabret West, Km 115.45–122.1: 24 m, 137.50 m (widths at 22.25 m).
+ * - The new East channel, Km 66.2 E–96.47 E: 24 m, 157.50 m; Deversoir East to Km 102.6: 23.50 m,
+ *   157.50 m; Bitter Lakes East, Km 105.25–112.87: 23 m, 322.25 m; Kabret East: 24 m, 137.50 m.
+ * - Single channel, Km 122.1 to Km 162.25: 24 m, 137.50 m (147.50–167.50 m on its curves); 25 m and
+ *   167.50 m from Km 153.5 to Port Tewfik.
+ * - South Approach Channel (Hm 0.00 to Hm 80.50): 23.50 m, 265 m wide at 23.50 m, slopes 3/1.
+ * - The section is a trapezoid; side slopes 4/1 up to Km 61, 3/1 south of it.
+ * With these, the single channel's water line is 313 m wide in the north and 271 m in the south, and
+ * 225 m and 205 m wide at 11 m: the widths at 11 m the authority's "Canal Characteristics" page gives.
+ * The reaches run between the latitudes their kilometres fall at on OpenStreetMap's canal ways
+ * (approximate, the exercise's reading). The bed's half-width is the width at 22.25 m less the slope
+ * down to the design depth.
+ */
+const bedOf = (w2225, depth, slope) => (w2225 - 2 * slope * (depth - 22.25)) / 2;
+const SUEZ_REACHES = [
+  // route, from (lat, north), to (lat), name, depth, bed half-width, slope, lane ('single', 'east', 'west', 'approach', 'port')
+  ['east', 31.436, 31.333, 'Port Said East Approach Channel', 25, 150, 4, 'approach'],
+  ['east', 31.333, 31.27, 'Port Said East Approach Channel', 25, 102.5, 4, 'approach'],
+  ['east', 31.27, 31.114, 'Port Said East Channel', 24, bedOf(135, 24, 4), 4, 'approach'],
+  ['east', 31.114, 30.8114, 'Single channel (Km 17 to Km 51.66)', 24, bedOf(135, 24, 4), 4, 'single'],
+  ['east', 30.8114, 30.736, 'Ballah East Channel', 24, bedOf(135, 24, 4), 4, 'east'],
+  ['east', 30.736, 30.43, 'New East Channel', 24, bedOf(157.5, 24, 3), 3, 'east'],
+  ['east', 30.43, 30.40, 'Deversoir East Channel', 23.5, bedOf(157.5, 23.5, 3), 3, 'east'],
+  ['east', 30.40, 30.29, 'Bitter Lakes East Channel', 23, bedOf(322.25, 23, 3), 3, 'east'],
+  ['east', 30.29, 30.2483, 'Kabret East Channel', 24, bedOf(137.5, 24, 3), 3, 'east'],
+  ['east', 30.2483, 30.02, 'Single channel (Km 122.1 to Km 162.25)', 24, bedOf(137.5, 24, 3), 3, 'single'],
+  ['east', 30.02, 29.9303, 'Single channel (Km 122.1 to Km 162.25)', 25, bedOf(167.5, 25, 3), 3, 'single'],
+  ['east', 29.9303, 29.855, 'Suez South Approach Channel', 23.5, 132.5, 3, 'approach'],
+  ['west', 30.8114, 30.70, 'Ballah West Channel', 24, bedOf(135, 24, 4), 4, 'west'],
+  ['west', 30.70, 30.64, 'West Channel', 24, bedOf(142.5, 24, 3), 3, 'west'],
+  ['west', 30.64, 30.47, 'West Channel (Lake Timsah)', 24, bedOf(167.5, 24, 3), 3, 'west'],
+  ['west', 30.47, 30.40, 'Deversoir West Channel', 23.5, bedOf(137.5, 23.5, 3), 3, 'west'],
+  ['west', 30.40, 30.30, 'Bitter Lake West Channel', 23, bedOf(266.25, 23, 3), 3, 'west'],
+  ['west', 30.30, 30.2483, 'Kabret West Channel', 24, bedOf(137.5, 24, 3), 3, 'west'],
+  ['portsaid', 31.318, 31.265, 'Port Said West Approach Channel', 16.5, 95, 4, 'port'],
+  ['portsaid', 31.265, 31.114, 'Port Said West Channel', 15.5, bedOf(201 - 2 * 4 * (22.25 - 14), 15.5, 4), 4, 'port']
+];
+
+/**
+ * The canal's routes on OpenStreetMap, north to south: its ways (by id, from node to node) and the
+ * middle of its dredged areas (seamark:type=dredged_area, by latitude). The east route is the deep
+ * one from sea to sea: the East Approach and East Channel at Port Said, the single channel, Ballah
+ * East, the new East channel and the Bitter Lakes' east channel, the southern single channel and the
+ * South Approach. The west route is the west channel of the two-way part, Km 51.66 to Km 122.1, by
+ * Ballah West, Lake Timsah and the Bitter Lake's west channel; 'portsaid' the West Channel there.
+ */
+const SUEZ_ROUTES = {
+  east: [{ poly: 197425507, from: 31.436, to: 31.334 }, { poly: 197425494, from: 31.326, to: 31.114 }, { way: 5038117, fromLat: 31.108, to: 20 },
+    { way: 411577627 }, { way: 925360882, from: 1 }, { poly: 197425505, from: 29.926, to: 29.855 }],
+  west: [{ way: 5038117, from: 16, to: 16 }, { way: 411577625 }, { way: 5038117, from: 22 }, { way: 925360882, from: 0, to: 2 }, { way: 925360881, from: 11, to: 0 },
+    { way: 925360882, from: 16, to: 16 }],
+  portsaid: [{ poly: 197425500, from: 31.318, to: 31.114 }, { way: 5038117, fromLat: 31.108, to: -1 }]
+};
+
+/** The middle of a polygon's crossings, every `d` degrees of latitude from `a` to `b`: [[lat, lon], …]. */
+function polygonMidline(geom, a, b, d = 0.002) {
+  const out = [], dir = b < a ? -1 : 1;
+  for (let lat = a; dir * (b - lat) >= -1e-9; lat += dir * d) {
+    const xs = [];
+    for (let i = 1; i < geom.length; i++) {
+      const p = geom[i - 1], q = geom[i];
+      if ((p.lat - lat) * (q.lat - lat) < 0) xs.push(p.lon + ((q.lon - p.lon) * (lat - p.lat)) / (q.lat - p.lat));
+    }
+    if (xs.length >= 2) out.push([lat, (Math.min(...xs) + Math.max(...xs)) / 2]);
+  }
+  return out;
+}
+
+/** One route's points ([lat, lon], north to south) from its pieces. */
+function canalRoute(pieces, ways, polys) {
+  const pts = [];
+  for (const p of pieces) {
+    let seg;
+    if (p.poly) seg = polygonMidline(polys.get(p.poly).geometry, p.from, p.to);
+    else {
+      const g = ways.get(p.way).geometry.map((q) => [q.lat, q.lon]);
+      const a = p.fromLat !== undefined ? g.findIndex(([lat]) => lat <= p.fromLat) : (p.from ?? 0);
+      const b = p.to === undefined ? g.length - 1 : p.to < 0 ? a : p.to;
+      seg = a <= b ? g.slice(a, b + 1) : g.slice(b, a + 1).reverse();
+    }
+    for (const q of seg) {
+      const last = pts[pts.length - 1];
+      if (!last || Math.abs(last[0] - q[0]) + Math.abs(last[1] - q[1]) > 1e-7) pts.push(q);
+    }
+  }
+  return pts;
+}
+
+/** The part of a route between latitudes `a` (north) and `b` (south), its ends cut on them. */
+function routeBetween(pts, a, b) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [lat, lon] = pts[i], prev = pts[i - 1];
+    if (prev && prev[0] > a && lat <= a) out.push([a, prev[1] + ((lon - prev[1]) * (a - prev[0])) / (lat - prev[0])]);
+    if (lat <= a && lat >= b) out.push([lat, lon]);
+    if (prev && prev[0] > b && lat <= b) { out.push([b, prev[1] + ((lon - prev[1]) * (b - prev[0])) / (lat - prev[0])]); break; }
+  }
+  return out;
+}
+
+const SUEZ = {
+  id: 'suez', label: 'Suez Canal',
+  origin: { lat: 30.645, lon: 32.43 },
+  // Inside the fetched box (29.80–31.50 N, 32.15–32.68 E): the Port Said North Anchorage to the Suez
+  // anchorages, Lake Manzala's eastern edge to Port Said East and the Gulf of Suez's east shore.
+  bounds: { e0: -17300, e1: 17300, n0: -93100, n1: 92600 },
+  axisDepth: () => 24,
+  outside: () => true,
+  wide: true,
+  // Jebel Ataqa west of Suez: EMODnet's land heights reach 875 m in the box.
+  landMax: 900,
+  // The lakes' and the bays' EMODnet depths with the shore taper only within 300 m of the shore.
+  shoreTaperM: 300,
+  canal: { reaches: SUEZ_REACHES, routes: SUEZ_ROUTES },
+  // The east route, south to north, is the area's axis (set from the routes in the build).
+  axisSmoothW: 4,
+  // The canal's crossings on OpenStreetMap, by way. The Suez Canal Bridge at El Qantara (way 26925457,
+  // the southern carriageway of the cable-stayed bridge): 70 m clearance, 404 m main span, pylons 154 m
+  // high (Wikipedia, "Suez Canal Bridge"); the canal authority's air draught limit is 68 m (Rules of
+  // Navigation, Art. 52). The swing bridges (OpenStreetMap: bridge=movable, swing) and the floating
+  // bridge at Port Said stand open for the convoys (the exercise's): El Ferdan's over the west channel
+  // (way 29566925, its 340 m span the longest swing span: Wikipedia, "El Ferdan Railway Bridge") and
+  // the railway's over the new East channel (way 1110505498), the road bridges at Ismailia
+  // (688857957, 688857961) and north of Deversoir (689246809, 689246810), the Al Nasr floating bridge
+  // over the West Channel at Port Said (500762512). Names are OpenStreetMap's; where it has none, the
+  // crossing is described.
+  bridges: {},
+  bridgeWays: {
+    26925457: { name: 'Suez Canal Bridge', clearance: 70, mainSpan: 404, towerTop: 154 },
+    29566925: { name: 'El Ferdan Railway Bridge', swing: true },
+    1110505498: { name: 'Railway swing bridge, East channel (El Ferdan)', swing: true },
+    688857957: { name: 'Al Shahid Ahmed Mansy Bridge', swing: true },
+    688857961: { name: 'Road swing bridge, East channel (Ismailia)', swing: true },
+    689246809: { name: 'Road swing bridge, West channel (Deversoir)', swing: true },
+    689246810: { name: 'Road swing bridge, East channel (Deversoir)', swing: true },
+    500762512: { name: 'Al Nasr floating bridge', swing: true }
+  },
+  // The runtime grid at 125 m: the canal's own sections are laid over it at run time (js/canal.js),
+  // so the grid carries only the sea, the lakes and the land.
+  step: 25, gridFactor: 5, soundCell: 900, contourTol: 12,
+  // Ships and craft of Egypt (MID 622).
+  mid: 622,
+  depthNote: 'In the canal, its approaches and the lakes\' channels the depths are the Suez Canal Authority\'s published sections (Rules of Navigation, Art. 79) laid along OpenStreetMap\'s canal ways and dredged areas. Elsewhere, in the sea off Port Said, the lakes and the Gulf of Suez, they are EMODnet\'s DTM (coarse cells of about 115 m, beyond the Mediterranean close to GEBCO\'s), with a taper within 300 m of the shore.',
+  notice: 'Coastline, aids, anchorages, bridges and the canal\'s ways from OpenStreetMap; the canal\'s depths and widths from the Suez Canal Authority\'s Rules of Navigation, approximate; other depths from EMODnet. The convoys\' spacing and the traffic\'s tracks are the exercise\'s. Not for navigation.'
+};
+
+/**
+ * The canal's reaches in the chart's frame: each a centre line (m, flat, north to south) with its
+ * section, and whether it is cut through the land (`banks`: OpenStreetMap's water no wider than the
+ * section and 250 m to spare), split where that changes. Also the routes' points and the kilometre
+ * placer for the signal stations.
+ */
+function suezCanal(src, cfg, P, isWater) {
+  const water = JSON.parse(readFileSync(`${src}/water.json`, 'utf8')).elements;
+  const marks = JSON.parse(readFileSync(`${src}/seamarks.json`, 'utf8')).elements;
+  const ways = new Map(water.filter((el) => el.type === 'way').map((el) => [el.id, el]));
+  const polys = new Map(marks.filter((el) => el.type === 'way').map((el) => [el.id, el]));
+  const routes = Object.fromEntries(Object.entries(cfg.canal.routes).map(([k, pieces]) => [k, canalRoute(pieces, ways, polys)]));
+  const reaches = [];
+  for (const [route, a, b, name, depth, bed, slope, lane] of cfg.canal.reaches) {
+    const pts = densify(routeBetween(routes[route], a, b).map(([lat, lon]) => P.toEN(lat, lon)), 100);
+    const w = bed + depth * slope;
+    // OpenStreetMap's water across the line at each point: out to the land either side, 10 m steps.
+    const cut = pts.map(([e, n], i) => {
+      const [pe, pn] = pts[Math.max(0, i - 1)], [qe, qn] = pts[Math.min(pts.length - 1, i + 1)];
+      const L = Math.hypot(qe - pe, qn - pn) || 1, ue = (qe - pe) / L, un = (qn - pn) / L;
+      let across = 0;
+      for (const side of [1, -1]) {
+        let d = 0;
+        while (d < 1500 && isWater(e + un * side * d, n - ue * side * d)) d += 10;
+        across += d;
+      }
+      return across < 2 * w + 250;
+    });
+    // Runs of one kind, a run shorter than 600 m taking its neighbours' (no flicker at a garage).
+    for (let i = 1; i < cut.length - 1; i++) {
+      let j = i;
+      while (j < cut.length && cut[j] !== cut[i - 1]) j++;
+      if (j < cut.length && (j - i) * 100 < 600) for (let k = i; k < j; k++) cut[k] = cut[i - 1];
+    }
+    let start = 0;
+    for (let i = 1; i <= pts.length; i++) {
+      if (i < pts.length && cut[i] === cut[start]) continue;
+      const line = pts.slice(start, Math.min(pts.length, i + 1)).flat().map(Math.round);
+      if (line.length >= 4) reaches.push({ name, lane, depth, bed: round(bed, 0.01), slope, banks: cut[start], line });
+      start = i;
+    }
+  }
+  // The convoys' routes in the chart's frame, flat [e, n, …] every 200 m. Southbound: the east route to
+  // the Ballah fork, the west channel of the two-way part to the Kabret junction, the east route on to
+  // the South Approach. Northbound: the east route all the way (the new East channel in the two-way
+  // part). Each carried 4 km on beyond the canal's ends: north (000°) off Port Said, as Art. 51 A has
+  // the northbound convoy leave; on the South Approach's line off Suez.
+  const west = routes.west, east = routes.east;
+  const south = [...routeBetween(east, 31.5, west[0][0]), ...west.slice(1, -1), ...routeBetween(east, west[west.length - 1][0], 29.8)];
+  const flat = (pts) => densify(pts.map(([lat, lon]) => P.toEN(lat, lon)), 200);
+  const extend = (pts) => {
+    const [ae, an] = pts[0], [be, bn] = pts[pts.length - 2], [ze, zn] = pts[pts.length - 1];
+    const L = Math.hypot(ze - be, zn - bn) || 1;
+    const head = [], tail = [];
+    for (let d = 4000; d > 0; d -= 200) head.push([ae, an + d]);
+    for (let d = 200; d <= 4000; d += 200) tail.push([ze + ((ze - be) / L) * d, zn + ((zn - bn) / L) * d]);
+    return [...head, ...pts, ...tail].flat().map(Math.round);
+  };
+  const southM = extend(flat(south)), eastS = extend(flat(east));
+  // Northbound runs south to north: the east route reversed, point by point.
+  const northM = [];
+  for (let k = eastS.length - 2; k >= 0; k -= 2) northM.push(eastS[k], eastS[k + 1]);
+  return { reaches, routes, convoy: { south: southM, north: northM } };
+}
+
 /**
  * The exercise's traffic separation scheme along a strait axis ([[e, n, half], …] every 250 m,
  * south to north): the axis is the separation line (a line, as in the real scheme inside the
@@ -832,6 +1064,30 @@ function buildStrait(src, cfg) {
     }
   }
   console.log(`${id}: depth model in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  // A canal's published sections (js/canal.js) laid over the water of the build's seabed, as the
+  // runtime lays them over its coarser grid.
+  let canal = null;
+  if (cfg.canal) {
+    const isWater = (e, n) => {
+      const i = Math.round((e - bounds.e0) / step), j = Math.round((n - bounds.n0) / step);
+      return i >= 0 && j >= 0 && i < cols && j < rows && land[j * cols + i] > 0;
+    };
+    canal = suezCanal(src, cfg, P, isWater);
+    const index = indexCanal({ reaches: canal.reaches }), at = {};
+    let laid = 0;
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        if (land[k] <= 0) continue;
+        canalAt(index, bounds.e0 + i * step, bounds.n0 + j * step, at);
+        if (!(at.depth > 0)) continue;
+        seabed[k] = canal.reaches[at.reach].banks ? -at.depth : Math.min(seabed[k], -at.depth);
+        laid++;
+      }
+    }
+    const km = (r) => { let s = 0; for (let q = 2; q < r.line.length; q += 2) s += Math.hypot(r.line[q] - r.line[q - 2], r.line[q + 1] - r.line[q - 1]); return s / 1000; };
+    console.log(`${id}: ${canal.reaches.length} canal reaches, ${canal.reaches.reduce((a, r) => a + km(r), 0).toFixed(1)} km, ${laid} nodes laid`);
+  }
   const chart = chartFrom({ grid, seabed, land, step }, cfg.soundCell, cfg.contourTol);
 
   // Strait axis: the cheapest water path from the southern end of the strait to
@@ -840,7 +1096,8 @@ function buildStrait(src, cfg) {
   // the local half-width (distance to the shore) at each point.
   const axis = (() => {
     // Along the waypoints given (an archipelago's scheme), or found between the strait's two ends.
-    const raw = cfg.axisLine ? densify(cfg.axisLine.map(([lat, lon]) => P.toEN(lat, lon)), 50) : axisPath();
+    const raw = canal ? densify(canal.routes.east.slice().reverse().map(([lat, lon]) => P.toEN(lat, lon)), 50)
+      : cfg.axisLine ? densify(cfg.axisLine.map(([lat, lon]) => P.toEN(lat, lon)), 50) : axisPath();
     function axisPath() {
       const F = 2, ac = Math.floor((cols - 1) / F) + 1, ar = Math.floor((rows - 1) / F) + 1, AS = step * F;
       const dAt = (i, j) => land[(j * F) * cols + i * F];
@@ -1026,6 +1283,39 @@ function buildStrait(src, cfg) {
       return wet.length ? { ...out, foundations: wet } : out;
     });
   const wetTowers = bridges.flatMap((b) => b.foundations ?? []);
+  // Bridges named by their OpenStreetMap way (a canal's road and railway crossings, not man_made=bridge).
+  // A fixed one keeps its line within 1200 m of the middle of the water it crosses; a swing bridge
+  // standing open is charted apart (`swings`): its arms swung back along the banks, the channel clear.
+  const swings = [];
+  for (const [wid, spec] of Object.entries(cfg.bridgeWays ?? {})) {
+    const el = structures.find((x) => x.id === Number(wid) && x.geometry);
+    if (!el) throw new Error(`${id}: bridge way ${wid} is not in the sources`);
+    const pts = densify(el.geometry.map((p) => P.toEN(p.lat, p.lon)), 10);
+    const wet = pts.map(([e, n]) => waterAt(e, n));
+    const first = wet.indexOf(true), last = wet.lastIndexOf(true);
+    if (first < 0) throw new Error(`${id}: ${spec.name} crosses no water`);
+    const [me, mn] = pts[Math.round((first + last) / 2)];
+    if (!spec.swing) {
+      const kept = el.geometry.map((p) => P.toEN(p.lat, p.lon)).filter(([e, n]) => Math.hypot(e - me, n - mn) <= 1200);
+      const b = { name: spec.name, line: kept.flat().map(Math.round), clearance: spec.clearance, opening: false };
+      const out = { ...b, ...bridgeTowers(b.line, spec, waterAt) };
+      const wetT = out.towers.filter(([e, n]) => waterAt(e, n));
+      bridges.push(wetT.length ? { ...out, foundations: wetT } : out);
+      continue;
+    }
+    // The canal's direction at the crossing, and each arm from its bank, half the water's width long.
+    const at = canalAt(indexCanal({ reaches: canal?.reaches ?? [] }), me, mn, {});
+    const span = Math.hypot(pts[last][0] - pts[first][0], pts[last][1] - pts[first][1]);
+    const arm = ([be, bn]) => {
+      const L = Math.hypot(be - me, bn - mn) || 1, ox = ((be - me) / L) * 15, oy = ((bn - mn) / L) * 15;
+      return [be + ox, bn + oy, be + ox - at.ue * (span / 2), bn + oy - at.un * (span / 2)].map(Math.round);
+    };
+    const A = pts[Math.max(0, first - 1)], B = pts[Math.min(pts.length - 1, last + 1)];
+    swings.push({ name: spec.name, line: [...pts[0], ...pts[pts.length - 1]].map(Math.round), span: Math.round(span), open: [arm(A), arm(B)] });
+    // Each arm, swung back along its bank, is charted (and drawn) as a bridge standing open.
+    for (const leaf of [arm(A), arm(B)]) bridges.push({ name: `${spec.name} (standing open)`, line: leaf, opening: true, open: true });
+  }
+  if (swings.length) console.log(`${id}: ${swings.length} swing bridges standing open`);
   for (const b of bridges) if (b.towers) console.log(`${id}: ${b.name}, towers ${b.towers.map(([e, n]) => (waterAt(e, n) ? 'in the water' : 'ashore')).join(' and ')}`);
   if (cfg.tss === 'axis') Object.assign(tss, axisScheme(axis, wetTowers));
   // A scheme charted in pieces (across a precautionary area): each direction's pieces joined in
@@ -1066,6 +1356,19 @@ function buildStrait(src, cfg) {
     const i = Math.round((e - bounds.e0) / step), j = Math.round((n - bounds.n0) / step);
     return seabed[Math.max(0, Math.min(rows - 1, j)) * cols + Math.max(0, Math.min(cols - 1, i))];
   }));
+  // A canal's signal stations where OpenStreetMap places them (seamark:type=signal_station_traffic):
+  // only those; the Rules' other stations are named by their kilometres in the briefing, not charted.
+  const stations = [];
+  if (canal) {
+    for (const el of seamarks) {
+      const t = el.tags ?? {};
+      if (t['seamark:type'] !== 'signal_station_traffic') continue;
+      const [e, n] = centreOf(el).map(Math.round), name = nameOf(t) ?? 'Signal station';
+      if (!inside([e, n])) continue;
+      landmarks.push({ kind: 'signal station', name, e, n });
+      stations.push({ name, e, n });
+    }
+  }
 
   const json = {
     id, label: cfg.label, kind: 'real', origin,
@@ -1080,7 +1383,8 @@ function buildStrait(src, cfg) {
     fetched: meta.fetched,
     bounds, land: chart.landRings, contours: chart.contours, soundings: chart.soundings,
     lights, buoys, beacons, wrecks, anchorages, ...(cautions.length ? { cautions } : {}), ...(cfg.mid ? { mid: cfg.mid } : {}), landmarks, tss, bridges, axis,
-    ...(berths.length ? { berths } : {})
+    ...(berths.length ? { berths } : {}), ...(swings.length ? { swings } : {}),
+    ...(canal ? { canal: { reaches: canal.reaches, stations, routes: canal.convoy } } : {})
   };
   // The other chart objects OSM's seamarks carry (cables, pipelines, restricted areas, pilot boarding places…):
   // only the kinds there are some of.
@@ -1095,7 +1399,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const srcAt = args.indexOf('--src');
   const src = resolve(srcAt >= 0 ? args[srcAt + 1] : `${process.env.HOME}/Projects/_work/bridge3d/src`);
   const which = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--src');
-  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit'];
+  const straits = ['istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit', 'suez'];
   if (srcAt >= 0 && which.filter((id) => straits.includes(id)).length !== 1) {
     throw new Error(`--src names the sources of one strait: give exactly one of ${straits.join(', ')} with it`);
   }
@@ -1107,6 +1411,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (id === 'singapore') buildStrait(srcAt >= 0 ? src : `${src}-singapore`, SINGAPORE);
     else if (id === 'zhoushan') buildStrait(srcAt >= 0 ? src : `${src}-zhoushan`, ZHOUSHAN);
     else if (id === 'izmit') buildStrait(srcAt >= 0 ? src : `${src}-izmit`, IZMIT);
+    else if (id === 'suez') buildStrait(srcAt >= 0 ? src : `${src}-suez`, SUEZ);
     else throw new Error(`Unknown area ${id}`);
   }
 }

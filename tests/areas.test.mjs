@@ -23,7 +23,7 @@ const zhoushan = load('zhoushan');
 const izmit = load('izmit');
 
 test('the areas are listed and load', () => {
-  assert.deepEqual(AREA_LIST.map((a) => a.id), ['med', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit', 'imazu']);
+  assert.deepEqual(AREA_LIST.map((a) => a.id), ['med', 'istanbul', 'canakkale', 'gibraltar', 'dover', 'singapore', 'zhoushan', 'izmit', 'suez', 'imazu']);
   assert.equal(gibraltar.scenario.id, 'gibraltar');
   assert.equal(istanbul.scenario.id, 'istanbul');
   assert.equal(canakkale.scenario.id, 'canakkale');

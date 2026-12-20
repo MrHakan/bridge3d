@@ -75,6 +75,8 @@ test('previews.json stays small and carries each strait\'s own coastline', () =>
     assert.ok(previews.insets[id].land.length > 0, id);
     assert.deepEqual(previews.insets[id].lanes.map((l) => l.direction).sort(), ['north', 'south'], id);
   }
+  // The Suez Canal: its land either side of the canal, at the inset's scale (no lanes: a canal's convoys).
+  assert.ok(previews.insets.suez.land.length > 0, 'suez');
   assert.equal(previews.fictional, undefined);
   // The Mediterranean: the basin's coast, its frame from Gibraltar to the Levant, and the two passages.
   const med = previews.insets.med;

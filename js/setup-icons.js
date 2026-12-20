@@ -57,6 +57,14 @@ export const CHOICE_ICONS = Object.freeze({
   'passage:outbound': '<path d="M7 4v11M17 4v11M3 11h18M7 4q5 7 10 0"/><path d="M21 19H5m3-3-3 3 3 3"/>',
   'passage:free': '<circle cx="12" cy="12" r="8"/><path d="M12 7l3 8-3-1.8L9 15z"/>',
   // ── end Gulf of Izmit ──
+  // ── Suez Canal transits: a convoy southbound or northbound, under the high bridge, in the lake, in dust, or free ──
+  'canal:southbound': '<path d="M8 3v18M16 3v18"/><path d="M12 6v10m-3-3 3 3 3-3"/>',
+  'canal:bridge': '<path d="M3 9h18M6 9v11M18 9v11M9 9V6h6v3"/><path d="M12 12v8m-2.5-2.5L12 20l2.5-2.5"/>',
+  'canal:newchannel': '<path d="M5 3v18M11 3v18M13 3v18M19 3v18"/><path d="M16 18V8m-2.5 2.5L16 8l2.5 2.5"/>',
+  'canal:bitterlake': '<path d="M9 3v5q-5 4 0 8v5M15 3v5q5 4 0 8v5"/><path d="M12 9v6m-2-2 2 2 2-2"/>',
+  'canal:dust': '<path d="M3 8h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 18h7"/>',
+  'canal:free': '<circle cx="12" cy="12" r="8"/><path d="M12 7l3 8-3-1.8L9 15z"/>',
+  // ── end Suez Canal ──
   // The search and rescue drill's three: a liferaft under its canopy, a person in a lifejacket in the sea, a small boat.
   'sar:raft': '<path d="M3.5 16.5h17"/><path d="M5.5 16.5a6.5 6 0 0 1 13 0"/><path d="M12 10.5V6.5"/><circle class="f" cx="12" cy="5.5" r="1.2"/>',
   'sar:piw': '<circle cx="12" cy="7.5" r="2.5"/><path d="M7.5 14.5c1.3-2 2.8-3 4.5-3s3.2 1 4.5 3"/><path d="M3 18c2-1.2 4-1.2 6 0s4 1.2 6 0 4-1.2 6 0"/>',

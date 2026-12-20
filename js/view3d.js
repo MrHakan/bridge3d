@@ -845,6 +845,46 @@ export async function createView3d({ host, entries, lite = false, models: models
   let sightCursor = 0;
   const sightPoint = [0, 0, 0];
   const owners = [];
+  // ── Suez Canal: her searchlight on the bow in her axis (Rules of Navigation Art. 28: a single beam
+  // reaching 1,800 m ahead at about 1 lux, which can be split into two beams of at least 5° each with a
+  // dark sector of 0–10° between them). Here split: two 6° beams 6° either side of her head, which light
+  // the banks ahead and leave the ship ahead in the dark sector. Lit at night and in restricted
+  // visibility. Built once for her ship; nothing allocated per frame. ──
+  const SEARCHLIGHT = Object.freeze({ splitDeg: 6, beamDeg: 6, rangeM: 1800, heightM: 12, decay: 1.3 });
+  // About 1 (lux) at 1,800 m with a fall-off of d^1.3: 1800^1.3 ≈ 17,000.
+  const SEARCHLIGHT_INTENSITY = SEARCHLIGHT.rangeM ** SEARCHLIGHT.decay;
+  let searchlight = null;
+  function updateSearchlight(dayMix) {
+    const want = session.area.id === 'suez' && ownVisual ? ownVisual : null;
+    if (searchlight && searchlight.visual !== want) {
+      searchlight.group.removeFromParent();
+      for (const l of searchlight.lights) l.dispose();
+      searchlight = null;
+    }
+    if (!want) return;
+    if (!searchlight) {
+      const group = new THREE.Group(), lights = [], L = want.ship.spec.L;
+      group.name = 'searchlight';
+      for (const side of [-1, 1]) {
+        const a = side * SEARCHLIGHT.splitDeg * RAD;
+        const l = new THREE.SpotLight(0xfff4e0, 0, SEARCHLIGHT.rangeM * 1.6, (SEARCHLIGHT.beamDeg / 2) * RAD, 0.45, SEARCHLIGHT.decay);
+        l.position.set(0, SEARCHLIGHT.heightM, L / 2 - 2);
+        // Local +z is her head; x = −e, so a beam to starboard has a negative x.
+        l.target.position.set(-Math.sin(a) * SEARCHLIGHT.rangeM, 0, L / 2 + Math.cos(a) * SEARCHLIGHT.rangeM);
+        group.add(l, l.target);
+        lights.push(l);
+      }
+      want.holder.add(group);
+      searchlight = { visual: want, group, lights, lit: -1 };
+    }
+    const lit = session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+    if (Math.abs(lit - searchlight.lit) > 0.01) {
+      searchlight.lit = lit;
+      for (const l of searchlight.lights) { l.intensity = SEARCHLIGHT_INTENSITY * lit; l.visible = lit > 0.01; }
+    }
+  }
+  // ── end Suez Canal ──
+
   function updateShipLights() {
     const day = scene.dayMix ?? 0;
     const lit = session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, day);
@@ -1318,7 +1358,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       }
     }
     // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
-    if (worldRev !== session.area.chart.rev) ensureWorld(session.area, f.elapsed);
+    if (worldRev !== worldRevOf(session.area)) ensureWorld(session.area, f.elapsed);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
     if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
@@ -1418,6 +1458,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       );
     }
     updateShipLights();
+    updateSearchlight(dayMix);
     signalLights.update(session, visuals, camera, session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix), session.vis.fogFar);
     lampOpts.dayMix = dayMix;
     lampOpts.dt = f.dt;
@@ -1590,8 +1631,11 @@ export async function createView3d({ host, entries, lite = false, models: models
    * moves (js/areas/med.js, its `chart.rev`) has them built again in each frame, placed by the render offset.
    */
   let worldRev;
+  // ── Suez Canal: its 3D ground is a fine window that moves with her (`scenario.terrainRev`, js/areas/suez.js) ──
+  const worldRevOf = (area) => (area.chart.rev ?? 0) + (area.scenario.terrainRev ?? 0) * 1e6;
+  // ── end Suez Canal ──
   function ensureWorld(area, elapsed = NaN) {
-    if (worldArea === area && worldRev === area.chart.rev) return;
+    if (worldArea === area && worldRev === worldRevOf(area)) return;
     const sameArea = worldArea === area && !!world;
     const oldCentreX = world ? world.group.position.x : 0;
     const oldCentreZ = world ? world.group.position.z : 0;
@@ -1608,7 +1652,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     deferRev = -1;
     deferSince = -1;
-    worldRev = area.chart.rev;
+    worldRev = worldRevOf(area);
 
     const prevWorld = world;
     const canCrossFade = sameArea
@@ -1635,6 +1679,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The shared world's beacon glows, hidden by the wheelhouse like the rest (js/near-glow.js).
     for (const b of world.beacons ?? []) if (b.sprite) nearGlow(b.sprite.material);
     const newTerrain = world.group.getObjectByName('terrain');
+    // ── Suez Canal: no woods on the desert ──
+    if (area.scenario.noTrees) world.group.getObjectByName('trees')?.removeFromParent();
+    // ── end Suez Canal ──
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
     else if (area.id === 'med' && syncMedOrigin(area)) {

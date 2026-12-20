@@ -44,6 +44,7 @@ import { signalRows, signalsTask } from './signals.js';
 // Parallel indexing (js/pindex.js).
 import { pindexRows, pindexTask } from './pindex.js';
 import { IZMIT_NOTES } from './areas/izmit.js';
+import { SUEZ_NOTES, canalRows } from './areas/suez.js';
 import { coastalRows, coastalTask } from './coastal.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
@@ -137,6 +138,10 @@ export function briefing(session, ctx = {}) {
   if (area.id === 'izmit') tasks.push(...IZMIT_NOTES);
   if (session.izmitBridge) tasks.unshift(session.izmitBridge);
   // ── end Gulf of Izmit ──
+  // ── Suez Canal: its notes, the El Qantara bridge (js/areas/suez.js) ──
+  if (area.id === 'suez') tasks.push(...SUEZ_NOTES);
+  if (session.suezBridge) tasks.unshift(session.suezBridge);
+  // ── end Suez Canal ──
   const berth = session.anchorBerth;
   if (berth) {
     const sh = Math.round(session.anchors.scopeGuide(berth.depth) / SHACKLE);
@@ -511,6 +516,9 @@ export function assess(session, ctx = {}) {
   rows.push(...pilotRows(session.pilot, { over: !!session.result }));
   rows.push(...flotsamRows(session.flotsamWatch));
   rows.push(...bankRows(session.bank));
+  // ── Suez Canal: her transit against the canal's figures (js/areas/suez.js) ──
+  rows.push(...canalRows(session.canal));
+  // ── end Suez Canal ──
   // Anchoring: rows once an anchor went down; the drill's rows take the passage's place.
   rows.push(...anchorRows(session.anchors, { berth: session.anchorBerth ?? null, drill: !!session.anchorBerth }));
   if (session.dwr) rows.push(...dwrRows(session.dwr));

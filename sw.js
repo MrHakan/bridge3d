@@ -14,7 +14,7 @@ const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // shell, and the Mediterranean's tiles, data/med/) are cached on first use, not at install, and kept
 // across app versions until the data changes: AREAS_VERSION is a hash of those files
 // (tests/offline.test.mjs checks it and gives the new value).
-const AREAS_VERSION = '8d12c9643146';
+const AREAS_VERSION = 'f527aa0f2eaf';
 const AREAS_CACHE = `${CACHE_PREFIX}areas-${AREAS_VERSION}`;
 
 const APP_SHELL = [
@@ -48,6 +48,8 @@ const APP_SHELL = [
   './js/areas/ocean.js',
   './js/areas/med.js',
   './js/areas/izmit.js',   // Gulf of Izmit passages
+  './js/areas/suez.js',    // Suez Canal convoys and transits
+  './js/canal.js',         // Suez Canal: the published sections over the grid
   './js/chart/geo.js',
   './js/chart/grid.js',
   './js/chart/s52.js',
