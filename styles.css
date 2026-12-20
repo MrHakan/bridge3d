@@ -7225,6 +7225,11 @@ html[data-daylight="night"] .vhf-ptt[aria-pressed="true"] { color: #0c0d0f; }
 #setup .cond-grid, #setup .drill-grid { grid-template-columns: repeat(auto-fill, minmax(min(206px, 100%), 1fr)); align-content: start; }
 .drill-grid[hidden] { display: none; }
 #setup .cond-grid > label { align-content: start; }
+/* Sea has five choices: two columns wherever there are four or more, or "Moderate" is cut to "Mod…". */
+#setup .cond-grid { container: cond / inline-size; }
+@container cond (min-width: 860px) {
+  #setup .cond-grid > [data-choice="sea"] { grid-column: span 2; }
+}
 .drill-grid { padding: 8px 9px 9px; border: 1px solid var(--sheet-sep); border-top: 0; border-radius: 0 0 3px 3px; }
 .drill-head { display: flex; align-items: flex-end; gap: 6px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--sheet-sep); }
 .drill-head .setup-sec-title { padding-bottom: 5px; }
@@ -9522,6 +9527,12 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
 .cel-drum { flex-wrap: wrap; align-items: center; gap: 3px; }
 .cel-drum button { padding: 1px 5px; font-size: 10.5px; }
 .cel-reading { flex: 1; min-width: 70px; text-align: center; font: 600 13px / 1 var(--mono, ui-monospace, monospace); }
+/* One line: the four steps down, the reading, the four steps up (it wrapped +1° alone onto a second line). */
+@media (min-width: 384px) {
+  .cel-drum { display: grid; grid-template-columns: repeat(4, auto) minmax(0, 1fr) repeat(4, auto); }
+  .cel-drum button { padding-inline: 3px; }
+  .cel-reading { min-width: 0; }
+}
 /* Sea trials (js/sea-trials.js): the order called, her track, the figures against the standards and her poster. */
 .trials-note { margin: 0; color: var(--muted); line-height: 1.35; }
 .trials-note:empty { display: none; }
@@ -9603,6 +9614,17 @@ html[data-daylight="night"] .fog-prog .mlight[data-lit] { background: #8a6a2e; c
 #sig-list li[data-right="false"] { color: var(--warning); }
 #sig-list .sig-marks { font-family: var(--mono); letter-spacing: 0.1em; }
 .fog-prog:has(.mlight[hidden]) .whistle-sig { grid-column: span 4; }
+/* The fog column narrows with the window (100 px inside at 1101, 138 at 1280, 149 at 1366): the four programme
+   buttons drop the letter spacing, then go two abreast, rather than clip ANCH and LAMP. */
+.fog-block { container: fog / inline-size; }
+@container fog (max-width: 160px) {
+  .fog-prog button { padding-inline: 1px; font-size: 9.5px; letter-spacing: 0; }
+}
+@container fog (max-width: 132px) {
+  .fog-prog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fog-prog button { font-size: 10px; letter-spacing: 0.03em; }
+  .fog-prog .whistle-sig, .fog-prog:has(.mlight[hidden]) .whistle-sig, .fog-prog .mlight { grid-column: span 2; }
+}
 #sig-heard { width: 100%; min-width: 0; }
 
 /* Parallel indexing (js/pindex.js): the master's question, the deviation said, and the legs done. */
