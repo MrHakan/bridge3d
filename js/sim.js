@@ -25,7 +25,8 @@ import { createMmg, mmgApplies } from './mmg.js';
 import { createAis, NAV_STATUS } from './ais.js';
 import { deepWaterArea, createDwr, DWR_OPTIONS } from './dwr.js';
 import { izmitArea, izmitPassageId, izmitBridgeTask } from './areas/izmit.js';
-import { suezArea, suezPassageId, suezBridgeTask, createCanalWatch, DUST_WEATHER } from './areas/suez.js';
+import { suezArea, suezPassageId, suezBridgeTask, createCanalWatch, DUST_WEATHER, CANAL_TARGET_GUIDE } from './areas/suez.js';
+import { TARGET_GUIDE } from './targets.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
@@ -577,12 +578,14 @@ export function createSession(area, opts = {}) {
       return { e: own.e, n: own.n, cog, sog };
     },
     /** What own ship's sensors report: AIS targets and radar tracks, dead-reckoned to now. */
-    aisTargets: () => ais.list(s.time, s.ownNow()),
+    /** The CPA/TCPA guide the target alarms use now: the canal's while she is inside the Suez Canal, else the exercise's. */
+    targetGuide: () => (s.canal?.state.inside ? CANAL_TARGET_GUIDE : TARGET_GUIDE),
+    aisTargets: () => ais.list(s.time, s.ownNow(), s.targetGuide()),
     /** Received and presented AIS targets at the last list, against the display's capacity. */
     aisLoad: ais.load,
-    tracks: () => tt.list(s.time, s.ownNow()),
+    tracks: () => tt.list(s.time, s.ownNow(), s.targetGuide()),
     /** AIS and radar tracks as one picture (associated pairs once). */
-    sensorTargets: () => fuseTargets(tt.list(s.time, s.ownNow()), ais.list(s.time, s.ownNow())),
+    sensorTargets: () => { const g = s.targetGuide(); return fuseTargets(tt.list(s.time, s.ownNow(), g), ais.list(s.time, s.ownNow(), g)); },
     /** Acquires the radar echo nearest (e, n) for tracking. */
     // On standby the last scan's echoes are gone from the screen: nothing can be acquired from them.
     acquire: (e, n, pickM) => (s.radarTx ? tt.acquire(e, n, s.time, pickM) : { error: 'Radar on standby: no echoes to acquire' }),
@@ -920,7 +923,7 @@ export function createSession(area, opts = {}) {
   // ── end Gulf of Izmit ──
   // ── Suez Canal: the El Qantara bridge for the briefing, and her transit against the canal's figures (js/areas/suez.js) ──
   s.suezBridge = area.id === 'suez' ? suezBridgeTask(area, air, o.passage) : null;
-  s.canal = area.id === 'suez' && !net ? createCanalWatch(area, { spec, draughtM: spec.T, air }) : null;
+  s.canal = area.id === 'suez' && !net ? createCanalWatch(area, { spec, draughtM: spec.T, air, at: own }) : null;
   if (s.canal && scenario.voyage?.dust) s.vis.label = 'Dust — about 2 nm';
   // ── end Suez Canal ──
 

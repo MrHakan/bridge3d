@@ -24,6 +24,7 @@
 import { KN, entity, makeShipSpec, setAt } from '../colreg/sim-core.js';
 import { canalAt, indexCanal } from '../canal.js';
 import { ROUTE_GUIDE } from '../route.js';
+import { TARGET_GUIDE } from '../targets.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -88,10 +89,20 @@ export const DUST_WEATHER = Object.freeze({ sea: 'rough', visibility: 'haze', wi
  * The exercise's own notes on what the chart does not carry, for the briefing. Labelled as the
  * exercise's where they are not the Rules'.
  */
+/**
+ * The target alarm's guide inside the canal, an exercise figure (not from the Rules): CPA 0.05 NM (some
+ * 90 m) within 3 min. In the canal the other convoy in its own channel (250 m and more off) and the
+ * ferries held at their landings pass well inside the open sea's 0.5 NM within 12 min by design, and
+ * would keep that alarm on through most of a transit; this one is left for a ship really closing on her
+ * (the ship ahead overtaken, a ferry crossing ahead). Her UKC guide is the exercise's own.
+ */
+export const CANAL_TARGET_GUIDE = Object.freeze({ ...TARGET_GUIDE, cpaNm: 0.05, tcpaMin: 3 });
+
 export const SUEZ_NOTES = Object.freeze([
   'Exercise note (not charted): the convoys keep 2,000 m between ships, the exercise\'s own figure; the Rules give no general spacing. Keep 1,500 to 2,800 m behind the ship ahead.',
   'Exercise note (not charted): the convoys pass each other only where the canal has two channels (the Ballah bypass, the 2015 channel and the lakes). In a single channel the other convoy waits for yours to clear it.',
-  'Pilotage is compulsory in the canal (Rules of Navigation, Art. 6); she carries mooring boats, each manned by three men (Art. 20). In this exercise the pilot\'s advice is yours to give.'
+  'Pilotage is compulsory in the canal (Rules of Navigation, Art. 6); she carries mooring boats, each manned by three men (Art. 20). In this exercise the pilot\'s advice is yours to give.',
+  `Exercise note (not charted): in the canal and its lakes the target alarm's guide is CPA ${CANAL_TARGET_GUIDE.cpaNm} NM within ${CANAL_TARGET_GUIDE.tcpaMin} min, as the other convoy in its own channel and the ferries held at their landings pass well inside ${TARGET_GUIDE.cpaNm} NM; at sea off either end it is ${TARGET_GUIDE.cpaNm} NM within ${TARGET_GUIDE.tcpaMin} min again.`
 ]);
 
 /** Her speed limit in the canal (km/h), Art. 54: by her type, and for a tanker or bulk carrier her draught (m). */
@@ -659,14 +670,14 @@ export function suezArea(area, id) {
  * under the El Qantara bridge. Only once she is in the canal's water; the distance to the ship ahead
  * once she is on her convoy's route. Allocates nothing per step.
  */
-export function createCanalWatch(area, { spec, draughtM, air }) {
+export function createCanalWatch(area, { spec, draughtM, air, at = null }) {
   const sc = area.scenario;
   const routes = sc.canalRoutes, path = sc.canalPath;
   const limitKmh = canalSpeedKmh(spec, draughtM);
   const bridge = canalBridge(area);
   const st = {
     limitKmh, air, bridge: bridge ? { name: bridge.name, clearance: bridge.clearance } : null,
-    passesBridge: passesBridge(area, sc.voyageId), inCanal: false,
+    passesBridge: passesBridge(area, sc.voyageId), inCanal: false, inside: false,
     maxKmh: -Infinity, maxKmhAt: null,
     minGap: Infinity, minGapAt: null, maxGap: -Infinity, maxGapAt: null,
     maxOff: -Infinity, maxOffAt: null, offReach: null,
@@ -678,13 +689,24 @@ export function createCanalWatch(area, { spec, draughtM, air }) {
   const here = {}, near = {}, ca = {};
   let bridgeSide = 0;
   const bridgeLine = bridge?.towers?.length === 2 ? bridge.towers : null;
+  // The canal between its banked ends (Port Said to Port Tewfik, the lakes between them included): in
+  // there, or in an approach channel's water, she is in the canal for the target alarm's guide; at sea
+  // off either end (the anchorages, Port Said roads, the Gulf of Suez) she is not.
+  let nLo = Infinity, nHi = -Infinity;
+  for (const r of routes.index.reaches) {
+    if (!r.banks) continue;
+    for (let k = 1; k < r.line.length; k += 2) { nLo = Math.min(nLo, r.line[k]); nHi = Math.max(nHi, r.line[k]); }
+  }
+  const inCanal = (e, n) => canalAt(routes.index, e, n, ca).depth > 0 || (n > nLo && n < nHi);
+  // Where she starts (`at`), so the guide is right from the first look, before the first step.
+  if (at) st.inside = inCanal(at.e, at.n);
   return {
     state: st,
     step(dt, own, ships, t, ukc) {
       clock += dt;
       if (clock < 1) return;
       clock = 0;
-      canalAt(routes.index, own.e, own.n, ca);
+      st.inside = inCanal(own.e, own.n);
       const inside = ca.depth > 0;
       if (inside) st.inCanal = true;
       // A minute's mean speed over the ground, from positions every 5 s.
