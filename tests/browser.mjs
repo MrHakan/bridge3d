@@ -4936,6 +4936,56 @@ try {
     await page.evaluate(() => localStorage.removeItem('bridge3d.panes'));
   });
 
+  await step('bridge emergencies: detector, muster and CO₂ interlock, flooding and the watertight doors', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const press = (id) => page.click(`#emergency [data-em="${id}"]`);
+    const advance = (seconds) => page.evaluate((n) => {
+      const s = bridge3d.session, end = s.time + n;
+      s.paused = true;
+      while (!s.result && s.time < end) s.step();
+    }, seconds);
+    for (const [mode, light] of [['fire', 'day'], ['fire', 'night'], ['flooding', 'day'], ['flooding', 'night']]) {
+      await open(page, `${srv.url}?area=istanbul&layout=bridge&seed=9&fx=lite&sound=off&voice=off&emergency=${mode}&daylight=${light}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+      await advance(6);
+      await page.waitForSelector('#emergency [data-em="ack"]:enabled', { timeout: T(10000) });
+      await press('silence'); await press('ack'); await press('master');
+      assert.match(await page.textContent('#em-state'), /ACK/);
+      if (mode === 'fire') {
+        await press('patrol'); await advance(9);
+        await page.waitForFunction(() => document.querySelector('#em-reply').textContent.includes('beyond control'));
+      } else { await press('close'); await press('sound'); }
+      await press('alarm'); await press('muster'); await advance(30);
+      if (mode === 'fire') {
+        await press('fans'); await press('dampers'); await press('pump');
+        assert.equal(await page.isEnabled('[data-em="release"]'), false);
+      } else {
+        await press('patch');
+        assert.match(await page.textContent('#em-list'), /STBD/);
+        assert.match(await page.textContent('#em-wt'), /All shut/);
+      }
+      await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+      await shot(page, `emergency-${mode}-${light}.png`);
+      if (mode === 'flooding' && light === 'day') {
+        await press('radio');
+        assert.equal(await page.isVisible('#dsc'), true);
+        assert.equal(await page.isVisible('#emergency'), false);
+      }
+      if (mode === 'fire' && light === 'day') {
+        await advance(20); await press('count'); await press('doors'); await press('isolate'); await press('arm');
+        assert.equal(await page.isEnabled('[data-em="release"]'), false);
+        await advance(21); await press('release');
+        assert.equal(await page.evaluate(() => bridge3d.session.own.engine), 0);
+        await page.click('#btn-debrief'); await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="em-release"]', 'data-pass'), 'true');
+        await page.keyboard.press('Escape');
+      }
+    }
+    await page.setViewportSize(size);
+  });
+
   group = 4;
   await step('Sandettie DW: a CBD tanker, a crossing and its debrief from a link', async () => {
     await open(page, `${srv.url}?area=dover&dwr=drill&seed=3&no3d=1&layout=bridge`);

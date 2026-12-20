@@ -1174,6 +1174,37 @@ gets the steering gear's controls under the helm.
 The debrief grades the runs, the controls, the call and whether the report
 matches the gear. The slow pump's figure is this exercise's.
 
+## Fire and flooding
+
+Choose **Emergency** in solo setup. Call the master, sound the general alarm
+(seven short blasts and one long on the whistle and bells), muster and check
+the count. **Silence** quiets the bridge alarms, not the general alarm.
+
+- **Fire** (`&emergency=fire`). The galley circuit has a fault. The engine room
+  detector is in alarm. Call the patrol. Stop the fans, shut the dampers and
+  fire doors, start the emergency fire pump and cut the oil. She loses her
+  engine. No fixed CO₂ until the space is clear and sealed, all hands accounted
+  for and the master gives the order. Keep her sealed afterwards.
+- **Flooding** (`&emergency=flooding`). Contact forward to starboard. Shut the
+  watertight doors and sound both wing spaces. Water already through stays
+  there. Watch the list, trim, GM and net UKC. Have the hole patched before
+  shifting ballast to port. There may not be enough to bring her upright.
+
+Use **VHF DSC** at the GMDSS station (6). In this exercise, make an all-ships
+urgency call for flooding held in check. An oil fire beyond control or water
+still spreading aft after a minute calls for immediate help: send distress
+with the nature selected, then MAYDAY on 16. The debrief checks the order
+and times against the exercise guide, not statutory time limits.
+
+The signal follows LSA Code 7.2.1.1. The CO₂ precautions draw on MCA guidance
+for fishing and small vessels (MGN 354 (M+F), 2.4–2.6). Flow through the hole
+follows ITTC 7.5-02-07-04.4, eq. (5). Each sounding gives added weight and a
+free surface (Derrett and Barrass, *Ship Stability for Masters and Mates*,
+6th ed., chapters 2, 12, 14, 16 and 21).
+These are small-angle estimates for the drill, not a damage stability booklet.
+
+![Engine room alarm, patrol report and muster on the bridge](docs/readme/emergency-fire.webp)
+
 ## Emergency steering drill
 
 SOLAS V/26.4 asks for an emergency steering drill at least once every three
@@ -2020,6 +2051,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
 19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
     Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
+    Bridge emergencies: an engine room fire and flooding after contact.
 
 ## License
 

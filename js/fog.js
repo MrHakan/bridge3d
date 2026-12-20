@@ -666,7 +666,7 @@ export function createFogSound() {
     }
   }
   /**
-   * @param {{pattern:string, rel?:number, range?:number, audible?:number, hz?:number, own?:boolean}} snd
+   * @param {{pattern:string, bells?:boolean, rel?:number, range?:number, audible?:number, hz?:number, own?:boolean}} snd
    * @param {number} [delay] seconds from now
    */
   function play(snd, delay = 0) {
@@ -678,7 +678,11 @@ export function createFogSound() {
     for (const p of timeline(snd.pattern)) {
       if (p.kind === 'B') strokes(dest, at0 + p.at, p.len, 1900, 0.16, 0.35);
       else if (p.kind === 'G') strokes(dest, at0 + p.at, p.len, 330, 0.7, 1.4);
-      else blast(dest, at0 + p.at, p.len, hz);
+      else {
+        blast(dest, at0 + p.at, p.len, hz);
+        // General emergency: the electric bells ring for the length of each blast.
+        if (snd.bells) strokes(dest, at0 + p.at, p.len, 1900, 0.16, 0.35);
+      }
     }
   }
   return { unlock, play, get running() { return ctx?.state === 'running'; } };

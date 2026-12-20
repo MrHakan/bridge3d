@@ -84,6 +84,9 @@ export const CHOICE_ICONS = Object.freeze({
   // Celestial navigation: the sextant's arc and index arm under the sun, or under three stars.
   'celestial:sun': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><circle cx="12" cy="5" r="2.5"/><path d="M12 0.5v1M16.5 5h-1M8.5 5h-1"/>',
   'celestial:stars': '<path d="M5 21a10 10 0 0 1 14 0"/><path d="M12 10l-4 11M12 10l5 9"/><path d="M5 3v3M3.5 4.5h3M12 1v3M10.5 2.5h3M19 4v3M17.5 5.5h3"/>',
+  // Fire and flooding.
+  'emergency:fire': '<path d="M11 2c3 7-6 7-3 12l-4-3c-2 7 3 11 8 11 8 0 11-8 5-15l-1 5c0-5-2-8-5-10zM10 21q-2-3 2-7 4 4 2 7"/>',
+  'emergency:flooding': '<path d="M3 6h18l-3 8H6zM12 6v7M2 17q3-3 6 0t6 0 6 0M2 21q3-3 6 0t6 0 6 0"/>',
   // Sea trials: a ship's track round a turning circle from a straight approach.
   'trials:on': '<path d="M12 21v-7a5 5 0 1 1 5 5h-2"/><path d="M15 17l-2 2 2 2"/><circle class="f" cx="12" cy="21" r="1"/>',
   'satc:drill': '<path d="M5.5 15.5a7 7 0 0 1 9.9-9.9z"/><path d="M10.5 10.5l4-4"/><circle class="f" cx="15.5" cy="5.5" r="1.3"/><path d="M8 18.5l2.5-3M5 20h7"/>',

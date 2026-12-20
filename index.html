@@ -698,6 +698,49 @@
     </div>
   </section>
 
+  <!-- Fire detection and damage control (js/emergency.js). -->
+  <section id="emergency" class="task-panel" aria-label="Emergency drill" hidden>
+    <header class="task-head">
+      <h3 id="em-title">Emergency</h3><output id="em-state"></output>
+      <button type="button" data-em="fold" aria-controls="em-body" aria-expanded="true">Fold</button>
+    </header>
+    <div class="task-body" id="em-body">
+      <div id="em-zones" class="em-board">
+        <span>Detector zone</span><span>Alarm</span><span>Fault</span>
+        <b>Engine room</b><output id="em-detector">—</output><span>—</span>
+        <b>Accommodation decks</b><span>—</span><span>—</span>
+        <b>Galley</b><span>—</span><output id="em-loop">—</output>
+        <b>Cargo hold</b><span>—</span><span>—</span>
+      </div>
+      <div id="em-damage" class="em-board" hidden>
+        <span>Starboard wing</span><span>Ingress</span><span>Water</span>
+        <b id="em-hole"></b><output id="em-flow"></output><output id="em-water"></output>
+        <span>Draught F / A</span><span>Trim</span><span>Net UKC</span>
+        <output id="em-drafts"></output><output id="em-trim"></output><output id="em-ukc"></output>
+        <span>List</span><span>GM fluid</span><span>FSC</span>
+        <output id="em-list"></output><output id="em-gm"></output><output id="em-fsc"></output>
+      </div>
+      <div class="task-row"><button data-em="silence">Silence</button><button data-em="ack">Acknowledge</button><button data-em="master">Call master</button></div>
+      <div class="task-row"><button data-em="patrol">Call patrol</button><button data-em="alarm">General alarm</button><button data-em="stop" hidden>Stop alarm</button><button data-em="muster">Muster</button></div>
+      <output id="em-signal" hidden>Whistle and bells · • • • • • • • —</output>
+      <div id="em-news" aria-live="polite"><div id="em-reply"></div><div id="em-report"></div></div>
+      <div class="task-row"><output id="em-parties"></output><button data-em="count">Confirm count</button></div>
+      <div id="em-fire" class="task-body">
+        <strong>Engine room · fire control</strong>
+        <div class="task-row"><button data-em="fans">Stop fans</button><button data-em="dampers">Shut dampers</button><button data-em="doors">Shut fire doors</button></div>
+        <div class="task-row"><button data-em="pump">Emergency fire pump</button><button data-em="isolate">Cut oil / stop machinery</button></div>
+        <output id="em-lock"></output>
+        <div class="task-row"><button data-em="arm">Select engine room / warn</button><button data-em="release">Release CO₂</button></div>
+      </div>
+      <div id="em-flood" class="task-body" hidden>
+        <strong id="em-wt">Watertight doors</strong>
+        <div class="task-row"><button data-em="close">Shut all doors</button><button data-em="sound">Sound spaces</button><button data-em="patch">Order patch</button></div>
+        <div class="task-row"><button data-em="transfer">Transfer to port</button><output id="em-ballast"></output></div>
+      </div>
+      <div class="task-row"><button data-em="radio">VHF DSC · 6</button><output id="em-radio"></output></div>
+    </div>
+  </section>
+
   <!-- Celestial navigation (js/celestial-drill.js): the sextant, the sights worked from the DR, the fix. -->
   <section id="celestial" class="task-panel" aria-label="Celestial navigation" hidden>
     <header class="task-head">
@@ -1072,6 +1115,7 @@
         <div class="setup-choice" data-solo data-choice="compass"><span class="setup-choice-label">Compass error</span><select name="compass"></select></div>
         <div class="setup-choice" data-solo data-heavy-only data-choice="heavyweather"><span class="setup-choice-label">Heavy weather</span><select name="heavyweather"></select></div>
         <div class="setup-choice" data-solo data-ocean-only data-choice="celestial"><span class="setup-choice-label">Celestial navigation</span><select name="celestial"></select></div>
+        <div class="setup-choice" data-solo data-choice="emergency"><span class="setup-choice-label">Emergency</span><select name="emergency"></select></div>
         <div class="setup-choice" data-solo data-cyclone-only data-choice="cyclone" hidden><span class="setup-choice-label">Tropical cyclone</span><select name="cyclone"></select></div>
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
