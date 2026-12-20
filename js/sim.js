@@ -39,6 +39,8 @@ import { createSeaTrials, steadyAhead, TRIALS_GUIDE } from './sea-trials.js';
 import { createEmergencySteering } from './emergency-steering.js';
 import { createIdentifyDrill, identifyMix } from './identify.js';
 import { createSignalLog, straitBends, SIGNALS_AREAS, SIGNALS_GUIDE } from './signals.js';
+// Parallel indexing (js/pindex.js): the passage plan's index lines kept on the radar with the GNSS lost.
+import { createPindexDrill, indexReferences, PINDEX_DRILL_AREAS } from './pindex.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { createBankWatch } from './bank.js';
 import { createEncounterLog, trackEncounters, recordCollision, overtakingView } from './colreg/debrief.js';
@@ -320,6 +322,10 @@ export function createSession(area, opts = {}) {
   // run's one drill panel (not with the compass error, the sea trials, celestial navigation, emergency steering,
   // the handover or identify).
   const signalsDrill = freePanel && o.signals === 'drill' && SIGNALS_AREAS.includes(area.id) && !!scenario.axis && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill;
+  // Parallel indexing (js/pindex.js): solo, under way on a strait passage's plan; its panel is the run's one
+  // drill panel (not with the steering gear test, the compass error, the sea trials, celestial navigation,
+  // emergency steering, the handover or Identify).
+  const pindexDrill = freePanel && o.pindex === 'drill' && PINDEX_DRILL_AREAS.includes(area.id) && !berthFrom && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill && !identifyDrill && !signalsDrill;
   const start = net?.start ? (net.frame?.in(net.start) ?? net.start) : berthFrom ?? scenario.start(spec);
   const own = createOwnShip(spec, heavyweatherDrill ? { ...start, telegraph: 4 } : steerDrill || cyclone ? { ...start, telegraph: 0 } : trialsDrill ? { ...start, telegraph: TRIALS_GUIDE.ahead } : heli ? { ...start, telegraph: 2 } : handover.start(start));
   own.id = -1;
@@ -701,6 +707,16 @@ export function createSession(area, opts = {}) {
   s.emsteer = createEmergencySteering({ drill: emsteerDrill, rng: mulberry32((seed ^ 0xe5e7e) >>> 0), utc0: s.utc0, record: s.familiarise ? null : s.record });
   // Identifying the vessels in sight: the rules database's lights and shapes come with `useEntries` (the page's).
   s.identify = createIdentifyDrill({ on: identifyDrill, night: o.daylight === 'night', record: s.familiarise ? null : s.record });
+  // Parallel indexing: the lane's passage plan (the ECDIS's, which the page gives the drill as it changes) and
+  // its index lines; the GNSS lost from the start, the ECDIS on dead reckoning from where she is.
+  s.pindex = createPindexDrill({
+    on: pindexDrill, route: pindexDrill ? laneRoute(area, own, { direction: scenario.routeDirection ?? 'north' }) : null,
+    refs: pindexDrill ? indexReferences(area.chart) : [], record: s.record
+  });
+  if (s.pindex.on) {
+    s.faults.inject('gnssLost');
+    s.onRebase.push((T) => s.pindex.rebase(T));
+  }
   // In the Mediterranean basin its EGC traffic is her waters': their MRCC, and positions at sea near her.
   const basinEgc = area.id === 'med' ? (() => {
     const near = (k) => { const p = seaPositionNear(area, scenario, own, seed ^ k); return p ? [p.lat, p.lon] : [lat0, lon0]; };
@@ -944,6 +960,7 @@ export function createSession(area, opts = {}) {
     if (own.entryId !== entry) own.entryId = entry;
     traffic.step(dt, own, overtakingView(s.encounters));
     if (s.identify.on) s.identify.step(s.time + dt, s);
+    if (s.pindex.on) s.pindex.step(s.time + dt, s);
     s.dwr?.step(dt, own, s.time + dt);
     agents?.step(fleetT0 + s.time + dt, own, traffic, dt);
     // A ship that joined in this step has no earlier pose; she is drawn where she is.

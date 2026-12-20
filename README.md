@@ -592,6 +592,7 @@ spoofed GNSS fix moves them with it).
 | No-go area | **NO-GO**: click the corners, then the first corner again (or Enter). | Inside: warning. On the look-ahead along COG: caution. A planned corridor into one fails CHECK ROUTE. |
 | Abort point | **ABORT**: click the track. | Within 0.5 NM: caution. Passing it is noted in the record. |
 | Clearing bearing | **CLR BRG**: click a light, then a point on the line beside the danger. NMT or NLT is set from the side the track is on. | Bearing the light on the danger side: warning. |
+| Parallel index line | **PI**: click a light, a beacon or a headland's edge abeam of a leg. The line runs parallel to the leg at the reference's cross-index range, with the wheel-over mark for the turn at the leg's end. | On the radar with **PLAN** (see [Parallel indexing](#parallel-indexing)). |
 
 - **AUTO** (a switch, on by default) draws them from the route and the safety
   contour, again whenever either changes:
@@ -1051,6 +1052,45 @@ debrief, with the signals heard and understood (guide: 75% right).
 
 Sources: COLREG 1972 as amended, Rules 9, 32, 34 and Annex I section 12 (the manoeuvring light). The
 ranges, angles and times the exercise looks at are its own guide, not COLREG, SOLAS or IMO numbers.
+
+## Parallel indexing
+
+A fixed echo runs across the PPI parallel to her ground track. An index line drawn at the planning stage
+runs parallel to the leg at the **cross-index range** (CIR), the reference's distance off the planned track
+abeam. While the echo runs along its line she is on her track; inside or outside it, she is set off by that
+much. A wheel-over mark on the line, where the echo stands when she is at the wheel-over position, says
+when to put the wheel over. This works with or without the GNSS.
+
+![The radar on PLAN in the Istanbul Strait: the first leg's index line through the coast at Ahırkapı and the next leg's, the wheel-over marks across them, and the master asking for the cross-index deviation](docs/readme/parallel-index.webp)
+
+- **In the plan.** On the strait passages (Istanbul, Çanakkale, Gibraltar, Dover, Singapore) the ECDIS's
+  **AUTO** Mariner's objects draw a line for each leg. The reference is the nearest good one abeam: a
+  charted light, a fixed beacon or a racon, never a buoy. It must lie 0.2 to 3 NM off the track, and one
+  near the wheel-over is preferred. Each line is listed as `PI1 Ahırkapı Feneri 002° CIR 0.53 NM P` and
+  drawn on the chart: the line, a ring on the reference, its CIR across to the track and **WO** across
+  the line. **PI** under Mariner's objects adds a line by hand. The lines follow the route when it is
+  edited.
+- **On the radar.** **PI**, then **PLAN**, puts the plan's lines for the present leg on the radar's index
+  lines, then the next leg's, each with its wheel-over mark as a bar across it. At each wheel-over
+  position they step on to the next leg. The references paint as point echoes. **PLAN** off leaves the
+  lines to set by hand, as before.
+- **The drill.** Choose **Parallel indexing: Drill** in the setup (or `&pindex=drill` in a link; solo, in
+  the Istanbul, Çanakkale or Singapore Strait; not with another drill's panel). The GNSS is lost from the
+  start and the ECDIS is on dead reckoning. Put the lines up before each leg begins and keep each echo on
+  its line. Put the wheel over as the echo reaches its mark. Every five minutes or so the master asks for
+  the cross-index deviation: say it in the panel, how far and to which side (0.05 NM either way is right).
+  The debrief has rows for:
+  - her largest cross-track error by the index, against each leg's limit;
+  - the time she was more than 0.05 NM off the line (guide: under 10% of the time on the legs);
+  - each wheel-over within 0.1 NM of the planned position;
+  - each leg's lines on the radar before it began;
+  - the deviations said.
+
+The numbers are this simulator's guides (`PINDEX_GUIDE` in `js/pindex.js`), not IMO values. Position
+fixing by bearings and ranges is not part of this drill. Sources: the UK MCA's MGN 379 (M+F) Amendment 1,
+§3.8 and §3.8.1 (index lines pre-set and called up leg by leg; the cross-index range); The Nautical
+Institute, *The Navigator*, June 2021, "Parallel Indexing and Lines of Position" (the wheel-over mark);
+IMO A.893(21), annex section 3 (course alteration points and the method of position fixing in the plan).
 
 ## Sea trials
 
@@ -1951,7 +1991,7 @@ could be measured. Two guards hold the line where a GPU is not on hand:
 16. **M16** — From a watchkeeper's notes: the echo sounder and its setup drill, the chart start screen, the GMDSS station (Inmarsat-C, NAVTEX, VHF DSC), VTS reports and a ship constrained by her draught in the Sandettie deep-water route with four scripted crossings.
 17. **M17** — Berths: quays with bollards and dredged water, fenders, tugs and the bow thruster, a berthing drill, a trainee's tug on another ship's line in multiplayer, and the quay, the tugs, their lines and their wash in 3D.
 18. **M18** — Search and rescue (IAMSAR): the search objects and their drift, SART and AIS-SART on the radar and ECDIS, the ECDIS search planner, the drill and its debrief, on-scene coordination in multiplayer, and the life raft, the person in the water, their lights, flares and sea dye in 3D; and a helicopter MEDEVAC by winch (IAMSAR Vol. III), from the rendezvous call to the stretcher aboard, with the helicopter, its wire and the winching area in 3D.
-19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
+19. **M19** — Watchkeeping duties: the radar's acquisition zones, the steering gear test before departure (SOLAS V/26), taking over the watch (STCW A-VIII/2) and the compass error by the sun's azimuth, with the sun in 3D where it stands; the manoeuvring and warning signals between vessels in sight (Rule 34), heard from the traffic and given by her, with the manoeuvring light in 3D and a drill in the Bosphorus; parallel indexing, planned with the passage and kept on the radar; and a tropical cyclone watch on the open ocean (the glass, the warnings, the semicircle, the 1-2-3 plot and the avoiding action).
     Heavy weather: handling her in a storm, the master's course and speed plot and a drill on the open sea.
 
 ## License

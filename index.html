@@ -224,6 +224,8 @@
           <button type="button" data-radar="pileg" title="Parallel to the route's present leg (Shift: the next leg)">LEG</button>
           <button type="button" data-radar="piset" aria-pressed="false" title="Then click an echo, a headland's edge say: the line runs through it">SET</button>
           <button type="button" data-radar="piclr" title="Clear this line">CLR</button>
+          <!-- Parallel indexing (js/pindex.js): the passage plan's index lines, called up leg by leg. -->
+          <button type="button" data-radar="piplan" aria-pressed="false" title="The passage plan's index lines (ECDIS, Mariner's objects) for this leg and the next, each with its wheel-over mark; stepped on to the next leg at each wheel-over position">PLAN</button>
         </span>
         <div class="rctl-tune" role="group" aria-label="Receiver tuning">
           <label class="rctl-slider"><span>GAIN</span><input type="range" name="gain" min="0" max="100" step="1"></label>
@@ -866,6 +868,32 @@
       <ol id="sig-list" class="compass-list"></ol>
     </div>
   </section>
+
+  <!-- Parallel indexing (js/pindex.js): the GNSS lost, the plan's index lines kept on the radar, the wheel put
+       over at each mark, and the cross-index deviation said when the master asks. -->
+  <section id="pindex" class="task-panel" aria-label="Parallel indexing" hidden>
+    <header class="task-head">
+      <h3>Parallel indexing</h3>
+      <output id="pix-leg" class="cel-utc" title="The leg she is on"></output>
+      <button type="button" data-pindex="fold" aria-expanded="true" aria-controls="pix-body" title="Fold the panel away to see what is under it, and open it again">Fold</button>
+    </header>
+    <div id="pix-body" class="task-body">
+      <p id="pix-now" class="compass-now" aria-live="polite"></p>
+      <div id="pix-ask" class="id-ask" hidden>
+        <p id="pix-q" class="compass-now"></p>
+        <div class="task-row">
+          <label class="compass-field">Off the track <input id="pix-nm" type="number" min="0" max="5" step="0.01" inputmode="decimal" aria-label="How far off the track, by the index (NM)"> NM</label>
+        </div>
+        <div class="task-row pix-side">
+          <button type="button" data-pindex="port" title="She is to port of the track">To port</button>
+          <button type="button" data-pindex="on" title="The echo is on its line">On track</button>
+          <button type="button" data-pindex="stbd" title="She is to starboard of the track">To starboard</button>
+        </div>
+      </div>
+      <p id="pix-said" class="id-said" aria-live="polite"></p>
+      <ol id="pix-list" class="compass-list"></ol>
+    </div>
+  </section>
   <section id="sounder" class="sounder" aria-label="Echo sounder" data-dim="day" hidden>
     <header class="snd-head">
       <h3>Echo sounder</h3>
@@ -1046,6 +1074,8 @@
         <div class="setup-choice" data-solo data-choice="trials"><span class="setup-choice-label">Sea trials</span><select name="trials"></select></div>
         <div class="setup-choice" data-solo data-choice="identify"><span class="setup-choice-label">Identify</span><select name="identify"></select></div>
         <div class="setup-choice" data-solo data-strait-only data-choice="signals"><span class="setup-choice-label">Signals</span><select name="signals"></select></div>
+        <!-- Parallel indexing (js/pindex.js): on the strait passages. -->
+        <div class="setup-choice" data-solo data-pindex-only data-choice="pindex"><span class="setup-choice-label">Parallel indexing</span><select name="pindex"></select></div>
         <div class="setup-choice" data-solo data-choice="satc"><span class="setup-choice-label">Inmarsat-C</span><select name="satc"></select></div>
         <div class="setup-choice" data-solo data-choice="navtex"><span class="setup-choice-label">NAVTEX</span><select name="navtex"></select></div>
         <div class="setup-choice" data-solo data-choice="dsc"><span class="setup-choice-label">VHF DSC</span><select name="dsc"></select></div>

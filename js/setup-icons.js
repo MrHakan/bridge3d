@@ -90,5 +90,7 @@ export const CHOICE_ICONS = Object.freeze({
   // Identifying the vessels seen: binoculars, and two lights in a vertical line over them.
   'identify:on': '<circle cx="7" cy="16" r="3.5"/><circle cx="17" cy="16" r="3.5"/><path d="M10.5 16h3M5 12.5l1.5-4h3l.5 4M19 12.5l-1.5-4h-3l-.5 4"/><circle class="f" cx="12" cy="3" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/>',
   // Manoeuvring and warning signals: a whistle on its mast, its blasts going out (prolonged, short).
-  'signals:drill': '<path d="M12 21V11"/><path d="M9 11h6l-1-3h-4z"/><path d="M17 6h4M17 9.5h2M3 6h4M5 9.5h2"/>'
+  'signals:drill': '<path d="M12 21V11"/><path d="M9 11h6l-1-3h-4z"/><path d="M17 6h4M17 9.5h2M3 6h4M5 9.5h2"/>',
+  // Parallel indexing (js/pindex.js): the PPI's ring, an echo on a dashed index line, the wheel-over bar.
+  'pindex:drill': '<circle cx="12" cy="12" r="9"/><path d="M15.5 3.8v16.4" stroke-dasharray="2 1.6"/><path d="M13.3 8h4.4"/><circle class="f" cx="15.5" cy="14" r="1.4"/><circle class="f" cx="12" cy="12" r=".9"/>'
 });

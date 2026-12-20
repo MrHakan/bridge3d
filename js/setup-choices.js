@@ -32,7 +32,9 @@ export const SHORT = Object.freeze({
   'dsc:receive': 'Distress', 'dsc:false': 'False', 'dsc:position': 'No fix',
   'vts:reports': 'Reports',
   'identify:on': 'Identify',
-  'signals:drill': 'Drill'
+  'signals:drill': 'Drill',
+  // Parallel indexing (js/pindex.js).
+  'pindex:drill': 'Drill'
 });
 
 /**

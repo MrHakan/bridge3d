@@ -75,6 +75,8 @@ import { TRIALS_DRILLS, TRIALS, IMO_STANDARDS, trialChecks, trialPassed, trialsP
 import { EMSTEER_DRILLS, phoneLine } from './emergency-steering.js';
 import { IDENTIFY_DRILLS, IDENTITIES, ASPECTS, SOUND_ANSWERS, IDENTIFY_GUIDE, lightsWords, shapesWords } from './identify.js';
 import { SIGNALS_DRILLS, SIGNALS_AREAS, SIGNAL_MEANINGS, SIGNALS_GUIDE } from './signals.js';
+// Parallel indexing (js/pindex.js): the plan's index lines on the radar leg by leg, and the drill's panel.
+import { PINDEX_DRILLS, PINDEX_DRILL_AREAS, radarPlan, legAt, linesOf, lineWords, woWords } from './pindex.js';
 import { createSounderPanel } from './sounder-panel.js';
 import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
@@ -287,6 +289,8 @@ function buildSetup() {
   f.elements.emsteer.innerHTML = Object.entries(EMSTEER_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.identify.innerHTML = Object.entries(IDENTIFY_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.signals.innerHTML = Object.entries(SIGNALS_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  // Parallel indexing (js/pindex.js).
+  f.elements.pindex.innerHTML = Object.entries(PINDEX_DRILLS).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
   f.elements.drill.innerHTML = IMAZU_CASE_NUMBERS.map((n) => `<option value="${n}">${esc(imazuLabel(n))}</option>`).join('');
   f.elements.voyage.innerHTML = MED_VOYAGES.map((v) => `<option value="${v.id}">${esc(v.label)}</option>`).join('');
   f.elements.net.innerHTML = Object.entries(NET_MODES).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
@@ -339,6 +343,8 @@ function buildSetup() {
     $('[data-heavy-only]', f).hidden = play !== 'solo' || !['ocean', 'med'].includes(f.elements.area.value);
     // The signals drill in a narrow strait (js/signals.js).
     $('[data-strait-only]', f).hidden = play !== 'solo' || !SIGNALS_AREAS.includes(f.elements.area.value);
+    // Parallel indexing (js/pindex.js): on the strait passages whose plans index every leg.
+    $('[data-pindex-only]', f).hidden = play !== 'solo' || !PINDEX_DRILL_AREAS.includes(f.elements.area.value);
     f.elements.room.required = play === 'join';
     // A hidden field is still validated: one with a bad value would block Start without a word.
     f.elements.room.disabled = play !== 'join';
@@ -438,6 +444,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     identify: opts.identify,
     cyclone: opts.cyclone,
     signals: opts.signals,
+    // Parallel indexing (js/pindex.js): only where the drill runs (the choice is left on when she changes area).
+    pindex: PINDEX_DRILL_AREAS.includes(area.id) ? opts.pindex : 'off',
     familiarise: !!opts.familiarise && !net, net,
     // The fishing fleet's craft shown at once (js/fleet-agents.js): fewer on a phone, fewest in a test browser.
     fleetCap: navigator.webdriver ? AGENT_GUIDE.caps.ci : matchMedia('(pointer: coarse)').matches ? AGENT_GUIDE.caps.phone : AGENT_GUIDE.caps.desktop
@@ -471,6 +479,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   startEmsteer(session);
   startIdentify(session);
   startSignals(session);
+  startPindex(session);
   sounderPanel(!!session.sounder?.drill);
   // The GMDSS station waits behind its layout button (6); the drill's brief sends her there.
   app.satcPanel.setSatC(session.satc);
@@ -1202,6 +1211,25 @@ function bindConning() {
       $('#id-means').value = '';
     }
     paintIdentify(s);
+  });
+  // Parallel indexing (js/pindex.js): the cross-index deviation said to the master, by the index.
+  $('#pindex').addEventListener('click', (ev) => {
+    const s = app.session, d = s?.pindex, b = ev.target.closest('[data-pindex]');
+    if (!b || !d?.on) return;
+    const what = b.dataset.pindex;
+    if (what === 'fold') {
+      const open = $('#pix-body').hidden;
+      $('#pix-body').hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      b.textContent = open ? 'Fold' : 'Open';
+      return;
+    }
+    if (s.result || !['port', 'on', 'stbd'].includes(what)) return;
+    const r = d.callOut(s.time, s.own, $('#pix-nm').value === '' ? NaN : Number($('#pix-nm').value), what);
+    const el = $('#pix-said');
+    el.textContent = r.why;
+    if (r.call) { el.dataset.right = String(r.call.ok); $('#pix-nm').value = ''; } else delete el.dataset.right;
+    paintPindex(s);
   });
   // Taking over the watch: a check done, a query to the second officer, the watch taken over.
   $('#handover').addEventListener('change', (ev) => {
@@ -2237,18 +2265,20 @@ function bindRadar() {
       case 'pi': {
         s.pi.on = !s.pi.on;
         if (!s.pi.on) s.pi.set = false;
-        else if (!s.pi.lines.some((l) => l.on)) Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(false), offset: 0 });
+        else if (!s.pi.lines.some((l) => l.on)) Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(false), offset: 0, mark: null });
         break;
       }
       case 'pisel': s.pi.sel = (s.pi.sel + 1) % PI_LINES; break;
-      case 'pileg': Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(ev.shiftKey) }); break;
+      case 'pileg': Object.assign(s.pi.lines[s.pi.sel], { on: true, bearing: piLegBearing(ev.shiftKey), mark: null }); break;
       case 'piset': s.pi.set = !s.pi.set; if (s.pi.set) { s.acq = false; s.az.set = 0; } break;
+      // Parallel indexing (js/pindex.js): the passage plan's lines, leg by leg.
+      case 'piplan': piPlanToggle(); break;
       // Acquisition zones: the panel, the zone, SET (two clicks on the PPI) and CLR.
       case 'az': s.az.on = !s.az.on; s.az.set = 0; break;
       case 'azsel': s.az.sel = (s.az.sel + 1) % ZONES; s.az.set = 0; break;
       case 'azset': s.az.set = s.az.set ? 0 : 1; s.az.first = null; if (s.az.set) { s.acq = false; s.pi.set = false; } break;
       case 'azclr': app.session?.tt.setZone(s.az.sel, { on: false }); s.az.set = 0; break;
-      case 'piclr': Object.assign(s.pi.lines[s.pi.sel], { on: false, bearing: 0, offset: 0 }); s.pi.set = false; break;
+      case 'piclr': Object.assign(s.pi.lines[s.pi.sel], { on: false, bearing: 0, offset: 0, mark: null }); s.pi.set = false; break;
       case 'trial': {
         // Opening a trial starts from the present course and speed over the ground.
         s.trial.on = !s.trial.on;
@@ -2287,7 +2317,7 @@ function bindRadar() {
     };
     input.addEventListener('input', () => {
       const v = valueOf(input.value);
-      if (v !== null) Object.assign(r.state.pi.lines[r.state.pi.sel], { on: true, [key]: v });
+      if (v !== null) Object.assign(r.state.pi.lines[r.state.pi.sel], { on: true, [key]: v }, key === 'bearing' ? { mark: null } : null);
     });
     input.addEventListener('change', () => syncRadarButtons());
   }
@@ -2773,6 +2803,130 @@ function paintSignals(s) {
   }
 }
 
+/* ── Parallel indexing (js/pindex.js): the plan's index lines on the radar leg by leg; the drill's panel ─── */
+
+/**
+ * What the page last gave the radar and the drill: the ECDIS's objects' revision and route, the leg the
+ * radar's planned lines are for, and the panel's text as last written (written again only on change).
+ */
+const pip = { rev: -1, route: null, leg: null, now: '', ask: '', listed: 0 };
+
+/** The parallel indexing panel at a run's start. */
+function startPindex(s) {
+  const d = s.pindex, on = !!d?.on;
+  $('#pindex').hidden = !on;
+  pip.rev = -1; pip.route = null; pip.leg = null; pip.now = ''; pip.ask = ''; pip.listed = 0;
+  if (!on) return;
+  $('#pix-body').hidden = false;
+  const fold = $('#pindex [data-pindex="fold"]');
+  fold.setAttribute('aria-expanded', 'true');
+  fold.textContent = 'Fold';
+  $('#pix-ask').hidden = true;
+  $('#pix-nm').value = '';
+  $('#pix-said').textContent = '';
+  delete $('#pix-said').dataset.right;
+  $('#pix-list').replaceChildren();
+  // After the run's setup has reset the radar and given the ECDIS its plan.
+  queueMicrotask(() => { if (app.session === s) { pindexTick(s); paintPindex(s); } });
+}
+
+/**
+ * A few times a second: the ECDIS's plan to the drill when it changed; with PLAN on, the radar's index
+ * lines called up for the leg she is on and the next, stepped on at each wheel-over position; and the
+ * radar's lines as they are to the drill.
+ */
+function pindexTick(s) {
+  const O = app.ecdis.state.objects, route = app.ecdis.state.plan.route, pi = app.radar.state.pi;
+  const changed = O.rev !== pip.rev || route !== pip.route;
+  if (changed) {
+    pip.rev = O.rev; pip.route = route;
+    if (s.pindex?.on) s.pindex.setPlan(route, O.pindex);
+  }
+  if (pi.plan) {
+    const k = route ? legAt(route, s.own.e, s.own.n, changed ? null : pip.leg) : null;
+    if (changed || k !== pip.leg) piPlanLoad(k, !changed && pip.leg !== null);
+  }
+  if (s.pindex?.on && s.pindex.radar !== pi) s.pindex.seeRadar(pi);
+}
+
+/** The plan's lines for leg `k` (and the next) on the radar's four; `stepped`: said as a step at the wheel-over. */
+function piPlanLoad(k, stepped = false) {
+  const pi = app.radar.state.pi, lines = app.ecdis.state.objects.pindex ?? [];
+  pip.leg = k;
+  const plan = k === null ? [] : radarPlan(lines, k, PI_LINES);
+  pi.lines.forEach((l, i) => {
+    const p = plan[i];
+    Object.assign(l, p ? { on: true, bearing: p.bearing, offset: p.offset, mark: p.mark } : { on: false, bearing: 0, offset: 0, mark: null });
+  });
+  syncRadarButtons();
+  if (stepped) status(plan.length ? `PI PLAN: leg ${k + 1}'s index lines up` : `PI PLAN: no index lines planned for leg ${k + 1}`);
+}
+
+/** PLAN on the radar: the passage plan's index lines called up, leg by leg; off, the lines stay to set by hand. */
+function piPlanToggle() {
+  const pi = app.radar.state.pi;
+  pi.plan = !pi.plan;
+  if (app.session?.pindex?.on) app.session.pindex.seeRadar(pi);
+  if (!pi.plan) return;
+  pi.on = true; pi.set = false;
+  if (!(app.ecdis.state.objects.pindex ?? []).length) status('PI PLAN: no index lines in the passage plan (ECDIS, Mariner\'s objects: AUTO or PI)', 'warning');
+  const s = app.session, route = app.ecdis.state.plan.route;
+  piPlanLoad(s && route ? legAt(route, s.own.e, s.own.n, null) : null);
+}
+
+/** The panel: the leg and its line, the wheel-over mark, the master's question, and the legs done. */
+function paintPindex(s) {
+  const d = s.pindex;
+  if (!d?.on || $('#pindex').hidden) return;
+  const r = d.plan.route, k = d.leg;
+  const head = r ? `Leg ${k + 1} of ${r.legs.length}` : '';
+  if ($('#pix-leg').textContent !== head) $('#pix-leg').textContent = head;
+  let now = 'No passage plan on the ECDIS.';
+  if (r) {
+    const leg = r.legs[k], next = r.legs[k + 1], o = linesOf(d.plan.lines, k)[0];
+    if (d.phase === 'turn' && next) now = `Turning for ${r.waypoints[leg.to].name}: steady her on ${pad3(next.course)}°T, the next leg's line ready.`;
+    else if (o) now = `Leg ${k + 1}, ${pad3(leg.course)}°T. ${lineWords(o)}.`;
+    else now = `Leg ${k + 1}, ${pad3(leg.course)}°T: no index line planned for this leg; keep her on the track by the radar and the chart.`;
+  }
+  if (now !== pip.now) { pip.now = now; $('#pix-now').textContent = now; }
+  const ask = d.ask ? `Master: "What is your cross-index deviation off ${d.ask.name}?"` : '';
+  if (ask !== pip.ask) {
+    pip.ask = ask;
+    $('#pix-ask').hidden = !ask;
+    $('#pix-q').textContent = ask;
+  }
+  // The legs done: the largest cross-track error by the index and the wheel-over.
+  const done = d.leg;
+  if (done > pip.listed) {
+    const list = $('#pix-list');
+    for (let i = pip.listed; i < done; i++) {
+      const L = d.legs[i];
+      if (!L) continue;
+      const li = document.createElement('li');
+      li.textContent = `Leg ${i + 1}: ${L.onS > 0 ? `largest ${Math.round(L.max)} m off by the index` : 'no index line'}${L.wo ? `; wheel over for ${L.wo.wop} ${woWords(L.wo)}` : ''}${L.set === false ? '; its lines not up before it began' : ''}`;
+      list.append(li);
+    }
+    pip.listed = done;
+  }
+}
+
+/**
+ * The plan's index references on the radar: a light structure or a beacon chosen as radar conspicuous
+ * paints as a point echo (the chart's lights are not echoes of their own). Built again only when the
+ * plan's lines or the echoes under them change.
+ */
+const piEcho = { rev: -1, base: null, out: null };
+function pindexEchoes(buoys) {
+  const O = app.ecdis?.state.objects;
+  if (!O?.pindex?.length) return buoys;
+  if (O.rev !== piEcho.rev || piEcho.base !== buoys) {
+    piEcho.rev = O.rev; piEcho.base = buoys;
+    piEcho.out = buoys.concat(O.pindex.filter((o) => o.ref.kind !== 'mark').map((o) => ({ e: o.ref.e, n: o.ref.n, rcs: 0.6, size: 6, height: 15 })));
+  }
+  return piEcho.out;
+}
+/* ── end Parallel indexing ───────────────────────────────────────────────────────────────────────────── */
+
 /** The handover panel at a run's start: the checks to do and what can be queried, then its words. */
 function startHandover(s) {
   const h = s.handover, on = !!h?.drill;
@@ -2835,6 +2989,7 @@ function syncRadarButtons() {
   panel.querySelector('#pi-set').hidden = !pi.on;
   panel.querySelector('[data-radar="pisel"]').textContent = `PI ${pi.sel + 1}`;
   panel.querySelector('[data-radar="piset"]').setAttribute('aria-pressed', String(pi.set));
+  panel.querySelector('[data-radar="piplan"]').setAttribute('aria-pressed', String(pi.plan));
   // A field being typed in keeps what is typed.
   const piB = panel.querySelector('[name="piBearing"]'), piO = panel.querySelector('[name="piOffset"]');
   const typing = panel.ownerDocument.activeElement;
@@ -3427,6 +3582,8 @@ function frame() {
   if (readoutClock <= 0 && s.identify?.on) paintIdentify(s);
   // The Signals panel and her manoeuvring light, with the readouts (js/signals.js).
   if (readoutClock <= 0 && s.signals) paintSignals(s);
+  // Parallel indexing: the plan's lines on the radar leg by leg, and the drill's panel (js/pindex.js).
+  if (readoutClock <= 0) { pindexTick(s); if (s.pindex?.on) paintPindex(s); }
   if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
@@ -3465,7 +3622,7 @@ function linkOptions(params, area) {
   const choices = (name) => [...f.elements[name].options].map((o) => o.value);
   const opts = { ...SESSION_DEFAULTS, area, daylight: 'day', mode: 'training', seed: '', voice: params.has('voice') ? params.get('voice') !== 'off' : voicePref() };
   const ignored = [];
-  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals']) {
+  for (const name of ['daylight', 'visibility', 'ais', 'loading', 'hull', 'mode', 'ship', 'density', 'sea', 'precip', 'drill', 'voyage', 'mob', 'sar', 'dwr', 'pilot', 'heli', 'anchor', 'berth', 'sounder', 'steer', 'emsteer', 'handover', 'compass', 'celestial', 'trials', 'identify', 'satc', 'navtex', 'dsc', 'vts', 'heavyweather', 'cyclone', 'signals', 'pindex']) {
     const v = params.get(name);
     if (v === null) continue;
     if (name === 'drill' && area !== 'imazu') { ignored.push(`drill=${v}`); continue; }
@@ -3477,6 +3634,7 @@ function linkOptions(params, area) {
     if (name === 'heavyweather' && v !== 'off' && area !== 'ocean' && area !== 'med') { ignored.push(`heavyweather=${v}`); continue; }
     if (name === 'cyclone' && v !== 'off' && area !== 'ocean') { ignored.push(`cyclone=${v}`); continue; }
     if (name === 'signals' && v !== 'off' && !SIGNALS_AREAS.includes(area)) { ignored.push(`signals=${v}`); continue; }
+    if (name === 'pindex' && v !== 'off' && !PINDEX_DRILL_AREAS.includes(area)) { ignored.push(`pindex=${v}`); continue; }
     if (choices(name).includes(v)) opts[name] = v;
     else ignored.push(`${name}=${v}`);
   }
@@ -5103,7 +5261,7 @@ function radarEnv(s) {
     heightAt: area.sampleCovered,
     antenna: Math.min(45, Math.max(10, spec.D - spec.T + spec.L * 0.11)),
     targets: (s.agents ? s.agents.withTraffic(s.traffic.ships) : s.traffic.ships).filter((t) => t.alive !== false).map((t) => ({ e: t.e, n: t.n, ...shipEcho(t.spec, t.heading) })),
-    bridges: fixed.bridges, buoys: withFlotsam(s, withContainer(s, withMarkers(s, fixed))),
+    bridges: fixed.bridges, buoys: pindexEchoes(withFlotsam(s, withContainer(s, withMarkers(s, fixed)))),
     // Rafts with a SART switched on: their replies (js/radar.js).
     sarts: s.flotsam?.length ? s.flotsam.filter((o) => FLOTSAM_KINDS[o.kind]?.sart) : NO_SARTS,
     squalls: s.flotsam?.length ? s.flotsam.filter((o) => o.kind === 'squall') : NO_SARTS,

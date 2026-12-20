@@ -9505,3 +9505,7 @@ html[data-daylight="night"] .fog-prog .mlight[data-lit] { background: #8a6a2e; c
 #sig-list .sig-marks { font-family: var(--mono); letter-spacing: 0.1em; }
 .fog-prog:has(.mlight[hidden]) .whistle-sig { grid-column: span 4; }
 #sig-heard { width: 100%; min-width: 0; }
+
+/* Parallel indexing (js/pindex.js): the master's question, the deviation said, and the legs done. */
+.pix-side button { flex: 1; }
+#pix-q { color: var(--text); }

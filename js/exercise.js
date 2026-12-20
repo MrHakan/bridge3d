@@ -40,6 +40,8 @@ import { seaTrialsRows, seaTrialsTask } from './sea-trials.js';
 import { emsteerRows, emsteerTask } from './emergency-steering.js';
 import { identifyRows, identifyTask } from './identify.js';
 import { signalRows, signalsTask } from './signals.js';
+// Parallel indexing (js/pindex.js).
+import { pindexRows, pindexTask } from './pindex.js';
 import { satcRows, SATC_GUIDE } from './gmdss/satc.js';
 import { navtexRows, NAVTEX_GUIDE } from './gmdss/navtex.js';
 import { dscRows, dscTask } from './gmdss/dsc.js';
@@ -147,6 +149,8 @@ export function briefing(session, ctx = {}) {
     'Act early at the best speed practicable. Follow the wind round. Use heading control and up to ×72 between observations: 30 hours take 25 minutes.');
   // Manoeuvring and warning signals (js/signals.js): the drill's task; her own signals are not reminded.
   if (session.signals?.drill) tasks.splice(1, 0, signalsTask(session.signals));
+  // Parallel indexing (js/pindex.js).
+  if (session.pindex?.on) tasks.splice(1, 0, pindexTask(session.pindex));
   const snd = session.sounder;
   if (snd?.drill) {
     tasks.splice(1, 0, `Set up the echo sounder within ${SOUNDER_GUIDE.setupS / 60} minutes (U): the last watch left it as it was in ballast. ${snd.tasks.map((t) => t.text).join(' ')}`);
@@ -473,6 +477,8 @@ export function assess(session, ctx = {}) {
   rows.push(...identifyRows(session.identify, { over: !!session.result }));
   // Rule 34: her manoeuvring and warning signals, and in the drill the signals heard (js/signals.js).
   if (!session.familiarise) rows.push(...signalRows(session.signals, { over: !!session.result }));
+  // Parallel indexing (js/pindex.js).
+  rows.push(...pindexRows(session.pindex, { over: !!session.result }));
   // An alert is no false alert with a person in the water, or after a collision or a grounding.
   const genuine = (session.mob && session.mob.state !== 'idle') || ['collision', 'grounding'].includes(session.result?.kind);
   rows.push(...satcRows(session.satc, { over: !!session.result, time: session.time, genuine }));

@@ -4128,6 +4128,105 @@ try {
     }
   });
 
+  // Parallel indexing (js/pindex.js).
+  await step('parallel indexing: the plan\'s index lines on the ECDIS, PLAN on the radar stepped on at the wheel-over, one drawn by hand, the drill\'s question and debrief rows', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      for (const light of ['day', 'night']) {
+        await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&daylight=${light}&pindex=drill`);
+        await ready(page);
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        assert.equal(await page.isVisible('#pindex'), true);
+        await page.click('#radar-panel [data-radar="pi"]');
+        await page.click('#radar-panel [data-radar="piplan"]');
+        // The GNSS lost; AUTO's lines in the plan, one a leg nearly; the drill holds the ECDIS's.
+        const plan = await page.evaluate(() => {
+          const s = bridge3d.session, O = bridge3d.ecdis.state.objects;
+          return { gnss: s.faults.gnss, lines: O.pindex.length, legs: bridge3d.ecdis.state.plan.route.legs.length, drill: s.pindex.plan.lines.length, listed: document.querySelectorAll('.ec-obj-list li.ec-obj-pindex').length };
+        });
+        assert.equal(plan.gnss, 'lost');
+        assert.ok(plan.lines >= 0.6 * plan.legs && plan.drill === plan.lines && plan.listed === plan.lines, JSON.stringify(plan));
+        await page.waitForFunction(() => /CIR \d\.\d\d NM/.test(document.querySelector('#pix-now').textContent), null, { timeout: T(5000) });
+        // PI, then PLAN (set first, as the leg is under way): the first leg's lines (and the next's) on the
+        // radar, the wheel-over marks with them.
+        const radar = await page.evaluate(async () => {
+          const m = await import('./js/pindex.js'), pi = bridge3d.radar.state.pi, O = bridge3d.ecdis.state.objects, s = bridge3d.session;
+          const want = m.radarPlan(O.pindex, m.legAt(bridge3d.ecdis.state.plan.route, s.own.e, s.own.n, null), 4);
+          return { want, have: pi.lines.slice(0, want.length), plan: pi.plan, pressed: document.querySelector('#radar-panel [data-radar="piplan"]').getAttribute('aria-pressed') };
+        });
+        assert.ok(radar.plan && radar.pressed === 'true' && radar.want.length >= 1, JSON.stringify(radar));
+        radar.want.forEach((w, i) => assert.ok(radar.have[i].on && radar.have[i].bearing === w.bearing && Math.abs(radar.have[i].offset - w.offset) < 1 && radar.have[i].mark === w.mark, JSON.stringify(radar)));
+        // A few minutes on the first leg: the lines up in time, measured by the index.
+        await page.evaluate(() => { const s = bridge3d.session; s.paused = true; for (let i = 0; i < 4 * 150; i++) s.step(); s.paused = false; });
+        const set = await page.evaluate(() => { const d = bridge3d.session.pindex; return { first: d.first, leg: d.leg, set: d.legs[d.first]?.set, time: bridge3d.session.time }; });
+        assert.ok(set.set?.at >= 0, JSON.stringify(set));
+        await page.waitForTimeout(T(800));
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, `pindex-radar-${light}.png`);
+        if (light === 'night') break;
+        // The master asks; she says it by the index (the truth worked here from the plan's line).
+        await page.evaluate(() => { const s = bridge3d.session; s.pindex.nextAsk = s.time; s.paused = true; for (let i = 0; i < 12; i++) s.step(); s.paused = false; });
+        await page.waitForSelector('#pix-ask:not([hidden])', { timeout: T(5000) });
+        const truth = await page.evaluate(async () => {
+          const m = await import('./js/pindex.js'), s = bridge3d.session, d = s.pindex, o = d.plan.lines.find((x) => x.id === d.ask.id);
+          return m.indexReading(o, s.own.e, s.own.n).xte;
+        });
+        await page.fill('#pix-nm', (Math.abs(truth) / 1852).toFixed(2));
+        await page.click(`#pindex [data-pindex="${Math.abs(truth) < 0.005 * 1852 ? 'on' : truth > 0 ? 'stbd' : 'port'}"]`);
+        assert.match(await page.textContent('#pix-said'), /^Right: by the index she was/);
+        assert.equal(await page.getAttribute('#pix-said', 'data-right'), 'true');
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, 'pindex-panel-day.png');
+        // Past the first wheel-over, round onto the next leg: PLAN steps on to leg 2's lines.
+        const stepped = await page.evaluate(() => {
+          const s = bridge3d.session, k = s.pindex.leg, r = bridge3d.ecdis.state.plan.route, t = r.turns[k], next = r.legs[k + 1];
+          s.paused = true;
+          Object.assign(s.own, { e: t.end.e + next.ue * 50, n: t.end.n + next.un * 50, heading: next.course });
+          for (let i = 0; i < 8; i++) s.step();
+          s.paused = false;
+          return { from: k, leg: s.pindex.leg, wo: s.pindex.legs[k].wo };
+        });
+        assert.equal(stepped.leg, stepped.from + 1, JSON.stringify(stepped));
+        await page.waitForFunction(async (k) => {
+          const m = await import('./js/pindex.js'), want = m.radarPlan(bridge3d.ecdis.state.objects.pindex, k, 4)[0];
+          const l = bridge3d.radar.state.pi.lines[0];
+          return !want || (l.on && l.bearing === want.bearing && Math.abs(l.offset - want.offset) < 1);
+        }, stepped.leg, { timeout: T(5000) });
+        // A line drawn by hand on the ECDIS: PI, then a light abeam of a leg.
+        const hand = await page.evaluate(() => {
+          const E = bridge3d.ecdis, st = E.state, canvas = document.querySelector('#ecdis-panel canvas');
+          const auto = new Set(st.objects.pindex.map((o) => `${o.ref.e},${o.ref.n}`));
+          const r = st.plan.route, leg = r.legs[bridge3d.session.pindex.leg], a = r.waypoints[leg.from];
+          const ref = st.objects.refs.find((q) => {
+            const al = (q.e - a.e) * leg.ue + (q.n - a.n) * leg.un, off = Math.abs((q.e - a.e) * leg.un - (q.n - a.n) * leg.ue);
+            return !auto.has(`${q.e},${q.n}`) && al > 0 && al < leg.length && off > 300 && off < 3000;
+          });
+          if (!ref) return { none: true };
+          st.view.ce = ref.e; st.view.cn = ref.n;
+          document.querySelector('[data-act="objTool"][data-tool="pindex"]').click();
+          const [x, y] = E.renderer.toScreen(st.view, ref.e, ref.n), rect = canvas.getBoundingClientRect();
+          const at = { clientX: rect.left + x, clientY: rect.top + y, bubbles: true, pointerId: 1 };
+          canvas.dispatchEvent(new PointerEvent('pointerdown', at));
+          canvas.dispatchEvent(new PointerEvent('pointerup', at));
+          const mine = st.objects.list.find((o) => o.kind === 'pindex');
+          return { mine: mine && { leg: mine.leg, name: mine.ref.name, auto: mine.auto }, ref: ref.name, listed: [...document.querySelectorAll('.ec-obj-list li.ec-obj-pindex')].some((li) => li.textContent.startsWith('PI-U1')) };
+        });
+        assert.ok(hand.none || (hand.mine && hand.mine.name === hand.ref && hand.mine.auto === false && hand.listed), JSON.stringify(hand));
+        await page.click('#btn-debrief');
+        await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        for (const id of ['pindex-xte', 'pindex-off', 'pindex-wo', 'pindex-set', 'pindex-call']) assert.equal(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), 1, id);
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="pindex-call"]', 'data-pass'), 'true');
+        assert.equal(await page.getAttribute('#criteria tr[data-crit="pindex-set"]', 'data-pass'), 'true');
+        await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+        await shot(page, 'pindex-debrief.png');
+        await page.keyboard.press('Escape');
+      }
+    } finally {
+      await page.setViewportSize(size);
+    }
+  });
+
   await step('GMDSS station: the Inmarsat-C watch drill from a link, log-in, position report, PV test, EGC alarm and the debrief', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&mode=assessment&satc=drill`);
     await ready(page);
