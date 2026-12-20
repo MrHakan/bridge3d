@@ -18,7 +18,7 @@ import { createProjection } from '../js/chart/geo.js';
 import { MED_BOX, MED_VOYAGES, unpackGrid, gridContours } from '../js/areas/med.js';
 
 /** The overview: west, south, east, north (degrees). */
-export const OVERVIEW = Object.freeze([25.4, 39.2, 30.0, 42.1]);
+export const OVERVIEW = Object.freeze([25.7, 38.95, 30.4, 42.35]);
 const AREA_DIR = resolve('data/areas');
 
 /** Sutherland–Hodgman: a ring ([[x, y], …]) clipped to a box; the box's edge closes what it cuts. */
@@ -159,8 +159,8 @@ export function buildPreviews({ land }) {
     note: 'Start-screen previews; built by scripts/build-previews.mjs. Not for navigation.',
     attribution: 'Overview land: Natural Earth (public domain). Strait frames and insets: the areas\' own charts.',
     overview: { bbox: OVERVIEW, land: overviewLand(land) },
-    frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')) },
-    straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')) },
+    frames: { istanbul: frameOf(read('istanbul')), canakkale: frameOf(read('canakkale')), izmit: frameOf(read('izmit')) },
+    straits: { istanbul: straitLand(read('istanbul')), canakkale: straitLand(read('canakkale')), izmit: straitLand(read('izmit'), 150, 2e-6) },
     insets: { gibraltar: farInset(read('gibraltar')), dover: farInset(read('dover')), singapore: farInset(read('singapore')), zhoushan: farInset(read('zhoushan'), { tol: 900, minArea: 4e-4 }), med: medInset() }
   };
 }

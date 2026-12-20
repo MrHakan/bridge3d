@@ -6,7 +6,7 @@ bridge windows**, all driven by one ship and traffic simulation. Sail the
 **Istanbul** and **Çanakkale Straits**, the **Strait
 of Gibraltar** and the **Dover Strait** built from OpenStreetMap and EMODnet data, the **Singapore
 Strait** and the **Zhoushan fishing grounds** in the East China Sea from OpenStreetMap and GEBCO
-data, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
+data, the **Gulf of Izmit** under the Osmangazi Bridge, the whole **Mediterranean**, open sea from Gibraltar to Port Said, or the **Imazu
 encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
@@ -1706,11 +1706,13 @@ trainee on her own bridge and every ship in the others' traffic.
 ## Areas and data
 
 [docs/RULES_BRIEF.md](docs/RULES_BRIEF.md) is the sourced brief of the rules this simulator follows (S-52, SN.1/Circ.243, the ECDIS performance standard and bridge alert management, IALA buoyage, the Turkish Straits traffic regulations); facts marked ⚠ are unverified. [docs/RULES_BRIEF_FOG_CANAKKALE.md](docs/RULES_BRIEF_FOG_CANAKKALE.md) is the second, for restricted visibility, sound signals and the Çanakkale Strait. See [docs/CHARTS.md](docs/CHARTS.md) for how the charts are built, what is
-modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan
-data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
+modelled and how to rebuild them. Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan
+and Gulf of Izmit data © OpenStreetMap contributors (ODbL 1.0), EMODnet Bathymetry (CC BY 4.0)
 and, in the Singapore Strait and off Zhoushan, GEBCO (public domain). The
 Çanakkale Strait's traffic separation scheme is the exercise's own, laid along
-the mid-channel axis, not the charted one.
+the mid-channel axis, not the charted one. The Gulf of Izmit's anchorages and
+pilot places are the Turkish ports regulation's (Limanlar Yönetmeliği, Ek-1,
+as amended in 2019), and the Osmangazi Bridge's figures the published ones.
 
 Besides the aids, the wrecks and the routeing, the chart carries the other
 objects OSM's seamarks hold in each area (`scripts/build-areas.mjs`
@@ -1786,6 +1788,31 @@ cod-end. Beyond 1.5 NM (1 NM in Lite FX) the fleet is one instanced low-poly
 hull (`js/fishing3d.js`), so a hundred boats cost a few draw calls; at night
 their lights 2.5–12 NM off make a band along the horizon.
 
+The **Gulf of Izmit** is a passage east from the Sea of Marmara off Tuzla,
+past the Yalova pilot station and through the Dil narrows under the
+**Osmangazi Bridge** (64 m under the span, its two towers in the water 1,550 m
+apart), across the Eskihisar–Topçular car ferries, to off the Hereke and
+Yarımca anchorages (about 18 nm). **Passage** in the set-up also offers the way
+out, from off Yarımca to the Marmara, and a free start in the basin off Hereke
+with no plan (solo only: a shared exercise takes the passage in), or
+[start the passage out](https://mrhakan.github.io/bridge3d/?area=izmit&passage=outbound&seed=3)
+(`passage=inbound|outbound|free` in a link). No traffic separation scheme is charted
+in the gulf, and none is made up: the traffic keeps to the starboard side on the
+exercise's own tracks, which are not drawn, and her plan follows the one her way.
+The traffic is the gulf's: tankers for the refinery and the chemical terminals,
+vehicle carriers and ro-ros, cargo, bulk and container ships, tows, the narrows
+ferry and the Hereke–Karamürsel boats; ships lie in the anchorages of the ports
+regulation, as charted. The briefing says what the chart does not carry, as the
+exercise's notes, and warns when her air draught will not go under the bridge
+(the gas carrier in part load or ballast). Istanbul Radio keeps the VHF DSC
+watch, in VHF range west of the narrows, and Istanbul NAVTEX (D) the broadcasts.
+
+<p>
+  <img src="docs/readme/izmit.webp" width="100%" alt="The Osmangazi Bridge ahead from the wheelhouse, eastbound in the Dil narrows of the Gulf of Izmit">
+</p>
+
+*Eastbound in the Dil narrows of the Gulf of Izmit, the Osmangazi Bridge ahead.*
+
 The **Mediterranean** is the whole basin, from the Strait of Gibraltar to Port
 Said and the Çanakkale Strait: a voyage is a long passage (Gibraltar to Port
 Said, some 1,900 nm, or Gibraltar to Çanakkale through the Kafireas Strait) or
@@ -1821,7 +1848,7 @@ every one, the rest by turns, the one longest unsent first. A station draws the
 traffic within 24 nm of her own ship (`js/net/bubbles.js`).
 
 **New session** picks the area on a chart-folio index: the Sea of Marmara with
-the Istanbul and Çanakkale charts framed where they lie, the Straits of
+the Istanbul, Çanakkale and Gulf of Izmit charts framed where they lie, the Straits of
 Gibraltar and Dover in insets along its lower-left corner and Singapore's,
 Zhoushan's along its upper-left, and an *Open
 waters* column with the whole Mediterranean over the open sea, which shows the
@@ -1829,7 +1856,7 @@ chosen Imazu case. On the Mediterranean panel every voyage's start is marked, an
 the chosen one is drawn: a passage's route with its direction, a free-sailing
 start with her heading; a start is picked by clicking it (again at Gibraltar for
 its next voyage). The frames are radio buttons (Tab and the arrow keys). The
-chart comes from `data/areas/previews.json`, a 41 kB file built by
+chart comes from `data/areas/previews.json`, a 46 kB file built by
 `node scripts/build-previews.mjs` from Natural Earth's 1:10m land (public
 domain) and the areas' own charts.
 
@@ -2000,5 +2027,5 @@ Bridge 3D is free software under the GNU General Public License, version 3
 (see `LICENSE`). Third-party material — Three.js (MIT), colreg3d's adapted
 captv89 material (MIT) and Imazu data (CC BY 4.0), OpenStreetMap (ODbL),
 EMODnet (CC BY 4.0) and GEBCO (public domain) data, the S-52 colour values — is listed in
-`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore and Zhoushan area
+`THIRD_PARTY_NOTICES`. The Istanbul, Çanakkale, Gibraltar, Dover, Singapore, Zhoushan and Gulf of Izmit area
 files are derivative databases under the ODbL 1.0.

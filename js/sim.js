@@ -24,6 +24,7 @@ import { berthTakes, dredgedAt, PORT_UKC } from './berths.js';
 import { createMmg, mmgApplies } from './mmg.js';
 import { createAis, NAV_STATUS } from './ais.js';
 import { deepWaterArea, createDwr, DWR_OPTIONS } from './dwr.js';
+import { izmitArea, izmitPassageId, izmitBridgeTask } from './areas/izmit.js';
 import { createTracker, radarPlots, fuseTargets, TT_GUIDE } from './arpa.js';
 import { createRecorder } from './exercise.js';
 import { createSteering } from './steering.js';
@@ -106,7 +107,7 @@ export const RESPAWN_KINDS = Object.freeze(['collision', 'grounding', 'left']);
 /** The pilot boat's water: this deep (m) and more, this far (m) off land and shallows (a launch's draught and room). */
 export const PILOT_BOAT_DEPTH_M = 3, PILOT_BOAT_CLEAR_M = 30;
 /** The sea area's name in the NAVTEX messages. */
-const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
+const NAVTEX_WATERS = Object.freeze({ istanbul: 'ISTANBUL STRAIT', canakkale: 'CANAKKALE STRAIT', gibraltar: 'GIBRALTAR STRAIT', singapore: 'SINGAPORE STRAIT', dover: 'DOVER STRAIT', zhoushan: 'EAST CHINA SEA OFF ZHOUSHAN', izmit: 'GULF OF IZMIT', imazu: 'SEA AREA EAST OF THE STRAIT', ocean: 'OPEN SEA SOUTH OF THE STRAIT' });
 export const SESSION_DEFAULTS = Object.freeze({ ship: 'container', density: 'moderate', visibility: 'clear', sea: 'moderate', precip: 'none', ais: 'required', drill: 1, loading: 'loaded', mob: 'off', sar: 'off', dwr: 'off', pilot: 'off', heli: 'off', anchor: 'off', berth: 'off', sounder: 'off', steer: 'off', emsteer: 'off', handover: 'off', compass: 'off', celestial: 'off', trials: 'off', satc: 'off', navtex: 'off', dsc: 'off', vts: 'off', identify: 'off', heavyweather: 'off', hull: 'steering', cyclone: 'off', signals: 'off' });
 /** How her own ship answers the helm and the engine: the steering model (js/colreg/sim-core.js), or hull, screw and
  *  rudder forces (js/mmg.js) for ships of MMG_MIN_L and over (smaller craft keep the steering model). */
@@ -260,6 +261,12 @@ export function createSession(area, opts = {}) {
     Object.assign(o, DWR_OPTIONS);
     area = deepWaterArea(area);
   } else o.dwr = 'off';
+  // ── Gulf of Izmit: the passage's own start, plan and end (js/areas/izmit.js); the passage in for a shared exercise ──
+  if (area.id === 'izmit') {
+    o.passage = izmitPassageId(o.passage, o.net);
+    area = izmitArea(area, o.passage);
+  } else delete o.passage;
+  // ── end Gulf of Izmit ──
   const scenario = area.scenario;
   const shipDef = Object.hasOwn(OWN_SHIPS, o.ship) ? OWN_SHIPS[o.ship] : OWN_SHIPS.container;
   const precip = PRECIP[o.precip] ?? PRECIP.none;
@@ -870,6 +877,9 @@ export function createSession(area, opts = {}) {
       const xs = b.line.filter((_, k) => k % 2 === 0), ys = b.line.filter((_, k) => k % 2 === 1);
       return { name: b.name ?? 'a bridge', line: b.line, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
+  // ── Gulf of Izmit: her air draught against the Osmangazi Bridge's clearance, for the briefing (js/areas/izmit.js) ──
+  s.izmitBridge = area.id === 'izmit' ? izmitBridgeTask(area, air, o.passage) : null;
+  // ── end Gulf of Izmit ──
 
   // Bridge towers standing in the water (a suspension bridge's charted `foundations`; the towers ashore
   // are land already): a ship whose hull comes within TOWER_RADIUS of one has struck its foundation,

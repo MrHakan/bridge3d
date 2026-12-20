@@ -41,6 +41,17 @@ const TERRAIN_TEXTURES = Object.freeze({
     offset: [1847.0, 733.0],
     scale: 1.05
   }),
+  // Gulf of Izmit / Kocaeli: oak and beech on the Samanlı hills, green meadow, grey sandstone and marl.
+  izmit: Object.freeze({
+    id: 'izmit',
+    low: [0.19, 0.30, 0.14],
+    high: [0.30, 0.37, 0.18],
+    dry: [0.50, 0.43, 0.30],
+    rock: [0.52, 0.50, 0.46],
+    mix: [0.16, 0.04, 0.90, 0.60],
+    offset: [2953.0, 1187.0],
+    scale: 1.0
+  }),
   // A temperate coast (areas without a style of their own): lush coastal meadow, upland scrub, grey coastal granite.
   coastal: Object.freeze({
     id: 'coastal',

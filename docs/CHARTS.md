@@ -256,6 +256,44 @@ scripts/fetch-zhoushan.sh                         # into ~/Projects/_work/bridge
 node --max-old-space-size=8000 scripts/build-areas.mjs zhoushan --src ~/Projects/_work/bridge3d/src-zhoushan
 ```
 
+## Gulf of Izmit
+
+Built by the same pipeline (`IZMIT` settings), the Gulf of Izmit from the Sea
+of Marmara off Tuzla to the head of the gulf at Izmit (40.62–40.84°N,
+29.20–29.96°E, 64 × 24 km):
+
+| Layer | Source | Notes |
+|---|---|---|
+| Coastline, aids, lights | OpenStreetMap (ODbL) | As for Istanbul. OSM charts no scheme in the gulf, and none is made up. |
+| Bridge | OpenStreetMap way 451782650 (ODbL) | The Osmangazi Bridge's deck outline. Its figures are the published ones ([Osman Gazi Bridge](https://en.wikipedia.org/wiki/Osman_Gazi_Bridge), after its builders): 64 m clearance, a 1550 m main span, 566 m side spans, 252 m towers. Both towers stand in the water, 1550 m apart, with the caisson foundations of the 1915 Çanakkale Bridge's model. The gas carrier in part load or ballast is taller than 64 m: her briefing says so. |
+| Anchorages, pilot places | Limanlar Yönetmeliği (the ports regulation), Ek-1 | Kocaeli's Izmit, Hereke and Yarımca anchorages and the fuel barges', Yalova's Nos. 1 and 2, as amended in Resmî Gazete 30898 (24.9.2019); Yalova's pilot boarding (40°43′24″N 29°21′24″E) and landing (40°44′24″N) places. OSM's anchorage relations are left out. Eskihisar's anchorage (a line and the shore) is not drawn. |
+| Ferries | OpenStreetMap `route=ferry` (ODbL) | Eskihisar–Topçular (way 4640660) across the gulf west of the narrows, Hereke–Karamürsel (way 1211249680) east of them. |
+| Depths | EMODnet Bathymetry DTM, 1/16′ (CC BY 4.0) | EMODnet covers the whole frame at its finest cell (about 115 m), no gaps: GEBCO is not needed. Over 1,000 m at the Marmara edge, 30–60 m in the narrows, 100–200 m in the Hereke–Karamürsel basin, 20–30 m off Izmit. Tapered within 400 m of the shore. |
+
+The passage in starts west of the Yalova pilot station at 29°19′E and ends
+abeam the line between the Hereke and Yarımca anchorages at 29°39′E (about
+18 nm); the passage out runs the other way from off Yarımca to 29°20′E. The
+traffic and her plan keep to the exercise's own tracks, 30% of the way from
+the gulf's mid-line to the starboard shore (at most 900 m off it, nearer it
+where the water within 200 m of the track is under 30 m); they are not
+charted and not drawn, and no Rule 10 applies. The set is the exercise's: a
+weak westerly 0.3 kn, a little more in the narrows. The traffic's mix
+(tankers, vehicle carriers, ro-ros, coasters, bulk, container ships and tows)
+is the exercise's; sim-core has no vehicle carrier or ro-ro, so they are drawn
+with the ro-pax hull and named for what they are, AIS type Cargo.
+
+Istanbul Radio (MMSI 002711000) keeps the VHF DSC watch, in range west of the
+narrows; Istanbul NAVTEX (D) does the broadcasts. Class B and the local craft
+carry Turkey's MID 271.
+
+To rebuild:
+
+```sh
+scripts/fetch-izmit.sh                            # into ~/Projects/_work/bridge3d/src-izmit
+node --max-old-space-size=8000 scripts/build-areas.mjs izmit --src ~/Projects/_work/bridge3d/src-izmit
+node scripts/build-previews.mjs                   # the start chart's frame
+```
+
 ## Mediterranean
 
 The whole basin, 30–46°N, 6°30′W–36°30′E, in three levels built by
