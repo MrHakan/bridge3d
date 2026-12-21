@@ -878,12 +878,23 @@ export async function createView3d({ host, entries, lite = false, models: models
         lights.push(l);
       }
       want.holder.add(group);
-      searchlight = { visual: want, group, lights, lit: -1 };
+      searchlight = { visual: want, group, lights, lit: -1, laid: false, ready: false };
+      for (const l of lights) l.visible = false;
     }
     const lit = session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+    // Two lights more change every lit material's shader. They are built once ahead, in the background where the
+    // browser can, and the beams come on when they are ready: no frame waits for them at dusk.
+    if (lit > 0 && !searchlight.ready) {
+      if (!searchlight.laid) {
+        searchlight.laid = true;
+        for (const l of searchlight.lights) l.visible = true;
+        renderer.compile(scene.scene, camera);
+        for (const l of searchlight.lights) l.visible = false;
+      } else if (renderer.info.programs.every((p) => p.isReady())) { searchlight.ready = true; searchlight.lit = -1; }
+    }
     if (Math.abs(lit - searchlight.lit) > 0.01) {
       searchlight.lit = lit;
-      for (const l of searchlight.lights) { l.intensity = SEARCHLIGHT_INTENSITY * lit; l.visible = lit > 0.01; }
+      for (const l of searchlight.lights) { l.intensity = SEARCHLIGHT_INTENSITY * lit; l.visible = searchlight.ready && lit > 0.01; }
     }
   }
   // ── end Suez Canal ──

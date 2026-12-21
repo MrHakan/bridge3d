@@ -133,7 +133,7 @@ export function bridgeGauges(THREE, lite) {
   centre.add(cbox, cmesh);
 
   const soundings = createSoundings();
-  let next = 0, c = top.c;
+  let next = 0, c = top.c, both = true, turn = mid;
 
   const text = (x, y, str, size, colour, align = 'left', weight = 'bold') => {
     c.font = `${weight} ${size}px ui-monospace, Menlo, Consolas, monospace`;
@@ -291,19 +291,27 @@ export function bridgeGauges(THREE, lite) {
   }
 
   /**
-   * Repaint when due (every 0.15 s; 0.3 s in Lite), and tint the cases with the light (`day` 0–1) every
-   * frame. `feed()` gives the readouts (js/main.js consoleFeed); without one, own ship's (`ship`) are used.
+   * Repaint when due (each unit every 0.15 s; 0.3 s in Lite), in turn, so that no frame uploads both, and once
+   * a second while the run is paused; tint the cases with the light (`day` 0–1) every frame. `feed()` gives
+   * the readouts (js/main.js consoleFeed); without one, own ship's (`ship`) are used.
    */
   function update(day, ship, time, feed) {
     casing.color.copy(CASE).multiply(tint.copy(NIGHT).lerp(DAY, day));
     if (time < next && next - time <= 1) return;
-    next = time + (lite ? 0.3 : 0.15);
     const f = feed?.() ?? null;
+    next = time + (f?.paused ? 0.5 : lite ? 0.15 : 0.075);
+    turn = turn === top ? mid : top;
     const P = day <= 0.45 ? PALETTE.night : PALETTE.day;
     const hdg = f?.hdg ?? ship.heading ?? 0;
     const depth = f?.depth ?? null;
     // By the run's time, not the window's: that goes on while the run is paused.
     soundings.add(f?.time ?? time, depth);
+    if (turn === top || both) paintOverhead(P, f, ship, hdg, depth);
+    if (turn === mid || both) paintCentre(P, f, ship, hdg);
+    both = false;
+  }
+
+  function paintOverhead(P, f, ship, hdg, depth) {
     c = top.c;
     zeroDial(P, 0, 'ROT', f?.rot ?? (ship.rot ?? 0) * 60, f?.rotFs ?? 30, '°/min');
     zeroDial(P, 256, 'RUDDER', f?.rudder ?? ship.rudder ?? 0, f?.rudderMax ?? RUDDER_MAX, 'deg', f ? f.helm ?? null : null);
@@ -311,6 +319,9 @@ export function bridgeGauges(THREE, lite) {
     const w = apparentWind({ windFrom: f?.windFrom ?? 0, windKn: f?.windKn ?? 0, cog: f?.cog ?? hdg, sog: f?.sog ?? 0, hdg });
     wind(P, 768, w.rel, w.kn, f?.windFrom ?? 0, f?.windKn ?? 0);
     top.map.needsUpdate = true;
+  }
+
+  function paintCentre(P, f, ship, hdg) {
     c = mid.c;
     gyro(P, 0, hdg, f?.steerMode ?? 'hand', f?.setHeading);
     telegraph(P, 256, f?.telegraph ?? ship.telegraph ?? 0, f?.pending ?? null, f?.engine ?? 0);
@@ -320,7 +331,7 @@ export function bridgeGauges(THREE, lite) {
   return {
     overhead, centre, update,
     /** Repaint at the next update (a new feed, a pulled handle). */
-    touch() { next = 0; },
+    touch() { next = 0; both = true; },
     dispose() {
       for (const g of geometries) g.dispose();
       for (const s of [top, mid]) { s.material.dispose(); s.map.dispose(); }

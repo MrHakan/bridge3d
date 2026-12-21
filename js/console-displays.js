@@ -74,7 +74,7 @@ export function consoleDisplays(THREE, lite) {
   face.addGroup(6, 6, 1);
   const mesh = new THREE.Mesh(face, [ecdis.material, radar.material]);
   mesh.name = 'console-displays';
-  let previous = '', next = 0, detail = null;
+  let previous = '', next = 0, detail = null, turn = radar;
   // The context being painted (each display's in turn).
   let c = ecdis.c;
 
@@ -167,14 +167,15 @@ export function consoleDisplays(THREE, lite) {
   }
 
   /**
-   * Repaint at most every 0.2 s (0.4 s in Lite). `feed` is asked only when a repaint is due: it gives the
+   * Repaint each at most every 0.2 s (0.4 s in Lite), in turn, so that no frame uploads both; once a second
+   * while the run is paused (`feed().paused`). `feed` is asked only when a repaint is due: it gives the
    * stations' canvases and readouts; without one the faces still show the own ship's heading. Close up
    * on one display, only that one is painted (the other once after a change of size).
    */
   function update(day, ship, time, feed) {
     if (time < next && next - time <= 1) return;
-    next = time + (lite ? 0.4 : 0.2);
-    const f = feed?.() ?? null;
+    const every = lite ? 0.4 : 0.2, f = feed?.() ?? null;
+    next = time + (detail || !f ? every : f.paused ? 0.5 : every / 2);
     const night = day <= 0.45;
     if (!f) {
       const key = `${Math.round(ship.heading)}:${night}:${detail}`;
@@ -182,8 +183,9 @@ export function consoleDisplays(THREE, lite) {
       previous = key;
     } else previous = '';
     const P = night ? PALETTE.night : PALETTE.day;
-    if (detail !== 'radar' || ecdis.stale) { paintEcdis(P, ship, f); ecdis.map.needsUpdate = true; ecdis.stale = false; }
-    if (detail !== 'ecdis' || radar.stale) { paintRadar(P, ship, f); radar.map.needsUpdate = true; radar.stale = false; }
+    turn = detail ? (detail === 'ecdis' ? ecdis : radar) : turn === ecdis ? radar : ecdis;
+    if (turn === ecdis || ecdis.stale || !f) { paintEcdis(P, ship, f); ecdis.map.needsUpdate = true; ecdis.stale = false; }
+    if (turn === radar || radar.stale || !f) { paintRadar(P, ship, f); radar.map.needsUpdate = true; radar.stale = false; }
   }
 
   /**
