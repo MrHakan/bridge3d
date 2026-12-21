@@ -430,7 +430,7 @@ try {
     }
   });
 
-  await step('3D window: what floats past gives its geometry back once it is gone', async () => {
+  await step('3D window: what floats past gives its geometry back once it is gone; the sounder\'s trace stands while paused', async () => {
     await open(page, `${srv.url}?area=istanbul&ship=container&seed=5&layout=window&daylight=day&fx=lite`);
     await ready(page);
     await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(60000) });
@@ -460,6 +460,18 @@ try {
     });
     for (const [kind, r] of Object.entries(left)) assert.equal(r.more, 0, `${kind}: geometries kept of three gone: ${JSON.stringify(left)}`);
     for (const kind of ['container', 'oil', 'ewmb', 'debris']) assert.ok(left[kind].drawn, `${kind} was drawn: ${JSON.stringify(left)}`);
+    // The overhead repeaters' canvas, over more than two soundings' time of the window's clock.
+    const still = await page.evaluate(async () => {
+      const face = bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').getObjectByName('overhead-face').material.map.image;
+      const read = () => face.getContext('2d').getImageData(0, 0, face.width, face.height).data.slice();
+      const a = read();
+      await new Promise((r) => setTimeout(r, 5000));
+      const b = read();
+      let n = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+      return { size: a.length, changed: n };
+    });
+    assert.equal(still.changed, 0, `the repeaters while paused: ${JSON.stringify(still)}`);
     await page.evaluate(() => { bridge3d.session.paused = false; });
   });
 

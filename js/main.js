@@ -2283,7 +2283,7 @@ function consoleFeed() {
   // The route monitor's last reading (js/route.js), as the station's route box shows it.
   const i = app.ecdis.state.plan.info;
   return {
-    ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
+    time: s.time, ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
     // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js).
     rot: sen.rot, rotFs: rotScale(s.own.spec?.L), rudder: sen.rudder, helm: sen.helm, rudderMax: RUDDER_MAX, ukc: sen.ukc,
