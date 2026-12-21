@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.84.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.85.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.84.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.85.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -113,12 +113,17 @@
       <button type="button" id="btn-fx" aria-pressed="false" title="Lite FX: fewer 3D effects for slower machines">Lite FX</button>
       <span id="phase" class="phase" hidden></span>
       <button type="button" id="btn-begin" class="primary" hidden>Start exercise</button>
-      <button type="button" id="btn-brief" title="The briefing for this run">Briefing</button>
-      <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
       <button type="button" id="btn-vhf" aria-pressed="false" aria-controls="vhf" title="VHF: the exercise's channel" hidden>VHF <span id="vhf-unread" class="vhf-unread" hidden></span></button>
-      <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors</button>
-      <button type="button" id="btn-tugs" aria-pressed="false" title="Tugs and bow thruster (I)">Tugs</button>
-      <button type="button" id="btn-sounder" aria-pressed="false" aria-controls="sounder" title="Echo sounder (U)">Sounder</button>
+      <!-- The panels and pages that are opened now and then, in one menu (their keys work without it). -->
+      <button type="button" id="btn-tools" popovertarget="tools-menu" aria-controls="tools-menu" title="Anchors, tugs, echo sounder, briefing and debrief">Tools</button>
+      <div id="tools-menu" class="tools-menu" popover role="group" aria-label="Tools">
+        <button type="button" id="btn-anchors" aria-pressed="false" title="Forecastle: anchors and cable (J)">Anchors<kbd aria-hidden="true">J</kbd></button>
+        <button type="button" id="btn-tugs" aria-pressed="false" title="Tugs and bow thruster (I)">Tugs<kbd aria-hidden="true">I</kbd></button>
+        <button type="button" id="btn-sounder" aria-pressed="false" aria-controls="sounder" title="Echo sounder (U)">Sounder<kbd aria-hidden="true">U</kbd></button>
+        <hr>
+        <button type="button" id="btn-brief" title="The briefing for this run">Briefing</button>
+        <button type="button" id="btn-debrief" title="Debrief and replay of the run so far">Debrief</button>
+      </div>
       <button type="button" id="btn-help" title="Keys and controls (F1)">Keys</button>
       <button type="button" id="btn-new">New session</button>
     </div>
@@ -132,6 +137,7 @@
 
   <main id="stations" data-layout="bridge">
     <section id="window-panel" class="panel" aria-label="Bridge window">
+      <h2 class="sr-only">Bridge window</h2>
       <div id="view3d" class="view3d"></div>
       <div id="fps-aim" class="fps-aim" hidden aria-hidden="true"><span id="fps-aim-name" class="fps-aim-name"></span></div>
       <div id="fps-cross" class="fps-cross" hidden aria-hidden="true"></div>
@@ -177,6 +183,7 @@
     <section id="ecdis-panel" class="panel ecdis" aria-label="ECDIS" data-palette="day"></section>
 
     <section id="radar-panel" class="panel radar" aria-label="Radar">
+      <h2 class="sr-only">Radar</h2>
       <div class="radar-shell">
       <div class="radar-ctl" role="toolbar" aria-label="Radar controls">
         <div class="rctl-range" role="group" aria-label="Range scale">
@@ -295,6 +302,7 @@
     </section>
 
     <section id="conning" class="panel conning" aria-label="Conning">
+      <h2 class="sr-only">Conning</h2>
       <div class="helm-block">
         <div class="helm-head">
           <label for="helm" class="clabel">Helm order <b id="c-helm">0° MID</b></label>
@@ -346,7 +354,7 @@
         <p id="helm-hint" class="hint">← → or A D: 5° (Shift 1°) · X midships · F1 keys</p>
       </div>
       <div class="telegraph-block">
-        <span class="clabel">Engine <b id="c-engine">Stop</b></span>
+        <span class="clabel" role="heading" aria-level="3">Engine <b id="c-engine">Stop</b></span>
         <div id="telegraph" class="telegraph" role="group" aria-label="Engine telegraph"></div>
         <div id="tg-lever" class="tg-lever" aria-hidden="true" title="Telegraph handle: press, pull astern or ahead, let go"></div>
         <div class="engine-io" aria-label="Engine order and output">
@@ -355,7 +363,7 @@
         </div>
       </div>
       <div class="fog-block" role="group" aria-label="Fog signals and sound reception">
-        <span class="clabel">Fog signal <b id="c-fog">Off</b></span>
+        <span class="clabel" role="heading" aria-level="3">Fog signal <b id="c-fog">Off</b></span>
         <div id="fog-prog" class="fog-prog" role="group" aria-label="Fog signal programme">
           <button type="button" data-fog="off" aria-pressed="true" title="No fog signal (F)">OFF</button>
           <button type="button" data-fog="way" aria-pressed="false" title="Making way: one prolonged blast, Rule 35(a); sounded every 100 s, the exercise's guide within Rule 35's 2 minutes. F steps the programme.">WAY</button>
@@ -452,6 +460,7 @@
     <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal,
          js/gmdss/navtex-panel.js the NAVTEX receiver, js/gmdss/dsc-panel.js the VHF DSC set. -->
     <section id="gmdss-panel" class="panel gmdss" aria-label="GMDSS station" hidden>
+      <h2 class="sr-only">GMDSS station</h2>
       <div class="gmdss-rack">
         <article id="satc" class="satc" aria-label="Inmarsat-C terminal">
           <header class="satc-head">
@@ -502,6 +511,7 @@
       </div>
     </section>
     <section id="instructor-panel" class="panel instructor" aria-label="Instructor station" hidden>
+      <h2 class="sr-only">Instructor station</h2>
       <div class="ov-map">
         <canvas id="overview" aria-label="Overview of the exercise: every ship, her name and her vector"></canvas>
         <p class="ov-note fine">Vectors: 6 minutes. Not for navigation.</p>

@@ -24,10 +24,16 @@ exercise goes through the site's netplay (see *Multiplayer*).
 
 ## Stations
 
+The app bar's **Tools** menu holds what is opened now and then: **Anchors**
+(J), **Tugs** (I), **Sounder** (U), **Briefing** and **Debrief**; its button is
+lit while one of the panels is open. On a dark bridge the app bar and the
+conning go down with the displays, without white or glow, and the ECDIS's
+**BRILL** sets how bright they are.
+
 | Station | What it does |
 |---|---|
 | Window | The view ahead from inside an enclosed wheelhouse (framed raked windows, a console with live speed, heading and rudder repeaters, wing doors) over her own foredeck, with look-round (drag, Port/Ahead/Stbd/Astern), the console's ECDIS and radar (Console, or **ECDIS** / **Radar** to step up to one and read it square on, painted at twice the detail) and binoculars (B or the Binoculars button: a 7×50 field with a mil scale and the compass bearing of its centre; wheel to zoom). **Poster** opens the wheelhouse poster. Traffic shows its COLREG lights and shapes; charted buoys, beacons and lights stand in IALA Region A colours and topmarks and flash their charted characters, sector colours and ranges (luminous range shrinks with visibility); charted bridges are built across the strait; the land is textured from CC0 Poly Haven materials (procedural fallback in Lite FX). |
-| ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent warning line. S-52 day/dusk/night palettes, with a BRILL button that brightens dusk and night (each step doubles the light; they open at ×4 and ×8, readable in a lit room), Base/Standard/All display categories, SCAMIN (objects leave the chart as it zooms out past their scale; a switch turns it off), safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
+| ECDIS | Status bar, chart toolbar, chart, sensor/own-ship/route/cursor/alert boxes and a permanent line with the chart's sources (point at it, or put the keyboard's focus on it, to read it whole; a click on the bar's alert shows that whole too). S-52 day/dusk/night palettes, with a BRILL button that brightens dusk and night (each step doubles the light; they open at ×4 and ×8, readable in a lit room), Base/Standard/All display categories, SCAMIN (objects leave the chart as it zooms out past their scale; a switch turns it off), safety contour and depth shades, north/course/head up, own-ship centring or free panning, own-ship vectors and past track, AIS and tracked radar targets with target data (click a target), EBL/VRM, pick report, radar overlay, a **CHART 1** symbol browser for buoys, beacons and light characters, and **PLAN**: a route of waypoints with per-waypoint XTD limits and turn radii (edited in a table or on the chart), wheel-over points, a route check against the safety contour, land and the separation zones or line, and route monitoring (WPT, BRG, DIST, XTD, course to steer, next course, time to wheel-over, time to go). |
 | Radar | Head/north/course up, ranges 0.25–24 NM with rings, gain, sea and rain clutter (RAIN: the rain control, FTC), EBL and VRM (click a point, or Alt/Shift + wheel), radar horizon and land shadows. **Target tracking (TT)**: acquire an echo (ACQ, then click it; or AUTO ACQ in the acquisition zones: **AZ** sets two, each a ring or a sector between two ranges, relative to her head and turning with her, by two clicks on the PPI; a run starts with a ring from 3 to 6 NM), true or relative vectors (VECT), cancel the selected track (CNCL TT or Delete; with Shift, every track), and target data for the selected target. **TRIAL**: a trial course, speed and delay; each target's CPA and TCPA are worked out as if own ship took them, the vectors turn relative to the trial motion (bending at a delayed manoeuvre) and the target data adds TRIAL CPA and TCPA. It is a what-if at constant velocities: the turn and the speed change are taken as instant. A target is dangerous on the trial if either leg passes inside the guide's CPA within its TCPA window. The live alarms are not touched. **PI**: up to four parallel index lines, each on a bearing (°T) at an offset from own ship (+ starboard, − port) and carried with her: LEG lays the selected line along the route's present leg (Shift: the next leg), SET then a click on an echo (a headland's edge) runs it through that point, CLR clears it. An echo that keeps sliding along its line says she is on her track without GNSS; one that drifts off it shows how far she is set. |
 | Conning | Helm order and rudder angle with graded orders (hard over, 20°, 10°, 5°, midships), steering mode (**HAND** follow-up, **NFU** non-follow-up, **AUTO** autopilot with set heading and rudder limit), engine telegraph with the order beside the engine's output (the order buttons, or the handle under them: press it and pull it astern or ahead; it is heavy, goes one order at a time with a knock at each, and sets the order when you let go), the **fog signal** programme and whistle with the **sound reception** indicator, heading, COG/SOG, STW, rate of turn, depth, dynamic UKC, squat, draughts fore and aft, heel, wind, passage progress and alerts. **Ship's condition** opens the loading, stability and squat figures; **Wheelhouse poster** her manoeuvring characteristics (IMO A.601(15)): particulars, the telegraph's speeds, turning circles from full and half ahead to both sides, crash stops and the engine stopped, trialled on her own ship model in deep, calm water. |
 
@@ -636,8 +642,8 @@ real ship and the radar's picture of the coast do not move.
 
 ## Anchoring
 
-Both bower anchors are there to use in any run: **Anchors** in the app bar (key
-J) opens the **Forecastle** panel, and it stays open while an anchor is out of
+Both bower anchors are there to use in any run: **Anchors** in the **Tools** menu
+(key J) opens the **Forecastle** panel, and it stays open while an anchor is out of
 the hawse. Choose **Anchoring: On** in the setup (or `&anchor=drill` in a link)
 for the drill: bring her up in a berth, the nearest charted anchorage
 (Istanbul's inspection anchorage), or else the nearest open water within 4 NM,
@@ -712,8 +718,8 @@ Use Shift+Q or Shift+E to step out onto a bridge wing to watch the fenders, numb
 - **Tugs** (`js/tugs.js`). Ships of 150 m and over are given a forward and an
   after tug, ships from 100 m an after tug only, on the side away from the
   quay. Their bollard pull is from her displacement: 15 t for a coaster, 60 t
-  for the container ship, 80 t for a loaded tanker. **Tugs** in the app bar
-  (key I) opens the panel: for each tug **Make fast**, **Push** or **Pull** at
+  for the container ship, 80 t for a loaded tanker. **Tugs** in the
+  **Tools** menu (key I) opens the panel: for each tug **Make fast**, **Push** or **Pull** at
   half or full, **Stop** and **Let go**. A tug answers after a few seconds,
   takes two minutes to make her line fast, and builds her pull up slowly. Her
   pull fades as the ship gathers way. Each order goes into the record as the
@@ -1309,7 +1315,7 @@ closest ship are for information. The times are this exercise's.
 
 ## Echo sounder
 
-**Sounder** in the app bar (key U), or a click on the conning panel's
+**Sounder** in the **Tools** menu (key U), or a click on the conning panel's
 **DEPTH**, opens the echo sounder: the depth under one of two hull
 transducers, forward (0.15 L abaft the stem) and aft (0.2 L forward of the
 stern), as the set has been set up.
@@ -1511,14 +1517,14 @@ A-I/12 asks of simulator training.
   objective, the tasks, the performance criteria, the ship's particulars and
   the conditions. The simulation waits, paused, until you start it; *Plan on
   the chart* closes the briefing so you can plan first. **Briefing** in the
-  bar opens it again.
+  **Tools** menu opens it again.
 - **Familiarisation.** The same ship in the same waters with nobody else
   about, unscored. **Start exercise** then starts the scored run with the same
   seed.
 - **Training and assessment.** In training mode, short hints appear on
   triggers (each once per run) and new alarms and warnings are also read
   aloud; assessment mode has neither.
-- **Debrief.** At the end of a run, or with **Debrief** at any time, the
+- **Debrief.** At the end of a run, or with **Tools → Debrief** at any time, the
   debrief shows each criterion with its value and the moment it refers to,
   each encounter scored with colreg3d's rubric, and a bird's-eye replay of
   the run: scrub the timeline, play it back, or jump to an alert, the closest
