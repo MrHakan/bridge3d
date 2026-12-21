@@ -20,6 +20,7 @@ import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
+import { buildOcclusionFan } from './occlusion-fan.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
 import { createDeckWash, createWeather3d, rainClouds } from './weather3d.js';
@@ -808,12 +809,10 @@ export async function createView3d({ host, entries, lite = false, models: models
    * lantern's lens: this test does. Transparent parts such as
    * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
    * direction is cached per 1° of relative bearing and 0.5° of elevation and
-   * worked out by one ray the first time that direction is asked.
+   * worked out the first time that direction is asked (js/occlusion-fan.js).
    */
-  const ray = new THREE.Raycaster();
-  const rayHits = [];
   const rayDir = new THREE.Vector3(), eyeLocal = new THREE.Vector3(), shipTurn = new THREE.Quaternion();
-  const occlusion = { key: '', near: new Map() };
+  const occlusion = { key: '', near: new Map(), fan: null };
   const opaque = (o) => o.isMesh && o.visible && !(Array.isArray(o.material) ? o.material.every((m) => m.transparent) : o.material?.transparent);
   function ownStructureBlocks(to) {
     if (!ownVisual) return false;
@@ -829,7 +828,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     // A new visual (another ship or configuration) or another eye position starts a new cache.
     const structure = ownVisual.decked && ownVisual.near.group.visible ? ownVisual.near.group : ownVisual.built.group;
     const key = `${structure.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
-    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
+    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); occlusion.fan = null; }
     holder.getWorldQuaternion(shipTurn).invert();
     const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
     const az = Math.round(Math.atan2(local.x, local.z) / RAD) & 511;
@@ -837,14 +836,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     const bucket = az * 1000 + el;
     let near = occlusion.near.get(bucket);
     if (near === undefined) {
-      // The ray needs every part's world matrix as placed this frame, not as last rendered.
-      holder.updateMatrixWorld(true);
-      ray.set(camera.position, rayDir);
-      ray.near = 0.3;
-      ray.far = ownVisual.ship.spec.L * 1.2;
-      rayHits.length = 0;
-      ray.intersectObject(structure, true, rayHits);
-      near = rayHits.find((h) => opaque(h.object))?.distance ?? Infinity;
+      occlusion.fan ??= buildOcclusionFan(THREE, structure, holder, eyeLocal, opaque);
+      near = occlusion.fan.distance(local.x, local.y, local.z, 0.3, ownVisual.ship.spec.L * 1.2);
       occlusion.near.set(bucket, near);
     }
     return near < dist;
