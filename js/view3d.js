@@ -19,6 +19,7 @@ import { CENTRE_FACES } from './bridge-gauges.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
+import { createInstanceCells, instancesOf } from './cull3d.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
 import { createDeckWash, createWeather3d, rainClouds } from './weather3d.js';
@@ -396,6 +397,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let chartBridges = null;
   let cityLights = null;
   let shore = null;
+  let woods = null;
   // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
   // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
   // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
@@ -912,7 +914,12 @@ export async function createView3d({ host, entries, lite = false, models: models
       l.sight = lineOfSight(sightPoint, v.ship) ? 1 : 0;
     }
     const showShapes = day > 0.35;
+    camera.getWorldDirection(tmpDir);
     for (const v of owners) {
+      // A hull wholly in the fog (which runs with the depth into the picture) is the fog's own colour: not drawn.
+      tmp.copy(v.holder.position).sub(camera.position);
+      const clear = tmp.dot(tmpDir) - v.ship.spec.L < fogFar;
+      v.built.group.visible = clear;
       tmp.copy(camera.position);
       v.holder.worldToLocal(tmp);
       const bearing = bearingOfLocal(tmp.x, tmp.z);
@@ -925,7 +932,7 @@ export async function createView3d({ host, entries, lite = false, models: models
         l.sprite.visible = o > 0.01;
         if (l.sprite.visible) l.sprite.scale.setScalar(Math.max(l.base, glowScale(d)));
       }
-      if (v.shapes) v.shapes.visible = showShapes;
+      if (v.shapes) v.shapes.visible = showShapes && clear;
     }
     if (ownVisual) {
       const cbd = ownVisual.ship.status === 'cbd';
@@ -1525,7 +1532,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
-    shore?.update(camera);
+    woods?.update(camera, session.vis.fogFar, world.group.position);
+    shore?.update(camera, session.vis.fogFar, world.group.position);
     reflectLights();
     updateWaterShips();
     weatherFrame.dt = f.dt;
@@ -1701,6 +1709,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     // ── Suez Canal: no woods on the desert ──
     if (area.scenario.noTrees) world.group.getObjectByName('trees')?.removeFromParent();
     // ── end Suez Canal ──
+    // Her trees by the kilometre: those in the view are drawn, not the whole area's (js/cull3d.js).
+    const trees = world.group.getObjectByName('trees');
+    woods = trees ? createInstanceCells(THREE, 1200) : null;
+    for (const mesh of trees?.children ?? []) if (mesh.isInstancedMesh) woods.add({ mesh, items: instancesOf(THREE, mesh) });
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
     else if (area.id === 'med' && syncMedOrigin(area)) {

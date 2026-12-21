@@ -18,6 +18,7 @@ import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange, dra
 import { markColours, markPattern, markTopmark, topmarkColour } from './chart/iala.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
 import { nearGlow } from './near-glow.js';
+import { createViewCone, uploadFirst } from './cull3d.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -201,20 +202,6 @@ export function partSize(kind, sx, sy, sz) {
 }
 
 /**
- * Whether a mark is worth drawing: near enough for the fog, and inside the cone of the view. (dx, dy, dz) runs from
- * the eye to the mark's foot, `f` is the way the eye looks, `cosHalf` and `sinHalf` the cone's half angle, `r` how
- * far the mark reaches from its foot (m).
- */
-export function inView(dx, dy, dz, f, cosHalf, sinHalf, r, limit) {
-  const d2 = dx * dx + dy * dy + dz * dz;
-  if (d2 > (limit + r) * (limit + r)) return false;
-  const along = dx * f.x + dy * f.y + dz * f.z;
-  const across = Math.sqrt(Math.max(0, d2 - along * along));
-  // The foot's distance outside the cone's side, against the mark's reach (a sphere against a cone).
-  return across * cosHalf - along * sinHalf <= r;
-}
-
-/**
  * @param {object} THREE
  * @param {{chart:object}} area
  * @param {{glowTexture:object, lite?:boolean, groundAt(e:number, n:number):number}} o
@@ -311,7 +298,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     if (!parts.has(key)) parts.set(key, []);
     const list = parts.get(key);
     const idx = list.length;
-const size = partSize(key.split(':')[0], sx, sy, sz);
+    const size = partSize(key.split(':')[0], sx, sy, sz);
     list.push({ owner, local, size, colour: key === 'glass' ? PAINT.lanternDim : PAINT[colour] ?? PAINT.yellow });
     owner.reach = Math.max(owner.reach, Math.hypot(x, y, z) + Math.max(sx, sy, sz));
     return idx;
@@ -616,21 +603,13 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
     meshes.push(m);
     if (key === 'glass') glass = m;
   }
-  /** The first `n` instances of a buffer to the GPU; `range` is kept by the caller, so nothing is allocated. */
-  const upload = (attribute, n, range) => {
-    range.start = 0;
-    range.count = n * attribute.itemSize;
-    attribute.updateRanges.length = 0;
-    attribute.updateRanges.push(range);
-    attribute.needsUpdate = true;
-  };
   const copyColours = (m) => {
     const to = m.mesh.instanceColor.array, n = m.mesh.count;
     for (let k = 0; k < n; k++) {
       const a = m.order[k] * 3, b = k * 3;
       to[b] = m.colours[a]; to[b + 1] = m.colours[a + 1]; to[b + 2] = m.colours[a + 2];
     }
-    upload(m.mesh.instanceColor, n, m.ranges[1]);
+    uploadFirst(m.mesh.instanceColor, n, m.ranges[1]);
   };
 
   // Waterline wash rings for floating buoys (Full FX only — single instanced draw call).
@@ -705,7 +684,7 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
   const leanAxis = new THREE.Vector3(), leanQ = new THREE.Quaternion();
   const lean = buoyStreamLean(0, 0);
   const dimCol = new THREE.Color(), litCol = new THREE.Color(), reflCol = new THREE.Color(), lensTint = new THREE.Color();
-  const look = new THREE.Vector3();
+  const cone = createViewCone(THREE);
   return {
     group, sprites, owners, lights,
     /**
@@ -729,21 +708,16 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
       cam.copy(view.camera.position).sub(group.position);
       // The marks worth drawing: not past the fog, not outside the view, and each part of one large enough to
       // see (js/view3d.js gives the focal length in pixels, so the binoculars bring the small parts back).
-      const limit = Math.min(view.camera.far ?? 32000, 22000, Math.max(300, Number.isFinite(view.fogFar) ? view.fogFar * 1.25 : 22000));
-      const tanHalf = Math.tan((view.camera.fov / 2) * RAD);
-      // The cone round the picture's corners, and 3° for a camera still turning after this.
-      const half = Math.min(Math.PI / 2, Math.atan(tanHalf * Math.hypot(1, view.camera.aspect ?? 1)) + 3 * RAD);
-      const cosHalf = Math.cos(half), sinHalf = Math.sin(half);
-      const focalPx = view.focalPx ?? 384 / tanHalf;
-      view.camera.getWorldDirection(look);
+      const limit = Math.min(view.camera.far ?? 32000, 22000, Math.max(300, Number.isFinite(view.fogFar) ? view.fogFar : 22000));
+      const focalPx = view.focalPx ?? 384 / Math.tan((view.camera.fov / 2) * RAD);
+      cone.set(view.camera, limit, group.position);
       let anyShown = false;
       for (let oi = 0; oi < owners.length; oi++) {
         const o = owners[oi];
-        const dx = -o.e - cam.x, dz = o.n - cam.z;
-        o.shown = inView(dx, -cam.y, dz, look, cosHalf, sinHalf, o.reach, limit);
+        o.shown = cone.sees(-o.e, 0, o.n, o.reach);
         if (!o.shown) continue;
         anyShown = true;
-        o.pxPerM = focalPx / Math.max(1, Math.hypot(dx, cam.y, dz) - o.reach);
+        o.pxPerM = focalPx / Math.max(1, Math.hypot(-o.e - cam.x, cam.y, o.n - cam.z) - o.reach);
         // Floating marks ride the swell and lean down-stream in a current or tidal stream.
         if (!o.floating) continue;
         let ce = 0, cn = 0;
@@ -783,7 +757,7 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
           if (p.owner.floating) world.multiplyMatrices(p.owner.matrix, p.local).toArray(to, k * 16);
           else for (let a = i * 16, b = k * 16, end = a + 16; a < end; a++, b++) to[b] = fixed[a];
         }
-        upload(mesh.instanceMatrix, n, m.ranges[0]);
+        uploadFirst(mesh.instanceMatrix, n, m.ranges[0]);
         if (changed && m !== glass) copyColours(m);
       }
       if (washMesh) {
@@ -809,7 +783,7 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
         }
         washMesh.count = n;
         washMesh.visible = n > 0;
-        if (n) upload(washMesh.instanceMatrix, n, washRange);
+        if (n) uploadFirst(washMesh.instanceMatrix, n, washRange);
       }
       const eye = Math.max(1, cam.y);
       const night = 1 - smooth(0.25, 0.85, view.dayMix);
@@ -906,8 +880,8 @@ const size = partSize(key.split(':')[0], sx, sy, sz);
         streakMesh.count = streaks;
         streakMesh.visible = streaks > 0;
         if (streaks) {
-          upload(streakMesh.instanceMatrix, streaks, streakRanges[0]);
-          upload(streakMesh.instanceColor, streaks, streakRanges[1]);
+          uploadFirst(streakMesh.instanceMatrix, streaks, streakRanges[0]);
+          uploadFirst(streakMesh.instanceColor, streaks, streakRanges[1]);
         }
       }
     },

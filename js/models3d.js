@@ -6,6 +6,7 @@
    procedural model stays. */
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createInstanceCells, instancesOf } from './cull3d.js';
 
 const BASE = new URL('../models/', import.meta.url);
 const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'];
@@ -777,7 +778,8 @@ const CELL = 1200;
  * The world's town (colreg3d's instanced boxes and gable roofs, one per house) gets textured
  * buildings near the ship: in each square cell closer than `near` the models stand on the
  * houses' plots, turned like them and fitted to their footprint and storeys; farther cells
- * keep the boxes. The town's night windows are untouched.
+ * keep the boxes. The town's night windows are untouched. One draw call for each kind of
+ * building (js/cull3d.js), however many cells the town fills.
  */
 export function buildShore(THREE, models, area, town, { near = 2200, seed = 0x5bd1e995 } = {}) {
   const group = new THREE.Group();
@@ -803,25 +805,14 @@ export function buildShore(THREE, models, area, town, { near = 2200, seed = 0x5b
     return first('house_tile', 'yali_a', 'apartment_a');
   };
 
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
-  const cells = new Map();
-  const cellOf = (x, z) => {
-    const id = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
-    if (!cells.has(id)) cells.set(id, { cx: (Math.floor(x / CELL) + 0.5) * CELL, cz: (Math.floor(z / CELL) + 0.5) * CELL, walls: [], roofs: [], models: new Map() });
-    return cells.get(id);
-  };
-  let r = 0, count = 0;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  const models3d = new Map();
+  let count = 0, tallest = 40;
   for (let i = 0; i < walls.count; i++) {
     walls.getMatrixAt(i, m4);
     m4.decompose(p, q, sc);
     const storeys = Math.max(1, Math.round((sc.y - 1.8) / 3));
-    const cell = cellOf(p.x, p.z);
-    cell.walls.push([m4.clone(), walls.instanceColor ? walls.getColorAt(i, c).clone() : null]);
-    if (storeys <= 3 && roofs?.isInstancedMesh && r < roofs.count) {
-      const rm = new THREE.Matrix4(); roofs.getMatrixAt(r, rm);
-      cell.roofs.push([rm, roofs.instanceColor ? roofs.getColorAt(r, c).clone() : null]);
-      r++;
-    }
+    tallest = Math.max(tallest, storeys * 3.4 + 4);
     const key = choose(storeys, p.y + 1.2);
     const m = models.get(key);
     if (!m) continue;
@@ -831,51 +822,27 @@ export function buildShore(THREE, models, area, town, { near = 2200, seed = 0x5b
     const scale = new THREE.Vector3(kk, key === 'mosque' ? 0.8 : key === 'tower_glass' ? Math.max(0.45, (storeys * 3.4) / m.heightM) : ky * Math.max(0.85, kk), kk);
     // Half the plots turn their front the other way: no house shows only its back.
     const turn = rng() < 0.5 ? q.clone() : q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
-    if (!cell.models.has(key)) cell.models.set(key, []);
-    cell.models.get(key).push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + 0.4, p.z), turn, scale));
+    if (!models3d.has(key)) models3d.set(key, []);
+    models3d.get(key).push([new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + 0.4, p.z), turn, scale), null]);
     count++;
   }
 
-  const instanced = (geometry, material, items, name) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
-    mesh.name = name;
-    items.forEach(([mat, col], i) => { mesh.setMatrixAt(i, mat); if (col) mesh.setColorAt(i, col); });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    group.add(mesh);
-    return mesh;
-  };
-  const list = [];
-  for (const cell of cells.values()) {
-    const boxes = [];
-    if (cell.walls.length) boxes.push(instanced(walls.geometry, walls.material, cell.walls, 'town-boxes'));
-    if (cell.roofs.length) boxes.push(instanced(roofs.geometry, roofs.material, cell.roofs, 'town-roofs'));
-    const detailed = [];
-    for (const [key, mats] of cell.models) {
-      const m = models.get(key);
-      detailed.push(instanced(m.geometry, m.material, mats.map((x) => [x, null]), `shore-${key}`));
-    }
-    list.push({ cx: cell.cx, cz: cell.cz, boxes, detailed, near: null });
+  const cells = createInstanceCells(THREE, CELL, { near });
+  const layer = (o) => group.add(cells.add({ reach: tallest, ...o }));
+  layer({ geometry: walls.geometry, material: walls.material, items: instancesOf(THREE, walls), name: 'town-boxes', when: 'far' });
+  if (roofs?.isInstancedMesh && roofs.count) layer({ geometry: roofs.geometry, material: roofs.material, items: instancesOf(THREE, roofs), name: 'town-roofs', when: 'far' });
+  for (const [key, items] of models3d) {
+    const m = models.get(key);
+    layer({ geometry: m.geometry, material: m.material, items, name: `shore-${key}`, when: 'near', reach: Math.max(tallest, m.heightM * 1.5) });
   }
   town.visible = false;
-  const half = CELL * Math.SQRT1_2;
   return {
     group,
     count,
-    /** Models in the cells near the camera, the boxes farther out. */
-    update(camera) {
-      for (const cell of list) {
-        const d = Math.hypot(cell.cx - camera.position.x, cell.cz - camera.position.z) - half;
-        const isNear = d < near;
-        if (isNear === cell.near) continue;
-        cell.near = isNear;
-        for (const mesh of cell.detailed) mesh.visible = isNear;
-        for (const mesh of cell.boxes) mesh.visible = !isNear;
-      }
-    },
+    /** Models in the cells near the camera, the boxes farther out; `depth` as in js/cull3d.js, `origin` the world's place. */
+    update(camera, depth = Infinity, origin = null) { cells.update(camera, depth, origin); },
     dispose() {
-      for (const cell of list) for (const mesh of [...cell.boxes, ...cell.detailed]) mesh.dispose();
+      cells.dispose();
       town.visible = true;
       group.removeFromParent();
     }

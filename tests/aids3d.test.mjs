@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
-import { buildAids, inView, partSize, PART_MIN_PX } from '../js/aids3d.js';
+import { buildAids, partSize, PART_MIN_PX } from '../js/aids3d.js';
 
 const RAD = Math.PI / 180;
 const chart = {
@@ -89,16 +89,7 @@ test('aids: what is drawn is each part in its place and its colour, whichever ot
   aids.dispose();
 });
 
-test('aids: the cone test is on the safe side, and a part counts by its breadth and height', () => {
-  const f = { x: 0, y: 0, z: 1 }, half = 40 * RAD, cos = Math.cos(half), sin = Math.sin(half);
-  assert.equal(inView(0, 0, 1000, f, cos, sin, 5, 2000), true);
-  assert.equal(inView(0, 0, -1000, f, cos, sin, 5, 2000), false);
-  assert.equal(inView(0, 0, -3, f, cos, sin, 5, 2000), true, 'she is alongside it');
-  assert.equal(inView(0, 0, 2100, f, cos, sin, 5, 2000), false);
-  // On the cone's side, a mark that reaches into it is drawn; one just outside is not.
-  const edge = 1000 * Math.tan(half);
-  assert.equal(inView(edge + 5, 0, 1000, f, cos, sin, 5, 5000), true);
-  assert.equal(inView(edge + 20, 0, 1000, f, cos, sin, 5, 5000), false);
+test('aids: a part counts by its breadth and height', () => {
   assert.ok(partSize('box', 0.035, 3, 0.035) < 0.35, 'a ladder rail');
   assert.ok(partSize('cyl', 1.3, 1.05, 1.3) > 1.6, 'a float');
   assert.ok(partSize('ring', 1.3, 1.3, 1.3) < 0.7, 'a rub rail');

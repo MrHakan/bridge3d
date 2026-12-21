@@ -41,6 +41,7 @@ const APP_SHELL = [
   './js/ownship3d.js',
   './js/weather3d.js',
   './js/aids3d.js',
+  './js/cull3d.js',
   './js/near-glow.js',
   './js/terrain3d.js',
   './js/horizon3d.js',
