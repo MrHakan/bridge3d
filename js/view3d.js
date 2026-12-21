@@ -1518,6 +1518,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       aidsOpts.restricted = session.vis.restricted;
       aidsOpts.chop = session.sea.chop;
       aidsOpts.frameDt = f.dt;
+      aidsOpts.focalPx = ((host.clientHeight || 768) * renderer.getPixelRatio()) / 2 / Math.tan((camera.fov / 2) * RAD);
       aidsOpts.unlit = session.navtex?.unlit ?? null;
       aidsOpts.streamScale = !session.own.env?.current ? 0 : session.tide ? -session.tide.stream(session.tideClock.t) : 1;
       aids.update(session.time + session.acc, aidsOpts);
