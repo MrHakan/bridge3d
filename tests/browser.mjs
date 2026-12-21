@@ -430,6 +430,39 @@ try {
     }
   });
 
+  await step('3D window: what floats past gives its geometry back once it is gone', async () => {
+    await open(page, `${srv.url}?area=istanbul&ship=container&seed=5&layout=window&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(60000) });
+    const left = await page.evaluate(async () => {
+      const s = bridge3d.session, v = bridge3d.view3d, mem = v.scene.renderer.info.memory;
+      const until = (n) => new Promise((r) => { const end = v.renders + n, look = () => (v.renders >= end ? r() : requestAnimationFrame(look)); look(); });
+      const show = (list) => Object.defineProperty(s, 'flotsam', { configurable: true, writable: true, value: list });
+      s.paused = true;
+      const h = s.own.heading * Math.PI / 180, out = {};
+      let id = 9000;
+      for (const kind of ['container', 'oil', 'ewmb', 'debris', 'fogbank']) {
+        const one = async () => {
+          show([{ id: id++, kind, e: s.own.e + Math.sin(h) * 400, n: s.own.n + Math.cos(h) * 400, heading: 0 }]);
+          await until(2);
+          const shown = mem.geometries;
+          show([]);
+          await until(2);
+          return [shown, mem.geometries];
+        };
+        // The first of a kind may bring what is kept for the next (a shared sprite's): from the second on, no more.
+        const [, base] = await one();
+        let shown = 0, now = 0;
+        for (let i = 0; i < 3; i++) [shown, now] = await one();
+        out[kind] = { more: now - base, drawn: shown > base };
+      }
+      return out;
+    });
+    for (const [kind, r] of Object.entries(left)) assert.equal(r.more, 0, `${kind}: geometries kept of three gone: ${JSON.stringify(left)}`);
+    for (const kind of ['container', 'oil', 'ewmb', 'debris']) assert.ok(left[kind].drawn, `${kind} was drawn: ${JSON.stringify(left)}`);
+    await page.evaluate(() => { bridge3d.session.paused = false; });
+  });
+
   group = 3;
   await step('FPS view: aim at a console display, use it in full over the view, and back where she looked; the repeaters overhead, the gyro and the telegraph on the console', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);

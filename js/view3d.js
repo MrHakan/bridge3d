@@ -1250,10 +1250,19 @@ export async function createView3d({ host, entries, lite = false, models: models
     return g;
   }
   let flotsamStamp = 0, flotsamNight = false;
+  /** Out of the scene, its geometries and materials given back (a sprite's geometry and every map are shared). */
+  const freeFloating = (g) => {
+    root.remove(g);
+    g.traverse((o) => { if (!o.isSprite) o.geometry?.dispose(); o.material?.dispose(); });
+  };
+  const freeFlotsam = (g) => {
+    if (!g.userData.sar) { freeFloating(g); return; }
+    root.remove(g);
+    g.userData.sar.dispose();
+  };
   const dropFlotsam = (g, id) => {
     if (g.userData.stamp === flotsamStamp) return;
-    root.remove(g);
-    g.userData.sar?.dispose();
+    freeFlotsam(g);
     flotsamVis.delete(id);
   };
   function placeFlotsam(list, t, chop, elapsed) {
@@ -2414,7 +2423,11 @@ export async function createView3d({ host, entries, lite = false, models: models
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();
-      if (container) { root.remove(container); container.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
+      if (container) freeFloating(container);
+      flotsamVis.forEach(freeFlotsam);
+      flotsamVis.clear();
+      sarVisual?.dispose();
+      puffTex?.dispose();
       mobCinematic?.dispose();
       gear.dispose();
       lamps3d.dispose();
