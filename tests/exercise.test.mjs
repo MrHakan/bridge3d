@@ -129,6 +129,7 @@ test('the assessment judges late acknowledgements and the XTD limit, and leaves 
   const open = Object.fromEntries(assess(s, {}).map((r) => [r.id, r]));
   assert.equal(open.xtd.pass, null, 'no route, not judged');
   assert.equal(open.done.value, 'Not yet');
+  assert.equal(open.done.pass, null, 'a run still going has not failed its passage');
 });
 
 test('the coach gives each hint once, on its trigger', () => {

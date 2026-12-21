@@ -544,7 +544,8 @@ export function assess(session, ctx = {}) {
   }
   rows.push({
     id: 'done', label: 'Passage completed',
-    pass: ended === 'success',
+    // A run still going is not judged yet, like the other rows.
+    pass: ended ? ended === 'success' : null,
     value: ended === 'success' ? 'Yes' : ended ? 'No' : 'Not yet',
     at: ended ? result.time : null
   });
