@@ -89,6 +89,11 @@ Mac, the green full-screen button). The choice is remembered and offered again a
 the next start; browsers open windows only from a click, so nothing opens on its
 own.
 
+The sea mirrors the sky over it, dusk and the glow round the sun included, less of it the rougher it is,
+so the horizon stands clear of the sky; its ripples run downwind under patches of stronger wind, and the
+shoals show green-blue. Near a shore the land is laid at the chart grid's own fineness (50 to 200 m),
+farther inland coarser; Lite FX has the coarse land everywhere and one layer of ripples fewer.
+
 The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
 Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore within about 2 km
 (simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table.

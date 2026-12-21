@@ -76,7 +76,7 @@ const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 const FRAME_BUDGET = {
   full: { calls: 100, triangles: 650000 }, lite: { calls: 85, triangles: 110000 },
   // Off Singapore and Dover it is the marks and the ships that count, in fog how little there is to see.
-  singapore: { calls: 90, triangles: 230000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
+  singapore: { calls: 90, triangles: 370000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
 };
 let group = 1;
 

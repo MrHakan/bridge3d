@@ -675,7 +675,8 @@ function straitScenario(chart, sample) {
       const h = p.heading * RAD, sign = c.sign ?? -1;
       return [sign * Math.sin(h) * kn * KN, sign * Math.cos(h) * kn * KN];
     },
-    terrain: { e0, e1, n0, n1, step: cfg.terrainStep },
+    // Near the shore the 3D ground is laid at the chart grid's own fineness (js/colreg/sim-world.js).
+    terrain: { e0, e1, n0, n1, step: cfg.terrainStep, fine: chart.grid.step },
     progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
     done: (own) => axis.locate(own.e, own.n).dist > END,
     tss,
