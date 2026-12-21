@@ -2356,6 +2356,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       });
       return mobCinematic.play(info ?? session);
     },
+    /** Fetches the textured models ahead of the first run, once somebody is choosing one (js/main.js). */
+    preload() { models?.start(); },
     setSession(s) {
       mobCinematic?.cancel();
       lean = null;
@@ -2372,6 +2374,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       session = s;
       if (!s) { horizon.clear(); setHorizonRange(false); weather.reset(); worldRev = undefined; return; }
       if (hadOffset) worldRev = undefined;
+      models?.start();
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);

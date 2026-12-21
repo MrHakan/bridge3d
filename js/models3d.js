@@ -51,7 +51,7 @@ export function createModels(THREE, { hd = false } = {}) {
     return { ...entry, geometry, material, hd: hd && !!entry.hd };
   }
 
-  const ready = (async () => {
+  const load = async () => {
     const response = await fetch(await at(new URL('manifest.json', BASE).href));
     if (!response.ok) throw new Error(`models/manifest.json: ${response.status}`);
     entries = await response.json();
@@ -63,7 +63,10 @@ export function createModels(THREE, { hd = false } = {}) {
       library.set(r.value.key, r.value);
     }
     return library.size;
-  })().catch(() => 0);
+  };
+  // Nothing is fetched until `start`: the start page needs none of it, and it is most of the site's weight.
+  let settle, started = false;
+  const ready = new Promise((resolve) => { settle = resolve; });
 
   /** Drops the HD files nobody wears, beyond the few kept for the next look. */
   function trimHd() {
@@ -72,7 +75,14 @@ export function createModels(THREE, { hd = false } = {}) {
   }
 
   return {
+    /** Resolves once the library is in (to its size; 0 when it did not come). */
     ready,
+    /** Fetches the library, once. */
+    start() {
+      if (started || disposed) return;
+      started = true;
+      load().catch(() => 0).then(settle);
+    },
     /** True when every model already is the HD one (full FX). */
     hdSet: hd,
     get size() { return library.size; },

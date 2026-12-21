@@ -2224,6 +2224,9 @@ async function init3d() {
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
   app.view3d.setConsoleFeed(consoleFeed);
+  // The models are most of the site's weight: they come once somebody is choosing a run, not with the start page.
+  if (document.documentElement.dataset.used) app.view3d.preload?.();
+  else for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => app.view3d.preload?.(), { capture: true, once: true, passive: true });
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
