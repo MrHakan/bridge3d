@@ -206,9 +206,10 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
       };
       const ship = { heading: 10 };
       const step = lite ? 0.4 : 0.2;
-      for (const t of [0, step / 2, step + 0.01]) d.update(1, ship, t, feed);
-      assert.equal(asked, 2, 'the feed asked only when a repaint is due');
-      assert.deepEqual(drawn, ['ecdis', 'radar', 'ecdis', 'radar']);
+      // Both at first; then in turn, each once a step, so that no frame uploads both.
+      for (const t of [0, step / 4, step / 2 + 0.01, step * 0.75, step + 0.02]) d.update(1, ship, t, feed);
+      assert.equal(asked, 3, 'the feed asked only when a repaint is due');
+      assert.deepEqual(drawn, ['ecdis', 'radar', 'radar', 'ecdis']);
       // Without a feed (no stations yet) the faces still paint, and leave out the pictures.
       d.update(0.2, ship, 5);
       assert.equal(drawn.length, 4);
@@ -226,6 +227,11 @@ test('the console displays: the ECDIS to port and the radar to starboard, the st
       assert.deepEqual(drawn.slice(6), ['ecdis', 'radar'], 'the radar, back to its size (blank), painted once');
       d.update(1, ship, 6.5, feed);
       assert.deepEqual(drawn.slice(8), ['ecdis']);
+      // Paused, with none looked at: each once a second.
+      d.setDetail(null);
+      const held = () => ({ ...feed(), paused: true }), n0 = drawn.length;
+      for (let t = 7; t < 11; t += 0.05) d.update(1, ship, t, held);
+      assert.ok(drawn.length - n0 >= 7 && drawn.length - n0 <= 10, `${drawn.length - n0} pictures in 4 s of a paused run`);
       d.setDetail('nothing');
       assert.equal(d.detail, null);
       assert.deepEqual(d.sizes, lite ? [512, 512] : [1024, 1024]);
@@ -254,10 +260,11 @@ test('the console ECDIS: the route to the next waypoint where the notice was, th
     assert.ok(xtd && xtd.c !== texts.find((x) => x.t === '23:05').c, 'the XTD over its limit in another colour');
     // No route: said so, and the boxes starred; an hour and more to go as h:mm:ss.
     texts.length = 0;
-    d.update(1, { heading: 10 }, 5, () => ({ ...base, route: null }));
+    // (The two displays take turns: both are painted within 0.2 s.)
+    for (const at of [5, 5.15]) d.update(1, { heading: 10 }, at, () => ({ ...base, route: null }));
     assert.ok(texts.some((x) => x.t === 'NO ROUTE MONITORED'));
     texts.length = 0;
-    d.update(1, { heading: 10 }, 10, () => ({ ...base, route: { ...route, ttg: 3 * 3600 + 62, xtd: 20, end: true } }));
+    for (const at of [10, 10.15]) d.update(1, { heading: 10 }, at, () => ({ ...base, route: { ...route, ttg: 3 * 3600 + 62, xtd: 20, end: true } }));
     assert.ok(texts.some((x) => x.t === '3:01:02') && texts.some((x) => x.t === 'ROUTE END'));
     d.dispose();
   } finally {
