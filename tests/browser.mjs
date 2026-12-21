@@ -3839,6 +3839,25 @@ try {
       await page.waitForTimeout(T(1500));
       await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
       await shot(page, `celestial-sextant-${mode}.png`);
+      if (mode === 'stars') {
+        // Twilight on the horizon in an area with its own colours: every frame alike, not one frame a second.
+        const seen = await page.evaluate(async () => {
+          const s = bridge3d.session, v = bridge3d.view3d, { scene, onFrame } = v.scene;
+          const u = scene.children.find((o) => o.material?.uniforms?.uZenith).material.uniforms.uHorizon.value;
+          const until = (n) => new Promise((r) => { const end = v.renders + n, look = () => (v.renders >= end ? r() : requestAnimationFrame(look)); look(); });
+          s.paused = true;
+          await until(3);
+          const colours = [], t = [];
+          const off = onFrame((f) => { colours.push(u.getHexString()); t.push(f.elapsed); });
+          const wait = performance.now();
+          while (!(t.length >= 6 && t.at(-1) - t[0] > 2.2) && performance.now() - wait < 60000) await until(1);
+          off();
+          s.paused = false;
+          return { frames: t.length, span: t.at(-1) - t[0], colours: [...new Set(colours)] };
+        });
+        assert.ok(seen.frames >= 6 && seen.span > 2.2, `frames over two placings of the stars: ${JSON.stringify(seen)}`);
+        assert.equal(seen.colours.length, 1, `the horizon keeps its colour: ${seen.colours}`);
+      }
       await page.click('#celestial [data-cel="up"]');
       assert.equal(await page.isVisible('#sextant'), false);
     }
