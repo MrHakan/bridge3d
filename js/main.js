@@ -634,7 +634,8 @@ function setPhase(phase) {
   const badge = $('#phase');
   badge.hidden = phase === 'run';
   badge.dataset.phase = phase;
-  badge.textContent = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused' : phase === 'ended' ? 'Run over · see the Debrief' : '';
+  badge.innerHTML = phase === 'familiarise' ? 'Familiarisation · unscored' : phase === 'planning' ? 'Planning · paused'
+    : phase === 'ended' ? 'Run over<span class="phase-more"> · see the Debrief</span>' : '';
   $('#btn-begin').hidden = phase === 'run' || phase === 'ended';
   // Once the run is over the clock stops for good: nothing to pause or speed up.
   $('#btn-pause').disabled = phase === 'ended' || !ownClock();
@@ -674,7 +675,21 @@ async function beginExercise() {
   pause(false);
 }
 
+/**
+ * Where the floating notes (the coach, man overboard, the anchors) may go: under the app bar however many rows
+ * it wraps to (--bar-foot), and over the conning (--conn-h).
+ */
+function measureFrame() {
+  const root = document.documentElement.style, stations = $('#stations'), conning = $('#conning');
+  const measure = new ResizeObserver(() => {
+    root.setProperty('--bar-foot', `${stations.offsetTop}px`);
+    if (conning.offsetHeight) root.setProperty('--conn-h', `${conning.offsetHeight}px`);
+  });
+  for (const el of [$('.appbar'), $('#screens-note'), conning]) measure.observe(el);
+}
+
 function bindExercise() {
+  measureFrame();
   $('#brief-plan').addEventListener('click', () => { $('#briefing').close(); if (app.phase === 'run') pause(false); });
   // The plan made in the planning phase is kept for the scored run; edits made while familiarising are practice.
   $('#brief-familiarise').addEventListener('click', async () => {

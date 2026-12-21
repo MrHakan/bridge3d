@@ -3135,6 +3135,44 @@ try {
     assert.equal(await page.isVisible('#phase'), false);
   });
 
+  await step('training hint: clear of the controls on every station; the app bar keeps its row as the run starts', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await open(page, `${srv.url}?area=istanbul&seed=4&no3d=1&mode=training&brief=1`);
+    await ready(page);
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    const bar = () => page.evaluate(() => document.querySelector('.appbar').offsetHeight);
+    const planning = await bar();
+    assert.equal(await page.evaluate(() => bridge3d.phase), 'planning');
+    assert.equal(await page.isVisible('#btn-begin'), true);
+    assert.equal(await page.isVisible('#btn-pause'), false, 'nothing to pause before the start');
+    await page.click('#brief-start');
+    await page.waitForFunction(() => bridge3d.phase === 'run', null, { timeout: T(10000) });
+    assert.equal(await page.isVisible('#btn-pause'), true);
+    assert.equal(await bar(), planning, 'the bridge does not jump');
+    await page.waitForSelector('#coach:not([hidden])', { timeout: T(20000) });
+    for (const [width, height] of [[1024, 768], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const layout of ['bridge', 'ecdis', 'radar', 'gmdss']) {
+        await page.click(`[data-layout-btn="${layout}"]`);
+        // The hint of the moment may have gone by now: its card is what is measured, with its longest text.
+        const covered = await page.evaluate(async () => {
+          const card = document.querySelector('#coach');
+          await new Promise((r) => setTimeout(r, 200));
+          card.hidden = false;
+          document.querySelector('#coach-text').textContent = 'A target will pass inside the CPA guide. Decide early which rule applies, then make an alteration large enough for her to see it (Rule 8(b)): a series of small ones is hard to read. TRIAL on the radar tries a course and speed against every target first.';
+          const c = card.getBoundingClientRect(), hits = (q) => q.width && q.right > c.left + 1 && q.left < c.right - 1 && q.bottom > c.top + 1 && q.top < c.bottom - 1;
+          return [...document.querySelectorAll('button, select, input, .radar-alerts')]
+            .filter((el) => !card.contains(el) && !el.matches('.navtex-msg') && el.checkVisibility() && hits(el.getBoundingClientRect()))
+            .map((el) => el.id || el.className || el.textContent.trim());
+        });
+        assert.deepEqual(covered, [], `${layout} at ${width} px`);
+      }
+    }
+    await page.click('[data-layout-btn="bridge"]');
+    await page.setViewportSize(size);
+  });
+
   await step('training mode: a coaching hint and spoken alarms', async () => {
     await page.addInitScript(() => {
       const spoken = (globalThis.__spoken = []);
