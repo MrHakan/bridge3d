@@ -475,9 +475,10 @@ test('net: without a multiplayer exercise a session runs exactly as before', () 
   // Own ship and every traffic ship after 300 s, hashed: pinned to the values main gave before M15
   // (0.14.1), and pinned anew in 0.15.48, when she began to start on her passage plan's track and
   // course, in 0.55.0, when the wind and the stream's shear began to act on her as forces, and
-  // in 0.83.5, when the ferries of the far crossings began to stay (two in each strait were gone at once).
+  // in 0.83.5, when the ferries of the far crossings began to stay (two in each strait were gone at once),
+  // and in 0.92.2, when the ferries began to stop at their terminals.
   // A change here is a change to the single-ship simulation; pin anew only on purpose.
-  const PINNED = { istanbul: 'c267def99521740a', canakkale: '0a81c81bb63111ca' };
+  const PINNED = { istanbul: 'a3c4a984f1f0a8c1', canakkale: '0a81c81bb63111ca' };
   for (const [id, want] of Object.entries(PINNED)) {
     const s = createSession(id === 'istanbul' ? istanbul : load(id), { seed: 7, density: 'heavy' });
     s.own.telegraph = 3;

@@ -204,6 +204,27 @@ test('crew: a helmsman whose station fell silent has his place again when it is 
   assert.equal(x.host.crewOf(x.seats.find((s) => s.name === 'GULF').seat).length, 2);
 });
 
+test('crew: a helmsman back in the muster after his ship has gone does not come aboard the ship that has her seat now', () => {
+  const x = exercise({ seed: 36 });
+  const silent = (id) => { x.hostLink.emit('player-leave', { id }); x.hub.flush(); };
+  const back = (id) => { x.hostLink.emit('player-join', { id, name: id }); x.hub.flush(); };
+  const crewOf = (name) => x.seats.find((s) => s.name === name)?.crew ?? [];
+  x.join('g0', { name: 'GULF' });
+  x.hub.flush();
+  const away = x.join('g1', { name: 'GULF', crew: 'helm' }), aboard = x.join('g2', { name: 'GULF', crew: 'oow' });
+  x.hub.flush();
+  assert.deepEqual(crewOf('GULF'), ['helm', 'oow']);
+  silent('g1');
+  silent('g0');
+  assert.match(aboard.refused, /GULF has gone from the exercise/, 'the officer still aboard is told');
+  x.join('g3', { name: 'OTHER' });
+  x.hub.flush();
+  assert.deepEqual(crewOf('OTHER'), []);
+  back('g1');
+  assert.deepEqual(crewOf('OTHER'), [], 'not his ship');
+  assert.match(away.refused, /GULF has gone from the exercise/);
+});
+
 test('crew: places are one each; a ship not in the exercise is refused; a crew leaving frees the place', () => {
   const x = exercise({ seed: 33 });
   x.join('g0', { name: 'GULF' });

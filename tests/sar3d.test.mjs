@@ -193,3 +193,22 @@ test('the rocket climbs to 300 m, burns for 40 s on the parachute and repeats on
   assert.deepEqual(launches(21), launches(21));
   assert.notDeepEqual(launches(21), launches(22));
 });
+
+test('at dusk the night\'s signals are used from sunset, while there is light in the sky', () => {
+  const root = new THREE.Group(), camera = new THREE.PerspectiveCamera();
+  const s = { seed: 9, time: 100, sea: { chop: 1 }, vis: { fogFar: 14000, nm: 15 }, own: { e: 0, n: 1500 } };
+  const sar = createSarVisual(THREE, root, { camera, glowTexture: new THREE.Texture(), lite: false });
+  const row = Object.freeze({ id: 12, kind: 'raft', e: 0, n: 0, heading: 30 });
+  const g = sar.build(row, s), rocket = root.children[1];
+  camera.position.z = 1500;
+  let seen = 0;
+  for (let t = 100; t < 200; t += 1) {
+    s.time = t;
+    sar.begin(false);
+    g.userData.sar.update(row, s, t, 0, 0, 0, false, true);
+    if (rocket.intensity > 0) seen++;
+  }
+  assert.ok(seen > 30, `a red signal for ${seen} s`);
+  g.userData.sar.dispose();
+  sar.dispose();
+});

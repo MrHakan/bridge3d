@@ -115,6 +115,13 @@ test('range scales carry ring intervals that divide them', () => {
   for (const r of RADAR_RANGES) assert.ok(Math.abs(r.nm / r.rings - Math.round(r.nm / r.rings)) < 1e-9, `${r.nm}`);
 });
 
+test('a flat desert paints without holes: bumps of a few decimetres do not hide the ground behind them', () => {
+  const heightAt = (e, n) => (n < 150 ? -10 : 2 + 0.5 * Math.sin(n / 30));
+  const out = echoRay(ray(), 0, 1.5 * NM, { ...quiet, heightAt });
+  const first = out.findIndex((v) => v > 0);
+  assert.ok(first > 0 && out.slice(first).every((v) => v > 0), `${out.slice(first).filter((v) => !v).length} dark cells inland`);
+});
+
 test('land and targets below the radar horizon or behind a ridge are not painted', () => {
   const rangeM = 24 * NM;
   // Low coast (7 m echo top) 30 km off: beyond the 10 m antenna's horizon for that height.

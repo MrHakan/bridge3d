@@ -21,7 +21,7 @@ import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 import { buildOcclusionFan } from './occlusion-fan.js';
-import { lightAt, sunUp } from './daylight.js';
+import { lightAt, lightsLit, sunUp } from './daylight.js';
 import { createShipLight } from './ship-light.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { buildCover, coverTexture } from './cover3d.js';
@@ -1284,7 +1284,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (!g) { g = buildFlotsam(o); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
       if (g.userData.sar) {
-        g.userData.sar.update(o, session, t, elapsed, worldX(o.e), worldZ(o.n), flotsamNight);
+        g.userData.sar.update(o, session, t, elapsed, worldX(o.e), worldZ(o.n), flotsamNight, lightsLit(session.options.daylight));
         continue;
       }
       const k = o.id * 1.7, h = o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;

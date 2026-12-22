@@ -85,6 +85,8 @@ function vnoise(x, y) {
   const a = hash2(i, j), b = hash2(i + 1, j), c = hash2(i, j + 1), d = hash2(i + 1, j + 1);
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
+/** How far under the line of sight over nearer land the ground still paints, m (this exercise's guide). */
+const GRAZE_M = 1;
 // Grain of the land (buildings, trees, rock) in two sizes of patch, so the land paints as the speckled
 // picture a radar gives and not as a flat fill; it stays put as the ship moves.
 const landGrain = (e, n) => 0.6 * vnoise(e / 28, n / 28) + 0.4 * vnoise(e / 110 + 917.5, n / 110 - 331.5);
@@ -189,7 +191,9 @@ export function echoRay(out, brg, rangeM, env) {
     if (g > 0.5) {
       const top = g + 6;   // buildings and trees above the bare ground
       const elev = (top - antenna - drop) / r;
-      if (elev > block) {
+      // Ground just under the line of sight still answers (what stands on it, and the beam bends a little):
+      // without this, bumps of a few centimetres cut black holes in a flat desert.
+      if (elev > seaElev(r) && elev > maxLand - GRAZE_M / r) {
         // Lit land: ground rising away from the radar faces it and returns most, the first cells of a lit
         // run (the shore line, a cliff, the face of a hill) the most of all; level ground returns less, in
         // a grain fixed to the place, and every scan varies a little.

@@ -601,6 +601,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const e = [...crew].find(([, c]) => c.seat === seat.seat && c.role === role);
     return e ? { peer: e[0], seat, role } : null;
   }
+  const goneText = (seat) => `${seat?.name ?? 'Your ship'} has gone from the exercise: choose another place and join again.`;
   /** Her ship's crew go ashore (their ship has gone from the muster): each is told why, and joins again. */
   function crewAshore(seat, text) {
     for (const peer of crewPeers(seat.seat)) {
@@ -1199,9 +1200,11 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     if (c) {
       crewAway.delete(p.id);
       const seat = seats.get(c.seat);
+      // Her ship left the muster meanwhile: the seat is free, or another ship's by now.
+      if (!closed && !ended && !seats.barred(p.id) && (seat !== c.of || seat?.state === 'free')) { say(p.id, 'full', goneText(c.of)); return; }
       // (Another may have come aboard in that place meanwhile.)
       if (closed || ended || !seat || seat.state === 'out' || crewRoles(c.seat).includes(c.role) || crew.has(p.id) || seats.barred(p.id)) return;
-      crew.set(p.id, c);
+      crew.set(p.id, { seat: c.seat, role: c.role, rejoin: c.rejoin });
       if (phase === 'run' && world) sendFull(p.id);
       tellSeats();
       ev.emit('note', `${seat.name}: the ${CREW_TEXT[c.role].toLowerCase()} is back on the bridge.`);
@@ -1220,13 +1223,17 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const c = crew.get(p.id);
     if (c) {
       crew.delete(p.id);
-      crewAway.set(p.id, c);
+      crewAway.set(p.id, { ...c, of: seats.get(c.seat) });
       if (crewAway.size > OFF_LINK_MAX) crewAway.delete(crewAway.keys().next().value);
       tellSeats();
       ev.emit('note', `${seats.get(c.seat)?.name ?? 'A ship'}: the ${CREW_TEXT[c.role].toLowerCase()} has left the bridge.`);
       return;
     }
-    if (phase === 'muster') { if (seats.leave(p.id)) tellSeats(); return; }
+    if (phase === 'muster') {
+      const own = seats.byPeer(p.id);
+      if (own) { crewAshore(own, goneText(own)); seats.leave(p.id); tellSeats(); }
+      return;
+    }
     const seat = seats.release(p.id);
     if (seat) drop(seat, 'her station has gone quiet');
     due.delete(p.id);
@@ -1508,7 +1515,7 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
       say(at.peer, 'out', OUT_TEXT);
       ready.delete(at.peer);
       if (at.role === 'master') {
-        crewAshore(at.seat, `${at.seat.name} has gone from the exercise: choose another place and join again.`);
+        crewAshore(at.seat, goneText(at.seat));
         seats.leave(at.peer);
       } else crew.delete(at.peer);
       seats.sendOut(at.peer, hash, OUT_TEXT);
