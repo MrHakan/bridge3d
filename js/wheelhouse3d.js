@@ -18,7 +18,7 @@ const FACE_X = (DISPLAY.outer + DISPLAY.inner) / 2;
 
 // What each paint is on (js/cabin-light.js KIND); any other is a painted panel.
 const MADE_OF = [[GASKET, 'rubber'], [PANEL, 'plastic'], [CASE, 'plastic'], [TRIM, 'plastic'], [STEEL, 'steel'], [EDGE, 'steel'], [0xd4dce0, 'steel'],
-  [0x8a5f3a, 'wood'], [0x7b6446, 'wood'], [0xc9b88a, 'wood'], [0x23344f, 'leather'], [DECK, 'deck'], [0x2c4a3d, 'leather'], [0x355848, 'leather'], [0x396558, 'paint']];
+  [0x8a5f3a, 'wood'], [0x7b6446, 'wood'], [0xc9b88a, 'wood'], [0x23344f, 'leather'], [DECK, 'deck'], [0x2c4a3d, 'paper'], [0x355848, 'paper'], [0x396558, 'paint']];
 
 function glazing(b, w, aft, lite) {
   const width = w * 2;

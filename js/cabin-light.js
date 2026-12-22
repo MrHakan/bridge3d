@@ -225,7 +225,9 @@ vec3 cabLight(vec3 p, vec3 n, vec3 col, vec3 shine) {
   float low = 1.0 - seen;
   float f = shine.y + (max(shine.x * 0.75, shine.y) - shine.y) * low * low * low * low * low;
   vec3 room = uCabSky * (0.16 + 0.14 * smoothstep(-0.2, 0.7, R.y));
-  vec3 view = R.y > 0.0 ? mix(uCabHorizon, uCabZenith, smoothstep(0.0, 0.7, R.y)) : uCabHorizon * vec3(0.30, 0.38, 0.46);
+  // (The horizon's own line is only for what is polished.)
+  float over = smoothstep(-0.02 - 0.8 * rough, 0.02 + 0.8 * rough, R.y);
+  vec3 view = mix(uCabHorizon * vec3(0.30, 0.38, 0.46), mix(uCabHorizon, uCabZenith, smoothstep(0.0, 0.7, R.y)), over);
   float through = outside > 0.5 ? 1.0 : cabOut(p, R, rough);
   vec3 mirrored = mix(room, view, through);
   float glint = pow(max(dot(R, uCabSun), 0.0), mix(6.0, 260.0, shine.x * shine.x)) * shine.x * sun;

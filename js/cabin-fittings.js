@@ -318,8 +318,8 @@ export function fitOut(b, { w, aft, desk }) {
   const cx = w - 2.12, cz = -aft + 1.24;
   tube(0.012, 1.98, [w - 1.1, 0.88, cz], 'x', STEEL);
   tube(0.012, 1.2, [cx, 0.88, -aft + 0.66], 'z', STEEL);
-  for (let i = 0; i < 9; i++) b.cyl(0.055, 2.36, 0.075, [cx + (i % 2 ? 0.02 : -0.02), -0.31, -aft + 0.16 + i * 0.042], i % 2 ? 0x2c4a3d : 0x355848, { seg: 6 });
-  for (let i = 0; i < 7; i++) b.cyl(0.075, 2.36, 0.055, [w - 0.2 - i * 0.042, -0.31, cz + (i % 2 ? 0.02 : -0.02)], i % 2 ? 0x2c4a3d : 0x355848, { seg: 6 });
+  for (let i = 0; i < 9; i++) b.cyl(0.075, 2.36, 0.085, [cx + (i % 2 ? 0.016 : -0.016), -0.31, -aft + 0.16 + i * 0.042], i % 2 ? 0x2c4a3d : 0x355848, { seg: 6 });
+  for (let i = 0; i < 7; i++) b.cyl(0.085, 2.36, 0.075, [w - 0.2 - i * 0.042, -0.31, cz + (i % 2 ? 0.016 : -0.016)], i % 2 ? 0x2c4a3d : 0x355848, { seg: 6 });
   // On the table: the chart of these waters, a parallel rule, dividers, a pencil.
   const top = floor + 0.935, tx = w - 1.15, tz = 0.55 - aft;
   q.add([tx + 0.14, top, tz], PORT, AFT, 1.02, 0.66, S.chart);
