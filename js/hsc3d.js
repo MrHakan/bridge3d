@@ -84,8 +84,9 @@ function createMeshCollector(THREE) {
 
 /**
  * Evaluates a swept/tapered hull or cabin hexahedron (12 triangles) and
- * returns corner helpers so wraparound window bands align cleanly on the
- * raked faces with zero z-fighting.
+ * returns its faces and a point helper for the wraparound window bands.
+ * `glazed` leaves the front and both sides out: addWraparoundWindows builds
+ * them, wall included.
  */
 function addSweptBlock(mc, o) {
   const cx0 = o.cx0 ?? o.cx ?? 0;
@@ -99,7 +100,8 @@ function addSweptBlock(mc, o) {
     bottomColor = color,
     frontColor = color,
     aftColor = color,
-    skipBottom = false
+    skipBottom = false,
+    glazed = false
   } = o;
 
   // Eight corners: S = starboard (-X), P = port (+X), A = aft, F = fwd, 0 = bottom, 1 = top.
@@ -108,46 +110,35 @@ function addSweptBlock(mc, o) {
   const SA1 = [cx1 - wAft1, y1, zAft1], PA1 = [cx1 + wAft1, y1, zAft1];
   const SF1 = [cx1 - wFwd1, y1, zFwd1], PF1 = [cx1 + wFwd1, y1, zFwd1];
 
-  mc.quad(SF0, PF0, PF1, SF1, frontColor);            // +Z front
+  if (!glazed) {
+    mc.quad(SF0, PF0, PF1, SF1, frontColor);          // +Z front
+    mc.quad(PF0, PA0, PA1, PF1, color);               // +X port
+    mc.quad(SA0, SF0, SF1, SA1, color);               // -X starboard
+  }
   mc.quad(PA0, SA0, SA1, PA1, aftColor);              // -Z aft
-  mc.quad(PF0, PA0, PA1, PF1, color);                 // +X port
-  mc.quad(SA0, SF0, SF1, SA1, color);                 // -X starboard
   mc.quad(SA1, SF1, PF1, PA1, topColor);              // +Y roof
   if (!skipBottom) mc.quad(PA0, PF0, SF0, SA0, bottomColor);
 
-  /** Bilinear point on a quad [a, b, c, d] offset outward along its face normal. */
-  function faceQuad(corners, u0, u1, v0, v1, offset) {
-    const [a, b, c, d] = corners;
-    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-    let nx = e1[1] * e2[2] - e1[2] * e2[1];
-    let ny = e1[2] * e2[0] - e1[0] * e2[2];
-    let nz = e1[0] * e2[1] - e1[1] * e2[0];
-    const nl = Math.hypot(nx, ny, nz) || 1;
-    nx = (nx / nl) * offset;
-    ny = (ny / nl) * offset;
-    nz = (nz / nl) * offset;
-    const evalPt = (u, v) => {
-      const botX = lerp(a[0], b[0], u), botY = lerp(a[1], b[1], u), botZ = lerp(a[2], b[2], u);
-      const topX = lerp(d[0], c[0], u), topY = lerp(d[1], c[1], u), topZ = lerp(d[2], c[2], u);
-      return [lerp(botX, topX, v) + nx, lerp(botY, topY, v) + ny, lerp(botZ, topZ, v) + nz];
-    };
-    return [evalPt(u0, v0), evalPt(u1, v0), evalPt(u1, v1), evalPt(u0, v1)];
-  }
-
   return {
+    color,
     front: [SF0, PF0, PF1, SF1],
-    aft: [PA0, SA0, SA1, PA1],
     port: [PF0, PA0, PA1, PF1],
-    stbd: [SA0, SF0, SF1, SA1],
-    faceQuad
+    stbd: [SA0, SF0, SF1, SA1]
   };
 }
 
+/** Bilinear point on a face [a, b, c, d]: u runs a to b, v runs a to d. */
+function facePoint([a, b, c, d], u, v) {
+  return [0, 1, 2].map((k) => lerp(lerp(a[k], b[k], u), lerp(d[k], c[k], u), v));
+}
+
 /**
- * Adds a sleek dark window surround (paint) and segmented glowing window
- * panes (glow) wrapping seamlessly around front and both sides of a swept
- * superstructure tier.
+ * Builds the front and both sides of a `glazed` block as one skin: the wall
+ * round the window band, the dark surround (paint) and the panes (glow).
+ *
+ * The parts share their corners and never lie over one another. The sides are
+ * slightly twisted, so panes laid a few centimetres off a flat wall sank into
+ * it, and through binoculars the depth buffer can't part such layers at all.
  */
 function addWraparoundWindows(mcPaint, mcGlow, block, rng, o) {
   const {
@@ -156,42 +147,49 @@ function addWraparoundWindows(mcPaint, mcGlow, block, rng, o) {
     frontU0 = 0.06, frontU1 = 0.94,
     sideSegs = 6, frontSegs = 3,
     litProb = 0.85,
-    bridgeDark = false,
-    surround = true
+    bridgeDark = false
   } = o;
+  const padV = (v1 - v0) * 0.14;
 
-  const paintPane = (face, u0, u1) => {
-    const q = block.faceQuad(face, u0, u1, v0, v1, 0.04);
-    mcPaint.quad(q[0], q[1], q[2], q[3], WINDOW_SURROUND);
-  };
-
-  const glowSegs = (face, u0, u1, segs) => {
+  const glaze = (face, u0, u1, segs) => {
+    const at = (u, v) => facePoint(face, u, v);
     const span = u1 - u0;
-    const padV = (v1 - v0) * 0.14;
-    const gv0 = v0 + padV;
-    const gv1 = v1 - padV;
-    if (bridgeDark) {
-      const q = block.faceQuad(face, u0 + span * 0.02, u1 - span * 0.02, gv0, gv1, 0.075);
-      mcGlow.quad(q[0], q[1], q[2], q[3], BRIDGE_GLASS);
-      return;
-    }
     const step = span / segs;
     const gap = Math.min(step * 0.14, 0.018);
-    for (let i = 0; i < segs; i++) {
-      const a = u0 + i * step + gap;
-      const b = u0 + (i + 1) * step - gap;
-      const colour = rng() < litProb ? pick(rng, LIT_PANES) : DARK_PANE;
-      const q = block.faceQuad(face, a, b, gv0, gv1, 0.075);
-      mcGlow.quad(q[0], q[1], q[2], q[3], colour);
+    const panes = bridgeDark
+      ? [[u0 + span * 0.02, u1 - span * 0.02]]
+      : Array.from({ length: segs }, (_, i) => [u0 + i * step + gap, u0 + (i + 1) * step - gap]);
+
+    // Wall: four strips from the corners of the face to the corners of the band.
+    const [a, b, c, d] = face;
+    const bl = at(u0, v0), br = at(u1, v0), tr = at(u1, v1), tl = at(u0, v1);
+    mcPaint.quad(a, b, br, bl, block.color);
+    mcPaint.quad(b, c, tr, br, block.color);
+    mcPaint.quad(c, d, tl, tr, block.color);
+    mcPaint.quad(d, a, bl, tl, block.color);
+
+    // Surround: fans from the band's corners to the pane corners, the two ends and the posts.
+    const low = panes.flat().map((u) => at(u, v0 + padV));
+    const top = panes.flat().map((u) => at(u, v1 - padV));
+    const last = low.length - 1, mid = low.length >> 1;
+    mcPaint.tri(bl, br, low[mid], WINDOW_SURROUND);
+    mcPaint.tri(tr, tl, top[mid], WINDOW_SURROUND);
+    for (let k = 0; k < last; k++) {
+      mcPaint.tri(k < mid ? bl : br, low[k + 1], low[k], WINDOW_SURROUND);
+      mcPaint.tri(k < mid ? tl : tr, top[k], top[k + 1], WINDOW_SURROUND);
+      if (k % 2) mcPaint.quad(low[k], low[k + 1], top[k + 1], top[k], WINDOW_SURROUND);
+    }
+    mcPaint.quad(bl, low[0], top[0], tl, WINDOW_SURROUND);
+    mcPaint.quad(low[last], br, tr, top[last], WINDOW_SURROUND);
+
+    for (let k = 0; k < last; k += 2) {
+      const colour = bridgeDark ? BRIDGE_GLASS : rng() < litProb ? pick(rng, LIT_PANES) : DARK_PANE;
+      mcGlow.quad(low[k], low[k + 1], top[k + 1], top[k], colour);
     }
   };
 
-  for (const face of [block.port, block.stbd]) {
-    if (surround) paintPane(face, sideU0, sideU1);
-    glowSegs(face, sideU0, sideU1, sideSegs);
-  }
-  if (surround) paintPane(block.front, frontU0, frontU1);
-  glowSegs(block.front, frontU0, frontU1, frontSegs);
+  for (const face of [block.port, block.stbd]) glaze(face, sideU0, sideU1, sideSegs);
+  glaze(block.front, frontU0, frontU1, frontSegs);
 }
 
 /**
@@ -425,6 +423,7 @@ export function buildHsc(THREE, spec = {}, materials, { lite = false } = {}) {
     wAft0: B * 0.47, wFwd0: B * 0.43,
     wAft1: B * 0.44, wFwd1: B * 0.385,
     color: WHITE,
+    glazed: true,
     topColor: ROOF_COLOUR,
     skipBottom: true
   });
@@ -446,6 +445,7 @@ export function buildHsc(THREE, spec = {}, materials, { lite = false } = {}) {
     wAft0: B * 0.39, wFwd0: B * 0.355,
     wAft1: B * 0.355, wFwd1: B * 0.32,
     color: WHITE,
+    glazed: true,
     topColor: ROOF_COLOUR,
     skipBottom: true
   });
@@ -487,6 +487,7 @@ export function buildHsc(THREE, spec = {}, materials, { lite = false } = {}) {
     wAft0: B * 0.31, wFwd0: B * 0.285,
     wAft1: B * 0.28, wFwd1: B * 0.255,
     color: WHITE,
+    glazed: true,
     topColor: ROOF_COLOUR,
     skipBottom: true
   });
