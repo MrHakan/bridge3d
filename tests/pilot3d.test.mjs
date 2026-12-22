@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ladderLayout, climberAt, LADDER3D } from '../js/pilot3d.js';
+import { climbPose, ladderLayout, climberAt, LADDER3D } from '../js/pilot3d.js';
 import { freeboardM } from '../js/pilot.js';
 
 const spec = { L: 180, B: 30, D: 18, T: 8 };
@@ -43,4 +43,14 @@ test('the pilot climbing: outboard of her side, from the foot at 0 to her deck a
   assert.equal(a.y, 2.5);
   assert.ok(Math.abs(b.y - (2.5 + l.top) / 2) < 1e-9);
   assert.equal(c.y, l.top);
+});
+
+test('the pilot climbs a hand and the other foot at a time, the pair holding coming down past him as he goes up', () => {
+  const at = (phase) => climbPose('climb', phase);
+  // At a whole step one hand has its new hold, the other is about to leave its own.
+  assert.ok(at(0).arm[0] < at(0).arm[1] - 0.5, 'the left hand high');
+  assert.ok(at(1).arm[1] < at(1).arm[0] - 0.5, 'then the right');
+  assert.ok(at(0).hip[1] < at(0).hip[0] - 0.5, 'with the right foot');
+  for (const k of ['arm', 'elbow', 'hip', 'knee']) for (const i of [0, 1]) assert.ok(Math.abs(at(3.3)[k][i] - at(1.3)[k][i]) < 1e-9, 'every other step alike');
+  for (let f = 0; f < 4; f += 0.01) for (const k of ['arm', 'hip']) for (const i of [0, 1]) assert.ok(Math.abs(at(f + 0.01)[k][i] - at(f)[k][i]) < 0.03, 'no jumps');
 });

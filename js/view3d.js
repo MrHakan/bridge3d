@@ -1425,7 +1425,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       pilotVisual ??= createPilotVisual(THREE, root);
       const bv = pilotBoatVis?.mark === mark ? pilotBoatVis : null;
       if (pd.man) { pilotWater.x = worldX(pd.man.e); pilotWater.z = worldZ(pd.man.n); }
-      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null);
+      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null, session.time + session.acc);
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
@@ -2434,6 +2434,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
     get binocular() { return !this.failed && binocularLook(look); },
+    /** Whether the sextant on the chart table is at x, y (px of the 3D window): it is taken up with a click. */
+    sextantAt(x, y) { return visible && !this.failed && !!ownVisual?.cabin?.group.visible && sextant.at(x, y, camera, renderer.domElement); },
     /** The sea horizon's height on the 3D window where she looks (px from its top), for the sextant. */
     get horizonY() { return horizonY(); },
     /** Px of the 3D window a degree of arc at its middle. */

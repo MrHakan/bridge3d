@@ -68,6 +68,7 @@ import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.j
 import { COMPASS_DRILLS, observationLine, errorWords, eastWest } from './compass-error.js';
 import { EMERGENCY_DRILLS } from './emergency.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords, UNKNOWN } from './celestial-drill.js';
+import { createSextantTool, rocked } from './sextant-tool.js';
 import { altAz, hasLimb } from './celestial.js';
 /** The areas with a sea horizon all round: celestial navigation and the compass error by amplitude. */
 const OCEAN_AREAS = Object.freeze(['med', 'ocean']);
@@ -108,7 +109,7 @@ import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.92.4';
+export const APP_VERSION = '0.93.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2119,7 +2120,15 @@ const SEXTANT_FOV = 7;
  * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
  * image's place is set again only when it moves half a pixel: no style strings every frame).
  */
-const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0 };
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, x: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0, roll: 0, held: false, drawn: 0, tool: null };
+/** The sextant's reading set by hand (the arm, the drum, the wheel). */
+function setSextant(min) {
+  const s = app.session, c = s?.celestial;
+  if (!sx.up || !c?.on || s.result) return;
+  c.setReading(min);
+  sx.at = -Infinity;
+  paintCelestial(s);
+}
 const celPos = (s, e = s.own.e, n = s.own.n) => { const [lat, lon] = s.projection.toLatLon(e, n); return { lat, lon }; };
 /** Her DR: the ECDIS's position with the GNSS lost (js/faults.js). */
 const celDr = (s) => { const f = s.faults?.fix; return f ? celPos(s, f[0], f[1]) : celPos(s); };
@@ -2201,8 +2210,12 @@ function sextantUp(on) {
       const b = c.bodies(s.time, dr.lat, dr.lon).find((x) => x.body === body);
       if (b) { c.setReading(Math.round(b.hc) * 60); look({ fov: SEXTANT_FOV, pitch: 0, yaw: b.zn - hdg }); }
     }
+    sx.tool ??= createSextantTool(readout('sx-tool'), { get: () => app.session?.celestial?.reading ?? 0, set: setSextant });
+    // The mouse works the instrument, not the look.
+    if (fpsLocked()) document.exitPointerLock?.();
   } else if (sx.up && v3 && !v3.failed && binoculars()) look({ fov: 48 });
   sx.up = on;
+  sx.roll = 0; sx.held = false;
   $('#celestial [data-cel="up"]').setAttribute('aria-pressed', String(on));
   readout('sextant').hidden = !on;
   if (s) paintCelestial(s);
@@ -2241,9 +2254,14 @@ function paintSextant(s) {
     if (r.textContent !== t) r.textContent = t;
   }
   // The image's middle: the limb (or the star, or the reflected horizon) `img` minutes over the horizon.
-  const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0);
-  const y = hz === null ? -1e4 : hz - off * k;
-  if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
+  // Rocked, it swings along its arc; let go, the sextant comes upright again.
+  if (!sx.held && sx.roll !== 0) sx.roll = Math.abs(sx.roll) < 0.05 ? 0 : sx.roll * Math.exp(-(now - sx.drawn) / 120);
+  sx.drawn = now;
+  const rock = sx.roll === 0 || kind === 'horizon' ? null : rocked(c.reading, sx.roll);
+  const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0) + (rock ? rock.up * 60 : 0);
+  const y = hz === null ? -1e4 : hz - off * k, x = rock ? rock.side * 60 * k : 0;
+  if (!(Math.abs(y - sx.y) < 0.5 && Math.abs(x - sx.x) < 0.5)) { sx.y = y; sx.x = x; el.style.transform = `translateY(${y.toFixed(1)}px) translateX(${x.toFixed(1)}px)`; }
+  sx.tool?.paint(c.reading, sx.roll);
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
 }
 
@@ -2307,6 +2325,17 @@ async function init3d() {
   // on a console's display uses it.
   let drag = null;
   host.addEventListener('pointerdown', (ev) => {
+    // The sextant up: a drag rocks it. On the chart table: a click takes it up.
+    if (sx.up) {
+      drag = { x: ev.clientX, rock: true };
+      sx.held = true;
+      try { host.setPointerCapture(ev.pointerId); } catch { /* the pointer has gone */ }
+      return;
+    }
+    if (ev.button === 0 && app.session?.celestial?.on) {
+      const mid = fpsLocked();
+      if (app.view3d.sextantAt(mid ? host.clientWidth / 2 : ev.offsetX, mid ? host.clientHeight / 2 : ev.offsetY)) { sextantUp(true); return; }
+    }
     if (fpsOn() && ev.button === 0) {
       const locked = fpsLocked(), which = locked ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
       // The telegraph: its top half pulls ahead, its bottom half astern; the look stays.
@@ -2332,10 +2361,11 @@ async function init3d() {
     }
     fps.mx = ev.offsetX; fps.my = ev.offsetY;
     if (!drag) return;
+    if (drag.rock) { sx.roll = Math.max(-8, Math.min(8, (ev.clientX - drag.x) * 0.04)); return; }
     const k = app.view3d.look.fov / host.clientHeight;
     look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
   });
-  host.addEventListener('pointerup', () => { drag = null; });
+  for (const t of ['pointerup', 'pointercancel']) host.addEventListener(t, () => { drag = null; sx.held = false; });
   // The handle let go anywhere (a locked mouse's button comes up on the window's view, a finger's maybe elsewhere).
   document.addEventListener('pointerup', releaseTelegraph);
   document.addEventListener('pointercancel', releaseTelegraph);
@@ -2345,7 +2375,10 @@ async function init3d() {
     if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole({ relock: true }); }
   });
   window.addEventListener('resize', () => { if (fps.focus) placeFocus(); });
-  host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
+  // With the sextant up the wheel turns its drum (Shift: a minute at a time), over the instrument too.
+  const drum = (ev) => { ev.preventDefault(); const d = ev.deltaY || ev.deltaX; if (d) setSextant(app.session.celestial.reading + (d > 0 ? -1 : 1) * (ev.shiftKey ? 1 : 0.2)); };
+  $('#sx-tool').addEventListener('wheel', drum, { passive: false });
+  host.addEventListener('wheel', (ev) => { if (sx.up) { drum(ev); return; } ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
     if (!b) return;

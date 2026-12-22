@@ -9600,6 +9600,44 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
   font: 600 11px / 1 var(--mono, ui-monospace, monospace);
   color: rgb(205 217 234 / 70%);
 }
+/* The instrument itself (js/sextant-tool.js), brought up to the eye: the arm and the drum are worked by hand. */
+.sx-tool {
+  position: absolute;
+  left: max(8px, calc(50% - var(--r) - min(33cqw, 62cqh) * 0.94));
+  bottom: 46px;
+  z-index: 3;
+  width: min(33cqw, 62cqh);
+  animation: sx-raise 0.8s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  --sx-metal: #b98d45;
+  --sx-ink: #e8dfca;
+  --sx-mark: #ffb547;
+}
+@keyframes sx-raise { from { transform: translate(-12%, 70%) rotate(-24deg); opacity: 0; } }
+.sx-tool svg { display: block; width: 100%; height: auto; overflow: visible; }
+.sx-tool svg svg { width: auto; overflow: hidden; }
+.sx-tool text { fill: var(--sx-ink); font: 600 8px var(--mono, ui-monospace, monospace); text-anchor: middle; dominant-baseline: middle; }
+.sx-frame { fill: none; stroke: #33383f; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
+.sx-thin { stroke-width: 5; }
+.sx-limb { fill: none; stroke: #4a4f57; stroke-width: 15; }
+.sx-tick { fill: none; stroke: var(--sx-ink); stroke-width: 0.6; }
+.sx-five { stroke-width: 1.1; }
+.sx-bar { fill: var(--sx-metal); stroke: #2a2115; stroke-width: 1; stroke-linejoin: round; }
+.sx-clamp, .sx-pivot { fill: #7d5f2e; stroke: #2a2115; stroke-width: 1; }
+.sx-index { fill: none; stroke: var(--sx-mark); stroke-width: 1.6; }
+.sx-glass { fill: rgb(170 200 226 / 85%); stroke: #1b2027; stroke-width: 1; }
+.sx-scope rect { fill: #1d2127; stroke: #59606a; stroke-width: 1; }
+.sx-ray path { fill: none; stroke: var(--sx-mark); stroke-width: 1.1; stroke-dasharray: 4 3; opacity: 0.8; }
+.sx-star { fill: var(--sx-mark); }
+.sx-grip { fill: transparent; }
+.sx-arm, .sx-drum { pointer-events: auto; touch-action: none; cursor: grab; }
+.sx-drum { cursor: ew-resize; }
+.sx-tool[data-held] .sx-arm { cursor: grabbing; }
+.sx-tool[data-held="arm"] .sx-clamp, .sx-arm:hover .sx-clamp { fill: var(--sx-mark); }
+.sx-drum-face { fill: #14171c; stroke: var(--sx-metal); stroke-width: 1.5; }
+.sx-drum-strip path { fill: none; stroke: var(--sx-ink); stroke-width: 0.9; }
+[data-daylight="night"] .sx-tool { --sx-metal: #7a4a2c; --sx-ink: #d98a78; --sx-mark: #ff5a48; }
+@container (max-width: 560px) { .sx-tool { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sx-tool { animation: none; } }
 [data-daylight="night"] .sx-reading { color: #e0453a; }
 [data-daylight="night"] .sx-body { color: rgb(224 69 58 / 75%); }
 .cel-utc { font: 600 11px / 1 var(--mono, ui-monospace, monospace); color: var(--muted); }
