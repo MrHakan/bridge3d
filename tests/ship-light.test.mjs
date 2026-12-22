@@ -23,7 +23,7 @@ test('every ship model has a main deck under its top, and a passenger ship is th
 test('the patch finds its places in both of three\'s lit materials, keeps the hook that was there, and patches once', () => {
   const light = createShipLight(THREE, {}), entry = ships.find((e) => e.key === 'ferry');
   for (const Kind of [THREE.MeshStandardMaterial, THREE.MeshLambertMaterial]) {
-    for (const part of ['hull', 'deck', 'house', 'balcony', 'glass', 'box', 'plain']) {
+    for (const part of ['hull', 'deck', 'house', 'balcony', 'glass', 'box', 'plain', 'yard']) {
       const m = new Kind();
       let kept = 0;
       m.onBeforeCompile = () => { kept++; };
@@ -31,6 +31,9 @@ test('the patch finds its places in both of three\'s lit materials, keeps the ho
       const s = compiled(m);
       assert.equal(kept, 1);
       assert.match(s.vertexShader, /vShp = transformed;/);
+      // A ship built on the page says what each face is.
+      for (const mark of ['vYard = aYard;', 'vYSeed = aYard.z;', 'gl_Position.z -= 5e-7']) assert.equal(s.vertexShader.includes(mark), part === 'yard', `${part}: ${mark}`);
+      for (const mark of ['int yKind = int(vYard.x + 0.5);', 'shpGloss = yGloss', '#define SHIP_YARD']) assert.equal(s.fragmentShader.includes(mark), part === 'yard', `${part}: ${mark}`);
       for (const mark of ['shpGloss = uShipOwn.w', 'totalEmissiveRadiance += diffuseColor.rgb * mix(uShipHorizon', 'win *= 1.0 - smoothstep(0.35, 0.7, vShpN.z)', 'reflect(I, shpN)']) assert.equal(s.fragmentShader.split(mark).length, 2, `${part}: ${mark}`);
       assert.equal(s.fragmentShader.includes('mix(roughnessFactor, 0.2, shpWet)'), Kind === THREE.MeshStandardMaterial);
       assert.ok(s.uniforms.uShipDay && s.uniforms.uShipOwn.value.w > 0);

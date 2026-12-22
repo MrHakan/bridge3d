@@ -107,19 +107,26 @@ flat roofs along the Suez Canal), and by night one window in four is lit. Radar,
 know nothing of them. In clear weather the land takes the horizon's colour with distance and is seen to
 about 14 NM; in fog, haze and rain it goes with everything else.
 
-The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
-Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore close to her
-(within about 1 km among a town's own blocks, 2 km elsewhere; simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table. The sun falls into the wheelhouse
-through its windows, round as she turns and up the after bulkhead as it sets; by night the displays light what stands
+The ships are built on the page, plate by plate (`js/ship-yard.js` and the plans in `js/yard/`): a hull lofted from her
+lines, a window for every cabin, stairs, winches, cranes, cargo. A ship is one draw call and nothing to download, and
+at her plan's length her masts, wings and stern stand where the rules' lights are (a much shorter or longer one is scaled,
+and her lights then stand a little off her masts). The entries of `models/manifest.json` marked `built` are
+such ships; the others are loaded.
+
+The wheelhouse's steering stand, chairs, telegraph and chart table are built the same way (`js/cabin-devices.js`).
+
+The window shows textured models (made with Meshy AI, cached on first use): the Bosphorus yalıs, apartment blocks, village
+houses, mosques and towers on the shore close to her (within about 1 km among a town's own blocks, 2 km elsewhere; simple
+blocks farther out). The sun falls into the wheelhouse through its windows, round as she turns and up the after bulkhead as it sets; by night the displays light what stands
 before them and a red lamp the chart table, where the chart of the area lies.
 Steel, wood, leather, rubber and the deck's covering are worked out in the shader, with the windows mirrored in what shines.
 The ships are painted steel to the light (`js/ship-light.js`): plates and their welds, rust run down from the scuppers, a wet
 band at the waterline, the horizon mirrored in a glossy side. By night some of their windows are lit, a passenger ship's most of
 all; those that look forward and the bridge are dark, for the lookout.
-Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
-ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
-its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full
-FX, none in Lite; `?models=hd|std|none` overrides it. Cargo decks are drawn as plain geometry
+Full FX loads the HD set (`models/hd/`, about 3 MB for the shore), Lite FX the standard set (`models/`, about 2 MB).
+`models/` also keeps the textured ships and furniture from before: without `built` in its entry a model is loaded from
+there again, in Lite FX with its HD file in the binoculars. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full
+FX, none in Lite; `?models=hd|std|none` overrides it. A loaded ship's cargo deck is drawn as plain geometry
 on a cleaned deck, as Meshy turns such gear into lumps: the tanker's pipes, catwalk, manifold and hose
 cranes; the container ship's stacks of 40 ft boxes, hatch covers, lashing bridges and accommodation; the
 bulk carrier's hatch coamings and covers between its cranes; rails on all three.

@@ -397,7 +397,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   // sets it.
   const modelTier = ['hd', 'std', 'none'].includes(modelsWanted) ? modelsWanted
     : softwareRenderer(renderer) ? (scene.lite ? 'none' : 'std') : (scene.lite ? 'std' : 'hd');
-  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd', shipLight });
+  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd', lite: !!scene.lite, shipLight });
   models?.ready.then(() => {
     if (!models.size) return;
     for (const v of visuals.values()) fitModel(v);
@@ -539,6 +539,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (on) {
       if (v.hdWanted) return;
       v.hdWanted = true;
+      // A ship built here (js/ship-yard.js) has the one look, her best.
+      if (models.get(key)?.built) { v.hdOn = true; return; }
       models.hd(key).then((m) => {
         if (!m || !v.hdWanted || !v.model) return;
         v.model.geometry = m.geometry;
@@ -2300,7 +2302,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (!models) return null;
       const fitted = [...visuals.values(), ownVisual].filter((v) => v?.model).length;
       const hd = [...visuals.values()].filter((v) => v.hdOn).map((v) => v.model.userData.model);
-      return { loaded: models.size, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
+      return { loaded: models.size, built: models.built, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
     },
     get renders() { return renders; },
     /** The traffic's manoeuvring lights showing now (Rule 34(b), js/signals3d.js). */

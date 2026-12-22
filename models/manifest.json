@@ -1,6 +1,7 @@
 [
   {
     "key": "container",
+    "built": true,
     "file": "models/ships/container.glb",
     "group": "ships",
     "lengthM": 220,
@@ -125,6 +126,7 @@
   },
   {
     "key": "coaster",
+    "built": true,
     "file": "models/ships/coaster.glb",
     "group": "ships",
     "lengthM": 95,
@@ -145,6 +147,7 @@
   },
   {
     "key": "ferry",
+    "built": true,
     "file": "models/ships/ferry.glb",
     "group": "ships",
     "lengthM": 140,
@@ -165,6 +168,7 @@
   },
   {
     "key": "tug",
+    "built": true,
     "file": "models/ships/tug.glb",
     "group": "ships",
     "lengthM": 32,
@@ -185,6 +189,7 @@
   },
   {
     "key": "tanker",
+    "built": true,
     "file": "models/ships/tanker.glb",
     "group": "ships",
     "lengthM": 180,
@@ -305,6 +310,7 @@
   },
   {
     "key": "bulk",
+    "built": true,
     "file": "models/ships/bulk.glb",
     "group": "ships",
     "lengthM": 190,
@@ -413,6 +419,7 @@
   },
   {
     "key": "lng",
+    "built": true,
     "file": "models/ships/lng.glb",
     "group": "ships",
     "lengthM": 280,
@@ -433,6 +440,7 @@
   },
   {
     "key": "cruise",
+    "built": true,
     "file": "models/ships/cruise.glb",
     "group": "ships",
     "lengthM": 290,
@@ -607,6 +615,7 @@
   },
   {
     "key": "trawler",
+    "built": true,
     "file": "models/ships/trawler.glb",
     "group": "ships",
     "lengthM": 30,
@@ -627,6 +636,7 @@
   },
   {
     "key": "pilot",
+    "built": true,
     "file": "models/ships/pilot.glb",
     "group": "ships",
     "lengthM": 17,
@@ -647,6 +657,7 @@
   },
   {
     "key": "barge",
+    "built": true,
     "file": "models/ships/barge.glb",
     "group": "ships",
     "lengthM": 60,
@@ -727,6 +738,7 @@
   },
   {
     "key": "helm_stand",
+    "built": true,
     "file": "models/bridge/helm_stand.glb",
     "group": "bridge",
     "lengthM": 0.5,
@@ -747,6 +759,7 @@
   },
   {
     "key": "bridge_chair",
+    "built": true,
     "file": "models/bridge/bridge_chair.glb",
     "group": "bridge",
     "lengthM": 0.72,
@@ -767,6 +780,7 @@
   },
   {
     "key": "engine_telegraph",
+    "built": true,
     "file": "models/bridge/engine_telegraph.glb",
     "group": "bridge",
     "lengthM": 0.62,
@@ -787,6 +801,7 @@
   },
   {
     "key": "chart_table",
+    "built": true,
     "file": "models/bridge/chart_table.glb",
     "group": "bridge",
     "lengthM": 0.92,

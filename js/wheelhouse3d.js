@@ -431,12 +431,13 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   });
   /**
    * Puts something in the cabin's light (Full FX) and depth: `mesh`, a textured model going into it where it now stands,
-   * with its own relief from `maps`; or (null) what is built in the cabin's frame and says what it is made of.
+   * with its own relief from `maps`, or one that says itself what it is made of (`says`: it has `aKind`); or (null) what
+   * is built in the cabin's frame, which does too.
    */
-  function dress(mesh, material, maps = null) {
+  function dress(mesh, material, maps = null, says = !mesh) {
     if (lite) return cabinDepth(material);
     mesh?.updateMatrix();
-    return cabinLit(THREE, material, shared, mesh ? mesh.matrix : null, mesh ? { kind: KIND.model, maps } : {});
+    return cabinLit(THREE, material, shared, mesh ? mesh.matrix : null, says ? {} : { kind: KIND.model, maps });
   }
   dress(null, material);
   // Everything else hung in it: the displays, the repeaters and their casings.
@@ -484,9 +485,9 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     glass: Object.freeze(glass),
     get props() { return props.length; },
     /**
-     * Textured furniture from the model library (models3d.js), unlit like the cabin and
-     * tinted with it: the steering stand behind the conning position, two chairs, the
+     * The furniture, in the cabin's light: the steering stand behind the conning position, two chairs, the
      * telegraph to starboard and the chart table aft to port (the overhead repeaters are live: js/bridge-gauges.js).
+     * They come from the library (`models`, js/models3d.js), which builds them (js/cabin-devices.js) or loads them.
      */
     furnish(models) {
       if (lite || props.length || yacht) return;
@@ -510,11 +511,11 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
       for (const [key, x, y, z, rot] of place) {
         const m = models.get(key);
         if (!m) continue;
-        const mesh = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ map: m.material.map ?? null, toneMapped: false, fog: false }));
+        const mesh = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ map: m.material.map ?? null, vertexColors: !!m.built, toneMapped: false, fog: false }));
         mesh.name = `prop-${key}`;
         mesh.position.set(x, y, z);
         mesh.rotation.y = rot;
-        dress(mesh, mesh.material, m.material);
+        dress(mesh, mesh.material, m.material, !!m.built);
         // Its shade on the deck round it.
         const spread = key === 'chart_table' ? 1.15 : key === 'bridge_chair' ? 0.6 : 0.52;
         shared.uCabStand.value[Math.min(4, props.length)].set(x, z, spread, key === 'bridge_chair' ? 0.45 : 0.6);
