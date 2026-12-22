@@ -64,8 +64,8 @@ export const PILOT_GUIDE = Object.freeze({
   remindS: 120,
   /** Ready for the boat within this long of its call (s), or the debrief says she kept it waiting. */
   readyByS: 420,
-  /** The boat runs off this long (s) once done, and is gone. */
-  leaveS: 150,
+  /** The boat runs off this long (s) once done, and is gone; it is still clearing her side for the first `sheerS`. */
+  leaveS: 150, sheerS: 20,
   /** Its path: planned again this often (s) or when where it runs for moves this far (m); a waypoint is
    *  passed this near (m). */
   replanS: 12, replanM: 200, wpM: 40,

@@ -54,7 +54,7 @@ import { safeDistance } from './colreg/domain.js';
 import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
 import { createSarDrill } from './sar-drill.js';
-import { createPilot } from './pilot.js';
+import { createPilot, PILOT_GUIDE } from './pilot.js';
 import { createHeli, HELI_OPTIONS, rendezvous } from './heli.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
@@ -871,8 +871,12 @@ export function createSession(area, opts = {}) {
     pilotShip.speed = pilotShip.targetSpeed = b.speed;
   }
   let dtLast = 0.1;
-  /** The pilot boat by her side (standing by, closing or alongside, or by the pilot in the water): not a collision. */
-  const boatWorking = (t) => t.pilotBoat && (s.pilot.boat.by || s.pilot.state === 'alongside' || s.pilot.state === 'fell');
+  /** The pilot boat by her side (standing by, closing or alongside, casting off, or by the pilot in the water): not a collision. */
+  const boatWorking = (t) => {
+    if (!t.pilotBoat) return false;
+    const { boat, state } = s.pilot;
+    return boat.by || state === 'alongside' || state === 'fell' || (boat.leaving !== null && s.time - boat.leaving < PILOT_GUIDE.sheerS);
+  };
   let wasRestricted = s.vis.restricted;
   function stepCyclone() {
     const [lat, lon] = s.projection.toLatLon(own.e, own.n);

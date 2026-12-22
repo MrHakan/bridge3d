@@ -387,7 +387,8 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       }
     }
 
-    function update(o, s, t, elapsed, x, z, night) {
+    /** `night`: whether it is dark; `lit`: whether the night's signals are used (from sunset, js/daylight.js). */
+    function update(o, s, t, elapsed, x, z, night, lit = night) {
       const eye = camera.position, chop = s.sea.chop;
       const d = Math.hypot(eye.x - x, eye.z - z, eye.y);
       const fog = clamp01((s.vis.fogFar - d) / (0.5 * s.vis.fogFar));
@@ -401,7 +402,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
         body.position.y = sea.h;
         body.rotation.set(-sea.dhdz, -heading * RAD, sea.dhdx, 'ZXY');
       }
-      const on = boat ? night || s.vis.restricted : night && (!survivor || lifejacketFlash(t));
+      const on = boat ? lit || s.vis.restricted : lit && (!survivor || lifejacketFlash(t));
       // A subpixel lamp must not turn into a beacon visible across the whole search area.
       const strength = fog * clamp01((1.15 - d / range) / 0.35);
       for (let i = 0; i < lights.length; i++) {
@@ -424,19 +425,19 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
 
       // A station takes the host's starts even when its own ship is outside the approach radius.
       const distance = solo ? Math.hypot(s.own.e - o.e, s.own.n - o.n) : 0;
-      if (solo && age >= 0) approach(solo, s.time, distance, night);
+      if (solo && age >= 0) approach(solo, s.time, distance, lit);
       const starts = solo ?? o, net = s.options?.net;
       t += net?.hostOffset ?? net?.t0 ?? 0;
       const wind = (s.own.env?.windFrom ?? 0) * RAD, speed = (s.sea.windKn ?? s.own.env?.windKn ?? 0) * KN;
       const smoke = smokeAge(t - starts.smokeAt, seed), hand = handAge(t - starts.handAt, seed);
-      if (!night && smoke >= 0 && fog > 0) {
+      if (!lit && smoke >= 0 && fog > 0) {
         // East is -X, north is +Z. Float the can two metres downwind, clear of the tubes.
         const cx = x + Math.sin(wind) * 2.2, cz = z - Math.cos(wind) * 2.2;
         sampleSea(cx, cz, elapsed, chop, lite, eye.x, eye.z, true, sea);
         pool.float(cx, sea.h, cz);
         pool.plume(smoke, wind, speed, false);
       }
-      if (night && hand >= 0 && fog > 0) {
+      if (lit && hand >= 0 && fog > 0) {
         const intensity = fog * (0.93 + 0.07 * Math.sin(hand * 21)) * clamp01(60 - hand);
         const tip = pool.raise(body, group.position, angular, intensity);
         pool.plume(hand, wind, speed, true);
@@ -449,7 +450,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
         }
       }
       const since = t - (starts.rocketAt ?? Infinity);
-      const height = night && distance <= 3 * NM ? rocketHeight(since, seed) : 0;
+      const height = lit && distance <= 3 * NM ? rocketHeight(since, seed) : 0;
       const burning = height > 0 && fog > 0;
       flame.visible = core.visible = burning;
       for (let i = 0; i < trail.length; i++) trail[i].visible = burning;

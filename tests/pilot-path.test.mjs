@@ -154,3 +154,29 @@ test('in a session: the boat is a pilot vessel in the traffic, in the water, no 
   s.advance(0.26);
   assert.equal(s.result?.kind, 'collision');
 });
+
+for (const ship of ['container', 'ferry', 'bulk']) {
+  test(`in a session: the pilot boards the ${ship} and the boat casts off: no collision, he gets to the bridge`, () => {
+    const s = createSession(istanbul(), { seed: 4, density: 'light', pilot: 'drill', ship });
+    s.setTelegraph(1);
+    s.own.speed = 6.5 * KN;
+    s.pilot.call();
+    s.pilot.rigLadder(s.pilot.ask);
+    for (let i = 0; i < 10 * 420 && !s.result && s.pilot.state !== 'bridge'; i++) s.advance(0.1);
+    assert.equal(s.result, null, s.result?.text);
+    assert.equal(s.pilot.state, 'bridge');
+  });
+}
+
+test('in a session: the boat recalled from her side casts off without a collision', () => {
+  const s = createSession(istanbul(), { seed: 4, density: 'light', pilot: 'drill', ship: 'container' });
+  s.setTelegraph(1);
+  s.own.speed = 6.5 * KN;
+  s.pilot.call();
+  s.pilot.rigLadder(s.pilot.ask);
+  for (let i = 0; i < 10 * 300 && !s.result && s.pilot.state !== 'alongside'; i++) s.advance(0.1);
+  assert.equal(s.pilot.state, 'alongside');
+  assert.ok(s.pilot.order('recall'));
+  s.advance(30);
+  assert.equal(s.result, null, s.result?.text);
+});

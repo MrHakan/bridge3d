@@ -1,8 +1,8 @@
 {
   "source": "https://github.com/MrHakan/colreg3d",
-  "commit": "d4dbe4b9738755d9b384a21e77c22d2a8c30cbb6",
+  "commit": "5db8917cbe25fd909659a990283ff29d87677f58",
   "files": {
-    "js/colreg/sim-core.js": "48d6e742f81dc9c51f3875cc47cee8c2f2ac3628eca0239833a9ff4f4b5273f2",
+    "js/colreg/sim-core.js": "e2b80b465b6ae2a908bdfc9c2d77862f7d37e1fb7c731743d44f72eb96012baf",
     "js/colreg/navigation.js": "06935433c9c98e60d7ee0289b32ab1df5f67a671c80d06904f5067e1b62d8ae9",
     "js/colreg/encounter.js": "657bb2fc9b27c4e3a534853462c427111681529592b0d7b9ea436fc311f05c97",
     "js/colreg/imazu.js": "0eb414bda51683fb295089f953471aa565c0b7abd60e1e489d8569f778056726",
