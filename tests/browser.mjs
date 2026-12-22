@@ -348,7 +348,9 @@ try {
       assert.ok(result?.atEye && result.hitsFrame, 'ship-fixed wheelhouse at the eye, with a mullion ahead');
       assert.equal(result.layout, 'window');
       assert.equal(result.lite, lite);
-      await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
+      // (Six lights a frame have their sight line worked out, and a slow runner draws a frame in some 4 s: 40 s were
+      // not enough for the turn of these two on #197.)
+      await pageUntil(page, () => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), T(40000));
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
       // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
       const glow = await page.evaluate(async () => {
