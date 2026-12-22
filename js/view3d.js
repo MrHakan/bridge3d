@@ -1102,9 +1102,26 @@ export async function createView3d({ host, entries, lite = false, models: models
     return v && v.mark === mark ? v : null;
   }
 
+  /**
+   * The camera at the pilot ladder (the panel's Watch), as the embarkation station's: off her side a little
+   * forward of the ladder, up and down with the pilot. Null when it is not in use or there is no ladder.
+   */
+  const ladderEye = { on: false, side: 1, x: 0, y: 0, z: 0 };
+  const ladderView = () => (ladderEye.on && !watchedVisual() && ownVisual && pilotVisual?.focus(ladderEye)) || null;
+
   function updateCamera() {
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
+      return;
+    }
+    const ladder = ladderView();
+    if (ladder) {
+      camera.position.set(ladder.x + ladder.side * 6.2, Math.max(2.6, ladder.y + 0.9), ladder.z + 5.2);
+      ownVisual.holder.localToWorld(camera.position);
+      ownVisual.holder.localToWorld(tmp.set(ladder.x, ladder.y, ladder.z));
+      camera.up.set(0, 1, 0);
+      camera.lookAt(tmp);
+      if (Math.abs(camera.fov - 40) > 0.01) { camera.fov = 40; camera.updateProjectionMatrix(); }
       return;
     }
     const away = watchedVisual();
@@ -1315,6 +1332,15 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobCinematic = null;
   /** The id of the ship the instructor sees from (her traffic's), or null: own ship's bridge. */
   let watched = null;
+  /** A search and rescue drill's rescue boat as the man overboard visual takes it: no person in the sea of its own. */
+  const sarView = { state: 'overboard', side: 1, person: { inBoat: false }, lifebuoy: null, fallTime: null, boat: null, seated: null };
+  function sarBoatView(d) {
+    sarView.boat = d.boat;
+    sarView.side = d.boat.side;
+    sarView.person.inBoat = d.boat.aboard > 0;
+    sarView.seated = d.sc.persons > 1 ? d.boat.aboard : null;
+    return sarView;
+  }
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
@@ -1387,7 +1413,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
     if (worldRev !== worldRevOf(session.area)) ensureWorld(session.area, f.elapsed);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
-    if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
+    // The same boat goes to what a search and rescue drill found (js/sar-drill.js `boat`).
+    const sarBoat = session.mob?.state === 'idle' && session.sarDrill?.boat && session.sarDrill.boat.state !== 'stowed' ? sarBoatView(session.sarDrill) : null;
+    if (session.mob && (session.mob.state !== 'idle' || sarBoat || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
       const sp = session.own.spec;
       mobOpts.chop = session.sea.chop;
@@ -1406,7 +1434,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.cinematic = mobCinematic?.override ?? null;
       mobOpts.offsetE = renderOffset.e;
       mobOpts.offsetN = renderOffset.n;
-      mobVisual.update(session.mob, session.time + session.acc, mobOpts);
+      mobVisual.update(sarBoat ?? session.mob, session.time + session.acc, mobOpts);
     }
     // The pilot drill: the ladder the bridge rigged, and the pilot on the boat or on the ladder.
     const pd = session.pilot;
@@ -1414,7 +1442,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       pilotVisual ??= createPilotVisual(THREE, root);
       const bv = pilotBoatVis?.mark === mark ? pilotBoatVis : null;
       if (pd.man) { pilotWater.x = worldX(pd.man.e); pilotWater.z = worldZ(pd.man.n); }
-      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null);
+      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null, session.time + session.acc);
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
@@ -1432,7 +1460,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, seaTime);
     berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
-    const outside = !!mobCinematic?.active || !!watchedVisual();
+    const outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();
     // (The VTS's shore seat has no ship of her own: only the bridge she looks from is drawn.)
     ownVisual.built.group.visible = !session.shore && (outside || !ownVisual.decked);
     ownVisual.near.group.visible = !outside;
@@ -1564,6 +1592,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     weatherFrame.lookYaw = look.yaw;
     weatherFrame.lookPitch = look.pitch;
     weatherFrame.lookFov = look.fov;
+    weatherFrame.outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();
     weatherFrame.ownVisual = ownVisual;
     weather.update(weatherFrame);
   });
@@ -2423,6 +2452,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     },
     /** Through the binoculars: the narrow field out of the window (the wheelhouse hidden). */
     get binocular() { return !this.failed && binocularLook(look); },
+    /** Whether the sextant on the chart table is at x, y (px of the 3D window): it is taken up with a click. */
+    sextantAt(x, y) { return visible && !this.failed && !!ownVisual?.cabin?.group.visible && sextant.at(x, y, camera, renderer.domElement); },
     /** The sea horizon's height on the 3D window where she looks (px from its top), for the sextant. */
     get horizonY() { return horizonY(); },
     /** Px of the 3D window a degree of arc at its middle. */
@@ -2431,6 +2462,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     get consoleDetail() { return ownVisual?.cabin?.instruments.detail ?? null; },
     /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
     get consoleShown() { return visible && !this.failed && !!ownVisual?.cabin.group.visible && !mobCinematic?.active; },
+    /** The camera at the pilot ladder on or off; whether it shows (there is a ladder over her side). */
+    setLadderView(on) { ladderEye.on = !!on; if (on) { wing = 0; lean = null; } return !!ladderView(); },
+    get ladderView() { return !!ladderView(); },
     /** Look down the side from a bridge wing, or step back to the centre. */
     setWing(side) {
       if (!session?.berthing || (!wing && !side) || watchedVisual() || mobCinematic?.active) return;

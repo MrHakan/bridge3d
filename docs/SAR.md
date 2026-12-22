@@ -151,7 +151,10 @@ Every second the eye's hazard is added to the cells within 3 W of her. The debri
 
 ### Recovered or called off
 
-- Recovered: within 30 m of her hull, 1.5 kn or less, for 60 s. Guide: within 90 min of the alert.
+- Recovered by the rescue boat: launched once the object is sighted, within 1 NM and at 5 kn or less through
+  the water (SOLAS III/17.3). It takes each person across in 25 s, comes back and is hoisted. It is the man
+  overboard drill's boat (`js/mob.js`), with that drill's speeds and times.
+- Or alongside: within 30 m of her hull, 1.5 kn or less, for 60 s, her boat not away. Guide: within 90 min of the alert.
 - Called off: 4 h after the alert.
 - Her flotsam watch does not count the survivors she goes alongside, unless she strikes them.
 

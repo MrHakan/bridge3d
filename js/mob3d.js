@@ -599,6 +599,32 @@ export function createMobVisual(THREE, parent) {
   }
   boat.add(rescued);
 
+  // Survivors off a raft or a boat (js/sar-drill.js), sitting on the side tubes facing inboard, one more shown
+  // as each comes across.
+  const seated = [];
+  {
+    const suit = 0x1e2b3a, orange = 0xff540e, skin = 0xcf9674, hair = 0x2a2018;
+    for (const [x, z] of [[1.0, 1.12], [-1.0, 1.12], [1.0, -1.72], [-1.0, -1.72]]) {
+      const b = createPartBuilder(THREE), inb = -Math.sign(x);
+      for (const dz of [-0.11, 0.11]) {
+        b.cyl(0.17, 0.44, 0.17, [x + inb * 0.22, 0.92, z + dz], suit, { rot: [0, 0, Math.PI / 2] });
+        b.cyl(0.14, 0.42, 0.14, [x + inb * 0.44, 0.70, z + dz], suit);
+        b.box(0.24, 0.10, 0.12, [x + inb * 0.49, 0.54, z + dz], 0x15181c);
+      }
+      b.cyl(0.36, 0.56, 0.30, [x, 1.18, z], suit);
+      b.cyl(0.44, 0.40, 0.40, [x + inb * 0.02, 1.24, z], orange);
+      b.sphere(0.34, 0.16, 0.34, [x, 1.46, z], orange);
+      for (const dz of [-0.24, 0.24]) b.cyl(0.11, 0.42, 0.11, [x + inb * 0.16, 1.14, z + dz], suit, { rot: [0, 0, inb * 0.75] });
+      b.sphere(0.22, 0.25, 0.22, [x + inb * 0.02, 1.62, z], skin);
+      b.sphere(0.24, 0.16, 0.24, [x, 1.70, z], hair);
+      const g = new THREE.Mesh(track(b.finish().paint), solidMat);
+      g.name = 'mob-survivor';
+      g.visible = false;
+      boat.add(g);
+      seated.push(g);
+    }
+  }
+
   // Hoisting lifting lugs & short bridle struts visible while on the falls.
   const bridle = new THREE.Group();
   bridle.name = 'mob-bridle';
@@ -829,7 +855,7 @@ export function createMobVisual(THREE, parent) {
 
       /* ── Person in the water ── */
       const p = mob.person;
-      const showPerson = !!p && !p.inBoat && !p.aboard && !cineOn;
+      const showPerson = !!p && Number.isFinite(p.e) && !p.inBoat && !p.aboard && !cineOn;
       person.visible = showPerson;
       if (showPerson) {
         const px = -(p.e + offsetE);
@@ -937,7 +963,10 @@ export function createMobVisual(THREE, parent) {
 
       const side = (b?.side ?? mob.side) >= 0 ? 1 : -1;
       const showRescued = cineOn || !!p?.inBoat || b?.state === 'hoisting' || b?.state === 'aboard';
-      rescued.visible = showRescued;
+      // `seated`: how many survivors sit in it (a raft's); otherwise the one person on the stretcher.
+      const sitting = mob.seated ?? null;
+      rescued.visible = showRescued && sitting === null;
+      for (let i = 0; i < seated.length; i++) seated[i].visible = i < (sitting ?? 0);
 
       let boatX = -((b?.e ?? own?.e ?? 0) + offsetE);
       let boatZ = (b?.n ?? own?.n ?? 0) + offsetN;

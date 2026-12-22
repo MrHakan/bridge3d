@@ -624,6 +624,13 @@ export function createCoach() {
       text: () => 'The rescue boat is coming back with the person, but the ship is too fast for it to come alongside: take the way off.'
     },
     {
+      id: 'sar-boat', when: (c) => c.sarDrill?.state === 'searching' && !!c.sarDrill.detected.eye && c.sarDrill.boat.state === 'stowed',
+      text: (c0) => {
+        const k = c0.keyFor ?? ((id) => DEFAULT_KEY_WORDS[id]);
+        return `${c0.sarDrill.sc.label[0].toUpperCase()}${c0.sarDrill.sc.label.slice(1)} in sight. Close to within 1 NM, make a lee, take the way off to 5 kn or less and launch the rescue boat (${k('launchBoat')}). Stay stopped while it is away; it brings everybody back to be hoisted.`;
+      }
+    },
+    {
       id: 'restricted', when: (c) => c.vis.restricted && c.time > 20,
       text: (c0) => {
         if (c0.fog?.cbd) return 'Restricted visibility. WAY and STOP both sound one prolonged and two short blasts (Rule 35(c)). Use safe speed and the radar. Follow Rule 19 for ships not in sight.';

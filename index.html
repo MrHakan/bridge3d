@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.92.4</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.93.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.92.4</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.93.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -154,6 +154,7 @@
         <div class="sx-mirror"><div id="sx-image" class="sx-image"></div></div>
         <output id="sx-reading" class="sx-reading">—</output>
         <span id="sx-body" class="sx-body"></span>
+        <div id="sx-tool" class="sx-tool"></div>
       </div>
       <p id="window-note" class="note" hidden>The 3D window needs WebGL, which this browser could not start. ECDIS, radar and conning still work.</p>
       <div id="look-bar" class="look-bar" role="toolbar" aria-label="Look direction">
@@ -371,7 +372,7 @@
           <button type="button" data-fog="anchor" aria-pressed="false" title="At anchor: the bell rung rapidly (then the gong aft, 100 m or more), Rule 35(g); sounded every 50 s, the exercise's guide within Rule 35(g)'s 1 minute. F steps the programme.">ANCH</button>
           <button type="button" id="btn-whistle" class="whistle" title="Whistle: one prolonged blast (G; Shift for one short blast)">WHISTLE</button>
           <button type="button" id="btn-short" class="whistle-short" title="Whistle: one short blast (Shift+G)" aria-label="Whistle: one short blast">•</button>
-          <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y), aimed where the bridge looks">LAMP</button>
+          <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y)">LAMP</button>
           <!-- Manoeuvring and warning signals (js/signals.js): a Rule 34 signal on the whistle, and her manoeuvring light with it. -->
           <select id="whistle-sig" class="whistle-sig" aria-label="Sound a whistle signal (Rule 34)" title="Sound a whistle signal: Rule 34's manoeuvring and warning signals, vessels in sight of one another">
             <option value="">SIGNAL…</option>
@@ -386,7 +387,10 @@
           </select>
           <button type="button" id="btn-mlight" class="mlight" aria-pressed="false" title="Manoeuvring light: flash it with the whistle's one, two and three short blasts and the doubt signal (Rule 34(b))">M.LT</button>
         </div>
-        <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
+        <div class="lamp-row">
+          <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
+          <button type="button" id="btn-lamp-kind" class="lamp-kind">MAST</button>
+        </div>
         <div id="sound-rx" class="sound-rx" aria-label="Sound reception">
           <span class="srx-dial" aria-hidden="true"><i data-sector="0"></i><i data-sector="1"></i><i data-sector="2"></i><i data-sector="3"></i><i data-sector="4"></i><i data-sector="5"></i><i data-sector="6"></i><i data-sector="7"></i></span>
           <span class="srx-text" aria-hidden="true"><span id="sound-rx-text">Nothing heard</span> <span id="sound-rx-age" class="srx-age"></span></span>
@@ -449,6 +453,7 @@
           <select id="ladder-arr" aria-label="Arrangement"></select>
           <button type="button" id="ladder-rig">Rig</button>
           <button type="button" id="ladder-in" title="Take the ladder in">In</button>
+          <button type="button" id="ladder-watch" aria-pressed="false" title="The camera at the ladder: watch the pilot come up her side">Watch</button>
           <span id="ladder-note" class="ladder-note"></span>
         </div>
         <div class="condition-btns">
@@ -609,7 +614,7 @@
 
   <!-- Man overboard (M12): from the fall until the run ends. -->
   <div id="mob-block" class="mob-block" role="group" aria-label="Man overboard" hidden>
-    <span class="mob-title">Man overboard <b id="mob-side"></b></span>
+    <span class="mob-title"><span id="mob-title">Man overboard</span> <b id="mob-side"></b></span>
     <div class="mob-buttons">
       <button type="button" id="btn-mob" class="mob-mark" title="Put in the MOB mark: the ship's position now (O)">MOB</button>
       <button type="button" id="btn-boat" class="mob-boat" title="Launch the rescue boat: the ship at 5 kn or less through the water, SOLAS III/17.3 (L)">LAUNCH BOAT</button>
@@ -768,7 +773,7 @@
       <p id="cel-dr" class="compass-now"></p>
       <div class="task-row">
         <select id="cel-pick" aria-label="What to take: the horizon for the index error, or a body (its altitude and azimuth from the DR)"></select>
-        <button type="button" data-cel="up" aria-pressed="false" title="Raise the sextant: the telescope on the horizon under the body, the arc set to its altitude from the DR">Sextant</button>
+        <button type="button" data-cel="up" aria-pressed="false" title="Take the sextant: the telescope on the horizon under the body, the arc set near its altitude from the DR. Drag the index arm along the arc, turn the drum with the wheel, rock it by dragging in the telescope">Sextant</button>
       </div>
       <p id="cel-glass" class="compass-now" hidden></p>
       <div class="task-row cel-drum" role="group" aria-label="The sextant's arc and micrometer drum">

@@ -353,17 +353,21 @@ bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 
 ## Signal lamp
 
-The daylight signalling lamp (SOLAS V/19, IMO MSC.95(72)): hold **Y** or the
-**LAMP** button on the conning panel to key it, in Morse. It is aimed where the
-bridge looks (the 3D view's direction; ahead without it) and seen in its beam
-(half as bright 4.5° off its axis, a tenth 7° off: the widest the standard
-allows), at least 2 nm by day and 6 nm at night, no further than the visibility. Held over 4 s it is a light
-to attract attention (Rule 36).
+Hold **Y** or the **LAMP** button on the conning panel to key a light in Morse. The button under it
+chooses which:
+
+- **MAST** (the default): the all-round white light at the truck of the main mast, seen from every side,
+  5 nm at night (as the manoeuvring light, COLREG Annex I/12) and 1 nm by day (the exercise's figure).
+- **AIMED**: the daylight signalling lamp (SOLAS V/19, IMO MSC.95(72)), aimed where the bridge looks (the
+  3D view's direction; ahead without it) and seen in its beam (half as bright 4.5° off its axis, a tenth
+  7° off: the widest the standard allows), at least 2 nm by day and 6 nm at night.
+
+Neither is seen further than the visibility. Held over 4 s it is a light to attract attention (Rule 36).
 
 What she keyed is read back under the panel at her own speed (a dot one unit,
 a dash three); what she sees of another ship's lamp is read the same way, with
-its bearing, and both go in the record. Call **AA** (or WHAT SHIP) at a ship of
-the traffic in the beam and she answers with **DE** and her name. In a
+its bearing, and both go in the record. Call **AA** (or WHAT SHIP): the ship of
+the traffic the bridge looks at, or the nearest in the aimed lamp's beam, answers with **DE** and her name. In a
 multiplayer exercise every bridge sees the others' lamps as they are keyed:
 a way to say who is who without the radio.
 
@@ -410,8 +414,12 @@ debrief has a row: rigged as asked at the first go.
 In the 3D window the ladder hangs on her side where it was rigged, its foot
 at the height set, a wider spreader step every fifth; a combination
 arrangement runs up to a platform and on up the accommodation ladder to her
-deck. The pilot stands on the boat's foredeck as it comes, climbs as it lies
-alongside, steps over her rail at the top, and is in the water if he falls.
+deck. The pilot stands on the boat's foredeck as it comes and climbs as it lies
+alongside, a hand and the other foot at a time, walking once he is on the
+accommodation ladder. An officer meets him at the rail, a lifebuoy by the
+ladder, and takes him aft to the bridge. He is in the water if he falls.
+**Watch** in the panel shows it from a camera at the ladder, off her side, that
+goes up with the pilot; press it again, or *Console*, for the bridge.
 
 ## Helicopter: a MEDEVAC
 
@@ -597,7 +605,12 @@ track and the meetings are for the exercise, not for navigation.
   the canopy light, a red parachute rocket and, closer in, a red hand flare (60 s). The lifejacket
   light flashes. The disabled boat shows two red lights in fog. In multiplayer the first trainee's ship to
   approach sets off the same signals for every bridge. None of these cues changes detection.
-- **Recovery.** Alongside (within 30 m of her hull), making 1.5 kn or less, for 60 s.
+- **Rescue boat.** Once the object is sighted and within 1 NM, at 5 kn or less through the water, **Launch
+  boat** (the man overboard drill's key and panel) sends it, on the side the object bears: a minute down the
+  falls, out at 6 kn, each person across in 25 s (the exercise's figure), back, and hoisted. The persons are
+  seen in the boat one by one, and the liferaft drifts on empty.
+- **Recovery.** By the rescue boat; or with her own side, alongside (within 30 m of her hull), making 1.5 kn
+  or less, for 60 s.
 - **Called off.** 4 h after the alert, not recovered.
 - **Debrief.** When it was found and by what, the lookout's coverage of the probable area (mean
   probability of detection over a 0.1 NM grid), and the recovery time against a 90 min guide.
@@ -952,6 +965,11 @@ and her DR is 3–8 miles out, as after a day on it: the ECDIS runs on dead reck
 
 ![The sextant's telescope at evening twilight: the star brought down to the horizon in the silvered half](docs/readme/celestial-stars.webp)
 
+- **The sextant.** Take it off the chart table with a click, or press **Sextant**: it comes up to the eye
+  beside its telescope. Drag the index arm along the arc for the degrees, turn the micrometer drum with the
+  mouse wheel or a drag for the minutes (0.2′ a step, Shift 1′), and drag in the telescope to rock it: the
+  star swings along an arc and is on the vertical at its lowest. The dashed line is the star's light, by the
+  index mirror and the horizon glass to the telescope. The panel's buttons do the same from the keyboard.
 - **Index error.** Raise the **Sextant** on the horizon and bring the reflected horizon into line with the
   horizon itself on the arc and the micrometer drum. The reading is the index error, ON or OFF the arc.
 - **Sights.** Pick a body: the list gives its altitude and azimuth from the DR, brightest first. The
@@ -2126,6 +2144,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/celestial.js` | Sight reduction: altitude and azimuth, the sextant altitude corrections (index error, dip, refraction, semi-diameter, parallax), the intercept, position lines run up, the fix and the noon latitude |
 | `js/celestial-drill.js` | The celestial navigation drill: the GNSS lost and her DR out, the run's time for the sky, the sextant's arc and its index error, the sights, the fix, the ECDIS plot and the debrief rows |
 | `js/sextant3d.js` | The sextant on the chart table in the celestial navigation drill |
+| `js/sextant-tool.js` | The sextant in her hand: the arc, the index arm and the drum worked with the pointer, the rays through it, and how the image swings when it is rocked |
 | `js/handover.js` | Taking over the watch: the second officer's handover with one thing that may not agree, the checks, the queries, the takeover and when it should wait, and the debrief rows (no DOM) |
 | `js/sea-trials.js` | Sea trials (IMO MSC.137(76)): the turning circle, zig-zag and stop meters the tests share, the standards, the drill's approach and order checks, and its debrief rows (no DOM) |
 | `js/steer-test.js` | The steering gear test before departure: the runs timed by the pumps running, NFU and the autopilot, the steering gear room, the report and its debrief rows (no DOM) |

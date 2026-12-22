@@ -66,6 +66,46 @@ export function climberAt(lay, climb, at = { x: 0, y: 0, z: 0 }) {
   return at;
 }
 
+/** The officer greets him at the rail for this long (s), then they walk aft (m/s). */
+const GREET_S = 5, WALK_MS = 1.1;
+
+const POSE = () => ({ arm: [0, 0], elbow: [0, 0], hip: [0, 0], knee: [0, 0], lift: 0, lean: 0, look: 0, spread: 0.08 });
+const pose = POSE();
+
+/**
+ * A figure's joints (rad): 'climb' at `phase` (in steps of the ladder: at each whole step the other hand and
+ * foot go up, one hand and the opposite foot always holding), 'walk' at `phase` (paces), 'greet' (an arm out)
+ * or 'stand'. Index 0 is his left. A negative arm or hip swings forward.
+ */
+export function climbPose(name, phase = 0, out = POSE()) {
+  const wave = (k) => { const f = ((phase + k) % 2 + 2) % 2; return f < 1 ? 1 - f : (f - 1) ** 2 * (3 - 2 * (f - 1)); };
+  out.lift = 0; out.lean = 0; out.look = 0; out.spread = 0.08;
+  for (let i = 0; i < 2; i++) {
+    if (name === 'climb') {
+      // `up` 1 as the limb has just taken its new hold, 0 as it is about to leave it: his weight goes up past it.
+      const hand = wave(i), foot = wave(1 - i);
+      out.arm[i] = -1.75 - 0.75 * hand;
+      out.elbow[i] = -0.95 + 0.6 * hand;
+      out.hip[i] = -0.45 - 0.85 * foot;
+      out.knee[i] = 0.75 + 0.85 * foot;
+      out.look = -0.35;
+      out.spread = 0.04;
+    } else if (name === 'walk') {
+      const sw = Math.sin((phase + i) * Math.PI);
+      out.arm[i] = 0.45 * sw;
+      out.elbow[i] = -0.35;
+      out.hip[i] = -0.45 * sw;
+      out.knee[i] = 0.12 + 0.5 * Math.max(0, Math.sin((phase + i) * Math.PI + 1.9));
+    } else {
+      out.arm[i] = name === 'greet' && i === 1 ? -1.15 : 0.05;
+      out.elbow[i] = name === 'greet' && i === 1 ? -0.35 : -0.18;
+      out.hip[i] = 0;
+      out.knee[i] = 0;
+    }
+  }
+  return out;
+}
+
 /** The ladder and the pilot, for view3d: update() each frame (no allocation), dispose(). */
 export function createPilotVisual(THREE, scene = null) {
   const rope = new THREE.MeshStandardMaterial({ color: 0xb9a27a, roughness: 0.95 });
@@ -82,28 +122,98 @@ export function createPilotVisual(THREE, scene = null) {
   let steps = null, ropes = [], extra = [];
   let lastRig = null, lastSpec = null, holder = null;
 
-  // The pilot: legs and body, his lifejacket, his helmet; about 1.8 m.
-  const man = new THREE.Group();
+  // The pilot, and the officer who meets him at her rail: jointed at the shoulders, elbows, hips and knees.
+  const trousers = new THREE.MeshStandardMaterial({ color: 0x2b3442, roughness: 0.9 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xc98f6b, roughness: 0.8 });
+  const boot = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.85 });
+  const tape = new THREE.MeshStandardMaterial({ color: 0xe9edf0, roughness: 0.4, emissive: 0x30343a });
+  const white = new THREE.MeshStandardMaterial({ color: 0xeef1f3, roughness: 0.6 });
+  const limbGeo = new THREE.CapsuleGeometry(0.5, 1, 4, 10), ballGeo = new THREE.SphereGeometry(0.5, 14, 10);
+  const ringGeo = new THREE.TorusGeometry(0.3, 0.075, 8, 24);
+  const pilotMan = person({ vest, hat: helmet, bag: true });
+  const man = pilotMan.group;
   man.name = 'pilot';
-  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.15, 0.9, 8), suit);
-  legs.position.y = 0.45;
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.19, 0.62, 8), suit);
-  body.position.y = 1.2;
-  const jacket = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.34), vest);
-  jacket.position.y = 1.28;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), helmet);
-  head.position.y = 1.67;
-  man.add(legs, body, jacket, head);
   man.visible = false;
+  const officer = person({ vest: null, hat: white, bag: false });
+  officer.group.name = 'pilot-officer';
+  officer.group.visible = false;
+  // The lifebuoy with its light by the ladder (SOLAS V/23.7), on the rail.
+  const buoy = new THREE.Mesh(ringGeo, vest);
+  buoy.name = 'pilot-lifebuoy';
+  buoy.visible = false;
+
+  /** A figure 1.8 m tall, its feet at 0, facing +z; `pose(name, phase)` sets its limbs. */
+  function person({ vest: jacketMat, hat, bag }) {
+    const group = new THREE.Group();
+    const part = (parent, geo, mat, x, y, z, w, h, d) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z); m.scale.set(w, h, d);
+      parent.add(m);
+      return m;
+    };
+    // (A capsule 1 across and 2 long over all: scaled to `len` over all and `w` thick.)
+    const limb = (parent, mat, len, w) => part(parent, limbGeo, mat, 0, -len / 2, 0, w, len / 2 + w / 4, w);
+    const joint = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+    const trunk = joint(group, 0, 0.92, 0);
+    part(trunk, limbGeo, suit, 0, 0.27, 0, 0.36, 0.34, 0.24);
+    part(trunk, ballGeo, trousers, 0, 0.02, 0, 0.35, 0.24, 0.25);
+    if (jacketMat) {
+      part(trunk, limbGeo, jacketMat, -0.1, 0.33, 0.1, 0.17, 0.21, 0.13);
+      part(trunk, limbGeo, jacketMat, 0.1, 0.33, 0.1, 0.17, 0.21, 0.13);
+      part(trunk, ballGeo, jacketMat, 0, 0.5, -0.06, 0.38, 0.17, 0.25);
+      part(trunk, unitBox, tape, 0, 0.18, 0, 0.375, 0.035, 0.27);
+    }
+    if (bag) {
+      part(trunk, unitBox, boot, 0, 0.28, -0.2, 0.3, 0.38, 0.15);
+      part(trunk, unitBox, tape, 0, 0.3, -0.279, 0.24, 0.03, 0.005);
+    }
+    const head = joint(trunk, 0, 0.62, 0.01);
+    part(head, limbGeo, skin, 0, -0.03, 0, 0.12, 0.09, 0.12);
+    part(head, ballGeo, skin, 0, 0.12, 0.01, 0.19, 0.24, 0.21);
+    part(head, ballGeo, hat, 0, 0.18, 0, 0.25, 0.21, 0.28);
+    part(head, unitBox, hat, 0, 0.165, 0.13, 0.17, 0.018, 0.09);
+    const arms = [1, -1].map((sx) => {
+      const up = joint(trunk, sx * 0.21, 0.48, 0);
+      limb(up, suit, 0.31, 0.11);
+      const low = joint(up, 0, -0.28, 0);
+      limb(low, suit, 0.28, 0.09);
+      part(low, ballGeo, skin, 0, -0.29, 0, 0.08, 0.1, 0.08);
+      return { up, low };
+    });
+    const legs = [1, -1].map((sx) => {
+      const up = joint(trunk, sx * 0.095, 0.0, 0);
+      limb(up, trousers, 0.48, 0.16);
+      const low = joint(up, 0, -0.45, 0);
+      limb(low, trousers, 0.46, 0.12);
+      part(low, unitBox, boot, 0, -0.44, 0.05, 0.1, 0.09, 0.27);
+      return { up, low };
+    });
+    return {
+      group,
+      pose(name, phase = 0) {
+        climbPose(name, phase, pose);
+        for (let i = 0; i < 2; i++) {
+          arms[i].up.rotation.set(pose.arm[i], 0, (i ? -1 : 1) * pose.spread);
+          arms[i].low.rotation.x = pose.elbow[i];
+          legs[i].up.rotation.x = pose.hip[i];
+          legs[i].low.rotation.x = pose.knee[i];
+        }
+        trunk.position.y = 0.92 + pose.lift;
+        trunk.rotation.x = pose.lean;
+        head.rotation.x = pose.look;
+      }
+    };
+  }
 
   const at = { x: 0, y: 0, z: 0 };
   let lay = null;
-  /** Him, in `parent`'s frame, facing `yaw`. */
-  function put(parent, x, y, z, yaw) {
-    if (man.parent !== parent) parent.add(man);
-    man.position.set(x, y, z);
-    man.rotation.set(0, yaw, 0);
-    man.visible = true;
+  /** A figure (`who`'s group) in `parent`'s frame, facing `yaw`. */
+  function put(who, parent, x, y, z, yaw) {
+    const g = who.group;
+    if (g.parent !== parent) parent.add(g);
+    g.position.set(x, y, z);
+    g.rotation.set(0, yaw, 0);
+    g.visible = true;
   }
 
   function clear() {
@@ -156,18 +266,27 @@ export function createPilotVisual(THREE, scene = null) {
   }
 
   return {
-    ladder, man,
+    ladder, man, officer: officer.group,
+    /** What the camera at the ladder looks at (her frame): the pilot at her side, else the ladder's foot; `side` ±1. */
+    focus(out) {
+      if (!lay || !ladder.visible) return null;
+      const on = man.visible && man.parent === holder;
+      out.side = Math.sign(lay.x || 1);
+      out.x = lay.x; out.z = lay.deckZ; out.y = (on ? man.position.y : lay.foot) + 1;
+      if (on && lay.combination) out.z = Math.max(lay.deckZ - 4, man.position.z);
+      return out;
+    },
     /**
      * Each frame: `pilot` the drill (session.pilot), `ownVisual` her visual (its holder her frame),
      * `boatVisual` the pilot boat's visual (or null), `spec` her particulars, `water` where the pilot is in
-     * the sea (scene x, z) if he fell.
+     * the sea (scene x, z) if he fell; `time` the run's (s).
      */
-    update(pilot, ownVisual, boatVisual, spec, water = null) {
+    update(pilot, ownVisual, boatVisual, spec, water = null, time = 0) {
       const rig = pilot?.rig ?? null;
       const h = ownVisual?.holder ?? null;
-      if (h !== holder) { ladder.removeFromParent(); man.removeFromParent(); holder = h; lastRig = null; }
+      if (h !== holder) { for (const o of [ladder, man, officer.group, buoy]) o.removeFromParent(); holder = h; lastRig = null; }
       if (!rig || !h) {
-        ladder.visible = false; man.visible = false;
+        ladder.visible = man.visible = officer.group.visible = buoy.visible = false;
         return;
       }
       // Built again only when the ladder is rigged afresh (a new rig object) or her particulars change.
@@ -178,27 +297,44 @@ export function createPilotVisual(THREE, scene = null) {
         if (!ladder.parent) h.add(ladder);
       }
       ladder.visible = true;
-      // The pilot: on the boat's foredeck until she is alongside; on the ladder as he climbs; at her rail
-      // once aboard (on his way to the bridge); in the water if he fell (`water` {x, z}, the scene's).
-      const st = pilot.state;
+      // The pilot: on the boat's foredeck until she is alongside; on the ladder as he climbs, a hand and the
+      // other foot at a time (walking, once on the accommodation ladder); met at her rail by an officer, then
+      // off along her deck to the bridge; in the water if he fell (`water` {x, z}, the scene's).
+      const st = pilot.state, sgn = Math.sign(lay.x || 1), inboard = -sgn * Math.PI / 2;
+      const met = st === 'aboard' ? Math.max(0, time - (pilot.aboardAt ?? time)) : 0;
+      const walked = Math.max(0, met - GREET_S) * WALK_MS;
       if (st === 'alongside') {
         climberAt(lay, pilot.climb, at);
-        put(h, at.x, at.y, at.z, lay.side > 0 ? Math.PI / 2 : -Math.PI / 2);
+        const slant = lay.combination && at.y > lay.platform;
+        pilotMan.pose(slant ? 'walk' : 'climb', slant ? (at.z - lay.z) / 0.5 : (at.y - lay.foot) / LADDER3D.stepM);
+        put(pilotMan, h, at.x, at.y, at.z, slant ? 0 : inboard);
       } else if (st === 'aboard') {
-        put(h, lay.x - Math.sign(lay.x || 1) * 1.2, lay.top, lay.combination ? lay.deckZ : lay.z, 0);
+        pilotMan.pose(walked > 0 ? 'walk' : 'greet', walked / 0.7);
+        put(pilotMan, h, lay.x - sgn * 0.7, lay.top, lay.deckZ - walked, walked > 0 ? Math.PI : inboard);
       } else if (st === 'coming' && boatVisual?.holder && pilot.boat?.shown) {
-        put(boatVisual.holder, 0, 1.4, (boatVisual.ship?.spec?.L ?? 17) * 0.28, 0);
+        pilotMan.pose('stand');
+        put(pilotMan, boatVisual.holder, 0, 1.4, (boatVisual.ship?.spec?.L ?? 17) * 0.28, 0);
       } else if (st === 'fell' && water && scene) {
-        put(scene, water.x, -1.35, water.z, 0);
+        pilotMan.pose('greet');
+        put(pilotMan, scene, water.x, -1.35, water.z, 0);
       } else {
         man.visible = false;
+      }
+      // The officer at the head of the ladder from its rigging until the pilot is on the bridge, and the lifebuoy.
+      officer.group.visible = buoy.visible = st === 'coming' || st === 'alongside' || st === 'aboard';
+      if (officer.group.visible) {
+        officer.pose(walked > 0 ? 'walk' : st === 'aboard' ? 'greet' : 'stand', walked / 0.7 + 0.3);
+        put(officer, h, lay.x - sgn * 1.75, lay.top, lay.deckZ - walked, walked > 0 ? Math.PI : -inboard);
+        if (buoy.parent !== h) h.add(buoy);
+        buoy.position.set(lay.x, lay.top + 0.65, lay.deckZ + 1.3);
+        buoy.rotation.y = Math.PI / 2;
       }
     },
     dispose() {
       clear();
-      ladder.removeFromParent(); man.removeFromParent();
-      for (const g of [stepGeo, unitBox, legs.geometry, body.geometry, jacket.geometry, head.geometry]) g.dispose();
-      for (const m of [rope, wood, steel, suit, vest, helmet]) m.dispose();
+      for (const o of [ladder, man, officer.group, buoy]) o.removeFromParent();
+      for (const g of [stepGeo, unitBox, limbGeo, ballGeo, ringGeo]) g.dispose();
+      for (const m of [rope, wood, steel, suit, vest, helmet, trousers, skin, boot, tape, white]) m.dispose();
     }
   };
 }

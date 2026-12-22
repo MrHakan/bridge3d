@@ -27,6 +27,10 @@ export const LAMP_GUIDE = Object.freeze({
   /** Seen this far (NM): by day the least MSC.95(72) 5.2.1 asks (2 NM at a transmission of 0.8); at night the guide's. */
   dayNm: 2,
   nightNm: 6,
+  /** The all-round signalling light at the truck of her main mast: at night as far as the manoeuvring light has
+   *  to be seen (5 NM, COLREG Annex I/12); by day the exercise's figure, an all-round light being no beam. */
+  mastDayNm: 1,
+  mastNightNm: 5,
   /** The beam: half its peak this far off its axis (deg), a tenth this far, none beyond `edgeDeg`. */
   halfDeg: 4.5,
   tenthDeg: 7,
@@ -112,9 +116,10 @@ export function createLampReader({ onText = null, guide = LAMP_GUIDE } = {}) {
   };
 }
 
-/** How far (m) a lamp is seen: by day or night (`day` 0..1), no further than the visibility. */
-export function lampRangeM(day, visM = Infinity, guide = LAMP_GUIDE) {
-  const nm = guide.nightNm + (guide.dayNm - guide.nightNm) * Math.max(0, Math.min(1, day));
+/** How far (m) a lamp is seen: by day or night (`day` 0..1), no further than the visibility; `mast`: the all-round light. */
+export function lampRangeM(day, visM = Infinity, guide = LAMP_GUIDE, mast = false) {
+  const at = mast ? guide.mastNightNm : guide.nightNm, by = mast ? guide.mastDayNm : guide.dayNm;
+  const nm = at + (by - at) * Math.max(0, Math.min(1, day));
   return Math.min(nm * 1852, visM);
 }
 
@@ -132,8 +137,10 @@ export function beamAt(off, guide = LAMP_GUIDE) {
  */
 export function lampSeen(lamp, at, { day = 1, visM = Infinity } = {}, guide = LAMP_GUIDE) {
   const de = at.e - lamp.e, dn = at.n - lamp.n, d = Math.hypot(de, dn);
-  const range = lampRangeM(day, visM, guide);
+  const range = lampRangeM(day, visM, guide, !!lamp.mast);
   if (d >= range) return 0;
+  // The all-round light has no beam to be out of.
+  if (lamp.mast) return Math.min(1, (range - d) / (0.2 * range));
   const brg = (Math.atan2(de, dn) * 180 / Math.PI + 360) % 360;
   const off = ((brg - lamp.aim + 540) % 360) - 180;
   const fade = Math.min(1, (range - d) / (0.2 * range));
@@ -170,7 +177,8 @@ export function keyText(text, unit = LAMP_GUIDE.unitS) {
  * at its brightest towards her), with `text`, `code` and `steady`.
  */
 export function createLamps({ onRead = null, delayS = 1.2, guide = LAMP_GUIDE } = {}) {
-  const own = { on: false, aim: 0, since: 0 };
+  // `mast`: she keys the all-round light at her mast; false, the daylight signalling lamp aimed by hand.
+  const own = { on: false, aim: 0, since: 0, mast: true };
   const ownReader = createLampReader({ guide, onText: (r) => onRead?.({ kind: 'sent', ...r }) });
   /** Another ship's lamp: id → { ship, queue, offset, on, aim, reader, seen, idleAt }. */
   const ships = new Map();
@@ -179,7 +187,7 @@ export function createLamps({ onRead = null, delayS = 1.2, guide = LAMP_GUIDE } 
   function entry(ship) {
     let x = ships.get(ship.id);
     if (!x) {
-      x = { ship, queue: [], offset: null, on: false, aim: 0, seen: 0, lastAt: -Infinity };
+      x = { ship, queue: [], offset: null, on: false, aim: 0, mast: false, seen: 0, lastAt: -Infinity };
       x.reader = createLampReader({
         guide,
         onText: (r) => {
@@ -199,7 +207,7 @@ export function createLamps({ onRead = null, delayS = 1.2, guide = LAMP_GUIDE } 
   /** Brightness of ship `x`'s lamp at her: 0 when off. */
   function brightness(x) {
     if (!x.on || !ctx.own) return 0;
-    return lampSeen({ e: x.ship.e, n: x.ship.n, aim: x.aim }, ctx.own, ctx);
+    return lampSeen({ e: x.ship.e, n: x.ship.n, aim: x.aim, mast: x.mast }, ctx.own, ctx);
   }
 
   return {
@@ -213,26 +221,28 @@ export function createLamps({ onRead = null, delayS = 1.2, guide = LAMP_GUIDE } 
       own.aim = ((aim % 360) + 360) % 360;
       if (on) own.since = now;
       ownReader.set(on, now);
-      return { on, w: Math.round(now * 1000), a: Math.round(own.aim) % 360 };
+      return { on, w: Math.round(now * 1000), a: Math.round(own.aim) % 360, mast: own.mast };
     },
     /** Her lamp turned while lit (the bridge looks round): the new aim. */
     aim(aim) { own.aim = ((aim % 360) + 360) % 360; },
     /** An edge of another ship's lamp, on her own clock `w` (ms), aimed `a` (deg true): came now. */
-    remote(ship, { on, w, a }, now) {
+    remote(ship, { on, w, a, mast = false }, now) {
       const x = entry(ship);
       const t = w / 1000;
       const last = x.queue.length ? x.queue.at(-1).t : x.lastAt;
       // A new sending (the lamp dark a while): shown `delayS` from now.
       if (x.offset === null || (!x.on && !x.queue.length && t - last > guide.endS)) x.offset = now - t + delayS;
       if (t < last) return;
-      x.queue.push({ on: !!on, t, a: ((a % 360) + 360) % 360 });
+      x.queue.push({ on: !!on, t, a: ((a % 360) + 360) % 360, mast: !!mast });
     },
-    /** A ship's lamp keyed with `text` from `at` (this clock), aimed `aim`: a ship of the traffic answering. */
-    play(ship, text, at, aim, unit = 0.24) {
+    /** A ship's lamp keyed with `text` from `at` (this clock): a ship of the traffic answering, on the all-round
+     *  light at her mast, or on a lamp aimed `aim` (deg true). */
+    play(ship, text, at, aim = null, unit = 0.24) {
+      const mast = aim === null, a0 = aim ?? 0;
       const x = entry(ship);
       x.offset = 0;
       for (const [a, b] of keyText(text, unit)) {
-        x.queue.push({ on: true, t: at + a, a: aim }, { on: false, t: at + b, a: aim });
+        x.queue.push({ on: true, t: at + a, a: a0, mast }, { on: false, t: at + b, a: a0, mast });
       }
     },
     /** Whether ship `id`'s lamp shows now, and where it is aimed: for the 3D view. */
@@ -247,6 +257,7 @@ export function createLamps({ onRead = null, delayS = 1.2, guide = LAMP_GUIDE } 
           const q = x.queue.shift();
           x.on = q.on;
           x.aim = q.a;
+          x.mast = q.mast;
           x.lastAt = q.t;
           x.reader.set(q.on, q.t);
         }

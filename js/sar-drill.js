@@ -23,11 +23,13 @@
 import { mulberry32 } from './colreg/sim-core.js';
 import { SEARCH_OBJECTS, leewayKn, leewayDirections, trackSpacing, searchArea, driftDatum, probableError } from './sar.js';
 import { intensityOf, luminousRange } from './chart/lights.js';
+import { MOB_GUIDE, davitAt, runBoat } from './mob.js';
 
 const NM = 1852;
 const KN = NM / 3600;
 const RAD = Math.PI / 180;
 const norm360 = (a) => ((a % 360) + 360) % 360;
+const minSec = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** The scenarios offered at the set-up: off, or one of three. */
 export const SAR_DRILLS = Object.freeze({
@@ -72,6 +74,11 @@ export const SAR_DRILL_GUIDE = Object.freeze({
   radarBoatNm: 2,
   /** Recovered: within this (m) of her hull, she making no more than this (kn), for this long (s). */
   alongsideM: 30, alongsideKn: 1.5, recoverS: 60,
+  /** The rescue boat goes for it once it is sighted within this (NM): at the boat's 6 kn, 10 min each way at
+   *  the most. The rest of the boat's figures are the man overboard drill's (js/mob.js MOB_GUIDE). */
+  boatNm: 1,
+  /** Getting each person across into the boat takes this long (s): the exercise's figure. */
+  personS: 25,
   /** The recovery should be within this time of the alert (s): the exercise's guide. */
   recoverGuideS: 5400,
   /** Not found and recovered after this long of the alert (s), the search is called off. */
@@ -132,12 +139,16 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
     detected: {}, firstDetection: null,
     /** Alongside: since when (s), and the time recovered. */
     alongsideSince: null, recoveredAt: null, lostAt: null,
+    /** Her rescue boat {e, n, heading, speed, side, at, launchAt, aboard (persons in it), state}: the states are
+     *  the man overboard drill's (js/mob.js createMob). `falls`: held on them, she making this (kn), or null. */
+    boat: { e: own?.e ?? 0, n: own?.n ?? 0, heading: own?.heading ?? 0, speed: 0, side: 1, at: 0, launchAt: null, aboard: 0, state: 'stowed' },
+    falls: null,
     /** The coverage grid: its origin (south-west corner), size, and each cell's accumulated hazard. */
     grid: null,
     /** What to show the bridge once: the alert, a detection. */
     news: []
   };
-  if (!sc) return Object.assign(drill, { step: () => null, flotsam: () => [], coverage: () => null });
+  if (!sc) return Object.assign(drill, { step: () => null, flotsam: () => [], coverage: () => null, launchBlocked: () => 'No search is under way', launch: () => 'No search is under way', boatStatus: () => '' });
 
   const rng = mulberry32((seed ^ 0x5a12) >>> 0);
   const between = ([a, b]) => a + rng() * (b - a);
@@ -238,6 +249,97 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
 
   start();
 
+  const Label = `${sc.label[0].toUpperCase()}${sc.label.slice(1)}`;
+  function recovered(time, by) {
+    drill.state = 'recovered';
+    drill.recoveredAt = time;
+    drill.recoveredBy = by;
+    const who = sc.persons === 1 ? Label : `All ${sc.persons} persons from ${sc.label}`;
+    return { kind: 'success', text: `${who} recovered${by === 'boat' ? ' by the rescue boat' : ''}, ${mmss(time - drill.alert.t)} after the alert.` };
+  }
+  const say = (text) => drill.news.push({ kind: 'boat', level: 'info', text });
+
+  /** Why the rescue boat cannot go now, or null. */
+  drill.launchBlocked = (stwKn = (own.speed ?? 0) / KN) => {
+    if (drill.state !== 'searching') return 'No search is under way';
+    if (!drill.firstDetection) return `Nothing sighted yet: find ${sc.label} first`;
+    if (drill.boat.state !== 'stowed') return 'The rescue boat is already away';
+    const nm = Math.hypot(drill.object.e - own.e, drill.object.n - own.n) / NM;
+    if (nm > guide.boatNm) return `Too far for the rescue boat: ${nm.toFixed(1)} NM (close to within ${guide.boatNm} NM)`;
+    if (Math.abs(stwKn) > MOB_GUIDE.launchMaxKn) return `Too fast to launch: ${Math.abs(stwKn).toFixed(1)} kn through the water (at most ${MOB_GUIDE.launchMaxKn} kn, SOLAS III/17.3)`;
+    return null;
+  };
+  /** The order to launch the rescue boat, on the side the object bears; returns the reason when it cannot go. */
+  drill.launch = (time, stwKn = (own.speed ?? 0) / KN) => {
+    const why = drill.launchBlocked(stwKn);
+    if (why) return why;
+    const b = drill.boat, h = own.heading * RAD, o = drill.object;
+    b.side = (o.e - own.e) * Math.cos(h) - (o.n - own.n) * Math.sin(h) >= 0 ? 1 : -1;
+    b.state = 'lowering';
+    b.launchAt = time + MOB_GUIDE.lowerS;
+    say(`Rescue boat ordered away, ${b.side > 0 ? 'starboard' : 'port'} side (in the water in ${minSec(MOB_GUIDE.lowerS)}).`);
+    return null;
+  };
+  /** A line for the bridge: where the boat stands. */
+  drill.boatStatus = (time) => {
+    const b = drill.boat, o = drill.object;
+    if (drill.state === 'recovered') return `${sc.persons === 1 ? Label : `All ${sc.persons} persons`} recovered.`;
+    if (drill.state !== 'searching' || !drill.firstDetection) return '';
+    const m = Math.round(Math.hypot(b.e - o.e, b.n - o.n)), held = sc.persons === 1 ? 'the person' : `${b.aboard} persons`;
+    switch (b.state) {
+      case 'stowed': return drill.launchBlocked() ? `${drill.launchBlocked()}.` : `Rescue boat ready: ${sc.label} ${(Math.hypot(o.e - own.e, o.n - own.n) / NM).toFixed(1)} NM off.`;
+      case 'lowering': return drill.falls !== null
+        ? `Rescue boat holding on the falls: ${drill.falls.toFixed(1)} kn through the water, take the way off (at most ${MOB_GUIDE.launchMaxKn} kn).`
+        : `Rescue boat lowering: in the water in ${minSec(Math.max(0, b.launchAt - time))}.`;
+      case 'out': return `Rescue boat on the way: ${m} m to ${sc.label}.`;
+      case 'pickup': return sc.persons === 1 ? 'Rescue boat alongside the person: getting them in.' : `Rescue boat alongside ${sc.label}: ${b.aboard} of ${sc.persons} persons in the boat.`;
+      case 'returning': return Math.abs(own.speed ?? 0) / KN >= MOB_GUIDE.boatKn
+        ? `Rescue boat returning with ${held}: the ship is faster than the boat (${MOB_GUIDE.boatKn} kn), take the way off.`
+        : `Rescue boat returning with ${held}: ${Math.round(Math.hypot(b.e - own.e, b.n - own.n))} m to go.`;
+      case 'hoisting': return 'Rescue boat alongside: hooking on and hoisting.';
+      default: return '';
+    }
+  };
+
+  /** The boat: down the falls, out to the object, the persons across one by one, back and hoisted. */
+  function stepBoat(dt, time) {
+    const b = drill.boat, o = drill.object, davit = davitAt(own, b.side);
+    if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
+      b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed ?? 0;
+      if (b.state === 'lowering' && time >= b.launchAt) {
+        // Let go only with the ship inside the limit: rung ahead after the order, it holds on the falls.
+        const stw = Math.abs(own.speed ?? 0) / KN;
+        if (stw > MOB_GUIDE.launchMaxKn) {
+          if (drill.falls === null) say(`Rescue boat holding on the falls: ${stw.toFixed(1)} kn through the water.`);
+          drill.falls = stw;
+        } else { drill.falls = null; b.state = 'out'; say('Rescue boat in the water.'); }
+      }
+      if (b.state === 'hoisting' && time >= b.at) { b.state = 'aboard'; return recovered(time, 'boat'); }
+      return null;
+    }
+    if (b.state === 'pickup') {
+      // Held alongside, drifting with it.
+      b.speed = 0;
+      b.e += drill.drift[0] * dt; b.n += drill.drift[1] * dt;
+      b.aboard = Math.min(sc.persons, Math.floor((time - b.at) / guide.personS));
+      if (b.aboard >= sc.persons) {
+        b.state = 'returning';
+        o.empty = true;
+        say(sc.persons === 1 ? 'The person is in the rescue boat.' : `All ${sc.persons} persons in the rescue boat.`);
+      }
+      return null;
+    }
+    const out = b.state === 'out', target = out ? o : davit;
+    if (Math.hypot(target.e - b.e, target.n - b.n) <= (out ? MOB_GUIDE.pickupM : MOB_GUIDE.alongsideM)) {
+      b.state = out ? 'pickup' : 'hoisting';
+      b.at = time + (out ? 0 : MOB_GUIDE.hoistS);
+      say(out ? `Rescue boat alongside ${sc.label}.` : 'Rescue boat alongside: hooking on.');
+      return null;
+    }
+    runBoat(b, target, own, dt, { current: current ?? undefined }, !out);
+    return null;
+  }
+
   drill.step = (dt, time) => {
     if (drill.state === 'off' || drill.state === 'recovered' || drill.state === 'lost') return null;
     const o = drill.object, w = env();
@@ -277,18 +379,15 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
       coverClock = guide.coverEveryS;
       cover(step, vMs, sweepWidth('eye', sc, ctx) * NM);
     }
-    // Alongside, near enough stopped, long enough: recovered.
-    if (toHull(o) <= guide.alongsideM && Math.abs(own.speed ?? 0) <= guide.alongsideKn * KN) {
+    const boat = stepBoat(dt, time);
+    if (boat) return boat;
+    // Alongside, near enough stopped, long enough: recovered (her own side, her boat not away).
+    if (drill.boat.state === 'stowed' && toHull(o) <= guide.alongsideM && Math.abs(own.speed ?? 0) <= guide.alongsideKn * KN) {
       drill.alongsideSince ??= time;
-      if (time - drill.alongsideSince >= guide.recoverS) {
-        drill.state = 'recovered';
-        drill.recoveredAt = time;
-        const n = sc.persons;
-        const who = n === 1 ? `${sc.label[0].toUpperCase()}${sc.label.slice(1)}` : `All ${n} persons from ${sc.label}`;
-        return { kind: 'success', text: `${who} recovered, ${mmss(time - drill.alert.t)} after the alert.` };
-      }
+      if (time - drill.alongsideSince >= guide.recoverS) return recovered(time, 'ship');
     } else drill.alongsideSince = null;
-    if (time - drill.alert.t >= guide.giveUpS) {
+    // (Not with her boat away: the boat comes home first.)
+    if (time - drill.alert.t >= guide.giveUpS && drill.boat.state === 'stowed') {
       drill.state = 'lost';
       drill.lostAt = time;
       return { kind: 'sar-lost', text: `Search called off ${guide.giveUpS / 3600} h after the alert: ${sc.label} ${drill.firstDetection ? 'found but not recovered' : 'not found'}.` };
@@ -298,7 +397,7 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
 
   /** The object as a flotsam row, for the radar, AIS, the 3D view and the watch: there from the start, gone once recovered. */
   const inSea = [drill.object].filter(Boolean), none = [];
-  drill.flotsam = () => (inSea.length && drill.state !== 'recovered' && drill.state !== 'off' ? inSea : none);
+  drill.flotsam = () => (inSea.length && drill.state !== 'recovered' && drill.state !== 'off' && !(drill.object.empty && sc.kind === 'piw') ? inSea : none);
 
   /**
    * The coverage of the probable area (as the alert's position gave it): the mean chance the eye has
@@ -361,9 +460,9 @@ export function sarRows(drill, { over = false, time = 0, guide = SAR_DRILL_GUIDE
     });
   }
   rows.push({
-    id: 'sar-recovered', label: `Recovered (guide: within ${guide.recoverGuideS / 60} min of the alert, alongside and stopped)`,
+    id: 'sar-recovered', label: `Recovered (guide: within ${guide.recoverGuideS / 60} min of the alert, by the rescue boat or alongside and stopped)`,
     pass: drill.state === 'recovered' ? drill.recoveredAt - a <= guide.recoverGuideS : drill.state === 'lost' || over ? false : null,
-    value: drill.state === 'recovered' ? `${mmss(drill.recoveredAt - a)} after the alert` : drill.state === 'lost' ? 'Search called off' : over ? 'Not recovered' : `Not yet (${mmss(time - a)} since the alert)`,
+    value: drill.state === 'recovered' ? `${mmss(drill.recoveredAt - a)} after the alert, ${drill.recoveredBy === 'boat' ? 'by the rescue boat' : 'alongside'}` : drill.state === 'lost' ? 'Search called off' : over ? 'Not recovered' : `Not yet (${mmss(time - a)} since the alert)`,
     at: drill.recoveredAt ?? drill.lostAt ?? null
   });
   return rows;

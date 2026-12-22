@@ -68,6 +68,7 @@ import { HANDOVER_DRILLS, HANDOVER_CHECKS, HANDOVER_QUERIES } from './handover.j
 import { COMPASS_DRILLS, observationLine, errorWords, eastWest } from './compass-error.js';
 import { EMERGENCY_DRILLS } from './emergency.js';
 import { CELESTIAL_DRILLS, hms, dm, latLonText, ieWords, UNKNOWN } from './celestial-drill.js';
+import { createSextantTool, rocked } from './sextant-tool.js';
 import { altAz, hasLimb } from './celestial.js';
 /** The areas with a sea horizon all round: celestial navigation and the compass error by amplitude. */
 const OCEAN_AREAS = Object.freeze(['med', 'ocean']);
@@ -108,7 +109,7 @@ import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.92.4';
+export const APP_VERSION = '0.93.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -562,6 +563,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.ladderSide = null; app.ladderKey = null;
   lampKey(false);
   app.lamps = createLamps({ onRead: lampRead });
+  lampKind(true);
   // The 3D view shows the lamps from the session's (js/view3d.js).
   session.lamps = app.lamps;
   app.spoken = 0;
@@ -752,17 +754,31 @@ function mobMark() {
 function launchBoat() {
   const s = app.session;
   if (!s || s.result) return;
-  const why = s.mob.launch(s.time, s.sensors().stw);
+  // To the person in the water, or to what a search and rescue drill found.
+  const why = s.mob.state === 'idle' && s.sarDrill.state !== 'off' ? s.sarDrill.launch(s.time, s.sensors().stw) : s.mob.launch(s.time, s.sensors().stw);
   if (why) status(`${why}.`, 'warning');
   readoutClock = 0;
 }
 
-/** The man overboard panel: shown from the fall, with the MOB mark and the boat's state. */
+/**
+ * The man overboard panel: shown from the fall, with the MOB mark and the boat's state. In a search and
+ * rescue drill it is the rescue boat's, from the first sight of what she looks for.
+ */
 function paintMob(s) {
-  const m = s.mob, blk = readout('mob-block');
-  if (blk.hidden !== (m.state === 'idle')) blk.hidden = m.state === 'idle';
-  if (m.state === 'idle') return;
+  const m = s.mob, blk = readout('mob-block'), sar = m.state === 'idle' && s.sarDrill.firstDetection ? s.sarDrill : null;
+  const hide = m.state === 'idle' && !sar;
+  if (blk.hidden !== hide) blk.hidden = hide;
+  if (hide) return;
   const put = (id, text) => { const el = readout(id); if (el.textContent !== text) el.textContent = text; };
+  put('mob-title', sar ? 'Rescue boat' : 'Man overboard');
+  if (blk.hasAttribute('data-sar') !== !!sar) blk.toggleAttribute('data-sar', !!sar);
+  if (sar) {
+    put('mob-side', sar.boat.state === 'stowed' ? '' : sar.boat.side > 0 ? 'Starboard' : 'Port');
+    put('mob-status', sar.boatStatus(s.time));
+    const go = readout('btn-boat'), no = sar.launchBlocked(s.sensors().stw) !== null;
+    if (go.disabled !== no) go.disabled = no;
+    return;
+  }
   put('mob-side', m.side > 0 ? 'Starboard' : 'Port');
   put('mob-status', m.status(s.time));
   const mark = readout('btn-mob');
@@ -1014,7 +1030,7 @@ function coach(s, list) {
     cyclone: s.cyclone,
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
     ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, berthing: s.berthing, anchors: s.anchors, anchorBerth: s.anchorBerth,
-    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
+    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot, sarDrill: s.sarDrill
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
@@ -1456,6 +1472,7 @@ function bindConning() {
   });
   bindSignals();   // js/signals-panel.js
   // The signal lamp: lit while the button is held.
+  $('#btn-lamp-kind').addEventListener('click', () => lampKind(!app.lamps?.own.mast));
   const lampBtn = $('#btn-lamp');
   lampBtn.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { lampBtn.setPointerCapture?.(ev.pointerId); lampKey(true); } });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) lampBtn.addEventListener(t, () => lampKey(false));
@@ -1515,6 +1532,11 @@ function bindConning() {
   $('#ladder').addEventListener('click', (ev) => {
     const b = ev.target.closest('button'), p = app.session?.pilot;
     if (!b || !p || b.disabled) return;
+    if (b.id === 'ladder-watch') {
+      app.view3d?.setLadderView?.(!app.view3d.ladderView);
+      paintLadder(app.session, true);
+      return;
+    }
     if (b.dataset.ladderSide) {
       app.ladderSide = Number(b.dataset.ladderSide);
       paintLadder(app.session, true);
@@ -1580,6 +1602,19 @@ function lampAim() {
   return norm360(s.own.heading + (v && !v.failed ? v.look.yaw : 0));
 }
 
+/** Which lamp she keys: the all-round light at her main mast, or the daylight signalling lamp aimed by hand. */
+function lampKind(mast) {
+  const lamps = app.lamps, btn = $('#btn-lamp-kind');
+  if (!lamps) return;
+  lampKey(false);
+  lamps.own.mast = !!mast;
+  btn.textContent = mast ? 'MAST' : 'AIMED';
+  btn.title = mast
+    ? 'The all-round light at the main mast, seen from every side. Press for the daylight signalling lamp, aimed where the bridge looks.'
+    : 'The daylight signalling lamp, aimed where the bridge looks: further by day, seen in its beam only. Press for the all-round light at the main mast.';
+  btn.setAttribute('aria-label', mast ? 'Signal lamp: all-round light at the mast' : 'Signal lamp: daylight signalling lamp, aimed where the bridge looks');
+}
+
 /** Her lamp keyed on or off (the key or the button held): to the other bridges in multiplayer. */
 function lampKey(on) {
   const s = app.session, lamps = app.lamps;
@@ -1612,21 +1647,27 @@ function lampRead(r) {
   if (r.kind === 'seen') status(line);
 }
 
-/** A ship of the traffic in her lamp's beam answers a call for her name, a few seconds on, with her own. */
+/**
+ * A ship of the traffic that sees her lamp answers a call for her name, a few seconds on, with her own: the
+ * nearest in the aimed lamp's beam; of those the all-round light reaches, the one the bridge looks at.
+ */
 function lampAnswer(s) {
   const lamps = app.lamps, own = s.own;
-  const lamp = { e: own.e, n: own.n, aim: lamps.own.aim };
+  const lamp = { e: own.e, n: own.n, aim: lamps.own.aim, mast: lamps.own.mast };
   const ctx = { day: lightsLit(s.options.daylight) ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 };
   let best = null, bestD = Infinity;
   for (const t of s.traffic.ships) {
     if (t.alive === false || t.seat !== undefined || !t.spec?.name) continue;
     if (lampSeen(lamp, t, ctx) < 0.3) continue;
-    const d = Math.hypot(t.e - own.e, t.n - own.n);
+    const m = Math.hypot(t.e - own.e, t.n - own.n);
+    const off = Math.abs(((Math.atan2(t.e - own.e, t.n - own.n) * 180 / Math.PI - lamp.aim + 540) % 360) - 180);
+    // By how far off where the bridge looks, in 5° steps, and the nearer of two alike.
+    const d = lamp.mast ? Math.floor(off / 5) * 1e6 + m : m;
     if (d < bestD) { best = t; bestD = d; }
   }
   if (!best) return;
   const aim = norm360(Math.atan2(own.e - best.e, own.n - best.n) * 180 / Math.PI);
-  lamps.play(best, `DE ${best.spec.name}`, performance.now() / 1000 + 4, aim);
+  lamps.play(best, `DE ${best.spec.name}`, performance.now() / 1000 + 4, lamp.mast ? null : aim);
 }
 
 function takeBearing() {
@@ -1697,7 +1738,7 @@ function keyHints() {
     ['[data-fog="anchor"]', () => `At anchor: ${programmeWords(PROGRAMMES.anchor)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
-    ['#btn-lamp', () => `Signal lamp: hold to key it in Morse (${keysIn('lamp')}), aimed where the bridge looks`],
+    ['#btn-lamp', () => `Signal lamp: hold to key it in Morse (${keysIn('lamp')})`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
   for (const [el, f] of keyTitled) el.title = f();
   $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;
@@ -2084,7 +2125,15 @@ const SEXTANT_FOV = 7;
  * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
  * image's place is set again only when it moves half a pixel: no style strings every frame).
  */
-const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0 };
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, x: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0, roll: 0, held: false, drawn: 0, tool: null };
+/** The sextant's reading set by hand (the arm, the drum, the wheel). */
+function setSextant(min) {
+  const s = app.session, c = s?.celestial;
+  if (!sx.up || !c?.on || s.result) return;
+  c.setReading(min);
+  sx.at = -Infinity;
+  paintCelestial(s);
+}
 const celPos = (s, e = s.own.e, n = s.own.n) => { const [lat, lon] = s.projection.toLatLon(e, n); return { lat, lon }; };
 /** Her DR: the ECDIS's position with the GNSS lost (js/faults.js). */
 const celDr = (s) => { const f = s.faults?.fix; return f ? celPos(s, f[0], f[1]) : celPos(s); };
@@ -2166,8 +2215,12 @@ function sextantUp(on) {
       const b = c.bodies(s.time, dr.lat, dr.lon).find((x) => x.body === body);
       if (b) { c.setReading(Math.round(b.hc) * 60); look({ fov: SEXTANT_FOV, pitch: 0, yaw: b.zn - hdg }); }
     }
+    sx.tool ??= createSextantTool(readout('sx-tool'), { get: () => app.session?.celestial?.reading ?? 0, set: setSextant });
+    // The mouse works the instrument, not the look.
+    if (fpsLocked()) document.exitPointerLock?.();
   } else if (sx.up && v3 && !v3.failed && binoculars()) look({ fov: 48 });
   sx.up = on;
+  sx.roll = 0; sx.held = false;
   $('#celestial [data-cel="up"]').setAttribute('aria-pressed', String(on));
   readout('sextant').hidden = !on;
   if (s) paintCelestial(s);
@@ -2206,9 +2259,14 @@ function paintSextant(s) {
     if (r.textContent !== t) r.textContent = t;
   }
   // The image's middle: the limb (or the star, or the reflected horizon) `img` minutes over the horizon.
-  const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0);
-  const y = hz === null ? -1e4 : hz - off * k;
-  if (!(Math.abs(y - sx.y) < 0.5)) { sx.y = y; el.style.transform = `translateY(${y.toFixed(1)}px)`; }
+  // Rocked, it swings along its arc; let go, the sextant comes upright again.
+  if (!sx.held && sx.roll !== 0) sx.roll = Math.abs(sx.roll) < 0.05 ? 0 : sx.roll * Math.exp(-(now - sx.drawn) / 120);
+  sx.drawn = now;
+  const rock = sx.roll === 0 || kind === 'horizon' ? null : rocked(c.reading, sx.roll);
+  const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0) + (rock ? rock.up * 60 : 0);
+  const y = hz === null ? -1e4 : hz - off * k, x = rock ? rock.side * 60 * k : 0;
+  if (!(Math.abs(y - sx.y) < 0.5 && Math.abs(x - sx.x) < 0.5)) { sx.y = y; sx.x = x; el.style.transform = `translateY(${y.toFixed(1)}px) translateX(${x.toFixed(1)}px)`; }
+  sx.tool?.paint(c.reading, sx.roll);
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
 }
 
@@ -2272,6 +2330,17 @@ async function init3d() {
   // on a console's display uses it.
   let drag = null;
   host.addEventListener('pointerdown', (ev) => {
+    // The sextant up: a drag rocks it. On the chart table: a click takes it up.
+    if (sx.up) {
+      drag = { x: ev.clientX, rock: true };
+      sx.held = true;
+      try { host.setPointerCapture(ev.pointerId); } catch { /* the pointer has gone */ }
+      return;
+    }
+    if (ev.button === 0 && app.session?.celestial?.on) {
+      const mid = fpsLocked();
+      if (app.view3d.sextantAt(mid ? host.clientWidth / 2 : ev.offsetX, mid ? host.clientHeight / 2 : ev.offsetY)) { sextantUp(true); return; }
+    }
     if (fpsOn() && ev.button === 0) {
       const locked = fpsLocked(), which = locked ? fps.aim : app.view3d.displayAt(ev.offsetX, ev.offsetY);
       // The telegraph: its top half pulls ahead, its bottom half astern; the look stays.
@@ -2297,10 +2366,11 @@ async function init3d() {
     }
     fps.mx = ev.offsetX; fps.my = ev.offsetY;
     if (!drag) return;
+    if (drag.rock) { sx.roll = Math.max(-8, Math.min(8, (ev.clientX - drag.x) * 0.04)); return; }
     const k = app.view3d.look.fov / host.clientHeight;
     look({ yaw: drag.yaw - (ev.clientX - drag.x) * k, pitch: drag.pitch + (ev.clientY - drag.y) * k });
   });
-  host.addEventListener('pointerup', () => { drag = null; });
+  for (const t of ['pointerup', 'pointercancel']) host.addEventListener(t, () => { drag = null; sx.held = false; });
   // The handle let go anywhere (a locked mouse's button comes up on the window's view, a finger's maybe elsewhere).
   document.addEventListener('pointerup', releaseTelegraph);
   document.addEventListener('pointercancel', releaseTelegraph);
@@ -2310,12 +2380,15 @@ async function init3d() {
     if (ev.key === 'Escape' && fps.focus && !document.querySelector('dialog[open]')) { ev.preventDefault(); unfocusConsole({ relock: true }); }
   });
   window.addEventListener('resize', () => { if (fps.focus) placeFocus(); });
-  host.addEventListener('wheel', (ev) => { ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
+  // With the sextant up the wheel turns its drum (Shift: a minute at a time), over the instrument too.
+  const drum = (ev) => { ev.preventDefault(); const d = ev.deltaY || ev.deltaX; if (d) setSextant(app.session.celestial.reading + (d > 0 ? -1 : 1) * (ev.shiftKey ? 1 : 0.2)); };
+  $('#sx-tool').addEventListener('wheel', drum, { passive: false });
+  host.addEventListener('wheel', (ev) => { if (sx.up) { drum(ev); return; } ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
     const v = b.dataset.look;
-    if (v === 'console' || v === '0') app.view3d?.setWing?.(0);
+    if (v === 'console' || v === '0') { app.view3d?.setWing?.(0); app.view3d?.setLadderView?.(false); paintLadder(app.session, true); }
     if (v === 'poster') openPoster();
     else if (v === 'bino') toggleBinoculars();
     // Down at the console: the ECDIS to port, the radar to starboard; or close up on one of them.
@@ -3427,7 +3500,7 @@ function paintLadder(s, force = false) {
   const p = s?.pilot, box = $('#ladder');
   const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked', 'recalled'].includes(p.state);
   if (box.hidden === show) box.hidden = !show;
-  if (!show) return;
+  if (!show) { if (app.view3d?.ladderView) app.view3d.setLadderView(false); return; }
   const r = p.rig, fb = freeboardM(s.own.spec);
   const key = `${p.side}|${r ? `${r.side}${r.heightM}${r.arrangement}` : '-'}|${p.rigFaults.length}|${app.ladderSide ?? ''}|${p.state}`;
   if (!force && key === app.ladderKey) return;
@@ -3438,6 +3511,9 @@ function paintLadder(s, force = false) {
   const pick = app.ladderSide ?? r?.side ?? p.side;
   for (const b of box.querySelectorAll('[data-ladder-side]')) b.setAttribute('aria-pressed', String(Number(b.dataset.ladderSide) === pick));
   $('#ladder-in').disabled = !r;
+  const watch = $('#ladder-watch'), v3 = app.view3d;
+  watch.disabled = !r || !v3 || v3.failed || ['ecdis', 'radar'].includes($('#stations').dataset.layout);
+  watch.setAttribute('aria-pressed', String(!!v3?.ladderView));
   const fault = p.rigFault();
   const note = $('#ladder-note');
   note.textContent = !r ? 'Not rigged.' : `Rigged: ${sideName(r.side)} side, ${r.heightM} m, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()} (a climb of ${(fb - r.heightM).toFixed(1)} m)${fault ? ` · ${plainWords(fault)}` : ''}`;

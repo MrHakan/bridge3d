@@ -1,13 +1,14 @@
 /* ==========================================================================
    Bridge 3D — Signal lamp 3D visuals (daylight signalling lamp)
    --------------------------------------------------------------------------
-   Draws other ships' keyed signal lamps on their bridge wing (the side
-   towards the camera, at bridge eye height) and own ship's subtle wing-rail
-   cue from the wheelhouse. All sprites are pooled up front: zero allocations,
+   Draws other ships' keyed signal lamps: the all-round light at the truck of
+   the main mast, or the hand lamp on their bridge wing (the side towards the
+   camera, at bridge eye height); and own ship's, with a subtle cue at the wing
+   rail from the wheelhouse. All sprites are pooled up front: zero allocations,
    zero new textures, zero shadows or filters per frame.
    ========================================================================== */
 
-import { beamAt, lampRangeM } from './lamp.js';
+import { LAMP_GUIDE, beamAt, lampRangeM } from './lamp.js';
 import { nearGlow } from './near-glow.js';
 import { angleDelta, norm360 } from './colreg/navigation.js';
 import { NM } from './colreg/sim-core.js';
@@ -41,21 +42,37 @@ export function wingLampLocal(spec, eye, camLocalX, out = [0, 0, 0]) {
   return out;
 }
 
+/** The all-round signalling light stands this far (m) above the topmost light on her main mast. */
+export const MAST_LAMP_ABOVE_M = 1.2;
+
+/**
+ * Local position [x, y, z] of a ship's all-round signalling light: over the truck of her main mast, the higher
+ * of the masts her masthead lights are on (Annex I has the after one higher). Null for a hull with neither.
+ */
+export function mastLampLocal(mounts, out = [0, 0, 0]) {
+  const f = mounts?.mastheadFwd, a = mounts?.mastheadAft, m = f && a ? (a[1] >= f[1] ? a : f) : a ?? f;
+  if (!m) return null;
+  out[0] = m[0];
+  out[1] = m[1] + MAST_LAMP_ABOVE_M;
+  out[2] = m[2];
+  return out;
+}
+
 /**
  * Visible brightness (0..1) of another ship's lit signal lamp at world position
  * (lampX, lampZ) viewed from (camX, camZ), given its true aim (deg), daylight
  * mix (0 night .. 1 day), visibility (m), and scene fogFar (m).
  * Scene frame: x = -east, z = north.
  */
-export function remoteLampBrightness({ lampX, lampZ, camX, camZ, aim, day = 1, visM = Infinity, fogFar = Infinity }) {
+export function remoteLampBrightness({ lampX, lampZ, camX, camZ, aim, day = 1, visM = Infinity, fogFar = Infinity, mast = false }) {
   const de = lampX - camX;
   const dn = camZ - lampZ;
   const d = Math.hypot(de, dn);
-  const range = lampRangeM(day, visM);
+  const range = lampRangeM(day, visM, LAMP_GUIDE, mast);
   if (range <= 0 || d >= range) return 0;
   const brg = norm360((Math.atan2(de, dn) * 180) / Math.PI);
   const off = angleDelta(aim, brg);
-  const beam = beamAt(off);
+  const beam = mast ? 1 : beamAt(off);
   if (beam <= 0) return 0;
   const rangeFade = Math.min(1, (range - d) / (0.2 * range));
   const fog = Number.isFinite(fogFar) && fogFar > 0 ? 1 - smooth(fogFar * 0.6, fogFar * 1.25, d) : 1;
@@ -175,6 +192,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       level: 0,
       seen: false,
       aim: 0,
+      mast: false,
       worldPos: new THREE.Vector3(),
       halo,
       core
@@ -233,6 +251,14 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
   ownGroup.add(headGroup, ownSpill);
   ownGroup.visible = false;
 
+  // Her all-round light at the mast, in her hull's frame: over the wheelhouse, so seen from outside her.
+  const ownMastMat = nearGlow(new THREE.SpriteMaterial({ map: haloTex, color: NIGHT_HALO.clone(), transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false, opacity: 0 }));
+  const ownMast = new THREE.Sprite(ownMastMat);
+  ownMast.raycast = noRaycast;
+  ownMast.renderOrder = 12;
+  ownMast.visible = false;
+
   const HOUSING_NIGHT = new THREE.Color(0x161b22);
   const HOUSING_DAY = new THREE.Color(0x46515a);
 
@@ -251,7 +277,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
   const tmpWorld = new THREE.Vector3();
   const sightPoint = [0, 0, 0];
   const ownMountScratch = { side: -1, pos: [0, 0, 0], spill: [0, 0, 0] };
-  const brightArg = { lampX: 0, lampZ: 0, camX: 0, camZ: 0, aim: 0, day: 1, visM: Infinity, fogFar: Infinity };
+  const brightArg = { lampX: 0, lampZ: 0, camX: 0, camZ: 0, aim: 0, day: 1, visM: Infinity, fogFar: Infinity, mast: false };
 
   function attachOwn(cabinGroup, spec) {
     detachOwn();
@@ -269,6 +295,8 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
   }
 
   function detachOwn() {
+    ownMast.removeFromParent();
+    ownMast.visible = false;
     if (ownParent) ownParent.remove(ownAnchor);
     ownParent = null;
     ownSpec = null;
@@ -341,7 +369,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
 
       slot.seen = true;
       slot.level = stepLampLevel(slot.level, !!shown, dt);
-      if (shown) slot.aim = shown.aim;
+      if (shown) { slot.aim = shown.aim; slot.mast = shown.mast; }
 
       if (slot.level <= 0.005) {
         slot.shipId = null;
@@ -353,11 +381,13 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
         continue;
       }
 
-      // Compute bridge wing world position on the side towards the camera.
+      // At her mast; or the hand lamp on her bridge wing, on the side towards the camera.
       v.holder.updateWorldMatrix(true, false);
-      tmpCamLocal.copy(camera.position);
-      v.holder.worldToLocal(tmpCamLocal);
-      wingLampLocal(v.ship.spec, v.built?.mounts?.eye, tmpCamLocal.x, tmpLocal);
+      if (!slot.mast || !mastLampLocal(v.built?.mounts, tmpLocal)) {
+        tmpCamLocal.copy(camera.position);
+        v.holder.worldToLocal(tmpCamLocal);
+        wingLampLocal(v.ship.spec, v.built?.mounts?.eye, tmpCamLocal.x, tmpLocal);
+      }
       tmpWorld.set(tmpLocal[0], tmpLocal[1], tmpLocal[2]);
       v.holder.localToWorld(tmpWorld);
       slot.worldPos.copy(tmpWorld);
@@ -370,6 +400,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       brightArg.day = dayMix;
       brightArg.visM = visM;
       brightArg.fogFar = fogFar;
+      brightArg.mast = slot.mast;
 
       const br = remoteLampBrightness(brightArg);
       let intensity = br * slot.level;
@@ -422,7 +453,16 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       }
     }
 
-    // 4. Own ship's wheelhouse wing-rail cue.
+    // 4. Own ship's: the light at her mast from outside, and the wheelhouse's wing-rail cue.
+    if (lamps.own.on && lamps.own.mast && ownVisual?.holder && mastLampLocal(ownVisual.built?.mounts, tmpLocal)) {
+      if (ownMast.parent !== ownVisual.holder) ownVisual.holder.add(ownMast);
+      ownMast.position.set(tmpLocal[0], tmpLocal[1], tmpLocal[2]);
+      ownMast.getWorldPosition(tmpWorld);
+      ownMast.scale.setScalar(Math.max(3.4, glowScale(tmpWorld.distanceTo(camera.position)) * 3));
+      ownMastMat.color.copy(NIGHT_HALO).lerp(DAY_HALO, dayMix);
+      ownMastMat.opacity = 1;
+      ownMast.visible = true;
+    } else ownMast.visible = false;
     if (ownParent && ownSpec && ownVisual?.cabin?.group.visible) {
       const ownOn = !!lamps.own.on;
       ownLevel = stepLampLevel(ownLevel, ownOn, dt);
@@ -438,7 +478,8 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
         ownLensMat.color.copy(OWN_LENS_NIGHT).lerp(OWN_LENS_DAY, dayMix);
         ownLensMat.opacity = clamp(ownLevel * (0.88 - 0.22 * dayMix), 0, 1);
         ownLens.scale.setScalar(0.38 + 0.18 * (1 - dayMix));
-        ownLens.visible = true;
+        // Keyed at the mast there is no hand lamp out on the wing: only the light comes down on the rail.
+        ownLens.visible = headGroup.visible = !lamps.own.mast;
 
         ownSpill.position.set(ownMountScratch.spill[0], ownMountScratch.spill[1], ownMountScratch.spill[2]);
         ownSpillMat.color.copy(OWN_SPILL_NIGHT).lerp(OWN_SPILL_DAY, dayMix);
@@ -471,6 +512,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
     housingMat.dispose();
     ownLensMat.dispose();
     ownSpillMat.dispose();
+    ownMastMat.dispose();
   }
 
   return {
@@ -480,7 +522,7 @@ export function createLamp3d(THREE, root, { glowTexture, dotTexture, lite = fals
       for (let i = 0; i < POOL_SIZE; i++) if (pool[i].core.visible) n++;
       return n;
     },
-    get ownLit() { return ownGroup.visible && ownLens.visible; },
+    get ownLit() { return ownGroup.visible && ownSpill.visible; },
     attachOwn,
     detachOwn,
     update,

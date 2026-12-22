@@ -4103,6 +4103,29 @@ try {
       await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
       await shot(page, `celestial-sextant-${mode}.png`);
       if (mode === 'stars') {
+        // Worked by hand: the arm dragged along the arc, the drum by the wheel, rocked and upright again.
+        const reading = () => page.evaluate(() => bridge3d.session.celestial.reading);
+        const was = await reading(), clamp = await page.locator('.sx-clamp').boundingBox();
+        const cx = clamp.x + clamp.width / 2, cy = clamp.y + clamp.height / 2;
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx - 20, cy + 2, { steps: 4 });
+        await page.mouse.up();
+        const dragged = await reading();
+        assert.ok(dragged - was > 120 && dragged - was < 1800, `the arm along the arc: ${was} to ${dragged}`);
+        await page.mouse.wheel(0, 40);
+        assert.ok(Math.abs(await reading() - (dragged - 0.2)) < 1e-6, 'the drum, 0.2′ a notch');
+        await page.evaluate((v) => bridge3d.session.celestial.setReading(v), was);
+        const view = await page.locator('#view3d').boundingBox(), side = () => page.evaluate(() => Number(/translateX\((-?[\d.]+)px\)/.exec(document.querySelector('#sx-image').style.transform)?.[1] ?? 0));
+        await page.mouse.move(view.x + view.width / 2, view.y + view.height * 0.3);
+        await page.mouse.down();
+        await page.mouse.move(view.x + view.width / 2 + 60, view.y + view.height * 0.3, { steps: 4 });
+        await page.waitForFunction(() => /translateX\(-?[1-9]/.test(document.querySelector('#sx-image').style.transform), null, { timeout: T(5000) });
+        await page.mouse.up();
+        await page.waitForFunction(() => /translateX\(-?0(\.\d)?px\)/.test(document.querySelector('#sx-image').style.transform), null, { timeout: T(5000) });
+        assert.ok(Math.abs(await side()) < 1, 'upright again');
+      }
+      if (mode === 'stars') {
         // Twilight on the horizon in an area with its own colours: every frame alike, not one frame a second.
         const seen = await page.evaluate(async () => {
           const s = bridge3d.session, v = bridge3d.view3d, { scene, onFrame } = v.scene;
@@ -5988,6 +6011,8 @@ try {
     await page.waitForFunction(() => /^Rigged: (port|starboard) side, [\d.]+ m, (pilot ladder|combination arrangement) \(a climb of [\d.]+ m\)$/.test(document.querySelector('#ladder-note').textContent), null, { timeout: T(5000) })
       .catch(async (e) => { throw new Error(`${e.message}; note: ${await page.textContent('#ladder-note')}`); });
     assert.equal(await page.evaluate(() => bridge3d.session.pilot.rigFault()), null);
+    // (No 3D window here: nothing for its camera at the ladder to show.)
+    assert.equal(await page.isDisabled('#ladder-watch'), true);
     // Out, it is a pilot vessel in the traffic (the radar and the AIS have it).
     await page.waitForFunction(() => bridge3d.session.traffic.ships.some((t) => t.pilotBoat && t.spec.type === 'pilot' && t.status === 'pilot'), null, { timeout: T(5000) });
     // On the ladder with the sea on that side for longer than a moderate sea allows: at the speed asked, steady.

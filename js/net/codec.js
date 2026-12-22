@@ -857,12 +857,13 @@ export function decodeSound(m) {
 
 /**
  * A bridge's signal lamp keyed on or off, for the host: `on`, when on her own clock (`w`, ms: only the
- * times between her edges count) and where it is aimed (`a`, deg true).
+ * times between her edges count) and where it is aimed (`a`, deg true). `m` when it is the all-round light at
+ * her mast (left out for the aimed lamp; an older page takes it as aimed).
  */
-export const encodeLamp = ({ on, w, a }) => ({ o: on ? 1 : 0, w: Math.round(w), a: Math.round(a) % 360 });
+export const encodeLamp = ({ on, w, a, mast }) => ({ o: on ? 1 : 0, w: Math.round(w), a: Math.round(a) % 360, ...(mast ? { m: 1 } : {}) });
 export function decodeLamp(m) {
   if (!m || typeof m !== 'object' || (m.o !== 0 && m.o !== 1) || !isInt(m.w, 0, 4e12) || !isInt(m.a, 0, 359)) return null;
-  return { on: m.o === 1, w: m.w, a: m.a };
+  return { on: m.o === 1, w: m.w, a: m.a, ...(m.m === 1 ? { mast: true } : {}) };
 }
 /** A bridge's lamp, from the host to every station: ship `id` (a seat's). */
 export const encodeBeam = ({ id, ...x }) => ({ id, ...encodeLamp(x) });

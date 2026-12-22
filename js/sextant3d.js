@@ -49,6 +49,17 @@ export function createSextantProp(THREE) {
       at.parent.add(m);
       return true;
     },
+    /** Whether it lies under x, y (px) of `canvas`, within its own size (18 px at the least). */
+    at(x, y, camera, canvas) {
+      if (!mesh?.parent) return false;
+      const p = mesh.getWorldPosition(new THREE.Vector3()), far = p.distanceTo(camera.position);
+      if (far > 6) return false;
+      p.project(camera);
+      if (p.z > 1) return false;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const px = SIZE / 2 / far / Math.tan(camera.fov / 2 * Math.PI / 180) * h / 2;
+      return Math.hypot((p.x + 1) / 2 * w - x, (1 - p.y) / 2 * h - y) <= Math.max(18, px * 1.2);
+    },
     dispose() {
       gone = true;
       if (!mesh) return;

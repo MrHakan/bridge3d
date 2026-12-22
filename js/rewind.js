@@ -30,6 +30,7 @@ export const INPUT_CALLS = Object.freeze({
   fog: ['setProgramme', 'whistle'],
   faults: ['inject', 'clear', 'setSource', 'setFix', 'mark'],
   mob: ['start', 'markPosition', 'launch', 'turn'],
+  sarDrill: ['launch'],
   anchors: ['standBy', 'letGo', 'walkBack', 'payOutTo', 'holdOn', 'heaveUp'],
   sounder: ['set'],
   satc: ['loginTo', 'logout', 'setLes', 'send', 'startPv', 'sendDistress', 'read', 'ack'],
