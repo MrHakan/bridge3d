@@ -12,13 +12,13 @@
 import { createInstanceCells } from './cull3d.js';
 import { layCover, COVER_CELL, HOMES, WORKS, WOODS } from './land-cover.js';
 
-/** A box on the ground without its floor: 1 m each way, its foot at y = 0. */
+/** A box on the ground, 1 m each way, its foot at y = 0: the two walls towards +x and +z, which `facade` turns to the eye, and its top. */
 function boxGeometry(THREE) {
   const geo = new THREE.BoxGeometry(1, 1, 1);
   geo.translate(0, 0.5, 0);
-  // Four sides and the top, six corners each; the floor (the fourth face of six) is never seen.
+  // Its faces are +x, −x, +y, −y, +z and −z, six corners each. The far walls and the floor are never seen.
   const index = [...geo.index.array];
-  geo.setIndex([...index.slice(0, 18), ...index.slice(24)]);
+  geo.setIndex([...index.slice(0, 6), ...index.slice(12, 18), ...index.slice(24, 30)]);
   geo.clearGroups();
   return geo;
 }
@@ -85,16 +85,24 @@ function foliage(material) {
   return material;
 }
 
-/** Windows on the walls, 3.4 m apart and a storey high; by night (`uNight`) one in four is lit. */
+/** Windows on the walls, 3.4 m apart and a storey high; by night (`uNight`) one in four is lit. A block's two walls stand on the eye's sides of it. */
 function facade(material, uNight) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = uNight;
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'varying vec3 vWall;\nvarying vec3 vWallN;\nvarying float vWallSeed;\nvoid main() {')
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+\tmat4 wallM = modelMatrix * instanceMatrix;
+\tvec3 wallEye = cameraPosition - wallM[3].xyz;
+\tvec2 wallTo = vec2(dot(wallEye, wallM[0].xyz) < 0.0 ? -1.0 : 1.0, dot(wallEye, wallM[2].xyz) < 0.0 ? -1.0 : 1.0);
+\t// A quarter turn or two of the unit box about its height, so that its sides stay its sides.
+\tmat2 wallTurn = 0.5 * mat2(wallTo.x + wallTo.y, wallTo.y - wallTo.x, wallTo.x - wallTo.y, wallTo.x + wallTo.y);
+\tobjectNormal.xz = wallTurn * objectNormal.xz;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-\tvWall = position * vec3(length(instanceMatrix[0].xyz), instanceMatrix[1].y, length(instanceMatrix[2].xyz));
+\ttransformed.xz = wallTurn * transformed.xz;
+\tvWall = transformed * vec3(length(instanceMatrix[0].xyz), instanceMatrix[1].y, length(instanceMatrix[2].xyz));
 \tvWall.y = instanceMatrix[1].y - vWall.y;
-\tvWallN = normal;
+\tvWallN = objectNormal;
 \tvWallSeed = fract(instanceMatrix[3].x * 0.1371 + instanceMatrix[3].z * 0.0713) * 61.0;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform float uNight;
@@ -122,7 +130,7 @@ void main() {`)
 \t\ttotalEmissiveRadiance += mix(vec3(1.0, 0.62, 0.28), vec3(0.95, 0.86, 0.7), fract(vWallSeed)) * pane * wallOn * uNight * 0.42;
 \t}`);
   };
-  material.customProgramCacheKey = () => 'bridge3d-facade-v1';
+  material.customProgramCacheKey = () => 'bridge3d-facade-v2';
   return material;
 }
 
