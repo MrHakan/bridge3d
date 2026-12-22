@@ -1,6 +1,6 @@
 /* The sextant on the chart table in the celestial navigation drill (js/celestial-drill.js): a textured model
    (models/bridge/sextant.glb, made with Meshy AI) loaded when the drill starts, not with the model library,
-   lying on its side by the chart table's lamp, unlit and tinted with the wheelhouse like the other furniture. */
+   lying on its side by the chart table's lamp, in the cabin's light like the other furniture. */
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const FILE = new URL('../models/bridge/sextant.glb', import.meta.url).href;
@@ -11,7 +11,7 @@ const TOP = 0.93;
 const ON_TABLE = Object.freeze([-0.22, -0.12]);
 
 export function createSextantProp(THREE) {
-  let mesh = null, loading = null, table = null, gone = false;
+  let mesh = null, loading = null, gone = false;
   const load = () => (loading ??= new GLTFLoader().loadAsync(FILE).then((gltf) => {
     let src = null;
     gltf.scene.traverse((o) => { if (!src && o.isMesh) src = o; });
@@ -38,16 +38,17 @@ export function createSextantProp(THREE) {
     /** Lays it on the chart table of `cabin` (js/wheelhouse3d.js), or (null) takes it away. */
     async place(cabin) {
       const at = cabin?.group.getObjectByName('prop-chart_table') ?? null;
-      if (!at) { mesh?.removeFromParent(); table = null; return false; }
+      if (!at) { mesh?.removeFromParent(); return false; }
       const m = await load();
       if (!m || gone) return false;
-      table = at;
       m.position.set(at.position.x + ON_TABLE[0], at.position.y + TOP, at.position.z + ON_TABLE[1]);
+      // In this cabin's light, as the table under it.
+      const { map } = m.material;
+      m.material.dispose();
+      m.material = cabin.dress(m, new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false }));
       at.parent.add(m);
       return true;
     },
-    /** The wheelhouse's light on it, as on the table under it. */
-    tint() { if (mesh?.parent && table) mesh.material.color.copy(table.material.color); },
     dispose() {
       gone = true;
       if (!mesh) return;

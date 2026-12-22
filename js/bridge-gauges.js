@@ -330,6 +330,8 @@ export function bridgeGauges(THREE, lite) {
 
   return {
     overhead, centre, update,
+    /** The casings' paint: tinted with the light here (Lite), or put in the cabin's own by js/wheelhouse3d.js. */
+    casing,
     /** Repaint at the next update (a new feed, a pulled handle). */
     touch() { next = 0; both = true; },
     dispose() {
