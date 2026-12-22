@@ -57,13 +57,15 @@ const TERRAIN_TEXTURES = Object.freeze({
   // Ismailia side, buff limestone on Jebel Ataqa.
   suez: Object.freeze({
     id: 'suez',
-    low: [0.52, 0.47, 0.33],
-    high: [0.66, 0.58, 0.42],
-    dry: [0.74, 0.64, 0.46],
-    rock: [0.70, 0.62, 0.50],
-    mix: [0.62, 0.20, 0.80, 0.78],
+    low: [0.72, 0.63, 0.46],
+    high: [0.86, 0.76, 0.57],
+    dry: [0.98, 0.86, 0.64],
+    rock: [0.77, 0.69, 0.56],
+    mix: [0.70, 0.10, 0.80, 0.94],
     offset: [3571.0, 1913.0],
-    scale: 1.0
+    scale: 1.0,
+    // The shared world's vertex colours are grass and forest: none of that on the desert.
+    vertexWeight: 0
   }),
   // A temperate coast (areas without a style of their own): lush coastal meadow, upland scrub, grey coastal granite.
   coastal: Object.freeze({
@@ -201,6 +203,16 @@ const AREA_ATMOSPHERE = Object.freeze({
     horizon: 0xd8cfba,
     zenith: 0x7fa0b8,
     dayHaze: 0.26
+  }),
+  // Its dust transit: the air is the desert's own colour and the sky is lost in it. `dust`: no overcast greys it.
+  'suez-dust': Object.freeze({
+    deep: 0x4a5a4c,
+    shallow: 0x7a7a5c,
+    fog: 0xc6b795,
+    horizon: 0xc9ba98,
+    zenith: 0xb5a887,
+    dayHaze: 0.86,
+    dust: true
   }),
   // Mediterranean Sea default (Alboran / western basin preset).
   med: MED_REGIONS.west

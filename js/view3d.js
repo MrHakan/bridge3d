@@ -322,7 +322,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       return;
     }
     atmoIsMed = false;
-    activeAtmo = areaAtmosphere(area?.id);
+    activeAtmo = areaAtmosphere(area?.scenario?.voyage?.dust ? 'suez-dust' : area?.id);
     if (activeAtmo) {
       dayAtmo.deep.setHex(activeAtmo.deep);
       dayAtmo.shallow.setHex(activeAtmo.shallow);
@@ -333,17 +333,20 @@ export async function createView3d({ host, entries, lite = false, models: models
       scene.setHaze?.(scene.haze ?? 0);
     }
   }
+  const asItIs = (color) => color;
   function applyAreaAtmosphere(dayMix) {
     if (!activeAtmo) return;
+    // Dust keeps its own colour under any sky.
+    const air = activeAtmo.dust ? asItIs : scene.overcast;
     if (waterUniforms) {
       scene.light(waterUniforms.uDeep.value, 'deep', NIGHT_ATMO, dayAtmo, dayMix);
       scene.light(waterUniforms.uShallow.value, 'shallow', NIGHT_ATMO, dayAtmo, dayMix);
-      scene.overcast(scene.light(waterUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
-      scene.overcast(scene.light(waterUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
+      air(scene.light(waterUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
+      air(scene.light(waterUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
     }
     if (skyUniforms) {
-      scene.overcast(scene.light(skyUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
-      scene.overcast(scene.light(skyUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
+      air(scene.light(skyUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
+      air(scene.light(skyUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
       scene.light(skyUniforms.uZenith.value, 'zenith', NIGHT_ATMO, dayAtmo, dayMix);
       if (activeAtmo.dayHaze) {
         const baseHaze = (scene.haze ?? 0) * 0.92;
@@ -351,7 +354,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       }
     }
     if (scene.scene.fog) {
-      scene.overcast(scene.light(scene.scene.fog.color, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
+      air(scene.light(scene.scene.fog.color, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
       renderer.setClearColor(scene.scene.fog.color, 1);
     }
   }

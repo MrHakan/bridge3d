@@ -103,3 +103,24 @@ test('buoyStreamLean: angles for 0, 1, 2.6 and 6 kn, sink and down-stream direct
   const topE = rotateUp(out.axisX, out.axisZ, out.angle);
   assert.ok(topE[0] < 0 && Math.abs(topE[2]) < 1e-9, `expected tilt toward -x (east), got ${topE}`);
 });
+
+test('the Suez Canal has desert banks: pale sand, and none of the shared world\'s grass in it', () => {
+  const suez = terrainStyle('suez');
+  assert.equal(suez.id, 'suez');
+  assert.equal(suez.vertexWeight, 0);
+  for (const key of ['low', 'high', 'dry', 'rock']) {
+    const [r, g, b] = suez[key];
+    assert.ok(r > g && g > b, `${key} is sand, not green`);
+    assert.ok(r >= 0.7, `${key} is pale`);
+  }
+});
+
+test('the dust transit has air of the desert\'s colour that hides the sky', () => {
+  const dust = areaAtmosphere('suez-dust'), clear = areaAtmosphere('suez');
+  for (const key of ['fog', 'horizon', 'zenith']) {
+    const [r, g, b] = [(dust[key] >> 16) & 255, (dust[key] >> 8) & 255, dust[key] & 255];
+    assert.ok(r > g + 10 && g > b + 20, `${key} is the colour of sand`);
+  }
+  assert.ok(dust.dayHaze > 0.8 && clear.dayHaze < 0.3);
+  assert.equal(dust.dust, true);
+});
