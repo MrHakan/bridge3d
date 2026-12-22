@@ -1592,6 +1592,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     weatherFrame.lookYaw = look.yaw;
     weatherFrame.lookPitch = look.pitch;
     weatherFrame.lookFov = look.fov;
+    weatherFrame.outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();
     weatherFrame.ownVisual = ownVisual;
     weather.update(weatherFrame);
   });

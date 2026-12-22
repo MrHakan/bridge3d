@@ -893,6 +893,10 @@ export function createDeckWash(THREE, { group, deck }, { L, B }, lite) {
 
 /* ── Layer 4: Own-ship bow spray in rough seas at speed ────────────────── */
 
+/** The bow spray seen from outside her, against what the wheelhouse sees: the size of its puffs, how thick. */
+const PUFF_OUTSIDE = 0.62;
+const THICK_OUTSIDE = 0.3;
+
 function createBowSprayLayer(THREE, lite) {
   const MAX = lite ? 48 : 140;
   const sprayTex = makeSprayTexture(THREE);
@@ -932,6 +936,8 @@ function createBowSprayLayer(THREE, lite) {
 
   const uniforms = {
     uSprayTex: { value: sprayTex },
+    uPuff: { value: 1 },
+    uThick: { value: 1 },
     uDayMix: { value: 0 },
     uRain: { value: 0 },
     uFogNear: { value: 1500 },
@@ -943,6 +949,7 @@ function createBowSprayLayer(THREE, lite) {
     vertexShader: /* glsl */`
       attribute vec4 aPosSize; // xyz = world pos, w = size
       attribute vec4 aStyle;   // x = alpha, y = rot, z = age01, w = unused
+      uniform float uPuff;
 
       varying vec2 vUv;
       varying float vAlpha;
@@ -954,7 +961,7 @@ function createBowSprayLayer(THREE, lite) {
 
         // Camera-facing billboard quad with per-particle roll angle.
         float c = cos(aStyle.y), s = sin(aStyle.y);
-        vec2 p = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * aPosSize.w;
+        vec2 p = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * aPosSize.w * uPuff;
         vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
         vec3 wpos = aPosSize.xyz + right * p.x + up * p.y;
@@ -966,6 +973,7 @@ function createBowSprayLayer(THREE, lite) {
     fragmentShader: /* glsl */`
       precision highp float;
       uniform sampler2D uSprayTex;
+      uniform float uThick;
       uniform float uDayMix;
       uniform float uRain;
       uniform float uFogNear;
@@ -979,7 +987,7 @@ function createBowSprayLayer(THREE, lite) {
         float fogFade = 1.0 - smoothstep(uFogNear * 0.4, uFogFar * 0.85, vDist);
         if (fogFade <= 0.01) discard;
         float texA = texture2D(uSprayTex, vUv).a;
-        float a = texA * vAlpha * fogFade * mix(0.45, 0.85, uDayMix);
+        float a = texA * vAlpha * uThick * fogFade * mix(0.45, 0.85, uDayMix);
         if (a <= 0.006) discard;
         vec3 dayCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.78, 0.83, 0.88), uRain * 0.35);
         vec3 nightCol = vec3(0.18, 0.24, 0.31);
@@ -1152,6 +1160,10 @@ function createBowSprayLayer(THREE, lite) {
       if (liveCount > 0) {
         posSizeAttr.needsUpdate = true;
         styleAttr.needsUpdate = true;
+        // The puffs are sized for the wheelhouse, her length away. From outside (the man overboard camera) that
+        // is a cloud over her deck: a finer, thinner veil there.
+        uniforms.uPuff.value = info.outside ? PUFF_OUTSIDE : 1;
+        uniforms.uThick.value = info.outside ? THICK_OUTSIDE : 1;
         uniforms.uDayMix.value = info.dayMix;
         uniforms.uRain.value = info.rain;
         uniforms.uFogNear.value = info.fogNear;
