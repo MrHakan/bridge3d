@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apparentWind, rotScale, CENTRE_FACES } from '../js/bridge-gauges.js';
+import { apparentWind, rotScale, createSoundings, CENTRE_FACES } from '../js/bridge-gauges.js';
 import { DISPLAY } from '../js/console-displays.js';
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
@@ -30,4 +30,31 @@ test('gauges: the ROT dial\'s scale by her length; the centre unit clear of the 
     assert.ok(f.y0 >= DISPLAY.bottom - 0.02 && f.y1 <= 0.05, 'low on the face, under the sightline');
     near(f.x1 - f.x0, f.y1 - f.y0, 1e-9, 'square');
   }
+});
+
+test('gauges: the echo sounder\'s trace goes by the run\'s time: still while paused, filled under time warp, afresh on a new run', () => {
+  const s = createSoundings(), kept = () => Array.from({ length: s.size }, (_, k) => s.at(k)).filter((d) => !Number.isNaN(d));
+  s.add(0, 30);
+  assert.deepEqual(kept(), [30], 'the first at once');
+  s.add(1.9, 31);
+  assert.deepEqual(kept(), [30], 'not before the next is due');
+  s.add(2, 32);
+  assert.deepEqual(kept(), [30, 32], 'the newest last');
+  // Paused: the window draws on, the run's time stands.
+  for (let i = 0; i < 500; i++) s.add(2, 32);
+  assert.deepEqual(kept(), [30, 32]);
+  // Time warp: 7 s between two repaints is three soundings, the odd second kept for the next.
+  s.add(9, 40);
+  assert.deepEqual(kept(), [30, 32, 40, 40, 40]);
+  s.add(10, 41);
+  assert.deepEqual(kept().slice(-2), [40, 41]);
+  // A long gap fills the trace and no more.
+  s.add(100000, 50);
+  assert.deepEqual([kept().length, new Set(kept()).size], [s.size, 1]);
+  // No bottom: a gap in the trace, not a depth of nothing.
+  s.add(100002, null);
+  assert.equal(Number.isNaN(s.at(s.size - 1)), true);
+  // The run started again, or rewound.
+  s.add(0, 12);
+  assert.deepEqual(kept(), [12]);
 });

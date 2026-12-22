@@ -76,6 +76,15 @@ const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 const FRAME_BUDGET = { full: { calls: 350, triangles: 740000 }, lite: { calls: 90, triangles: 130000 } };
 let group = 1;
 
+/** Waits until `fn` is true in the page, asking it again and again from here: a page too busy to run its timers still answers. */
+async function pageUntil(page, fn, timeout) {
+  for (const end = Date.now() + timeout; ;) {
+    if (await page.evaluate(fn)) return;
+    if (Date.now() > end) throw new Error(`not so within ${timeout} ms: ${fn}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 async function step(name, fn) {
   // ONLY=<a|b|c> runs just the steps whose name contains one of them (each must open its own page).
   if (process.env.ONLY && !process.env.ONLY.split('|').some((o) => name.includes(o)) && name !== 'no page errors') return;
@@ -428,6 +437,59 @@ try {
     } finally {
       await page.evaluate(() => { sessionStorage.removeItem('test.fxWatch'); localStorage.removeItem('bridge3d.fx'); localStorage.setItem('bridge3d.fxOffered', '1'); }).catch(() => {});
     }
+  });
+
+  await step('3D window: what floats past gives its geometry back once it is gone; the sounder\'s trace stands while paused', async () => {
+    await open(page, `${srv.url}?area=istanbul&ship=container&seed=5&layout=window&daylight=day&fx=lite`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(60000) });
+    const left = await page.evaluate(async () => {
+      const s = bridge3d.session, v = bridge3d.view3d, mem = v.scene.renderer.info.memory;
+      const until = (n) => new Promise((r) => { const end = v.renders + n, look = () => (v.renders >= end ? r() : requestAnimationFrame(look)); look(); });
+      const show = (list) => Object.defineProperty(s, 'flotsam', { configurable: true, writable: true, value: list });
+      s.paused = true;
+      const h = s.own.heading * Math.PI / 180, out = {};
+      let id = 9000;
+      for (const kind of ['container', 'oil', 'ewmb', 'debris', 'fogbank']) {
+        const one = async () => {
+          show([{ id: id++, kind, e: s.own.e + Math.sin(h) * 400, n: s.own.n + Math.cos(h) * 400, heading: 0 }]);
+          await until(2);
+          const shown = mem.geometries;
+          show([]);
+          await until(2);
+          return [shown, mem.geometries];
+        };
+        // The first of a kind may bring what is kept for the next (a shared sprite's): from the second on, no more.
+        // The count is the whole scene's: a ship or a mark the sea's motion swings into the picture meanwhile adds
+        // to it too, once. What floats past and stays adds every time, so three more are asked for before it is said.
+        let more = 0, drawn = false;
+        for (let round = 0; round < 4; round++) {
+          const [, base] = await one();
+          let shown = 0, now = 0;
+          for (let i = 0; i < 3; i++) [shown, now] = await one();
+          more = now - base;
+          drawn ||= shown > base;
+          if (!more) break;
+        }
+        out[kind] = { more, drawn };
+      }
+      return out;
+    });
+    for (const [kind, r] of Object.entries(left)) assert.equal(r.more, 0, `${kind}: geometries kept of three gone: ${JSON.stringify(left)}`);
+    for (const kind of ['container', 'oil', 'ewmb', 'debris']) assert.ok(left[kind].drawn, `${kind} was drawn: ${JSON.stringify(left)}`);
+    // The overhead repeaters' canvas, over more than two soundings' time of the window's clock.
+    const still = await page.evaluate(async () => {
+      const face = bridge3d.view3d.scene.scene.getObjectByName('wheelhouse').getObjectByName('overhead-face').material.map.image;
+      const read = () => face.getContext('2d').getImageData(0, 0, face.width, face.height).data.slice();
+      const a = read();
+      await new Promise((r) => setTimeout(r, 5000));
+      const b = read();
+      let n = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+      return { size: a.length, changed: n };
+    });
+    assert.equal(still.changed, 0, `the repeaters while paused: ${JSON.stringify(still)}`);
+    await page.evaluate(() => { bridge3d.session.paused = false; });
   });
 
   group = 3;
@@ -3090,6 +3152,44 @@ try {
     assert.equal(await page.isVisible('#phase'), false);
   });
 
+  await step('training hint: clear of the controls on every station; the app bar keeps its row as the run starts', async () => {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await open(page, `${srv.url}?area=istanbul&seed=4&no3d=1&mode=training&brief=1`);
+    await ready(page);
+    await page.waitForSelector('#briefing[open]', { timeout: T(20000) });
+    const bar = () => page.evaluate(() => document.querySelector('.appbar').offsetHeight);
+    const planning = await bar();
+    assert.equal(await page.evaluate(() => bridge3d.phase), 'planning');
+    assert.equal(await page.isVisible('#btn-begin'), true);
+    assert.equal(await page.isVisible('#btn-pause'), false, 'nothing to pause before the start');
+    await page.click('#brief-start');
+    await page.waitForFunction(() => bridge3d.phase === 'run', null, { timeout: T(10000) });
+    assert.equal(await page.isVisible('#btn-pause'), true);
+    assert.equal(await bar(), planning, 'the bridge does not jump');
+    await page.waitForSelector('#coach:not([hidden])', { timeout: T(20000) });
+    for (const [width, height] of [[1024, 768], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      for (const layout of ['bridge', 'ecdis', 'radar', 'gmdss']) {
+        await page.click(`[data-layout-btn="${layout}"]`);
+        // The hint of the moment may have gone by now: its card is what is measured, with its longest text.
+        const covered = await page.evaluate(async () => {
+          const card = document.querySelector('#coach');
+          await new Promise((r) => setTimeout(r, 200));
+          card.hidden = false;
+          document.querySelector('#coach-text').textContent = 'A target will pass inside the CPA guide. Decide early which rule applies, then make an alteration large enough for her to see it (Rule 8(b)): a series of small ones is hard to read. TRIAL on the radar tries a course and speed against every target first.';
+          const c = card.getBoundingClientRect(), hits = (q) => q.width && q.right > c.left + 1 && q.left < c.right - 1 && q.bottom > c.top + 1 && q.top < c.bottom - 1;
+          return [...document.querySelectorAll('button, select, input, .radar-alerts')]
+            .filter((el) => !card.contains(el) && !el.matches('.navtex-msg') && el.checkVisibility() && hits(el.getBoundingClientRect()))
+            .map((el) => el.id || el.className || el.textContent.trim());
+        });
+        assert.deepEqual(covered, [], `${layout} at ${width} px`);
+      }
+    }
+    await page.click('[data-layout-btn="bridge"]');
+    await page.setViewportSize(size);
+  });
+
   await step('training mode: a coaching hint and spoken alarms', async () => {
     await page.addInitScript(() => {
       const spoken = (globalThis.__spoken = []);
@@ -3839,6 +3939,25 @@ try {
       await page.waitForTimeout(T(1500));
       await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
       await shot(page, `celestial-sextant-${mode}.png`);
+      if (mode === 'stars') {
+        // Twilight on the horizon in an area with its own colours: every frame alike, not one frame a second.
+        const seen = await page.evaluate(async () => {
+          const s = bridge3d.session, v = bridge3d.view3d, { scene, onFrame } = v.scene;
+          const u = scene.children.find((o) => o.material?.uniforms?.uZenith).material.uniforms.uHorizon.value;
+          const until = (n) => new Promise((r) => { const end = v.renders + n, look = () => (v.renders >= end ? r() : requestAnimationFrame(look)); look(); });
+          s.paused = true;
+          await until(3);
+          const colours = [], t = [];
+          const off = onFrame((f) => { colours.push(u.getHexString()); t.push(f.elapsed); });
+          const wait = performance.now();
+          while (!(t.length >= 6 && t.at(-1) - t[0] > 2.2) && performance.now() - wait < 60000) await until(1);
+          off();
+          s.paused = false;
+          return { frames: t.length, span: t.at(-1) - t[0], colours: [...new Set(colours)] };
+        });
+        assert.ok(seen.frames >= 6 && seen.span > 2.2, `frames over two placings of the stars: ${JSON.stringify(seen)}`);
+        assert.equal(seen.colours.length, 1, `the horizon keeps its colour: ${seen.colours}`);
+      }
       await page.click('#celestial [data-cel="up"]');
       assert.equal(await page.isVisible('#sextant'), false);
     }
@@ -4555,10 +4674,10 @@ try {
     await run(130);
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('6');
-    // Looked for in the page's own world, as often as the page can answer: twice on CI (#189 on 12-20, and
-    // 12-13/14) Playwright's selector wait found no list for its 20 s, yet the page, asked at once after, had it laid
+    // Asked from here, not by a timer in the page: on CI (#189 on 12-20, #193, and 12-13/14) Playwright's waits,
+    // which run on the page's own timers, found no list for their 20 s, yet the page, asked at once after, had it laid
     // out (184×26), its three messages heard and the station open.
-    await page.waitForFunction(() => document.querySelector('#navtex:not([hidden]) .navtex-msg')?.getClientRects().length > 0, null, { polling: 100, timeout: T(5000) }).catch(async (e) => {
+    await pageUntil(page, () => document.querySelector('#navtex:not([hidden]) .navtex-msg')?.getClientRects().length > 0, T(5000)).catch(async (e) => {
       const util = await page.locator('#navtex:not([hidden]) .navtex-msg').count().catch((x) => x.message.split('\n')[0]);
       const saw = await page.evaluate(() => ({ vis: document.visibilityState, hidden: document.querySelector('#navtex')?.hidden, panel: document.querySelector('#gmdss-panel')?.hidden, dialog: document.querySelector('dialog[open]')?.id, box: (({ width, height }) => [width, height].map(Math.round))(document.querySelector('.navtex-msg')?.getBoundingClientRect() ?? {}), screen: Math.round(document.querySelector('#navtex .navtex-screen')?.getBoundingClientRect().height), msgs: document.querySelectorAll('.navtex-msg').length, heard: bridge3d.session.navtex?.messages?.length, layout: document.querySelector('#stations')?.dataset.layout, active: document.activeElement?.id || document.activeElement?.tagName, t: bridge3d.session.time }));
       throw new Error(`${e.message}; saw ${JSON.stringify({ ...saw, util })}`);

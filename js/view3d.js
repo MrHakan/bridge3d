@@ -166,6 +166,21 @@ export async function createView3d({ host, entries, lite = false, models: models
   const horizonNight = new THREE.Color(), seaHorizonNight = new THREE.Color();
   const TWILIGHT = new THREE.Color(0x34486a);
   let skyReal = false;
+  // How much of twilight's light the horizon keeps, set with the stars; 0 by night and once the sun is up.
+  let twilight = 0;
+  /**
+   * Every frame, after the area's atmosphere: an area with its own colours writes the horizon anew each frame,
+   * so a tint laid only when the stars are placed (once a second) showed for one frame and flashed.
+   */
+  function tintHorizon() {
+    if (!skyReal || !skyUniforms) return;
+    if (activeAtmo) {
+      horizonNight.copy(skyUniforms.uHorizon.value);
+      if (waterUniforms?.uHorizon) seaHorizonNight.copy(waterUniforms.uHorizon.value);
+    }
+    skyUniforms.uHorizon.value.copy(horizonNight).lerp(TWILIGHT, twilight);
+    waterUniforms?.uHorizon?.value.copy(seaHorizonNight).lerp(TWILIGHT, twilight * 0.6);
+  }
   function placeStars(k, lat, lon, sunAlt) {
     if (!starAttr || !skyUniforms) return;
     if (!skyReal) {
@@ -191,15 +206,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     const out = Math.min(1, Math.max(0, (-sunAlt - 3) / 5));
     starsMesh.material.uniforms.uOpacity.value = out;
     starsMesh.visible = out > 0.02 && sunAlt < 0;
-    if (sunAlt < 0) {
-      const dusk = Math.min(1, Math.max(0, (sunAlt + 12) / 8));
-      skyUniforms.uHorizon.value.copy(horizonNight).lerp(TWILIGHT, dusk);
-      waterUniforms?.uHorizon?.value.copy(seaHorizonNight).lerp(TWILIGHT, dusk * 0.6);
-    } else {
-      // The sun risen (the compass error by amplitude at sunrise): the horizon's own colours again.
-      skyUniforms.uHorizon.value.copy(horizonNight);
-      waterUniforms?.uHorizon?.value.copy(seaHorizonNight);
-    }
+    // With the sun risen (the compass error by amplitude at sunrise) the horizon has its own colours again.
+    twilight = sunAlt < 0 ? Math.min(1, Math.max(0, (sunAlt + 12) / 8)) : 0;
   }
   // The moon where it stands, lit on the sun's side (its phase), in the real sky: a small sphere at the
   // stars' distance inside the sky dome (it follows the eye with it), its real size (0.52°).
@@ -1242,10 +1250,19 @@ export async function createView3d({ host, entries, lite = false, models: models
     return g;
   }
   let flotsamStamp = 0, flotsamNight = false;
+  /** Out of the scene, its geometries and materials given back (a sprite's geometry and every map are shared). */
+  const freeFloating = (g) => {
+    root.remove(g);
+    g.traverse((o) => { if (!o.isSprite) o.geometry?.dispose(); o.material?.dispose(); });
+  };
+  const freeFlotsam = (g) => {
+    if (!g.userData.sar) { freeFloating(g); return; }
+    root.remove(g);
+    g.userData.sar.dispose();
+  };
   const dropFlotsam = (g, id) => {
     if (g.userData.stamp === flotsamStamp) return;
-    root.remove(g);
-    g.userData.sar?.dispose();
+    freeFlotsam(g);
     flotsamVis.delete(id);
   };
   function placeFlotsam(list, t, chop, elapsed) {
@@ -1433,6 +1450,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     }
     applyAreaAtmosphere(dayMix);
     placeSun(f.elapsed);
+    tintHorizon();
     const isMed = worldArea?.id === 'med';
     const medVisFactor = isMed ? horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0) : 0;
     const medVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 130000;
@@ -2405,7 +2423,11 @@ export async function createView3d({ host, entries, lite = false, models: models
       world?.dispose();
       chartBridges?.dispose();
       mobVisual?.dispose();
-      if (container) { root.remove(container); container.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
+      if (container) freeFloating(container);
+      flotsamVis.forEach(freeFlotsam);
+      flotsamVis.clear();
+      sarVisual?.dispose();
+      puffTex?.dispose();
       mobCinematic?.dispose();
       gear.dispose();
       lamps3d.dispose();

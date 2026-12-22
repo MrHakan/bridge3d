@@ -55,6 +55,27 @@ export function rotScale(L) {
 const SOUND_S = 2, SOUNDINGS = 64;
 
 /**
+ * The trace's soundings, by the run's time: none while the run is paused; under time warp every one that fell
+ * due since the last call, at the depth now; afresh when the run starts again or is rewound.
+ * `at(k)` is the k-th kept, oldest first (NaN: none yet, or no bottom).
+ */
+export function createSoundings() {
+  const depths = new Float32Array(SOUNDINGS).fill(NaN);
+  let head = 0, last = NaN;
+  return {
+    size: SOUNDINGS,
+    at: (k) => depths[(head + k) % SOUNDINGS],
+    add(run, depth) {
+      if (run < last) { depths.fill(NaN); head = 0; last = NaN; }
+      const due = Number.isNaN(last) ? 1 : Math.floor((run - last) / SOUND_S);
+      if (due < 1) return;
+      for (let i = Math.min(due, SOUNDINGS); i > 0; i--) { depths[head] = depth ?? NaN; head = (head + 1) % SOUNDINGS; }
+      last = Number.isNaN(last) ? run : last + due * SOUND_S;
+    }
+  };
+}
+
+/**
  * @param {object} THREE
  * @param {boolean} lite half the textures and half the repaint rate
  */
@@ -111,8 +132,8 @@ export function bridgeGauges(THREE, lite) {
   cmesh.name = 'centre-face';
   centre.add(cbox, cmesh);
 
-  const depths = new Float32Array(SOUNDINGS).fill(NaN);
-  let next = 0, sounded = -Infinity, nDepth = 0, c = top.c;
+  const soundings = createSoundings();
+  let next = 0, c = top.c;
 
   const text = (x, y, str, size, colour, align = 'left', weight = 'bold') => {
     c.font = `${weight} ${size}px ui-monospace, Menlo, Consolas, monospace`;
@@ -168,13 +189,13 @@ export function bridgeGauges(THREE, lite) {
     const x0 = ox + 16, x1 = ox + 240, y0 = 138, y1 = 238;
     c.fillStyle = P.glass; c.fillRect(x0, y0, x1 - x0, y1 - y0);
     let deep = 0;
-    for (let i = 0; i < SOUNDINGS; i++) if (depths[i] > deep) deep = depths[i];
+    for (let k = 0; k < SOUNDINGS; k++) if (soundings.at(k) > deep) deep = soundings.at(k);
     if (deep > 0) {
       const scale = (y1 - y0 - 8) / (deep * 1.15);
       c.fillStyle = P.unit;
       const w = (x1 - x0) / SOUNDINGS;
       for (let k = 0; k < SOUNDINGS; k++) {
-        const d = depths[(nDepth + k) % SOUNDINGS];
+        const d = soundings.at(k);
         if (!(d >= 0)) continue;
         const y = y0 + 4 + d * scale;
         c.fillRect(x0 + k * w, y, w + 0.5, y1 - y);
@@ -281,9 +302,8 @@ export function bridgeGauges(THREE, lite) {
     const P = day <= 0.45 ? PALETTE.night : PALETTE.day;
     const hdg = f?.hdg ?? ship.heading ?? 0;
     const depth = f?.depth ?? null;
-    // A sounding every SOUND_S of the run (a new run's time from 0 starts the trace afresh).
-    if (time < sounded) { depths.fill(NaN); nDepth = 0; sounded = -Infinity; }
-    if (time - sounded >= SOUND_S) { sounded = time; depths[nDepth] = depth ?? NaN; nDepth = (nDepth + 1) % SOUNDINGS; }
+    // By the run's time, not the window's: that goes on while the run is paused.
+    soundings.add(f?.time ?? time, depth);
     c = top.c;
     zeroDial(P, 0, 'ROT', f?.rot ?? (ship.rot ?? 0) * 60, f?.rotFs ?? 30, '°/min');
     zeroDial(P, 256, 'RUDDER', f?.rudder ?? ship.rudder ?? 0, f?.rudderMax ?? RUDDER_MAX, 'deg', f ? f.helm ?? null : null);

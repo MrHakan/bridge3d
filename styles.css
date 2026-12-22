@@ -3680,6 +3680,13 @@ html[data-daylight="night"] {
   border-color: var(--line-hi);
   color: var(--text);
 }
+/* Before the start and after the end her clock stands: Start exercise, or the badge, has the place of Pause and time
+   warp, so the bar keeps its row on a laptop's screen and the bridge under it does not jump as the run starts or ends. */
+:root:not([data-net="host"], [data-net="station"]):is([data-phase="planning"], [data-phase="ended"]) :is(#btn-pause, #btn-warp) { display: none; }
+@media (max-width: 1500px) {
+  :root:not([data-net="host"], [data-net="station"])[data-phase="planning"] #phase,
+  :root:not([data-net="host"], [data-net="station"])[data-phase="ended"] .phase-more { display: none; }
+}
 /* The run is over: the ship's controls take no orders. */
 html[data-phase="ended"] #conning :is(.helm-block, .telegraph-block, .fog-block) { opacity: 0.55; }
 #btn-begin[hidden] { display: none; }
@@ -3696,7 +3703,7 @@ html[data-daylight="night"] .simctl button.primary:hover {
 /* Floating coaching card: pointer-events pass through except its OK button */
 .coach {
   position: fixed;
-  top: 44px;
+  top: calc(var(--bar-foot, 39px) + 5px);
   left: 50%;
   z-index: 20;
   transform: translateX(-50%);
@@ -3717,11 +3724,32 @@ html[data-daylight="night"] .simctl button.primary:hover {
 }
 [data-fx="lite"] .coach { box-shadow: none; }
 .coach[hidden] { display: none; }
+/* Clear of what a station has at its top: the ECDIS's menu row, the radar's picture right ahead, the lamps and
+   clocks of the GMDSS sets. On the radar it goes beside the foot of the PPI (under the data on a short screen, whose
+   alerts are higher up; else in the corner left of it), on the GMDSS sets over the middle of their displays, off
+   their keys and the DISTRESS covers. */
+body:has(#stations[data-layout="ecdis"]) .coach { top: calc(var(--bar-foot, 39px) + 38px); }
+@media (min-width: 1101px) {
+  body:has(#stations[data-layout="radar"]) .coach {
+    top: auto;
+    bottom: calc(var(--conn-h, 230px) + 14px);
+    left: 128px;
+    transform: none;
+    width: min(396px, 23vw);
+  }
+  body:has(#stations[data-layout="gmdss"]) .coach {
+    top: calc((100vh + var(--bar-foot, 39px) - var(--conn-h, 230px)) / 2);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (min-width: 1101px) and (max-height: 840px) {
+  body:has(#stations[data-layout="radar"]) .coach { bottom: calc(var(--conn-h, 230px) + 7px); left: auto; right: 12px; width: min(540px, 39vw); }
+}
 
 /* Man overboard (M12): a panel at the top right from the fall until the run ends. */
 .mob-block {
   position: fixed;
-  top: 44px;
+  top: calc(var(--bar-foot, 39px) + 5px);
   right: 12px;
   z-index: 21;
   width: min(280px, calc(100vw - 24px));
@@ -3758,7 +3786,7 @@ html[data-daylight="night"] .simctl button.primary:hover {
 /* Anchors (M14): the forecastle panel, below the man overboard one when both are up. */
 .anchor-block {
   position: fixed;
-  top: 44px;
+  top: calc(var(--bar-foot, 39px) + 5px);
   right: 12px;
   z-index: 21;
   width: min(300px, calc(100vw - 24px));
@@ -3771,7 +3799,7 @@ html[data-daylight="night"] .simctl button.primary:hover {
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
   font-size: 11.5px;
 }
-.mob-block:not([hidden]) ~ .anchor-block { top: 168px; }
+.mob-block:not([hidden]) ~ .anchor-block { top: calc(var(--bar-foot, 39px) + 129px); }
 .anchor-block[hidden] { display: none; }
 /* Tugs and bow thruster: beside the forecastle panel when that is open. */
 .anchor-block:not([hidden]) ~ .tug-block { right: 324px; }
