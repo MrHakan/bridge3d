@@ -93,8 +93,14 @@ async function inBudget(page, name) {
       if (models() !== last) { last = models(); since = performance.now(); }
     }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded };
+    // The sea is the dearest thing to draw: what may stand before it is drawn first, or its pixels are worked out for nothing.
+    const isSea = (o) => !!o.material?.uniforms?.uDeep, solid = [];
+    v.scene.scene.traverse((o) => { if (o.isMesh && ![o.material].flat().some((m) => m.transparent)) solid.push(o); });
+    const sea = Math.min(...solid.filter(isSea).map((o) => o.renderOrder));
+    const late = solid.filter((o) => !isSea(o) && o.renderOrder >= sea && o.name !== 'terrain' && !o.material.uniforms?.uZenith).map((o) => o.name || o.material.type);
+    return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded, sea, late };
   }, T(20000));
+  assert.ok(drawn.sea > 0 && !drawn.late.length, `drawn no sooner than the sea (${drawn.sea}): ${drawn.late.slice(0, 5)}`);
   const budget = FRAME_BUDGET[name];
   assert.ok(drawn.calls <= budget.calls && drawn.triangles <= budget.triangles,
     `${name} draws ${drawn.calls} calls and ${drawn.triangles} triangles (${drawn.models} models), over its budget of ${budget.calls} and ${budget.triangles}`);
