@@ -3,10 +3,15 @@
 import { createPartBuilder } from './colreg/ship-models.js';
 import { consoleDisplays, DISPLAY } from './console-displays.js';
 import { bridgeGauges } from './bridge-gauges.js';
+import { cabinUniforms, cabinLit, cabinDepth } from './cabin-light.js';
+import { fitOut, paintSheet, SHEET } from './cabin-fittings.js';
 
 const SIDES = [-1, 1];
 const GASKET = 0x141b20, EDGE = 0x889399, LINER = 0x68747a, TRIM = 0x37444c;
 const PANEL = 0x222c32, CASE = 0x424f56, STEEL = 0xb0b9b8;
+// The merchant bridge's own: light panelling, dark round the forward panes and on the console, where a pale face
+// would shine in the glass by night; a blue-grey deck covering.
+const WALL = 0xc9cdc6, HEADING = 0xd6d9d3, SEAM = 0x9ea6a4, DECK = 0x4a5a63, SKIRT = 0x2a343a, DOOR = 0xb4bcb9;
 // Each console display's size and the centre of its face from the sightline (m, before a cabin's scale).
 const FACE_W = DISPLAY.outer - DISPLAY.inner, FACE_H = DISPLAY.top - DISPLAY.bottom;
 const FACE_X = (DISPLAY.outer + DISPLAY.inner) / 2;
@@ -57,8 +62,8 @@ function glazing(b, w, aft, lite) {
     }
   }
   // Aft windows, deckhead and floor.
-  b.box(width, 0.88, 0.14, [0, -1.3, -aft], LINER);
-  b.box(width, 0.41, 0.2, [0, 0.85, -aft], TRIM);
+  b.box(width, 0.88, 0.14, [0, -1.3, -aft], WALL);
+  b.box(width, 0.41, 0.2, [0, 0.85, -aft], WALL);
   for (const y of [0.625, -0.84]) b.box(width, 0.049, 0.14, [0, y, -aft], GASKET);
   b.box(width, 0.067, 0.29, [0, -0.879, 0.08 - aft], CASE);
   for (let i = -2; i < 2; i++) {
@@ -70,14 +75,14 @@ function glazing(b, w, aft, lite) {
     b.box(w * 0.73, 0.047, 0.054, [s * w * 0.52, -1.025, 0.24 - aft], STEEL);
     for (const x of [0.21, 0.83]) b.box(0.046, 0.04, 0.22, [s * w * x, -1.025, 0.14 - aft], TRIM);
   }
-  b.box(width + 0.16, 0.12, aft + 2.42, [0, 1.04, (2.24 - aft) / 2], LINER);
-  b.box(width, 0.1, aft + 2.2, [0, -1.7, (2 - aft) / 2], PANEL);
+  b.box(width + 0.16, 0.12, aft + 2.42, [0, 1.04, (2.24 - aft) / 2], HEADING);
+  b.box(width, 0.1, aft + 2.2, [0, -1.7, (2 - aft) / 2], DECK);
   if (!lite) {
-    for (let z = -aft + 0.5; z < 2; z += 0.66) b.box(width, 0.013, 0.023, [0, 0.98, z], TRIM);
+    for (let z = -aft + 0.5; z < 2; z += 0.66) b.box(width, 0.013, 0.023, [0, 0.98, z], SEAM);
     for (const s of SIDES) {
-      for (let x = 0.86; x < w; x += 1.72) b.box(0.03, 0.025, aft + 2, [s * x, 0.97, (2 - aft) / 2], TRIM);
-      b.box(1.18, 0.05, 0.34, [s * (w - 1.1), 0.958, -0.5], CASE);
-      b.box(1.1, 0.018, 0.26, [s * (w - 1.1), 0.927, -0.5], EDGE);
+      for (let x = 0.86; x < w; x += 1.72) b.box(0.03, 0.025, aft + 2, [s * x, 0.97, (2 - aft) / 2], SEAM);
+      b.box(1.18, 0.05, 0.34, [s * (w - 1.1), 0.958, -0.5], SEAM);
+      b.box(1.1, 0.018, 0.26, [s * (w - 1.1), 0.927, -0.5], HEADING);
     }
   }
   return { z: 2.06, rake, bottom: -0.855 + 0.0365, top: 0.794 - 0.0365, halfW: w, bay: 1.72 };
@@ -86,8 +91,8 @@ function glazing(b, w, aft, lite) {
 function wing(b, side, w, aft, beam, lite) {
   const box = (dx, dy, dz, x, y, z, c) => b.box(dx, dy, dz, [x * side, y, z], c);
   // Glazed sliding door abaft the beam. The jambs continue down to the track.
-  box(0.13, 0.95, aft + 1.88, w, -1.33, (1.88 - aft) / 2, LINER);
-  box(0.15, 0.34, aft + 2.32, w, 0.858, (2.32 - aft) / 2, LINER);
+  box(0.13, 0.95, aft + 1.88, w, -1.33, (1.88 - aft) / 2, WALL);
+  box(0.15, 0.34, aft + 2.32, w, 0.858, (2.32 - aft) / 2, WALL);
   // Match the sill and lintel to the rake at the two different heights.
   for (const y of [0.682, -0.85]) {
     const end = 2.06 + y * 0.225;
@@ -95,8 +100,8 @@ function wing(b, side, w, aft, beam, lite) {
   }
   for (const z of [1.06, -0.78, -2, -aft]) box(0.125, 1.54, 0.068, w, -0.08, z, TRIM);
   box(0.18, 0.12, 1.5, w - 0.085, 0.76, -1.39, TRIM);
-  box(0.13, 1.04, 1.2, w - 0.09, -1.184, -1.39, CASE);
-  box(0.036, 0.8, 1, w - 0.17, -1.2, -1.39, LINER);
+  box(0.13, 1.04, 1.2, w - 0.09, -1.184, -1.39, DOOR);
+  box(0.036, 0.8, 1, w - 0.17, -1.2, -1.39, WALL);
   for (const z of [-0.84, -1.94]) box(0.175, 2.4, 0.122, w - 0.1, -0.5, z, CASE);
   for (const y of [0.59, -0.664]) box(0.115, 0.109, 1.12, w - 0.1, y, -1.39, CASE);
   box(0.048, 0.52, 0.037, w - 0.28, -0.372, -0.84, STEEL);
@@ -164,16 +169,11 @@ function consoleDesk(b, screens, w, drop, lite) {
     plate(s * 2, 0.775, 0.406, 0.02, 0.01, GASKET);
     plate(s * 2, 0.73, 0.37, 0.01, -0.006, PANEL);
     if (lite) continue;
+    // Knobs over the lettered panel (js/cabin-fittings.js).
     for (let i = 0; i < 6; i++) {
-      const x = s * (1.7 + i * 0.115);
-      b.cyl(0.065, 0.052, 0.065, [x, y + 0.097, z + 0.045], GASKET, { rot: [0.8, Math.PI, 0] });
-      b.box(0.049, 0.018, 0.021, [x, y + 0.138, z + 0.106], i === 0 ? 0x994231 : EDGE, { rot: [tilt, Math.PI, 0] });
-      b.box(0.076, 0.018, 0.007, [x, y + 0.028, z + 0.006], TRIM, { rot: [tilt, Math.PI, 0] });
-      for (let j = 0; j < 3; j++) {
-        const t = 0.075 * j + 0.033;
-        b.box(0.073, 0.047, 0.026, [x, y - t * Math.cos(tilt) + 0.019, z + t * Math.sin(tilt) - 0.019],
-          j ? CASE : TRIM, { rot: [tilt, Math.PI, 0] });
-      }
+      const x = s * (1.7 + i * 0.12);
+      b.cyl(0.05, 0.04, 0.05, [x, y + 0.105, z + 0.05], GASKET, { rot: [0.8, Math.PI, 0] });
+      b.box(0.012, 0.03, 0.021, [x, y + 0.126, z + 0.078], i === 0 ? 0xc0463a : EDGE, { rot: [tilt, Math.PI, 0] });
     }
   }
 }
@@ -364,8 +364,8 @@ function yachtHelm(b, screens, w, aft, lite) {
   return { z: frontZ, rake, bottom: sillY + 0.0275, top: topY - 0.0325, halfW: w, bay: w * 1.12 };
 }
 
-/** Ship-fixed interior. Only the console displays' texture changes with the instruments. */
-export function buildWheelhouse(THREE, spec, eye, lite) {
+/** Ship-fixed interior. Only the console displays' texture changes with the instruments. `chart` is the area's, for the paper one. */
+export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   const group = new THREE.Group();
   group.name = 'wheelhouse';
   group.position.fromArray(eye);
@@ -387,7 +387,7 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
     gauges.overhead.scale.setScalar(s);
   }
   // The forward windows' pane (metres in the cabin; +z ahead): where rain and wipers show (js/weather3d.js).
-  let glass;
+  let glass, fit = null;
   if (yacht) {
     glass = yachtHelm(b, instruments.mesh, w, aft, lite);
   } else if (pilot || trawler) {
@@ -396,23 +396,55 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
     const wingBeam = type === 'cruise' ? spec.B + 4.4 : spec.B;
     glass = glazing(b, w, aft, lite);
     for (const side of SIDES) wing(b, side, w, aft, wingBeam, lite);
-    consoleDesk(b, instruments.mesh, w, type === 'ferry' ? 0.008 : -0.026, lite);
+    const drop = type === 'ferry' ? 0.008 : -0.026;
+    consoleDesk(b, instruments.mesh, w, drop, lite);
+    if (!lite) fit = fitOut(b, { w, aft, desk: -0.67 - drop });
   }
   const { paint } = b.finish();
-  // Bake diffuse skylight, including the falloff under the sill and deckhead.
-  // Outside sun directions must not light up a shaded console at night.
+  // Lite FX bakes a diffuse skylight into the paint, with its falloff under the sill and the deckhead; Full FX
+  // has the light in the shader (js/cabin-light.js).
   const { color, position, normal } = paint.attributes;
-  for (let i = 0; i < color.count; i++) {
+  for (let i = 0; lite && i < color.count; i++) {
     const y = position.getY(i);
     const shade = (0.66 + 0.33 * normal.getY(i) + 0.14 * normal.getX(i)) *
       (0.52 + 0.48 * Math.max(0, 1 - Math.abs(y + 0.25) / 1.4));
     color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade, color.getZ(i) * shade);
   }
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
-  const night = new THREE.Color(0x242838), day = new THREE.Color(0xf7fcff);
+  const night = new THREE.Color(0x242838), dusk = new THREE.Color(0xa294a4), day = new THREE.Color(0xf7fcff);
+  const merchant = !(yacht || pilot || trawler), tableAt = [w - 1.15, 0.55 - aft];
+  const shared = lite ? null : cabinUniforms(THREE, {
+    glass, aft,
+    ...(merchant ? { lamp: [tableAt[0], 0.15, tableAt[1], 1] } : { sill: glass.bottom, head: glass.top, desk: [glass.bottom - 0.02, glass.z - 0.55, glass.bottom + 0.1, glass.z - 0.35] })
+  });
+  /** Puts something in the cabin's light (Full FX) and depth: `mesh` in it, or going into it, where it now stands. */
+  function dress(mesh, material) {
+    if (lite) return cabinDepth(material);
+    mesh?.updateMatrix();
+    return cabinLit(THREE, material, shared, mesh ? mesh.matrix : null);
+  }
+  dress(null, material);
+  // Everything else hung in it: the displays, the repeaters and their casings.
+  const own = (o) => { for (const m of [o.material].flat()) if (m) cabinDepth(m); };
+  instruments.mesh.traverse(own);
+  gauges.overhead.traverse(own);
   group.add(new THREE.Mesh(paint, material), instruments.mesh);
+  // The lettered things on their one painted sheet, and the lamps, which shine by themselves.
+  const sheet = fit ? new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: SHEET.size, height: SHEET.size })) : null;
+  let lamps = null, letters = null;
+  if (fit) {
+    paintSheet(sheet.image.getContext('2d'), chart);
+    sheet.colorSpace = THREE.SRGBColorSpace;
+    sheet.anisotropy = 8;
+    letters = dress(null, new THREE.MeshBasicMaterial({ map: sheet, vertexColors: true, toneMapped: false, fog: false }));
+    lamps = cabinDepth(new THREE.MeshBasicMaterial({ map: sheet, vertexColors: true, toneMapped: false, fog: false }));
+    const mesh = new THREE.Mesh(fit.lit, letters), glow = new THREE.Mesh(fit.lamps, lamps);
+    mesh.name = 'cabin-letters';
+    glow.name = 'cabin-lamps';
+    group.add(mesh, glow);
+  }
   if (hang) group.add(gauges.overhead);
-  const props = [];
+  const props = [], toCabin = new THREE.Matrix4();
   return {
     group,
     /** The console's displays (js/console-displays.js): a close-up paints the one looked at in detail. */
@@ -448,25 +480,42 @@ export function buildWheelhouse(THREE, spec, eye, lite) {
       for (const [key, x, y, z, rot] of place) {
         const m = models.get(key);
         if (!m) continue;
-        const mat = new THREE.MeshBasicMaterial({ map: m.material.map ?? null, toneMapped: false, fog: false });
-        mat.color.copy(material.color);
-        const mesh = new THREE.Mesh(m.geometry, mat);
+        const mesh = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ map: m.material.map ?? null, toneMapped: false, fog: false }));
         mesh.name = `prop-${key}`;
         mesh.position.set(x, y, z);
         mesh.rotation.y = rot;
+        dress(mesh, mesh.material);
         group.add(mesh);
         props.push(mesh);
       }
     },
-    /** `feed` gives the console displays the stations' pictures (js/console-displays.js). */
-    update(t, ship, elapsed, feed) {
-      material.color.copy(night).lerp(day, t);
-      for (const p of props) p.material.color.copy(material.color);
+    /** The cabin's light and depth for something laid in it later (js/sextant3d.js). */
+    dress,
+    /**
+     * `t` is the day (1) or night (0), `feed` gives the console displays the stations' pictures
+     * (js/console-displays.js), `sun` what falls in: { dir (in the world), color, dull }.
+     */
+    update(t, ship, elapsed, feed, sun = null) {
+      if (lite) material.color.copy(night).lerp(day, t);
+      else {
+        // Dimmed for a dark bridge.
+        lamps?.color.setScalar(0.34 + 0.66 * t);
+        const sky = shared.uCabSky.value;
+        if (t < 0.5) sky.copy(night).lerp(dusk, t * 2); else sky.copy(dusk).lerp(day, t * 2 - 1);
+        sky.multiplyScalar(1 - 0.25 * (sun?.dull ?? 0) * t);
+        if (sun) {
+          shared.uCabSun.value.copy(sun.dir).transformDirection(toCabin.copy(group.matrixWorld).invert());
+          shared.uCabSunCol.value.copy(sun.color).multiplyScalar(0.05 + 1.05 * Math.min(1, t * 2));
+        }
+        const dark = 1 - Math.min(1, t / 0.45);
+        shared.uCabGlow.value.set(0.16 * dark, 0.10 * dark, 0.10 * dark);
+      }
       instruments.update(t, ship, elapsed, feed);
       gauges.update(t, ship, elapsed, feed);
     },
     dispose() {
       paint.dispose(); material.dispose(); instruments.dispose(); gauges.dispose();
+      for (const x of [fit?.lit, fit?.lamps, letters, lamps, sheet]) x?.dispose();
       for (const p of props) p.material.dispose();
       group.removeFromParent();
     }

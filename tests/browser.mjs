@@ -2159,12 +2159,15 @@ try {
           }, seat).catch((e) => e.message);
           throw new Error(`${err.message.split('\n')[0]}; Clear stayed disabled after ${what}: ${seen}`);
         });
-      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge).
+      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge). On a slow
+      // runner Playwright may not have its own press confirmed, try again and wait for a button that has done its work and
+      // gone dead (#197, and once on #193): her faults gone and her run going on, the press landed.
       const clear = async (what) => {
         await clearable(what);
         await host.click(`${card} [data-fault-clear]`, { timeout: T(15000) }).catch(async (err) => {
-          const why = await guest.evaluate(() => JSON.stringify({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
-          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${why}`);
+          const why = await guest.evaluate(() => ({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
+          if (why.result === null && why.faults?.length === 0) return;
+          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${JSON.stringify(why)}`);
         });
       };
 

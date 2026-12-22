@@ -126,6 +126,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   // from the date, the run's UTC and her position, once a second, and the light with its altitude. Otherwise
   // colreg3d's fixed sun (by night its moon), and the light as it was set.
   const SUN_FIXED = skyUniforms?.uSunDir.value.clone() ?? null;
+  // The same sun through the wheelhouse's windows (js/cabin-light.js).
+  const cabinSun = skyUniforms ? { dir: skyUniforms.uSunDir.value, color: skyUniforms.uSunColor.value, dull: 0 } : null;
   const sunNow = new THREE.Vector3();
   let sunPlacedAt = -Infinity, sunMoved = false, sunFor = null;
   /** The light of the sun at `alt` (°). Well under, with no `real` sky over her, colreg3d's moon takes its place. */
@@ -160,7 +162,6 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The sextant on the chart table, once the wheelhouse is furnished.
     if (k && !sextant.placed && ownVisual?.cabin?.props && elapsed - sextantTried > 5) { sextantTried = elapsed; sextant.place(ownVisual.cabin); }
     else if (!k && sextant.placed) sextant.place(null);
-    sextant.tint();
   }
   const sextant = createSextantProp(THREE);
   let sextantTried = -Infinity;
@@ -603,7 +604,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       v.decked = NEAR_DECKS.has(ship.spec.type);
       v.near = v.decked ? buildOwnShip(THREE, ship.spec, built.mounts, scene.lite)
         : { group: new THREE.Group(), setDaylight() {}, dispose() { this.group.removeFromParent(); } };
-      v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite);
+      v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite, session?.area?.chart ?? null);
       if (v.near.deck) v.wash = createDeckWash(THREE, v.near, ship.spec, scene.lite);
       holder.add(v.near.group, v.cabin.group);
       built.group.visible = !v.decked;
@@ -1433,7 +1434,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     // Out of the wheelhouse (binoculars, the MOB cinematic) too: no display is looked at, none kept large.
     ownVisual.cabin.instruments.setDetail(inView);
     if (ownVisual.cabin.group.visible) {
-      ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed);
+      cabinSun.dull = smooth(0.55, 1, scene.clouds.uCloud.value);
+      ownVisual.cabin.update(dayMix, session.own, f.elapsed, consoleFeed, cabinSun);
     }
     focusHd(f.elapsed);
     // A change of weather in the run (session.setWeather): sea, clouds, fog and haze anew.
