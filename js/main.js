@@ -106,8 +106,9 @@ import { crewLayouts, orderWords, reportWords, createHelmOrders, HELM_ACTIONS, E
 import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from './rewind.js';
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
+import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.88.0';
+export const APP_VERSION = '0.89.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -529,7 +530,9 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.tugOpen = false;
   $('#btn-tugs').setAttribute('aria-pressed', 'false');
   // The echo sounder starts closed; the setup drill opens it on the set as the last watch left it.
-  app.sounderPanel.setSounder(session.sounder, opts.daylight);
+  // (The run's own light: a drill may have set another than was chosen.)
+  const daylight = session.options.daylight, lit = lightsLit(daylight);
+  app.sounderPanel.setSounder(session.sounder, daylight);
   $('#steer-gear').hidden = !session.steerTest?.drill;
   startHandover(session);
   startCompass(session);
@@ -596,15 +599,15 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
     const into = (w) => { if (w.lat === undefined || !P) return { ...w }; const [e, n] = P.toEN(w.lat, w.lon); return { ...w, e, n }; };
     app.ecdis.setRoute(buildRoute(opts.plan.waypoints.map(into), { name: opts.plan.name }));
   }
-  app.ecdis.setPalette(opts.daylight === 'day' ? 'day' : 'night');
-  app.radar.setPalette(opts.daylight === 'day' ? 'day' : 'night');
+  app.ecdis.setPalette(daylight);
+  app.radar.setPalette(lit ? 'night' : 'day');
   app.radar.clear();
-  document.documentElement.dataset.daylight = opts.daylight === 'day' ? 'day' : 'night';
+  document.documentElement.dataset.daylight = lit ? 'night' : 'day';
   $('#area-name').textContent = area.label;
   $('#ship-name').textContent = session.shore ? 'VTS: shore station' : session.shipLabel;
   if (app.view3d) {
     app.view3d.setSession(session);
-    app.view3d.setDaylight(opts.daylight);
+    app.view3d.setDaylight(daylight);
   }
   $('#result').close?.();
   buildTelegraph();
@@ -654,7 +657,7 @@ function setPhase(phase) {
 function showBriefing() {
   const s = app.session;
   if (!s) return;
-  const b = briefing(s, { mode: app.mode, daylight: document.documentElement.dataset.daylight, route: !!app.ecdis.state.plan.route });
+  const b = briefing(s, { mode: app.mode, daylight: s.options.daylight, route: !!app.ecdis.state.plan.route });
   const li = (t) => `<li>${esc(t)}</li>`;
   const kv = (rows) => rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   $('#briefing-title').textContent = b.title;
@@ -1613,7 +1616,7 @@ function lampRead(r) {
 function lampAnswer(s) {
   const lamps = app.lamps, own = s.own;
   const lamp = { e: own.e, n: own.n, aim: lamps.own.aim };
-  const ctx = { day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 };
+  const ctx = { day: lightsLit(s.options.daylight) ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 };
   let best = null, bestD = Infinity;
   for (const t of s.traffic.ships) {
     if (t.alive === false || t.seat !== undefined || !t.spec?.name) continue;
@@ -2263,7 +2266,7 @@ async function init3d() {
   if (document.documentElement.dataset.used) app.view3d.preload?.();
   else for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => app.view3d.preload?.(), { capture: true, once: true, passive: true });
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
-  if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
+  if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(app.session.options.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
   // Drag to look round, wheel to zoom. In the FPS view the mouse looks round (pointer lock), and a click
   // on a console's display uses it.
@@ -3537,7 +3540,7 @@ function frame() {
   paintLadder(s);
   if (app.lamps) {
     if (app.lamps.own.on) app.lamps.aim(lampAim());
-    app.lamps.step(now / 1000, { own: s.own, day: s.options.daylight === 'night' ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
+    app.lamps.step(now / 1000, { own: s.own, day: lightsLit(s.options.daylight) ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 });
   }
   if (showEcdis || consoleDraw) {
     app.ecdis.update(dt, { alerts: list ?? app.lastAlerts ?? [], radar: app.radar.overlay(atFix(s), app.ecdis.state.overlay), targets: shown, selected: app.selected, blink });
@@ -5370,7 +5373,7 @@ function startVoyageLog(session, area, opts, net) {
   // begins her run at the host's time net.t0, on the host's date).
   const log = createVoyageLog({
     ship: net?.name ?? session.own.spec?.name ?? session.own.spec?.label ?? 'Own ship', voyage: { id: voyage.id, label: voyage.label },
-    utc0: (opts.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0), date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
+    utc0: session.utc0, date0: net?.date0 ?? new Date().toISOString().slice(0, 10), ports: MED_PORTS,
     progress: voyage.route ? (s) => s.scenario?.progress?.(s.own) ?? null : null,
     // Her passage made: her run ended by it (js/sim.js), not her being near its end with a person in the water.
     arrived: voyage.route ? (s) => s.result?.passage === true : null,
@@ -5955,7 +5958,7 @@ async function boot() {
   app.lite = fxParam ? fxParam === 'lite' : localStorage.getItem('bridge3d.fx') === 'lite';
   app.modelSet = params.get('models');
   document.documentElement.dataset.fx = app.lite ? 'lite' : 'full';
-  if (params.get('daylight') === 'night') document.documentElement.dataset.daylight = 'night';
+  if (['night', 'dusk'].includes(params.get('daylight'))) document.documentElement.dataset.daylight = 'night';
   $('#btn-sound').addEventListener('click', () => { setSound(true); paintSound(); });
   paintSound();
   $('#btn-fx').setAttribute('aria-pressed', String(app.lite));

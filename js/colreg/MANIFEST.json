@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/MrHakan/colreg3d",
-  "commit": "c4e2fbc855ea18f73972db942b7528edf0cb4d6a",
+  "commit": "d4dbe4b9738755d9b384a21e77c22d2a8c30cbb6",
   "files": {
     "js/colreg/sim-core.js": "48d6e742f81dc9c51f3875cc47cee8c2f2ac3628eca0239833a9ff4f4b5273f2",
     "js/colreg/navigation.js": "06935433c9c98e60d7ee0289b32ab1df5f67a671c80d06904f5067e1b62d8ae9",
@@ -11,7 +11,7 @@
     "js/colreg/sim-world.js": "a880acac3716347fc2791abedcc6e2b4adb3d93e451a779a05b86f50199ac2c5",
     "js/colreg/ship-models.js": "13417bc87196371bef46df02a7990cd41973dbeb3d7333dffaa6e66743049b02",
     "js/colreg/lights.js": "9fc13f52465753c65284286da5b1a94cd189a3787ef5b46768a7796f4a50ddd4",
-    "js/colreg/scene.js": "eccfcee5a62c8987ed7e9ef4188f532e384e97bd438c16dcf1acfa71c602a0f6",
+    "js/colreg/scene.js": "0c41c61cd79c87828e7182748d74bcffb8024a2218bfda25fee24a1808f6b583",
     "data/colreg-rules.json": "fa74771efebc257a37ca8dc5fc7b18d368f95952e220e160b4f5defbd789d0a7"
   }
 }

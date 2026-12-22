@@ -94,6 +94,12 @@ so the horizon stands clear of the sky; its ripples run downwind under patches o
 shoals show green-blue. Near a shore the land is laid at the chart grid's own fineness (50 to 200 m),
 farther inland coarser; Lite FX has the coarse land everywhere and one layer of ripples fewer.
 
+With **Light** at Dusk the run begins a quarter of an hour before the true sunset of the day and the place
+(from the almanac; the run's clocks are at that hour UTC), and the sun goes down where it does there: the sky
+burns on its side, the shore lights come on, and in an hour and a half it is night and stays so. Lights are
+shown from sunset to sunrise (COLREG Rule 20(b)), so the bridge works by the night's rules from the start: the
+ECDIS in its dusk colours, the vessels in sight told by their lights.
+
 In the eight strait and canal areas towns, works and woods stand where OpenStreetMap has them, within 2.5 km
 of the water she can be on (woods 3.5 km). The buildings themselves are not surveyed: their storeys, walls and
 roofs follow the area's own ways (tiled blocks on the Bosphorus, brick terraces at Dover, towers at Singapore,
@@ -214,7 +220,7 @@ orders.
 *Keys and controller: rebind the keys and set up the helm and engine lever axes.*
 
 URL options: `?area=istanbul`, `?area=canakkale`, `?area=gibraltar` or `?area=imazu` starts
-straight away (`&seed=N`, `&daylight=night`, `&layout=radar`, `&drill=1`–`22`
+straight away (`&seed=N`, `&daylight=dusk` or `night`, `&layout=radar`, `&drill=1`–`22`
 for the Imazu case, `&ais=none` for radar only, `&visibility=haze`, `fog` or
 `bank` for a fog bank that closes in during the run, `&precip=rain` or `heavy`
 for rain); `?fx=lite` uses fewer 3D
@@ -397,7 +403,7 @@ alongside, steps over her rail at the top, and is in the water if he falls.
 ## Helicopter: a MEDEVAC
 
 Choose **Helicopter → MEDEVAC** (`&heli=drill`) in any area, solo. **Light**
-sets day or night. The drill selects the 229 m bulk carrier. She has no
+sets day, dusk or night. The drill selects the 229 m bulk carrier. She has no
 deck cranes and a clear hatch near midships. No winching site is modelled
 on the other ships. Choosing another ship turns the drill off.
 

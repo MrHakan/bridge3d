@@ -26,6 +26,7 @@
 
 import { metresPerDegree } from './chart/geo.js';
 import { terrainStyle } from './terrain3d.js';
+import { DUSK_GLOW } from './colreg/scene.js';
 
 export const EARTH_RADIUS_M = 6371000;
 export const REFRACTION_K = 7 / 6;
@@ -424,6 +425,7 @@ const HORIZON_FRAG = /* glsl */`
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uSunIntensity;
+  uniform vec4 uGlow;           // dusk's glow towards the sun: its colour, and how much of it
   uniform vec3 uHemiSky;
   uniform vec3 uHemiGround;
   uniform float uHemiIntensity;
@@ -504,13 +506,12 @@ const HORIZON_FRAG = /* glsl */`
 
     // Aerial perspective haze matching the sky behind the coast across day, dusk and night.
     vec3 viewDir = normalize(vWorld - uEye);
-    float dusk = smoothstep(0.04, 0.35, uDayMix) * (1.0 - smoothstep(0.45, 0.92, uDayMix));
     float sunSide = length(viewDir.xz) > 1e-3 && length(L.xz) > 1e-3
       ? pow(max(dot(normalize(viewDir.xz), normalize(L.xz)), 0.0), 2.0) : 0.0;
 
     vec3 dayHazeCol = mix(uFogColor, uHorizonColor, 0.38);
-    // Warm dusk tint on sunward side, kept slightly darker than the glowing dusk sky so ridges read clearly.
-    dayHazeCol = mix(dayHazeCol, vec3(0.72, 0.34, 0.18), dusk * (0.28 + 0.52 * sunSide) * 0.65);
+    // Warm on the sun's side at dusk, a little less than the glowing sky behind so that ridges read clearly.
+    dayHazeCol = mix(dayHazeCol, uGlow.rgb, uGlow.a * (0.05 + 0.65 * sunSide));
     // Night: dark silhouette against the slightly lighter night horizon sky, never white.
     vec3 nightHazeCol = uFogColor * 0.72;
     vec3 hazeCol = mix(nightHazeCol, dayHazeCol, smoothstep(0.05, 0.35, uDayMix));
@@ -547,6 +548,7 @@ export function createHorizon3d(THREE, root, { lite = false } = {}) {
     uSunDir: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() },
     uSunColor: { value: new THREE.Color(0xfff3dd) },
     uSunIntensity: { value: 1.55 },
+    uGlow: { value: new THREE.Vector4(0, 0, 0, 0) },
     uHemiSky: { value: new THREE.Color(0x9fc4e8) },
     uHemiGround: { value: new THREE.Color(0x0a1622) },
     uHemiIntensity: { value: 0.55 },
@@ -615,7 +617,7 @@ export function createHorizon3d(THREE, root, { lite = false } = {}) {
     if (mesh) mesh.position.set(centreX, 0, centreZ);
   }
 
-  function update(eye, dayMix, fogFar, weatherHaze, regionalDayHaze, fogColor, horizonColor, sunDir, sunColor) {
+  function update(eye, dayMix, fogFar, weatherHaze, regionalDayHaze, fogColor, horizonColor, sunDir, sunColor, dusk = 0, ember = 1) {
     if (!active || !mesh) return;
     const visFactor = horizonVisibilityFactor(fogFar, weatherHaze);
     mesh.visible = visFactor > 0.005;
@@ -632,6 +634,7 @@ export function createHorizon3d(THREE, root, { lite = false } = {}) {
     if (horizonColor) uniforms.uHorizonColor.value.copy(horizonColor);
     if (sunDir) uniforms.uSunDir.value.copy(sunDir);
     if (sunColor) uniforms.uSunColor.value.copy(sunColor);
+    uniforms.uGlow.value.set(DUSK_GLOW[0] * ember, DUSK_GLOW[1] * ember, DUSK_GLOW[2] * ember, dusk);
   }
 
   function dispose() {

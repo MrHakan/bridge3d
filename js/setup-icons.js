@@ -39,6 +39,7 @@ export const CHOICE_ICONS = Object.freeze({
   'precip:rain': cloud() + '<path d="M9 17.5l-.8 2.2M14 17.5l-.8 2.2"/>',
   'precip:heavy': cloud() + '<path d="M7.5 17l-1 2.8M11 17l-1 2.8M14.5 17l-1 2.8M18 17l-1 2.8"/>',
   'daylight:day': sun(),
+  'daylight:dusk': '<path d="M3 16h18M6.5 19.5h11M7.2 16a4.8 4.8 0 0 1 9.6 0"/><path d="M12 8.4V5.8M5.6 10.8L4 9.2M18.4 10.8L20 9.2"/>',
   'daylight:night': '<path d="M15.5 4.5a7.5 7.5 0 1 0 4 11.6A6 6 0 0 1 15.5 4.5z"/>',
   'loading:loaded': loadingHull(13),
   'loading:part': loadingHull(15.2),

@@ -20,6 +20,7 @@ import { approach, isRaft } from '../sar-pyro.js';
 import { BUBBLE_GUIDE, createBubbles } from './bubbles.js';
 import { STALE_S } from './mirror.js';
 import { createFleetAgents, referenceStart } from '../fleet-agents.js';
+import { lightsLit } from '../daylight.js';
 
 /** The seed of a seat's ship (her build and look): the same on the host and on her station. */
 export const seatSpecSeed = (seed, seat) => (seed ^ 0x51f15e ^ Math.imul(seat + 1, 0x9e3779b1)) >>> 0;
@@ -121,7 +122,7 @@ function keepAfloat(ship) {
  * @param {number} p.seed the exercise's seed
  * @param {string} [p.density] traffic density
  * @param {number} [p.drill] Imazu case
- * @param {string} [p.daylight] day or night for the rafts' signals
+ * @param {string} [p.daylight] day, dusk or night, for the rafts' signals
  * @param {object} [p.seats] js/net/seats.js
  * @param {object} [p.frame] the wire's frame (js/net/frame.js): every position the stations are sent is
  *   in it, and every one they send; the world's own are in the host's frame
@@ -373,7 +374,7 @@ export function createWorld({ area, seed, density = 'moderate', drill = 1, dayli
         if (!isRaft(raft.kind) || raft.handAt != null || raft.smokeAt != null) continue;
         for (const ship of helmed.values()) {
           if (seats.get(ship.seat)?.state !== 'human') continue;
-          approach(raft, inner.time, Math.hypot(ship.e - raft.e, ship.n - raft.n), daylight === 'night');
+          approach(raft, inner.time, Math.hypot(ship.e - raft.e, ship.n - raft.n), lightsLit(daylight));
         }
       }
       if (agents) {

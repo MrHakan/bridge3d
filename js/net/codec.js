@@ -11,6 +11,7 @@ import { isRoomFrame } from './frame.js';
 import { WARP_WHY } from './warp.js';
 import { REGION_GUIDE } from './regions.js';
 import { decodeFlotsam } from '../flotsam.js';
+import { DAYLIGHTS } from '../daylight.js';
 
 // 4: the own-ship list grew (js/fleet.js); an older station would drop a hello naming a new ship.
 // 5: fishing fleet vessels carry their gear, pair and fixed lights; snapshots carry up to 160 ships.
@@ -40,7 +41,7 @@ import { decodeFlotsam } from '../flotsam.js';
 // 26: a place asked again in the muster (`b3d:hello` `pk`, the set-up's `pk` and `cr`; the `pick` command).
 // 27: the muster's ready marks (`b3d:ready`, the roster's `rd` and `cq`), its words (`b3d:chat` to the host,
 //     `b3d:muster` from it, with the places locked or not) and the instructor's `out` command.
-export const NET_VERSION = 27;
+export const NET_VERSION = 28;
 /** The most ships one snapshot or ships message carries (traffic and trainees): Zhoushan's fleet at heavy density is some 120. */
 export const MAX_SHIPS = 160;
 /** Seats: the host's own ship (when the instructor takes one) and the guests' ships. */
@@ -366,7 +367,7 @@ function isDay(d) {
 /** The exercise's conditions, as the set-up dialog offers them. */
 export const SETUP_CHOICES = Object.freeze({
   density: (v) => DENSITIES.includes(v), visibility: (v) => own(VISIBILITY, v), sea: (v) => own(SEA_STATES, v),
-  precip: (v) => own(PRECIP, v), ais: (v) => own(AIS_FITS, v), daylight: (v) => v === 'day' || v === 'night',
+  precip: (v) => own(PRECIP, v), ais: (v) => own(AIS_FITS, v), daylight: (v) => DAYLIGHTS.includes(v),
   mode: (v) => v === 'training' || v === 'assessment', drill: (v) => IMAZU_CASE_NUMBERS.includes(v)
 });
 // (The instructor as the VTS has no ship: js/net/vts-seat.js.)
