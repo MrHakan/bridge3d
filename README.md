@@ -2122,7 +2122,8 @@ The targets, on a laptop GPU at 1366×768:
 
 `tests/frame-time.mjs` measures them by hand. It opens the Istanbul Strait by
 day and by night, Full and Lite, in the 3D window and in the bridge view (window,
-ECDIS, radar and conning). It waits for the models, warms up for 5 s, records
+ECDIS, radar and conning), on the machine's GPU: Metal on a Mac, Direct3D 11 on
+Windows, OpenGL elsewhere (`--gpu=vulkan` for another back end). It waits for the models, warms up for 5 s, records
 20 s of frames and writes `test-results/frame-time-<gpu>.json`. CI does not run
 it: CI renders with SwiftShader on a CPU, and its frame times say nothing about a
 GPU.
@@ -2141,6 +2142,11 @@ shows dropped frames but not the headroom. The GPU and CPU columns show it.
 | Bridge, day | Lite | 8.3 / 9.3 ms | 1.2 / 2.0 ms | 1.4 / 2.5 ms | 250 | 252 k |
 | Bridge, night | Full | 8.3 / 8.7 ms | 2.9 / 7.2 ms | 1.7 / 2.9 ms | 321 | 762 k |
 | Bridge, night | Lite | 8.3 / 9.3 ms | 1.2 / 2.1 ms | 1.6 / 2.7 ms | 258 | 251 k |
+
+The table was measured before 0.84.0 and has not been measured again. Since then only what is in the view and
+short of the fog is drawn (`js/cull3d.js`, `js/aids3d.js`). The same start in the window at night, on the
+software renderer with its smaller model set: 302 draw calls before and 77 now; in fog 294 and 35. Off Singapore
+by day, 1.38 million triangles before and 162,000 now; off Dover 952,000 and 177,000.
 
 At night, Full's p95 is 8.5 ms of GPU time. That is under a 120 Hz frame and
 half of the Full target. The same run with `--gpu=swiftshader --dpr=1` is only

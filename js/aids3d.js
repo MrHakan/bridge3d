@@ -10,7 +10,7 @@
    The same light records feed the ECDIS (js/chart/lights.js), so a light
    flashes in the window exactly as the chart describes it.
 
-   Draw cost: all mark bodies share five unit geometries drawn as one
+   Draw cost: all mark bodies share a few unit geometries drawn as one
    instanced mesh each; one glow sprite per light.
    ========================================================================== */
 
@@ -18,6 +18,7 @@ import { chartLights, sectorFor, lightLevel, luminousRange, geographicRange, dra
 import { markColours, markPattern, markTopmark, topmarkColour } from './chart/iala.js';
 import { LIGHT_COLOURS } from './colreg/lights.js';
 import { nearGlow } from './near-glow.js';
+import { createViewCone, uploadFirst } from './cull3d.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -186,6 +187,20 @@ function makeStreakTexture(THREE, lite) {
   return tex;
 }
 
+/** A part of a mark covering less than this many pixels across is left out (js/view3d.js gives the focal length). */
+export const PART_MIN_PX = 0.4;
+
+/**
+ * How large a part looks from a bridge, near enough level with it: the side (m) of a square of its breadth by its
+ * height. A ladder's rail is tall but thin, a cap's plate broad but flat, and neither is seen far off. `sx, sy, sz`
+ * are its scales; every primitive but the box has a radius for sx and sz, and a sphere for its height too.
+ */
+export function partSize(kind, sx, sy, sz) {
+  const breadth = Math.max(Math.abs(sx), Math.abs(sz)) * (kind === 'box' ? 1 : 2);
+  const height = Math.abs(sy) * (kind === 'ring' ? 0.11 : kind.startsWith('sph') ? 2 : 1);
+  return Math.sqrt(breadth * height);
+}
+
 /**
  * @param {object} THREE
  * @param {{chart:object}} area
@@ -283,7 +298,9 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     if (!parts.has(key)) parts.set(key, []);
     const list = parts.get(key);
     const idx = list.length;
-    list.push({ owner, local, colour: key === 'glass' ? PAINT.lanternDim : PAINT[colour] ?? PAINT.yellow });
+    const size = partSize(key.split(':')[0], sx, sy, sz);
+    list.push({ owner, local, size, colour: key === 'glass' ? PAINT.lanternDim : PAINT[colour] ?? PAINT.yellow });
+    owner.reach = Math.max(owner.reach, Math.hypot(x, y, z) + Math.max(sx, sy, sz));
     return idx;
   }
   const ratioKey = (top, bottom) => (Math.abs(top - bottom) < 1e-3 ? 'cyl' : `frustum:${(top / bottom).toFixed(2)}`);
@@ -539,7 +556,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     // where it has one (a rebasing area's, whose metres change as the frame moves).
     const id = src.src?.id ?? src.aid?.id;
     const owner = {
-      e: src.e, n: src.n, kind, src, ground, floating: kind === 'buoy', glassIndex: -1, washR: 0,
+      e: src.e, n: src.n, kind, src, ground, floating: kind === 'buoy', glassIndex: -1, washR: 0, reach: 0, shown: false, pxPerM: 0,
       baseCe: cur?.[0] ?? 0, baseCn: cur?.[1] ?? 0, leanKn: 0, leanDx: 0, leanDz: 0,
       matrix: new THREE.Matrix4(), phase: id !== undefined ? idPhase(id) : (((src.e * 0.137 + src.n * 0.071) % 7) + 7) % 7
     };
@@ -560,28 +577,45 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   for (const b of area.chart.beacons ?? []) mk(b, 'beacon', byAid.get(b));
   for (const x of lit) if (x.kind === 'light') mk(x, 'light', x);
 
-  // One instanced mesh per primitive.
+  // One instanced mesh per primitive. Each frame the parts worth drawing are laid at the front of its buffers and
+  // its count set to them: a harbour approach has thousands of parts, few of them in view and large enough to see.
   const meshes = [];
-  let glassMesh = null;
+  let glass = null;
   const world = new THREE.Matrix4(), tint = new THREE.Color();
   for (const [key, list] of parts) {
-    const mesh = new THREE.InstancedMesh(geometry(key), key === 'glass' ? glassMaterial : material, list.length);
+    const n = list.length;
+    const mesh = new THREE.InstancedMesh(geometry(key), key === 'glass' ? glassMaterial : material, n);
     mesh.name = `aids-${key}`;
     mesh.frustumCulled = false;
-    list.forEach((p, i) => {
-      mesh.setMatrixAt(i, world.multiplyMatrices(p.owner.matrix, p.local));
-      mesh.setColorAt(i, tint.setHex(p.colour));
-    });
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.visible = false;
+    mesh.count = 0;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    // Every part as built: where a fixed mark's stand, and every part's colour.
+    const fixed = new Float32Array(n * 16), colours = new Float32Array(n * 3);
+    list.forEach((p, i) => {
+      world.multiplyMatrices(p.owner.matrix, p.local).toArray(fixed, i * 16);
+      tint.setHex(p.colour).toArray(colours, i * 3);
+    });
     group.add(mesh);
-    meshes.push({ mesh, list });
-    if (key === 'glass') glassMesh = mesh;
+    const m = { mesh, list, fixed, colours, order: new Int32Array(n).fill(-1), ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }], floats: list.some((p) => p.owner.floating) };
+    meshes.push(m);
+    if (key === 'glass') glass = m;
   }
+  const copyColours = (m) => {
+    const to = m.mesh.instanceColor.array, n = m.mesh.count;
+    for (let k = 0; k < n; k++) {
+      const a = m.order[k] * 3, b = k * 3;
+      to[b] = m.colours[a]; to[b + 1] = m.colours[a + 1]; to[b + 2] = m.colours[a + 2];
+    }
+    uploadFirst(m.mesh.instanceColor, n, m.ranges[1]);
+  };
 
   // Waterline wash rings for floating buoys (Full FX only — single instanced draw call).
   const floatOwners = owners.filter((o) => o.floating && o.washR > 0);
   let washGeo = null, washMat = null, washMesh = null;
+  const washRange = { start: 0, count: 0 };
   if (!lite && floatOwners.length) {
     washGeo = new THREE.PlaneGeometry(2, 2);
     washGeo.rotateX(-Math.PI / 2);
@@ -622,6 +656,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
 
   const streakLights = lights.filter((l) => l.streakIndex === -2);
   let streakGeo = null, streakMat = null, streakMesh = null;
+  const streakRanges = [{ start: 0, count: 0 }, { start: 0, count: 0 }];
   if (streakLights.length) {
     streakGeo = new THREE.PlaneGeometry(1, 1);
     streakGeo.rotateX(-Math.PI / 2);
@@ -637,11 +672,9 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
     streakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     streakLights.forEach((l, i) => {
       l.streakIndex = i;
-      world.makeScale(0, 0, 0);
-      streakMesh.setMatrixAt(i, world);
       streakMesh.setColorAt(i, tint.setHex(0x000000));
     });
-    streakMesh.instanceColor.needsUpdate = true;
+    streakMesh.count = 0;
     group.add(streakMesh);
   }
 
@@ -651,13 +684,13 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
   const leanAxis = new THREE.Vector3(), leanQ = new THREE.Quaternion();
   const lean = buoyStreamLean(0, 0);
   const dimCol = new THREE.Color(), litCol = new THREE.Color(), reflCol = new THREE.Color(), lensTint = new THREE.Color();
-  const floatMeshes = meshes.filter((m) => m.list.some((p) => p.owner.floating));
+  const cone = createViewCone(THREE);
   return {
     group, sprites, owners, lights,
     /**
      * @param {number} t simulation time (s)
      * @param {{camera, dayMix:number, visNm:number, restricted:boolean, chop:number, frameDt:number,
-     *   lineOfSight(to:number[]):boolean, glowScale(d:number):number,
+     *   lineOfSight(to:number[]):boolean, glowScale(d:number):number, focalPx?:number,
      *   stream?:{e:number,n:number}|((e:number,n:number)=>number[]), streamScale?:number}} view
      */
     update(t, view) {
@@ -673,74 +706,84 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
       // The camera in the group's own space: a rebasing area's group is placed by the render offset
       // (js/view3d.js), and the marks' positions, ranges and bearings are the group's.
       cam.copy(view.camera.position).sub(group.position);
-      // Skip physical aid bodies (buoys/towers) when every aid is beyond visual/fog range
-      // (e.g. offshore passages like Zhoushan where charted coastal aids are 26+ km away).
-      // Lights and glow sprites below still evaluate at full geographic/luminous range.
-      const fogLimit = Number.isFinite(view.fogFar) ? view.fogFar * 1.25 : 20000;
-      const bodyLimit = Math.min(view.camera.far ?? 32000, Math.min(22000, Math.max(12000, fogLimit)));
-      const bodyLimit2 = bodyLimit * bodyLimit;
-      let anyBodyInRange = false;
+      // The marks worth drawing: not past the fog, not outside the view, and each part of one large enough to
+      // see (js/view3d.js gives the focal length in pixels, so the binoculars bring the small parts back).
+      const limit = Math.min(view.camera.far ?? 32000, 22000, Math.max(300, Number.isFinite(view.fogFar) ? view.fogFar : 22000));
+      const focalPx = view.focalPx ?? 384 / Math.tan((view.camera.fov / 2) * RAD);
+      cone.set(view.camera, limit, group.position);
+      let anyShown = false;
       for (let oi = 0; oi < owners.length; oi++) {
         const o = owners[oi];
-        const dx = -o.e - cam.x, dz = o.n - cam.z;
-        if (dx * dx + dz * dz <= bodyLimit2) { anyBodyInRange = true; break; }
-      }
-      for (let mi = 0; mi < meshes.length; mi++) meshes[mi].mesh.visible = anyBodyInRange;
-      if (washMesh) washMesh.visible = anyBodyInRange;
-      if (streakMesh) streakMesh.visible = anyBodyInRange;
-
-      if (anyBodyInRange) {
+        o.shown = cone.sees(-o.e, 0, o.n, o.reach);
+        if (!o.shown) continue;
+        anyShown = true;
+        o.pxPerM = focalPx / Math.max(1, Math.hypot(-o.e - cam.x, cam.y, o.n - cam.z) - o.reach);
         // Floating marks ride the swell and lean down-stream in a current or tidal stream.
-        for (let oi = 0; oi < owners.length; oi++) {
-          const o = owners[oi];
-          if (!o.floating) continue;
-          let ce = 0, cn = 0;
-          if (streamObj) { ce = streamObj.e ?? 0; cn = streamObj.n ?? 0; }
-          else if (streamFn) { const cur = streamFn(o.e, o.n); if (cur) { ce = cur[0]; cn = cur[1]; } }
-          else if (streamScale) { ce = o.baseCe * streamScale; cn = o.baseCn * streamScale; }
-          buoyStreamLean(ce, cn, lean);
-          o.leanKn = lean.speedKn;
-          o.leanDx = lean.dx;
-          o.leanDz = lean.dz;
-          const ph = o.phase;
-          e.set(Math.sin(t * 0.7 + ph * 1.3) * 0.05 * view.chop, 0, Math.sin(t * 0.9 + ph) * 0.06 * view.chop);
-          q.setFromEuler(e);
-          if (lean.angle > 0) {
-            leanAxis.set(lean.axisX, 0, lean.axisZ);
-            leanQ.setFromAxisAngle(leanAxis, lean.angle);
-            q.premultiply(leanQ);
-          }
-          o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3 + lean.sink, o.n), q, s.set(1, 1, 1));
+        if (!o.floating) continue;
+        let ce = 0, cn = 0;
+        if (streamObj) { ce = streamObj.e ?? 0; cn = streamObj.n ?? 0; }
+        else if (streamFn) { const cur = streamFn(o.e, o.n); if (cur) { ce = cur[0]; cn = cur[1]; } }
+        else if (streamScale) { ce = o.baseCe * streamScale; cn = o.baseCn * streamScale; }
+        buoyStreamLean(ce, cn, lean);
+        o.leanKn = lean.speedKn;
+        o.leanDx = lean.dx;
+        o.leanDz = lean.dz;
+        const ph = o.phase;
+        e.set(Math.sin(t * 0.7 + ph * 1.3) * 0.05 * view.chop, 0, Math.sin(t * 0.9 + ph) * 0.06 * view.chop);
+        q.setFromEuler(e);
+        if (lean.angle > 0) {
+          leanAxis.set(lean.axisX, 0, lean.axisZ);
+          leanQ.setFromAxisAngle(leanAxis, lean.angle);
+          q.premultiply(leanQ);
         }
-        for (let mi = 0; mi < floatMeshes.length; mi++) {
-          const { mesh, list } = floatMeshes[mi];
+        o.matrix.compose(v.set(-o.e, Math.sin(t * 1.1 + ph) * 0.35 * view.chop - 0.3 + lean.sink, o.n), q, s.set(1, 1, 1));
+      }
+      for (let mi = 0; mi < meshes.length; mi++) {
+        const m = meshes[mi], { mesh, list, order, fixed } = m, to = mesh.instanceMatrix.array;
+        let n = 0, changed = false;
+        if (anyShown) {
           for (let i = 0; i < list.length; i++) {
-            const p = list[i];
-            if (p.owner.floating) mesh.setMatrixAt(i, world.multiplyMatrices(p.owner.matrix, p.local));
+            const p = list[i], o = p.owner;
+            if (!o.shown || p.size * o.pxPerM < PART_MIN_PX) continue;
+            if (order[n] !== i) { order[n] = i; changed = true; }
+            n++;
           }
-          mesh.instanceMatrix.needsUpdate = true;
         }
-        if (washMesh) {
-          washMat.opacity = (0.14 + 0.42 * view.dayMix) * (0.72 + 0.28 * Math.min(1.4, view.chop));
-          for (let i = 0; i < floatOwners.length; i++) {
-            const o = floatOwners[i], ph = o.phase;
-            const r = o.washR * (1 + 0.07 * Math.sin(t * 1.6 + ph) * Math.min(1.4, view.chop));
-            const heave = Math.sin(t * 1.1 + ph) * 0.35 * view.chop + 0.06;
-            if (o.leanKn > 0.05) {
-              const stretch = 1 + Math.min(2.2, o.leanKn * 0.65);
-              const off = r * (stretch - 1) * 0.72;
-              e.set(0, Math.atan2(o.leanDx, o.leanDz), 0);
-              q.setFromEuler(e);
-              world.compose(v.set(-o.e + o.leanDx * off, heave, o.n + o.leanDz * off), q, s.set(r, 1, r * stretch));
-            } else {
-              e.set(0, ph + t * 0.08, 0);
-              q.setFromEuler(e);
-              world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
-            }
-            washMesh.setMatrixAt(i, world);
+        if (n !== mesh.count) { mesh.count = n; changed = true; }
+        mesh.visible = n > 0;
+        if (!n || !(changed || m.floats)) continue;
+        for (let k = 0; k < n; k++) {
+          const i = order[k], p = list[i];
+          if (p.owner.floating) world.multiplyMatrices(p.owner.matrix, p.local).toArray(to, k * 16);
+          else for (let a = i * 16, b = k * 16, end = a + 16; a < end; a++, b++) to[b] = fixed[a];
+        }
+        uploadFirst(mesh.instanceMatrix, n, m.ranges[0]);
+        if (changed && m !== glass) copyColours(m);
+      }
+      if (washMesh) {
+        let n = 0;
+        washMat.opacity = (0.14 + 0.42 * view.dayMix) * (0.72 + 0.28 * Math.min(1.4, view.chop));
+        for (let i = 0; i < floatOwners.length; i++) {
+          const o = floatOwners[i], ph = o.phase;
+          if (!o.shown || o.washR * o.pxPerM < 1) continue;
+          const r = o.washR * (1 + 0.07 * Math.sin(t * 1.6 + ph) * Math.min(1.4, view.chop));
+          const heave = Math.sin(t * 1.1 + ph) * 0.35 * view.chop + 0.06;
+          if (o.leanKn > 0.05) {
+            const stretch = 1 + Math.min(2.2, o.leanKn * 0.65);
+            const off = r * (stretch - 1) * 0.72;
+            e.set(0, Math.atan2(o.leanDx, o.leanDz), 0);
+            q.setFromEuler(e);
+            world.compose(v.set(-o.e + o.leanDx * off, heave, o.n + o.leanDz * off), q, s.set(r, 1, r * stretch));
+          } else {
+            e.set(0, ph + t * 0.08, 0);
+            q.setFromEuler(e);
+            world.compose(v.set(-o.e, heave, o.n), q, s.set(r, 1, r));
           }
-          washMesh.instanceMatrix.needsUpdate = true;
+          washMesh.setMatrixAt(n++, world);
         }
+        washMesh.count = n;
+        washMesh.visible = n > 0;
+        if (n) uploadFirst(washMesh.instanceMatrix, n, washRange);
       }
       const eye = Math.max(1, cam.y);
       const night = 1 - smooth(0.25, 0.85, view.dayMix);
@@ -754,8 +797,7 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
         losPt[0] = p.x + group.position.x; losPt[1] = p.y + group.position.y; losPt[2] = p.z + group.position.z;
         l.sight = view.lineOfSight(losPt) ? 1 : 0;
       }
-      let glassDirty = false;
-      let streakDirty = false;
+      let streaks = 0;
       for (let li = 0; li < lights.length; li++) {
         const l = lights[li];
         const p = l.sprite.position;
@@ -801,15 +843,14 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
           l.sprite.material.opacity = o;
         }
         // Brighten the physical lantern lens when the light is lit (visible up close in binoculars).
-        if (glassMesh && l.glassIndex >= 0) {
+        if (glass && l.glassIndex >= 0 && l.owner.shown) {
           const hex = GLOW[l.shown ?? l.light.colour] ?? GLOW.white;
           dimCol.setHex(0x161d24).lerp(lensTint.setHex(0x55646e), view.dayMix);
           litCol.setHex(hex);
           dimCol.lerp(litCol, 0.16 * view.dayMix);
           litCol.lerp(lensTint.setHex(0xffffff), 0.35);
           dimCol.lerp(litCol, Math.min(1, l.level * l.sight * (0.35 + 0.65 * shine)));
-          glassMesh.setColorAt(l.glassIndex, dimCol);
-          glassDirty = true;
+          dimCol.toArray(glass.colours, l.glassIndex * 3);
         }
         // Faint shimmering water reflection streak below the light at night (reduced in Lite FX).
         if (streakMesh && l.streakIndex >= 0) {
@@ -825,24 +866,23 @@ export function buildAids(THREE, area, { glowTexture, lite = false, groundAt }) 
             e.set(0, yaw, 0);
             q.setFromEuler(e);
             world.compose(v.set(p.x, yRefl, p.z), q, s.set(wid, 1, len));
-            streakMesh.setMatrixAt(l.streakIndex, world);
+            streakMesh.setMatrixAt(streaks, world);
             const shimmer = lite ? 1 : 0.86 + 0.14 * Math.sin(t * 4.4 + l.owner.phase * 3.7);
             const distFade = 1 - smooth(reflMaxD * 0.65, reflMaxD, d);
             const strength = (lite ? 0.16 : 0.28) * o * night * distFade * shimmer;
             reflCol.setHex(GLOW[l.shown ?? l.light.colour] ?? GLOW.white).multiplyScalar(strength);
-            streakMesh.setColorAt(l.streakIndex, reflCol);
-          } else {
-            world.makeScale(0, 0, 0);
-            streakMesh.setMatrixAt(l.streakIndex, world);
-            streakMesh.setColorAt(l.streakIndex, reflCol.setHex(0x000000));
+            streakMesh.setColorAt(streaks++, reflCol);
           }
-          streakDirty = true;
         }
       }
-      if (glassDirty && glassMesh) glassMesh.instanceColor.needsUpdate = true;
-      if (streakDirty && streakMesh) {
-        streakMesh.instanceMatrix.needsUpdate = true;
-        streakMesh.instanceColor.needsUpdate = true;
+      if (glass?.mesh.count) copyColours(glass);
+      if (streakMesh) {
+        streakMesh.count = streaks;
+        streakMesh.visible = streaks > 0;
+        if (streaks) {
+          uploadFirst(streakMesh.instanceMatrix, streaks, streakRanges[0]);
+          uploadFirst(streakMesh.instanceColor, streaks, streakRanges[1]);
+        }
       }
     },
     dispose() {

@@ -70,11 +70,36 @@ const T = (ms) => ms * SLOW;
 // page, and the steps that go on on the page before them stay with it.
 const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 // The 3D window's frame budget per FX tier (#159): draw calls and triangles of the whole scene, at night in the
-// Istanbul Strait (the 3D window step), about 20 % over what it draws here. A software renderer (CI's, and the
+// Istanbul Strait (the 3D window step) and in other waters, about 25 % over what it draws here. A software renderer (CI's, and the
 // local default) loads a step fewer models than a GPU: the standard set in Full, none in Lite (js/view3d.js).
 // A PR that needs more raises it and quotes tests/frame-time.mjs's numbers in its body (README → Frame time).
-const FRAME_BUDGET = { full: { calls: 350, triangles: 740000 }, lite: { calls: 90, triangles: 130000 } };
+const FRAME_BUDGET = {
+  full: { calls: 100, triangles: 650000 }, lite: { calls: 85, triangles: 110000 },
+  // Off Singapore and Dover it is the marks and the ships that count, in fog how little there is to see.
+  singapore: { calls: 90, triangles: 230000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
+};
 let group = 1;
+
+/**
+ * The whole scene's draw calls and triangles once the models are in, against its budget (#159). CI's frame
+ * times say nothing about a GPU; these do not depend on it.
+ */
+async function inBudget(page, name) {
+  const drawn = await page.evaluate(async (wait) => {
+    const v = bridge3d.view3d, models = () => JSON.stringify([v.models?.loaded, v.models?.hdLoaded]);
+    let last = models(), since = performance.now();
+    for (const t0 = performance.now(); performance.now() - since < 2000 && performance.now() - t0 < wait;) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (models() !== last) { last = models(); since = performance.now(); }
+    }
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded };
+  }, T(20000));
+  const budget = FRAME_BUDGET[name];
+  assert.ok(drawn.calls <= budget.calls && drawn.triangles <= budget.triangles,
+    `${name} draws ${drawn.calls} calls and ${drawn.triangles} triangles (${drawn.models} models), over its budget of ${budget.calls} and ${budget.triangles}`);
+  return drawn;
+}
 
 /** Waits until `fn` is true in the page, asking it again and again from here: a page too busy to run its timers still answers. */
 async function pageUntil(page, fn, timeout) {
@@ -268,21 +293,7 @@ try {
       await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
-      // The frame budget per FX tier (#159): the whole scene's draw calls and triangles once the models are in.
-      // CI's frame times say nothing about a GPU; these do not depend on it.
-      const drawn = await page.evaluate(async (wait) => {
-        const v = bridge3d.view3d, models = () => JSON.stringify([v.models?.loaded, v.models?.hdLoaded]);
-        let last = models(), since = performance.now();
-        for (const t0 = performance.now(); performance.now() - since < 2000 && performance.now() - t0 < wait;) {
-          await new Promise((r) => setTimeout(r, 250));
-          if (models() !== last) { last = models(); since = performance.now(); }
-        }
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded };
-      }, T(20000));
-      const budget = FRAME_BUDGET[lite ? 'lite' : 'full'];
-      assert.ok(drawn.calls <= budget.calls && drawn.triangles <= budget.triangles,
-        `${lite ? 'Lite' : 'Full'} draws ${drawn.calls} calls and ${drawn.triangles} triangles (${drawn.models} models), over its budget of ${budget.calls} and ${budget.triangles}`);
+      const drawn = await inBudget(page, lite ? 'lite' : 'full');
       const result = await page.evaluate(() => {
         const v = bridge3d.view3d, { THREE, scene, camera } = v.scene;
         const cabin = scene.getObjectByName('wheelhouse'), hull = scene.getObjectByName('ownship-near');
@@ -604,6 +615,15 @@ try {
   });
 
   group = 1;
+  await step('3D window: the frame budget off Singapore and Dover, and in fog', async () => {
+    for (const [name, query] of [['singapore', 'area=singapore&daylight=day'], ['dover', 'area=dover&daylight=day'], ['fog', 'area=istanbul&daylight=night&visibility=fog']]) {
+      await open(page, `${srv.url}?${query}&layout=window&ship=container&seed=4`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      await inBudget(page, name);
+    }
+  });
+
   await step('3D window: HD models in full FX; the standard set in Lite, HD in the binoculars', async () => {
     const asked = [];
     const onRequest = (r) => { const p = new URL(r.url()).pathname; if (p.endsWith('.glb')) asked.push(p); };

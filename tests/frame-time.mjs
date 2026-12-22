@@ -1,6 +1,7 @@
 // Frame-time probe (#159): run by hand on a real machine, not in CI.
 //
-//   node tests/frame-time.mjs                     the machine's GPU (Metal on a Mac), every case
+//   node tests/frame-time.mjs                     the machine's GPU (Metal on a Mac, D3D11 on Windows, else OpenGL), every case
+//   node tests/frame-time.mjs --gpu=vulkan        another of ANGLE's back ends: metal | d3d11 | gl | vulkan
 //   node tests/frame-time.mjs --gpu=swiftshader   CI's software renderer, for a reference
 //   node tests/frame-time.mjs --only=window --seconds=10 --dpr=1
 //
@@ -17,7 +18,8 @@ import os from 'node:os';
 import { serve } from './serve.mjs';
 
 const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
-const GPU = arg('gpu', 'metal');                     // metal (the machine's GPU) | swiftshader
+// The machine's GPU through ANGLE's back end for its system, or CI's software renderer (swiftshader).
+const GPU = arg('gpu', { darwin: 'metal', win32: 'd3d11' }[process.platform] ?? 'gl');
 const SECONDS = Number(arg('seconds', 20));
 const WARMUP = Number(arg('warmup', 5));
 const DPR = Number(arg('dpr', 2));                   // a laptop's Retina screen; Full renders at up to 2, Lite at 1
@@ -30,7 +32,7 @@ mkdirSync(outDir, { recursive: true });
 
 const gpuArgs = GPU === 'swiftshader'
   ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-  : ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'];
+  : [`--use-angle=${GPU}`, '--enable-gpu', '--ignore-gpu-blocklist'];
 const srv = await serve(root);
 const browser = await chromium.launch({
   executablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,

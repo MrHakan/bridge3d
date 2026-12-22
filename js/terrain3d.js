@@ -688,15 +688,15 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     return tex;
   }
 
-  let ready;
-  if (lite) {
-    ready = Promise.resolve(false);
-  } else {
+  // The atlases are fetched with the first ground they are for, not with the start page.
+  let ready = null;
+  const load = () => {
+    if (lite) return Promise.resolve(false);
     const loader = new THREE.TextureLoader();
     const loadOne = (url) => new Promise((resolve, reject) => {
       loader.load(url, resolve, undefined, reject);
     });
-    ready = Promise.all([loadOne(ALBEDO_URL), loadOne(NORMAL_URL)]).then(
+    return Promise.all([loadOne(ALBEDO_URL), loadOne(NORMAL_URL)]).then(
       ([albedo, normal]) => {
         if (disposed) {
           albedo.dispose();
@@ -713,7 +713,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
       },
       () => false
     );
-  }
+  };
 
   function applyStyle(style) {
     uniforms.uTerrainGrassLow.value.set(style.low[0], style.low[1], style.low[2]);
@@ -728,6 +728,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 
   function apply(mesh, area) {
     if (!mesh || !mesh.material) return;
+    ready ??= load();
     const style = terrainStyle(area?.id);
     applyStyle(style);
     uniforms.uTerrainHeightRange.value.set(0, style.heightScale ?? measureLandScale(mesh.geometry));
@@ -886,7 +887,7 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
     apply,
     update,
     dispose,
-    ready,
+    get ready() { return ready; },
     get loaded() { return loaded; },
     get hd() { return uniforms.uTerrainHD.value > 0.5; }
   };

@@ -107,7 +107,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.83.5';
+export const APP_VERSION = '0.84.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2224,6 +2224,9 @@ async function init3d() {
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
   app.view3d.setConsoleFeed(consoleFeed);
+  // The models are most of the site's weight: they come once somebody is choosing a run, not with the start page.
+  if (document.documentElement.dataset.used) app.view3d.preload?.();
+  else for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => app.view3d.preload?.(), { capture: true, once: true, passive: true });
   if (app.view3d.failed) { $('#window-note').hidden = false; return; }
   if (app.session) { app.view3d.setSession(app.session); app.view3d.setDaylight(document.documentElement.dataset.daylight); }
   app.view3d.setVisible(app.layout === 'bridge' || app.layout === 'window');
@@ -2298,7 +2301,7 @@ function consoleFeed() {
   // The route monitor's last reading (js/route.js), as the station's route box shows it.
   const i = app.ecdis.state.plan.info;
   return {
-    time: s.time, ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
+    time: s.time, paused: s.paused, ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
     // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js).
     rot: sen.rot, rotFs: rotScale(s.own.spec?.L), rudder: sen.rudder, helm: sen.helm, rudderMax: RUDDER_MAX, ukc: sen.ukc,

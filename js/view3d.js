@@ -19,6 +19,8 @@ import { CENTRE_FACES } from './bridge-gauges.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
+import { createInstanceCells, instancesOf } from './cull3d.js';
+import { buildOcclusionFan } from './occlusion-fan.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
 import { createDeckWash, createWeather3d, rainClouds } from './weather3d.js';
@@ -396,6 +398,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let chartBridges = null;
   let cityLights = null;
   let shore = null;
+  let woods = null;
   // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
   // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
   // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
@@ -806,12 +809,10 @@ export async function createView3d({ host, entries, lite = false, models: models
    * lantern's lens: this test does. Transparent parts such as
    * wheelhouse windows do not. The eye is fixed in the ship, so what blocks a
    * direction is cached per 1° of relative bearing and 0.5° of elevation and
-   * worked out by one ray the first time that direction is asked.
+   * worked out the first time that direction is asked (js/occlusion-fan.js).
    */
-  const ray = new THREE.Raycaster();
-  const rayHits = [];
   const rayDir = new THREE.Vector3(), eyeLocal = new THREE.Vector3(), shipTurn = new THREE.Quaternion();
-  const occlusion = { key: '', near: new Map() };
+  const occlusion = { key: '', near: new Map(), fan: null };
   const opaque = (o) => o.isMesh && o.visible && !(Array.isArray(o.material) ? o.material.every((m) => m.transparent) : o.material?.transparent);
   function ownStructureBlocks(to) {
     if (!ownVisual) return false;
@@ -827,7 +828,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     // A new visual (another ship or configuration) or another eye position starts a new cache.
     const structure = ownVisual.decked && ownVisual.near.group.visible ? ownVisual.near.group : ownVisual.built.group;
     const key = `${structure.uuid}:${Math.round(eyeLocal.x)},${Math.round(eyeLocal.y)},${Math.round(eyeLocal.z)}`;
-    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); }
+    if (key !== occlusion.key) { occlusion.key = key; occlusion.near.clear(); occlusion.fan = null; }
     holder.getWorldQuaternion(shipTurn).invert();
     const local = tmp.copy(rayDir).applyQuaternion(shipTurn);
     const az = Math.round(Math.atan2(local.x, local.z) / RAD) & 511;
@@ -835,14 +836,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     const bucket = az * 1000 + el;
     let near = occlusion.near.get(bucket);
     if (near === undefined) {
-      // The ray needs every part's world matrix as placed this frame, not as last rendered.
-      holder.updateMatrixWorld(true);
-      ray.set(camera.position, rayDir);
-      ray.near = 0.3;
-      ray.far = ownVisual.ship.spec.L * 1.2;
-      rayHits.length = 0;
-      ray.intersectObject(structure, true, rayHits);
-      near = rayHits.find((h) => opaque(h.object))?.distance ?? Infinity;
+      occlusion.fan ??= buildOcclusionFan(THREE, structure, holder, eyeLocal, opaque);
+      near = occlusion.fan.distance(local.x, local.y, local.z, 0.3, ownVisual.ship.spec.L * 1.2);
       occlusion.near.set(bucket, near);
     }
     return near < dist;
@@ -883,12 +878,23 @@ export async function createView3d({ host, entries, lite = false, models: models
         lights.push(l);
       }
       want.holder.add(group);
-      searchlight = { visual: want, group, lights, lit: -1 };
+      searchlight = { visual: want, group, lights, lit: -1, laid: false, ready: false };
+      for (const l of lights) l.visible = false;
     }
     const lit = session.vis.restricted ? 1 : 1 - smooth(0.3, 0.9, dayMix);
+    // Two lights more change every lit material's shader. They are built once ahead, in the background where the
+    // browser can, and the beams come on when they are ready: no frame waits for them at dusk.
+    if (lit > 0 && !searchlight.ready) {
+      if (!searchlight.laid) {
+        searchlight.laid = true;
+        for (const l of searchlight.lights) l.visible = true;
+        renderer.compile(scene.scene, camera);
+        for (const l of searchlight.lights) l.visible = false;
+      } else if (renderer.info.programs.every((p) => p.isReady())) { searchlight.ready = true; searchlight.lit = -1; }
+    }
     if (Math.abs(lit - searchlight.lit) > 0.01) {
       searchlight.lit = lit;
-      for (const l of searchlight.lights) { l.intensity = SEARCHLIGHT_INTENSITY * lit; l.visible = lit > 0.01; }
+      for (const l of searchlight.lights) { l.intensity = SEARCHLIGHT_INTENSITY * lit; l.visible = searchlight.ready && lit > 0.01; }
     }
   }
   // ── end Suez Canal ──
@@ -912,7 +918,12 @@ export async function createView3d({ host, entries, lite = false, models: models
       l.sight = lineOfSight(sightPoint, v.ship) ? 1 : 0;
     }
     const showShapes = day > 0.35;
+    camera.getWorldDirection(tmpDir);
     for (const v of owners) {
+      // A hull wholly in the fog (which runs with the depth into the picture) is the fog's own colour: not drawn.
+      tmp.copy(v.holder.position).sub(camera.position);
+      const clear = tmp.dot(tmpDir) - v.ship.spec.L < fogFar;
+      v.built.group.visible = clear;
       tmp.copy(camera.position);
       v.holder.worldToLocal(tmp);
       const bearing = bearingOfLocal(tmp.x, tmp.z);
@@ -925,7 +936,7 @@ export async function createView3d({ host, entries, lite = false, models: models
         l.sprite.visible = o > 0.01;
         if (l.sprite.visible) l.sprite.scale.setScalar(Math.max(l.base, glowScale(d)));
       }
-      if (v.shapes) v.shapes.visible = showShapes;
+      if (v.shapes) v.shapes.visible = showShapes && clear;
     }
     if (ownVisual) {
       const cbd = ownVisual.ship.status === 'cbd';
@@ -1518,13 +1529,15 @@ export async function createView3d({ host, entries, lite = false, models: models
       aidsOpts.restricted = session.vis.restricted;
       aidsOpts.chop = session.sea.chop;
       aidsOpts.frameDt = f.dt;
+      aidsOpts.focalPx = ((host.clientHeight || 768) * renderer.getPixelRatio()) / 2 / Math.tan((camera.fov / 2) * RAD);
       aidsOpts.unlit = session.navtex?.unlit ?? null;
       aidsOpts.streamScale = !session.own.env?.current ? 0 : session.tide ? -session.tide.stream(session.tideClock.t) : 1;
       aids.update(session.time + session.acc, aidsOpts);
     }
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
-    shore?.update(camera);
+    woods?.update(camera, session.vis.fogFar, world.group.position);
+    shore?.update(camera, session.vis.fogFar, world.group.position);
     reflectLights();
     updateWaterShips();
     weatherFrame.dt = f.dt;
@@ -1700,6 +1713,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     // ── Suez Canal: no woods on the desert ──
     if (area.scenario.noTrees) world.group.getObjectByName('trees')?.removeFromParent();
     // ── end Suez Canal ──
+    // Her trees by the kilometre: those in the view are drawn, not the whole area's (js/cull3d.js).
+    const trees = world.group.getObjectByName('trees');
+    woods = trees ? createInstanceCells(THREE, 1200) : null;
+    for (const mesh of trees?.children ?? []) if (mesh.isInstancedMesh) woods.add({ mesh, items: instancesOf(THREE, mesh) });
     terrainMat.apply(newTerrain, area);
     if (worldArea !== area) setAreaAtmosphere(area);
     else if (area.id === 'med' && syncMedOrigin(area)) {
@@ -2339,6 +2356,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       });
       return mobCinematic.play(info ?? session);
     },
+    /** Fetches the textured models ahead of the first run, once somebody is choosing one (js/main.js). */
+    preload() { models?.start(); },
     setSession(s) {
       mobCinematic?.cancel();
       lean = null;
@@ -2355,6 +2374,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       session = s;
       if (!s) { horizon.clear(); setHorizonRange(false); weather.reset(); worldRev = undefined; return; }
       if (hadOffset) worldRev = undefined;
+      models?.start();
       s.onRebase?.push(onSessionRebase);
       ensureWorld(s.area);
       ownVisual = createVisual(s.own, true);
