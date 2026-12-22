@@ -813,6 +813,9 @@ try {
   });
 
   await step('ECDIS controls: category, palette, range, pick report, settings', async () => {
+    // The ECDIS station alone: with the 3D window up, a slow runner drew a frame every 3 s and each of the
+    // step's clicks waited for one (5 min of the group's 44, twice with Firefox's run).
+    await page.click('[data-layout-btn="ecdis"]');
     const cat = page.locator('#ecdis-panel [data-act="category"]');
     // The chart opens on IMO ALL; the button cycles Base, Standard, All.
     assert.equal(await cat.textContent(), 'IMO ALL');
@@ -982,6 +985,7 @@ try {
     await page.click('#ecdis-panel [data-act="chart1Close"]');
     assert.ok(!(await page.isVisible('#ecdis-panel [data-out="chart1"]')));
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), 'chart1');
+    await page.click('[data-layout-btn="bridge"]');
   });
 
   await step('ECDIS SAR: the LKP picked on the chart, the datum and the search worked, a pattern loaded as the route', async () => {
