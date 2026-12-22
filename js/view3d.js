@@ -106,7 +106,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const glowTexture = makeGlowTexture(THREE);
   const dotTexture = makeSoftDotTexture(THREE);
   const materials = createShipMaterials(THREE);
-  const terrainMat = createTerrainMaterial(THREE, { renderer, lite: !!scene.lite });
+  const terrainMat = createTerrainMaterial(THREE, { renderer, lite: !!scene.lite, clouds: scene.clouds });
 
   // Locate colreg3d's sky, stars and water meshes/uniforms once so per-area sea/haze overrides
   // and Mediterranean far-horizon range flow in with zero draw calls or allocs.
@@ -351,12 +351,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (waterUniforms) {
       waterUniforms.uDeep.value.copy(NIGHT_ATMO.deep).lerp(dayAtmo.deep, dayMix);
       waterUniforms.uShallow.value.copy(NIGHT_ATMO.shallow).lerp(dayAtmo.shallow, dayMix);
-      waterUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
-      waterUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix);
+      scene.overcast(waterUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
+      scene.overcast(waterUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix));
     }
     if (skyUniforms) {
-      skyUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
-      skyUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix);
+      scene.overcast(skyUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
+      scene.overcast(skyUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix));
       skyUniforms.uZenith.value.copy(NIGHT_ATMO.zenith).lerp(dayAtmo.zenith, dayMix);
       if (activeAtmo.dayHaze) {
         const baseHaze = (scene.haze ?? 0) * 0.92;
@@ -364,7 +364,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       }
     }
     if (scene.scene.fog) {
-      scene.scene.fog.color.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix);
+      scene.overcast(scene.scene.fog.color.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
       renderer.setClearColor(scene.scene.fog.color, 1);
     }
   }

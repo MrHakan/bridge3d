@@ -5167,6 +5167,20 @@ try {
         assert.equal(await page.evaluate(() => bridge3d.view3d?.failed), false);
         assert.equal(await page.evaluate(() => bridge3d.session.result), null);
         await shot(page, `suez-window-${light}.png`);
+        if (light === 'day') {
+          // The clouds close over: the desert haze greys, the horizon with it, and the ground lies in the shade of the same clouds as the sea.
+          const air = () => page.evaluate(() => {
+            const { scene, clouds, renderer } = bridge3d.view3d.scene, sky = scene.children.find((o) => o.material?.uniforms?.uZenith).material.uniforms;
+            const tint = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), ground = scene.getObjectByName('terrain');
+            return { cloud: clouds.uCloud.value, fog: tint(scene.fog.color), horizon: tint(sky.uHorizon.value), shared: renderer.properties.get(ground.material).uniforms?.uHeaps === clouds.uHeaps };
+          });
+          const fair = await air(), n = await page.evaluate(() => { bridge3d.session.setWeather({ sea: 'high' }, { quiet: true }); return bridge3d.view3d.renders; });
+          await page.waitForFunction((r) => bridge3d.view3d.renders > r + 2, n, { timeout: T(20000) });
+          const grey = await air();
+          assert.ok(fair.shared && fair.cloud < 0.6 && grey.cloud === 1, JSON.stringify([fair, grey]));
+          assert.ok(grey.fog < fair.fog * 0.6 && grey.horizon < fair.horizon * 0.6, `greyer under an overcast: ${JSON.stringify([fair, grey])}`);
+          await shot(page, 'suez-window-overcast.png');
+        }
       }
       // The ECDIS in the canal north of the bridge: the canal's banks, its aids and the bridge's clearance.
       await page.evaluate(() => document.activeElement?.blur());
