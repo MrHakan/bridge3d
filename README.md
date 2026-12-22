@@ -113,6 +113,9 @@ Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the sh
 through its windows, round as she turns and up the after bulkhead as it sets; by night the displays light what stands
 before them and a red lamp the chart table, where the chart of the area lies.
 Steel, wood, leather, rubber and the deck's covering are worked out in the shader, with the windows mirrored in what shines.
+The ships are painted steel to the light (`js/ship-light.js`): plates and their welds, rust run down from the scuppers, a wet
+band at the waterline, the horizon mirrored in a glossy side. By night some of their windows are lit, a passenger ship's most of
+all; those that look forward and the bridge are dark, for the lookout.
 Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
 ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
 its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full

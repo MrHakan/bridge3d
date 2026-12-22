@@ -1322,7 +1322,8 @@ export const NEAR_DECKS = new Set([
 ]);
 
 /** Build the lookout's hull and opaque light occluders, merged by material. */
-export function buildOwnShip(THREE, spec, mounts, lite) {
+/** `shipLight` (js/ship-light.js), if any, gives her deck its paint and its light. */
+export function buildOwnShip(THREE, spec, mounts, lite, shipLight = null) {
   const group = new THREE.Group();
   group.name = 'ownship-near';
   const b = createPartBuilder(THREE);
@@ -1360,6 +1361,8 @@ export function buildOwnShip(THREE, spec, mounts, lite) {
   // diffuse paint to black, especially after the corrugation map.
   enamel.toneMapped = false;
   if (freight) freight.toneMapped = false;
+  shipLight?.patch(enamel, 'deck');
+  if (freight) shipLight?.patch(freight, 'box');
   const moon = new THREE.Color(0x9daecc), sun = new THREE.Color(1.36, 1.36, 1.36);
   return {
     group, deck,
