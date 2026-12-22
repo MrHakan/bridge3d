@@ -4228,9 +4228,16 @@ try {
     await page.evaluate(() => { bridge3d.session.paused = true; if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
     /** The light, once it has settled for the run's time `t` (s). */
     const lightAt = async (t) => {
-      const n = await page.evaluate((at) => { bridge3d.session.time = at; return bridge3d.view3d.renders; }, t);
-      await page.waitForTimeout(T(700));
-      await page.waitForFunction((r) => bridge3d.view3d.renders > r + 3, n, { timeout: T(20000) });
+      await page.evaluate((at) => { bridge3d.session.time = at; window.__light = { renders: bridge3d.view3d.renders + 2, mix: null, still: 0 }; }, t);
+      // The light eases a step a frame, and a slow runner draws few: wait until it stands still over three of them.
+      await page.waitForFunction(() => {
+        const L = window.__light, { renders, scene } = bridge3d.view3d;
+        if (renders <= L.renders) return false;
+        L.renders = renders;
+        L.still = scene.dayMix === L.mix ? L.still + 1 : 0;
+        L.mix = scene.dayMix;
+        return L.still >= 3;
+      }, null, { timeout: T(30000), polling: 50 });
       return page.evaluate(() => {
         const { scene, dayMix, dusk } = bridge3d.view3d.scene, sky = scene.children.find((o) => o.material?.uniforms?.uZenith).material.uniforms, L = sky.uSunDir.value;
         const own = scene.children.find((o) => o.isDirectionalLight);
