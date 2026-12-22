@@ -1315,6 +1315,15 @@ export async function createView3d({ host, entries, lite = false, models: models
   let mobCinematic = null;
   /** The id of the ship the instructor sees from (her traffic's), or null: own ship's bridge. */
   let watched = null;
+  /** A search and rescue drill's rescue boat as the man overboard visual takes it: no person in the sea of its own. */
+  const sarView = { state: 'overboard', side: 1, person: { inBoat: false }, lifebuoy: null, fallTime: null, boat: null, seated: null };
+  function sarBoatView(d) {
+    sarView.boat = d.boat;
+    sarView.side = d.boat.side;
+    sarView.person.inBoat = d.boat.aboard > 0;
+    sarView.seated = d.sc.persons > 1 ? d.boat.aboard : null;
+    return sarView;
+  }
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
@@ -1387,7 +1396,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     // A chart drawn again in a new frame (or with tiles come): its ground and aids with it.
     if (worldRev !== worldRevOf(session.area)) ensureWorld(session.area, f.elapsed);
     // Built at the first fall (or cinematic); until then a run without a drill pays nothing for it.
-    if (session.mob && (session.mob.state !== 'idle' || mobVisual || mobCinematic?.override)) {
+    // The same boat goes to what a search and rescue drill found (js/sar-drill.js `boat`).
+    const sarBoat = session.mob?.state === 'idle' && session.sarDrill?.boat && session.sarDrill.boat.state !== 'stowed' ? sarBoatView(session.sarDrill) : null;
+    if (session.mob && (session.mob.state !== 'idle' || sarBoat || mobVisual || mobCinematic?.override)) {
       mobVisual ??= createMobVisual(THREE, root);
       const sp = session.own.spec;
       mobOpts.chop = session.sea.chop;
@@ -1406,7 +1417,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.cinematic = mobCinematic?.override ?? null;
       mobOpts.offsetE = renderOffset.e;
       mobOpts.offsetN = renderOffset.n;
-      mobVisual.update(session.mob, session.time + session.acc, mobOpts);
+      mobVisual.update(sarBoat ?? session.mob, session.time + session.acc, mobOpts);
     }
     // The pilot drill: the ladder the bridge rigged, and the pilot on the boat or on the ladder.
     const pd = session.pilot;

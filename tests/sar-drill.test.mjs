@@ -110,3 +110,45 @@ test('SAR drill: a person in the water at night, no radar echo; called off after
   const cov = d.coverage();
   assert.ok(cov && cov.pod > 0 && cov.pod < 1, JSON.stringify(cov));
 });
+
+test('SAR drill: the rescue boat goes out within a mile at 5 kn or less, takes the four off the raft and brings them home', () => {
+  const { own, d } = make('raft', { current: null, wind: { windKn: 10, windFrom: 0, visNm: 10, day: true } });
+  let t = 0, res = null;
+  const run = (s, until = () => false) => { for (let k = 0; k < s && !res && !until(); k++) res = d.step(1, ++t); };
+  run(30);
+  assert.match(d.launch(t, 0), /Nothing sighted yet/);
+  own.speed = 0;
+  Object.assign(own, { e: d.object.e - 1.5 * NM, n: d.object.n, heading: 0 });
+  d.firstDetection = d.detected.eye = { t, sensor: 'eye', rangeNm: 1.5 };
+  assert.match(d.launch(t, 0), /Too far for the rescue boat: 1\.5 NM/);
+  own.e = d.object.e - 0.3 * NM;
+  assert.match(d.launch(t, 7), /Too fast to launch: 7\.0 kn/);
+  assert.equal(d.launch(t, 3), null);
+  assert.equal(d.boat.side, 1, 'the raft is to starboard');
+  assert.match(d.launch(t, 0), /already away/);
+  // Rung ahead after the order: it holds on the falls until the way is off.
+  own.speed = 7 * KN;
+  run(70);
+  assert.equal(d.boat.state, 'lowering');
+  assert.match(d.boatStatus(t), /holding on the falls/);
+  own.speed = 0;
+  run(2);
+  assert.equal(d.boat.state, 'out');
+  run(1200, () => d.boat.state === 'pickup');
+  assert.equal(d.boat.state, 'pickup');
+  run(60);
+  assert.equal(d.boat.aboard, 2);
+  assert.match(d.boatStatus(t), /2 of 4 persons in the boat/);
+  run(50);
+  assert.equal(d.boat.state, 'returning');
+  assert.equal(d.flotsam()[0]?.empty, true, 'the raft drifts on, empty');
+  run(2400);
+  assert.equal(res?.kind, 'success', d.boat.state);
+  assert.match(res.text, /All 4 persons from the liferaft recovered by the rescue boat/);
+  assert.match(sarRows(d, { over: true }).find((r) => r.id === 'sar-recovered').value, /by the rescue boat/);
+});
+
+test('SAR drill: the rescue boat is a logged order, so a rewound run launches it again', async () => {
+  const { INPUT_CALLS } = await import('../js/rewind.js');
+  assert.deepEqual(INPUT_CALLS.sarDrill, ['launch']);
+});

@@ -68,6 +68,28 @@ const ANDERSON_QUIET_S = 15;
 
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+/** Where her rescue boat hangs: abreast of midships, 2 m off her side (+1 starboard, −1 port). */
+export function davitAt(own, side) {
+  const h = own.heading * RAD, off = side * (own.spec.B / 2 + 2);
+  return { e: own.e + Math.cos(h) * off, n: own.n - Math.sin(h) * off };
+}
+
+/**
+ * One step of a rescue boat `b` {e, n, heading, speed} towards `target`: it steers for it, slowing in the
+ * last boat length, and the current carries it too. Coming `home` to a ship with way on it keeps up with
+ * her: never slower than she is, plus a margin.
+ */
+export function runBoat(b, target, own, dt, env = {}, home = false) {
+  const de = target.e - b.e, dn = target.n - b.n;
+  const want = norm360(Math.atan2(de, dn) / RAD);
+  b.heading = norm360(b.heading + Math.max(-25 * dt, Math.min(25 * dt, angleDelta(b.heading, want))));
+  const least = home ? Math.max(0.5, Math.abs(own.speed) + 0.5) : 0.5;
+  b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(least, Math.hypot(de, dn) / 8));
+  const [ce, cn] = env.current?.(b.e, b.n) ?? [0, 0];
+  b.e += (Math.sin(b.heading * RAD) * b.speed + ce) * dt;
+  b.n += (Math.cos(b.heading * RAD) * b.speed + cn) * dt;
+}
+
 /**
  * Which recovery turn a heading trace shows.
  * @param {{t:number, heading:number, rudder:number}[]} trace from the report on
@@ -275,8 +297,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
   // its speed through the water, then back to the ship's side.
   function stepBoat(dt, time, env) {
     const b = m.boat, p = m.person;
-    const h = own.heading * RAD, side = b.side ?? m.side;
-    const davit = { e: own.e + Math.cos(h) * side * (own.spec.B / 2 + 2), n: own.n - Math.sin(h) * side * (own.spec.B / 2 + 2) };
+    const davit = davitAt(own, b.side ?? m.side);
     if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
       b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed;
       if (b.state === 'lowering' && time >= b.launchAt) {
@@ -307,15 +328,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       else { b.state = 'hoisting'; b.at = time + MOB_GUIDE.hoistS; record?.event(time, 'note', 'Rescue boat alongside: hooking on.'); }
       return;
     }
-    // Steer for the target, slowing in the last boat length; the current carries the boat too. Coming
-    // back to a ship with way on, the boat keeps up with her: never slower than she is, plus a margin.
-    const want = norm360(Math.atan2(de, dn) / RAD);
-    b.heading = norm360(b.heading + Math.max(-25 * dt, Math.min(25 * dt, angleDelta(b.heading, want))));
-    const least = b.state === 'returning' ? Math.max(0.5, Math.abs(own.speed) + 0.5) : 0.5;
-    b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(least, d / 8));
-    const [ce, cn] = env.current?.(b.e, b.n) ?? [0, 0];
-    b.e += (Math.sin(b.heading * RAD) * b.speed + ce) * dt;
-    b.n += (Math.cos(b.heading * RAD) * b.speed + cn) * dt;
+    runBoat(b, target, own, dt, env, b.state === 'returning');
     if (b.state === 'returning') { p.e = b.e; p.n = b.n; }
   }
 

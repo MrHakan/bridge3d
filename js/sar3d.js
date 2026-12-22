@@ -429,7 +429,8 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       const starts = solo ?? o, net = s.options?.net;
       t += net?.hostOffset ?? net?.t0 ?? 0;
       const wind = (s.own.env?.windFrom ?? 0) * RAD, speed = (s.sea.windKn ?? s.own.env?.windKn ?? 0) * KN;
-      const smoke = smokeAge(t - starts.smokeAt, seed), hand = handAge(t - starts.handAt, seed);
+      // Nobody left in it to burn one (the rescue boat has them).
+      const smoke = o.empty ? -1 : smokeAge(t - starts.smokeAt, seed), hand = o.empty ? -1 : handAge(t - starts.handAt, seed);
       if (!lit && smoke >= 0 && fog > 0) {
         // East is -X, north is +Z. Float the can two metres downwind, clear of the tubes.
         const cx = x + Math.sin(wind) * 2.2, cz = z - Math.cos(wind) * 2.2;
@@ -450,7 +451,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
         }
       }
       const since = t - (starts.rocketAt ?? Infinity);
-      const height = lit && distance <= 3 * NM ? rocketHeight(since, seed) : 0;
+      const height = !o.empty && lit && distance <= 3 * NM ? rocketHeight(since, seed) : 0;
       const burning = height > 0 && fog > 0;
       flame.visible = core.visible = burning;
       for (let i = 0; i < trail.length; i++) trail[i].visible = burning;

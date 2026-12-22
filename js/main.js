@@ -752,17 +752,31 @@ function mobMark() {
 function launchBoat() {
   const s = app.session;
   if (!s || s.result) return;
-  const why = s.mob.launch(s.time, s.sensors().stw);
+  // To the person in the water, or to what a search and rescue drill found.
+  const why = s.mob.state === 'idle' && s.sarDrill.state !== 'off' ? s.sarDrill.launch(s.time, s.sensors().stw) : s.mob.launch(s.time, s.sensors().stw);
   if (why) status(`${why}.`, 'warning');
   readoutClock = 0;
 }
 
-/** The man overboard panel: shown from the fall, with the MOB mark and the boat's state. */
+/**
+ * The man overboard panel: shown from the fall, with the MOB mark and the boat's state. In a search and
+ * rescue drill it is the rescue boat's, from the first sight of what she looks for.
+ */
 function paintMob(s) {
-  const m = s.mob, blk = readout('mob-block');
-  if (blk.hidden !== (m.state === 'idle')) blk.hidden = m.state === 'idle';
-  if (m.state === 'idle') return;
+  const m = s.mob, blk = readout('mob-block'), sar = m.state === 'idle' && s.sarDrill.firstDetection ? s.sarDrill : null;
+  const hide = m.state === 'idle' && !sar;
+  if (blk.hidden !== hide) blk.hidden = hide;
+  if (hide) return;
   const put = (id, text) => { const el = readout(id); if (el.textContent !== text) el.textContent = text; };
+  put('mob-title', sar ? 'Rescue boat' : 'Man overboard');
+  if (blk.hasAttribute('data-sar') !== !!sar) blk.toggleAttribute('data-sar', !!sar);
+  if (sar) {
+    put('mob-side', sar.boat.state === 'stowed' ? '' : sar.boat.side > 0 ? 'Starboard' : 'Port');
+    put('mob-status', sar.boatStatus(s.time));
+    const go = readout('btn-boat'), no = sar.launchBlocked(s.sensors().stw) !== null;
+    if (go.disabled !== no) go.disabled = no;
+    return;
+  }
   put('mob-side', m.side > 0 ? 'Starboard' : 'Port');
   put('mob-status', m.status(s.time));
   const mark = readout('btn-mob');
@@ -1014,7 +1028,7 @@ function coach(s, list) {
     cyclone: s.cyclone,
     time: s.time, sensors: s.sensors(), alerts: list, options: s.options, vis: s.vis,
     ttCount: s.tt.tracks.length, ukc: s.ukc, keyFor, fog: s.fog, mob: s.mob, berthing: s.berthing, anchors: s.anchors, anchorBerth: s.anchorBerth,
-    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot
+    fleetAhead: s.fleetRules?.ahead ?? null, bank: s.bank?.state, pilot: s.pilot, sarDrill: s.sarDrill
   });
   if (!hint) return;
   $('#coach-text').textContent = hint.text;
