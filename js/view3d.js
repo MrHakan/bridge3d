@@ -22,6 +22,7 @@ import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 import { buildOcclusionFan } from './occlusion-fan.js';
 import { lightAt, sunUp } from './daylight.js';
+import { createShipLight } from './ship-light.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { buildCover, coverTexture } from './cover3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
@@ -387,13 +388,16 @@ export async function createView3d({ host, entries, lite = false, models: models
   let shore = null;
   let woods = null;
   let cover = null;
+  // What the ships are made of and their light (js/ship-light.js), in the sky's own colours.
+  const shipLight = createShipLight(THREE, { horizon: skyUniforms?.uHorizon.value, zenith: skyUniforms?.uZenith.value, lite: !!scene.lite });
+  shipLight.patch(materials.paint);
   // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
   // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
   // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
   // sets it.
   const modelTier = ['hd', 'std', 'none'].includes(modelsWanted) ? modelsWanted
     : softwareRenderer(renderer) ? (scene.lite ? 'none' : 'std') : (scene.lite ? 'std' : 'hd');
-  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd' });
+  const models = modelTier === 'none' ? null : createModels(THREE, { hd: modelTier === 'hd', shipLight });
   models?.ready.then(() => {
     if (!models.size) return;
     for (const v of visuals.values()) fitModel(v);
@@ -602,7 +606,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       // Keep the original exterior for the recovery camera. The cabin is a sibling
       // of the near hull, never a child of the light-occluding geometry.
       v.decked = NEAR_DECKS.has(ship.spec.type);
-      v.near = v.decked ? buildOwnShip(THREE, ship.spec, built.mounts, scene.lite)
+      v.near = v.decked ? buildOwnShip(THREE, ship.spec, built.mounts, scene.lite, shipLight)
         : { group: new THREE.Group(), setDaylight() {}, dispose() { this.group.removeFromParent(); } };
       v.cabin = buildWheelhouse(THREE, ship.spec, built.mounts.eye, scene.lite, session?.area?.chart ?? null);
       if (v.near.deck) v.wash = createDeckWash(THREE, v.near, ship.spec, scene.lite);
@@ -1344,6 +1348,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const dayMix = scene.dayMix ?? 0;
     renderer.toneMappingExposure = 1.06 - 0.12 * dayMix;
     materials.setDaylight(dayMix);
+    shipLight.update(dayMix, f.elapsed);
     mark++;
     for (const s of session.traffic.ships) {
       if (s.alive === false) continue;

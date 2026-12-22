@@ -20,7 +20,7 @@ const release = (m) => {
 };
 
 /** Loads the manifest and its files; `get(key)` is null until (and unless) that model is in. */
-export function createModels(THREE, { hd = false } = {}) {
+export function createModels(THREE, { hd = false, shipLight = null } = {}) {
   const library = new Map();
   const hdFiles = new Map(); // Lite FX: key -> { promise, value, users, used }
   let entries = [];
@@ -48,6 +48,7 @@ export function createModels(THREE, { hd = false } = {}) {
     // plaster would turn black. A little metal keeps the highlights.
     const material = mesh.material;
     material.metalness = Math.min(material.metalness, 0.12);
+    if (entry.group === 'ships') shipLight?.patch(material, 'hull', entry);
     return { ...entry, geometry, material, hd: hd && !!entry.hd };
   }
 
@@ -59,7 +60,7 @@ export function createModels(THREE, { hd = false } = {}) {
     for (const r of loaded) {
       if (r.status !== 'fulfilled') continue;
       if (disposed) { release(r.value); continue; }
-      r.value.gear = deckGear(THREE, r.value);
+      r.value.gear = deckGear(THREE, r.value, shipLight);
       library.set(r.value.key, r.value);
     }
     return library.size;
@@ -167,7 +168,7 @@ export function shipMesh(THREE, model, spec) {
  * entire superstructure: the profile is the hull's top and the gear is everything above it (a
  * tanker's `deck.cargo` is its cargo deck, `deck.house` the accommodation aft).
  */
-export function deckGear(THREE, model) {
+export function deckGear(THREE, model, shipLight = null) {
   const deck = model.deck;
   const build = deck?.profile?.length && DECKS[deck.gear];
   if (!build) return null;
@@ -229,6 +230,10 @@ export function deckGear(THREE, model) {
     materials.push(maps[kind]
       ? new THREE.MeshStandardMaterial({ vertexColors: kind === 'box', map: maps[kind](THREE), roughness: 0.8, metalness: 0.05 })
       : new THREE.MeshStandardMaterial({ color: colors[kind], roughness: kind === 'red' ? 0.55 : 0.7, metalness: 0.08 }));
+  }
+  if (shipLight) {
+    const kinds = Object.keys(parts).filter((k) => parts[k].length);
+    materials.forEach((m, i) => shipLight.patch(m, ['house', 'balcony', 'glass', 'box'].includes(kinds[i]) ? kinds[i] : 'plain', model));
   }
   return { geometries, materials };
 }
