@@ -158,3 +158,39 @@ test('lamp3d: the light snaps on and off inside 60 ms; seen from in its beam and
   assert.equal(remoteLampBrightness({ ...at, aim: 0 }), 0);
   assert.equal(remoteLampBrightness({ ...at, aim: 180, visM: 500 }), 0, 'beyond the visibility');
 });
+
+test('the all-round light at the mast: seen from every side, 5 NM at night (Annex I/12) and 1 NM by day', () => {
+  const NM = 1852, lamp = { e: 0, n: 0, aim: 0, mast: true };
+  for (const brg of [0, 90, 180, 270]) {
+    const at = (nm) => ({ e: Math.sin(brg * Math.PI / 180) * nm * NM, n: Math.cos(brg * Math.PI / 180) * nm * NM });
+    assert.equal(lampSeen(lamp, at(3), { day: 0 }), 1, `${brg}° at night`);
+    assert.equal(lampSeen(lamp, at(5.1), { day: 0 }), 0);
+    assert.ok(lampSeen(lamp, at(0.7), { day: 1 }) > 0.9, `${brg}° by day`);
+    assert.equal(lampSeen(lamp, at(1.1), { day: 1 }), 0);
+  }
+  assert.equal(lampSeen(lamp, { e: 0, n: 900 }, { day: 0, visM: 800 }), 0, 'no further than the visibility');
+});
+
+test('lamps: keyed at the mast by default, its edge says so, and a ship well off the aim reads it', () => {
+  const L = createLamps(), read = [];
+  assert.equal(L.key(true, 1, 90).mast, true);
+  L.key(false, 1.2);
+  L.own.mast = false;
+  assert.equal(L.key(true, 2, 90).mast, false);
+  // Aimed east, she being to the south: only the all-round light is seen.
+  const seen = createLamps({ onRead: (r) => read.push(r) }), ship = { id: -11, e: 0, n: 1500 };
+  for (const [a, b] of keyText('AA', 0.2)) {
+    seen.remote(ship, { on: true, w: (10 + a) * 1000, a: 90, mast: true }, 10 + a);
+    seen.remote(ship, { on: false, w: (10 + b) * 1000, a: 90, mast: true }, 10 + b);
+  }
+  for (let now = 10; now < 25; now += 0.05) seen.step(now, { own: { e: 0, n: 0 }, day: 0 });
+  assert.deepEqual(read.map((r) => r.text), ['AA']);
+});
+
+test('lamp3d: the all-round light stands over the higher of her masts', async () => {
+  const { mastLampLocal, remoteLampBrightness, MAST_LAMP_ABOVE_M } = await import('../js/lamp3d.js');
+  assert.deepEqual(mastLampLocal({ mastheadFwd: [0, 20, 60], mastheadAft: [0, 32, -50] }), [0, 32 + MAST_LAMP_ABOVE_M, -50]);
+  assert.deepEqual(mastLampLocal({ mastheadFwd: [0, 9, 2], mastheadAft: null }), [0, 9 + MAST_LAMP_ABOVE_M, 2]);
+  assert.equal(mastLampLocal({}), null);
+  assert.equal(remoteLampBrightness({ lampX: 0, lampZ: 1000, camX: 0, camZ: 0, day: 0, aim: 0, mast: true }), 1);
+});

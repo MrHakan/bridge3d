@@ -562,6 +562,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   app.ladderSide = null; app.ladderKey = null;
   lampKey(false);
   app.lamps = createLamps({ onRead: lampRead });
+  lampKind(true);
   // The 3D view shows the lamps from the session's (js/view3d.js).
   session.lamps = app.lamps;
   app.spoken = 0;
@@ -1470,6 +1471,7 @@ function bindConning() {
   });
   bindSignals();   // js/signals-panel.js
   // The signal lamp: lit while the button is held.
+  $('#btn-lamp-kind').addEventListener('click', () => lampKind(!app.lamps?.own.mast));
   const lampBtn = $('#btn-lamp');
   lampBtn.addEventListener('pointerdown', (ev) => { if (ev.button === 0) { lampBtn.setPointerCapture?.(ev.pointerId); lampKey(true); } });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) lampBtn.addEventListener(t, () => lampKey(false));
@@ -1594,6 +1596,19 @@ function lampAim() {
   return norm360(s.own.heading + (v && !v.failed ? v.look.yaw : 0));
 }
 
+/** Which lamp she keys: the all-round light at her main mast, or the daylight signalling lamp aimed by hand. */
+function lampKind(mast) {
+  const lamps = app.lamps, btn = $('#btn-lamp-kind');
+  if (!lamps) return;
+  lampKey(false);
+  lamps.own.mast = !!mast;
+  btn.textContent = mast ? 'MAST' : 'AIMED';
+  btn.title = mast
+    ? 'The all-round light at the main mast, seen from every side. Press for the daylight signalling lamp, aimed where the bridge looks.'
+    : 'The daylight signalling lamp, aimed where the bridge looks: further by day, seen in its beam only. Press for the all-round light at the main mast.';
+  btn.setAttribute('aria-label', mast ? 'Signal lamp: all-round light at the mast' : 'Signal lamp: daylight signalling lamp, aimed where the bridge looks');
+}
+
 /** Her lamp keyed on or off (the key or the button held): to the other bridges in multiplayer. */
 function lampKey(on) {
   const s = app.session, lamps = app.lamps;
@@ -1626,21 +1641,27 @@ function lampRead(r) {
   if (r.kind === 'seen') status(line);
 }
 
-/** A ship of the traffic in her lamp's beam answers a call for her name, a few seconds on, with her own. */
+/**
+ * A ship of the traffic that sees her lamp answers a call for her name, a few seconds on, with her own: the
+ * nearest in the aimed lamp's beam; of those the all-round light reaches, the one the bridge looks at.
+ */
 function lampAnswer(s) {
   const lamps = app.lamps, own = s.own;
-  const lamp = { e: own.e, n: own.n, aim: lamps.own.aim };
+  const lamp = { e: own.e, n: own.n, aim: lamps.own.aim, mast: lamps.own.mast };
   const ctx = { day: lightsLit(s.options.daylight) ? 0 : 1, visM: (s.vis?.nm ?? 15) * 1852 };
   let best = null, bestD = Infinity;
   for (const t of s.traffic.ships) {
     if (t.alive === false || t.seat !== undefined || !t.spec?.name) continue;
     if (lampSeen(lamp, t, ctx) < 0.3) continue;
-    const d = Math.hypot(t.e - own.e, t.n - own.n);
+    const m = Math.hypot(t.e - own.e, t.n - own.n);
+    const off = Math.abs(((Math.atan2(t.e - own.e, t.n - own.n) * 180 / Math.PI - lamp.aim + 540) % 360) - 180);
+    // By how far off where the bridge looks, in 5° steps, and the nearer of two alike.
+    const d = lamp.mast ? Math.floor(off / 5) * 1e6 + m : m;
     if (d < bestD) { best = t; bestD = d; }
   }
   if (!best) return;
   const aim = norm360(Math.atan2(own.e - best.e, own.n - best.n) * 180 / Math.PI);
-  lamps.play(best, `DE ${best.spec.name}`, performance.now() / 1000 + 4, aim);
+  lamps.play(best, `DE ${best.spec.name}`, performance.now() / 1000 + 4, lamp.mast ? null : aim);
 }
 
 function takeBearing() {
@@ -1711,7 +1732,7 @@ function keyHints() {
     ['[data-fog="anchor"]', () => `At anchor: ${programmeWords(PROGRAMMES.anchor)}. ${keysIn('fogProgramme')} steps the programme.`],
     ['#btn-whistle', () => `Whistle: one prolonged blast (${keysIn('whistle')}; Shift for one short blast)`],
     ['#btn-short', () => `Whistle: one short blast (Shift+${keysIn('whistle')})`],
-    ['#btn-lamp', () => `Signal lamp: hold to key it in Morse (${keysIn('lamp')}), aimed where the bridge looks`],
+    ['#btn-lamp', () => `Signal lamp: hold to key it in Morse (${keysIn('lamp')})`],
   ].map(([sel, f]) => [document.querySelector(sel), f]).filter(([el]) => el);
   for (const [el, f] of keyTitled) el.title = f();
   $('#helm-hint').textContent = `${keysIn('port')} / ${keysIn('stbd')}: 5° (Shift 1°) · ${keysIn('midships')} midships · ${keysIn('help')} keys`;

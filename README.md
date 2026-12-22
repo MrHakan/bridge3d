@@ -353,17 +353,21 @@ bell's 0.4 nm, Slow ahead within 3 minutes, stopping within the visibility, the
 
 ## Signal lamp
 
-The daylight signalling lamp (SOLAS V/19, IMO MSC.95(72)): hold **Y** or the
-**LAMP** button on the conning panel to key it, in Morse. It is aimed where the
-bridge looks (the 3D view's direction; ahead without it) and seen in its beam
-(half as bright 4.5° off its axis, a tenth 7° off: the widest the standard
-allows), at least 2 nm by day and 6 nm at night, no further than the visibility. Held over 4 s it is a light
-to attract attention (Rule 36).
+Hold **Y** or the **LAMP** button on the conning panel to key a light in Morse. The button under it
+chooses which:
+
+- **MAST** (the default): the all-round white light at the truck of the main mast, seen from every side,
+  5 nm at night (as the manoeuvring light, COLREG Annex I/12) and 1 nm by day (the exercise's figure).
+- **AIMED**: the daylight signalling lamp (SOLAS V/19, IMO MSC.95(72)), aimed where the bridge looks (the
+  3D view's direction; ahead without it) and seen in its beam (half as bright 4.5° off its axis, a tenth
+  7° off: the widest the standard allows), at least 2 nm by day and 6 nm at night.
+
+Neither is seen further than the visibility. Held over 4 s it is a light to attract attention (Rule 36).
 
 What she keyed is read back under the panel at her own speed (a dot one unit,
 a dash three); what she sees of another ship's lamp is read the same way, with
-its bearing, and both go in the record. Call **AA** (or WHAT SHIP) at a ship of
-the traffic in the beam and she answers with **DE** and her name. In a
+its bearing, and both go in the record. Call **AA** (or WHAT SHIP): the ship of
+the traffic the bridge looks at, or the nearest in the aimed lamp's beam, answers with **DE** and her name. In a
 multiplayer exercise every bridge sees the others' lamps as they are keyed:
 a way to say who is who without the radio.
 

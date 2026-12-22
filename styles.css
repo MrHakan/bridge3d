@@ -2310,7 +2310,9 @@ html[data-daylight="night"] .radar-ctl button[data-radar="auto"][aria-pressed="t
 .fog-prog .whistle { grid-column: span 2; }
 .fog-prog .lamp[data-lit] { background: #e8dca8; color: #111214; border-color: #e8dca8; }
 html[data-daylight="night"] .fog-prog .lamp[data-lit] { background: #8a6a2e; color: #140f06; border-color: #a07a34; }
-.lamp-rx { grid-area: lamp; margin: 0; font-size: 10px; line-height: 1.25; color: var(--muted, inherit); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lamp-row { grid-area: lamp; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lamp-kind { flex: none; padding: 1px 6px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.3; }
+.lamp-rx { flex: 1 1 0; min-width: 0; margin: 0; font-size: 10px; line-height: 1.25; color: var(--muted, inherit); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lamp-rx[data-kind="seen"] { color: var(--accent); }
 .fog-prog .whistle[data-sounding] { background: var(--caution); color: #1a1500; border-color: var(--caution); }
 .srx-age { color: var(--muted); opacity: 0.75; white-space: nowrap; }

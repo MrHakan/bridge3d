@@ -371,7 +371,7 @@
           <button type="button" data-fog="anchor" aria-pressed="false" title="At anchor: the bell rung rapidly (then the gong aft, 100 m or more), Rule 35(g); sounded every 50 s, the exercise's guide within Rule 35(g)'s 1 minute. F steps the programme.">ANCH</button>
           <button type="button" id="btn-whistle" class="whistle" title="Whistle: one prolonged blast (G; Shift for one short blast)">WHISTLE</button>
           <button type="button" id="btn-short" class="whistle-short" title="Whistle: one short blast (Shift+G)" aria-label="Whistle: one short blast">•</button>
-          <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y), aimed where the bridge looks">LAMP</button>
+          <button type="button" id="btn-lamp" class="lamp" title="Signal lamp: hold to key it in Morse (Y)">LAMP</button>
           <!-- Manoeuvring and warning signals (js/signals.js): a Rule 34 signal on the whistle, and her manoeuvring light with it. -->
           <select id="whistle-sig" class="whistle-sig" aria-label="Sound a whistle signal (Rule 34)" title="Sound a whistle signal: Rule 34's manoeuvring and warning signals, vessels in sight of one another">
             <option value="">SIGNAL…</option>
@@ -386,7 +386,10 @@
           </select>
           <button type="button" id="btn-mlight" class="mlight" aria-pressed="false" title="Manoeuvring light: flash it with the whistle's one, two and three short blasts and the doubt signal (Rule 34(b))">M.LT</button>
         </div>
-        <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
+        <div class="lamp-row">
+          <p id="lamp-rx" class="lamp-rx" role="status" aria-live="polite">Lamp: nothing seen</p>
+          <button type="button" id="btn-lamp-kind" class="lamp-kind">MAST</button>
+        </div>
         <div id="sound-rx" class="sound-rx" aria-label="Sound reception">
           <span class="srx-dial" aria-hidden="true"><i data-sector="0"></i><i data-sector="1"></i><i data-sector="2"></i><i data-sector="3"></i><i data-sector="4"></i><i data-sector="5"></i><i data-sector="6"></i><i data-sector="7"></i></span>
           <span class="srx-text" aria-hidden="true"><span id="sound-rx-text">Nothing heard</span> <span id="sound-rx-age" class="srx-age"></span></span>
