@@ -1901,7 +1901,8 @@ try {
       await until(master, () => /Hand steering on/.test(document.querySelector('#bridge-log').textContent) && bridge3d.session.steering.mode === 'hand', null, 'the master hears it done');
       await master.keyboard.press('a');
       await until(helm, () => /Order: Port 5/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has port 5');
-      assert.equal(await master.evaluate(() => bridge3d.session.own.helm ?? 0), helmBefore, 'the master\'s key moves no wheel');
+      // (+ 0: a wheel put back amidships from port is at −0.)
+      assert.equal(await master.evaluate(() => (bridge3d.session.own.helm ?? 0) + 0), helmBefore + 0, 'the master\'s key moves no wheel');
       // The helmsman puts the wheel over: her ship, run on the master's station, answers; he reports it.
       const want = Math.max(-35, Math.round(helmBefore) - 5);
       // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
