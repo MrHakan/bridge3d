@@ -3013,7 +3013,7 @@ try {
         const name = (await caches.keys()).find((n) => n.includes('-areas-'));
         return name ? (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname.split('/').pop()).sort() : [];
       });
-      assert.deepEqual(areaFiles, ['istanbul-grid.bin', 'istanbul.json']);
+      assert.deepEqual(areaFiles, ['istanbul-cover.json', 'istanbul-grid.bin', 'istanbul.json']);
       const offlineModels = await first.evaluate(async () => {
         const name = (await caches.keys()).find((n) => n.includes('models-'));
         const cached = name ? (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length : 0;
