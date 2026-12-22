@@ -17,6 +17,8 @@ export const START_CHART = Object.freeze({ width: 680, height: 440, overview: 0.
  * one's so the far insets and the straits have room side by side. Used from `minWidth` CSS px across.
  */
 export const START_CHART_WIDE = Object.freeze({ width: 1120, height: 380, overview: 0.72, minWidth: 900 });
+/** The same on a screen under `maxScreen` CSS px high (a 1366x768 laptop): her ship and the weather stay in sight below it. */
+export const START_CHART_LOW = Object.freeze({ width: 1120, height: 330, overview: 0.72, maxScreen: 820 });
 
 /** Minimum hit radius (CSS px) for picking a Mediterranean voyage start on the basin (diameter 26 px ≥ 24 px). */
 export const MED_VOYAGE_HIT_RADIUS = 13;

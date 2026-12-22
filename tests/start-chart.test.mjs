@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startChartLayout, START_CHART, START_CHART_WIDE, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
+import { startChartLayout, START_CHART, START_CHART_WIDE, START_CHART_LOW, START_COLOURS, START_NIGHT_COLOURS, MED_VOYAGE_HIT_RADIUS, medVoyageGeometry, hitMedVoyage, drawStartChart } from '../js/start-chart.js';
 import { AREA_LIST } from '../js/areas/areas.js';
 import { MED_VOYAGES } from '../js/areas/med.js';
 
@@ -55,8 +55,8 @@ test('the start chart frames every area, the straits where they lie and the open
   assert.equal(L.width, START_CHART.width);
 });
 
-test('the long, low chart across a wide dialog frames every area, each clear of the others', () => {
-  const W = START_CHART_WIDE, L = startChartLayout(previews, W.width, W.height, W.overview);
+for (const [name, W] of [['wide', START_CHART_WIDE], ['low', START_CHART_LOW]]) test(`the long, low chart across a wide dialog frames every area, each clear of the others (${name})`, () => {
+  const L = startChartLayout(previews, W.width, W.height, W.overview);
   assert.deepEqual(Object.keys(L.frames).sort(), AREA_LIST.map((a) => a.id).sort());
   assert.equal(L.overview.w, Math.round(W.width * W.overview));
   const inside = (r, box) => r.x >= box.x - 0.01 && r.y >= box.y - 0.01 && r.x + r.w <= box.x + box.w + 0.01 && r.y + r.h <= box.y + box.h + 0.01;
@@ -69,7 +69,9 @@ test('the long, low chart across a wide dialog frames every area, each clear of 
   for (const id of ['med', 'imazu']) assert.ok(inside(L.frames[id], L.column), id);
   // Bigger than the compact chart's: the straits at least as large, the whole chart wider.
   const C = startChartLayout(previews);
-  assert.ok(L.frames.izmit.w >= C.frames.izmit.w && L.frames.canakkale.w >= C.frames.canakkale.w);
+  if (W === START_CHART_WIDE) assert.ok(L.frames.izmit.w >= C.frames.izmit.w && L.frames.canakkale.w >= C.frames.canakkale.w);
+  // Never under a finger's 24 px, however low the chart.
+  for (const [id, f] of Object.entries(L.frames)) assert.ok(f.w >= 24 && f.h >= 24, id);
   assert.ok(L.width > C.width && L.width / L.height > 2.5);
   // Drawn at its own size.
   const r = recordingCanvas();

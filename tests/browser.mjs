@@ -157,6 +157,12 @@ async function drillTab(page, name) {
   if (tab) await page.click(`#setup [data-drill-tab="${tab}"]`);
 }
 
+/** Presses an entry of the app bar's Tools menu. */
+async function tool(page, id) {
+  await page.click('#btn-tools');
+  await page.click(id);
+}
+
 async function open(page, url) {
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -204,9 +210,13 @@ try {
     const box = async (id) => page.locator(`.area-card:has(input[value="${id}"])`).boundingBox();
     const [ist, can] = [await box('istanbul'), await box('canakkale')];
     assert.ok(ist.x > can.x + can.width && ist.y < can.y, 'Istanbul north-east of Çanakkale');
-    assert.match(await page.textContent('#area-caption'), /whole Mediterranean/);
+    // Istanbul for a new visitor.
+    assert.match(await page.textContent('#area-caption'), /Bosphorus/);
     // A radio group: the arrow keys move the choice and the caption follows.
-    await page.focus('input[name="area"][value="med"]');
+    await page.focus('input[name="area"][value="istanbul"]');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
+    assert.match(await page.textContent('#area-caption'), /whole Mediterranean/);
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'istanbul');
     assert.match(await page.textContent('#area-caption'), /Bosphorus/);
@@ -1299,6 +1309,94 @@ try {
   });
 
   group = 1;
+  await step('a lighter bridge: the setup in one screen, the Tools menu, keys big enough, alerts and sources in full, and a night without white', async () => {
+    // A 1366x768 laptop: the area, her ship, the weather and Start without scrolling.
+    await page.setViewportSize({ width: 1366, height: 768 });
+    try {
+      await open(page, srv.url);
+      await page.waitForSelector('#area-chart.on-chart');
+      const seenWhole = await page.evaluate(() => {
+        const foot = document.querySelector('#setup .actions').getBoundingClientRect().top;
+        return Object.fromEntries(['#area-chart', '#setup [name="ship"]', '[data-choice="visibility"] .choice', '[data-choice="sea"] .choice', '[data-choice="daylight"] .choice']
+          .map((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [q, b.height > 0 && b.top >= 0 && b.bottom <= foot]; }));
+      });
+      assert.deepEqual(Object.values(seenWhole), [true, true, true, true, true], JSON.stringify(seenWhole));
+      await shot(page, 'setup-1366.png');
+
+      await open(page, `${srv.url}?area=istanbul&seed=4&no3d=1&daylight=night`);
+      await ready(page);
+      // One row, her area and her name whole.
+      const bar = await page.evaluate(() => {
+        const v = document.querySelector('.voyage'), h = document.querySelector('.appbar').getBoundingClientRect().height;
+        return { h, whole: v.scrollWidth <= v.clientWidth, buttons: [...document.querySelectorAll('.appbar button')].filter((b) => b.checkVisibility()).length };
+      });
+      assert.ok(bar.h < 48 && bar.whole && bar.buttons <= 14, JSON.stringify(bar));
+
+      // The menu: by the keyboard, the arrows on its entries and not on her telegraph; Escape and a choice close it.
+      const engine = await page.textContent('#c-engine');
+      await page.focus('#btn-tools');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#tools-menu:popover-open');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-anchors');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-tugs');
+      assert.equal(await page.textContent('#c-engine'), engine, 'the telegraph left alone');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#tools-menu:popover-open', { state: 'detached' });
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-tools', 'the focus back on the button');
+      await tool(page, '#btn-sounder');
+      await page.waitForSelector('#sounder:not([hidden])');
+      assert.equal(await page.isVisible('#tools-menu'), false, 'closed by the choice');
+      assert.ok(await page.evaluate(() => document.querySelector('#btn-tools').hasAttribute('data-on')), 'the button tells that a panel is open');
+      await page.keyboard.press('u');
+      await page.waitForSelector('#sounder', { state: 'hidden' });
+      await page.waitForFunction(() => !document.querySelector('#btn-tools').hasAttribute('data-on'));
+
+      // The keys wanted fastest: 24 px each way at least (WCAG 2.5.8).
+      const small = await page.evaluate(() => [...document.querySelectorAll('.ec-ack, .steer-mode button, .screens button')].filter((b) => b.checkVisibility())
+        .map((b) => [b.textContent, b.getBoundingClientRect()]).filter(([, r]) => r.width < 24 || r.height < 24).map(([t, r]) => `${t} ${r.width}x${r.height}`));
+      assert.deepEqual(small, []);
+
+      // The chart's sources: a line cut at the panel's edge, in full with the keyboard on it.
+      await page.focus('#ecdis-panel .ec-permanent');
+      assert.ok(await page.evaluate(() => { const s = document.querySelector('#ecdis-panel .ec-permanent > span'); return s.scrollWidth <= s.clientWidth + 1 && s.clientHeight > 20; }), 'the sources in full');
+      // The top alert: cut in the bar, in full on a press, gone with a second.
+      await page.evaluate(() => { const own = bridge3d.session.own, t = bridge3d.session.traffic.ships[0]; t.e = own.e + 300; t.n = own.n + 900; });
+      await page.waitForSelector('#ecdis-panel [data-out="sbAlert"]:not([data-level="none"])', { timeout: T(15000) });
+      await page.evaluate(() => { bridge3d.session.paused = true; });
+      await page.click('#ecdis-panel [data-out="sbAlert"]');
+      const full = await page.evaluate(() => { const p = document.querySelector('#ec-alert-full'), a = document.querySelector('#ecdis-panel [data-out="sbAlert"]'); return { same: p.textContent === a.textContent, whole: !p.hidden && p.scrollWidth <= p.clientWidth + 1, tip: a.title === a.textContent }; });
+      assert.deepEqual(full, { same: true, whole: true, tip: true });
+      await page.click('#ecdis-panel [data-out="sbAlert"]');
+      assert.equal(await page.isVisible('#ec-alert-full'), false);
+
+      // Every panel has its heading; none skips a level.
+      const levels = await page.evaluate(() => [...document.querySelectorAll('h1,h2,h3,h4,[role="heading"]')].filter((h) => h.checkVisibility()).map((h) => Number(h.ariaLevel ?? h.tagName[1])));
+      assert.ok(levels.every((l, k) => !k || l <= levels[k - 1] + 1), levels.join(' '));
+
+      // Night: nothing near white on the app bar or the conning (its alerts apart), and less still as BRILL goes down.
+      const brightest = () => page.evaluate(() => {
+        const lum = (c) => { const m = c.match(/[\d.]+/g)?.map(Number); if (!m || (m[3] ?? 1) < 0.3) return 0; const f = (x) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4); return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); };
+        let top = { l: 0 };
+        for (const el of document.querySelectorAll('.appbar *, .conning > :not(.alerts-block) *')) {
+          if (!el.checkVisibility()) continue;
+          const cs = getComputedStyle(el), text = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+          let l = Math.max(lum(cs.backgroundColor), ...(cs.backgroundImage.match(/rgba?\([^)]+\)/g) ?? []).map(lum), text ? lum(cs.color) : 0);
+          for (let p = el; p; p = p.parentElement) l *= Number(getComputedStyle(p).opacity);
+          if (l > top.l) top = { l, el: `${el.tagName}#${el.id}.${el.className}` };
+        }
+        return top;
+      });
+      const night = await brightest();
+      assert.ok(night.l < 0.6, `${night.el} ${night.l.toFixed(2)}`);
+      while (!/ 1$/.test(await page.textContent('#ecdis-panel [data-act="brill"]'))) await page.click('#ecdis-panel [data-act="brill"]');
+      const dim = await brightest();
+      assert.ok(dim.l < night.l * 0.7, `${dim.l.toFixed(2)} after ${night.l.toFixed(2)}`);
+      await shot(page, 'night-panels.png');
+    } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
+  });
+
   await step('own ships: the set-up\'s list in three groups; a Moss LNG carrier seen from her own bridge over her spheres', async () => {
     // On the main page: a second tab's first 3D frames starve on a CI runner while this one renders.
     const own = page;
@@ -1803,7 +1901,8 @@ try {
       await until(master, () => /Hand steering on/.test(document.querySelector('#bridge-log').textContent) && bridge3d.session.steering.mode === 'hand', null, 'the master hears it done');
       await master.keyboard.press('a');
       await until(helm, () => /Order: Port 5/.test(document.querySelector('#bridge-standing').textContent), null, 'the helmsman has port 5');
-      assert.equal(await master.evaluate(() => bridge3d.session.own.helm ?? 0), helmBefore, 'the master\'s key moves no wheel');
+      // (+ 0: a wheel put back amidships from port is at −0.)
+      assert.equal(await master.evaluate(() => (bridge3d.session.own.helm ?? 0) + 0), helmBefore + 0, 'the master\'s key moves no wheel');
       // The helmsman puts the wheel over: her ship, run on the master's station, answers; he reports it.
       const want = Math.max(-35, Math.round(helmBefore) - 5);
       // As her wheel does (js/main.js crewGate): her order stands over the master's reports until he has it;
@@ -3417,7 +3516,8 @@ try {
     await open(page, `${srv.url}`);
     await page.waitForSelector('#setup[open]', { timeout: T(10000) });
     await page.waitForSelector('#area-chart.on-chart');
-    // The first of the open waters, chosen by default, in their column beside the overview.
+    // The first of the open waters, in their column beside the overview.
+    await page.click('.area-card:has(input[value="med"])', { position: { x: 6, y: 6 } });
     assert.equal(await page.getAttribute('.area-card:has(input[value="med"])', 'class'), 'area-card');
     assert.equal(await page.evaluate(() => document.querySelector('#setup-form').elements.area.value), 'med');
     const [medBox, istBox] = [await page.locator('.area-card:has(input[value="med"])').boundingBox(), await page.locator('.area-card:has(input[value="istanbul"])').boundingBox()];
@@ -3515,7 +3615,7 @@ try {
     // Her voyage log (js/voyage.js), kept in latitude and longitude through the move; in the debrief, and exported.
     const vlog = await page.evaluate(() => { const v = bridge3d.voyage; return { on: v?.session === bridge3d.session, fixes: v?.fixes, nm: v?.distanceNm, voyage: v?.voyage.id }; });
     assert.ok(vlog.on && vlog.fixes >= 1 && vlog.nm < 5 && vlog.voyage === 'gibraltar-portsaid', JSON.stringify(vlog));
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]');
     assert.equal(await page.isVisible('#voyage-sec'), true);
     assert.match(await page.textContent('#voyage-summary'), /^Passage: Gibraltar to Port Said: \d+\.\d NM in \d+ h \d\d min, average [\d.]+ kn, \d+% of the passage made good\./);
@@ -3747,7 +3847,7 @@ try {
     // Acknowledged, steady while the depth is still short of it.
     await page.waitForSelector('#sounder[data-alarm="ack"]', { timeout: T(5000) });
     await page.evaluate(() => { bridge3d.session.sounder.set('alarmAt', 2); const s = bridge3d.session; const end = s.time + 5; while (s.time < end) s.step(); });
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     assert.equal(await page.getAttribute('#criteria tr[data-crit="sounder-setup"]', 'data-pass'), 'true');
     await page.keyboard.press('Escape');
@@ -3797,7 +3897,7 @@ try {
     assert.equal(await page.locator('#handover-checks input:disabled').count(), await page.locator('#handover-checks input').count());
     await page.click('#handover [data-handover="take"]');
     await page.waitForSelector('#handover', { state: 'hidden' });
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['handover-checks', 'handover-query', 'handover-time']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -3822,7 +3922,7 @@ try {
     await page.selectOption('#compass-corr-hl', err > 0 ? 'high' : 'low');
     await page.click('#compass [data-compass="corr"]');
     assert.ok(Math.abs(await page.evaluate(() => bridge3d.session.own.gyroErr)) <= 0.11);
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['compass-found', 'compass-time', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -3860,7 +3960,7 @@ try {
           while (!s.result && s.time < 450 && !s.heavyweather.clear) s.step();
           return s.heavyweather.clear;
         }));
-        await page.click('#btn-debrief');
+        await tool(page, '#btn-debrief');
         await page.waitForSelector('#result[open]', { timeout: T(20000) });
         assert.equal(await page.getAttribute('#criteria tr[data-crit="heavy-action"]', 'data-pass'), 'true');
         assert.match(await page.textContent('#criteria tr[data-crit="heavy-seas"]'), /slams/);
@@ -3934,7 +4034,7 @@ try {
     assert.ok(off < 1.5, `the DR ${off} nm from her after the fix`);
     await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
     await shot(page, 'celestial-panel.png');
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['celestial-ie', 'celestial-sights', 'celestial-fix']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -4057,7 +4157,7 @@ try {
     await page.click('#ecdis-panel [data-act="zoomOut"]');
     await page.click('#coastal [data-coastal="fold"]');
     await page.click('[data-layout-btn="bridge"]');
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['coastal-interval', 'coastal-cut', 'coastal-hat', 'coastal-fix', 'coastal-objects', 'coastal-running']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await shot(page, 'coastal-debrief.png');
@@ -4133,7 +4233,7 @@ try {
       await page.waitForTimeout(T(1500));
       await coach();
       await shot(page, 'compass-amplitude.png');
-      await page.click('#btn-debrief');
+      await tool(page, '#btn-debrief');
       await page.waitForSelector('#result[open]', { timeout: T(20000) });
       for (const id of ['compass-found', 'compass-mag', 'compass-horizon', 'compass-corr']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
       await page.keyboard.press('Escape');
@@ -4150,7 +4250,7 @@ try {
       await page.waitForTimeout(T(2500));
       await coach();
       await shot(page, 'compass-polaris.png');
-      await page.click('#btn-debrief');
+      await tool(page, '#btn-debrief');
       await page.waitForSelector('#result[open]', { timeout: T(20000) });
       for (const id of ['compass-found', 'compass-mag']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
       await page.keyboard.press('Escape');
@@ -4176,7 +4276,7 @@ try {
       await page.waitForFunction((n) => document.querySelector('#cel-sights').textContent.includes(`Unknown star (${n})`), star, { timeout: T(5000) });
       await coach();
       await shot(page, 'celestial-identify.png');
-      await page.click('#btn-debrief');
+      await tool(page, '#btn-debrief');
       await page.waitForSelector('#result[open]', { timeout: T(20000) });
       for (const id of ['celestial-polaris', 'celestial-identify']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
       await page.keyboard.press('Escape');
@@ -4239,7 +4339,7 @@ try {
       assert.match(await page.textContent('#trials-of'), /^Run: turning circle to starboard, 35° \(passed\), zig-zag 10°\/10° \(passed\)\.$/);
       await shot(page, 'sea-trials-zigzag-night.png');
       await page.evaluate(() => { document.documentElement.dataset.daylight = 'day'; });
-      await page.click('#btn-debrief');
+      await tool(page, '#btn-debrief');
       await page.waitForSelector('#result[open]', { timeout: T(20000) });
       for (const id of ['trials-turnStbd', 'trials-zz10']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
       await page.keyboard.press('Escape');
@@ -4316,7 +4416,7 @@ try {
     await page.waitForFunction(() => !document.querySelector('#emsteer [data-emsteer="log"]').disabled, null, { timeout: T(5000) });
     await page.click('#emsteer [data-emsteer="log"]');
     await said('The drill entered in the log book.');
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['emsteer-noted', 'emsteer-tried', 'emsteer-sent', 'emsteer-back']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -4365,7 +4465,7 @@ try {
     await page.selectOption('#id-means', meant);
     await page.click('#identify [data-identify="sound"]');
     assert.match(await page.textContent('#id-said'), /^Right: .*Rule 35/);
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     assert.equal(await page.getAttribute('#criteria tr[data-crit="identify-sound"]', 'data-pass'), 'true');
     await page.keyboard.press('Escape');
@@ -4455,7 +4555,7 @@ try {
         assert.equal(await page.evaluate(() => bridge3d.session.cyclone.chart.points.length), 4);
         await page.evaluate(() => document.activeElement?.blur());
         await shot(page, `cyclone-plot-${light}.png`);
-        await page.click('#btn-debrief');
+        await tool(page, '#btn-debrief');
         await page.waitForSelector('#result[open]', { timeout: T(20000) });
         for (const row of ['side', 'bearing', 'plot']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="cyclone-${row}"]`, 'data-pass'), 'true');
         await page.keyboard.press('Escape');
@@ -4518,7 +4618,7 @@ try {
         }
       }
       // The debrief: her answer right, the request agreed.
-      await page.click('#btn-debrief');
+      await tool(page, '#btn-debrief');
       await page.waitForSelector('#result[open]', { timeout: T(20000) });
       assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-heard"]', 'data-pass'), 'true');
       assert.equal(await page.getAttribute('#criteria tr[data-crit="signals-overtake"]', 'data-pass'), 'true');
@@ -4615,7 +4715,7 @@ try {
           return { mine: mine && { leg: mine.leg, name: mine.ref.name, auto: mine.auto }, ref: ref.name, listed: [...document.querySelectorAll('.ec-obj-list li.ec-obj-pindex')].some((li) => li.textContent.startsWith('PI-U1')) };
         });
         assert.ok(hand.none || (hand.mine && hand.mine.name === hand.ref && hand.mine.auto === false && hand.listed), JSON.stringify(hand));
-        await page.click('#btn-debrief');
+        await tool(page, '#btn-debrief');
         await page.waitForSelector('#result[open]', { timeout: T(20000) });
         for (const id of ['pindex-xte', 'pindex-off', 'pindex-wo', 'pindex-set', 'pindex-call']) assert.equal(await page.locator(`#criteria tr[data-crit="${id}"]`).count(), 1, id);
         assert.equal(await page.getAttribute('#criteria tr[data-crit="pindex-call"]', 'data-pass'), 'true');
@@ -4679,7 +4779,7 @@ try {
     await page.waitForSelector('#gmdss-pip', { state: 'hidden', timeout: T(5000) });
     // The distress button: nothing without the cover lifted.
     assert.equal(await page.isDisabled('#satc .satc-distress'), true);
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['satc-login', 'satc-posrep', 'satc-pv', 'satc-egc']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await shot(page, 'gmdss.png');
@@ -4743,7 +4843,7 @@ try {
     await run(2);
     await page.waitForFunction(() => !bridge3d.bam.list(bridge3d.bamClock).some((a) => a.id === 'navtex-sar' && (a.state === 'unack' || a.state === 'rectified')), null, { timeout: T(5000) });
     await shot(page, 'navtex.png');
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['navtex-read', 'navtex-sar']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -4779,7 +4879,7 @@ try {
     await page.waitForTimeout(600);
     await page.mouse.up();
     assert.equal(await page.evaluate(() => bridge3d.session.dsc.distress.cancelledAt !== null && bridge3d.session.dsc.tx.filter((m) => m.kind === 'distress').length), 1, 'a short press sends nothing');
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     for (const id of ['dsc-self-cancel', 'dsc-voice-cancel']) assert.equal(await page.getAttribute(`#criteria tr[data-crit="${id}"]`, 'data-pass'), 'true', id);
     await page.keyboard.press('Escape');
@@ -4834,7 +4934,7 @@ try {
     await page.click('#dsc [data-dsc="tx"]');
     await page.evaluate(() => { const s = bridge3d.session; const end = s.time + 20; while (s.time < end && !s.result) s.step(); });
     await page.waitForFunction(() => /ROGER, REPORT RECEIVED/.test(document.querySelector('#dsc .dsc-log')?.textContent ?? ''), null, { timeout: T(5000) });
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(20000) });
     assert.equal(await page.getAttribute('#criteria tr[data-crit="vts-report-1"]', 'data-pass'), 'true');
     await page.keyboard.press('Escape');
@@ -5093,7 +5193,7 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.isHidden('#mob-cinematic'), true, 'cinematic does not replay for the same result');
     // Run again starts cleanly.
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open]', { timeout: T(10000) });
     await page.click('#btn-again');
     await page.waitForSelector('#briefing[open]', { timeout: T(15000) });
@@ -5477,7 +5577,7 @@ try {
         assert.equal(await page.isEnabled('[data-em="release"]'), false);
         await advance(21); await press('release');
         assert.equal(await page.evaluate(() => bridge3d.session.own.engine), 0);
-        await page.click('#btn-debrief'); await page.waitForSelector('#result[open]', { timeout: T(20000) });
+        await tool(page, '#btn-debrief'); await page.waitForSelector('#result[open]', { timeout: T(20000) });
         assert.equal(await page.getAttribute('#criteria tr[data-crit="em-release"]', 'data-pass'), 'true');
         await page.keyboard.press('Escape');
       }
@@ -5898,7 +5998,7 @@ try {
     assert.equal(await page.isDisabled('#telegraph button >> nth=0'), true);
     assert.equal(await page.isDisabled('#steer-mode button >> nth=0'), true);
     assert.equal(await page.isDisabled('#fog-prog button >> nth=0'), true);
-    await page.click('#btn-brief');
+    await tool(page, '#btn-brief');
     assert.equal(await page.textContent('#brief-start'), 'Run again');
     await page.click('#brief-start');
     await page.waitForFunction(() => bridge3d.session && !bridge3d.session.result && document.documentElement.dataset.phase === 'run');
@@ -5922,7 +6022,7 @@ try {
     });
     assert.deepEqual([kept.end, kept.result], [400, null]);
     assert.ok(kept.inputs < 40, `${kept.inputs} inputs logged`);
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open] #btn-rewind:not([hidden])');
     assert.equal(await page.textContent('#btn-rewind'), 'Rewind 3 min');
     assert.equal(await page.isHidden('#runs-sec'), true);
@@ -5937,7 +6037,7 @@ try {
     assert.match(await page.textContent('#status'), /Rewound to 00:03:40, paused/);
     // Another order from there: the debrief has both runs, and their tracks.
     await page.evaluate(() => { const s = bridge3d.session; s.setHelm(-10); while (s.time < 330 && !s.result) s.step(); });
-    await page.click('#btn-debrief');
+    await tool(page, '#btn-debrief');
     await page.waitForSelector('#result[open] #runs-sec:not([hidden])');
     assert.equal(await page.locator('#runs tbody tr').count(), 2);
     assert.match(await page.textContent('#runs tbody tr >> nth=0'), /First run\s*Under way/);

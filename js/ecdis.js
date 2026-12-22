@@ -73,8 +73,9 @@ function toolButton(act, label, title, icon, attrs = '') {
   return html`<button type="button" data-act="${act}" title="${title}"${attrs}><svg class="ec-ico" viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span class="ec-cap">${label}</span></button>`;
 }
 
-export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette, onFix, osc = null } = {}) {
+export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, onFilter, onPalette, onBrill, onFix, osc = null } = {}) {
   root.innerHTML = html`
+    <h2 class="sr-only">ECDIS</h2>
     <div class="ec-status" role="toolbar" aria-label="ECDIS status bar">
       <span class="ec-mode is-on" title="Navigation mode">NAVI</span>
       <button type="button" class="ec-mode" data-act="charts" aria-pressed="false" title="Chart display settings">CHARTS</button>
@@ -89,7 +90,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       <span class="ec-sb ec-sb-scale" title="Range and scale"><span data-out="sbRange">***</span><span data-out="sbScale">***</span></span>
       <span class="ec-sb ec-sb-motion" data-out="sbMotion" title="Orientation and motion">N UP TM</span>
       <span class="ec-spacer"></span>
-      <span class="ec-sb-alert" data-out="sbAlert" data-level="none" data-unack="false" title="The top alert">NO ALERT</span>
+      <button type="button" class="ec-sb-alert" data-out="sbAlert" data-level="none" data-unack="false" aria-expanded="false" aria-controls="ec-alert-full" title="The top alert">NO ALERT</button>
       <span class="ec-clock" data-out="clock">00:00:00</span>
       <span class="pop-slot" data-pop-slot></span>
     </div>
@@ -108,6 +109,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       </nav>
       <div class="ec-chart">
         <canvas aria-label="Electronic chart" tabindex="0"></canvas>
+        <p class="ec-alert-full" id="ec-alert-full" data-out="alertFull" hidden></p>
         <div class="ec-scale" data-out="scale"></div>
         <span class="filter-chip" hidden></span>
         <form class="ec-settings ec-disp" data-out="settings" hidden aria-label="Chart display settings" tabindex="-1">
@@ -180,7 +182,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           <ul class="ec-check" data-out="check" aria-live="polite"></ul>
           <div class="ec-obj" role="group" aria-label="Mariner's objects">
             <div class="ec-obj-head">
-              <h4>Mariner's objects</h4>
+              <h4 aria-level="3">Mariner's objects</h4>
               <label title="No-go areas, abort points, clearing bearings and, on a strait passage, parallel index lines drawn from the route and the safety contour, again whenever either changes"><input type="checkbox" role="switch" data-out="objAuto" checked aria-label="Mariner's objects drawn from the route and the safety contour"><span class="switch-track" aria-hidden="true"></span>AUTO</label>
             </div>
             <div class="ec-obj-tools" role="toolbar" aria-label="Draw mariner's objects">
@@ -227,7 +229,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       </div>
       <aside class="ec-side" aria-label="ECDIS data">
         <section class="ec-box ec-sensor" aria-label="Sensor box">
-          <h4>SENSOR</h4>
+          <h4 aria-level="3">SENSOR</h4>
           <dl>
             <dt class="ec-key">HDG</dt><dd class="ec-key" data-out="hdg">***</dd>
             <dt class="ec-key">COG</dt><dd class="ec-key" data-out="cog">***</dd>
@@ -244,7 +246,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
             <button type="button" data-act="fix" aria-pressed="false" title="Plot a fix: then click where she is on the chart, from your bearings and ranges. Dead reckoning goes on from it">FIX</button></p>
         </section>
         <section class="ec-box ec-own" aria-label="Own ship box">
-          <h4>OWN SHIP</h4>
+          <h4 aria-level="3">OWN SHIP</h4>
           <dl>
             <dt class="ec-key-sm">RANGE</dt><dd class="ec-key-sm" data-out="range">***</dd>
             <dt>SCALE</dt><dd data-out="ratio">***</dd>
@@ -254,7 +256,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           </dl>
         </section>
         <section class="ec-box ec-route" aria-label="Route information">
-          <h4><span>ROUTE</span><span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
+          <h4 aria-level="3"><span>ROUTE</span><span class="ec-sub" data-out="rmon">NOT MONITORED</span></h4>
           <dl class="ec-route-grid">
             <div class="ec-rt-cell ec-rt-primary ec-rt-wpt"><dt>WPT <span class="ec-rt-no" data-out="wptNo"></span></dt><dd data-out="wpt">***</dd></div>
             <div class="ec-rt-cell ec-rt-primary ec-rt-xtd"><dt>XTD</dt><dd data-out="xtd">***</dd></div>
@@ -271,26 +273,26 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
           </dl>
         </section>
         <section class="ec-box ec-tgt" aria-label="Target data">
-          <h4>TARGET</h4>
+          <h4 aria-level="3">TARGET</h4>
           <p class="ec-tgt-name" data-out="tgtName">NONE</p>
           <dl data-out="tgt"><dt>SEL</dt><dd>Click a target</dd></dl>
         </section>
         <section class="ec-box ec-pick" aria-label="Pick report" data-out="pick" hidden></section>
         <section class="ec-box ec-alerts" aria-label="Alert box">
-          <h4><span>ALERT</span><span class="ec-alert-ctl">
+          <h4 aria-level="3"><span>ALERT</span><span class="ec-alert-ctl">
             <button type="button" class="ec-ack" data-act="ack" title="Acknowledge the top unacknowledged alert">ACK</button>
             <button type="button" class="ec-ack" data-act="silence" title="Silence the alert sound for 30 s">SILENCE</button>
           </span></h4>
           <ul data-out="alerts"><li class="ec-quiet">No alerts</li></ul>
         </section>
         <section class="ec-box" aria-label="Cursor box">
-          <h4>CURSOR</h4>
+          <h4 aria-level="3">CURSOR</h4>
           <p class="ec-pos" data-out="cpos">*** <br> ***</p>
           <dl><dt>BRG</dt><dd data-out="cbrg">***</dd><dt>RNG</dt><dd data-out="crng">***</dd></dl>
         </section>
       </aside>
     </div>
-    <div class="ec-permanent" data-out="warning" role="note"></div>`;
+    <div class="ec-permanent" role="note" aria-label="Chart sources" tabindex="0"><span data-out="warning"></span></div>`;
 
   const canvas = root.querySelector('canvas');
   const renderer = createChartRenderer(canvas);
@@ -729,6 +731,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const brill = brillOf(S);
     buttons.brill.textContent = brill === null ? 'BRILL' : `BRILL ${brill + 1}`;
     buttons.brill.disabled = brill === null;
+    onBrill?.(brill);
     const orientText = { north: 'N UP', course: 'C UP', head: 'H UP' }[st.orientation];
     orientCap.textContent = orientText;
     out.orient.textContent = ORIENTATIONS[st.orientation];
@@ -928,6 +931,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const b = ev.target.closest('[data-act]');
     if (b && root.contains(b)) actions[b.dataset.act]?.(b);
   });
+  out.sbAlert.addEventListener('click', () => showAlert(out.alertFull.hidden && out.sbAlert.dataset.level !== 'none'));
   for (const [panel, act] of [['chart1', 'chart1'], ['plan', 'plan'], ['filter', 'filter'], ['sar', 'sar']]) {
     out[panel].addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
@@ -1075,7 +1079,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     const box = out.pick;
     if (!items.length) { box.hidden = true; return; }
     box.hidden = false;
-    box.innerHTML = '<h4>PICK REPORT</h4>' + items.map((i) => `<p><b>${esc(i.kind)}</b>${i.name ? ` ${esc(i.name)}` : ''}${i.detail ? `<br><span>${esc(i.detail)}</span>` : ''}</p>`).join('');
+    box.innerHTML = '<h4 aria-level="3">PICK REPORT</h4>' + items.map((i) => `<p><b>${esc(i.kind)}</b>${i.name ? ` ${esc(i.name)}` : ''}${i.detail ? `<br><span>${esc(i.detail)}</span>` : ''}</p>`).join('');
   }
   const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -1193,7 +1197,12 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     if (out.sbAlert.dataset.unack !== unack) out.sbAlert.dataset.unack = unack;
     if (out.sbAlert.dataset.cleared !== cleared) out.sbAlert.dataset.cleared = cleared;
     const sbText = !top ? 'NO ALERT' : top.active === false ? `${top.text} (cleared)` : top.text;
-    if (out.sbAlert.textContent !== sbText) out.sbAlert.textContent = sbText;
+    if (out.sbAlert.textContent !== sbText) {
+      out.sbAlert.textContent = sbText;
+      // Cut to the bar's room: whole in the tip, and on a click under the bar.
+      out.sbAlert.title = top ? sbText : 'The top alert';
+      showAlert(!!top && !out.alertFull.hidden);
+    }
     // ACK is offered whenever an alert can be acknowledged, cleared-but-unacknowledged ones included.
     buttons.ack.disabled = !alerts.some((a) => a.state === 'unack' || a.state === 'rectified');
   }
@@ -1201,6 +1210,13 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
   let lastAlertHtml = '';
   let lastTgtHtml = '';
   let shownTgtId = null;
+  /** The top alert in full over the chart's corner: the bar has room for its first words only. */
+  function showAlert(open) {
+    out.alertFull.textContent = open ? out.sbAlert.textContent : '';
+    out.alertFull.hidden = !open;
+    out.sbAlert.setAttribute('aria-expanded', String(open));
+  }
+
   function paintTarget(t) {
     // A newly picked target: its box scrolled into view in the side column (it sits below the
     // route box, under the fold on a short display).

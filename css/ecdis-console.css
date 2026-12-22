@@ -305,6 +305,7 @@
   display: block;
   width: 176px;
   flex: 0 0 176px;
+  cursor: pointer;
   line-height: 27px;
   padding: 0 8px;
   border-left: 1px solid var(--ec-line);
@@ -939,7 +940,7 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 
 /* ALERT box */
 #ecdis-panel .ec-alerts h4 {
-  padding: 3px 5px 3px 7px;
+  padding: 1px 3px 1px 7px;
 }
 
 #ecdis-panel .ec-alert-ctl {
@@ -953,6 +954,9 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.05em;
+  /* 24 px at least (WCAG 2.5.8): the button wanted fastest. */
+  min-width: 34px;
+  min-height: 24px;
   padding: 2px 6px;
   line-height: 1.2;
   border-radius: 2px;
@@ -1077,6 +1081,39 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The sources in full, pointed at or with the keyboard on them: over the chart's foot, the chart as it was. */
+#ecdis-panel .ec-permanent:is(:hover, :focus-visible) {
+  position: relative;
+  overflow: visible;
+  z-index: 6;
+}
+#ecdis-panel .ec-permanent:is(:hover, :focus-visible) > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 5px 8px;
+  white-space: normal;
+  background: var(--ec-perm-bg);
+  border-top: 1px solid var(--ec-perm-line);
+}
+
+/* The top alert in full, opened from the status bar. */
+#ecdis-panel .ec-alert-full {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
+  max-width: min(320px, calc(100% - 12px));
+  margin: 0;
+  padding: 6px 9px;
+  background: var(--ec-well);
+  color: var(--ec-value);
+  border: 1px solid var(--ec-line);
+  border-left: 3px solid var(--ec-warning);
+  font: 600 11px/1.4 var(--mono);
 }
 
 /* ── 6. Popover console dialogs (.ec-settings family) ──────────────────── */

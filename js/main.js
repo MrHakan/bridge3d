@@ -97,7 +97,7 @@ import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
 import { BERTH_DRILLS, BERTH_AREAS } from './berthing.js';
 import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
 import { createDscPanel } from './gmdss/dsc-panel.js';
-import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS, START_CHART, START_CHART_WIDE } from './start-chart.js';
+import { drawStartChart, hitMedVoyage, MED_VOYAGE_HIT_RADIUS, START_CHART, START_CHART_WIDE, START_CHART_LOW } from './start-chart.js';
 import { createChoices } from './setup-choices.js';
 import { createDrillTabs } from './setup-drills.js';
 import { createLamps, callsForName, lampSeen } from './lamp.js';
@@ -107,7 +107,7 @@ import { recordInputs, replayInputs, rewindStep, keepRuns, REWIND_GUIDE } from '
 import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 
-export const APP_VERSION = '0.84.0';
+export const APP_VERSION = '0.85.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -175,7 +175,8 @@ async function buildStartChart(f) {
   const pct = (v, of) => `${(100 * v / of).toFixed(3)}%`;
   const chartBox = $('#area-chart');
   // The chart across the whole dialog where it has the room (a long, low folio), else the compact one.
-  const sizeFor = () => ((chartBox.clientWidth || innerWidth) >= START_CHART_WIDE.minWidth ? START_CHART_WIDE : START_CHART);
+  const sizeFor = () => ((chartBox.clientWidth || innerWidth) < START_CHART_WIDE.minWidth ? START_CHART
+    : innerHeight < START_CHART_LOW.maxScreen ? START_CHART_LOW : START_CHART_WIDE);
   let size = null;
   const draw = () => {
     const night = document.documentElement.dataset.daylight === 'night';
@@ -244,8 +245,9 @@ async function buildStartChart(f) {
       else if (wasMed) draw();
     });
   }
+  // First: with it the dialog takes its full width, which is what tells which chart there is room for.
+  chartBox.classList.add('on-chart');
   draw();
-  $('#area-chart').classList.add('on-chart');
   f.addEventListener('change', (ev) => {
     if (ev.target.name === 'area' || ev.target.name === 'drill' || ev.target.name === 'voyage') draw();
   });
@@ -270,13 +272,16 @@ function steadyPref() {
   return kept ? kept === 'less' : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** The area a new visitor finds chosen: a strait with everything near, not the Mediterranean's 1,900 miles. */
+const FIRST_AREA = 'istanbul';
+
 function buildSetup() {
   const dlg = $('#setup');
   const f = $('#setup-form');
   // The areas: frames on the start chart (a plain list until it has loaded, or if it cannot).
-  $('#area-cards').innerHTML = AREA_LIST.map((a, i) => `
+  $('#area-cards').innerHTML = AREA_LIST.map((a) => `
     <label class="area-card" data-area="${a.id}">
-      <input type="radio" name="area" value="${a.id}" ${i === 0 ? 'checked' : ''} aria-describedby="area-caption">
+      <input type="radio" name="area" value="${a.id}" ${a.id === FIRST_AREA ? 'checked' : ''} aria-describedby="area-caption">
       <span class="area-name">${esc(a.label)}</span>
     </label>`).join('');
   f.elements.ship.innerHTML = OWN_SHIP_GROUPS.map(([group, label]) => `<optgroup label="${esc(label)}">${Object.entries(OWN_SHIPS)
@@ -705,6 +710,7 @@ function bindExercise() {
   });
   $('#brief-start').addEventListener('click', () => beginExercise());
   $('#btn-begin').addEventListener('click', () => beginExercise());
+  toolsMenu();
   $('#btn-brief').addEventListener('click', () => { if (app.session) { pause(true); showBriefing(); } });
   $('#briefing').addEventListener('cancel', (ev) => { ev.preventDefault(); $('#briefing').close(); if (app.phase === 'run') pause(false); });
   $('#coach-ok').addEventListener('click', () => { $('#coach').hidden = true; });
@@ -770,6 +776,34 @@ const ANCHOR_STATES = Object.freeze({
 });
 const GEAR_WORDS = Object.freeze({ brake: 'brake on', surge: 'surging', walk: 'walking back', heave: 'heaving', run: 'running' });
 
+/** The panels' light (opacity over the dark bridge) at each BRILL step of the ECDIS; step 4 is where it starts. */
+const PANEL_LIGHT = Object.freeze([0.5, 0.64, 0.8, 1, 1]);
+
+/** The app bar's Tools menu: under its button, closed again by a choice (and by a click elsewhere or Escape, as any popover). */
+function toolsMenu() {
+  const button = $('#btn-tools'), menu = $('#tools-menu');
+  menu.addEventListener('beforetoggle', (ev) => {
+    if (ev.newState !== 'open') return;
+    const b = button.getBoundingClientRect();
+    menu.style.top = `${Math.round(b.bottom + 4)}px`;
+    menu.style.right = `${Math.max(4, Math.round(innerWidth - b.right))}px`;
+  });
+  menu.addEventListener('click', (ev) => { if (ev.target.closest('button')) menu.hidePopover?.(); });
+  const items = [...menu.querySelectorAll('button')];
+  menu.addEventListener('keydown', (ev) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (!step) return;
+    // Not her engine order: the arrows are the telegraph's keys outside the menu.
+    ev.preventDefault();
+    ev.stopPropagation();
+    items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+  });
+  // The button shows that one of its panels is open.
+  const mark = () => button.toggleAttribute('data-on', items.some((b) => b.getAttribute('aria-pressed') === 'true'));
+  const seen = new MutationObserver(mark);
+  for (const b of items) seen.observe(b, { attributes: true, attributeFilter: ['aria-pressed'] });
+}
+
 /**
  * Opens or closes the echo sounder. Opened from the keys (`focus`), its first control takes the focus;
  * closed with the focus in it, the focus goes back to where it came from.
@@ -780,7 +814,8 @@ function sounderPanel(open, { focus = false } = {}) {
   app.sounderOpen = open && !!app.session?.sounder;
   if (app.sounderOpen && !was) app.sounderOpener = document.activeElement;
   if (!app.sounderOpen && box.contains(document.activeElement)) {
-    const back = app.sounderOpener?.isConnected ? app.sounderOpener : $('#btn-sounder');
+    // Opened from the Tools menu: the menu's button, as the entry itself is out of sight again.
+    const back = app.sounderOpener?.checkVisibility?.() ? app.sounderOpener : $('#btn-tools');
     back.focus?.();
   }
   box.hidden = !app.sounderOpen;
@@ -5948,6 +5983,8 @@ async function boot() {
   onSelectTarget: (id) => { app.selected = app.selected === id ? null : id; },
   onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
   onPalette: (p) => { app.radar.setPalette(p === 'day' ? 'day' : 'night'); },
+  // The panels round the displays go down with their brilliance (styles.css, on a dark bridge only).
+  onBrill: (step) => { document.documentElement.style.setProperty('--panel-light', step === null ? 1 : PANEL_LIGHT[step] ?? 1); },
   // On-scene coordination on the exercise's link (#121 step 5).
   osc: {
     ships: () => sarShips(),
