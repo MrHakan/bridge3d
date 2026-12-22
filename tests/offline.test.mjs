@@ -67,6 +67,9 @@ test('the areas are cached on first use, kept until their data changes', () => {
 
 test('the textured models: every manifest file is a GLB within its budget, shipped and cached on use', () => {
   const models = JSON.parse(read('models/manifest.json'));
+  // Kept across app versions, the list too: a changed list has to have a new cache, or who has been here before goes on with the old one.
+  const version = createHash('sha256').update(read('models/manifest.json')).digest('hex').slice(0, 12);
+  assert.equal(sw.match(/const MODELS_VERSION = '([0-9a-f]+)';/)?.[1], version, `the model list changed: set MODELS_VERSION in sw.js to '${version}'`);
   // The standard set (Lite FX) and the HD one (full FX, models/hd/), each within its budget.
   const sets = {
     std: { budget: { ships: 1.2e6, bridge: 0.4e6, shore: 0.35e6 }, total: 18e6, file: (m) => [m.file, m.bytes] },

@@ -146,11 +146,11 @@ vec3 cabStuff(float k, vec3 p, inout vec3 col, inout vec3 n) {
     return vec3(0.34 + 0.22 * worn, 0.03, 0.0);
   }
   if (k > 3.5) {                                                    // leather: a pebbled grain, its folds darker
-    vec2 f = q * 190.0;
+    vec2 f = q * 310.0;
     float g = cabNoise(f), w = cabFine(f);
-    n = normalize(n + (vec3(cabNoise(f + 3.7), g, cabNoise(f + 9.1)) - 0.5) * 0.35 * w);
-    col *= 1.0 + 0.28 * (g - 0.5) * w;
-    return vec3(0.40, 0.04, 0.0);
+    n = normalize(n + (vec3(cabNoise(f + 3.7), g, cabNoise(f + 9.1)) - 0.5) * 0.05 * w);
+    col *= 1.0 + 0.20 * (g - 0.5) * w;
+    return vec3(0.24, 0.035, 0.0);
   }
   if (k > 2.5) {                                                    // wood: long wavering grain, and pores
     vec2 g = a.y > 0.6 ? p.zx : q.yx;

@@ -1,14 +1,15 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.91.0';
+const APP_VERSION = '0.92.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
 const SHELL_CACHE = `${CACHE_PREFIX}shell-v${APP_VERSION}`;
 const VENDOR_CACHE = `${CACHE_PREFIX}vendor-three-${THREE_VERSION}`;
 // The textured models (models/: the standard set for Lite FX, models/hd/ for full FX) are cached on
-// first use and kept across app versions until MODELS_VERSION changes with the sets.
-const MODELS_VERSION = '5';
+// first use and kept across app versions until the sets change: MODELS_VERSION is a hash of their
+// list, models/manifest.json (tests/offline.test.mjs checks it and gives the new value).
+const MODELS_VERSION = '8a0eb7ddd867';
 const MODELS_CACHE = `${CACHE_PREFIX}models-${MODELS_VERSION}`;
 // The areas' charts and grids (data/areas/, all but the start chart's previews.json, which is in the
 // shell, and the Mediterranean's tiles, data/med/) are cached on first use, not at install, and kept
@@ -35,7 +36,24 @@ const APP_SHELL = [
   './js/wheelhouse3d.js',
   './js/cabin-light.js',
   './js/ship-light.js',
+  './js/ship-yard.js',
+  './js/yard/kit.js',
+  './js/yard/container.js',
+  './js/yard/gear.js',
+  './js/yard/tanker.js',
+  './js/yard/bulk.js',
+  './js/yard/lng.js',
+  './js/yard/coaster.js',
+  './js/yard/passenger.js',
+  './js/yard/cruise.js',
+  './js/yard/ferry.js',
+  './js/yard/craft.js',
+  './js/yard/tug.js',
+  './js/yard/trawler.js',
+  './js/yard/pilot.js',
+  './js/yard/barge.js',
   './js/cabin-fittings.js',
+  './js/cabin-devices.js',
   './js/console-displays.js',
   './js/bridge-gauges.js',
   './js/poster.js',
@@ -339,6 +357,8 @@ async function cacheModels(set) {
     const manifest = (await cache.match(manifestURL)) ?? (await store(manifestURL));
     if (!manifest) return;
     for (const entry of await manifest.json()) {
+      // A ship built on the page (js/ship-yard.js) has no file to keep.
+      if (entry.built) continue;
       const href = absolute(`./${(set === 'hd' && entry.hd?.file) || entry.file}`);
       if (href.startsWith(MODELS_ROOT) && !(await cache.match(href))) await store(href);
     }

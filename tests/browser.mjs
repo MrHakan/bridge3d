@@ -680,16 +680,20 @@ try {
       assert.equal(await page.evaluate(() => bridge3d.view3d.models.hdSet), false);
       assert.ok(asked.length && asked.every((p) => !p.includes('/models/hd/')), `Lite FX loads the standard set: ${asked.filter((p) => p.includes('/models/hd/'))}`);
       // A ship 1.5 km dead ahead, in the binoculars: it wears its HD file, and gives it back after.
-      const key = await page.evaluate(() => {
+      const key = await page.evaluate((loaded) => {
         const { own, traffic } = bridge3d.session;
-        const s = traffic.ships.find((t) => t.alive !== false);
+        // (One with a file, if there is one: a ship built on the page has none to swap to.)
+        const s = traffic.ships.find((t) => t.alive !== false && loaded.includes(t.spec.type)) ?? traffic.ships.find((t) => t.alive !== false);
         const h = own.heading * Math.PI / 180;
         s.e = own.e + 1500 * Math.sin(h); s.n = own.n + 1500 * Math.cos(h); s.pose0 = null;
         bridge3d.view3d.setLook({ yaw: 0, pitch: 0, fov: 9 });
         return s.spec.type;
-      });
+      }, manifest.filter((m) => !m.built).map((m) => m.key));
       await page.waitForFunction((k) => bridge3d.view3d.models.hd.includes(k), key, { timeout: T(30000) });
-      assert.ok(asked.some((p) => p.endsWith(`/models/hd/ships/${key}.glb`)), `HD ${key} asked for`);
+      // (A ship built on the page, js/ship-yard.js, has no file: she is at her best as she is.)
+      const built = manifest.filter((m) => m.built).map((m) => m.key);
+      assert.equal(asked.some((p) => p.endsWith(`/models/hd/ships/${key}.glb`)), !built.includes(key), `HD ${key} asked for`);
+      assert.ok(!asked.some((p) => built.some((k) => p.endsWith(`/${k}.glb`))), 'nothing fetched for a ship built here');
       await shot(page, 'models-lite-binoculars.png');
       await page.evaluate(() => bridge3d.view3d.setLook({ fov: 48 }));
       await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
@@ -714,7 +718,7 @@ try {
       assert.ok(got.models.every((m) => m.visible && m.siblings === 0), JSON.stringify(got.models));
       assert.equal(got.props, 5);
       // Every cleaned cargo deck gets its gear back, within a budget a few ships of a type can carry.
-      assert.deepEqual(Object.keys(got.decks).sort(), manifest.filter((m) => m.deck).map((m) => m.key).sort());
+      assert.deepEqual(Object.keys(got.decks).sort(), manifest.filter((m) => m.deck && !m.built).map((m) => m.key).sort());
       for (const [key, n] of Object.entries(got.decks)) assert.ok(n > 500 && n < 12000, `${key}: ${n} deck triangles`);
       assert.equal(got.town, false, 'the boxes give way to the buildings');
       await shot(page, 'models-window.png');
@@ -3020,7 +3024,7 @@ try {
         const m = bridge3d.view3d?.models;
         if (!m) return true;
         const name = (await caches.keys()).find((n) => n.includes('models-'));
-        return m.loaded > 0 && !!name && (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length === m.loaded;
+        return m.loaded > 0 && !!name && (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length === m.loaded - m.built;
       }, T(30000), 'the worker has cached the models this first visit loaded');
       await ctx.setOffline(true);
       await first.reload();
@@ -3039,9 +3043,9 @@ try {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         for (const end = performance.now() + time; !bridge3d.view3d && performance.now() < end;) await wait(100);
         for (const end = performance.now() + time; bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached && performance.now() < end;) await wait(100);
-        return { online: navigator.onLine, cached, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
+        return { online: navigator.onLine, cached, built: bridge3d.view3d?.models?.built ?? 0, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
       }, T(40000));
-      if (offlineModels.loaded !== null) assert.ok(offlineModels.loaded > 0 && offlineModels.loaded === offlineModels.cached, JSON.stringify(offlineModels));
+      if (offlineModels.loaded !== null) assert.ok(offlineModels.loaded > 0 && offlineModels.loaded === offlineModels.cached + offlineModels.built, JSON.stringify(offlineModels));
       // The notices are cached too, and are served as themselves rather than as the app page.
       const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
       assert.match(notices, /EMODnet Digital Bathymetry/);

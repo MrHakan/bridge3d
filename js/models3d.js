@@ -1,4 +1,5 @@
-/* Textured models for the 3D window (models/manifest.json, made with Meshy AI). Every model is
+/* The models of the 3D window (models/manifest.json): textured ones made with Meshy AI, and, marked `built`, those
+   built on the page (ships: js/ship-yard.js; the wheelhouse's devices: js/cabin-devices.js). Every model is
    one mesh with one material, in metres: +Y up, +Z bow or front, ships with y = 0 at the
    waterline, the rest standing on y = 0. Full FX loads the HD set (models/hd/: 2048 px paint on the
    larger ships); Lite FX loads the standard set and swaps one ship type to its HD file while the
@@ -6,6 +7,8 @@
    procedural model stays. */
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildYardShip } from './ship-yard.js';
+import { buildDevice } from './cabin-devices.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 
 const BASE = new URL('../models/', import.meta.url);
@@ -20,7 +23,7 @@ const release = (m) => {
 };
 
 /** Loads the manifest and its files; `get(key)` is null until (and unless) that model is in. */
-export function createModels(THREE, { hd = false, shipLight = null } = {}) {
+export function createModels(THREE, { hd = false, lite = false, shipLight = null } = {}) {
   const library = new Map();
   const hdFiles = new Map(); // Lite FX: key -> { promise, value, users, used }
   let entries = [];
@@ -52,11 +55,28 @@ export function createModels(THREE, { hd = false, shipLight = null } = {}) {
     return { ...entry, geometry, material, hd: hd && !!entry.hd };
   }
 
+  /** A model built here instead of loaded. */
+  async function build(entry) {
+    // (Lite FX has the bare wheelhouse: nothing to build for it.)
+    if (entry.group === 'bridge') return { ...entry, geometry: lite ? new THREE.BufferGeometry() : buildDevice(THREE, entry.key).geometry, material: new THREE.MeshBasicMaterial(), built: true };
+    const made = buildYardShip(THREE, entry.key);
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.05 });
+    shipLight?.patch(material, 'yard', made);
+    return { ...entry, ...made, deck: null, material, built: true };
+  }
+
   const load = async () => {
     const response = await fetch(await at(new URL('manifest.json', BASE).href));
     if (!response.ok) throw new Error(`models/manifest.json: ${response.status}`);
     entries = await response.json();
-    const loaded = await Promise.allSettled(entries.map((e) => loadFile(e, (hd && e.hd?.file) || e.file)));
+    const fetched = Promise.allSettled(entries.filter((e) => !e.built).map((e) => loadFile(e, (hd && e.hd?.file) || e.file))), made = [];
+    // Those built here one at a time, a frame between them.
+    for (const e of entries) {
+      if (!e.built || disposed) continue;
+      await new Promise((r) => setTimeout(r));
+      made.push(build(e));
+    }
+    const loaded = [...await Promise.allSettled(made), ...await fetched];
     for (const r of loaded) {
       if (r.status !== 'fulfilled') continue;
       if (disposed) { release(r.value); continue; }
@@ -87,6 +107,8 @@ export function createModels(THREE, { hd = false, shipLight = null } = {}) {
     /** True when every model already is the HD one (full FX). */
     hdSet: hd,
     get size() { return library.size; },
+    /** How many of them were built here, not loaded. */
+    get built() { return [...library.values()].filter((m) => m.built).length; },
     /** Deck gear drawn per model, in triangles, for tests. */
     get decks() {
       return Object.fromEntries([...library.values()].filter((m) => m.gear)
@@ -102,7 +124,7 @@ export function createModels(THREE, { hd = false, shipLight = null } = {}) {
     hd(key) {
       if (hd || disposed) return Promise.resolve(null);
       const entry = entries.find((e) => e.key === key);
-      if (!entry?.hd) return Promise.resolve(null);
+      if (!entry?.hd || entry.built) return Promise.resolve(null);
       let f = hdFiles.get(key);
       if (!f) {
         f = { value: null, users: 0, used: 0 };
@@ -138,6 +160,16 @@ export function createModels(THREE, { hd = false, shipLight = null } = {}) {
   };
 }
 
+/** A pixel at the ship this wide (m) or more, and what is thin on her (js/yard/kit.js) is not drawn: 700 m off with the naked eye. */
+const THIN_LOST = 0.7;
+/** A built ship's `onBeforeRender`. The ships of a type share a geometry, so each says it anew before she is drawn. */
+function thinOut(renderer, scene, camera, geometry) {
+  const m = this.matrixWorld.elements, c = camera.matrixWorld.elements;
+  const off = Math.hypot(m[12] - c[12], m[13] - c[13], m[14] - c[14]) - geometry.boundingSphere.radius * this.scale.z;
+  const pixel = 2 * off / (camera.projectionMatrix.elements[5] * renderer.domElement.height);
+  geometry.setDrawRange(0, pixel > THIN_LOST ? geometry.userData.far : Infinity);
+}
+
 /** A ship's mesh, fitted to the spec's length, beam and depth. Shares the library's geometry. */
 export function shipMesh(THREE, model, spec) {
   const mesh = new THREE.Mesh(model.geometry, model.material);
@@ -145,6 +177,7 @@ export function shipMesh(THREE, model, spec) {
   const sz = spec.L / model.lengthM;
   mesh.scale.set(spec.B / model.widthM, sz, sz);
   mesh.userData.model = model.key;
+  if (model.built) mesh.onBeforeRender = thinOut;
   if (model.gear) {
     for (let i = 0; i < model.gear.geometries.length; i++) {
       const part = new THREE.Mesh(model.gear.geometries[i], model.gear.materials[i]);
