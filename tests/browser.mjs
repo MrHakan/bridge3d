@@ -418,7 +418,8 @@ try {
         { yaw: 0, pitch: -22, fov: 48 });
       // With neither station on the page, the chart and the PPI are drawn for the console and copied in:
       // each picture area has many colours (a blank glass with its NO PICTURE caption has a few).
-      const pictures = () => page.waitForFunction(() => {
+      // Asked for from here, not by a timer in the page: a page busy with its frames is slow to run those.
+      const displays = () => page.evaluate(() => {
         const mesh = bridge3d.view3d.scene.scene.getObjectByName('console-displays');
         const [ecdis, radar] = (mesh?.material ?? []).map((m) => m.map.image);
         if (!ecdis?.width || !radar?.width) return null;
@@ -431,8 +432,16 @@ try {
           return set.size;
         };
         const out = { ecdis: colours(ecdis, 40, 90, 620, 440), radar: colours(radar, 296, 100, 440, 440), lite: bridge3d.view3d.scene.lite, w: [ecdis.width, radar.width], detail: bridge3d.view3d.consoleDetail };
-        return out.ecdis > 150 && out.radar > 150 ? out : null;
-      }, null, { timeout: T(15000) }).then((h) => h.jsonValue());
+        return { ...out, frames: bridge3d.view3d.renders };
+      });
+      const pictures = async () => {
+        for (const end = Date.now() + T(15000); ;) {
+          const out = await displays();
+          if (out?.ecdis > 150 && out.radar > 150) return out;
+          assert.ok(Date.now() < end, `the displays have no pictures: ${JSON.stringify(out)}`);
+          await page.waitForTimeout(250);
+        }
+      };
       const seen = await pictures();
       assert.equal(seen.lite, lite);
       assert.deepEqual(seen.w, lite ? [512, 512] : [1024, 1024]);
