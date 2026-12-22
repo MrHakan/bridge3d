@@ -303,12 +303,49 @@ export function areaAtmosphere(areaId, lat, lon, out) {
   return (areaId && AREA_ATMOSPHERE[areaId]) || null;
 }
 
+// The haze between her and the land, the same for the ground and all that stands on it (`haze` below). The land
+// takes the horizon's colour with distance, and is gone by uTerrainHazeEnd: hills are seen farther off than the fog
+// of the sea's surface lets a buoy be.
+const HAZE_PARS = /* glsl */`
+uniform vec3 uTerrainEye;
+uniform float uTerrainAerial;
+uniform float uTerrainVisRange;
+uniform vec2 uTerrainHazeEnd;
+uniform float uTerrainDayMix;
+uniform vec3 uTerrainHorizonColor;
+uniform vec3 uTerrainSunDir;
+varying vec3 vTerrainWorld;
+`;
+const HAZE_FRAGMENT = /* glsl */`#ifdef USE_FOG
+	float tStdFog = smoothstep(fogNear, fogFar, vFogDepth);
+	if (uTerrainAerial > 0.001) {
+		vec3 tVDir = normalize(vTerrainWorld - uTerrainEye);
+		vec3 tLD = normalize(uTerrainSunDir);
+		float tDusk = smoothstep(0.04, 0.35, uTerrainDayMix) * (1.0 - smoothstep(0.45, 0.92, uTerrainDayMix));
+		float tSide = length(tVDir.xz) > 1e-3 && length(tLD.xz) > 1e-3
+			? pow(max(dot(normalize(tVDir.xz), normalize(tLD.xz)), 0.0), 2.0) : 0.0;
+		vec3 tDayHaze = mix(fogColor, uTerrainHorizonColor, 0.38);
+		tDayHaze = mix(tDayHaze, vec3(0.72, 0.34, 0.18), tDusk * (0.28 + 0.52 * tSide) * 0.65);
+		vec3 tHazeCol = mix(fogColor * 0.72, tDayHaze, smoothstep(0.05, 0.35, uTerrainDayMix));
+		float tAerial = 1.0 - exp(-vFogDepth / max(1000.0, uTerrainVisRange));
+		float tMaxAtmos = mix(0.68, 0.94, smoothstep(0.05, 0.40, uTerrainDayMix));
+		float tEnd = smoothstep(uTerrainHazeEnd.x, uTerrainHazeEnd.y, vFogDepth);
+		float tFogF = mix(tStdFog, max(min(tAerial, tMaxAtmos), tEnd), uTerrainAerial);
+		vec3 tFogC = mix(fogColor, mix(tHazeCol, fogColor, tEnd), uTerrainAerial);
+		gl_FragColor.rgb = mix(gl_FragColor.rgb, tFogC, tFogF);
+	} else {
+		gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, tStdFog);
+	}
+#endif`;
+// Light off the sky and the ground round about, which the scene's one hemisphere lamp gives too little of on land.
+const FILL_FRAGMENT = /* glsl */`#include <emissivemap_fragment>
+	totalEmissiveRadiance += diffuseColor.rgb * vec3(0.80, 0.92, 1.08) * (0.22 * smoothstep(0.1, 0.9, uTerrainDayMix));`;
+
 // Four Poly Haven materials packed into two 1024² atlases (four 512² cells with 4 px gutters).
 // Slots (col, row): (0,0) grass_ground, (1,0) rock_boulder_dry, (0,1) brown_mud_rocks_01, (1,1) rocky_terrain_02.
 const TERRAIN_GLSL_PARS = /* glsl */`
 uniform sampler2D uTerrainAlbedo;
 uniform sampler2D uTerrainNormalMap;
-uniform vec3 uTerrainEye;
 uniform vec2 uTerrainHeightRange;
 uniform vec3 uTerrainGrassLow;
 uniform vec3 uTerrainGrassHigh;
@@ -321,14 +358,11 @@ uniform float uTerrainHD;
 uniform float uTerrainVertexWeight;
 uniform float uTerrainFade;
 uniform vec2 uTerrainEdgeFade;
-uniform float uTerrainAerial;
-uniform float uTerrainVisRange;
-uniform float uTerrainDayMix;
-uniform vec3 uTerrainHorizonColor;
-uniform vec3 uTerrainSunDir;
+uniform sampler2D uTerrainCover;
+uniform vec4 uTerrainCoverBox;
 
-varying vec3 vTerrainWorld;
 varying vec3 vTerrainWorldNormal;
+varying float vTerrainHollow;
 varying vec2 vTerrainLocalXZ;
 varying float vTerrainRawY;
 
@@ -584,6 +618,24 @@ SurfaceMaterial surfaceMaterial(vec3 worldPos, vec3 n, float dist, float h, vec3
     }
   }
 
+  // What stands there, by the land cover's raster (js/cover3d.js): streets and yards between the houses, a quay or
+  // a sea wall at the water; under trees the wood's own green. Its cells are 100 m: their edges are worn uneven.
+  vec2 worn = vec2(tVnoise(p.xz / 34.0), tVnoise(p.zx / 34.0 + 19.0)) - 0.5;
+  vec2 cover = texture2D(uTerrainCover, (vTerrainLocalXZ + worn * 90.0 - uTerrainCoverBox.xy) * uTerrainCoverBox.zw).rg;
+  if (cover.r + cover.g > 0.004) {
+    float lum = dot(albedoSrgb, vec3(0.2126, 0.7152, 0.0722));
+    vec3 paved = mix(vec3(0.50, 0.48, 0.44), vec3(0.42, 0.42, 0.40), broad) * (0.78 + 0.6 * lum);
+    float built = smoothstep(0.25, 0.75, cover.r);
+    albedoSrgb = mix(albedoSrgb, paved, built * (0.50 + 0.40 * smoothstep(0.35, 0.65, patchNoise)));
+    albedoSrgb = mix(albedoSrgb, vec3(0.56, 0.55, 0.52) * mix(0.96, 0.52, wetLine), built * (1.0 - smoothstep(2.2, 3.4, worldPos.y)));
+    float canopy = 0.62 + 0.36 * tVnoise(p.xz / 13.0) + 0.30 * tVnoise(p.xz / 31.0);
+    float wooded = smoothstep(0.25, 0.70, cover.g) * (1.0 - wetLine);
+    albedoSrgb = mix(albedoSrgb, uTerrainGrassLow * vec3(0.80, 0.86, 0.80) * canopy, wooded * 0.88);
+    outRoughness = mix(outRoughness, 0.95, max(built, wooded));
+  }
+  // Hollows are darker and moister than ridges.
+  albedoSrgb *= 1.0 - 0.34 * clamp(vTerrainHollow, -0.45, 1.0);
+
   // Multiply with vertex colour as a biome tint (beaches, wet sand, forest, towns)
   // around the sim-world mid-tone (0.36 sRGB) so beaches brighten, forest deepens,
   // towns warm slightly, and the scanned terrain contrast stays crisp.
@@ -645,9 +697,12 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
   let loaded = false;
   let albedoAtlas = null;
   let normalAtlas = null;
+  let coverRaster = null;
 
   const placeholderAlbedo = makePlaceholder(THREE, [108, 118, 86, 235]);
   const placeholderNormal = makePlaceholder(THREE, [128, 128, 255, 255]);
+
+  const bareCover = makePlaceholder(THREE, [0, 0, 0, 255]);
 
   const uniforms = {
     uTerrainAlbedo: { value: placeholderAlbedo },
@@ -667,6 +722,9 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uTerrainCurvRamp: { value: new THREE.Vector2(16000.0, 28000.0) },
     uTerrainEdgeFade: { value: new THREE.Vector2(1e9, 1e9) },
     uTerrainAerial: { value: 0.0 },
+    uTerrainHazeEnd: { value: new THREE.Vector2(1e9, 2e9) },
+    uTerrainCover: { value: bareCover },
+    uTerrainCoverBox: { value: new THREE.Vector4(0, 0, 1, 1) },
     uTerrainVisRange: { value: 130000.0 },
     uTerrainDayMix: { value: 1.0 },
     uTerrainHorizonColor: { value: new THREE.Color(0x9ec4df) },
@@ -726,8 +784,57 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uniforms.uTerrainVertexWeight.value = style.vertexWeight ?? 1.0;
   }
 
-  function apply(mesh, area) {
+  /** The haze and the fill light on a material of what stands on the land (instanced or not), before its first use. */
+  function haze(material) {
+    if (material.userData.terrainHaze) return material;
+    material.userData.terrainHaze = true;
+    const before = material.onBeforeCompile, key = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey : null;
+    material.onBeforeCompile = (shader, r) => {
+      before?.call(material, shader, r);
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('void main() {', 'varying vec3 vTerrainWorld;\nvoid main() {')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+\tvec4 tHazeAt = vec4(transformed, 1.0);
+\t#ifdef USE_INSTANCING
+\t\ttHazeAt = instanceMatrix * tHazeAt;
+\t#endif
+\tvTerrainWorld = (modelMatrix * tHazeAt).xyz;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', `${HAZE_PARS}void main() {`)
+        .replace('#include <emissivemap_fragment>', FILL_FRAGMENT)
+        .replace('#include <fog_fragment>', HAZE_FRAGMENT);
+    };
+    material.customProgramCacheKey = () => `${key ? key.call(material) : before?.toString() ?? ''}|bridge3d-haze-v1`;
+    material.needsUpdate = true;
+    return material;
+  }
+
+  /** How far each corner of the ground lies under the ground round it, −1 on a ridge to 1 in a gully. */
+  function layHollows(geometry, groundAt) {
+    const pos = geometry.attributes.position, out = new Float32Array(pos.count), R = 320, D = R * Math.SQRT1_2;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y < -1) continue;
+      const e = -pos.getX(i), n = pos.getZ(i);
+      const round = (Math.max(0, groundAt(e + R, n)) + Math.max(0, groundAt(e - R, n)) + Math.max(0, groundAt(e, n + R)) + Math.max(0, groundAt(e, n - R))
+        + Math.max(0, groundAt(e + D, n + D)) + Math.max(0, groundAt(e - D, n + D)) + Math.max(0, groundAt(e + D, n - D)) + Math.max(0, groundAt(e - D, n - D))) / 8;
+      out[i] = Math.max(-1, Math.min(1, (round - Math.max(0, y)) / 28));
+    }
+    geometry.setAttribute('aHollow', new THREE.BufferAttribute(out, 1));
+  }
+
+  /**
+   * Dresses an area's ground. `groundAt(e, n)` is its height for the hollows' shade (none without it), `cover` the
+   * raster of what stands on it (js/cover3d.js `coverTexture`), which this controller then owns.
+   */
+  function apply(mesh, area, { groundAt = null, cover = null } = {}) {
+    coverRaster?.dispose();
+    coverRaster = cover?.texture ?? null;
+    uniforms.uTerrainCover.value = coverRaster ?? bareCover;
+    if (cover) uniforms.uTerrainCoverBox.value.fromArray(cover.box);
     if (!mesh || !mesh.material) return;
+    if (groundAt && !mesh.geometry.attributes.aHollow) layHollows(mesh.geometry, groundAt);
     ready ??= load();
     const style = terrainStyle(area?.id);
     applyStyle(style);
@@ -736,7 +843,8 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uniforms.uTerrainCurvature.value = isMed ? 1 / (2 * 6371000 * (7 / 6)) : 0.0;
     if (isMed) uniforms.uTerrainEdgeFade.value.set(36500.0, 40000.0);
     else uniforms.uTerrainEdgeFade.value.set(1e9, 1e9);
-    if (!isMed) uniforms.uTerrainAerial.value = 0.0;
+    if (isMed) uniforms.uTerrainHazeEnd.value.set(1e9, 2e9);
+    else uniforms.uTerrainHazeEnd.value.set(15000, 26000);
 
     const mat = mesh.material;
     const fadeUniform = mat.userData.terrainFadeUniform ?? (mat.userData.terrainFadeUniform = { value: 1.0 });
@@ -762,12 +870,13 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
         shader.vertexShader = shader.vertexShader
           .replace(
             'void main() {',
-            'uniform vec3 uTerrainEye;\nuniform float uTerrainCurvature;\nuniform vec2 uTerrainCurvRamp;\nvarying vec3 vTerrainWorld;\nvarying vec3 vTerrainWorldNormal;\nvarying vec2 vTerrainLocalXZ;\nvarying float vTerrainRawY;\nvoid main() {'
+            'uniform vec3 uTerrainEye;\nuniform float uTerrainCurvature;\nuniform vec2 uTerrainCurvRamp;\nvarying vec3 vTerrainWorld;\nvarying vec3 vTerrainWorldNormal;\nvarying vec2 vTerrainLocalXZ;\nvarying float vTerrainRawY;\nattribute float aHollow;\nvarying float vTerrainHollow;\nvoid main() {'
           )
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
 \tvTerrainLocalXZ = transformed.xz;
+\tvTerrainHollow = aHollow;
 \tvec4 tBaseWorld = modelMatrix * vec4(transformed, 1.0);
 \tvTerrainRawY = tBaseWorld.y;
 \tif (uTerrainCurvature > 0.0) {
@@ -779,7 +888,8 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 \tvTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
           );
         shader.fragmentShader = shader.fragmentShader
-          .replace('void main() {', `${TERRAIN_GLSL_PARS}\nvoid main() {`)
+          .replace('void main() {', `${HAZE_PARS}${TERRAIN_GLSL_PARS}\nvoid main() {`)
+          .replace('#include <emissivemap_fragment>', FILL_FRAGMENT)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
@@ -827,29 +937,10 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
           )
           .replace(
             '#include <fog_fragment>',
-            `#ifdef USE_FOG
-\tfloat tStdFog = smoothstep(fogNear, fogFar, vFogDepth);
-\tif (uTerrainAerial > 0.001) {
-\t\tvec3 tVDir = normalize(vTerrainWorld - uTerrainEye);
-\t\tvec3 tLD = normalize(uTerrainSunDir);
-\t\tfloat tDusk = smoothstep(0.04, 0.35, uTerrainDayMix) * (1.0 - smoothstep(0.45, 0.92, uTerrainDayMix));
-\t\tfloat tSide = length(tVDir.xz) > 1e-3 && length(tLD.xz) > 1e-3
-\t\t\t? pow(max(dot(normalize(tVDir.xz), normalize(tLD.xz)), 0.0), 2.0) : 0.0;
-\t\tvec3 tDayHaze = mix(fogColor, uTerrainHorizonColor, 0.38);
-\t\ttDayHaze = mix(tDayHaze, vec3(0.72, 0.34, 0.18), tDusk * (0.28 + 0.52 * tSide) * 0.65);
-\t\tvec3 tHazeCol = mix(fogColor * 0.72, tDayHaze, smoothstep(0.05, 0.35, uTerrainDayMix));
-\t\tfloat tAerial = 1.0 - exp(-vFogDepth / max(1000.0, uTerrainVisRange));
-\t\tfloat tMaxAtmos = mix(0.68, 0.94, smoothstep(0.05, 0.40, uTerrainDayMix));
-\t\tfloat tFogF = mix(tStdFog, min(tAerial, tMaxAtmos), uTerrainAerial);
-\t\tvec3 tFogC = mix(fogColor, tHazeCol, uTerrainAerial);
-\t\tgl_FragColor.rgb = mix(gl_FragColor.rgb, tFogC, tFogF);
-\t} else {
-\t\tgl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, tStdFog);
-\t}
-#endif`
+            HAZE_FRAGMENT
           );
       };
-      mat.customProgramCacheKey = () => `bridge3d-terrain-v3:${count}`;
+      mat.customProgramCacheKey = () => `bridge3d-terrain-v4:${count}`;
       mat.needsUpdate = true;
     }
 
@@ -879,12 +970,15 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
     placeholderNormal.dispose();
     albedoAtlas?.dispose();
     normalAtlas?.dispose();
+    coverRaster?.dispose();
+    bareCover.dispose();
     albedoAtlas = null;
     normalAtlas = null;
   }
 
   return {
     apply,
+    haze,
     update,
     dispose,
     get ready() { return ready; },

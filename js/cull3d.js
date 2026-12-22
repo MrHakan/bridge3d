@@ -71,6 +71,25 @@ export function createInstanceCells(THREE, size, { near = 0 } = {}) {
     }
     return cell;
   };
+  /** A layer of the mesh and its instances, sorted by cell: none is drawn before the first `update`. */
+  const lay = (m, matrices, colours, runs, when, reach) => {
+    const n = matrices.length / 16;
+    // Each cell's stretch of the arrays, so a frame that copies it allocates nothing.
+    for (const run of runs) {
+      run.matrices = matrices.subarray(run.from * 16, (run.from + run.n) * 16);
+      run.colours = colours ? colours.subarray(run.from * 3, (run.from + run.n) * 3) : null;
+    }
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (colours) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    m.count = 0;
+    m.visible = false;
+    layers.push({ mesh: m, runs, when, ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }] });
+    for (const cell of list) {
+      cell.y = (cell.y0 + cell.y1) / 2;
+      cell.r = Math.max(cell.r, Math.hypot(size * Math.SQRT1_2 + reach, (cell.y1 - cell.y0) / 2));
+    }
+    return m;
+  };
   return {
     layers,
     /** The cells' own list (tests). */
@@ -97,21 +116,22 @@ export function createInstanceCells(THREE, size, { near = 0 } = {}) {
         if (run?.cell === x.cell) run.n++;
         else runs.push({ cell: x.cell, from: i, n: 1, matrices: null, colours: null });
       });
-      // Each cell's stretch of the arrays, so a frame that copies it allocates nothing.
-      for (const run of runs) {
-        run.matrices = matrices.subarray(run.from * 16, (run.from + run.n) * 16);
-        run.colours = coloured ? colours.subarray(run.from * 3, (run.from + run.n) * 3) : null;
-      }
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      if (coloured) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
-      m.count = 0;
-      m.visible = false;
-      layers.push({ mesh: m, runs, when, ranges: [{ start: 0, count: 0 }, { start: 0, count: 0 }] });
-      for (const cell of list) {
-        cell.y = (cell.y0 + cell.y1) / 2;
-        cell.r = Math.hypot(size * Math.SQRT1_2 + reach, (cell.y1 - cell.y0) / 2);
-      }
-      return m;
+      return lay(m, matrices, colours, runs, when, reach);
+    },
+    /**
+     * A layer whose instances are packed already, cell by cell: `matrices` and `colours` (or null) of them all, and
+     * `runs` of { x, z, from, n, y0, y1 }, a place in the cell, its stretch of the arrays and their lowest and highest.
+     */
+    addPacked({ geometry, material, name, matrices, colours = null, runs, when = 'any', reach = 40 }) {
+      const m = new THREE.InstancedMesh(geometry, material, Math.max(1, matrices.length / 16));
+      if (name) m.name = name;
+      m.frustumCulled = false;
+      return lay(m, matrices, colours, runs.map(({ x, z, from, n, y0, y1 }) => {
+        const cell = cellAt(x, z);
+        cell.y0 = Math.min(cell.y0, y0 - reach);
+        cell.y1 = Math.max(cell.y1, y1 + reach);
+        return { cell, from, n, matrices: null, colours: null };
+      }), when, reach);
     },
     /** `depth`: how far into the picture anything is still seen (m). */
     update(camera, depth, origin = null) {

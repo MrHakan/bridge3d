@@ -22,6 +22,7 @@ import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 import { buildOcclusionFan } from './occlusion-fan.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
+import { buildCover, coverTexture } from './cover3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
 import { createDeckWash, createWeather3d, rainClouds } from './weather3d.js';
 import { createFishingFleetVisual, selectFleetLod, buildStowNet, stowNetMounts } from './fishing3d.js';
@@ -399,6 +400,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   let cityLights = null;
   let shore = null;
   let woods = null;
+  let cover = null;
   // Textured ships, shore buildings and wheelhouse furniture: the HD set in full FX, the standard
   // one in Lite FX, where the ship in the binoculars wears its HD file (focusHd). A software
   // renderer (no GPU) gets a step less: the standard set in full FX, none in Lite. `?models=hd|std|none`
@@ -586,7 +588,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   function addShore(area) {
-    shore = buildShore(THREE, models, area, world.group.getObjectByName('town'));
+    // Among a town's own blocks (js/cover3d.js) the models are for what she passes close by.
+    shore = buildShore(THREE, models, area, world.group.getObjectByName('town'), area.cover ? { near: 1200 } : {});
     world.group.add(shore.group);
   }
 
@@ -1463,12 +1466,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     placeSun(f.elapsed);
     tintHorizon();
     const isMed = worldArea?.id === 'med';
-    const medVisFactor = isMed ? horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0) : 0;
-    const medVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 130000;
+    // In clear weather the land stands in a haze of its own, hills seen farther off than the fog on the water ends.
+    const landVisFactor = horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0);
+    const landVisRange = isMed ? horizonVisRange(medAtmo.dayHaze) : 17000;
     terrainMat.update(
       camera.position,
-      medVisFactor,
-      medVisRange,
+      landVisFactor,
+      landVisRange,
       dayMix,
       skyUniforms?.uHorizon.value ?? null,
       skyUniforms?.uSunDir.value ?? null
@@ -1537,6 +1541,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     chartBridges?.update(session.time, dayMix, session.vis.fogFar);
     cityLights?.update(dayMix, session.vis.fogFar);
     woods?.update(camera, session.vis.fogFar, world.group.position);
+    cover?.update(camera, session.vis.fogFar, world.group.position, dayMix);
     shore?.update(camera, session.vis.fogFar, world.group.position);
     reflectLights();
     updateWaterShips();
@@ -1697,6 +1702,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     cityLights?.dispose();
     shore?.dispose();
     shore = null;
+    cover?.dispose();
     // Buoys, beacons and lights come from the area's chart (aids3d.js), not from colreg3d's scenario aids.
     const smoothHeightAt = basinHeightAt(area);
     const scenario = Object.create(area.scenario, {
@@ -1717,7 +1723,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     const trees = world.group.getObjectByName('trees');
     woods = trees ? createInstanceCells(THREE, 1200) : null;
     for (const mesh of trees?.children ?? []) if (mesh.isInstancedMesh) woods.add({ mesh, items: instancesOf(THREE, mesh) });
-    terrainMat.apply(newTerrain, area);
+    cover = buildCover(THREE, area, world.groundAt, { lite: scene.lite, town: world.group.getObjectByName('town'), haze: terrainMat.haze });
+    if (cover) world.group.add(cover.group);
+    // The world's own houses and trees stand in the same haze as the ground under them.
+    for (const name of ['town', 'trees']) for (const mesh of world.group.getObjectByName(name)?.children ?? []) if (mesh.isInstancedMesh) terrainMat.haze(mesh.material);
+    // The Mediterranean's ground is laid anew as she sails: no hollows are worked out for it.
+    terrainMat.apply(newTerrain, area, area.id === 'med' ? {} : { groundAt: world.groundAt, cover: area.cover && coverTexture(THREE, area.cover) });
     if (worldArea !== area) setAreaAtmosphere(area);
     else if (area.id === 'med' && syncMedOrigin(area)) {
       updateMedAtmosphere(session?.own?.e ?? 0, session?.own?.n ?? 0);
@@ -2455,6 +2466,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       aids?.dispose();
       cityLights?.dispose();
       shore?.dispose();
+      cover?.dispose();
       models?.dispose();
       dotTexture.dispose();
       glowTexture.dispose();

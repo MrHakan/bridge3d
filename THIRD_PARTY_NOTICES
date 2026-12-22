@@ -93,7 +93,10 @@ traffic separation scheme):
   © OpenStreetMap contributors. https://www.openstreetmap.org/copyright
 
 OpenStreetMap data is available under the Open Database License 1.0
-(https://opendatacommons.org/licenses/odbl/1-0/). These fourteen files and
+(https://opendatacommons.org/licenses/odbl/1-0/). The towns and woods of those
+areas and of the Suez Canal, data/areas/<id>-cover.json, are built by
+scripts/build-cover.mjs from its land use, woods and residential streets. These
+files and
 data/med/lights.json (the Mediterranean's major lights, built by
 scripts/build-med.mjs) are a derivative database and are themselves made
 available under the ODbL 1.0; scripts/fetch-istanbul.sh,

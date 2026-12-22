@@ -74,9 +74,9 @@ const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 // local default) loads a step fewer models than a GPU: the standard set in Full, none in Lite (js/view3d.js).
 // A PR that needs more raises it and quotes tests/frame-time.mjs's numbers in its body (README → Frame time).
 const FRAME_BUDGET = {
-  full: { calls: 100, triangles: 650000 }, lite: { calls: 85, triangles: 110000 },
+  full: { calls: 100, triangles: 650000 }, lite: { calls: 90, triangles: 170000 },
   // Off Singapore and Dover it is the marks and the ships that count, in fog how little there is to see.
-  singapore: { calls: 90, triangles: 370000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
+  singapore: { calls: 95, triangles: 370000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
 };
 let group = 1;
 
@@ -294,6 +294,14 @@ try {
       return tm ? { patched: !!mesh.material?.userData?.terrainPatched, loaded: tm.loaded, hd: tm.hd, style: tm.style } : null;
     });
     assert.deepEqual(terrain, { patched: true, loaded: true, hd: true, style: 'istanbul' });
+    // The towns and woods of the area's land cover, near and far, in shaders the browser takes.
+    const cover = await page.evaluate(() => {
+      const { scene, renderer } = bridge3d.view3d.scene, group = scene.getObjectByName('land-cover');
+      const drawn = Object.fromEntries((group?.children ?? []).map((m) => [m.name, m.visible ? m.count : 0]));
+      return { drawn, failed: renderer.info.programs.filter((p) => p.diagnostics && !p.diagnostics.runnable).map((p) => p.name) };
+    });
+    assert.ok(cover.drawn['cover-walls-far'] > 500 && cover.drawn['cover-crowns-far'] > 100, `towns and woods in view: ${JSON.stringify(cover.drawn)}`);
+    assert.deepEqual(cover.failed, []);
     await shot(page, 'istanbul-bridge.png');
   });
 
