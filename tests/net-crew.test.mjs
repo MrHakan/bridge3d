@@ -25,8 +25,9 @@ const OPTS = { density: 'light', visibility: 'clear', sea: 'moderate', precip: '
 /** An exercise over the in-memory netplay: each station's bridge words and refusals collected. */
 function exercise({ seed = 31 } = {}) {
   const hub = createHub({ kind: 'peer' });
-  const host = createNetHost(hub.host(), { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
-  const x = { hub, host, ms: 0, stations: [], hostWords: [] };
+  const hostLink = hub.host();
+  const host = createNetHost(hostLink, { area: istanbul, areaId: 'istanbul', seed, opts: OPTS, me: { ship: 'container', loading: 'loaded', name: 'Instructor' } });
+  const x = { hub, host, hostLink, ms: 0, stations: [], hostWords: [] };
   host.on('bridge', (o) => x.hostWords.push(o));
   // The seat list as the instructor's muster shows it.
   host.on('seats', (list) => { x.seats = list; });
@@ -163,6 +164,44 @@ test('crew: a helmsman and an OOW come aboard a trainee\'s ship; their bridges f
   // The crew's bridge gives no verdicts of its own and sends no reports of her ship.
   assert.equal(helm.session.result, null);
   assert.equal(x.seats.filter((s) => s.state === 'human').length, 2);
+});
+
+test('crew: a helmsman whose station fell silent has his place again when it is back, in the muster and in the run, unless another took it', () => {
+  const x = exercise({ seed: 35 });
+  const master = x.join('g0', { name: 'GULF' });
+  x.hub.flush();
+  const helm = x.join('g1', { name: 'GULF', crew: 'helm' });
+  x.join('g2', { name: 'GULF', crew: 'oow' });
+  x.hub.flush();
+  const crewNow = () => x.seats.find((s) => s.name === 'GULF').crew;
+  // Netplay's silence watch lets him go after six seconds; his station is still there, and says hello on the link again.
+  const silent = (id) => { x.hostLink.emit('player-leave', { id }); x.hub.flush(); };
+  const back = (id) => { x.hostLink.emit('player-join', { id, name: id }); x.hub.flush(); };
+  silent('g1');
+  assert.deepEqual(crewNow(), ['oow']);
+  back('g1');
+  assert.deepEqual(crewNow(), ['helm', 'oow'], 'in the muster');
+  x.begin();
+  x.run(2);
+  silent('g1');
+  assert.deepEqual(crewNow(), ['oow']);
+  back('g1');
+  assert.deepEqual(crewNow(), ['helm', 'oow'], 'in the run');
+  // His wheel turns her again.
+  master.st.on('bridge', (o) => { if (o.from === 'helm' && o.kind === 'helm') master.session.setHelm(o.v); });
+  helm.session.setHelm(-15);
+  assert.ok(helm.st.order({ kind: 'helm', v: -15 }));
+  x.run(3);
+  assert.equal(master.session.own.helm, -15);
+  // Gone again, and another helmsman aboard before he is back.
+  silent('g1');
+  x.join('g3', { name: 'GULF', crew: 'helm' });
+  x.hub.flush();
+  x.run(1);
+  assert.deepEqual(crewNow(), ['helm', 'oow']);
+  back('g1');
+  assert.deepEqual(crewNow(), ['helm', 'oow'], 'one helmsman');
+  assert.equal(x.host.crewOf(x.seats.find((s) => s.name === 'GULF').seat).length, 2);
 });
 
 test('crew: places are one each; a ship not in the exercise is refused; a crew leaving frees the place', () => {

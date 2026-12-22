@@ -317,6 +317,9 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   const proving = new Set();
   /** The last hello of each peer not on the link, until netplay seats her (peer → hello). */
   const offLink = new Map();
+  // Crew whom netplay let go of (six seconds of silence: a phone locked, a tab held up): peer → her place in `crew`,
+  // hers again when she is back on the link. Her station keeps its run and says no new hello by itself.
+  const crewAway = new Map();
   const weatherNow = () => ({ visibility: opts.visibility, sea: opts.sea, precip: opts.precip });
   // On a sea whose frame moves, one clock by every ship's leave (js/net/warp.js), and the weather round
   // one ship (js/net/regions.js): elsewhere the clock and the weather are the instructor's alone.
@@ -1192,6 +1195,18 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
   }
   // Netplay seats a station whose hello came first: her hello is answered now, not on her next one.
   offs.push(link.on('player-join', (p) => {
+    const c = p && crewAway.get(p.id);
+    if (c) {
+      crewAway.delete(p.id);
+      const seat = seats.get(c.seat);
+      // (Another may have come aboard in that place meanwhile.)
+      if (closed || ended || !seat || seat.state === 'out' || crewRoles(c.seat).includes(c.role) || crew.has(p.id) || seats.barred(p.id)) return;
+      crew.set(p.id, c);
+      if (phase === 'run' && world) sendFull(p.id);
+      tellSeats();
+      ev.emit('note', `${seat.name}: the ${CREW_TEXT[c.role].toLowerCase()} is back on the bridge.`);
+      return;
+    }
     const h = p && offLink.get(p.id);
     if (!h) return;
     offLink.delete(p.id);
@@ -1205,6 +1220,8 @@ export function createNetHost(link, { area, areaId, seed, opts: given, me, now =
     const c = crew.get(p.id);
     if (c) {
       crew.delete(p.id);
+      crewAway.set(p.id, c);
+      if (crewAway.size > OFF_LINK_MAX) crewAway.delete(crewAway.keys().next().value);
       tellSeats();
       ev.emit('note', `${seats.get(c.seat)?.name ?? 'A ship'}: the ${CREW_TEXT[c.role].toLowerCase()} has left the bridge.`);
       return;

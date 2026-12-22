@@ -173,6 +173,11 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   text-transform: uppercase;
   color: var(--dim);
 }
+/* A laptop, in a wide system font (DejaVu Sans on Linux): her area and her name need the word's room; the group is still named to a screen reader. */
+@media (max-width: 1439px) {
+  .screens-label { display: none; }
+  .layouts button { padding: 2px 9px; }
+}
 .screens button {
   border-color: transparent;
   background: transparent;
