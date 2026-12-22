@@ -8,7 +8,9 @@
 
    The cabin's frame: metres from the conning position, +x port, +y up, +z ahead. */
 
-/** The sheet's size (px), and where each thing is painted on it: x, y, width, height. */
+import { KIND } from './cabin-light.js';
+
+/** The sheet's size (its canvas is SHARP times that, for lettering read close up), and where each thing is on it: x, y, width, height. */
 export const SHEET = Object.freeze({
   size: 1024,
   nav: [0, 0, 420, 210], alarm: [420, 0, 420, 210],
@@ -21,10 +23,12 @@ export const SHEET = Object.freeze({
   mat: [0, 930, 200, 94], glow: [200, 930, 32, 32]
 });
 
+export const SHARP = 2;
 const INK = '#dfe6e8', DIM = '#9fb0b8', FACE = '#1c2429', KEY = '#39464e';
 
 /** Paints the sheet on a 2D context. `chart` is the area's chart (js/areas), for the paper one on the table. */
 export function paintSheet(c, chart = null) {
+  c.scale(SHARP, SHARP);
   const at = (r, fn) => { c.save(); c.translate(r[0], r[1]); c.beginPath(); c.rect(0, 0, r[2], r[3]); c.clip(); fn(r[2], r[3]); c.restore(); };
   const box = (x, y, w, h, fill, line = null) => { c.fillStyle = fill; c.fillRect(x, y, w, h); if (line) { c.strokeStyle = line; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, w - 2, h - 2); } };
   const say = (str, x, y, px, fill = INK, align = 'center', weight = '600') => { c.font = `${weight} ${px}px system-ui, Arial, sans-serif`; c.fillStyle = fill; c.textAlign = align; c.textBaseline = 'middle'; c.fillText(str, x, y); };
@@ -167,9 +171,11 @@ export function paintSheet(c, chart = null) {
   at(SHEET.glow, (w, h) => box(0, 0, w, h, '#ffffff'));
 }
 
+const PLASTIC = new Set(['nav', 'alarm', 'vhf', 'keys', 'thruster', 'socket', 'exit'].map((k) => SHEET[k]));
+
 /** Quads on the sheet, gathered into one geometry. */
 function quads(THREE) {
-  const pos = [], nor = [], uv = [], col = [], idx = [], tint = new THREE.Color();
+  const pos = [], nor = [], uv = [], col = [], kind = [], idx = [], tint = new THREE.Color();
   return {
     /** Middle `at`, `right` and `up` its directions (unit), `w` × `h` m, showing `r` of the sheet, tinted. */
     add(at, right, up, w, h, r, colour = 0xffffff) {
@@ -180,6 +186,7 @@ function quads(THREE) {
         nor.push(...n);
         uv.push((r[0] + (a > 0 ? r[2] - 0.5 : 0.5)) / S, 1 - (r[1] + (b > 0 ? 0.5 : r[3] - 0.5)) / S);
         col.push(tint.r, tint.g, tint.b);
+        kind.push(PLASTIC.has(r) ? KIND.plastic : r === SHEET.mat ? KIND.rubber : KIND.paper);
       }
       idx.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
     },
@@ -189,6 +196,7 @@ function quads(THREE) {
       g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('aKind', new THREE.Float32BufferAttribute(kind, 1));
       g.setIndex(idx);
       return g;
     }

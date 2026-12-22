@@ -64,7 +64,7 @@ test('a merchant wheelhouse: its fittings within it, two draw calls more in Full
         for (let i = 0; i < P.count; i += 4) assert.ok(N.getX(i) * -P.getX(i) + N.getY(i) * -P.getY(i) + N.getZ(i) * (-1 - P.getZ(i)) > 0, `${id} ${m.name} ${i / 4}`);
       }
       // By night the lamps are dimmed and the displays throw their light; by day neither.
-      const sun = { dir: new THREE.Vector3(0, 0.5, 1).normalize(), color: new THREE.Color(1, 1, 1), dull: 0 };
+      const sun = { dir: new THREE.Vector3(0, 0.5, 1).normalize(), color: new THREE.Color(1, 1, 1), horizon: new THREE.Color(0.4, 0.6, 0.8), zenith: new THREE.Color(0, 0.2, 0.5), dull: 0 };
       full.group.updateMatrixWorld(true);
       full.update(0, { heading: 0 }, 0, null, sun);
       const night = lamps.material.color.r;

@@ -3,8 +3,8 @@
 import { createPartBuilder } from './colreg/ship-models.js';
 import { consoleDisplays, DISPLAY } from './console-displays.js';
 import { bridgeGauges } from './bridge-gauges.js';
-import { cabinUniforms, cabinLit, cabinDepth } from './cabin-light.js';
-import { fitOut, paintSheet, SHEET } from './cabin-fittings.js';
+import { cabinUniforms, cabinLit, cabinDepth, roundedBox, KIND } from './cabin-light.js';
+import { fitOut, paintSheet, SHEET, SHARP } from './cabin-fittings.js';
 
 const SIDES = [-1, 1];
 const GASKET = 0x141b20, EDGE = 0x889399, LINER = 0x68747a, TRIM = 0x37444c;
@@ -15,6 +15,10 @@ const WALL = 0xc9cdc6, HEADING = 0xd6d9d3, SEAM = 0x9ea6a4, DECK = 0x4a5a63, SKI
 // Each console display's size and the centre of its face from the sightline (m, before a cabin's scale).
 const FACE_W = DISPLAY.outer - DISPLAY.inner, FACE_H = DISPLAY.top - DISPLAY.bottom;
 const FACE_X = (DISPLAY.outer + DISPLAY.inner) / 2;
+
+// What each paint is on (js/cabin-light.js KIND); any other is a painted panel.
+const MADE_OF = [[GASKET, 'rubber'], [PANEL, 'plastic'], [CASE, 'plastic'], [TRIM, 'plastic'], [STEEL, 'steel'], [EDGE, 'steel'], [0xd4dce0, 'steel'],
+  [0x8a5f3a, 'wood'], [0x7b6446, 'wood'], [0xc9b88a, 'wood'], [0x23344f, 'leather'], [DECK, 'deck'], [0x2c4a3d, 'leather'], [0x355848, 'leather'], [0x396558, 'paint']];
 
 function glazing(b, w, aft, lite) {
   const width = w * 2;
@@ -172,8 +176,8 @@ function consoleDesk(b, screens, w, drop, lite) {
     // Knobs over the lettered panel (js/cabin-fittings.js).
     for (let i = 0; i < 6; i++) {
       const x = s * (1.7 + i * 0.12);
-      b.cyl(0.05, 0.04, 0.05, [x, y + 0.105, z + 0.05], GASKET, { rot: [0.8, Math.PI, 0] });
-      b.box(0.012, 0.03, 0.021, [x, y + 0.126, z + 0.078], i === 0 ? 0xc0463a : EDGE, { rot: [tilt, Math.PI, 0] });
+      b.cyl(0.05, 0.04, 0.05, [x, y + 0.152, z + 0.106], GASKET, { rot: [0.8, Math.PI, 0] });
+      b.box(0.012, 0.03, 0.021, [x, y + 0.170, z + 0.088], i === 0 ? 0xc0463a : EDGE, { rot: [tilt, Math.PI, 0] });
     }
   }
 }
@@ -370,6 +374,10 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   group.name = 'wheelhouse';
   group.position.fromArray(eye);
   const b = createPartBuilder(THREE);
+  if (!lite) {
+    // Close to, a sharp edge is what says it is drawn: every box has its edges rounded over.
+    b.box = (dx, dy, dz, at, color, o = {}) => { const g = roundedBox(THREE, dx, dy, dz); b.add(g, { ...o, at, color }); g.dispose(); };
+  }
   const { type } = spec;
   const yacht = type === 'motorboat', pilot = type === 'pilot', trawler = type === 'trawler';
   const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
@@ -410,6 +418,10 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
       (0.52 + 0.48 * Math.max(0, 1 - Math.abs(y + 0.25) / 1.4));
     color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade, color.getZ(i) * shade);
   }
+  if (!lite) {
+    const tint = new THREE.Color(), made = new Map(MADE_OF.map(([hex, kind]) => { tint.set(hex); return [`${tint.r.toFixed(4)},${tint.g.toFixed(4)},${tint.b.toFixed(4)}`, KIND[kind]]; }));
+    paint.setAttribute('aKind', new THREE.Float32BufferAttribute(Float32Array.from({ length: color.count }, (_, i) => made.get(`${color.getX(i).toFixed(4)},${color.getY(i).toFixed(4)},${color.getZ(i).toFixed(4)}`) ?? KIND.paint), 1));
+  }
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
   const night = new THREE.Color(0x242838), dusk = new THREE.Color(0xa294a4), day = new THREE.Color(0xf7fcff);
   const merchant = !(yacht || pilot || trawler), tableAt = [w - 1.15, 0.55 - aft];
@@ -417,20 +429,38 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     glass, aft,
     ...(merchant ? { lamp: [tableAt[0], 0.15, tableAt[1], 1] } : { sill: glass.bottom, head: glass.top, desk: [glass.bottom - 0.02, glass.z - 0.55, glass.bottom + 0.1, glass.z - 0.35] })
   });
-  /** Puts something in the cabin's light (Full FX) and depth: `mesh` in it, or going into it, where it now stands. */
-  function dress(mesh, material) {
+  /**
+   * Puts something in the cabin's light (Full FX) and depth: `mesh`, a textured model going into it where it now stands,
+   * with its own relief from `maps`; or (null) what is built in the cabin's frame and says what it is made of.
+   */
+  function dress(mesh, material, maps = null) {
     if (lite) return cabinDepth(material);
     mesh?.updateMatrix();
-    return cabinLit(THREE, material, shared, mesh ? mesh.matrix : null);
+    return cabinLit(THREE, material, shared, mesh ? mesh.matrix : null, mesh ? { kind: KIND.model, maps } : {});
   }
   dress(null, material);
   // Everything else hung in it: the displays, the repeaters and their casings.
   const own = (o) => { for (const m of [o.material].flat()) if (m) cabinDepth(m); };
   instruments.mesh.traverse(own);
   gauges.overhead.traverse(own);
+  // The repeaters' casings in the cabin's light, each where it hangs.
+  const cases = [];
+  if (!lite) {
+    if (hang) group.add(gauges.overhead);
+    group.add(instruments.mesh);
+    const home = group.position.clone();
+    group.position.set(0, 0, 0);
+    group.updateMatrixWorld(true);
+    for (const o of [gauges.overhead, gauges.centre]) o.traverse((m) => {
+      if (!m.isMesh || m.material !== gauges.casing) return;
+      m.material = cabinLit(THREE, new THREE.MeshBasicMaterial({ color: CASE, toneMapped: false, fog: false }), shared, m.matrixWorld.clone(), { kind: KIND.plastic });
+      cases.push(m.material);
+    });
+    group.position.copy(home);
+  }
   group.add(new THREE.Mesh(paint, material), instruments.mesh);
   // The lettered things on their one painted sheet, and the lamps, which shine by themselves.
-  const sheet = fit ? new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: SHEET.size, height: SHEET.size })) : null;
+  const sheet = fit ? new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: SHEET.size * SHARP, height: SHEET.size * SHARP })) : null;
   let lamps = null, letters = null;
   if (fit) {
     paintSheet(sheet.image.getContext('2d'), chart);
@@ -484,7 +514,10 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
         mesh.name = `prop-${key}`;
         mesh.position.set(x, y, z);
         mesh.rotation.y = rot;
-        dress(mesh, mesh.material);
+        dress(mesh, mesh.material, m.material);
+        // Its shade on the deck round it.
+        const spread = key === 'chart_table' ? 1.15 : key === 'bridge_chair' ? 0.6 : 0.52;
+        shared.uCabStand.value[Math.min(4, props.length)].set(x, z, spread, key === 'bridge_chair' ? 0.45 : 0.6);
         group.add(mesh);
         props.push(mesh);
       }
@@ -493,7 +526,7 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     dress,
     /**
      * `t` is the day (1) or night (0), `feed` gives the console displays the stations' pictures
-     * (js/console-displays.js), `sun` what falls in: { dir (in the world), color, dull }.
+     * (js/console-displays.js), `sun` what falls in: { dir (in the world), color, dull }, and the sky's `horizon` and `zenith`.
      */
     update(t, ship, elapsed, feed, sun = null) {
       if (lite) material.color.copy(night).lerp(day, t);
@@ -505,6 +538,8 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
         sky.multiplyScalar(1 - 0.25 * (sun?.dull ?? 0) * t);
         if (sun) {
           shared.uCabSun.value.copy(sun.dir).transformDirection(toCabin.copy(group.matrixWorld).invert());
+          shared.uCabHorizon.value.copy(sun.horizon);
+          shared.uCabZenith.value.copy(sun.zenith);
           shared.uCabSunCol.value.copy(sun.color).multiplyScalar(0.05 + 1.05 * Math.min(1, t * 2));
         }
         const dark = 1 - Math.min(1, t / 0.45);
@@ -515,7 +550,7 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     },
     dispose() {
       paint.dispose(); material.dispose(); instruments.dispose(); gauges.dispose();
-      for (const x of [fit?.lit, fit?.lamps, letters, lamps, sheet]) x?.dispose();
+      for (const x of [fit?.lit, fit?.lamps, letters, lamps, sheet, ...cases]) x?.dispose();
       for (const p of props) p.material.dispose();
       group.removeFromParent();
     }

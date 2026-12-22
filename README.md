@@ -112,6 +112,7 @@ Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the sh
 (within about 1 km among a town's own blocks, 2 km elsewhere; simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table. The sun falls into the wheelhouse
 through its windows, round as she turns and up the after bulkhead as it sets; by night the displays light what stands
 before them and a red lamp the chart table, where the chart of the area lies.
+Steel, wood, leather, rubber and the deck's covering are worked out in the shader, with the windows mirrored in what shines.
 Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
 ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
 its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full

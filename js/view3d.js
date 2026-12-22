@@ -127,7 +127,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   // colreg3d's fixed sun (by night its moon), and the light as it was set.
   const SUN_FIXED = skyUniforms?.uSunDir.value.clone() ?? null;
   // The same sun through the wheelhouse's windows (js/cabin-light.js).
-  const cabinSun = skyUniforms ? { dir: skyUniforms.uSunDir.value, color: skyUniforms.uSunColor.value, dull: 0 } : null;
+  const cabinSun = skyUniforms ? { dir: skyUniforms.uSunDir.value, color: skyUniforms.uSunColor.value, horizon: skyUniforms.uHorizon.value, zenith: skyUniforms.uZenith.value, dull: 0 } : null;
   const sunNow = new THREE.Vector3();
   let sunPlacedAt = -Infinity, sunMoved = false, sunFor = null;
   /** The light of the sun at `alt` (°). Well under, with no `real` sky over her, colreg3d's moon takes its place. */
