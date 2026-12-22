@@ -39,9 +39,12 @@ jobs:
     # At about 3900 s of steps the longest of three took 25 minutes; four groups cut from the runs' own step
     # times take about 16 each (tests/browser.mjs). Group 3, the shortest (12 min on #174), then runs the
     # Firefox smoke steps, so the four end together.
+    # A runner may be half as fast as another: the same steps took 1181 s on one and 1792 s on the next
+    # within the hour. With a group of 32 minutes on #193, two were cancelled at 35 with steps still to
+    # run (#197, #198): 50 is there to stop a run that hangs, not a slow one.
     name: Browser flows (${{ matrix.group }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
