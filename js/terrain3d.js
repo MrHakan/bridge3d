@@ -16,6 +16,7 @@
    ========================================================================== */
 
 import { ALONGSIDE_M, quayOf } from './berths.js';
+import { CLOUD_SHADE_GLSL } from './colreg/scene.js';
 
 // Hand-picked coastal palettes (sRGB 0..1); mix = [soil coverage, base rock, slope->rock, tint strength].
 const TERRAIN_TEXTURES = Object.freeze({
@@ -316,6 +317,8 @@ uniform vec3 uTerrainHorizonColor;
 uniform vec3 uTerrainSunDir;
 varying vec3 vTerrainWorld;
 `;
+// The clouds' shade on the ground and all that stands on it, before the haze: as on the sea (colreg/scene.js). Full FX.
+const SHADE_FRAGMENT = 'gl_FragColor.rgb *= 1.0 - 0.36 * uTerrainDayMix * cloudShade(vTerrainWorld - uTerrainEye, normalize(uTerrainSunDir));\n';
 const HAZE_FRAGMENT = /* glsl */`#ifdef USE_FOG
 	float tStdFog = smoothstep(fogNear, fogFar, vFogDepth);
 	if (uTerrainAerial > 0.001) {
@@ -690,9 +693,10 @@ function measureLandScale(geometry) {
  * and disposes every texture on teardown.
  *
  * @param {*} THREE
- * @param {{ renderer: *, lite?: boolean }} opts
+ * @param {{ renderer: *, lite?: boolean, clouds?: * }} opts `clouds`: the scene's own (`scene.clouds`), for their shade
  */
-export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
+export function createTerrainMaterial(THREE, { renderer, lite = false, clouds = null } = {}) {
+  const shaded = !lite && !!clouds, hazePars = shaded ? CLOUD_SHADE_GLSL + HAZE_PARS : HAZE_PARS, hazeFragment = shaded ? SHADE_FRAGMENT + HAZE_FRAGMENT : HAZE_FRAGMENT;
   let disposed = false;
   let loaded = false;
   let albedoAtlas = null;
@@ -728,7 +732,8 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
     uTerrainVisRange: { value: 130000.0 },
     uTerrainDayMix: { value: 1.0 },
     uTerrainHorizonColor: { value: new THREE.Color(0x9ec4df) },
-    uTerrainSunDir: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() }
+    uTerrainSunDir: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() },
+    ...(shaded ? clouds : null)
   };
 
   function configureAtlas(tex) {
@@ -801,11 +806,11 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 \t#endif
 \tvTerrainWorld = (modelMatrix * tHazeAt).xyz;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', `${HAZE_PARS}void main() {`)
+        .replace('void main() {', `${hazePars}void main() {`)
         .replace('#include <emissivemap_fragment>', FILL_FRAGMENT)
-        .replace('#include <fog_fragment>', HAZE_FRAGMENT);
+        .replace('#include <fog_fragment>', hazeFragment);
     };
-    material.customProgramCacheKey = () => `${key ? key.call(material) : before?.toString() ?? ''}|bridge3d-haze-v1`;
+    material.customProgramCacheKey = () => `${key ? key.call(material) : before?.toString() ?? ''}|bridge3d-haze-v2${shaded ? '-shade' : ''}`;
     material.needsUpdate = true;
     return material;
   }
@@ -888,7 +893,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false } = {}) {
 \tvTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
           );
         shader.fragmentShader = shader.fragmentShader
-          .replace('void main() {', `${HAZE_PARS}${TERRAIN_GLSL_PARS}\nvoid main() {`)
+          .replace('void main() {', `${hazePars}${TERRAIN_GLSL_PARS}\nvoid main() {`)
           .replace('#include <emissivemap_fragment>', FILL_FRAGMENT)
           .replace(
             '#include <color_fragment>',
@@ -937,10 +942,10 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
           )
           .replace(
             '#include <fog_fragment>',
-            HAZE_FRAGMENT
+            hazeFragment
           );
       };
-      mat.customProgramCacheKey = () => `bridge3d-terrain-v4:${count}`;
+      mat.customProgramCacheKey = () => `bridge3d-terrain-v5${shaded ? '-shade' : ''}:${count}`;
       mat.needsUpdate = true;
     }
 
