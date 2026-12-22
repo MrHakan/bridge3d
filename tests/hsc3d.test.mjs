@@ -55,6 +55,36 @@ test('buildHsc stays within Full (<= 1300) and Lite (<= 750) triangle budgets an
   }
 });
 
+test('no wall or frame lies within 0.3 m of a cabin window, so nothing shows through the glass', () => {
+  const materials = createShipMaterials(THREE);
+  const ray = new THREE.Raycaster();
+  const tri = new THREE.Triangle(), n = new THREE.Vector3(), p = new THREE.Vector3();
+  try {
+    for (const L of [80, 86, 100]) for (const lite of [false, true]) {
+      const { group, dispose } = buildHsc(THREE, { type: 'ferry', L, D: 7.4, T: 3.2, seed: L }, materials, { lite });
+      const [paint, glow] = ['paint', 'glow'].map((b) => group.children.find((m) => m.userData.bucket === b));
+      const walls = new THREE.Mesh(paint.geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      const pos = glow.geometry.attributes.position, idx = glow.geometry.index;
+      const count = idx ? idx.count : pos.count;
+      let panes = 0;
+      for (let i = 0; i < count; i += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => (idx ? idx.getX(i + k) : i + k));
+        tri.setFromAttributeAndIndices(pos, a, b, c);
+        tri.getNormal(n); tri.getMidpoint(p);
+        ray.set(p.clone().addScaledVector(n, 0.3), n.clone().negate());
+        ray.far = 0.6;
+        const hit = ray.intersectObject(walls)[0];
+        assert.ok(!hit, `L=${L} lite=${lite}: a wall ${hit && (hit.distance - 0.3).toFixed(3)} m behind the pane at ${p.toArray().map((x) => x.toFixed(1))}`);
+        panes++;
+      }
+      assert.ok(panes >= 40, `${panes} pane triangles`);
+      dispose();
+    }
+  } finally {
+    materials.dispose();
+  }
+});
+
 test('buildHsc hull length and beam match spec.L and spec.B within 3 %', () => {
   const materials = createShipMaterials(THREE);
   const rng = mulberry32(42);
