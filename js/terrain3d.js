@@ -16,7 +16,7 @@
    ========================================================================== */
 
 import { ALONGSIDE_M, quayOf } from './berths.js';
-import { CLOUD_SHADE_GLSL } from './colreg/scene.js';
+import { CLOUD_SHADE_GLSL, DUSK_GLOW } from './colreg/scene.js';
 
 // Hand-picked coastal palettes (sRGB 0..1); mix = [soil coverage, base rock, slope->rock, tint strength].
 const TERRAIN_TEXTURES = Object.freeze({
@@ -315,6 +315,7 @@ uniform vec2 uTerrainHazeEnd;
 uniform float uTerrainDayMix;
 uniform vec3 uTerrainHorizonColor;
 uniform vec3 uTerrainSunDir;
+uniform vec4 uTerrainGlow;
 varying vec3 vTerrainWorld;
 `;
 // The clouds' shade on the ground and all that stands on it, before the haze: as on the sea (colreg/scene.js). Full FX.
@@ -324,17 +325,18 @@ const HAZE_FRAGMENT = /* glsl */`#ifdef USE_FOG
 	if (uTerrainAerial > 0.001) {
 		vec3 tVDir = normalize(vTerrainWorld - uTerrainEye);
 		vec3 tLD = normalize(uTerrainSunDir);
-		float tDusk = smoothstep(0.04, 0.35, uTerrainDayMix) * (1.0 - smoothstep(0.45, 0.92, uTerrainDayMix));
 		float tSide = length(tVDir.xz) > 1e-3 && length(tLD.xz) > 1e-3
 			? pow(max(dot(normalize(tVDir.xz), normalize(tLD.xz)), 0.0), 2.0) : 0.0;
-		vec3 tDayHaze = mix(fogColor, uTerrainHorizonColor, 0.38);
-		tDayHaze = mix(tDayHaze, vec3(0.72, 0.34, 0.18), tDusk * (0.28 + 0.52 * tSide) * 0.65);
+		// At dusk the air on the sun's side glows, as the sky behind the land does (airTowards in colreg/scene.js).
+		float tGlow = uTerrainGlow.a * (0.05 + 0.77 * tSide);
+		vec3 tAir = mix(fogColor, uTerrainGlow.rgb, tGlow);
+		vec3 tDayHaze = mix(mix(fogColor, uTerrainHorizonColor, 0.38), uTerrainGlow.rgb, tGlow);
 		vec3 tHazeCol = mix(fogColor * 0.72, tDayHaze, smoothstep(0.05, 0.35, uTerrainDayMix));
 		float tAerial = 1.0 - exp(-vFogDepth / max(1000.0, uTerrainVisRange));
 		float tMaxAtmos = mix(0.68, 0.94, smoothstep(0.05, 0.40, uTerrainDayMix));
 		float tEnd = smoothstep(uTerrainHazeEnd.x, uTerrainHazeEnd.y, vFogDepth);
 		float tFogF = mix(tStdFog, max(min(tAerial, tMaxAtmos), tEnd), uTerrainAerial);
-		vec3 tFogC = mix(fogColor, mix(tHazeCol, fogColor, tEnd), uTerrainAerial);
+		vec3 tFogC = mix(fogColor, mix(tHazeCol, tAir, tEnd), uTerrainAerial);
 		gl_FragColor.rgb = mix(gl_FragColor.rgb, tFogC, tFogF);
 	} else {
 		gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, tStdFog);
@@ -707,6 +709,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false, clouds = 
   const placeholderNormal = makePlaceholder(THREE, [128, 128, 255, 255]);
 
   const bareCover = makePlaceholder(THREE, [0, 0, 0, 255]);
+  const glow = new THREE.Color();
 
   const uniforms = {
     uTerrainAlbedo: { value: placeholderAlbedo },
@@ -733,6 +736,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false, clouds = 
     uTerrainDayMix: { value: 1.0 },
     uTerrainHorizonColor: { value: new THREE.Color(0x9ec4df) },
     uTerrainSunDir: { value: new THREE.Vector3(-0.45, 0.42, -0.78).normalize() },
+    uTerrainGlow: { value: new THREE.Vector4(0, 0, 0, 0) },
     ...(shaded ? clouds : null)
   };
 
@@ -810,7 +814,7 @@ export function createTerrainMaterial(THREE, { renderer, lite = false, clouds = 
         .replace('#include <emissivemap_fragment>', FILL_FRAGMENT)
         .replace('#include <fog_fragment>', hazeFragment);
     };
-    material.customProgramCacheKey = () => `${key ? key.call(material) : before?.toString() ?? ''}|bridge3d-haze-v2${shaded ? '-shade' : ''}`;
+    material.customProgramCacheKey = () => `${key ? key.call(material) : before?.toString() ?? ''}|bridge3d-haze-v3${shaded ? '-shade' : ''}`;
     material.needsUpdate = true;
     return material;
   }
@@ -945,7 +949,7 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
             hazeFragment
           );
       };
-      mat.customProgramCacheKey = () => `bridge3d-terrain-v5${shaded ? '-shade' : ''}:${count}`;
+      mat.customProgramCacheKey = () => `bridge3d-terrain-v6${shaded ? '-shade' : ''}:${count}`;
       mat.needsUpdate = true;
     }
 
@@ -958,13 +962,16 @@ ${count ? `\tfor (int i = 0; i < ${count}; i++) {
     };
   }
 
-  function update(eye, aerial = 0, visRange = 130000, dayMix = 1, horizonColor = null, sunDir = null) {
+  function update(eye, aerial = 0, visRange = 130000, dayMix = 1, horizonColor = null, sunDir = null, dusk = 0, ember = 1) {
     if (eye) uniforms.uTerrainEye.value.copy(eye);
     uniforms.uTerrainAerial.value = aerial;
     uniforms.uTerrainVisRange.value = visRange;
     uniforms.uTerrainDayMix.value = dayMix;
     if (horizonColor) uniforms.uTerrainHorizonColor.value.copy(horizonColor);
     if (sunDir) uniforms.uTerrainSunDir.value.copy(sunDir);
+    // Its colour as shown: the haze is laid after the colours are made the screen's.
+    glow.setRGB(DUSK_GLOW[0] * ember, DUSK_GLOW[1] * ember, DUSK_GLOW[2] * ember).convertLinearToSRGB();
+    uniforms.uTerrainGlow.value.set(glow.r, glow.g, glow.b, dusk);
   }
 
   function dispose() {

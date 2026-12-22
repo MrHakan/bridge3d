@@ -6,6 +6,7 @@ import { norm360, angleDelta } from './colreg/navigation.js';
 import { formatLat, formatLon } from './chart/geo.js';
 import { windOverDeck } from './bridge-gauges.js';
 import { rollPeriod } from './keel.js';
+import { lightsLit } from './daylight.js';
 
 export const HELI_OPTIONS = Object.freeze({ ship: 'bulk', dwr: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', berth: 'off', dsc: 'off', vts: 'off' });
 export const HELI_GUIDE = Object.freeze({
@@ -58,7 +59,7 @@ function checklist(night) {
 }
 
 export function createHeli(s, rv) {
-  const { own, dsc } = s, items = checklist(s.options.daylight === 'night');
+  const { own, dsc } = s, items = checklist(lightsLit(s.options.daylight));
   const [lat, lon] = s.projection.toLatLon(rv.e, rv.n);
   const pos = `${formatLat(lat)} ${formatLon(lon)}`;
   const eta = new Date((s.utc0 + G.etaS) * 1000).toISOString().slice(11, 16);

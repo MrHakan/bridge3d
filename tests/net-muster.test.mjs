@@ -69,7 +69,7 @@ function muster({ seed = 41 } = {}) {
 }
 
 test('muster wire: ready marks, a word in the muster, the places locked, the instructor\'s `out`', () => {
-  assert.equal(NET_VERSION, 27);
+  assert.equal(NET_VERSION, 28);
   assert.ok(GUEST_TYPES.has(MSG.ready) && GUEST_TYPES.has(MSG.chat) && HOST_TYPES.has(MSG.muster));
   assert.ok(!HOST_TYPES.has(MSG.chat) && !GUEST_TYPES.has(MSG.muster), 'a station never says the muster as the host');
   assert.ok(CMD_KINDS.includes('out') && REQ_WHAT.includes('muster'));

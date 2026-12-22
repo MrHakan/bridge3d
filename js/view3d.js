@@ -21,6 +21,7 @@ import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 import { buildOcclusionFan } from './occlusion-fan.js';
+import { lightAt, sunUp } from './daylight.js';
 import { createTerrainMaterial, areaAtmosphere, medAtmosphereAt } from './terrain3d.js';
 import { buildCover, coverTexture } from './cover3d.js';
 import { createHorizon3d, horizonVisRange, horizonVisibilityFactor } from './horizon3d.js';
@@ -121,16 +122,17 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (u.uOpacity && u.uSize && !starsMesh) starsMesh = child;
     if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
   }
-  // The sun where it is, in the compass error drill (js/compass-error.js): from the date, the run's UTC and
-  // her position, once a second; otherwise colreg3d's fixed sun.
-  const sunLight = scene.scene.children.find((c) => c.isDirectionalLight) ?? null;
+  // The sun where it is, in a run at dusk (js/daylight.js) and in the compass error and celestial navigation drills:
+  // from the date, the run's UTC and her position, once a second, and the light with its altitude. Otherwise
+  // colreg3d's fixed sun (by night its moon), and the light as it was set.
   const SUN_FIXED = skyUniforms?.uSunDir.value.clone() ?? null;
   const sunNow = new THREE.Vector3();
-  let sunPlacedAt = -Infinity, sunMoved = false;
-  function aimSun(dir) {
-    skyUniforms?.uSunDir.value.copy(dir);
-    waterUniforms?.uSunDir?.value.copy(dir);
-    sunLight?.position.copy(dir).multiplyScalar(600);
+  let sunPlacedAt = -Infinity, sunMoved = false, sunFor = null;
+  /** The light of the sun at `alt` (°). Well under, with no `real` sky over her, colreg3d's moon takes its place. */
+  function lightBySun(alt, real) {
+    scene.setDaylight(lightAt(alt));
+    if (real || alt > -10) scene.setSun(sunNow, sunUp(alt));
+    else scene.setSun(SUN_FIXED, Math.min(1, (-10 - alt) / 3));
   }
   function placeSun(elapsed) {
     const k = session?.celestial?.on ? session.celestial : null;
@@ -138,18 +140,20 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The real sky (the stars, the planets and the moon where they stand): celestial navigation, and the
     // compass error by amplitude or by Polaris.
     const sky = k ?? (c && c.mode !== 'sun' ? c : null);
-    if (!c || !session.projection) {
-      if (sunMoved && SUN_FIXED) { aimSun(SUN_FIXED); sunMoved = false; }
+    const by = c ?? (session?.daylight?.dusk ? session.daylight : null);
+    if (!by || !SUN_FIXED || !session.projection) {
+      if (sunMoved && SUN_FIXED) { scene.setSun(SUN_FIXED, 1); sunMoved = false; }
       if (skyReal) unplaceStars();
       return;
     }
-    if (elapsed - sunPlacedAt < 1) return;
+    if (elapsed - sunPlacedAt < 1 && sunFor === session) return;
     sunPlacedAt = elapsed;
+    sunFor = session;
     const [lat, lon] = session.projection.toLatLon(session.own.e, session.own.n);
-    const p = c.sunAt(session.time, session.utc0, lat, lon), ca = Math.cos(p.alt * RAD);
+    const p = by.sunAt(session.time, session.utc0, lat, lon), ca = Math.cos(p.alt * RAD);
     // The scene's x runs west and its z north (worldX, worldZ).
     sunNow.set(-Math.sin(p.az * RAD) * ca, Math.sin(p.alt * RAD), Math.cos(p.az * RAD) * ca);
-    aimSun(sunNow);
+    lightBySun(p.alt, !!sky);
     sunMoved = true;
     if (sky) { placeStars(sky, lat, lon, p.alt); placeSunDisc(p.alt); }
     else if (skyReal) unplaceStars();
@@ -161,36 +165,22 @@ export async function createView3d({ host, entries, lite = false, models: models
   const sextant = createSextantProp(THREE);
   let sextantTried = -Infinity;
   // Celestial navigation (js/celestial-drill.js): colreg3d's starfield gives way to the navigational stars and
-  // planets where the almanac has them, from her position at the run's UTC, once a second; in twilight the
-  // stars come out as the sun goes down and the horizon keeps some light.
+  // planets where the almanac has them, from her position at the run's UTC, once a second; the stars come out as
+  // the sun goes down.
   const starAttr = starsMesh?.geometry.getAttribute('position') ?? null;
   const STARS_RANDOM = starAttr ? starAttr.array.slice() : null;
   const SKY_BODIES = BODIES.filter((b) => b !== 'Sun' && b !== 'Moon');
-  const horizonNight = new THREE.Color(), seaHorizonNight = new THREE.Color();
-  const TWILIGHT = new THREE.Color(0x34486a);
   let skyReal = false;
-  // How much of twilight's light the horizon keeps, set with the stars; 0 by night and once the sun is up.
-  let twilight = 0;
-  /**
-   * Every frame, after the area's atmosphere: an area with its own colours writes the horizon anew each frame,
-   * so a tint laid only when the stars are placed (once a second) showed for one frame and flashed.
-   */
-  function tintHorizon() {
-    if (!skyReal || !skyUniforms) return;
-    if (activeAtmo) {
-      horizonNight.copy(skyUniforms.uHorizon.value);
-      if (waterUniforms?.uHorizon) seaHorizonNight.copy(waterUniforms.uHorizon.value);
-    }
-    skyUniforms.uHorizon.value.copy(horizonNight).lerp(TWILIGHT, twilight);
-    waterUniforms?.uHorizon?.value.copy(seaHorizonNight).lerp(TWILIGHT, twilight * 0.6);
+  /** How far the stars are out, set with them; held every frame, as the scene has its own by the light. */
+  let starsOut = 0;
+  function holdStars() {
+    if (!skyReal || !starsMesh) return;
+    starsMesh.material.uniforms.uOpacity.value = starsOut;
+    starsMesh.visible = starsOut > 0.02;
   }
   function placeStars(k, lat, lon, sunAlt) {
     if (!starAttr || !skyUniforms) return;
-    if (!skyReal) {
-      skyReal = true;
-      horizonNight.copy(skyUniforms.uHorizon.value);
-      if (waterUniforms?.uHorizon) seaHorizonNight.copy(waterUniforms.uHorizon.value);
-    }
+    skyReal = true;
     const a = starAttr.array, ms = k.msAt(session.time);
     let n = 0;
     for (const name of SKY_BODIES) {
@@ -205,12 +195,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     starsMesh.geometry.setDrawRange(0, n);
     starAttr.needsUpdate = true;
     placeMoon(k, lat, lon, ms);
-    // The stars show from the sun 3° under; the horizon is lost by nautical twilight's end (12° under).
-    const out = Math.min(1, Math.max(0, (-sunAlt - 3) / 5));
-    starsMesh.material.uniforms.uOpacity.value = out;
-    starsMesh.visible = out > 0.02 && sunAlt < 0;
-    // With the sun risen (the compass error by amplitude at sunrise) the horizon has its own colours again.
-    twilight = sunAlt < 0 ? Math.min(1, Math.max(0, (sunAlt + 12) / 8)) : 0;
+    // The stars show from the sun 3° under.
+    starsOut = sunAlt < 0 ? Math.min(1, Math.max(0, (-sunAlt - 3) / 5)) : 0;
+    holdStars();
   }
   // The moon where it stands, lit on the sun's side (its phase), in the real sky: a small sphere at the
   // stars' distance inside the sky dome (it follows the eye with it), its real size (0.52°).
@@ -241,7 +228,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   function placeSunDisc(alt) {
     if (!skyMesh) return;
     if (!sunDisc) {
-      sunDisc = new THREE.Mesh(new THREE.SphereGeometry(2100 * Math.tan(0.267 * RAD), 24, 12), new THREE.MeshBasicMaterial({ color: 0xffc070, fog: false, toneMapped: false }));
+      sunDisc = new THREE.Mesh(new THREE.SphereGeometry(2100 * Math.tan(0.267 * RAD), 24, 12), new THREE.MeshBasicMaterial({ color: 0xffefb8, fog: false, toneMapped: false }));
       sunDisc.name = 'sky-sun';
       skyMesh.add(sunDisc);
     }
@@ -255,8 +242,6 @@ export async function createView3d({ host, entries, lite = false, models: models
     starAttr.array.set(STARS_RANDOM);
     starAttr.needsUpdate = true;
     starsMesh.geometry.setDrawRange(0, Infinity);
-    skyUniforms.uHorizon.value.copy(horizonNight);
-    waterUniforms?.uHorizon?.value.copy(seaHorizonNight);
   }
   // The sea horizon on screen where she looks, for the sextant's horizon glass (js/main.js).
   const hzAt = new THREE.Vector3(), hzDir = new THREE.Vector3();
@@ -349,22 +334,22 @@ export async function createView3d({ host, entries, lite = false, models: models
   function applyAreaAtmosphere(dayMix) {
     if (!activeAtmo) return;
     if (waterUniforms) {
-      waterUniforms.uDeep.value.copy(NIGHT_ATMO.deep).lerp(dayAtmo.deep, dayMix);
-      waterUniforms.uShallow.value.copy(NIGHT_ATMO.shallow).lerp(dayAtmo.shallow, dayMix);
-      scene.overcast(waterUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
-      scene.overcast(waterUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix));
+      scene.light(waterUniforms.uDeep.value, 'deep', NIGHT_ATMO, dayAtmo, dayMix);
+      scene.light(waterUniforms.uShallow.value, 'shallow', NIGHT_ATMO, dayAtmo, dayMix);
+      scene.overcast(scene.light(waterUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
+      scene.overcast(scene.light(waterUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
     }
     if (skyUniforms) {
-      scene.overcast(skyUniforms.uFogColor.value.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
-      scene.overcast(skyUniforms.uHorizon.value.copy(NIGHT_ATMO.horizon).lerp(dayAtmo.horizon, dayMix));
-      skyUniforms.uZenith.value.copy(NIGHT_ATMO.zenith).lerp(dayAtmo.zenith, dayMix);
+      scene.overcast(scene.light(skyUniforms.uFogColor.value, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
+      scene.overcast(scene.light(skyUniforms.uHorizon.value, 'horizon', NIGHT_ATMO, dayAtmo, dayMix));
+      scene.light(skyUniforms.uZenith.value, 'zenith', NIGHT_ATMO, dayAtmo, dayMix);
       if (activeAtmo.dayHaze) {
         const baseHaze = (scene.haze ?? 0) * 0.92;
         skyUniforms.uHaze.value = Math.max(baseHaze, activeAtmo.dayHaze * dayMix);
       }
     }
     if (scene.scene.fog) {
-      scene.overcast(scene.scene.fog.color.copy(NIGHT_ATMO.fog).lerp(dayAtmo.fog, dayMix));
+      scene.overcast(scene.light(scene.scene.fog.color, 'fog', NIGHT_ATMO, dayAtmo, dayMix));
       renderer.setClearColor(scene.scene.fog.color, 1);
     }
   }
@@ -1462,9 +1447,10 @@ export async function createView3d({ host, entries, lite = false, models: models
       atmoLastUpdate = f.elapsed;
       updateMedAtmosphere(session.own.e, session.own.n);
     }
-    applyAreaAtmosphere(dayMix);
+    // (The sun first: it sets the scene's own colours, which an area's then replace.)
     placeSun(f.elapsed);
-    tintHorizon();
+    applyAreaAtmosphere(dayMix);
+    holdStars();
     const isMed = worldArea?.id === 'med';
     // In clear weather the land stands in a haze of its own, hills seen farther off than the fog on the water ends.
     const landVisFactor = horizonVisibilityFactor(session.vis.fogFar, session.vis.haze ?? 0);
@@ -1475,7 +1461,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       landVisRange,
       dayMix,
       skyUniforms?.uHorizon.value ?? null,
-      skyUniforms?.uSunDir.value ?? null
+      skyUniforms?.uSunDir.value ?? null,
+      scene.dusk, scene.ember
     );
     if (isMed) {
       horizon.update(
@@ -1487,7 +1474,8 @@ export async function createView3d({ host, entries, lite = false, models: models
         scene.scene.fog?.color ?? null,
         skyUniforms?.uHorizon.value ?? null,
         skyUniforms?.uSunDir.value ?? null,
-        skyUniforms?.uSunColor.value ?? null
+        skyUniforms?.uSunColor.value ?? null,
+        scene.dusk, scene.ember
       );
     }
     updateShipLights();
@@ -2401,7 +2389,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       setConditions();
     },
     setConditions,
-    setDaylight(mode) { scene.setDaylight(mode === 'day' ? 'day' : 'night'); },
+    setDaylight(mode) { scene.setDaylight(mode); },
     setVisible(on) {
       visible = on;
       // Leaving the window (a layout key) ends the cinematic: hidden, its clock would stop and the

@@ -304,7 +304,7 @@ export function createSounderPanel(root, { onSet, onAck, onClose, alarmState = (
 
   return {
     /** The set to show (a new run), and the dimmer the light starts it at. */
-    setSounder(s, daylight) { snd = s; rev = -1; drawn = ''; setDim(daylight === 'night' ? 'night' : 'day'); },
+    setSounder(s, daylight) { snd = s; rev = -1; drawn = ''; setDim(DIMS.includes(daylight) ? daylight : 'day'); },
     paint,
     get dim() { return dim; }
   };

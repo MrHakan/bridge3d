@@ -4204,6 +4204,44 @@ try {
     } finally { await page.setViewportSize({ width: 1600, height: 1000 }); }
   });
 
+  await step('dusk: chosen in the setup; the sun over the horizon where it sets, the light going down with it into the night, the ECDIS in its dusk colours', async () => {
+    await open(page, srv.url);
+    await page.waitForSelector('#area-chart.on-chart');
+    await page.click('[data-choice="daylight"] .choice[data-value="dusk"]');
+    assert.equal(await page.inputValue('#setup-form [name="daylight"]'), 'dusk');
+    await open(page, `${srv.url}?area=istanbul&seed=4&layout=window&ship=container&daylight=dusk`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
+    await page.evaluate(() => { bridge3d.session.paused = true; if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
+    /** The light, once it has settled for the run's time `t` (s). */
+    const lightAt = async (t) => {
+      const n = await page.evaluate((at) => { bridge3d.session.time = at; return bridge3d.view3d.renders; }, t);
+      await page.waitForTimeout(T(700));
+      await page.waitForFunction((r) => bridge3d.view3d.renders > r + 3, n, { timeout: T(20000) });
+      return page.evaluate(() => {
+        const { scene, dayMix, dusk } = bridge3d.view3d.scene, sky = scene.children.find((o) => o.material?.uniforms?.uZenith).material.uniforms, L = sky.uSunDir.value;
+        const own = scene.children.find((o) => o.isDirectionalLight);
+        // (The scene's x runs west and its z north.)
+        return { mix: dayMix, dusk, alt: Math.asin(L.y) * 180 / Math.PI, az: (Math.atan2(-L.x, L.z) * 180 / Math.PI + 360) % 360, sun: own.intensity };
+      });
+    };
+    const start = await lightAt(5);
+    assert.ok(start.mix > 0.5 && start.mix < 0.65 && start.dusk > 0.5, JSON.stringify(start));
+    assert.ok(start.alt > 1 && start.alt < 3 && start.az > 200 && start.az < 310, `the sun is setting: ${JSON.stringify(start)}`);
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('#ecdis-panel').dataset.palette, document.documentElement.dataset.daylight, bridge3d.session.utc0 === bridge3d.session.daylight.utc0]), ['dusk', 'night', true]);
+    await shot(page, 'dusk-window.png');
+    const later = await lightAt(35 * 60);
+    assert.ok(later.mix < start.mix - 0.2 && later.alt < -2 && later.sun < 0.05 * start.sun, `gone under: ${JSON.stringify(later)}`);
+    await shot(page, 'dusk-window-later.png');
+    // Dark, with the moon where it stands in a run by night.
+    const dark = await lightAt(4 * 3600);
+    assert.ok(dark.mix === 0 && dark.dusk === 0 && dark.alt > 10 && dark.sun > 0.1, JSON.stringify(dark));
+    // A run by day after it: the sun back in its place.
+    await open(page, `${srv.url}?area=istanbul&seed=4&layout=window&ship=container&daylight=day`);
+    await ready(page);
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.scene.dayMix === 1, null, { timeout: T(30000) });
+  });
+
   group = 1;
   await step("the sky's other work: the compass error by the sun's amplitude and by Polaris, the latitude by Polaris, an unknown star identified", async () => {
     const size = page.viewportSize();

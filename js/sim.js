@@ -69,6 +69,7 @@ import { createDsc } from './gmdss/dsc.js';
 import { createTide, TIDE_PERIOD_S } from './tide.js';
 import { frameShift } from './chart/geo.js';
 import { rebaseFrame, shiftDeep, REBASE_GUIDE } from './rebase.js';
+import { createDaylight, duskPlace, lightsLit, DAYLIGHTS } from './daylight.js';
 
 export const STEP = 0.25;
 export const WARPS = Object.freeze([1, 2, 4, 8, 16]);
@@ -243,6 +244,7 @@ export function createSession(area, opts = {}) {
   // An unknown weather id falls back to the default, here and for setWeather after it.
   for (const [k, table] of WEATHER_IDS) if (!Object.hasOwn(table, o[k])) o[k] = SESSION_DEFAULTS[k];
   if (!Object.hasOwn(HULL_MODELS, o.hull)) o.hull = SESSION_DEFAULTS.hull;
+  if (!DAYLIGHTS.includes(o.daylight)) o.daylight = 'day';
   const seed = (o.seed ?? (Math.random() * 2 ** 31)) >>> 0;
   // Only one drill panel. Decide before moving the chart or setting the weather.
   const solo = !o.net && !o.familiarise;
@@ -254,6 +256,8 @@ export function createSession(area, opts = {}) {
     && !['sun', 'stars'].includes(o.celestial) && o.emsteer !== 'drill' && o.handover !== 'on' && o.identify !== 'on';
   const cyclone = cycloneDrill ? createCyclone(o.cyclone, seed, new Date(o.date0 ?? Date.now()), o.daylight === 'night') : null;
   if (cyclone) {
+    // Her warnings are at the synoptic hours, 0000 or 1200 UTC: day or night there, no dusk.
+    if (o.daylight === 'dusk') o.daylight = 'day';
     area = { ...area, projection: cyclone.projection, chart: { ...area.chart, origin: cyclone.origin } };
     Object.assign(o, { visibility: 'clear', precip: 'none', sea: seaForWind(cyclone.seaKn), satc: 'off', navtex: 'off', mob: 'off', sar: 'off', anchor: 'off', pilot: 'off' });
   } else o.cyclone = 'off';
@@ -335,7 +339,7 @@ export function createSession(area, opts = {}) {
   // The emergency steering drill (js/emergency-steering.js): solo, under way (not with the steering gear test);
   // its panel is the run's one drill panel (not with the compass error, the sea trials, celestial navigation or the handover).
   const emsteerDrill = freePanel && o.emsteer === 'drill' && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && o.handover !== 'on';
-  const handover = createHandover({ drill: freePanel && o.handover === 'on' && !steerDrill && !heli && !compassDrill && !celestialDrill && !trialsDrill, night: o.daylight === 'night', rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
+  const handover = createHandover({ drill: freePanel && o.handover === 'on' && !steerDrill && !heli && !compassDrill && !celestialDrill && !trialsDrill, night: lightsLit(o.daylight), rng: mulberry32((seed ^ 0x4a7d0) >>> 0) });
   // Identifying the vessels in sight (js/identify.js): solo, with the traffic; its panel is the run's one drill
   // panel (not with the compass error, the sea trials, celestial navigation, emergency steering or the handover).
   const identifyDrill = freePanel && o.identify === 'on' && !steerDrill && !heli && !compassDrill && !trialsDrill && !celestialDrill && !emsteerDrill && !handover.drill;
@@ -366,9 +370,12 @@ export function createSession(area, opts = {}) {
   // seed, on the host's clock in a multiplayer run. Its stream scales and turns the scenario's current,
   // and the height of tide is added to the charted depths (to chart datum) under her keel.
   const tideClock = { t: net?.t0 ?? 0 };
+  // Her light, and with it the hour the run begins (UTC): at dusk the sun's own.
+  const [duskLat, duskLon] = o.daylight === 'dusk' ? duskPlace(area, own, net) : [0, 0];
+  const daylight = createDaylight(o.daylight, { date0: net?.date0 ?? o.date0 ?? undefined, lat: duskLat, lon: duskLon });
   const tide = scenario.tide ? (() => {
     const r = mulberry32(seed ^ 0x71de);
-    return createTide(scenario.tide, { range: r() < 0.5 ? 'springs' : 'neaps', hwS: Math.round((2 * r() - 1) * TIDE_PERIOD_S / 2), utc0: (o.daylight === 'night' ? 21.5 : 9.5) * 3600 });
+    return createTide(scenario.tide, { range: r() < 0.5 ? 'springs' : 'neaps', hwS: Math.round((2 * r() - 1) * TIDE_PERIOD_S / 2), utc0: daylight.utc0 });
   })() : null;
   const charted = (e, n) => (scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   const seabed = tide ? (e, n) => { const h = charted(e, n); return h < 0 ? h - tide.height(tideClock.t) : h; } : charted;
@@ -736,13 +743,15 @@ export function createSession(area, opts = {}) {
     s.faults.inject('gnssLost');
     s.faults.setFix(own.e + s.celestial.drOff.de * 1852, own.n + s.celestial.drOff.dn * 1852);
   }
-  const gmdssUtc0 = cyclone?.utc0 ?? s.compass.utc0 ?? s.celestial.utc0 ?? (o.daylight === 'night' ? 21.5 : 9.5) * 3600 + (net?.t0 ?? 0);
+  const gmdssUtc0 = cyclone?.utc0 ?? s.compass.utc0 ?? s.celestial.utc0 ?? daylight.utc0 + (net?.t0 ?? 0);
   /** The run's start, seconds of the day UTC (the GMDSS clock): the VDR's and the bell book's times. */
   s.utc0 = gmdssUtc0;
+  /** Her light (js/daylight.js): at dusk with the sun going down. */
+  s.daylight = daylight;
   // The emergency steering drill: the bridge's steering lost some minutes in, and steered from aft.
   s.emsteer = createEmergencySteering({ drill: emsteerDrill, rng: mulberry32((seed ^ 0xe5e7e) >>> 0), utc0: s.utc0, record: s.familiarise ? null : s.record });
   // Identifying the vessels in sight: the rules database's lights and shapes come with `useEntries` (the page's).
-  s.identify = createIdentifyDrill({ on: identifyDrill, night: o.daylight === 'night', record: s.familiarise ? null : s.record });
+  s.identify = createIdentifyDrill({ on: identifyDrill, night: lightsLit(o.daylight), record: s.familiarise ? null : s.record });
   // Parallel indexing: the lane's passage plan (the ECDIS's, which the page gives the drill as it changes) and
   // its index lines; the GNSS lost from the start, the ECDIS on dead reckoning from where she is.
   s.pindex = createPindexDrill({
@@ -756,7 +765,7 @@ export function createSession(area, opts = {}) {
   // ── Coastal navigation: the GNSS lost a few minutes before the start, the ECDIS on dead reckoning from a
   // DR a few cables out; the chart's lights and landmarks to fix her by.
   s.coastal = createCoastal({
-    on: coastalDrill, objects: coastalDrill ? coastalObjects(area.chart) : [], night: o.daylight === 'night', utc0: s.utc0,
+    on: coastalDrill, objects: coastalDrill ? coastalObjects(area.chart) : [], night: lightsLit(o.daylight), utc0: s.utc0,
     rng: mulberry32((seed ^ 0xc0a57) >>> 0), isLand: (e, n) => scenario.isLand(e, n)
   });
   if (s.coastal.on) {
@@ -789,7 +798,7 @@ export function createSession(area, opts = {}) {
   s.sarDrill = createSarDrill({
     seed, scenario: !net && !s.familiarise && o.mob !== 'drill' && o.anchor !== 'drill' ? o.sar ?? 'off' : 'off', own,
     water: (e, n) => !scenario.isLand(e, n), current: own.env.current,
-    env: () => ({ windKn: own.env.windKn ?? 0, windFrom: own.env.windFrom ?? 0, visNm: s.vis?.nm ?? 10, day: o.daylight !== 'night' })
+    env: () => ({ windKn: own.env.windKn ?? 0, windFrom: own.env.windFrom ?? 0, visNm: s.vis?.nm ?? 10, day: !lightsLit(o.daylight) })
   });
   const aisSarts = createAisSarts();
   s.navtex = createNavtex({

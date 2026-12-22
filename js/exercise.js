@@ -56,6 +56,7 @@ import { fleetRows, FLEET_RULES_GUIDE } from './fleet-rules.js';
 import { pilotRows, PILOT_GUIDE } from './pilot.js';
 import { HELI_LIMITS, HELI_PASS, heliRows } from './heli.js';
 import { TELEGRAPH } from './colreg/sim-core.js';
+import { DAYLIGHT_TEXT } from './daylight.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -222,7 +223,7 @@ export function briefing(session, ctx = {}) {
   const windFrom = session.own.env.windFrom, windKn = session.own.env.windKn;
   const conditions = [
     ['Area', area.label],
-    ['Light', ctx.daylight === 'day' ? 'Day' : 'Night'],
+    ['Light', DAYLIGHT_TEXT[ctx.daylight] ?? 'Night'],
     ['Visibility', session.vis.brief ?? session.vis.label],
     ['Sea', session.sea.label],
     ['Rain', session.weather?.label ?? 'None'],
