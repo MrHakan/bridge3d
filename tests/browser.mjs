@@ -6011,6 +6011,8 @@ try {
     await page.waitForFunction(() => /^Rigged: (port|starboard) side, [\d.]+ m, (pilot ladder|combination arrangement) \(a climb of [\d.]+ m\)$/.test(document.querySelector('#ladder-note').textContent), null, { timeout: T(5000) })
       .catch(async (e) => { throw new Error(`${e.message}; note: ${await page.textContent('#ladder-note')}`); });
     assert.equal(await page.evaluate(() => bridge3d.session.pilot.rigFault()), null);
+    // (No 3D window here: nothing for its camera at the ladder to show.)
+    assert.equal(await page.isDisabled('#ladder-watch'), true);
     // Out, it is a pilot vessel in the traffic (the radar and the AIS have it).
     await page.waitForFunction(() => bridge3d.session.traffic.ships.some((t) => t.pilotBoat && t.spec.type === 'pilot' && t.status === 'pilot'), null, { timeout: T(5000) });
     // On the ladder with the sea on that side for longer than a moderate sea allows: at the speed asked, steady.

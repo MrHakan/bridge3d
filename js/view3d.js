@@ -1102,9 +1102,26 @@ export async function createView3d({ host, entries, lite = false, models: models
     return v && v.mark === mark ? v : null;
   }
 
+  /**
+   * The camera at the pilot ladder (the panel's Watch), as the embarkation station's: off her side a little
+   * forward of the ladder, up and down with the pilot. Null when it is not in use or there is no ladder.
+   */
+  const ladderEye = { on: false, side: 1, x: 0, y: 0, z: 0 };
+  const ladderView = () => (ladderEye.on && !watchedVisual() && ownVisual && pilotVisual?.focus(ladderEye)) || null;
+
   function updateCamera() {
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
+      return;
+    }
+    const ladder = ladderView();
+    if (ladder) {
+      camera.position.set(ladder.x + ladder.side * 6.2, Math.max(2.6, ladder.y + 0.9), ladder.z + 5.2);
+      ownVisual.holder.localToWorld(camera.position);
+      ownVisual.holder.localToWorld(tmp.set(ladder.x, ladder.y, ladder.z));
+      camera.up.set(0, 1, 0);
+      camera.lookAt(tmp);
+      if (Math.abs(camera.fov - 40) > 0.01) { camera.fov = 40; camera.updateProjectionMatrix(); }
       return;
     }
     const away = watchedVisual();
@@ -1443,7 +1460,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, seaTime);
     berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
-    const outside = !!mobCinematic?.active || !!watchedVisual();
+    const outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();
     // (The VTS's shore seat has no ship of her own: only the bridge she looks from is drawn.)
     ownVisual.built.group.visible = !session.shore && (outside || !ownVisual.decked);
     ownVisual.near.group.visible = !outside;
@@ -2444,6 +2461,9 @@ export async function createView3d({ host, entries, lite = false, models: models
     get consoleDetail() { return ownVisual?.cabin?.instruments.detail ?? null; },
     /** The console's displays are on screen: the window is shown, from the wheelhouse, not through the binoculars. */
     get consoleShown() { return visible && !this.failed && !!ownVisual?.cabin.group.visible && !mobCinematic?.active; },
+    /** The camera at the pilot ladder on or off; whether it shows (there is a ladder over her side). */
+    setLadderView(on) { ladderEye.on = !!on; if (on) { wing = 0; lean = null; } return !!ladderView(); },
+    get ladderView() { return !!ladderView(); },
     /** Look down the side from a bridge wing, or step back to the centre. */
     setWing(side) {
       if (!session?.berthing || (!wing && !side) || watchedVisual() || mobCinematic?.active) return;

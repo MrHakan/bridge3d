@@ -418,6 +418,8 @@ deck. The pilot stands on the boat's foredeck as it comes and climbs as it lies
 alongside, a hand and the other foot at a time, walking once he is on the
 accommodation ladder. An officer meets him at the rail, a lifebuoy by the
 ladder, and takes him aft to the bridge. He is in the water if he falls.
+**Watch** in the panel shows it from a camera at the ladder, off her side, that
+goes up with the pilot; press it again, or *Console*, for the bridge.
 
 ## Helicopter: a MEDEVAC
 

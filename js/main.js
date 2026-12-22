@@ -1532,6 +1532,11 @@ function bindConning() {
   $('#ladder').addEventListener('click', (ev) => {
     const b = ev.target.closest('button'), p = app.session?.pilot;
     if (!b || !p || b.disabled) return;
+    if (b.id === 'ladder-watch') {
+      app.view3d?.setLadderView?.(!app.view3d.ladderView);
+      paintLadder(app.session, true);
+      return;
+    }
     if (b.dataset.ladderSide) {
       app.ladderSide = Number(b.dataset.ladderSide);
       paintLadder(app.session, true);
@@ -2383,7 +2388,7 @@ async function init3d() {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
     const v = b.dataset.look;
-    if (v === 'console' || v === '0') app.view3d?.setWing?.(0);
+    if (v === 'console' || v === '0') { app.view3d?.setWing?.(0); app.view3d?.setLadderView?.(false); paintLadder(app.session, true); }
     if (v === 'poster') openPoster();
     else if (v === 'bino') toggleBinoculars();
     // Down at the console: the ECDIS to port, the radar to starboard; or close up on one of them.
@@ -3495,7 +3500,7 @@ function paintLadder(s, force = false) {
   const p = s?.pilot, box = $('#ladder');
   const show = !!p && !p.crew && !!p.ask && !['bridge', 'picked', 'recalled'].includes(p.state);
   if (box.hidden === show) box.hidden = !show;
-  if (!show) return;
+  if (!show) { if (app.view3d?.ladderView) app.view3d.setLadderView(false); return; }
   const r = p.rig, fb = freeboardM(s.own.spec);
   const key = `${p.side}|${r ? `${r.side}${r.heightM}${r.arrangement}` : '-'}|${p.rigFaults.length}|${app.ladderSide ?? ''}|${p.state}`;
   if (!force && key === app.ladderKey) return;
@@ -3506,6 +3511,9 @@ function paintLadder(s, force = false) {
   const pick = app.ladderSide ?? r?.side ?? p.side;
   for (const b of box.querySelectorAll('[data-ladder-side]')) b.setAttribute('aria-pressed', String(Number(b.dataset.ladderSide) === pick));
   $('#ladder-in').disabled = !r;
+  const watch = $('#ladder-watch'), v3 = app.view3d;
+  watch.disabled = !r || !v3 || v3.failed || ['ecdis', 'radar'].includes($('#stations').dataset.layout);
+  watch.setAttribute('aria-pressed', String(!!v3?.ladderView));
   const fault = p.rigFault();
   const note = $('#ladder-note');
   note.textContent = !r ? 'Not rigged.' : `Rigged: ${sideName(r.side)} side, ${r.heightM} m, ${LADDER_ARRANGEMENTS[r.arrangement].toLowerCase()} (a climb of ${(fb - r.heightM).toFixed(1)} m)${fault ? ` · ${plainWords(fault)}` : ''}`;

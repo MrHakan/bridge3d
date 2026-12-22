@@ -267,6 +267,15 @@ export function createPilotVisual(THREE, scene = null) {
 
   return {
     ladder, man, officer: officer.group,
+    /** What the camera at the ladder looks at (her frame): the pilot at her side, else the ladder's foot; `side` ±1. */
+    focus(out) {
+      if (!lay || !ladder.visible) return null;
+      const on = man.visible && man.parent === holder;
+      out.side = Math.sign(lay.x || 1);
+      out.x = lay.x; out.z = lay.deckZ; out.y = (on ? man.position.y : lay.foot) + 1;
+      if (on && lay.combination) out.z = Math.max(lay.deckZ - 4, man.position.z);
+      return out;
+    },
     /**
      * Each frame: `pilot` the drill (session.pilot), `ownVisual` her visual (its holder her frame),
      * `boatVisual` the pilot boat's visual (or null), `spec` her particulars, `water` where the pilot is in
