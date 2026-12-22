@@ -726,7 +726,8 @@ function straitScenario(chart, sample) {
         const L = c.L ? between(rng, ...c.L) : c.hsc ? between(rng, 80, 100) : between(rng, 55, 80);
         const speedKn = c.speedKn ? between(rng, ...c.speedKn) : c.hsc ? between(rng, 30, 36) : between(rng, 11, 14);
         const s = add(entity('ferry', rng, { L, status: 'underway', route: r.map((p) => [...p]), mode: 'route', loop: 'pingpong', dwell: 60, speedKn, yields: true }));
-        s.ferry = true;
+        // On her timetable: she is there when a ship gets to her crossing (sim-core retires other traffic 16 km off).
+        s.ferry = s.scheduled = true;
         if (c.hsc) s.hsc = true;
         setAt(s, 0);
         s.speed = 0;

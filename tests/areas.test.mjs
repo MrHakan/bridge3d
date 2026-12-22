@@ -424,6 +424,20 @@ for (const area of [istanbul, canakkale, gibraltar, dover, singapore, zhoushan])
     }
   });
 
+  test(`${area.id}: the ferries keep to their timetable from the start of a run, however far off their crossings`, () => {
+    const s = createSession(area, { seed: 3 });
+    const ferries = s.traffic.ships.filter((t) => t.ferry), sailed = new Set();
+    while (s.time < 600 && !s.result) {
+      s.step();
+      for (const f of ferries) if (f.speed > 1) sailed.add(f.id);
+    }
+    assert.ok(s.time > 100, `the run goes on (${s.result?.kind} at ${s.time} s)`);
+    for (const f of ferries) {
+      assert.ok(s.traffic.ships.includes(f), `${f.spec.name} is still on her crossing`);
+      assert.ok(sailed.has(f.id), `${f.spec.name} sailed`);
+    }
+  });
+
   test(`${area.id}: ferries cross in water deep enough all the way and start afloat`, () => {
     const sc = area.scenario;
     assert.ok(sc.ferryRoutes.length >= ({ istanbul: 4, dover: 2, zhoushan: 0 }[area.id] ?? 3), `${sc.ferryRoutes.length} routes`);
