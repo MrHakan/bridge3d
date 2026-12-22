@@ -89,9 +89,21 @@ Mac, the green full-screen button). The choice is remembered and offered again a
 the next start; browsers open windows only from a click, so nothing opens on its
 own.
 
+The sea mirrors the sky over it, dusk and the glow round the sun included, less of it the rougher it is,
+so the horizon stands clear of the sky; its ripples run downwind under patches of stronger wind, and the
+shoals show green-blue. Near a shore the land is laid at the chart grid's own fineness (50 to 200 m),
+farther inland coarser; Lite FX has the coarse land everywhere and one layer of ripples fewer.
+
+In the eight strait and canal areas towns, works and woods stand where OpenStreetMap has them, within 2.5 km
+of the water she can be on (woods 3.5 km). The buildings themselves are not surveyed: their storeys, walls and
+roofs follow the area's own ways (tiled blocks on the Bosphorus, brick terraces at Dover, towers at Singapore,
+flat roofs along the Suez Canal), and by night one window in four is lit. Radar, sight lines and the exercise
+know nothing of them. In clear weather the land takes the horizon's colour with distance and is seen to
+about 14 NM; in fog, haze and rain it goes with everything else.
+
 The window shows textured models (made with Meshy AI, cached on first use): every traffic ship type, the
-Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore within about 2 km
-(simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table.
+Bosphorus yalıs, apartment blocks, village houses, mosques and towers on the shore close to her
+(within about 1 km among a town's own blocks, 2 km elsewhere; simple blocks farther out), and the wheelhouse's steering stand, chairs, telegraph and chart table.
 Full FX loads the HD set (`models/hd/`, about 16 MB, 2048 px paint on the larger
 ships); Lite FX loads the standard set (`models/`, about 10 MB) and swaps the ship in the binoculars to
 its HD file. Without a GPU (a software WebGL renderer) each takes a step down: the standard set in full
@@ -2113,6 +2125,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
+| `js/land-cover.js`, `js/cover3d.js` | The towns and woods on the land: where they stand (no DOM), and how the 3D window draws them |
 | `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM); the instructor's overview, cards and debrief table (`overview.js`) |
 | `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d and netplay sync |
 | `js/fx-watch.js` | Full FX too slow for the machine: the frames watched, Lite FX offered once (no DOM) |

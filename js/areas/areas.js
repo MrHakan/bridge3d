@@ -22,6 +22,7 @@ import { laneJoin } from '../route.js';
 import { OCEAN, OCEAN_SCENARIO } from './ocean.js';
 import { loadMed } from './med.js';
 import { withBerths } from '../berths.js';
+import { loadCover, HOMES } from '../land-cover.js';
 // ── Suez Canal: its published sections over the grid (js/canal.js), its convoys (js/areas/suez.js) ──
 import { withCanal } from '../canal.js';
 import { suezScenario } from './suez.js';
@@ -126,9 +127,9 @@ export async function loadArea(id, { base = 'data/areas/', fetchImpl = globalThi
   const res = await fetchImpl(`${base}${id}.json`);
   if (!res.ok) throw new Error(`Area ${id}: HTTP ${res.status}`);
   const chart = await res.json();
-  const bin = await fetchImpl(`${base}${chart.grid.file}`);
+  const [bin, cover] = await Promise.all([fetchImpl(`${base}${chart.grid.file}`), loadCover(id, { base, fetchImpl })]);
   if (!bin.ok) throw new Error(`Area ${id} grid: HTTP ${bin.status}`);
-  return makeArea(chart, new Int16Array(await bin.arrayBuffer()));
+  return makeArea(chart, new Int16Array(await bin.arrayBuffer()), cover);
 }
 
 /**
@@ -148,10 +149,11 @@ function onPlan(tss, { e, n, heading }, snap) {
   return { e, n, heading: norm360(Math.atan2(we - e, wn - n) / RAD) };
 }
 
-export function makeArea(chart, gridData) {
+/** `cover`: what stands on its land (js/land-cover.js), for the 3D window; null without one. */
+export function makeArea(chart, gridData, cover = null) {
   const sample = withCanal(chart.canal, createSampler(chart.grid, gridData));
   const projection = createProjection(chart.origin.lat, chart.origin.lon);
-  const scenario = chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample);
+  const scenario = chart.id === 'imazu' ? SCENARIOS.imazu : chart.id === 'ocean' ? OCEAN_SCENARIO : straitScenario(chart, sample, cover);
   // Depth below chart datum (m, positive in water) for the sounder, keel and radar.
   const depthAt = (e, n) => -(scenario.seabedAt ?? scenario.heightAt).call(scenario, e, n);
   // The grid's coverage: beyond it the sampler only repeats its edge, so nothing there is charted.
@@ -162,7 +164,7 @@ export function makeArea(chart, gridData) {
   // The Imazu cases' planned track: due north through the meeting point to the waypoint and on. An
   // area with the exercise's own tracks plans along its eastbound one (`scenario.plannedTrack`).
   const plannedTrack = chart.id === 'imazu' ? [0, -IMAZU_RUN * NM, 0, IMAZU_RUN * NM, 0, (IMAZU_RUN + 2) * NM] : scenario.plannedTrack ?? null;
-  return { id: chart.id, label: chart.label, chart, sample, sampleCovered, covers, projection, scenario, depthAt, plannedTrack };
+  return { id: chart.id, label: chart.label, chart, cover, sample, sampleCovered, covers, projection, scenario, depthAt, plannedTrack };
 }
 
 /* ── Strait axis ──────────────────────────────────────────────────────── */
@@ -462,7 +464,7 @@ const STRAITS = {
   // ── end Suez Canal ──
 };
 
-function straitScenario(chart, sample) {
+function straitScenario(chart, sample, cover = null) {
   const cfg = STRAITS[chart.id];
   if (!cfg) throw new Error(`No scenario for area ${chart.id}`);
   const P = createProjection(chart.origin.lat, chart.origin.lon);
@@ -675,7 +677,8 @@ function straitScenario(chart, sample) {
       const h = p.heading * RAD, sign = c.sign ?? -1;
       return [sign * Math.sin(h) * kn * KN, sign * Math.cos(h) * kn * KN];
     },
-    terrain: { e0, e1, n0, n1, step: cfg.terrainStep },
+    // Near the shore the 3D ground is laid at the chart grid's own fineness (js/colreg/sim-world.js).
+    terrain: { e0, e1, n0, n1, step: cfg.terrainStep, fine: chart.grid.step },
     progress: (own) => clamp((axis.locate(own.e, own.n).dist - START) / (END - START), 0, 1),
     done: (own) => axis.locate(own.e, own.n).dist > END,
     tss,
@@ -704,11 +707,13 @@ function straitScenario(chart, sample) {
     aids: () => [],
     houses(rng, count = 1400) {
       const out = [];
-      for (let tries = 0; out.length < count && tries < count * 6; tries++) {
+      // Where homes are, if the area knows (js/land-cover.js): most tries fall elsewhere then.
+      for (let tries = 0; out.length < count && tries < count * (cover ? 30 : 6); tries++) {
         const p = axis.at(rng() * axis.length);
         const side = rng() < 0.5 ? -1 : 1;
         const d = p.half + 30 + 1400 * rng() ** 1.7;
         const e = p.e + side * p.un * d, n = p.n - side * p.ue * d;
+        if (cover && cover.at(e, n) !== HOMES) continue;
         const h = sample(e, n);
         if (h <= 0.8 || h > 150) continue;
         out.push({ e, n, h, w: between(rng, 9, 18), d: between(rng, 8, 15), storeys: 1 + Math.floor(rng() * rng() * 7), rot: rng() * Math.PI });

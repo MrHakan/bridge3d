@@ -10,10 +10,34 @@ navigation, traffic separation scheme, bridges, anchorages) by
   area origin on a local projection (`js/chart/geo.js`);
 - `data/areas/<id>-grid.bin` — the runtime seabed/terrain grid, Int16 little
   endian in decimetres (negative under water), used by the ship model (depth,
-  grounding), the radar (land echoes, shadows) and the 3D terrain.
+  grounding), the radar (land echoes, shadows) and the 3D terrain;
+- `data/areas/<id>-cover.json` (from `scripts/build-cover.mjs`) — what stands on the
+  land, for the 3D window alone: see [Towns and woods](#towns-and-woods).
 
 No licensed ENC (S-57/S-63 cells) is used anywhere. **No area is fit for
 navigation**; the chart says so in its permanent warning line.
+
+## Towns and woods
+
+`data/areas/<id>-cover.json` holds the ground of each strait and canal area in cells of
+100 m: homes, works (shops, offices, industry) or woods, from OpenStreetMap's `landuse` and
+`natural=wood` (ODbL). Where nobody has drawn the homes' ground, their residential streets tell
+of it, and single gaps between built-up or wooded cells, and along the water beside them, are
+filled. Only cells with land in them are kept, within 2.5 km (woods 3.5 km) of water 5 m deep or
+more. The file is runs of like cells, row after row from the south-west.
+
+`js/land-cover.js` lays the buildings and trees on it. Their number, storeys and colours are
+the exercise's, by area; none is surveyed, and none is a mark to navigate by. Nothing is laid on a
+berth's quay or within about 50 m of a light, a beacon or a landmark.
+
+To rebuild (into any folder, not committed):
+
+```sh
+bash scripts/fetch-cover.sh ~/cover istanbul canakkale     # OSM via Overpass
+node scripts/build-cover.mjs ~/cover istanbul canakkale
+```
+
+Then set `AREAS_VERSION` in `sw.js` to the value `tests/offline.test.mjs` gives.
 
 ## Istanbul Strait
 

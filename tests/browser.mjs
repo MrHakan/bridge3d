@@ -74,9 +74,9 @@ const GROUP = Number(process.env.BROWSER_GROUP) || 0;
 // local default) loads a step fewer models than a GPU: the standard set in Full, none in Lite (js/view3d.js).
 // A PR that needs more raises it and quotes tests/frame-time.mjs's numbers in its body (README → Frame time).
 const FRAME_BUDGET = {
-  full: { calls: 100, triangles: 650000 }, lite: { calls: 85, triangles: 110000 },
+  full: { calls: 105, triangles: 780000 }, lite: { calls: 90, triangles: 170000 },
   // Off Singapore and Dover it is the marks and the ships that count, in fog how little there is to see.
-  singapore: { calls: 90, triangles: 230000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
+  singapore: { calls: 95, triangles: 370000 }, dover: { calls: 80, triangles: 240000 }, fog: { calls: 50, triangles: 440000 }
 };
 let group = 1;
 
@@ -86,15 +86,27 @@ let group = 1;
  */
 async function inBudget(page, name) {
   const drawn = await page.evaluate(async (wait) => {
-    const v = bridge3d.view3d, models = () => JSON.stringify([v.models?.loaded, v.models?.hdLoaded]);
+    const v = bridge3d.view3d, s = bridge3d.session, held = s.paused, models = () => JSON.stringify([v.models?.loaded, v.models?.hdLoaded]);
+    // Counted as the run begins and with the models in, on a slow machine as on a fast one: a software renderer takes
+    // 15 to 30 s over them, and the scene without them is another (Lite FX has none there).
+    s.paused = true;
     let last = models(), since = performance.now();
-    for (const t0 = performance.now(); performance.now() - since < 2000 && performance.now() - t0 < wait;) {
+    for (const t0 = performance.now(); (performance.now() - since < 2000 || !(v.scene.lite || v.models?.loaded)) && performance.now() - t0 < wait;) {
       await new Promise((r) => setTimeout(r, 250));
       if (models() !== last) { last = models(); since = performance.now(); }
     }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded };
-  }, T(20000));
+    // The sea is the dearest thing to draw: what may stand before it is drawn first, or its pixels are worked out for nothing.
+    const isSea = (o) => !!o.material?.uniforms?.uDeep, solid = [];
+    v.scene.scene.traverse((o) => { if (o.isMesh && ![o.material].flat().some((m) => m.transparent)) solid.push(o); });
+    const sea = Math.min(...solid.filter(isSea).map((o) => o.renderOrder));
+    const late = solid.filter((o) => !isSea(o) && o.renderOrder >= sea && o.name !== 'terrain' && !o.material.uniforms?.uZenith).map((o) => o.name || o.material.type);
+    s.paused = held;
+    return { calls: v.renderInfo.calls, triangles: v.renderInfo.triangles, models: v.models?.loaded, lite: v.scene.lite, sea, late };
+  }, T(60000));
+  console.log(`  ${name}: ${drawn.calls} calls, ${Math.round(drawn.triangles / 1000)} thousand triangles, ${drawn.models} models`);
+  assert.ok(drawn.lite || drawn.models > 0, `the ${name} scene has its models in`);
+  assert.ok(drawn.sea > 0 && !drawn.late.length, `drawn no sooner than the sea (${drawn.sea}): ${drawn.late.slice(0, 5)}`);
   const budget = FRAME_BUDGET[name];
   assert.ok(drawn.calls <= budget.calls && drawn.triangles <= budget.triangles,
     `${name} draws ${drawn.calls} calls and ${drawn.triangles} triangles (${drawn.models} models), over its budget of ${budget.calls} and ${budget.triangles}`);
@@ -294,6 +306,14 @@ try {
       return tm ? { patched: !!mesh.material?.userData?.terrainPatched, loaded: tm.loaded, hd: tm.hd, style: tm.style } : null;
     });
     assert.deepEqual(terrain, { patched: true, loaded: true, hd: true, style: 'istanbul' });
+    // The towns and woods of the area's land cover, near and far, in shaders the browser takes.
+    const cover = await page.evaluate(() => {
+      const { scene, renderer } = bridge3d.view3d.scene, group = scene.getObjectByName('land-cover');
+      const drawn = Object.fromEntries((group?.children ?? []).map((m) => [m.name, m.visible ? m.count : 0]));
+      return { drawn, failed: renderer.info.programs.filter((p) => p.diagnostics && !p.diagnostics.runnable).map((p) => p.name) };
+    });
+    assert.ok(cover.drawn['cover-walls-far'] > 500 && cover.drawn['cover-crowns-far'] > 100, `towns and woods in view: ${JSON.stringify(cover.drawn)}`);
+    assert.deepEqual(cover.failed, []);
     await shot(page, 'istanbul-bridge.png');
   });
 
@@ -328,7 +348,9 @@ try {
       assert.ok(result?.atEye && result.hitsFrame, 'ship-fixed wheelhouse at the eye, with a mullion ahead');
       assert.equal(result.layout, 'window');
       assert.equal(result.lite, lite);
-      await page.waitForFunction(() => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), null, { timeout: T(10000) });
+      // (Six lights a frame have their sight line worked out, and a slow runner draws a frame in some 4 s: 40 s were
+      // not enough for the turn of these two on #197.)
+      await pageUntil(page, () => bridge3d.view3d.aids.lights.slice(0, 2).every((l) => l.sight !== -1), T(40000));
       assert.deepEqual(await page.evaluate(() => bridge3d.view3d.aids.lights.slice(0, 2).map((l) => l.sight)), [1, 0], 'cargo blocks light, frames do not');
       // A light still seen past a mullion glows on either side of it, never on it (js/near-glow.js).
       const glow = await page.evaluate(async () => {
@@ -2137,12 +2159,15 @@ try {
           }, seat).catch((e) => e.message);
           throw new Error(`${err.message.split('\n')[0]}; Clear stayed disabled after ${what}: ${seen}`);
         });
-      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge).
+      // Clear pressed; should it go dead before the press lands, say why (her run's result on her own bridge). On a slow
+      // runner Playwright may not have its own press confirmed, try again and wait for a button that has done its work and
+      // gone dead (#197, and once on #193): her faults gone and her run going on, the press landed.
       const clear = async (what) => {
         await clearable(what);
         await host.click(`${card} [data-fault-clear]`, { timeout: T(15000) }).catch(async (err) => {
-          const why = await guest.evaluate(() => JSON.stringify({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
-          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${why}`);
+          const why = await guest.evaluate(() => ({ result: bridge3d.session.result, faults: bridge3d.session.faults.active })).catch((e) => e.message);
+          if (why.result === null && why.faults?.length === 0) return;
+          throw new Error(`${err.message.split('\n')[0]}; Clear went dead after ${what}: ${JSON.stringify(why)}`);
         });
       };
 
@@ -3006,15 +3031,16 @@ try {
         const name = (await caches.keys()).find((n) => n.includes('-areas-'));
         return name ? (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname.split('/').pop()).sort() : [];
       });
-      assert.deepEqual(areaFiles, ['istanbul-grid.bin', 'istanbul.json']);
-      const offlineModels = await first.evaluate(async () => {
+      assert.deepEqual(areaFiles, ['istanbul-cover.json', 'istanbul-grid.bin', 'istanbul.json']);
+      // (From the worker's cache, but fitted all the same: 15 to 30 s on a software renderer.)
+      const offlineModels = await first.evaluate(async (time) => {
         const name = (await caches.keys()).find((n) => n.includes('models-'));
         const cached = name ? (await (await caches.open(name)).keys()).filter((r) => r.url.endsWith('.glb')).length : 0;
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-        for (let i = 0; i < 100 && !bridge3d.view3d; i++) await wait(100);
-        for (let i = 0; i < 100 && bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached; i++) await wait(100);
+        for (const end = performance.now() + time; !bridge3d.view3d && performance.now() < end;) await wait(100);
+        for (const end = performance.now() + time; bridge3d.view3d?.models && !bridge3d.view3d.models.loaded && cached && performance.now() < end;) await wait(100);
         return { online: navigator.onLine, cached, view: !!bridge3d.view3d, lite: bridge3d.view3d?.scene?.lite, loaded: bridge3d.view3d?.models?.loaded ?? null };
-      });
+      }, T(40000));
       if (offlineModels.loaded !== null) assert.ok(offlineModels.loaded > 0 && offlineModels.loaded === offlineModels.cached, JSON.stringify(offlineModels));
       // The notices are cached too, and are served as themselves rather than as the app page.
       const notices = await first.evaluate(() => fetch('./THIRD_PARTY_NOTICES').then((r) => r.text()));
