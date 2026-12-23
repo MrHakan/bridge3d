@@ -4060,11 +4060,12 @@ try {
     for (const body of picks) {
       await page.selectOption('#cel-pick', body);
       // Brought down to the horizon: what a perfect sextant reads, as she would by eye.
-      await page.evaluate(() => {
+      // (Kept there until the panel shows it: the body moves on 0.2′ a second, and a slow machine paints late.)
+      await page.waitForFunction(() => {
         const s = bridge3d.session, c = s.celestial, [lat, lon] = s.projection.toLatLon(s.own.e, s.own.n);
         c.setReading(c.truth(c.body, s.time, lat, lon) * 60 + c.ie);
-      });
-      await page.waitForFunction(() => /on the horizon|0\.5′/.test(document.querySelector('#cel-glass').textContent), null, { timeout: T(5000) });
+        return /on the horizon|0\.5′/.test(document.querySelector('#cel-glass').textContent);
+      }, null, { timeout: T(10000) });
       await page.click('#celestial [data-cel="mark"]');
       await page.evaluate(() => { const s = bridge3d.session; s.paused = true; const end = s.time + 120; while (s.time < end) s.step(); s.paused = false; });
     }
@@ -4099,6 +4100,11 @@ try {
       });
       await page.waitForFunction(() => !document.querySelector('#sextant').hidden && /translateY\(\d/.test(document.querySelector('#sx-image').style.transform), null, { timeout: T(10000) });
       assert.equal(await page.isVisible('#bino'), false, 'the sextant, not the binoculars');
+      // The sea fills the telescope up to her horizon, which is what the body is brought down to (once the camera has the scope's field).
+      await page.waitForFunction(() => {
+        const e = document.querySelector('#sx-sea'), y = Number(/translateY\((-?[\d.]+)px\)/.exec(e.style.transform)?.[1]);
+        return Math.abs(y - bridge3d.view3d.horizonY) < 12 && e.offsetHeight > 20;
+      }, null, { timeout: T(10000) });
       await page.waitForTimeout(T(1500));
       await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
       await shot(page, `celestial-sextant-${mode}.png`);

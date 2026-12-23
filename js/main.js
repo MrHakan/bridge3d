@@ -109,7 +109,7 @@ import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.93.1';
+export const APP_VERSION = '0.93.2';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2121,11 +2121,13 @@ function paintBino(hdg) {
 
 /** The sextant's telescope field (°, vertical): a 4×40 scope's. */
 const SEXTANT_FOV = 7;
+/** How far under the horizon (°) the telescope's sea is filled in: past where the haze ends the drawn one. */
+const SEXTANT_SEA = 0.5;
 /**
  * The sextant up: what she looks at, its azimuth (each second), and what the telescope last drew (the
  * image's place is set again only when it moves half a pixel: no style strings every frame).
  */
-const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, x: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0, roll: 0, held: false, drawn: 0, tool: null };
+const sx = { up: false, zn: null, img: null, at: -Infinity, y: NaN, x: NaN, sea: NaN, kind: '', d: 0, fov: 0, rd: NaN, semi: 0, roll: 0, held: false, drawn: 0, tool: null };
 /** The sextant's reading set by hand (the arm, the drum, the wheel). */
 function setSextant(min) {
   const s = app.session, c = s?.celestial;
@@ -2249,6 +2251,7 @@ function paintSextant(s) {
   // (The camera's field follows the look at the next render: sized again when its scale has come.)
   if (kind !== sx.kind || Math.abs(k - sx.fov) > 0.01) {
     sx.kind = kind; sx.fov = k;
+    readout('sx-sea').style.height = `${Math.round(SEXTANT_SEA * 60 * k)}px`;
     el.dataset.kind = kind;
     const p = celPos(s);
     sx.semi = c.semiAt(s.time, p.lat, p.lon);
@@ -2266,6 +2269,8 @@ function paintSextant(s) {
   const off = sx.img === null ? -1e4 : sx.img + (disc ? (c.limb === 'upper' ? -sx.semi : sx.semi) : 0) + (rock ? rock.up * 60 : 0);
   const y = hz === null ? -1e4 : hz - off * k, x = rock ? rock.side * 60 * k : 0;
   if (!(Math.abs(y - sx.y) < 0.5 && Math.abs(x - sx.x) < 0.5)) { sx.y = y; sx.x = x; el.style.transform = `translateY(${y.toFixed(1)}px) translateX(${x.toFixed(1)}px)`; }
+  const sea = hz ?? -1e4;
+  if (!(Math.abs(sea - sx.sea) < 0.5)) { sx.sea = sea; readout('sx-sea').style.transform = `translateY(${sea.toFixed(1)}px)`; }
   sx.tool?.paint(c.reading, sx.roll);
   if (c.reading !== sx.rd) { sx.rd = c.reading; readout('sx-reading').textContent = dm(c.reading / 60); }
 }
