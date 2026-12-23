@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.93.1</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.93.2</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.93.1</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.93.2</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -151,6 +151,7 @@
       </div>
       <!-- The sextant's telescope: the horizon glass's clear half (the horizon itself) and its silvered half (the body). -->
       <div id="sextant" class="sextant" hidden aria-hidden="true">
+        <div id="sx-sea" class="sx-sea"></div>
         <div class="sx-mirror"><div id="sx-image" class="sx-image"></div></div>
         <output id="sx-reading" class="sx-reading">—</output>
         <span id="sx-body" class="sx-body"></span>

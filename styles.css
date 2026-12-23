@@ -9548,6 +9548,17 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
   -webkit-mask: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 3px), #000 var(--r));
   mask: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 3px), #000 var(--r));
 }
+/* The sea out to her horizon (js/main.js sets its place and depth): the haze ends the drawn sea short of it, and a
+   star brought down to the true horizon would hang in the air. */
+.sx-sea {
+  position: absolute;
+  left: calc(50% - var(--r));
+  top: 0;
+  width: calc(var(--r) * 2);
+  clip-path: inset(0);
+  background: linear-gradient(rgb(16 24 38 / 62%), rgb(16 24 38 / 40%) 55%, transparent);
+  will-change: transform;
+}
 .sx-mirror {
   position: absolute;
   left: 50%;
@@ -9570,6 +9581,7 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
   background: #dde4ee;
   will-change: transform;
 }
+.sx-image[data-kind="star"] { box-shadow: 0 0 7px 2px rgb(221 228 238 / 45%); }
 .sx-image[data-kind="sun"] { background: #e2852a; }
 .sx-image[data-kind="moon"] { background: #c9c2a8; }
 .sx-image[data-kind="horizon"] {
