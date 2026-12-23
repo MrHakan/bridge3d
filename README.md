@@ -11,7 +11,7 @@ encounter cases**.
 
 [![Bridge 3D trailer: fog, radar, ECDIS, the Bosphorus and multiplayer in 1:46](docs/readme/trailer.jpg)](https://youtu.be/3xKbiEdxcC0)
 
-**[Play in the browser](https://mrhakan.github.io/bridge3d)** · **[Watch the 1:46 trailer](https://youtu.be/3xKbiEdxcC0)** · **[Buy me a coffee](https://buymeacoffee.com/mrhakan)**
+**[Play in the browser](https://mrhakan.github.io/bridge3d)** · **[Watch the 1:46 trailer](https://youtu.be/3xKbiEdxcC0)** · **[Feature list, in 14 videos](https://www.youtube.com/playlist?list=PLDh-iISDlR0k)** · **[Buy me a coffee](https://buymeacoffee.com/mrhakan)**
 
 **Training simulator. The charts are simulated or approximate — never use them
 for navigation.**
