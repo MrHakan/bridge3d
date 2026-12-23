@@ -4707,7 +4707,8 @@ try {
         assert.equal(await page.isVisible('#whistle-sig'), true);
         // The overtaker astern asks on her port side: two prolonged and two short blasts.
         await run({ overtake: true });
-        await page.waitForSelector('#sig-ask:not([hidden])', { timeout: T(5000) });
+        // (Both this and the light wait for a picture: of this strait at night a software renderer can take seconds over one.)
+        await page.waitForSelector('#sig-ask:not([hidden])', { timeout: T(30000) });
         const k = await page.evaluate(() => bridge3d.session.signals.open().find((h) => h.pattern === 'PPSS').k);
         await page.selectOption('#sig-heard', String(k));
         await page.selectOption('#sig-means', 'overtakePort');
@@ -4730,7 +4731,7 @@ try {
           });
           await page.waitForTimeout(T(800));
           assert.equal(await page.evaluate(() => { const s = bridge3d.session; return s.signals.lightOn(s.signals.drillShips.crossing.id, s.time); }), true);
-          await page.waitForFunction(() => bridge3d.view3d.signalLightsLit >= 1, null, { timeout: T(5000) });
+          await page.waitForFunction(() => bridge3d.view3d.signalLightsLit >= 1, null, { timeout: T(30000) });
           await shot(page, 'signals-night-light.png');
         }
       }
