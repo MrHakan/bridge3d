@@ -2,6 +2,7 @@
    system, but fit out the ship for viewing from metres rather than miles. */
 import { createPartBuilder, hullGeometry, hullDeckAt, hullHalfBreadthAt } from './colreg/ship-models.js';
 import { mulberry32 } from './colreg/sim-core.js';
+import { landingArea, LANDING_AT, LANDING_FROM_M } from './helideck.js';
 
 const SIDES = [-1, 1];
 const WHITE = 0xe1e2d8, STEEL = 0x77878a, DARK = 0x253439, RUBBER = 0x151d21;
@@ -111,6 +112,15 @@ function shell(b, spec, lite) {
   const hull = hullGeometry(b.THREE, h);
   const deck = (z) => hullDeckAt(h, z);
   deck.halfAt = (z) => hullHalfBreadthAt(h, z);
+  /** The deck itself a way in from her side: it is cambered. */
+  deck.at = (x, z) => deck(z) + B * 0.008 * Math.max(0, 1 - Math.abs(x) / deck.halfAt(z));
+  // A big tanker's helicopter landing area: her side is open along it, bulwark and rails.
+  const landing = deck.landing = type === 'tanker' && L >= LANDING_FROM_M ? landingArea(deck.halfAt(L * LANDING_AT), L * LANDING_AT) : null;
+  const open = (side, z, more = 0) => !!landing && side === landing.side && Math.abs(z - landing.z) < landing.outer.open + L / h.stations + more;
+  if (landing) {
+    const P = hull.attributes.position;
+    for (let i = 0; i < P.count; i++) if (open(Math.sign(P.getX(i)), P.getZ(i)) && P.getY(i) > deck(P.getZ(i)) + 0.05) P.setY(i, deck(P.getZ(i)) + 0.05);
+  }
   if (trawler) streakHullRust(b.THREE, hull, deck);
   b.add(hull);
   hull.dispose();
@@ -177,6 +187,9 @@ function shell(b, spec, lite) {
         if (!lite && u > 0.79 && i < h.stations) {
           beam(b, [x - side * 0.28, deck(z), topZ], p, 0.08, CRUISE_WHITE, 0.14);
         }
+      } else if (open(side, topZ) || (prev && open(side, prev[2]))) {
+        // The sockets the stanchions stand in.
+        if (!lite && open(side, topZ)) b.box(0.12, 0.04, 0.12, [x - side * 0.02, deck(z) + 0.015, topZ], STEEL);
       } else {
         if (prev) {
           const capCol = tug ? SAFETY : trawler ? rustColour(z, y, STEEL) : WHITE;
@@ -459,6 +472,22 @@ function bays(b, spec, eye, deck, lite) {
   }
 }
 
+/** Her landing area's paint, on the deck as it is cambered, in the deck's own mesh. */
+function landingPaint(b, area, deck) {
+  const pos = [], nor = [], col = [], idx = [], c = new b.THREE.Color();
+  for (const { p, color, up } of area.paint()) {
+    const n = pos.length / 3;
+    c.setHex(color);
+    for (const [x, z] of p) { pos.push(x, deck.at(x, z) + 0.025 + 0.012 * up, z); nor.push(0, 1, 0); col.push(c.r, c.g, c.b); }
+    idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  }
+  const g = new b.THREE.BufferGeometry();
+  for (const [name, data] of [['position', pos], ['normal', nor], ['color', col]]) g.setAttribute(name, new b.THREE.Float32BufferAttribute(data, 3));
+  g.setIndex(idx);
+  b.add(g);
+  g.dispose();
+}
+
 // A tanker's main deck from her bridge: the catwalk a little to port of the centre line, cargo,
 // inert-gas and fire lines on pipe-rack sleepers, the manifold amidships with hose cranes each
 // side, mast risers, cargo tank hatches, and foam monitors on railed platforms along the deck.
@@ -470,6 +499,9 @@ function tankerDeck(b, spec, eyeZ, deck, lite) {
     // In lengths of at most 24 m, so each follows the deck's sheer.
     for (let z = from; z < to - 0.01; z += 24) { const e = Math.min(to, z + 24); fn((z + e) / 2, e - z); }
   };
+  // Where a helicopter lands nothing stands: what would is a little ahead or astern of it.
+  const area = deck.landing, free = (x, z) => area?.settle(x, z) ?? z;
+  if (area) landingPaint(b, area, deck);
   const cx = -B * 0.045;
   // Fore-and-aft catwalk: grating deck, dark side stringers, white handrails on stanchions.
   run(z0, z1, (zm, len) => {
@@ -490,9 +522,9 @@ function tankerDeck(b, spec, eyeZ, deck, lite) {
     }
     b.box(1.24, 0.12, 0.16, [cx, y + 2.20, z], STEEL);
     // Pipe-rack sleeper bent across the cargo and vapour lines every 6 m.
-    b.box(4.6, 0.18, 0.28, [cx + 3.25, y + 0.36, z], DARK);
+    b.box(4.3, 0.18, 0.28, [cx + 3.05, y + 0.36, z], DARK);
     if (!lite) {
-      for (const px of [cx + 1.1, cx + 5.4]) b.box(0.16, 0.42, 0.24, [px, y + 0.21, z], DARK);
+      for (const px of [cx + 1.05, cx + 5.05]) b.box(0.16, 0.42, 0.24, [px, y + 0.21, z], DARK);
     }
   }
   // Longitudinal lines: red fire/foam main to port of catwalk; cargo mains and yellow IG line to starboard.
@@ -571,7 +603,7 @@ function tankerDeck(b, spec, eyeZ, deck, lite) {
   }
 
   // Mast risers (cargo tank / inert-gas vent stacks) forward of the manifold, clear of the dead-ahead line.
-  for (const [rx, rz, h] of [[-B * 0.15, mz + 24, 10.5], [B * 0.16, mz + 62, 9.6]]) {
+  for (const [rx, rz, h] of [[-B * 0.15, mz + 24, 10.5], [B * 0.16, free(B * 0.16, mz + 62), 9.6]]) {
     const y = deck(rz);
     b.cyl(1.15, 0.35, 1.15, [rx, y + 0.18, rz], DARK);
     b.cyl(0.56, h, 0.56, [rx, y + h / 2, rz], WHITE);
@@ -587,14 +619,14 @@ function tankerDeck(b, spec, eyeZ, deck, lite) {
   // Cargo tank access hatches, Butterworth plates and P/V valves over each of the 6 tank pairs.
   const tanks = 6, tankLen = (z1 - z0) / tanks;
   for (let k = 0; k < tanks; k++) {
-    const z = z0 + tankLen * (k + 0.5), y = deck(z);
+    const middle = z0 + tankLen * (k + 0.5);
     for (const s of SIDES) {
-      const hx = s * B * 0.27;
+      const hx = s * B * 0.27, z = free(hx, middle), y = deck(z), wx = s * B * 0.18, wz = free(wx, middle + tankLen * 0.28);
       b.cyl(1.45, 0.56, 1.45, [hx, y + 0.28, z], STEEL);
       b.cyl(1.56, 0.14, 1.56, [hx, y + 0.62, z], WHITE);
       if (!lite) {
-        b.cyl(0.68, 0.92, 0.68, [s * B * 0.18, y + 0.46, z + tankLen * 0.28], DARK);
-        b.cyl(0.32, 0.78, 0.32, [s * B * 0.18, y + 1.16, z + tankLen * 0.28], WHITE);
+        b.cyl(0.68, 0.92, 0.68, [wx, deck(wz) + 0.46, wz], DARK);
+        b.cyl(0.32, 0.78, 0.32, [wx, deck(wz) + 1.16, wz], WHITE);
       }
     }
   }

@@ -1,14 +1,17 @@
-/* Rescue 01. Four batches, including the paint on the ship. Her frame has +x to port,
-   +z forward. The aircraft stays level as the deck moves under the wire. */
+/* Rescue 01, the man on her wire, the casualty and the deck party (their figures: js/people3d.js). The ship's frame has
+   +x to port, +z forward. The aircraft stays level as the deck moves under the wire. */
 import { createPartBuilder } from './colreg/ship-models.js';
 import { bulkHatches } from './ownship3d.js';
 import { flight, HELI_GUIDE } from './heli.js';
+import { createPeople, standPose, kneelPose, liePose, hangPose, mixPose, newPose } from './people3d.js';
 
 const TAU = Math.PI * 2, D = 18, HOIST = 2.24;
-const red = 0xf33a1c, yellow = 0xffbc17, glass = 0x17344a, black = 0x192632, steel = 0x85939d;
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const red = 0xf33a1c, orange = 0xe2560f, yellow = 0xffbc17, glass = 0x17344a, black = 0x192632, steel = 0x85939d;
 
-/** First hatch forward of midships, on the port half, clear of the centre join. */
+/** A tanker's landing area (js/helideck.js); else, on a bulk carrier, the first hatch forward of midships, on the port half, clear of the centre join. */
 export function winchArea(spec, eyeZ, deck) {
+  if (deck.landing) { const { x, z } = deck.landing; return { x, y: deck.at(x, z) + 0.04, z, landing: true }; }
   const { z0, pitch, coamH, coverH } = bulkHatches(spec, eyeZ);
   const z = z0 + pitch * (Math.ceil(-z0 / pitch - 0.5) + 0.5);
   return { x: 4, y: deck(z) + coamH + coverH + 0.07, z, pitch, width: Math.min(spec.B * 0.58, deck.halfAt(z) * 1.46), length: pitch * 0.68 };
@@ -99,41 +102,104 @@ function airframe(T, lite) {
   return b.finish().paint;
 }
 
-// A single indexed mesh. Stretch only the top vertices of the wire and draw the last
-// indices (the stretcher and patient) only once the deck party has rigged them.
-function rescue(T, lite, material) {
-  const b = createPartBuilder(T), line = { bucket: 'line' }, load = { bucket: 'load' };
-  b.rod(0.035, 1, [0, 2.4, 0], steel, line);
-  b.box(0.12, 0.3, 0.1, [0, 1.84, 0], steel);
-  b.box(0.46, 0.72, 0.32, [0, 1.15, 0], red);
-  b.box(0.49, 0.35, 0.34, [0, 1.26, 0], yellow);
-  b.cyl(0.34, 0.34, 0.34, [0, 1.64, 0], yellow);
-  b.box(0.31, 0.14, 0.24, [0, 1.64, -0.08], glass);
-  for (const s of [-1, 1]) {
-    b.rod(0.102, 0.81, [s * 0.14, 0.49, 0], red, { rot: [0, 0, s * 0.11] });
-    b.box(0.19, 0.16, 0.32, [s * 0.18, 0.09, -0.03], black);
-    b.rod(0.08, 0.64, [s * 0.29, 1.25, 0], red, { rot: [0, 0, -s * 0.24] });
-    b.rod(0.025, 1.78, [s * 0.43, 1.12, -0.25], black, { ...load, rot: [0.33, 0, s * 0.52] });
-    b.box(2.18, 0.16, 0.06, [0, 0.48, -0.58 + s * 0.34], yellow, load);
-    if (!lite) b.box(0.08, 0.34, 0.69, [s * 0.36, 0.55, -0.58], black, load);
-  }
-  b.box(2.22, 0.14, 0.74, [0, 0.34, -0.58], yellow, load);
-  b.box(1.52, 0.31, 0.58, [-0.1, 0.56, -0.58], 0x307698, load);
-  b.cyl(0.33, 0.28, 0.32, [0.84, 0.56, -0.58], 0xd9966e, load);
-  const parts = b.finish(), all = createPartBuilder(T);
-  all.add(parts.line); all.add(parts.paint); all.add(parts.load);
-  const bare = parts.line.index.count + parts.paint.index.count, count = parts.line.attributes.position.count;
-  for (const g of Object.values(parts)) g.dispose();
-  const g = all.finish().paint, pos = g.attributes.position, mesh = new T.Mesh(g, material);
-  mesh.frustumCulled = false;
-  return { mesh, update(f) {
-    mesh.visible = f.down > 0.001;
-    if (!mesh.visible) return;
-    const length = 2 + (f.height - 2) * f.down;
-    mesh.position.set(-HOIST, 0.79 - length, 0);
-    for (let i = 0; i < count; i++) if (pos.getY(i) > 1.95) pos.setY(i, length);
-    pos.needsUpdate = true;
-    g.setDrawRange(0, f.loaded ? g.index.count : bare);
+/** The man on the wire stands this far astern of it, the stretcher hangs this far ahead of it; the hook, over his feet; the stretcher's height beside him (m). */
+const MAN_Z = -0.32, LITTER_Z = 0.36, HOOK = 1.66, CARRY = 0.6;
+
+/** Plain steel and canvas in the aircraft's searchlight, as the people are (js/people3d.js). */
+function lit(material, glow) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.glow = glow;
+    shader.fragmentShader = `uniform float glow;\n${shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * glow;')}`;
+  };
+  return material;
+}
+
+/**
+ * The lift: the winchman on the wire (in the aircraft's frame, `hung`), the casualty strapped in a stretcher, and the deck
+ * party (in the ship's, `party`): one kneeling by the casualty, the officer clear of them watching the wire. The stretcher
+ * lies on deck until it is hooked on, then goes up beside the winchman.
+ */
+function rescue(T, lite) {
+  const glow = { value: 0 }, people = createPeople(T, { lite, glow }), geos = [];
+  const material = lit(new T.MeshLambertMaterial({ vertexColors: true }), glow);
+  const build = (fn) => { const b = createPartBuilder(T); fn(b); const g = b.finish().paint; geos.push(g); return new T.Mesh(g, material); };
+  const hung = new T.Group(), party = new T.Group(), litter = new T.Group();
+  hung.name = 'winch-load'; party.name = 'deck-party'; litter.name = 'stretcher';
+  const wire = build((b) => b.cyl(0.022, 1, 0.022, [0, 0.5, 0], steel));
+  const hook = build((b) => {
+    b.box(0.09, 0.2, 0.07, [0, HOOK + 0.08, 0], yellow); b.box(0.05, 0.12, 0.04, [0, HOOK - 0.05, 0], steel);
+    b.rod(0.018, 0.34, [0, HOOK - 0.18, -0.08], black, { rot: [0.5, 0, 0] });
+  });
+  // Its four legs from the hook: drawn a metre high, and stretched to where the stretcher is.
+  const legs = build((b) => { for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    const v = new T.Vector3(x * 0.72, -1, LITTER_Z + z * 0.27), q = new T.Euler(0, 0, 0, 'YXZ').setFromQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, -1, 0), v.clone().normalize()));
+    b.rod(0.014, v.length(), [v.x / 2, -0.5, v.z / 2], 0x2b3036, { rot: [q.x, q.y, q.z] });
+  } });
+  legs.position.y = HOOK - 0.08;
+  // The stretcher along x, the casualty's head to +x: an orange shell in its rails, a blanket and three straps over him.
+  litter.add(build((b) => {
+    b.box(1.98, 0.05, 0.5, [0, 0.05, 0], orange); b.box(1.86, 0.05, 0.44, [0, 0.1, 0], 0x2c3a48);
+    for (const s of [-1, 1]) {
+      b.box(1.96, 0.13, 0.035, [0, 0.11, s * 0.265], orange, { rot: [s * 0.35, 0, 0] });
+      b.rod(0.018, 2.0, [0, 0.18, s * 0.295], yellow, { rot: [0, 0, Math.PI / 2] });
+      b.rod(0.018, 0.59, [s * 0.995, 0.18, 0], yellow, { rot: [Math.PI / 2, 0, 0] });
+      b.box(0.035, 0.13, 0.5, [s * 0.985, 0.11, 0], orange);
+    }
+    b.box(0.3, 0.07, 0.34, [0.76, 0.15, 0], 0xe6e9ea);
+    b.sphere(1.28, 0.3, 0.5, [-0.38, 0.25, 0], 0xd9b23c);
+    for (const x of [-0.72, -0.22, 0.26]) b.box(0.05, 0.02, 0.5, [x, x > 0 ? 0.405 : x > -0.5 ? 0.41 : 0.375, 0], black);
+  }));
+  const man = people.figure('winchman'), hurt = people.figure('casualty'), aide = people.figure('rescuer'), officer = people.figure('officer');
+  const laid = new T.Group();
+  laid.rotation.y = -Math.PI / 2; laid.position.set(-0.86, 0.275, 0);
+  hurt.group.rotation.x = -Math.PI / 2;
+  laid.add(hurt.group); litter.add(laid); litter.position.z = LITTER_Z;
+  man.group.position.z = MAN_Z;
+  aide.group.position.set(0.5, 0, LITTER_Z + 0.78); aide.group.rotation.y = Math.PI;
+  officer.group.position.set(-2.7, 0, 2.1); officer.group.rotation.y = Math.atan2(2.7, -2.1);
+  hung.add(wire, hook, legs, man.group); party.add(litter, aide.group, officer.group);
+  const a = newPose(), b = newPose(), spot = new T.Vector3(), eye = new T.Vector3();
+  const mix = (P, A, B, k) => (k <= 0 ? P.set(A) : k >= 1 ? P.set(B) : mixPose(A, B, k, P));
+  return { hung, party, update(h, f, t, day, camera, seen = true) {
+    people.work();
+    glow.value = 0.2 * (1 - day) * (h.joined ? 1 : 0.25);
+    const age = t - h.since, away = h.phase === 'leave' || h.phase === 'clear', up = (1 - f.down) * (f.height - 2);
+    const far = (o) => (camera ? o.getWorldPosition(spot).distanceTo(eye) : 0);
+    if (camera) camera.getWorldPosition(eye);
+    party.visible = seen && (h.readyAt !== null || h.joined);
+    hung.visible = f.down > 0.001;
+    litter.visible = !away;
+    legs.visible = f.loaded;
+    const holder = f.loaded ? hung : party, beside = f.loaded ? smooth(0, 1.1, up) : 0;
+    if (litter.parent !== holder) holder.add(litter);
+    litter.position.y = CARRY * beside;
+    if (hung.visible) {
+      const length = 2 + (f.height - 2) * f.down;
+      hung.position.set(-HOIST, 0.79 - length, 0);
+      wire.position.y = HOOK + 0.16; wire.scale.y = length - HOOK - 0.16;
+      legs.scale.y = HOOK - 0.08 - CARRY * beside - 0.18;
+      // Off the wire's weight as his feet touch; down on a knee to hook the stretcher on; up beside it with a hand on its rail.
+      hangPose(a, t, { rail: beside, y: CARRY + 0.19, z: LITTER_Z - 0.295 - MAN_Z });
+      const down = 1 - smooth(0, 0.35, up);
+      if (down > 0) { standPose(b, t, { nod: 0.4 }); mix(man.pose, a, b, down); } else man.pose.set(a);
+      const knee = h.phase === 'deck' ? smooth(1, 2.6, age) * (1 - smooth(HELI_GUIDE.deckS - 2.4, HELI_GUIDE.deckS - 0.8, age)) : 0;
+      if (knee > 0) { a.set(man.pose); kneelPose(b, t, { y: 0.3, z: 0.56, spread: 0.22 }); mix(man.pose, a, b, knee); }
+      man.apply(far(hung));
+    }
+    if (litter.visible && (party.visible || f.loaded)) { liePose(hurt.pose, t); hurt.apply(far(litter)); }
+    if (party.visible) {
+      // By him until he goes up; then on his feet, looking after them.
+      const rise = away ? 1 : h.phase === 'lift' ? smooth(0.4, 2.4, age) : 0;
+      kneelPose(a, t, { y: 0.4, z: 0.6, spread: 0.16 }); standPose(b, t, { nod: -0.42 * smooth(1, 6, up) });
+      mix(aide.pose, a, b, rise);
+      aide.apply(far(aide.group));
+      standPose(officer.pose, t + 2, { nod: h.joined && !away ? -0.5 * (1 - smooth(0.5, 1, f.down)) : -0.1 });
+      officer.apply(far(officer.group));
+    }
+  }, dispose() {
+    hung.removeFromParent(); party.removeFromParent();
+    people.dispose(); material.dispose();
+    for (const g of geos) g.dispose();
   } };
 }
 
@@ -232,43 +298,46 @@ function effects(T, lite) {
 
 export function createHeliVisual(T, v, lite) {
   const a = winchArea(v.ship.spec, v.built.mounts.eye[2], v.near.deck);
-  const paint = markings(T, a, v.near.deck), air = new T.Group(), f = {};
+  // (A landing area has its own paint, with the ship.)
+  const paint = a.landing ? null : markings(T, a, v.near.deck), air = new T.Group(), f = {};
   const material = new T.MeshLambertMaterial({ vertexColors: true, toneMapped: false });
-  // The load is in the searchlight. Keep the colours of the suit and stretcher at
-  // night, with less light back on the airframe. No extra scene lights.
-  const load = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  const body = new T.Mesh(airframe(T, lite), material), man = rescue(T, lite, load), fx = effects(T, lite);
+  const body = new T.Mesh(airframe(T, lite), material), lift = rescue(T, lite), fx = effects(T, lite);
   const up = new T.Vector3(0, 1, 0), at = new T.Vector3(), yaw = new T.Quaternion();
-  air.name = 'rescue-01'; paint.name = 'winch-only';
-  air.add(body, man.mesh, fx);
-  v.holder.add(paint, air);
+  const port = HELI_GUIDE.port * Math.PI / 180;
+  air.name = 'rescue-01';
+  air.add(body, lift.hung, fx);
+  lift.party.position.set(a.x, a.y, a.z); lift.party.rotation.y = port;
+  v.holder.add(lift.party, air);
+  if (paint) { paint.name = 'winch-only'; v.holder.add(paint); }
   return {
-    update(h, t, day) {
+    update(h, t, day, camera = null) {
       air.visible = h.joined && h.phase !== 'clear';
-      paint.material.color.setScalar(day + (1 - day) * (h.readyAt === null ? 0.035 : 0.28));
-      if (!air.visible) return;
+      // Seen from another ship the bulk carrier is a plan with hatches of her own: neither the paint nor the party would be on one.
+      const seen = a.landing || v.near.group.visible;
+      if (paint) { paint.visible = seen; paint.material.color.setScalar(day + (1 - day) * (h.readyAt === null ? 0.035 : 0.28)); }
       flight(h, t, f);
-      const port = HELI_GUIDE.port * Math.PI / 180;
-      const shake = 1 - f.down;
-      at.set(a.x, a.y, a.z).applyQuaternion(v.holder.quaternion);
-      const y = at.y + f.height - 0.79 + 0.13 * Math.sin(t * 1.4) * shake;
-      yaw.setFromAxisAngle(up, v.holder.rotation.y);
-      air.position.set(f.x + HOIST * Math.cos(port) + 0.16 * Math.sin(t * 0.75) * shake, 0, f.z - HOIST * Math.sin(port)).applyQuaternion(yaw).add(at);
-      air.position.y = y;
-      const u = fx.material.uniforms;
-      u.height.value = y + v.holder.position.y; u.day.value = day; u.seconds.value = t;
-      u.wash.value = Math.max(0, Math.min(1, (30 - f.height) / 14));
-      air.quaternion.copy(v.holder.quaternion).invert();
-      air.position.applyQuaternion(air.quaternion);
-      air.quaternion.multiply(yaw.setFromAxisAngle(up, v.holder.rotation.y + port));
-      material.color.setScalar(1.18 + day * 0.18);
-      load.color.setScalar(0.38 + day * 0.54);
-      man.update(f);
+      if (air.visible) {
+        const shake = 1 - f.down;
+        at.set(a.x, a.y, a.z).applyQuaternion(v.holder.quaternion);
+        const y = at.y + f.height - 0.79 + 0.13 * Math.sin(t * 1.4) * shake;
+        yaw.setFromAxisAngle(up, v.holder.rotation.y);
+        air.position.set(f.x + HOIST * Math.cos(port) + 0.16 * Math.sin(t * 0.75) * shake, 0, f.z - HOIST * Math.sin(port)).applyQuaternion(yaw).add(at);
+        air.position.y = y;
+        const u = fx.material.uniforms;
+        u.height.value = y + v.holder.position.y; u.day.value = day; u.seconds.value = t;
+        u.wash.value = Math.max(0, Math.min(1, (30 - f.height) / 14));
+        air.quaternion.copy(v.holder.quaternion).invert();
+        air.position.applyQuaternion(air.quaternion);
+        air.quaternion.multiply(yaw.setFromAxisAngle(up, v.holder.rotation.y + port));
+        material.color.setScalar(1.18 + day * 0.18);
+      }
+      lift.update(h, f, t, day, camera, seen);
     },
     dispose() {
-      air.removeFromParent(); paint.removeFromParent();
-      for (const m of [paint, body, man.mesh, fx]) m.geometry.dispose();
-      paint.material.map.dispose(); paint.material.dispose(); material.dispose(); load.dispose(); fx.material.dispose();
+      air.removeFromParent();
+      for (const m of [body, fx]) m.geometry.dispose();
+      if (paint) { paint.removeFromParent(); paint.geometry.dispose(); paint.material.map.dispose(); paint.material.dispose(); }
+      lift.dispose(); material.dispose(); fx.material.dispose();
     }
   };
 }

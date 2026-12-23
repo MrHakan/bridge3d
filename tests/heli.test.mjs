@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
 import { buildShip, createShipMaterials } from '../js/colreg/ship-models.js';
 import { buildOwnShip } from '../js/ownship3d.js';
-import { winchArea } from '../js/heli3d.js';
+import { winchArea, createHeliVisual } from '../js/heli3d.js';
 import { recordInputs, replayInputs, stepIndex } from '../js/rewind.js';
 import { loadArea } from '../js/areas/areas.js';
 import { createSession } from '../js/sim.js';
 import { assess } from '../js/exercise.js';
-import { HELI_GUIDE as G, heliLimit, heliRows, flight } from '../js/heli.js';
+import { HELI_GUIDE as G, heliLimit, heliOptions, heliRows, flight } from '../js/heli.js';
 
 const sea = await loadArea('imazu');
 const session = (extra) => createSession(sea, { seed: 21, heli: 'drill', ...extra });
@@ -145,4 +145,39 @@ test('rough water and the autopilot: rewind reproduces the radio, roll break-off
   assert.deepEqual(again.dsc.rtLog, s.dsc.rtLog);
   assert.deepEqual(again.heli.holds, h.holds);
   assert.deepEqual(again.heli.breaks, h.breaks);
+});
+
+test('the drill keeps a Suezmax tanker, and gives any other ship up for the bulk carrier', () => {
+  assert.equal(heliOptions('tanker').ship, 'tanker');
+  for (const ship of ['bulk', 'container', 'cruise', undefined]) assert.equal(heliOptions(ship).ship, 'bulk');
+  assert.equal(session({ ship: 'tanker' }).own.spec.type, 'tanker');
+  assert.equal(session({ ship: 'container' }).own.spec.type, 'bulk');
+});
+
+test('on the tanker: the winchman, the casualty and the deck party on her landing area, the stretcher from deck to wire', () => {
+  const s = session({ ship: 'tanker' }), spec = s.own.spec, document = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }) }) };
+  try {
+    for (const lite of [false, true]) {
+      const materials = createShipMaterials(THREE), built = buildShip(THREE, spec, materials), near = buildOwnShip(THREE, spec, built.mounts, lite);
+      const holder = new THREE.Group(), v = { ship: s.own, built, near, holder }, visual = createHeliVisual(THREE, v, lite);
+      const party = holder.getObjectByName('deck-party'), hung = holder.getObjectByName('winch-load'), litter = holder.getObjectByName('stretcher');
+      const h = { phase: 'inbound', since: 0, joined: false, readyAt: null, motion: s.heli.motion }, show = (set, t) => visual.update(Object.assign(h, set), t, 1);
+      assert.equal(holder.getObjectByName('winch-only'), undefined, 'her landing area is painted, no winching circle over it');
+      assert.deepEqual([party.position.x, party.position.z], [near.deck.landing.x, near.deck.landing.z]);
+      show({}, 5);
+      assert.ok(!party.visible && !hung.visible, 'nobody there before the report');
+      show({ readyAt: 6 }, 8);
+      assert.ok(party.visible && litter.visible && litter.parent === party);
+      show({ joined: true, phase: 'deck', since: 100 }, 105);
+      assert.ok(hung.visible && litter.parent === party, 'on deck beside him while he hooks on');
+      show({ phase: 'lift', since: 118 }, 130);
+      assert.ok(litter.visible && litter.parent === hung && litter.position.y > 0.5, 'up with him');
+      show({ phase: 'leave', since: 142 }, 145);
+      assert.ok(party.visible && !litter.visible, 'aboard the aircraft');
+      visual.dispose();
+      assert.equal(holder.children.length, 0);
+      for (const d of [near, built, materials]) d.dispose();
+    }
+  } finally { globalThis.document = document; }
 });

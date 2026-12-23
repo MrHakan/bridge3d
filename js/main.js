@@ -21,7 +21,7 @@ import { SAR_DRILLS, SAR_SCENARIOS } from './sar-drill.js';
 import { DWR_BRIEF, DWR_OPTIONS } from './dwr.js';
 import { IZMIT_PASSAGES } from './areas/izmit.js';
 import { SUEZ_PASSAGES } from './areas/suez.js';
-import { HELI_OPTIONS } from './heli.js';
+import { heliOptions } from './heli.js';
 import { heliPanel, syncHeli } from './heli-panel.js';
 import { createEcdis } from './ecdis.js';
 import { createAlertManager, createAlertSound } from './bam.js';
@@ -477,7 +477,7 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   if (!still()) { if (own && area !== given) area.close?.(); return null; }
   // The run before's Mediterranean area (its own) is let go: its tiles and its drawing.
   if (app.area && app.area !== area && !app.areas.has(app.area.id)) app.area.close?.();
-  if (!net && !opts.familiarise && opts.heli === 'drill') opts = { ...opts, ...HELI_OPTIONS };
+  if (!net && !opts.familiarise && opts.heli === 'drill') opts = { ...opts, ...heliOptions(opts.ship) };
   if (!net && area.id === 'dover' && opts.dwr === 'drill') opts = { ...opts, ...DWR_OPTIONS };
   // A search and rescue drill brings its own daylight and visibility (js/sar-drill.js).
   const sarSc = !net && SAR_SCENARIOS[opts.sar];

@@ -180,6 +180,7 @@ const APP_SHELL = [
   './js/pilot.js',
   './js/heli.js',
   './js/heli-panel.js',
+  './js/helideck.js',
   './js/heli3d.js',
   './js/pilot3d.js',
   './js/pilot-path.js',

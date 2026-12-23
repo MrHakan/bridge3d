@@ -6,6 +6,8 @@ import { OWN_SHIPS } from '../js/fleet.js';
 import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
 import { buildShip, createShipMaterials } from '../js/colreg/ship-models.js';
 import { buildOwnShip, NEAR_DECKS } from '../js/ownship3d.js';
+import { landingArea, HELI_D } from '../js/helideck.js';
+import { winchArea } from '../js/heli3d.js';
 import { buildWheelhouse } from '../js/wheelhouse3d.js';
 import { consoleDisplays, DISPLAY } from '../js/console-displays.js';
 
@@ -269,5 +271,51 @@ test('the console ECDIS: the route to the next waypoint where the notice was, th
     d.dispose();
   } finally {
     globalThis.document = prev;
+  }
+});
+
+test('the Suezmax tanker\'s landing area from her bridge: clear, open at the side, in the port bow of midships', () => withMockCanvas(() => {
+  const materials = createShipMaterials(THREE), build = (L) => {
+    const spec = makeShipSpec('tanker', mulberry32(3), { L }), built = buildShip(THREE, spec, materials);
+    return { spec, built, near: buildOwnShip(THREE, spec, built.mounts, false) };
+  };
+  const { spec, built, near } = build(OWN_SHIPS.tanker.L), { deck } = near, area = deck.landing;
+  assert.ok(area.x > 0 && area.z > spec.L * 0.2 && area.z < spec.L * 0.3);
+  assert.ok(Math.abs(area.x + HELI_D / 2 - deck.halfAt(area.z)) < 0.2, 'out to her side');
+  const p = [0, 1, 2].map(() => new THREE.Vector3());
+  near.group.traverse((o) => {
+    if (!o.isMesh) return;
+    const P = o.geometry.attributes.position, I = o.geometry.index;
+    for (let i = 0; i < I.count; i += 3) {
+      p.forEach((v, k) => v.fromBufferAttribute(P, I.getX(i + k)));
+      if (Math.min(...p.map((v) => Math.abs(v.z - area.z))) > 40) continue;
+      for (let a = 0; a <= 10; a++) for (let b = 0; a + b <= 10; b++) {
+        const c = 10 - a - b, at = (k) => (p[0][k] * a + p[1][k] * b + p[2][k] * c) / 10, x = at('x'), z = at('z'), h = at('y') - deck.at(x, z);
+        if (h > 0.07 && Math.abs(x) < deck.halfAt(z) - 0.02) {
+          assert.ok(!area.covers(x, z, -0.05, area.clear), `${h.toFixed(2)} m high in the clear zone at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+          assert.ok(h < 0.25 || !area.covers(x, z, -0.05), `${h.toFixed(2)} m high in the manoeuvring zone at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+        }
+      }
+    }
+  });
+  const w = winchArea(spec, built.mounts.eye[2], deck);
+  assert.ok(w.landing && w.x === area.x && w.z === area.z && Math.abs(w.y - deck.at(w.x, w.z)) < 0.06);
+  const small = build(180);
+  assert.equal(small.near.deck.landing, null);
+  for (const s of [near, built, small.near, small.built, materials]) s.dispose();
+}));
+
+test('the landing area moves what would stand in it to its nearest edge, and paints 18, H and its circles in their own size', () => {
+  const area = landingArea(24, 60), z = area.settle(area.x, 58);
+  assert.ok(z < 60 - area.outer.r && !area.covers(area.x, z));
+  assert.equal(area.settle(-20, 58), 58);
+  for (const scale of [1, 1.5]) {
+    const a = landingArea(24 / scale, 60 / scale, { scale }), quads = a.paint(), white = quads.filter((q) => q.color === 0xeeeee8 && q.up === 1).flatMap((q) => q.p);
+    const span = (k) => (Math.max(...white.map((p) => p[k])) - Math.min(...white.map((p) => p[k]))) * scale;
+    assert.ok(Math.abs(span(0) - 4) < 1e-6 && Math.abs(span(1) - 3) < 1e-6, 'an H 4 m by 3 m');
+    for (const { p } of quads) {
+      const area2 = (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]) - (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]);
+      assert.ok(area2 > -1e-9, 'face up');
+    }
   }
 });

@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from '../vendor/three/three.module.min.js';
-import { buildYardShip, YARD_SHIPS } from '../js/ship-yard.js';
+import { buildYardShip, YARD_SHIPS, LARGE } from '../js/ship-yard.js';
+import { landingArea, LANDING_AT, LANDING_FROM_M, HELI_D } from '../js/helideck.js';
 import { YARD, lines } from '../js/yard/kit.js';
 import { buildDevice, DEVICES } from '../js/cabin-devices.js';
 import { KIND } from '../js/cabin-light.js';
@@ -28,8 +29,8 @@ test('every ship the model list has built here has her plans, and stands in for 
 });
 
 test('sound geometry: finite, wound the way its normals say, the topsides outward, within its budget, the same each time', () => {
-  for (const key of YARD_SHIPS) {
-    const { geometry: g, triangles } = ship(key), P = g.attributes.position, N = g.attributes.normal, Y = g.attributes.aYard, I = g.index;
+  for (const [key, large] of [...YARD_SHIPS.map((k) => [k, false]), ...Object.keys(LARGE).map((k) => [k, true])]) {
+    const { geometry: g, triangles } = large ? buildYardShip(THREE, key, true) : ship(key), P = g.attributes.position, N = g.attributes.normal, Y = g.attributes.aYard, I = g.index;
     for (const name of ['position', 'normal', 'color', 'uv', 'aYard']) { assert.equal(g.attributes[name].count, P.count); for (const v of g.attributes[name].array) if (!Number.isFinite(v)) assert.fail(`${key}: ${name}`); }
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
     let against = 0, inward = 0, hull = 0;
@@ -49,8 +50,36 @@ test('sound geometry: finite, wound the way its normals say, the topsides outwar
     assert.ok(g.userData.far % 3 === 0 && g.userData.far < I.count && g.userData.far > I.count * 0.55, `${key}: ${g.userData.far} of ${I.count} from far off`);
     assert.ok(triangles > 1500 && triangles < 20500, `${key}: ${triangles} triangles`);
     for (let i = 0; i < Y.count; i++) assert.ok(Y.getX(i) >= 0 && Y.getX(i) <= 6 && Y.getY(i) > 0 && Y.getY(i) <= 1, `${key}: kind ${Y.getX(i)}, shade ${Y.getY(i)}`);
-    assert.deepEqual(buildYardShip(THREE, key).geometry.attributes.position.array, P.array, `${key}: another ship the second time`);
+    assert.deepEqual(buildYardShip(THREE, key, large).geometry.attributes.position.array, P.array, `${key}: another ship the second time`);
   }
+});
+
+test('a Suezmax tanker\'s landing area: its measures, and nothing in the way of a helicopter on it', () => {
+  assert.deepEqual({ ...LARGE }, { tanker: LANDING_FROM_M });
+  const scale = 274 / 180, f = lines({ L: 180, B: 32.4, fb: 6.3 }), area = landingArea(f.breadth(180 * LANDING_AT, 6.3) - 0.18, 180 * LANDING_AT, { scale });
+  // ICS Guide to Helicopter/Ship Operations, fig. 2.1: D across, 1.5D and 2D at the rail.
+  assert.ok(Math.abs(area.clear.r * 2 * scale - HELI_D) < 1e-9);
+  const rail = area.x + area.D / 2 - 1e-6;
+  assert.ok(Math.abs(area.reach(rail, area.clear) * 2 * scale - 1.5 * HELI_D) < 0.01);
+  assert.ok(Math.abs(area.reach(rail) * 2 * scale - 2 * HELI_D) < 0.01);
+  const over = (geometry, what, limit) => {
+    // Each face's own spots, not its corners only: a pipe across has none of them there.
+    const P = geometry.attributes.position, I = geometry.index, p = [0, 1, 2].map(() => new THREE.Vector3());
+    let worst = 0;
+    for (let i = 0; i < I.count; i += 3) {
+      p.forEach((v, k) => v.fromBufferAttribute(P, I.getX(i + k)));
+      if (Math.max(...p.map((v) => v.y)) < 6.3 + limit || Math.min(...p.map((v) => Math.abs(v.z - area.z))) > 40) continue;
+      for (let a = 0; a <= 12; a++) for (let b = 0; a + b <= 12; b++) {
+        const c = 12 - a - b, at = (k) => (p[0][k] * a + p[1][k] * b + p[2][k] * c) / 12;
+        if (at('y') > 6.3 + limit && area.covers(at('x'), at('z'), -0.02, what)) worst = Math.max(worst, at('y') - 6.3);
+      }
+    }
+    return worst * scale;
+  };
+  const large = buildYardShip(THREE, 'tanker', true).geometry;
+  assert.equal(over(large, area.clear, 0.035), 0, 'clear zone');
+  assert.equal(over(large, area.outer, 0.25 / scale), 0, 'manoeuvring zone');
+  assert.ok(over(ship('tanker').geometry, area.clear, 0.035) > 1, 'a smaller tanker has her gear there');
 });
 
 test('her lights stand on her: something of hers within reach of each masthead light, sidelight and stern light', () => {

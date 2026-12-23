@@ -429,9 +429,11 @@ goes up with the pilot; press it again, or *Console*, for the bridge.
 ## Helicopter: a MEDEVAC
 
 Choose **Helicopter → MEDEVAC** (`&heli=drill`) in any area, solo. **Light**
-sets day, dusk or night. The drill selects the 229 m bulk carrier. She has no
-deck cranes and a clear hatch near midships. No winching site is modelled
-on the other ships. Choosing another ship turns the drill off.
+sets day, dusk or night. The drill selects the 229 m bulk carrier, or keeps
+the 274 m Suezmax tanker if you have chosen her. The bulk carrier has no
+deck cranes and a clear hatch near midships; the tanker has a landing area
+on her main deck. The other ships have no place for it: choosing one of
+them turns the drill off.
 
 A casualty needs evacuation. You start at slow ahead, 15° to port of the
 suggested course. After 10 seconds the **VHF** window opens. MRCC gives
@@ -463,9 +465,12 @@ three minutes, complete the checks and report, and finish the lift
 without a break-off. These times and limits are exercise figures.
 
 Look ahead, just to port. The winch head is 16 m above the hatch. The
-winchman comes down in 20 s, spends 18 s on deck and goes up with the
-stretcher in 24 s. Let the hook discharge on deck before handling it.
-Never make the wire fast. This is a winch site, not a landing site.
+winchman comes down in 20 s, spends 18 s on deck and goes up beside the
+stretcher in 24 s. One of the deck party kneels by the casualty, and an
+officer watches the wire from clear of it. Let the hook discharge on deck
+before handling it. Never make the wire fast.
+
+On the bulk carrier this is a winch site, not a landing site.
 The ICS *Guide to Helicopter/Ship Operations*, sixth edition, §§2.1.3
 and 2.4.3, fig. 2.4, shows the yellow 5 m clear circle and **WINCH ONLY**.
 For an 18 m helicopter with rotors running, the inner and outer zones
@@ -473,7 +478,32 @@ are 27 and 36 m across. The outer yellow line is 0.3 m wide, four parts
 paint to one gap, where it falls on deck. The checks are an exercise
 summary, not a replacement for the ship's checklist (ICS Appendix A).
 
-![Through the binoculars: Rescue 01 in the hover over the bulk carrier's forward hatch, the winch wire down to the winchman on the yellow winching circle, at slow ahead on the autopilot](docs/readme/heli-medevac.webp)
+### The Suezmax tanker's landing area
+
+It lies on the port side of the main deck, between the manifold and the
+forecastle. The tankers of 240 m and longer that you meet have it too.
+Its layout is the guide's *landing area at the ship's side (non-purpose
+built)*, fig. 2.1, for a helicopter with a **D-value of 18 m** (her length
+over all, rotors running):
+
+| | Measure |
+|---|---|
+| Clear zone | a circle 18 m across (D), 27 m (1.5D) long at the side; nothing in it over 2.5 cm |
+| Manoeuvring zone | 36 m (2D) long at the side; nothing in it over 25 cm |
+| Touchdown circle | 9 m (0.5D), dark green in a yellow line |
+| **H** | white, 4 m by 3 m, strokes 0.75 m |
+| D-value | **18** in white, 0.9 m high, at three places in the clear zone's line |
+
+The rails are down along the whole of it, and the tank hatches, vents,
+valves and pipes that would stand there are ahead or astern of it. The
+guide gives the manoeuvring zone's length at the side; its width inboard
+(0.65D from the middle) is read off the drawing. In the drill Rescue 01
+winches over the **H** and does not land.
+
+![Rescue 01 in the hover beside the tanker's catwalk: the green touchdown circle with its H, the yellow clear and manoeuvring zones open to the ship's side, the rails down along them](docs/readme/heli-landing-area.webp)
+
+![On the tanker's landing area the winchman and one of the crew kneel either side of a casualty in an orange stretcher, the officer standing clear, the winch wire above them](docs/readme/heli-medevac.webp)
+*The stretcher about to be hooked on, on the Suezmax tanker.*
 
 ## Man overboard
 

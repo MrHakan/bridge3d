@@ -38,7 +38,11 @@ export const OUTFITS = Object.freeze({
   /** Someone out of the water, or still in it: working clothes and a SOLAS lifejacket. */
   survivor: [...SURVIVOR, ['loose', SKIN]],
   /** The same, his hands closed on something. */
-  signaller: [...SURVIVOR, ['gloves', SKIN]]
+  signaller: [...SURVIVOR, ['gloves', SKIN]],
+  /** The man on a helicopter's wire: a dry suit with a yellow yoke, helmet, harness. */
+  winchman: [...HEAD, ['hair', 0x15110e], ['helmet', 0xf0c419], ['chin', BLACK], ['jacket', 0xd8380f, 0xf0b41a], ['collar', 0x20252c], ['trousers', 0xd8380f], ['boots', 0x17191c, 0x0c0c0d], ['gloves', 0x1c1f23], ['inflatable', 0x20252c], ['belt', BLACK]],
+  /** One of the crew, sick or hurt: his boiler suit, no helmet, no lifejacket. */
+  casualty: [...HEAD, ['hair', 0x3a2a1c], ['jacket', 0x2f5f8f, 0x2f5f8f], ['collar', 0x28527c], ['trousers', 0x2f5f8f], ['boots', 0x231d19, 0x0c0c0d], ['loose', SKIN]]
 });
 
 /* ── Poses ─────────────────────────────────────────────────────────────── */
@@ -274,6 +278,17 @@ export function liePose(P, t) {
   return P;
 }
 
+/** On a helicopter's wire, his legs loose under him, his hands on the strop before his chest; `rail` (0..1) on a stretcher's rail beside him instead, `y` up and `z` ahead. */
+export function hangPose(P, t, { rail = 0, y = 0.72, z = 0.35 } = {}) {
+  const w = sin(t * 1.1);
+  set3(P, HIPS, 0, 0.95, -0.02); set3(P, TURN, -0.08, 0.03 * w, 0); set3(P, BEND, 0.12, 0, 0); set3(P, LOOK, 0.1 + 0.3 * rail, 0.12 * sin(t * 0.6), 0);
+  SIDE.forEach((e, i) => {
+    foot(P, i, e * 0.11, 0.14 + 0.02 * i, 0.03 + (i ? 0.07 : -0.05) + 0.02 * w, 0.6, e * 0.12); knee(P, i, e * 0.15, 0, 1);
+    hand(P, i, lerp(e * 0.03, e * 0.3, rail), lerp(1.44 + 0.09 * i, y, rail), lerp(0.24 + 0.03 * i, z, rail), lerp(-e * 0.1, -e, rail), lerp(1, 0.1, rail), 0, 0.9); elbow(P, i, e * 0.8, -0.7, -0.3);
+  });
+  return P;
+}
+
 /** Floating in a lifejacket: legs and arms treading water, `wave` (0..1) an arm up for help. */
 export function floatPose(P, t, wave = 0) {
   set3(P, HIPS, 0, 0.96, 0); set3(P, TURN, -0.2, 0, 0); set3(P, BEND, 0.05, 0.06 * sin(t * 1.2), 0); set3(P, LOOK, -0.1, 0.25 * sin(t * 0.5), 0);
@@ -344,13 +359,16 @@ vec2 peopleMarks(int g, vec3 p) {
  * The people of one view. `figure(outfit)` a person: { group, pose, apply(distance), ready }; put its numbers in
  * `pose` with the poses above, then `apply`. `work()` once a frame.
  */
-export function createPeople(THREE, { lite = false } = {}) {
+export function createPeople(THREE, { lite = false, glow = { value: 0 } } = {}) {
   const FINE = lite ? 1.9 : 1, COARSE = lite ? 2.6 : 1.7, NEAR_M = 14;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
+  // `glow`: how much of their own colours they show in a light of their own (a helicopter's searchlight), with none in the scene for it.
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.peopleGlow = glow;
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${PAINT_VERTEX[0]}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${PAINT_VERTEX[1]}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${PAINT_FRAGMENT}`)
+      .replace('#include <common>', `#include <common>\nuniform float peopleGlow;\n${PAINT_FRAGMENT}`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * peopleGlow;')
       .replace('#include <color_fragment>', `#include <color_fragment>
   float worn = floor(vMark.x + 0.5), fine = max(length(fwidth(vWorn)) * 0.7, 1e-5);
   vec2 marks = clamp(peopleMarks(int(vMark.y + 0.5), vWorn) / fine + 0.5, 0.0, 1.0);
@@ -382,7 +400,7 @@ export function createPeople(THREE, { lite = false } = {}) {
     }
   }`}`);
   };
-  material.customProgramCacheKey = () => `people-${lite ? 'lite' : 'full'}-1`;
+  material.customProgramCacheKey = () => `people-${lite ? 'lite' : 'full'}-2`;
 
   /* One geometry an outfit and detail, shared by all who wear it. */
   const made = new Map(), figures = new Set(), color = new THREE.Color();

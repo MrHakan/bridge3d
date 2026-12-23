@@ -3101,6 +3101,13 @@ try {
     await page.click('.area-card:has(input[value="imazu"])');
     await row.locator('[data-value="drill"]').click();
     assert.equal(await page.inputValue('select[name="ship"]'), 'bulk');
+    // The Suezmax tanker has a landing area: she keeps the drill. A container ship does not.
+    await page.selectOption('select[name="ship"]', 'tanker');
+    assert.equal(await row.locator('select').inputValue(), 'drill');
+    await page.selectOption('select[name="ship"]', 'container');
+    assert.equal(await row.locator('select').inputValue(), 'off');
+    await row.locator('[data-value="drill"]').click();
+    assert.equal(await page.inputValue('select[name="ship"]'), 'bulk');
     await page.click('#setup-submit');
     await ready(page);
     await startBriefed(page);
