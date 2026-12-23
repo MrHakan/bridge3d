@@ -1,13 +1,13 @@
 /* ==========================================================================
    Man overboard in the 3D view:
-     · Person in the water: head, shoulders, arms in an orange SOLAS
+     · Person in the water (js/people3d.js): afloat in an orange SOLAS
        lifejacket with retro-reflective tape and flashing night light,
        riding the 3D wave surface (hidden behind crests in a rough sea).
      · Lifebuoy: orange-and-white ring tethered to a floating canister with
        its self-igniting night light and a drifting daytime orange smoke
        plume leaning downwind for the first 15 minutes after the fall.
      · Fast rescue boat: rigid orange hull, grey RIB tubes, white console,
-       stern A-frame with lights, three SAR crew in orange suits and helmets,
+       stern A-frame with lights, its crew of three (js/people3d.js) in orange suits and helmets,
        rescued person aboard once picked up, animated bow wave and white
        wake while under way, and twin davit arms with taut wire falls and
        embarkation deck lights while lowering, hoisting or in the cinematic.
@@ -19,7 +19,8 @@
 
 import { createPartBuilder } from './colreg/ship-models.js';
 import { makeGlowTexture } from './colreg/lights.js';
-import { MOB_GUIDE } from './mob.js';
+import { MOB_GUIDE, hookLeft } from './mob.js';
+import { createPeople, standPose, helmPose, kneelPose, sitPose, liePose, floatPose, mixPose, newPose } from './people3d.js';
 import { SEA_WAVES } from './sea-waves.js';
 
 /** Holding on the falls (the ship too fast to let go): the boat hangs this share of the way up. */
@@ -222,92 +223,56 @@ export function buildBowWaveGeometry(THREE) {
 /** LSA Code 2.2.3: 63 flashes a minute. */
 export const lifejacketFlash = (t) => fract(t * 1.05) < 0.42;
 
-/** One figure for the MOB drill and the search objects. The caller owns its materials and clock. */
-export function createPerson(THREE, track, solidMat, tapeMat, lampWhiteMat, makeGlowSprite, lite = false) {
+/** Where something of a drill is `alpha` (0..1) of the way from the pose before its last step (js/mob.js keepPose) to now. */
+export function between(o, alpha, out) {
+  const p = o.pose0;
+  if (!p || Math.abs(o.e - p.e) + Math.abs(o.n - p.n) > 60) { out.e = o.e; out.n = o.n; out.heading = o.heading ?? 0; return out; }
+  out.e = p.e + (o.e - p.e) * alpha; out.n = p.n + (o.n - p.n) * alpha;
+  const turn = (((o.heading ?? 0) - p.heading) % 360 + 540) % 360 - 180;
+  out.heading = p.heading + turn * alpha;
+  return out;
+}
+
+/** How deep he floats (m, the water's height on him standing), and his lifejacket's light on its collar. */
+const FLOAT_Y = 1.3, JACKET_LIGHT = [-0.12, 1.6 - FLOAT_Y, 0.02];
+
+/** Someone in the water, for the MOB drill and the search objects, one of `people` (js/people3d.js). The caller owns the light's material and clock. */
+export function createPerson(THREE, people, track, lampWhiteMat, makeGlowSprite) {
   const person = new THREE.Group();
   person.name = 'mob-person';
-  {
-    const b = createPartBuilder(THREE);
-    const orange = 0xff540e;
-    const orangeDark = 0xe04208;
-    const suit = 0x1e2b3a;
-    const skin = 0xcf9674;
-    const hair = 0x2a2018;
-    const strap = 0x1a1e24;
-    // Submerged torso & shoulders.
-    b.cyl(0.48, 0.44, 0.30, [0, -0.08, 0], suit);
-    if (!lite) b.sphere(0.56, 0.25, 0.32, [0, 0.12, 0], suit);
-    // Buoyant SOLAS lifejacket: twin front chest lobes + high horseshoe neck collar + waist belt.
-    b.box(0.22, 0.28, 0.18, [-0.15, 0.16, 0.14], orange);
-    b.box(0.22, 0.28, 0.18, [0.15, 0.16, 0.14], orange);
-    b.box(0.48, 0.20, 0.15, [0, 0.19, -0.14], orange);
-    b.sphere(0.26, 0.20, 0.24, [-0.20, 0.25, -0.02], orange);
-    b.sphere(0.26, 0.20, 0.24, [0.20, 0.25, -0.02], orange);
-    if (!lite) b.sphere(0.36, 0.22, 0.22, [0, 0.29, -0.13], orangeDark);
-    b.box(0.52, 0.05, 0.36, [0, 0.02, 0.02], strap);
-    // Neck, head & hair.
-    b.cyl(0.11, 0.10, 0.11, [0, 0.24, 0.02], skin);
-    b.sphere(0.23, 0.25, 0.24, [0, 0.36, 0.03], skin);
-    b.sphere(0.235, 0.15, 0.245, [0, 0.43, 0.0], hair);
-    const merged = b.finish();
-    const mesh = new THREE.Mesh(track(merged.paint), solidMat);
-    person.add(mesh);
-
-    // Crisp retro-reflective SOLAS tape patches on chest lobes and collar.
-    const tb = createPartBuilder(THREE);
-    tb.box(0.14, 0.055, 0.02, [-0.14, 0.20, 0.225], 0xffffff);
-    tb.box(0.14, 0.055, 0.02, [0.14, 0.20, 0.225], 0xffffff);
-    tb.box(0.10, 0.04, 0.12, [-0.20, 0.33, -0.02], 0xffffff);
-    tb.box(0.10, 0.04, 0.12, [0.20, 0.33, -0.02], 0xffffff);
-    tb.box(0.16, 0.04, 0.08, [0, 0.365, -0.14], 0xffffff);
-    const tMerged = tb.finish();
-    person.add(new THREE.Mesh(track(tMerged.paint), tapeMat));
-  }
-
-  // Animated arms (treading water / periodically waving for help).
-  const makeArm = (side) => {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * 0.27, 0.13, 0.02);
-    const ab = createPartBuilder(THREE);
-    ab.cyl(0.11, 0.36, 0.11, [side * 0.16, -0.04, 0.04], 0x1e2b3a, { rot: [0, 0, -side * 1.35] });
-    if (!lite) ab.sphere(0.10, 0.09, 0.10, [side * 0.36, -0.08, 0.08], 0xcf9674);
-    const am = ab.finish();
-    pivot.add(new THREE.Mesh(track(am.paint), solidMat));
-    return pivot;
-  };
-  const personArmL = makeArm(1);
-  const personArmR = makeArm(-1);
-  person.add(personArmL, personArmR);
+  const figure = people.figure('survivor'), where = new THREE.Vector3();
+  figure.group.position.y = -FLOAT_Y;
+  person.add(figure.group);
 
   // SOLAS lifejacket light on the right shoulder collar.
   const personBulb = new THREE.Mesh(track(new THREE.SphereGeometry(0.036, 8, 6)), lampWhiteMat);
-  personBulb.position.set(-0.19, 0.36, 0.04);
+  personBulb.position.fromArray(JACKET_LIGHT);
   const personGlow = makeGlowSprite(0xfff6e0, 12);
-  personGlow.position.set(-0.19, 0.46, 0.04);
+  personGlow.position.set(JACKET_LIGHT[0], JACKET_LIGHT[1] + 0.1, JACKET_LIGHT[2]);
   person.add(personBulb, personGlow);
 
-  function ride(px, pz, heading, elapsed, chop, sea) {
+  /** On the sea at (px, pz), seen from `eye` (scene). */
+  function ride(px, pz, heading, elapsed, chop, sea, eye = null) {
     // Low in the water; short chop dips them deeper so rough-sea crests periodically hide them.
-    const dip = Math.sin(elapsed * 2.15 + 0.4) * (0.06 + 0.10 * chop) - 0.06 - 0.06 * Math.min(1.5, chop);
+    const dip = Math.sin(elapsed * 2.15 + 0.4) * (0.04 + 0.08 * chop) - 0.02 - 0.06 * Math.min(1.5, chop);
     person.position.set(px, sea.h + dip, pz);
     const pYaw = -heading * RAD + Math.sin(elapsed * 0.45) * 0.18;
-    const tiltPitch = clamp(-sea.dhdz * 0.65 + Math.sin(elapsed * 1.9) * 0.12, -0.45, 0.45);
-    const tiltRoll = clamp(sea.dhdx * 0.65 + Math.cos(elapsed * 1.6) * 0.12, -0.45, 0.45);
+    const tiltPitch = clamp(-sea.dhdz * 0.65 + Math.sin(elapsed * 1.9) * 0.08, -0.45, 0.45);
+    const tiltRoll = clamp(sea.dhdx * 0.65 + Math.cos(elapsed * 1.6) * 0.08, -0.45, 0.45);
     person.rotation.set(tiltPitch, pYaw, tiltRoll, 'YXZ');
-    // Arms tread water, with one arm periodically waving overhead.
+    // Arms and legs tread water, one arm now and then up for help.
     const waveCycle = fract(elapsed * 0.16);
-    const waving = smooth(0.55, 0.65, waveCycle) * (1 - smooth(0.85, 0.95, waveCycle));
-    personArmL.rotation.z = Math.sin(elapsed * 2.6) * 0.24;
-    personArmR.rotation.z = -0.15 - waving * (1.25 + 0.35 * Math.sin(elapsed * 7.5)) + (1 - waving) * Math.sin(elapsed * 2.4 + 1.2) * 0.22;
+    floatPose(figure.pose, elapsed, smooth(0.55, 0.65, waveCycle) * (1 - smooth(0.85, 0.95, waveCycle)));
+    figure.apply(eye ? person.getWorldPosition(where).distanceTo(eye) : 0);
   }
-  return { person, personGlow, personBulb, ride };
+  return { person, personGlow, personBulb, ride, dispose: () => figure.dispose() };
 }
 
 /**
  * @param {typeof import('three')} THREE
  * @param {import('three').Object3D} parent
  */
-export function createMobVisual(THREE, parent) {
+export function createMobVisual(THREE, parent, { lite: plain = false } = {}) {
   const group = new THREE.Group();
   group.name = 'mob';
   group.visible = false;
@@ -372,7 +337,8 @@ export function createMobVisual(THREE, parent) {
 
   /* ── 1. Person in the water ─────────────────────────────────────────── */
 
-  const survivor = createPerson(THREE, track, solidMat, tapeMat, lampWhiteMat, makeGlowSprite);
+  const people = createPeople(THREE, { lite: plain });
+  const survivor = createPerson(THREE, people, track, lampWhiteMat, makeGlowSprite);
   const { person, personGlow, personBulb } = survivor;
 
   /* ── 2. Lifebuoy + canister light + orange smoke ────────────────────── */
@@ -468,15 +434,13 @@ export function createMobVisual(THREE, parent) {
   {
     const b = createPartBuilder(THREE);
     const hullOrange = 0xe84b0c;
-    const suitOrange = 0xff5512;
     const bottomDark = 0x20252c;
-    const tubeGrey = 0x67707a;
+    const hullGrey = 0x59636d;
     const strakeDark = 0x2a3038;
     const deckGrey = 0x3b434c;
     const white = 0xf0f2f4;
     const glass = 0x182636;
     const rail = 0xc5cdd6;
-    const skin = 0xcf9674;
     const boot = 0x1d2228;
 
     // Deep-V fiberglass rigid hull (extruded profile: bow at +Z, transom at -Z).
@@ -489,41 +453,42 @@ export function createMobVisual(THREE, parent) {
     hullShape.closePath();
     const hullGeo = new THREE.ExtrudeGeometry(hullShape, { depth: 0.62, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.07, bevelSegments: 2 });
     hullGeo.rotateX(Math.PI / 2);
-    b.add(hullGeo, { at: [0, 0.46, 0], color: hullOrange });
+    b.add(hullGeo, { at: [0, 0.42, 0], color: hullGrey });
     hullGeo.dispose();
 
     // Lower keel / antifouling underwater body.
     b.box(1.55, 0.30, 4.7, [0, -0.18, -0.35], bottomDark);
     b.box(0.82, 0.24, 1.4, [0, -0.14, 2.25], bottomDark);
     // Recessed non-slip deck sole & bow locker (tucked cleanly inside the tapering bow).
-    b.box(1.74, 0.14, 5.1, [0, 0.44, -0.25], deckGrey);
+    b.box(1.74, 0.14, 5.1, [0, 0.45, -0.25], deckGrey);
     b.box(0.84, 0.32, 0.82, [0, 0.58, 2.10], white);
     // Aft engine / waterjet housing & transom guard.
     b.box(1.10, 0.56, 1.05, [0, 0.72, -2.52], white);
     b.box(0.92, 0.12, 0.88, [0, 1.02, -2.52], hullOrange);
     b.cyl(0.32, 0.40, 0.32, [0, 0.18, -3.22], strakeDark, { rot: [Math.PI / 2, 0, 0] });
 
-    // Grey inflatable RIB sponson tubes along both sides, curving seamlessly around the bow.
+    // The inflatable collar: one tube from the port quarter round the bow to the starboard quarter, rising forward,
+    // its black rubbing strake and grab line outside it, its ends drawn to a cone.
+    const half = [[1.06, 0.54, -3.1], [1.06, 0.54, -1.6], [1.06, 0.54, 0], [1.045, 0.548, 1.1], [0.93, 0.58, 2.0], [0.62, 0.645, 2.78], [0.24, 0.7, 3.17]];
+    const round = (out, up, r, sides, color) => {
+      const side = half.map(([px, py, pz], k) => {
+        const a = half[Math.max(0, k - 1)], c = half[Math.min(half.length - 1, k + 1)], tx = c[0] - a[0], tz = c[2] - a[2], l = Math.hypot(tx, tz);
+        return new THREE.Vector3(px + tz / l * out, py + up, pz - tx / l * out);
+      });
+      const path = new THREE.CatmullRomCurve3([...side, new THREE.Vector3(0, 0.712 + up, 3.235 + out), ...side.map((v) => new THREE.Vector3(-v.x, v.y, v.z)).reverse()], false, 'centripetal');
+      const g = new THREE.TubeGeometry(path, 84, r, sides);
+      b.add(g, { color });
+      g.dispose();
+    };
+    round(0, 0, 0.28, 18, hullOrange);
+    round(0.262, -0.02, 0.052, 7, strakeDark);
+    round(0.245, 0.15, 0.013, 5, 0xe9e6dc);
     for (const sx of [-1, 1]) {
-      // Main parallel side tube.
-      b.cyl(0.56, 4.35, 0.56, [sx * 1.06, 0.54, -0.92], tubeGrey, { rot: [Math.PI / 2, 0, 0] });
-      // Smooth knuckle spheres at tube bends so the sponson collar flows without seams.
-      b.sphere(0.56, 0.56, 0.56, [sx * 1.06, 0.54, 1.24], tubeGrey);
-      b.sphere(0.53, 0.53, 0.53, [sx * 0.72, 0.62, 2.24], tubeGrey);
-      // Tapered rear cone.
-      b.taper(0.06, 0.28, 0.68, [sx * 1.06, 0.54, -3.42], strakeDark, { rot: [-Math.PI / 2, 0, 0], seg: 10 });
-      // Forward curving bow collar segments.
-      b.cyl(0.54, 1.12, 0.54, [sx * 0.89, 0.58, 1.74], tubeGrey, { rot: [Math.PI / 2 - 0.07, sx * -0.33, 0] });
-      b.cyl(0.51, 1.10, 0.51, [sx * 0.38, 0.67, 2.70], tubeGrey, { rot: [Math.PI / 2 - 0.08, sx * -0.68, 0] });
-      // Dark rubbing strake along outer tube.
-      b.box(0.08, 0.12, 4.3, [sx * 1.33, 0.54, -0.92], strakeDark);
-      // Orange wear patches flush on top-outer tubes.
-      b.box(0.14, 0.12, 0.82, [sx * 1.18, 0.79, 0.45], hullOrange);
-      b.box(0.14, 0.12, 0.82, [sx * 1.18, 0.79, -1.40], hullOrange);
+      b.taper(0.07, 0.28, 0.62, [sx * 1.06, 0.54, -3.41], strakeDark, { rot: [-Math.PI / 2, 0, 0], seg: 18 });
+      // The collar's seams and carrying handles.
+      for (const z of [-2.45, -0.7, 0.75]) b.cyl(0.566, 0.05, 0.566, [sx * 1.06, 0.54, z], 0xb93d0a, { rot: [Math.PI / 2, 0, 0] });
+      for (const z of [-1.55, 0.1]) { b.box(0.03, 0.02, 0.34, [sx * 1.06, 0.865, z], strakeDark); for (const e of [-0.16, 0.16]) b.box(0.05, 0.06, 0.03, [sx * 1.06, 0.835, z + e], strakeDark); }
     }
-    // Rounded bow nose bumper.
-    b.sphere(0.58, 0.52, 0.58, [0, 0.71, 3.16], tubeGrey);
-    b.sphere(0.54, 0.13, 0.60, [0, 0.71, 3.22], strakeDark);
 
     // White centre steering console with tinted screen, instrument binnacle & grab rail.
     b.box(0.88, 1.02, 0.72, [0, 0.98, -0.42], white);
@@ -544,34 +509,6 @@ export function createMobVisual(THREE, parent) {
     b.box(0.46, 0.10, 0.24, [0, 2.30, -2.64], white);   // light mount plate
     b.rod(0.015, 1.15, [0.46, 2.82, -2.64], rail);      // VHF whip antenna
 
-    // Three SAR crew members in orange immersion suits & white/yellow helmets (rounded shapes).
-    const addCrew = (x, z, yaw, helmetCol) => {
-      const y0 = 0.50;
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      const local = (lx, ly, lz) => [x + lx * ca + lz * sa, y0 + ly, z - lx * sa + lz * ca];
-      // Legs & boots.
-      b.cyl(0.15, 0.72, 0.15, local(-0.11, 0.36, 0), suitOrange);
-      b.cyl(0.15, 0.72, 0.15, local(0.11, 0.36, 0), suitOrange);
-      b.box(0.14, 0.12, 0.24, local(-0.11, 0.06, 0.04), boot, { rot: [0, yaw, 0] });
-      b.box(0.14, 0.12, 0.24, local(0.11, 0.06, 0.04), boot, { rot: [0, yaw, 0] });
-      // Rounded torso & shoulders + dark lifejacket vest.
-      b.cyl(0.42, 0.56, 0.28, local(0, 0.96, 0), suitOrange, { rot: [0, yaw, 0] });
-      b.sphere(0.48, 0.22, 0.30, local(0, 1.22, 0), suitOrange, { rot: [0, yaw, 0] });
-      b.cyl(0.45, 0.24, 0.31, local(0, 1.04, 0.01), boot, { rot: [0, yaw, 0] });
-      // Natural arms slightly bent forward.
-      for (const as of [-1, 1]) {
-        b.cyl(0.12, 0.38, 0.12, local(as * 0.25, 1.02, 0.08), suitOrange, { rot: [0.35, yaw, 0] });
-        b.sphere(0.11, 0.11, 0.11, local(as * 0.23, 0.85, 0.20), boot);
-      }
-      // Head, dark visor & SAR helmet.
-      b.sphere(0.22, 0.23, 0.23, local(0, 1.40, 0.01), skin);
-      b.sphere(0.26, 0.22, 0.27, local(0, 1.45, 0.0), helmetCol);
-      b.box(0.18, 0.08, 0.07, local(0, 1.41, 0.11), glass, { rot: [0, yaw, 0] });
-    };
-    addCrew(0.0, -1.18, 0, white);                // Coxswain at helm
-    addCrew(0.62, 0.42, -0.75, 0xf2c828);         // Rescuer / medic tending person
-    addCrew(-0.60, 0.32, 0.72, white);            // Deckhand / line tender
-
     const merged = b.finish();
     boat.add(new THREE.Mesh(track(merged.paint), solidMat));
 
@@ -586,68 +523,75 @@ export function createMobVisual(THREE, parent) {
     boat.add(new THREE.Mesh(track(tMerged.paint), tapeMat));
   }
 
-  // Rescued person lying on a raised recovery stretcher in the clear open foredeck (shown once person.inBoat).
+  // Rescued person lying on a raised recovery stretcher in the clear open foredeck (shown once person.inBoat),
+  // his head aft, a foil blanket over his legs.
   const rescued = new THREE.Group();
   rescued.name = 'mob-rescued';
   rescued.visible = false;
+  const lying = people.figure('survivor');
+  lying.group.position.set(0, 0.965, 2.22);
+  lying.group.rotation.x = -Math.PI / 2;
   {
     const b = createPartBuilder(THREE);
-    const frameDark = 0x2a333d;
-    const padLight = 0xdce2e8;
-    const suit = 0x1e2b3a;
-    const orange = 0xff540e;
-    const skin = 0xcf9674;
-    const hair = 0x2a2018;
-    // Raised recovery basket / stretcher frame so the rescued person is clearly visible above the gunwale.
-    b.box(0.76, 0.22, 1.92, [0.0, 0.62, 1.30], frameDark);
-    b.box(0.68, 0.10, 1.84, [0.0, 0.76, 1.30], padLight);
-    // Legs lying toward bow under thermal foil blanket.
-    b.cyl(0.15, 0.74, 0.15, [-0.11, 0.89, 1.76], suit, { rot: [Math.PI / 2, 0, 0] });
-    b.cyl(0.15, 0.74, 0.15, [0.11, 0.89, 1.76], suit, { rot: [Math.PI / 2, 0, 0] });
-    b.box(0.58, 0.16, 0.66, [0.0, 0.94, 1.62], 0xdca834);
-    // Torso & bright SOLAS orange lifejacket.
-    b.box(0.46, 0.24, 0.58, [0.0, 0.93, 1.06], suit);
-    b.box(0.48, 0.18, 0.48, [0.0, 1.07, 1.06], orange);
-    b.sphere(0.42, 0.22, 0.28, [0.0, 1.07, 0.72], orange);
-    // Head propped up on lifejacket collar.
-    b.sphere(0.24, 0.24, 0.25, [0.0, 1.11, 0.58], skin);
-    b.sphere(0.25, 0.15, 0.25, [0.0, 1.15, 0.52], hair);
-    const merged = b.finish();
-    rescued.add(new THREE.Mesh(track(merged.paint), solidMat));
-
-    const tb = createPartBuilder(THREE);
-    tb.box(0.15, 0.03, 0.11, [-0.13, 1.17, 1.10], 0xffffff);
-    tb.box(0.15, 0.03, 0.11, [0.13, 1.17, 1.10], 0xffffff);
-    const tMerged = tb.finish();
-    rescued.add(new THREE.Mesh(track(tMerged.paint), tapeMat));
+    b.box(0.76, 0.22, 1.96, [0.0, 0.62, 1.30], 0x2a333d);
+    b.box(0.68, 0.10, 1.88, [0.0, 0.76, 1.30], 0xdce2e8);
+    b.sphere(0.72, 0.36, 1.3, [0, 0.93, 1.72], 0xc9a03a);
+    for (const z of [0.95, 1.95]) b.box(0.74, 0.035, 0.06, [0, z > 1.5 ? 1.09 : 1.12, z], 0x1a1e24);
+    rescued.add(new THREE.Mesh(track(b.finish().paint), solidMat), lying.group);
   }
   boat.add(rescued);
 
-  // Survivors off a raft or a boat (js/sar-drill.js), sitting on the side tubes facing inboard, one more shown
-  // as each comes across.
-  const seated = [];
-  {
-    const suit = 0x1e2b3a, orange = 0xff540e, skin = 0xcf9674, hair = 0x2a2018;
-    for (const [x, z] of [[1.0, 1.12], [-1.0, 1.12], [1.0, -1.72], [-1.0, -1.72]]) {
-      const b = createPartBuilder(THREE), inb = -Math.sign(x);
-      for (const dz of [-0.11, 0.11]) {
-        b.cyl(0.17, 0.44, 0.17, [x + inb * 0.22, 0.92, z + dz], suit, { rot: [0, 0, Math.PI / 2] });
-        b.cyl(0.14, 0.42, 0.14, [x + inb * 0.44, 0.70, z + dz], suit);
-        b.box(0.24, 0.10, 0.12, [x + inb * 0.49, 0.54, z + dz], 0x15181c);
-      }
-      b.cyl(0.36, 0.56, 0.30, [x, 1.18, z], suit);
-      b.cyl(0.44, 0.40, 0.40, [x + inb * 0.02, 1.24, z], orange);
-      b.sphere(0.34, 0.16, 0.34, [x, 1.46, z], orange);
-      for (const dz of [-0.24, 0.24]) b.cyl(0.11, 0.42, 0.11, [x + inb * 0.16, 1.14, z + dz], suit, { rot: [0, 0, inb * 0.75] });
-      b.sphere(0.22, 0.25, 0.22, [x + inb * 0.02, 1.62, z], skin);
-      b.sphere(0.24, 0.16, 0.24, [x, 1.70, z], hair);
-      const g = new THREE.Mesh(track(b.finish().paint), solidMat);
-      g.name = 'mob-survivor';
-      g.visible = false;
-      boat.add(g);
-      seated.push(g);
+  // The crew: the coxswain at the wheel, a rescuer and a deckhand who move about the foredeck with the job.
+  const SOLE = 0.52;
+  const cox = people.figure('coxswain'), medic = people.figure('rescuer'), hand = people.figure('coxswain');
+  cox.group.name = medic.group.name = hand.group.name = 'mob-crew';
+  cox.group.position.set(0, SOLE, -1.19);
+  boat.add(cox.group, medic.group, hand.group);
+  /** What each of the two does for a job, and where: [x, z, yaw]. */
+  const RIGHT = Math.PI / 2;
+  const JOBS = {
+    look: { medic: [-0.42, 1.28, 0.1], hand: [0.62, -0.08, -0.12] },
+    haul: { medic: [0.36, 1.25, RIGHT], hand: [0.3, 0.42, RIGHT * 0.92] },
+    tend: { medic: [-0.6, 0.86, RIGHT], hand: [0.62, -0.08, -0.12] },
+    mind: { medic: [0.12, 0.62, 0.25], hand: [0.62, -0.08, -0.12] }
+  };
+  function crewPose(who, job, P, t) {
+    if (who === 'medic') return job === 'look' ? kneelPose(P, t, { y: 0.62, z: 0.5, spread: 0.2 }) : job === 'mind' ? standPose(P, t, { nod: 0.3 }) : kneelPose(P, t, job === 'haul' ? { y: 0.36 + 0.09 * Math.sin(t * 2.2), z: 0.66 } : { y: 0.6, z: 0.5, spread: 0.16 });
+    if (job === 'haul') return kneelPose(P, t + 1.4, { y: 0.38 + 0.09 * Math.sin(t * 2.2 + 0.5), z: 0.68 });
+    // Knees bent, a hand on the console's rail.
+    standPose(P, t + 3);
+    P[1] -= 0.05; P[3] += 0.1;
+    P[19] = -0.17; P[20] = 1.16; P[21] = -0.07; P[22] = 0; P[23] = 1; P[24] = 0; P[25] = 1;
+    return P;
+  }
+  let job = 'look', before = 'look', since = 1;
+  const poseA = newPose(), poseB = newPose(), eyePos = new THREE.Vector3();
+  function crewAt(next, t, dt, far, wheel) {
+    if (next !== job) { before = job; job = next; since = 0; }
+    since = Math.min(1, since + dt / 2.6);
+    helmPose(cox.pose, t, { y: 0.81, z: 0.37, a: wheel });
+    cox.apply(far);
+    const k = smooth(0, 1, since);
+    for (const [who, f] of [['medic', medic], ['hand', hand]]) {
+      const a = JOBS[before][who], b2 = JOBS[job][who];
+      if (k < 1) mixPose(crewPose(who, before, poseA, t), crewPose(who, job, poseB, t), k, f.pose); else crewPose(who, job, f.pose, t);
+      f.group.position.set(a[0] + (b2[0] - a[0]) * k, SOLE, a[1] + (b2[1] - a[1]) * k);
+      f.group.rotation.y = a[2] + (b2[2] - a[2]) * k;
+      f.apply(far);
     }
   }
+
+  // Survivors off a raft or a boat (js/sar-drill.js), sitting on the side tubes facing inboard, one more shown
+  // as each comes across.
+  const seated = [[1.0, 1.5], [-1.0, 1.5], [1.0, -1.72], [-1.0, -1.72]].map(([x, z]) => {
+    const f = people.figure('survivor');
+    f.group.name = 'mob-survivor';
+    f.group.position.set(x, SOLE, z);
+    f.group.rotation.y = -Math.sign(x) * RIGHT;
+    f.group.visible = false;
+    boat.add(f.group);
+    return f;
+  });
 
   // Hoisting lifting lugs & short bridle struts visible while on the falls.
   const bridle = new THREE.Group();
@@ -798,6 +742,9 @@ export function createMobVisual(THREE, parent) {
   const _hookAft = new THREE.Vector3();
 
   let wakeScroll = 0;
+  // The boat as last drawn, and the water its stern has gone over (its newest first).
+  let lastY = NaN, lastYaw = NaN, settle = 0, wasHung = false, wayMs = 0, wheel = 0, held = 0;
+  const trail = [], _at = { e: 0, n: 0, heading: 0 };
   const tanRef = Math.tan(21 * RAD);
 
   function setWire(mesh, a, b) {
@@ -846,6 +793,8 @@ export function createMobVisual(THREE, parent) {
       const nightMix = 1 - smooth(0.18, 0.72, dayMix);
       const elapsed = opts?.elapsed ?? t;
       const dt = opts?.dt ?? 0.016;
+      const alpha = opts?.alpha ?? 1;
+      people.work();
       const lite = !!opts?.lite;
       const cam = opts?.camera ?? null;
       const fogFar = opts?.fogFar ?? 14000;
@@ -882,10 +831,11 @@ export function createMobVisual(THREE, parent) {
       const showPerson = !!p && Number.isFinite(p.e) && !p.inBoat && !p.aboard && !cineOn;
       person.visible = showPerson;
       if (showPerson) {
-        const px = -(p.e + offsetE);
-        const pz = p.n + offsetN;
+        between(p, alpha, _at);
+        const px = -(_at.e + offsetE);
+        const pz = _at.n + offsetN;
         sampleDrawnSea(px, pz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
-        survivor.ride(px, pz, p.heading, elapsed, chop, _sea);
+        survivor.ride(px, pz, p.heading, elapsed, chop, _sea, cam?.position);
         updateGlow(personGlow, personBulb, lifejacketFlash(elapsed), nightMix, cam, fogFar, 0.78, 4.0);
       } else {
         personGlow.visible = false;
@@ -896,8 +846,9 @@ export function createMobVisual(THREE, parent) {
       const showBuoy = !!lb && !cineOn;
       buoy.visible = showBuoy;
       if (showBuoy) {
-        const bx = -(lb.e + offsetE);
-        const bz = lb.n + offsetN;
+        between(lb, alpha, _at);
+        const bx = -(_at.e + offsetE);
+        const bz = _at.n + offsetN;
         sampleDrawnSea(bx, bz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const bBob = Math.sin(elapsed * 1.85 + 1.7) * 0.05 * (0.4 + chop * 0.5);
         buoy.position.set(bx, _sea.h + bBob, bz);
@@ -973,6 +924,7 @@ export function createMobVisual(THREE, parent) {
       bridle.visible = onFalls;
 
       if (!showBoat) {
+        trail.length = 0; settle = 0; wasHung = false; wayMs = 0;
         fallFwd.visible = false;
         fallAft.visible = false;
         wakeMesh.visible = false;
@@ -990,12 +942,23 @@ export function createMobVisual(THREE, parent) {
       // `seated`: how many survivors sit in it (a raft's); otherwise the one person on the stretcher.
       const sitting = mob.seated ?? null;
       rescued.visible = showRescued && sitting === null;
-      for (let i = 0; i < seated.length; i++) seated[i].visible = i < (sitting ?? 0);
+      for (let i = 0; i < seated.length; i++) seated[i].group.visible = i < (sitting ?? 0);
 
-      let boatX = -((b?.e ?? own?.e ?? 0) + offsetE);
-      let boatZ = (b?.n ?? own?.n ?? 0) + offsetN;
+      // Drawn between its last two steps, as the ships are.
+      if (b) between(b, alpha, _at); else { _at.e = own?.e ?? 0; _at.n = own?.n ?? 0; _at.heading = own?.heading ?? 0; }
+      const boatE = _at.e, boatN = _at.n;
+      let boatX = -(boatE + offsetE);
+      let boatZ = boatN + offsetN;
       let boatY = 0;
-      let boatYaw = -(b?.heading ?? own?.heading ?? 0) * RAD;
+      let boatYaw = -_at.heading * RAD;
+      wayMs += ((b?.speed ?? 0) - wayMs) * Math.min(1, dt * 3);
+      // Sliding in under the falls, until it is hooked on; and held a little way up while the ship has too much way on to let go.
+      const slide = b && !cineOn ? hookLeft(b, t) : 0;
+      const fast = !!b && b.state === 'lowering' && Math.abs(own?.speed ?? 0) / KN_MS > MOB_GUIDE.launchMaxKn;
+      held = cineOn ? 0 : clamp(held + (fast ? 1 : -1) * dt * 0.05, 0, FALLS_HOLD);
+      const height = () => (cineOn ? clamp(cine.hoistFrac ?? 0, 0, 1)
+        : b.state === 'lowering' ? clamp((b.launchAt - t) / MOB_GUIDE.lowerS, held, 1)
+          : clamp((t - (b.at - MOB_GUIDE.hoistS + MOB_GUIDE.hookS)) / (MOB_GUIDE.hoistS - MOB_GUIDE.hookS), 0, 1));
       let boatPitch = 0;
       let boatRoll = 0;
 
@@ -1026,20 +989,20 @@ export function createMobVisual(THREE, parent) {
         _sheaveFwd.set(outSign * (halfB + 2.0), deckY + 3.96, 1.85).applyQuaternion(_shipQuat).add(_shipPos);
         _sheaveAft.set(outSign * (halfB + 2.0), deckY + 3.96, -1.85).applyQuaternion(_shipQuat).add(_shipPos);
 
-        // Boat hangs vertically beneath the midpoint of the two sheaves.
+        // Boat hangs vertically beneath the midpoint of the two sheaves, or is still on its way in there.
         boatX = (_sheaveFwd.x + _sheaveAft.x) * 0.5;
         boatZ = (_sheaveFwd.z + _sheaveAft.z) * 0.5;
+        if (slide > 0) {
+          _vA.set(outSign * b.hook.out * slide, 0, b.hook.along * slide).applyAxisAngle(_yUp, sYaw);
+          boatX += _vA.x; boatZ += _vA.z;
+        }
         sampleDrawnSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const waterY = _sea.h + 0.12;
 
-        let frac = 0;
-        if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / MOB_GUIDE.lowerS, FALLS_HOLD, 1);
-        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
-
+        const frac = height();
         const topY = Math.min(_sheaveFwd.y, _sheaveAft.y) - 3.6;
         boatY = waterY + (topY - waterY) * frac;
-        boatYaw = sYaw;
+        boatYaw = sYaw - (slide > 0 ? b.hook.turn * RAD * slide : 0);
         // Gentle pendulum sway while suspended mid-air; dampens as it nears the davit cradle.
         const air = Math.sin(frac * Math.PI);
         boatRoll = sRoll * 0.5 + Math.sin(elapsed * 1.25) * 0.032 * air * (0.6 + chop * 0.4);
@@ -1051,8 +1014,13 @@ export function createMobVisual(THREE, parent) {
         // Stretch the two steel wire falls from the boat's lifting hooks up to the davit sheaves.
         _hookFwd.set(0, 1.42, 1.85).applyEuler(boat.rotation).add(boat.position);
         _hookAft.set(0, 1.42, -1.85).applyEuler(boat.rotation).add(boat.position);
-        setWire(fallFwd, _hookFwd, _sheaveFwd);
-        setWire(fallAft, _hookAft, _sheaveAft);
+        if (slide > 0.004) {
+          // The falls hang to the water, ready for it.
+          for (const [wire, sheave] of [[fallFwd, _sheaveFwd], [fallAft, _sheaveAft]]) setWire(wire, _vB.set(sheave.x, waterY + 1.3, sheave.z), sheave);
+        } else {
+          setWire(fallFwd, _hookFwd, _sheaveFwd);
+          setWire(fallAft, _hookAft, _sheaveAft);
+        }
 
         // Embarkation deck floodlights on the davit at night.
         for (let i = 0; i < davitLampGlows.length; i++) {
@@ -1066,11 +1034,7 @@ export function createMobVisual(THREE, parent) {
         fallFwd.visible = false;
         fallAft.visible = false;
         davitLight.intensity = 0;
-        let frac = 0;
-        if (cineOn) frac = clamp(cine.hoistFrac ?? 0, 0, 1);
-        else if (b.state === 'lowering') frac = clamp((b.launchAt - t) / MOB_GUIDE.lowerS, FALLS_HOLD, 1);
-        else if (b.state === 'hoisting') frac = clamp(1 - (b.at - t) / MOB_GUIDE.hoistS, 0, 1);
-        boatY = frac * deckY;
+        boatY = height() * deckY;
         boat.position.set(boatX, boatY, boatZ);
         boat.rotation.set(0, boatYaw, 0, 'YXZ');
       } else {
@@ -1078,7 +1042,7 @@ export function createMobVisual(THREE, parent) {
         fallAft.visible = false;
         davitLight.intensity = 0;
         sampleDrawnSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
-        const speedMs = b?.speed ?? 0;
+        const speedMs = wayMs;
         const speedFrac = clamp(speedMs / (6 * KN_MS), 0, 1);
         const boatBob = Math.sin(elapsed * 1.7 + 3.1) * 0.06 * (0.4 + chop * 0.5);
         boatY = _sea.h + boatBob + speedFrac * 0.08;
@@ -1091,6 +1055,20 @@ export function createMobVisual(THREE, parent) {
         boat.position.set(boatX, boatY, boatZ);
         boat.rotation.set(boatPitch, boatYaw, boatRoll, 'YXZ');
       }
+      // From the falls to the sea and back without a step: what is left of the difference in height dies away.
+      if (onFalls !== wasHung) { if (Number.isFinite(lastY) && Math.abs(lastY - boatY) < 3) settle = lastY - boatY; wasHung = onFalls; }
+      settle *= Math.exp(-dt * 3);
+      boat.position.y = lastY = boatY + settle;
+
+      // The crew at their work.
+      const yawRate = dt > 0 && Number.isFinite(lastYaw) ? clamp(Math.atan2(Math.sin(boatYaw - lastYaw), Math.cos(boatYaw - lastYaw)) / dt, -1, 1) : 0;
+      lastYaw = boatYaw;
+      wheel += (yawRate * 4 - wheel) * Math.min(1, dt * 2.5);
+      const doing = b?.state === 'pickup' ? 'haul' : showRescued && sitting === null ? 'tend' : (sitting ?? 0) > 0 ? 'mind' : 'look';
+      const far = hasCam ? boat.position.distanceTo(cam.position) : 0;
+      crewAt(doing, elapsed, dt, far, wheel);
+      if (rescued.visible) { liePose(lying.pose, elapsed); lying.apply(far); }
+      for (let i = 0; i < seated.length; i++) if (seated[i].group.visible) { sitPose(seated[i].pose, elapsed + i * 2.7); seated[i].apply(far); }
 
       // Boat night navigation/rescue lights & cockpit fill light.
       updateGlow(boatMastGlow, boatMastBulb, true, nightMix, cam, fogFar, 0.65, 4.4);
@@ -1100,7 +1078,7 @@ export function createMobVisual(THREE, parent) {
       boatPointLight.position.set(0, 2.35, -0.4).applyEuler(boat.rotation).add(boat.position);
 
       /* ── White bow wave, stern wake & bow spray while running ── */
-      const speedMs = onFalls ? 0 : (b?.speed ?? 0);
+      const speedMs = onFalls ? 0 : wayMs;
       const wakeGain = smooth(0.35, 2.4, speedMs);
       const showWake = !onFalls && wakeGain > 0.01;
       wakeMesh.visible = showWake;
@@ -1114,7 +1092,7 @@ export function createMobVisual(THREE, parent) {
         bowWaveMat.opacity = 0.92 * wakeGain * dayWake;
         bowWaveMesh.scale.set(0.85 + 0.35 * wakeGain, 0.8 + 0.5 * wakeGain, 1);
 
-        // Drape the stern wake ribbon directly over the 3D ocean waves astern of the transom.
+        // Drape the stern wake ribbon over the 3D ocean waves, along the water the boat has come over.
         const fwdX = Math.sin(boatYaw);
         const fwdZ = Math.cos(boatYaw);
         const rightX = fwdZ;
@@ -1122,15 +1100,28 @@ export function createMobVisual(THREE, parent) {
         const wakeLen = 14 + 16 * wakeGain;
         const widthMul = 0.8 + 0.35 * wakeGain;
         const arr = wakePosAttr.array;
+        const sternE = boatE + 2.4 * fwdX, sternN = boatN - 2.4 * fwdZ;   // (x is west)
+        if (!trail.length || Math.hypot(trail[0].e - sternE, trail[0].n - sternN) > 0.6) {
+          if (trail.length && Math.hypot(trail[0].e - sternE, trail[0].n - sternN) > 30) trail.length = 0;
+          trail.unshift(trail.length > 70 ? trail.pop() : { e: 0, n: 0 });
+          trail[0].e = sternE; trail[0].n = sternN;
+        }
+        let from = -1, atE = sternE, atN = sternN, gone = 0, dirE = -fwdX, dirN = fwdZ;
         for (let i = 0; i <= WAKE_SEGS; i++) {
           const u = i / WAKE_SEGS;
-          const aft = 2.4 + u * wakeLen;
-          const cx = boatX - fwdX * aft;
-          const cz = boatZ - fwdZ * aft;
-          const hw = (1.15 + Math.pow(u, 0.82) * 4.8) * widthMul;
+          let need = u * wakeLen - gone;
+          // On down the track, from point to point.
+          while (need > 1e-6 && from + 1 < trail.length) {
+            const q = trail[from + 1], de = q.e - atE, dn = q.n - atN, d = Math.hypot(de, dn);
+            if (d > 0.05) { const k = 0.5; dirE += (-de / d - dirE) * k; dirN += (-dn / d - dirN) * k; }
+            if (d <= need) { atE = q.e; atN = q.n; need -= d; gone += d; from++; } else { const k = need / d; atE += de * k; atN += dn * k; gone += need; need = 0; }
+          }
+          const cx = -(atE + offsetE), cz = atN + offsetN, dl = Math.hypot(dirE, dirN) || 1;
+          const acX = dirN / dl, acZ = dirE / dl;   // across it, to port of the way it went
+          const hw = (1.15 + Math.pow(u, 0.82) * 4.8) * widthMul * smooth(-0.5, 5, trail.length * 0.6 - u * wakeLen);   // none past where it set off
           for (let k = 0; k <= WAKE_ACROSS; k++) {
             const across = (k / WAKE_ACROSS * 2 - 1) * hw;
-            const x = cx + rightX * across, z = cz + rightZ * across;
+            const x = cx + acX * across, z = cz + acZ * across;
             sampleDrawnSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, _sea);
             const base = (i * (WAKE_ACROSS + 1) + k) * 3;
             arr[base] = x; arr[base + 1] = _sea.h + 0.16; arr[base + 2] = z;
@@ -1175,6 +1166,7 @@ export function createMobVisual(THREE, parent) {
       for (const d of disposables) d.dispose();
       smokeMesh.dispose();
       sprayMesh.dispose();
+      people.dispose();
     }
   };
 }

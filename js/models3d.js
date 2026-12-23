@@ -8,6 +8,7 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildYardShip } from './ship-yard.js';
+import { drawPart } from './yard/kit.js';
 import { buildDevice } from './cabin-devices.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 
@@ -167,7 +168,7 @@ function thinOut(renderer, scene, camera, geometry) {
   const m = this.matrixWorld.elements, c = camera.matrixWorld.elements;
   const off = Math.hypot(m[12] - c[12], m[13] - c[13], m[14] - c[14]) - geometry.boundingSphere.radius * this.scale.z;
   const pixel = 2 * off / (camera.projectionMatrix.elements[5] * renderer.domElement.height);
-  geometry.setDrawRange(0, pixel > THIN_LOST ? geometry.userData.far : Infinity);
+  drawPart(geometry, pixel > THIN_LOST, this.userData.gate);
 }
 
 /** A ship's mesh, fitted to the spec's length, beam and depth. Shares the library's geometry. */

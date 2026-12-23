@@ -23,7 +23,7 @@
 import { mulberry32 } from './colreg/sim-core.js';
 import { SEARCH_OBJECTS, leewayKn, leewayDirections, trackSpacing, searchArea, driftDatum, probableError } from './sar.js';
 import { intensityOf, luminousRange } from './chart/lights.js';
-import { MOB_GUIDE, davitAt, runBoat } from './mob.js';
+import { MOB_GUIDE, davitAt, runBoat, homeward, hookOn, coast, keepPose } from './mob.js';
 
 const NM = 1852;
 const KN = NM / 3600;
@@ -305,7 +305,9 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
   function stepBoat(dt, time) {
     const b = drill.boat, o = drill.object, davit = davitAt(own, b.side);
     if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
-      b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed ?? 0;
+      b.speed = own.speed ?? 0;
+      if (b.state === 'hoisting') hookOn(b, own, davit, b.side, time);
+      else { b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.lane = false; b.hook = null; }
       if (b.state === 'lowering' && time >= b.launchAt) {
         // Let go only with the ship inside the limit: rung ahead after the order, it holds on the falls.
         const stw = Math.abs(own.speed ?? 0) / KN;
@@ -319,7 +321,7 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
     }
     if (b.state === 'pickup') {
       // Held alongside, drifting with it.
-      b.speed = 0;
+      coast(b, dt);
       b.e += drill.drift[0] * dt; b.n += drill.drift[1] * dt;
       b.aboard = Math.min(sc.persons, Math.floor((time - b.at) / guide.personS));
       if (b.aboard >= sc.persons) {
@@ -333,16 +335,18 @@ export function createSarDrill({ seed = 1, scenario = 'off', own, water = () => 
     if (Math.hypot(target.e - b.e, target.n - b.n) <= (out ? MOB_GUIDE.pickupM : MOB_GUIDE.alongsideM)) {
       b.state = out ? 'pickup' : 'hoisting';
       b.at = time + (out ? 0 : MOB_GUIDE.hoistS);
+      if (!out) hookOn(b, own, davit, b.side, time);
       say(out ? `Rescue boat alongside ${sc.label}.` : 'Rescue boat alongside: hooking on.');
       return null;
     }
-    runBoat(b, target, own, dt, { current: current ?? undefined }, !out);
+    runBoat(b, out ? target : homeward(b, own, davit, b.side), own, dt, { current: current ?? undefined }, !out);
     return null;
   }
 
   drill.step = (dt, time) => {
     if (drill.state === 'off' || drill.state === 'recovered' || drill.state === 'lost') return null;
     const o = drill.object, w = env();
+    keepPose(o); keepPose(drill.boat);
     // It drifts, but not onto the land: there it stays, aground.
     const [ve, vn] = velocity(o.e, o.n);
     const ne = o.e + ve * dt, nn = o.n + vn * dt;
