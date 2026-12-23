@@ -178,7 +178,7 @@ export function shipMesh(THREE, model, spec) {
   const sz = spec.L / model.lengthM;
   mesh.scale.set(spec.B / model.widthM, sz, sz);
   mesh.userData.model = model.key;
-  if (model.built) mesh.onBeforeRender = thinOut;
+  if (model.built) { mesh.onBeforeRender = thinOut; mesh.userData.deckM = model.top * sz; }
   if (model.gear) {
     for (let i = 0; i < model.gear.geometries.length; i++) {
       const part = new THREE.Mesh(model.gear.geometries[i], model.gear.materials[i]);

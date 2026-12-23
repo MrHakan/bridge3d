@@ -37,6 +37,11 @@ test('a combination arrangement: the pilot ladder up to a platform, the accommod
   assert.ok(Math.abs(climberAt(l, 0).y - l.foot) < 1e-9);
   assert.ok(Math.abs(climberAt(l, 1).y - l.top) < 1e-9);
   assert.ok(Math.abs(climberAt(l, 1).z - l.deckZ) < 1e-9);
+  assert.ok(Math.abs(l.deckZ + tall.L * LADDER3D.aftFrac) < 1e-9, 'its head at the gate in her rail');
+  // Light, her freeboard is more than the height her deck is drawn at: the ladder goes by the hull that is seen.
+  const drawn = ladderLayout(tall, { side: 1, heightM: 2, arrangement: 'combination' }, 12);
+  assert.equal(climberAt(drawn, 1).y, 12);
+  assert.ok(drawn.platform <= 10);
 });
 
 test('the pilot climbing: outboard of her side, from the foot at 0 to her deck at 1', () => {

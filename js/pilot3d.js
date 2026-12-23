@@ -38,18 +38,21 @@ export const LADDER3D = Object.freeze({
  * Where a rigged ladder hangs in her frame: {x, z, top, foot, combination, platform, steps}. `top` her deck
  * edge (her freeboard), `foot` its foot above the water; a combination arrangement's accommodation ladder
  * runs from her deck at `deckZ` down to the platform by (`x`, `platform`, `z`), the pilot ladder past the
- * platform down to the foot. `steps` the heights of the pilot ladder's steps, from the foot up.
+ * platform down to the foot. `steps` the heights of the pilot ladder's steps, from the foot up. `deckM` the height
+ * of her deck as she is drawn (her hull is drawn at one draught, whatever her loading), else her freeboard.
  */
-export function ladderLayout(spec, rig) {
+export function ladderLayout(spec, rig, deckM = freeboardM(spec)) {
   const L = LADDER3D, side = rig.side >= 0 ? 1 : -1;
-  const top = freeboardM(spec), foot = Math.min(rig.heightM, top - 0.5);
-  const x = -side * (spec.B ?? spec.L * 0.16) / 2, z = -spec.L * L.aftFrac;
+  const top = deckM, foot = Math.min(rig.heightM, top - 0.5);
+  const x = -side * (spec.B ?? spec.L * 0.16) / 2, gateZ = -spec.L * L.aftFrac;
   const combination = rig.arrangement === 'combination';
   const platform = combination ? Math.max(L.platformMinM, Math.min(top - L.platformBelowDeckM, foot + PILOT_GUIDE.ladderMaxM)) : null;
   const upTo = combination ? platform + 0.9 : top;
   const steps = [];
   for (let y = foot; y <= upTo + 1e-6; y += L.stepM) steps.push(y);
-  // The accommodation ladder slants forward from the platform up to her deck, about 45°.
+  // The accommodation ladder slants forward from the platform up to her deck, about 45°, to the gate in her rail; the
+  // pilot ladder hangs that much further aft.
+  const z = combination ? gateZ - (top - platform) - L.platformM - L.platformAheadM : gateZ;
   const stairZ = combination ? z + L.platformAheadM + L.platformM : z;
   const deckZ = combination ? stairZ + (top - platform) : z;
   return { side, x, z, top, foot, combination, platform, upTo, stairZ, deckZ, steps };
@@ -101,7 +104,7 @@ export function createPilotVisual(THREE, scene = null, { lite = false } = {}) {
   const ladder = new THREE.Group();
   ladder.name = 'pilot-ladder';
   let steps = null, extra = [];
-  let lastRig = null, lastSpec = null, holder = null, opened = null;
+  let lastRig = null, lastSpec = null, lastDeck = null, holder = null, opened = null;
 
   const people = createPeople(THREE, { lite });
   const pilotMan = people.figure('pilot'), officer = people.figure('officer');
@@ -211,7 +214,15 @@ export function createPilotVisual(THREE, scene = null, { lite = false } = {}) {
   /** The two of them once he is aboard, `met` seconds since the head of the ladder. */
   function aboard(h, met, sgn, inboard, time) {
     const x = lay.x - sgn * BOARD_IN_M, still = Math.min(time, 1e6);
-    if (met < BOARD_S && !lay.combination) {
+    if (met < BOARD_S && lay.combination) {
+      // Off the head of the accommodation ladder and in through the gate, a walk.
+      const wide = LADDER3D.gangwayM + BOARD_IN_M, k = smooth(0.1, 0.9, met / BOARD_S), go = Math.min(smooth(0, 0.2, k), 1 - smooth(0.8, 1, k));
+      standPose(pilotMan.pose, still); walkPose(other, wide * k);
+      mixPose(pilotMan.pose, other, go, mixed); pilotMan.pose.set(mixed);
+      put(pilotMan, h, lay.x + sgn * (LADDER3D.gangwayM - wide * k), lay.top, lay.deckZ, inboard * smooth(0, 0.3, met / BOARD_S));
+      return x;
+    }
+    if (met < BOARD_S) {
       boardPose(pilotMan.pose, on, met / BOARD_S, on.z + on.out + BOARD_IN_M, still);
       put(pilotMan, h, lay.x + sgn * (LADDER3D.outM + LADDER3D.offM), lay.top, lay.deckZ, inboard);
     } else {
@@ -256,18 +267,19 @@ export function createPilotVisual(THREE, scene = null, { lite = false } = {}) {
         ladder.visible = man.visible = officer.group.visible = buoy.visible = false;
         return;
       }
-      // Built again only when the ladder is rigged afresh (a new rig object) or her particulars change.
-      if (rig !== lastRig || spec !== lastSpec) {
-        lastRig = rig; lastSpec = spec;
-        lay = ladderLayout(spec, rig);
+      // Built again only when the ladder is rigged afresh (a new rig object), or her particulars or her hull change.
+      const deck = hull?.userData.deckM ?? null;
+      if (rig !== lastRig || spec !== lastSpec || deck !== lastDeck) {
+        lastRig = rig; lastSpec = spec; lastDeck = deck;
+        lay = ladderLayout(spec, rig, deck ?? undefined);
         build(lay);
         on = rung();
         if (!ladder.parent) h.add(ladder);
       }
       ladder.visible = true;
       const st = pilot.state, sgn = Math.sign(lay.x || 1), inboard = -sgn * Math.PI / 2;
-      // The gate in her rail open at the ladder's head (a combination leads in over the rail further forward).
-      if (hull) { hull.userData.gate = lay.combination ? 0 : sgn; opened = hull; }
+      // The gate in her rail open at the ladder's head.
+      if (hull) { hull.userData.gate = sgn; opened = hull; }
       // The pilot: on the boat's foredeck until she is alongside; on the ladder as he climbs, a hand and the
       // other foot at a time (walking, once on the accommodation ladder); over her side between the stanchions,
       // met by an officer, then off along her deck to the bridge; in the water if he fell (`water`).
