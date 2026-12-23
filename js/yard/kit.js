@@ -422,7 +422,11 @@ export function sternAndSides(y, s, f) {
     for (let z = end + 0.6; z < f.foreAt - 4; z += z < end + 24 || z > L * 0.28 ? 6 : 14) side.push(at(z));
     // Open by the pilot ladder's place, a gate across it.
     const from = at(-PILOT_GATE.aft * L - PILOT_GATE.half), to = at(-PILOT_GATE.aft * L + PILOT_GATE.half);
-    y.rail([...side.filter((p) => p[2] < from[2] - 0.5), from], { step }); y.rail([to, ...side.filter((p) => p[2] > to[2] + 0.5)], { step });
+    y.rail([...side.filter((p) => p[2] < from[2] - 0.5), from], { step });
+    // (Down along a helicopter landing area: js/helideck.js.)
+    const rest = [to, ...side.filter((p) => p[2] > to[2] + 0.5)], g = s.landing?.side === e ? s.landing : null;
+    if (g) { const [p, q] = [-1, 1].map((k) => at(g.z + k * (g.outer.open + 0.3))); y.rail([...rest.filter((r) => r[2] < p[2] - 0.5), p], { step }); y.rail([q, ...rest.filter((r) => r[2] > q[2] + 0.5)], { step }); }
+    else y.rail(rest, { step });
     y.gate(e, () => { for (const h of [0.35, 0.7, 1.05]) y.rod([from[0], fb + h, from[2]], [to[0], fb + h, to[2]], 0.028, WHITE, { sides: 3 }); });
   }
   const b = f.breadth(end + 0.6, fb) - 0.18;

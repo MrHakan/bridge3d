@@ -9,6 +9,10 @@ import { rollPeriod } from './keel.js';
 import { lightsLit } from './daylight.js';
 
 export const HELI_OPTIONS = Object.freeze({ ship: 'bulk', dwr: 'off', mob: 'off', sar: 'off', pilot: 'off', anchor: 'off', berth: 'off', dsc: 'off', vts: 'off' });
+/** Who has a place to winch from: the bulk carrier's hatch covers, or the Suezmax tanker's landing area. */
+const HELI_SHIPS = ['bulk', 'tanker'];
+/** The drill's settings for a ship: hers if she has the place, or else the bulk carrier. */
+export const heliOptions = (ship) => ({ ...HELI_OPTIONS, ship: HELI_SHIPS.includes(ship) ? ship : HELI_OPTIONS.ship });
 export const HELI_GUIDE = Object.freeze({
   callS: 10, etaS: 120, dueS: 180, radiusM: 0.1 * NM, steadyS: 15,
   minKn: 4, maxKn: 7, yaw: 3, rot: 6, changeKn: 0.5, roll: 4,

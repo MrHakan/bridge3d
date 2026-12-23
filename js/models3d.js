@@ -7,7 +7,7 @@
    procedural model stays. */
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildYardShip } from './ship-yard.js';
+import { buildYardShip, LARGE } from './ship-yard.js';
 import { drawPart } from './yard/kit.js';
 import { buildDevice } from './cabin-devices.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
@@ -19,6 +19,7 @@ const HD_SPARE = 2;
 
 const release = (m) => {
   m.geometry.dispose();
+  m.dropLarge?.();
   for (const t of MAPS) m.material[t]?.dispose();
   m.material.dispose();
 };
@@ -63,7 +64,10 @@ export function createModels(THREE, { hd = false, lite = false, shipLight = null
     const made = buildYardShip(THREE, entry.key);
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.05 });
     shipLight?.patch(material, 'yard', made);
-    return { ...entry, ...made, deck: null, material, built: true };
+    // The build of her largest sisters, made when the first of them comes.
+    let big = null;
+    const large = LARGE[entry.key] ? () => (big ??= buildYardShip(THREE, entry.key, true).geometry) : null;
+    return { ...entry, ...made, deck: null, material, built: true, large, dropLarge() { big?.dispose(); big = null; } };
   }
 
   const load = async () => {
@@ -173,7 +177,7 @@ function thinOut(renderer, scene, camera, geometry) {
 
 /** A ship's mesh, fitted to the spec's length, beam and depth. Shares the library's geometry. */
 export function shipMesh(THREE, model, spec) {
-  const mesh = new THREE.Mesh(model.geometry, model.material);
+  const mesh = new THREE.Mesh(spec.L >= LARGE[model.key] ? model.large?.() ?? model.geometry : model.geometry, model.material);
   mesh.name = 'ship-model';
   const sz = spec.L / model.lengthM;
   mesh.scale.set(spec.B / model.widthM, sz, sz);

@@ -1,12 +1,12 @@
 /* The solo watch uses the same VHF window and RT log as the bridge. */
-import { HELI_OPTIONS, HELI_GUIDE as G, windText } from './heli.js';
+import { heliOptions, HELI_GUIDE as G, windText } from './heli.js';
 import { NM } from './colreg/sim-core.js';
 
 export function syncHeli(f, changed) {
-  const a = f.elements, choice = a.heli;
+  const a = f.elements, choice = a.heli, set = heliOptions(a.ship.value);
   choice.disabled = a.play.value !== 'solo';
-  if (choice.disabled || (changed && Object.hasOwn(HELI_OPTIONS, changed.name) && changed.value !== HELI_OPTIONS[changed.name])) choice.value = 'off';
-  if (choice.value === 'drill') for (const [key, value] of Object.entries(HELI_OPTIONS)) a[key].value = value;
+  if (choice.disabled || (changed && Object.hasOwn(set, changed.name) && changed.value !== set[changed.name])) choice.value = 'off';
+  if (choice.value === 'drill') for (const [key, value] of Object.entries(set)) a[key].value = value;
 }
 
 const phases = { waiting: 'Await MRCC', approach: 'Approach from astern', lower: 'Lowering winchman', deck: 'Winchman on deck', lift: 'Hoisting stretcher', abort: 'Breaking off', leave: 'Casualty aboard', clear: 'Clear' };

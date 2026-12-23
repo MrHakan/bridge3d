@@ -55,7 +55,7 @@ import { createVisibility, createFogLog, FOG_GUIDE } from './fog.js';
 import { createMob } from './mob.js';
 import { createSarDrill } from './sar-drill.js';
 import { createPilot, PILOT_GUIDE } from './pilot.js';
-import { createHeli, HELI_OPTIONS, rendezvous } from './heli.js';
+import { createHeli, heliOptions, rendezvous } from './heli.js';
 import { createAnchors, pickBerth, ANCHOR_GUIDE, BERTH_DEPTH, BERTH_SEARCH_NM } from './anchor.js';
 import { createSounder, transducers, draughtAt } from './sounder.js';
 import { createSatC } from './gmdss/satc.js';
@@ -263,7 +263,7 @@ export function createSession(area, opts = {}) {
   } else o.cyclone = 'off';
   const freePanel = solo && !cyclone && !heavyweatherDrill;
   const heli = freePanel && o.heli === 'drill';
-  if (heli) Object.assign(o, HELI_OPTIONS);
+  if (heli) Object.assign(o, heliOptions(o.ship));
   else o.heli = 'off';
   const dwr = !o.net && area.id === 'dover' && o.dwr === 'drill';
   if (dwr) {

@@ -553,7 +553,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     } else if (v.hdWanted) {
       v.hdWanted = false;
       const std = models.get(key);
-      if (v.hdOn && std) { v.model.geometry = std.geometry; v.model.material = std.material; }
+      if (v.hdOn && std && !std.built) { v.model.geometry = std.geometry; v.model.material = std.material; }
       v.hdOn = false;
       models.release(key);
     }
@@ -1394,7 +1394,7 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (s.pilotBoat) pilotBoatVis = v;
     }
     place(ownVisual, session.own, seaTime, simDt, alpha);
-    heliVisual?.update(session.heli, session.time + session.acc, dayMix);
+    heliVisual?.update(session.heli, session.time + session.acc, dayMix, camera);
     mobCinematic?.step(f.dt, session);
     // Where the frame moves, the camera goes with own ship before anything is placed from it (a reset of the
     // render offset moves both a long way); on a fixed chart, after the agents, as it always was (their LOD
