@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.93.3';
+const APP_VERSION = '0.94.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -152,6 +152,8 @@ const APP_SHELL = [
   './js/fleet.js',
   './js/sounder-panel.js',
   './js/mob3d.js',
+  './js/people-shape.js',
+  './js/people3d.js',
   './js/mob-cinematic.js',
   './js/gear3d.js',
   './js/hsc3d.js',

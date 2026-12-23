@@ -33,7 +33,7 @@ import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
-import { createMobVisual } from './mob3d.js';
+import { createMobVisual, between } from './mob3d.js';
 import { BODIES } from './almanac.js';
 import { altAz } from './celestial.js';
 import { createSextantProp } from './sextant3d.js';
@@ -1291,7 +1291,8 @@ export async function createView3d({ host, entries, lite = false, models: models
     freeFlotsam(g);
     flotsamVis.delete(id);
   };
-  function placeFlotsam(list, t, chop, elapsed) {
+  const floatAt = { e: 0, n: 0, heading: 0 };
+  function placeFlotsam(list, t, chop, elapsed, alpha = 1) {
     if (!list?.length && !flotsamVis.size) return;
     flotsamStamp++;
     sarVisual?.begin(flotsamNight);
@@ -1301,7 +1302,8 @@ export async function createView3d({ host, entries, lite = false, models: models
       if (!g) { g = buildFlotsam(o); flotsamVis.set(o.id, g); }
       g.userData.stamp = flotsamStamp;
       if (g.userData.sar) {
-        g.userData.sar.update(o, session, t, elapsed, worldX(o.e), worldZ(o.n), flotsamNight, lightsLit(session.options.daylight));
+        between(o, alpha, floatAt);
+        g.userData.sar.update(o, session, t, elapsed, worldX(floatAt.e), worldZ(floatAt.n), flotsamNight, lightsLit(session.options.daylight));
         continue;
       }
       const k = o.id * 1.7, h = o.kind === 'container' ? -1.0 : o.kind === 'ewmb' ? 0 : -0.05;
@@ -1344,7 +1346,7 @@ export async function createView3d({ host, entries, lite = false, models: models
   const mobOpts = {
     chop: 0.35, deckY: 12, night: false, dayMix: 1, elapsed: 0, dt: 0, lite: false,
     camera: null, fogFar: 14000, own: null, ownVisual: null, windFrom: 0, windKn: 0, cinematic: null,
-    offsetE: 0, offsetN: 0
+    offsetE: 0, offsetN: 0, alpha: 1
   };
   const gear = createGearVisual(THREE, root, { glowTexture, lite: !!scene.lite });
   const gearOpts = {
@@ -1416,7 +1418,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     // The same boat goes to what a search and rescue drill found (js/sar-drill.js `boat`).
     const sarBoat = session.mob?.state === 'idle' && session.sarDrill?.boat && session.sarDrill.boat.state !== 'stowed' ? sarBoatView(session.sarDrill) : null;
     if (session.mob && (session.mob.state !== 'idle' || sarBoat || mobVisual || mobCinematic?.override)) {
-      mobVisual ??= createMobVisual(THREE, root);
+      mobVisual ??= createMobVisual(THREE, root, { lite: !!scene.lite });
       const sp = session.own.spec;
       mobOpts.chop = session.sea.chop;
       mobOpts.deckY = Math.max(4, sp.D - sp.T + 3);
@@ -1434,15 +1436,16 @@ export async function createView3d({ host, entries, lite = false, models: models
       mobOpts.cinematic = mobCinematic?.override ?? null;
       mobOpts.offsetE = renderOffset.e;
       mobOpts.offsetN = renderOffset.n;
-      mobVisual.update(sarBoat ?? session.mob, session.time + session.acc, mobOpts);
+      mobOpts.alpha = alpha;
+      mobVisual.update(sarBoat ?? session.mob, session.time - STEP * (1 - alpha), mobOpts);
     }
     // The pilot drill: the ladder the bridge rigged, and the pilot on the boat or on the ladder.
     const pd = session.pilot;
     if (pd?.rig || pilotVisual) {
-      pilotVisual ??= createPilotVisual(THREE, root);
+      pilotVisual ??= createPilotVisual(THREE, root, { lite: !!scene.lite });
       const bv = pilotBoatVis?.mark === mark ? pilotBoatVis : null;
       if (pd.man) { pilotWater.x = worldX(pd.man.e); pilotWater.z = worldZ(pd.man.n); }
-      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null, session.time + session.acc);
+      pilotVisual.update(pd, ownVisual, bv, session.own.spec, pd.man ? pilotWater : null, session.time - STEP * (1 - alpha), STEP * (1 - alpha), camera.position);
     }
     // The drifting container a NAVTEX warning reported: awash, rolling in the swell.
     const hz = session.navtex?.hazard;
@@ -1457,7 +1460,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     fishingOpts.agents = placeAgents(session.agents?.visible, f.elapsed, simDt, alpha);
     visuals.forEach(pruneVisual);
     if (!movingFrame) updateCamera();
-    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, seaTime);
+    placeFlotsam(session.flotsam, session.time + session.acc, session.sea.chop, seaTime, alpha);
     berthVisual?.update(camera.position, visuals, renderOffset);
     // From another ship's bridge (the instructor's view) own ship is seen from outside, like any other.
     const outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();

@@ -51,6 +51,9 @@ export const MOB_GUIDE = Object.freeze({
   pickupM: 6, pickupS: 60,
   /** Back alongside the ship within this distance of her side (m), hooked on and hoisted in this time (s). */
   alongsideM: 8, hoistS: 120,
+  /** Of that, sliding in under the falls and hooking on (s); and on its way back it comes up her side from this far
+   *  astern of the falls and this far out (m), unless she makes more way than this (m/s). */
+  hookS: 12, laneAsternM: 24, laneOutM: 9, laneMs: 1.5,
   /** The recovery should be complete within this time of the fall (s): the exercise's guide. */
   recoverGuideS: 1800,
   /** Not recovered after this long (s), the person is lost: the exercise's limit. */
@@ -74,20 +77,65 @@ export function davitAt(own, side) {
   return { e: own.e + Math.cos(h) * off, n: own.n - Math.sin(h) * off };
 }
 
+/** Its place and heading before a step, kept for the 3D window, which draws what moves between two steps. */
+export function keepPose(o) {
+  const p = o.pose0 ?? (o.pose0 = { e: 0, n: 0, heading: 0 });
+  p.e = o.e; p.n = o.n; p.heading = o.heading ?? 0;
+}
+
 /**
  * One step of a rescue boat `b` {e, n, heading, speed} towards `target`: it steers for it, slowing in the
- * last boat length, and the current carries it too. Coming `home` to a ship with way on it keeps up with
+ * last boat length, and the current carries it too. It gathers way and turns as a boat does: up to 18° a second
+ * with way on it, easing onto its heading. Coming `home` to a ship with way on it keeps up with
  * her: never slower than she is, plus a margin.
  */
 export function runBoat(b, target, own, dt, env = {}, home = false) {
   const de = target.e - b.e, dn = target.n - b.n;
-  const want = norm360(Math.atan2(de, dn) / RAD);
-  b.heading = norm360(b.heading + Math.max(-25 * dt, Math.min(25 * dt, angleDelta(b.heading, want))));
+  const off = angleDelta(b.heading, norm360(Math.atan2(de, dn) / RAD));
+  b.heading = norm360(b.heading + Math.max(-18, Math.min(18, off * 0.9)) * Math.min(1, 0.35 + Math.abs(b.speed) / 2) * dt);
   const least = home ? Math.max(0.5, Math.abs(own.speed) + 0.5) : 0.5;
-  b.speed = Math.min(MOB_GUIDE.boatKn * KN, Math.max(least, Math.hypot(de, dn) / 8));
+  // Half its speed until it points where it is going.
+  const want = Math.min(MOB_GUIDE.boatKn * KN * (Math.abs(off) > 50 ? 0.5 : 1), Math.max(least, Math.hypot(de, dn) / 8));
+  b.speed += Math.max(-1.2 * dt, Math.min(0.8 * dt, want - b.speed));
   const [ce, cn] = env.current?.(b.e, b.n) ?? [0, 0];
   b.e += (Math.sin(b.heading * RAD) * b.speed + ce) * dt;
   b.n += (Math.cos(b.heading * RAD) * b.speed + cn) * dt;
+}
+
+/** The last of its way off alongside, over a second or so. */
+export function coast(b, dt) {
+  b.speed = Math.max(0, b.speed - 1.2 * dt);
+  b.e += Math.sin(b.heading * RAD) * b.speed * dt; b.n += Math.cos(b.heading * RAD) * b.speed * dt;
+}
+
+/**
+ * Where the boat steers on its way back to the falls at `davit` on `side`: out to a point off her quarter, then up along
+ * her side, so that it comes alongside heading as she does. Straight for them when she has way on.
+ */
+export function homeward(b, own, davit, side) {
+  const G = MOB_GUIDE, h = own.heading * RAD, s = Math.sin(h), c = Math.cos(h);
+  if (Math.abs(own.speed ?? 0) > G.laneMs) return davit;
+  const place = (along, out) => ({ e: davit.e + s * along + c * out * side, n: davit.n + c * along - s * out * side });
+  const along = (b.e - davit.e) * s + (b.n - davit.n) * c, out = ((b.e - davit.e) * c - (b.n - davit.n) * s) * side;
+  if (!b.lane) {
+    const at = place(-G.laneAsternM, G.laneOutM);
+    b.lane = Math.hypot(at.e - b.e, at.n - b.n) < 7 || along < -G.laneAsternM && Math.abs(out) < G.laneOutM;
+    if (!b.lane) return at;
+  }
+  return place(Math.min(0, along + 11), 0);
+}
+
+/** The boat alongside, `time` into its hoist: it slides in under the falls from where it was, turning to lie as she does. */
+export function hookOn(b, own, davit, side, time) {
+  const h = own.heading * RAD, s = Math.sin(h), c = Math.cos(h);
+  b.hook ??= { along: (b.e - davit.e) * s + (b.n - davit.n) * c, out: ((b.e - davit.e) * c - (b.n - davit.n) * s) * side, turn: angleDelta(own.heading, b.heading) };
+  const k = hookLeft(b, time), along = b.hook.along * k, out = b.hook.out * k * side;
+  b.e = davit.e + s * along + c * out; b.n = davit.n + c * along - s * out; b.heading = norm360(own.heading + b.hook.turn * k);
+}
+/** How much of that slide is left (1..0). */
+export function hookLeft(b, time) {
+  const t = Math.max(0, Math.min(1, (time - (b.at - MOB_GUIDE.hoistS)) / MOB_GUIDE.hookS));
+  return b.state === 'hoisting' && b.hook ? 1 - t * t * (3 - 2 * t) : 0;
 }
 
 /**
@@ -247,6 +295,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
      * Returns a result {kind, text} when the drill ends the run, else null.
      */
     step(dt, time, env = {}) {
+      if (m.state !== 'idle') for (const o of [m.person, m.lifebuoy, m.boat]) if (o) keepPose(o);
       if (m.drill && m.state === 'idle' && time >= m.fallAt) m.start({ side: drillSide, time });
       if (m.state !== 'overboard') return null;
       const since = time - m.reportAt;
@@ -299,7 +348,9 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     const b = m.boat, p = m.person;
     const davit = davitAt(own, b.side ?? m.side);
     if (b.state === 'stowed' || b.state === 'lowering' || b.state === 'hoisting' || b.state === 'aboard') {
-      b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.speed = own.speed;
+      b.speed = own.speed;
+      if (b.state === 'hoisting') hookOn(b, own, davit, b.side ?? m.side, time);
+      else { b.e = davit.e; b.n = davit.n; b.heading = own.heading; b.lane = false; b.hook = null; }
       if (b.state === 'lowering' && time >= b.launchAt) {
         // Let go only with the ship inside the limit: rung ahead after the order, the boat holds on the falls.
         const stw = Math.abs(own.speed) / KN;
@@ -315,7 +366,7 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
       return;
     }
     if (b.state === 'pickup') {
-      b.speed = 0;
+      coast(b, dt);
       if (time >= b.at) { b.state = 'returning'; p.inBoat = true; record?.event(time, 'note', 'Person in the rescue boat.'); }
       p.e = b.e; p.n = b.n;
       return;
@@ -325,10 +376,11 @@ export function createMob({ seed, drill = false, own, record = null, clock = () 
     const reach = b.state === 'out' ? MOB_GUIDE.pickupM : MOB_GUIDE.alongsideM;
     if (d <= reach) {
       if (b.state === 'out') { b.state = 'pickup'; b.at = time + MOB_GUIDE.pickupS; record?.event(time, 'note', 'Rescue boat alongside the person.'); }
-      else { b.state = 'hoisting'; b.at = time + MOB_GUIDE.hoistS; record?.event(time, 'note', 'Rescue boat alongside: hooking on.'); }
+      else { b.state = 'hoisting'; b.at = time + MOB_GUIDE.hoistS; hookOn(b, own, davit, b.side ?? m.side, time); record?.event(time, 'note', 'Rescue boat alongside: hooking on.'); }
       return;
     }
-    runBoat(b, target, own, dt, env, b.state === 'returning');
+    const back = b.state === 'returning';
+    runBoat(b, back ? homeward(b, own, davit, b.side ?? m.side) : target, own, dt, env, back);
     if (b.state === 'returning') { p.e = b.e; p.n = b.n; }
   }
 

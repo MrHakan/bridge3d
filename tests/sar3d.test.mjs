@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
 import { lifejacketFlash, buildBowWaveGeometry, sampleDrawnSea, sampleSea } from '../js/mob3d.js';
 import { approach, handAge, smokeAge } from '../js/sar-pyro.js';
-import { createSarVisual, dyeRadius, dyeOpacity, rocketHeight } from '../js/sar3d.js';
+import { createSarVisual, rocketHeight } from '../js/sar3d.js';
 
 test('drill rows have no heading; both they and instructor drops ride the sea with finite transforms', () => {
   const root = new THREE.Group(), camera = new THREE.PerspectiveCamera(42, 2, 1, 20000);
@@ -40,7 +40,6 @@ test('an instructor drop keeps its own clock; the first rocket waits for a night
     const sar = createSarVisual(THREE, root, { camera, glowTexture: new THREE.Texture(), lite });
     const g = sar.build(row, s);
     const [lamp, rocket] = root.children;
-    const dye = g.children.find(x => x.isMesh && x.material.map);
     function frame(t, distance, night) {
       s.own.n = camera.position.z = distance;
       s.time = t;
@@ -48,14 +47,8 @@ test('an instructor drop keeps its own clock; the first rocket waits for a night
       g.userData.sar.update(row, s, t, 0, 0, 0, night);
     }
     frame(100, 200, false);
-    assert.equal(dye.visible, true);
     assert.equal(lamp.intensity, 0);
-    const uv = dye.geometry.attributes.uv;
-    const width = uv.getX(1) - uv.getX(0);
-    frame(180, 200, false);
-    assert.equal(uv.getX(1) - uv.getX(0) === width, lite);
     frame(200, 6500, true);
-    assert.equal(dye.visible, false);
     assert.equal(rocket.intensity, 0);
     assert.equal(g.children[0].children.some(x => x.isSprite && x.visible), false);
     frame(256, 1500, true);
@@ -67,7 +60,6 @@ test('an instructor drop keeps its own clock; the first rocket waits for a night
     frame(300, 1500, true);
     assert.equal(rocket.intensity, 0);
     frame(2800, 200, false);
-    assert.equal(dye.visible, false);
     g.userData.sar.dispose();
     sar.dispose();
   }
@@ -171,15 +163,6 @@ test('the lifejacket flashes 50–70 times a minute', () => {
   let count = 0;
   for (let i = 1; i <= 6000; i++) if (lifejacketFlash(i / 100) && !lifejacketFlash((i - 1) / 100)) count++;
   assert.equal(count, 63);
-});
-
-test('the sea marker spreads for the first minutes and fades in 45 min', () => {
-  assert.ok(dyeRadius(0) < dyeRadius(60) && dyeRadius(60) < dyeRadius(180));
-  assert.equal(dyeRadius(180), dyeRadius(900));
-  assert.ok(dyeOpacity(60) > dyeOpacity(1200) && dyeOpacity(1200) > dyeOpacity(2400));
-  assert.equal(dyeOpacity(2700), 0);
-  assert.equal(dyeOpacity(7200), 0);
-  assert.equal(dyeOpacity(-1), 0);
 });
 
 test('the rocket climbs to 300 m, burns for 40 s on the parachute and repeats on a seeded interval', () => {

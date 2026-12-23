@@ -412,14 +412,19 @@ wrong. Rigged on her other side, the boat comes round her stern to it. The
 debrief has a row: rigged as asked at the first go.
 
 In the 3D window the ladder hangs on her side where it was rigged, its foot
-at the height set, a wider spreader step every fifth; a combination
-arrangement runs up to a platform and on up the accommodation ladder to her
-deck. The pilot stands on the boat's foredeck as it comes and climbs as it lies
-alongside, a hand and the other foot at a time, walking once he is on the
-accommodation ladder. An officer meets him at the rail, a lifebuoy by the
-ladder, and takes him aft to the bridge. He is in the water if he falls.
+at the height set, a wider spreader step every fifth, its lowest four steps of
+rubber; a combination arrangement runs up past a platform and on up the
+accommodation ladder to her deck. The gate in her rail at the ladder's head is
+open, with two stanchions to hold on to. The pilot stands on the boat's
+foredeck as it comes and climbs as it lies alongside, a hand and the other foot
+at a time, walking once he is on the accommodation ladder. He steps aboard
+between the stanchions; an officer meets him there, a lifebuoy by the ladder,
+shakes hands and takes him aft to the bridge. He is in the water if he falls.
 **Watch** in the panel shows it from a camera at the ladder, off her side, that
 goes up with the pilot; press it again, or *Console*, for the bridge.
+
+![The pilot climbing the ladder on her side, an officer waiting for him at the open gate in the rail](docs/readme/pilot-ladder.webp)
+*The pilot on the ladder, the officer at the gate in the rail.*
 
 ## Helicopter: a MEDEVAC
 
@@ -580,7 +585,7 @@ track and the meetings are for the exercise, not for navigation.
 | Disabled boat in fog | 9 m cruiser, 3 persons, no light, 3–5 NM off | Fog |
 
 <p>
-  <img src="docs/readme/sar-raft-day.webp" width="49%" alt="A life raft through the binoculars by day: orange canopy, boarding ramp, its SART on a pole and yellow-green sea dye spread round it">
+  <img src="docs/readme/sar-raft-day.webp" width="49%" alt="A life raft through the binoculars by day: orange canopy, boarding ramp, its SART on a pole">
   <img src="docs/readme/sar-raft-night.webp" width="49%" alt="The same life raft at night: the canopy dark orange in the dark, its white canopy light lit on top">
 </p>
 
@@ -589,7 +594,7 @@ track and the meetings are for the exercise, not for navigation.
   <img src="docs/readme/sar-flare-night.webp" width="49%" alt="A life raft at night, a survivor holding up a red hand flare, its smoke lit red and drifting away">
 </p>
 
-*The life raft through the binoculars: sea dye round it by day, its canopy light at night.*
+*The life raft through the binoculars by day, and its canopy light at night.*
 
 - **The alert.** 20 s into the run the MRCC's MAYDAY RELAY gives what to look for and a last known
   position with its UTC time. The incident was 30–60 min before, and the position is a fix up to
@@ -601,7 +606,7 @@ track and the meetings are for the exercise, not for navigation.
   - the lookout: IAMSAR's track spacing by day, the light's luminous range by night;
   - the radar: a SART's dots within 5 NM; a small craft's echo within its 2 NM sweep width; nothing
     off a person.
-- **Visual cues.** By day, look for sea dye and the raft's orange smoke (3 min). At night, look for
+- **Visual cues.** By day, look for the raft's orange smoke (3 min). At night, look for
   the canopy light, a red parachute rocket and, closer in, a red hand flare (60 s). The lifejacket
   light flashes. The disabled boat shows two red lights in fog. In multiplayer the first trainee's ship to
   approach sets off the same signals for every bridge. None of these cues changes detection.

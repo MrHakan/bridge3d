@@ -20,7 +20,10 @@ export function yard(THREE) {
   const pos = [], nor = [], col = [], uv = [], own = [], main = [], thin = [], tint = new THREE.Color();
   // Which list a face goes to: the ship's own, or that of what is too thin to be seen from far off (rails, wires, steps).
   let idx = main;
-  const fine = (when, draw) => { const was = idx; if (when) idx = thin; draw(); idx = was; };
+  const fine = (when, draw) => { const was = idx; if (when && !gates.includes(idx)) idx = thin; draw(); idx = was; };
+  // The rail across the pilot's gate on either side, port then starboard: left out where hers is open (js/models3d.js).
+  const gates = [[], []];
+  const gate = (e, draw) => { const was = idx; idx = gates[e > 0 ? 0 : 1]; draw(); idx = was; };
   const put = (p, n, u, v, c, kind, ao, seed, extra) => {
     pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); uv.push(u, v);
     tint.set(c); col.push(tint.r, tint.g, tint.b); own.push(kind, Math.min(ao, 1), seed, extra);
@@ -109,8 +112,8 @@ export function yard(THREE) {
     }
   }
   return {
-    quad, box, beam, rod, dome, rail, sheet, fine,
-    get triangles() { return (main.length + thin.length) / 3; },
+    quad, box, beam, rod, dome, rail, sheet, fine, gate,
+    get triangles() { return (main.length + thin.length + gates[0].length + gates[1].length) / 3; },
     geometry() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -118,9 +121,11 @@ export function yard(THREE) {
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       g.setAttribute('aYard', new THREE.Float32BufferAttribute(own, 4));
-      // What is thin comes last, so that a ship far off can be drawn without it (js/models3d.js).
-      g.setIndex(main.concat(thin));
+      // What is thin comes after the rest, so that a ship far off can be drawn without it, and the gates at either
+      // end, so that one can be left out (js/models3d.js).
+      g.setIndex(gates[0].concat(main, thin, gates[1]));
       g.userData.far = main.length;
+      g.userData.gates = [gates[0].length, gates[1].length];
       g.computeBoundingBox();
       g.computeBoundingSphere();
       return g;
@@ -394,15 +399,31 @@ export function forward(y, s, f) {
   for (let q = foot + 1.3; q < mh - 1; q += 0.6) y.rod([-0.2, q, mz - 0.48], [0.2, q, mz - 0.48], 0.018, WHITE, { sides: 3 });
 }
 
+/**
+ * Says what of a ship's geometry (yard's) to draw: without what is thin when `far` off, and without the gate's rail on the
+ * side it is open (`gate`: 1 port, -1 starboard, 0 shut).
+ */
+export function drawPart(geometry, far, gate = 0) {
+  const [port, stbd] = geometry.userData.gates;
+  if (far) geometry.setDrawRange(port, geometry.userData.far);
+  else { const from = gate > 0 ? port : 0; geometry.setDrawRange(from, geometry.index.count - from - (gate < 0 ? stbd : 0)); }
+}
+
+/** The gate in her side rails for a pilot: this share of her length aft of amidships, half its width (m). */
+export const PILOT_GATE = Object.freeze({ aft: 0.06, half: 0.62 });
+
 /** Aft: winches, bollards, the ensign staff, the stern light's bracket, rails round the poop and along the sides. */
 export function sternAndSides(y, s, f) {
   const { L, fb } = s, end = -L / 2;
   for (const e of [1, -1]) {
     winch(y, e * s.B * 0.2, fb, end + 6.2); bollards(y, e * f.breadth(end + 4, fb) * 0.86, fb, end + 4, 0); bollards(y, e * f.breadth(end + 11, fb) * 0.90, fb, end + 11, 0);
     mushroom(y, e * s.B * 0.36, fb, end + 9);
-    const side = [];
-    for (let z = end + 0.6; z < f.foreAt - 4; z += z < end + 24 || z > L * 0.28 ? 6 : 14) side.push([e * (f.breadth(z, fb) - 0.18), fb, z]);
-    y.rail(side, { step: Math.max(2.4, L / 90) });
+    const side = [], step = Math.max(2.4, L / 90), at = (z) => [e * (f.breadth(z, fb) - 0.18), fb, z];
+    for (let z = end + 0.6; z < f.foreAt - 4; z += z < end + 24 || z > L * 0.28 ? 6 : 14) side.push(at(z));
+    // Open by the pilot ladder's place, a gate across it.
+    const from = at(-PILOT_GATE.aft * L - PILOT_GATE.half), to = at(-PILOT_GATE.aft * L + PILOT_GATE.half);
+    y.rail([...side.filter((p) => p[2] < from[2] - 0.5), from], { step }); y.rail([to, ...side.filter((p) => p[2] > to[2] + 0.5)], { step });
+    y.gate(e, () => { for (const h of [0.35, 0.7, 1.05]) y.rod([from[0], fb + h, from[2]], [to[0], fb + h, to[2]], 0.028, WHITE, { sides: 3 }); });
   }
   const b = f.breadth(end + 0.6, fb) - 0.18;
   y.rail([[-b, fb, end + 0.6], [b, fb, end + 0.6]]);

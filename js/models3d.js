@@ -8,6 +8,7 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildYardShip } from './ship-yard.js';
+import { drawPart } from './yard/kit.js';
 import { buildDevice } from './cabin-devices.js';
 import { createInstanceCells, instancesOf } from './cull3d.js';
 
@@ -167,7 +168,7 @@ function thinOut(renderer, scene, camera, geometry) {
   const m = this.matrixWorld.elements, c = camera.matrixWorld.elements;
   const off = Math.hypot(m[12] - c[12], m[13] - c[13], m[14] - c[14]) - geometry.boundingSphere.radius * this.scale.z;
   const pixel = 2 * off / (camera.projectionMatrix.elements[5] * renderer.domElement.height);
-  geometry.setDrawRange(0, pixel > THIN_LOST ? geometry.userData.far : Infinity);
+  drawPart(geometry, pixel > THIN_LOST, this.userData.gate);
 }
 
 /** A ship's mesh, fitted to the spec's length, beam and depth. Shares the library's geometry. */
@@ -177,7 +178,7 @@ export function shipMesh(THREE, model, spec) {
   const sz = spec.L / model.lengthM;
   mesh.scale.set(spec.B / model.widthM, sz, sz);
   mesh.userData.model = model.key;
-  if (model.built) mesh.onBeforeRender = thinOut;
+  if (model.built) { mesh.onBeforeRender = thinOut; mesh.userData.deckM = model.top * sz; }
   if (model.gear) {
     for (let i = 0; i < model.gear.geometries.length; i++) {
       const part = new THREE.Mesh(model.gear.geometries[i], model.gear.materials[i]);

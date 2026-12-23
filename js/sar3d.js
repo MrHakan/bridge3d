@@ -3,16 +3,13 @@
 import { createPartBuilder, hullGeometry } from './colreg/ship-models.js';
 import { NM, KN } from './colreg/sim-core.js';
 import { createPerson, lifejacketFlash, sampleSea } from './mob3d.js';
+import { createPeople, flarePose, FLARE } from './people3d.js';
 import { SAR_SCENARIOS, nominalRange } from './sar-drill.js';
 import { approach, handAge, smokeAge } from './sar-pyro.js';
 import { FLOTSAM_GUIDE } from './flotsam.js';
 
 const RAD = Math.PI / 180;
 const clamp01 = x => Math.min(1, Math.max(0, x));
-
-// The exercise's dye marker: radius in metres, age in seconds since the alert or the drop.
-export const dyeRadius = age => 2 + 12 * Math.sqrt(clamp01(age / 180));
-export const dyeOpacity = age => age < 0 ? 0 : 0.78 * clamp01((2700 - age) / 2520);
 
 // The first rocket goes up on approach, then one every 4–7 minutes. No random draws from the sim.
 const rocketAge = (age, seed) => age % (240 + ((Math.imul(seed, 2654435761) >>> 0) % 181));
@@ -115,25 +112,6 @@ function cruiser(THREE, lite) {
   return b.finish();
 }
 
-// Bake the ragged edge and streaks of concentrated dye once. The sea shows through the thinner parts.
-function dyeTexture(THREE) {
-  const size = 128, data = new Uint8Array(size * size * 4);
-  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-    const x = i * 2 / size - 1, z = j * 2 / size - 1;
-    const u = x + 0.08 * Math.sin(z * 14 + Math.sin(x * 13)) + 0.03 * Math.cos(z * 43 + x * 5);
-    const v = z + 0.11 * Math.sin(x * 11 + z * 5) + 0.03 * Math.sin(x * 29 + z * 47);
-    const streak = 0.5 + 0.5 * Math.sin(u * 39 + 2 * Math.sin(v * 9 + u * 27) + Math.cos(v * 39));
-    const edge = clamp01((0.97 - Math.max(Math.abs(x), Math.abs(z))) * 10);
-    const amount = edge * clamp01((0.84 - Math.hypot(u, v)) * 2.5) * (0.54 + 0.46 * streak);
-    const k = (j * size + i) * 4;
-    data[k] = 55 + amount * 100; data[k + 1] = 255; data[k + 2] = 3; data[k + 3] = amount * 255;
-  }
-  const map = new THREE.DataTexture(data, size, size);
-  map.minFilter = map.magFilter = THREE.LinearFilter;
-  map.needsUpdate = true;
-  return map;
-}
-
 // Soft curls of smoke. Bake the edges once, then turn and stretch each puff as it drifts.
 function smokeTexture(THREE) {
   const size = 64, data = new Uint8Array(size * size * 4);
@@ -188,46 +166,23 @@ function billboards(THREE, camera, map, perRaft, glow) {
   return { mesh, clear, add };
 }
 
-// A survivor on the tube by the entrance, arm held clear of the canopy. The tip is 2.4 m up.
-function bearer(THREE, lite) {
-  const b = createPartBuilder(THREE), suit = 0x393039, jacket = 0xe94a0d;
-  b.cyl(0.42, 0.48, 0.33, [0, 0.92, 1.31], suit, { seg: 6 });
-  for (const x of [-0.12, 0.12]) {
-    line(b, [x, 0.76, 1.31], [x, 0.7, 1.66], 0.1, suit);
-    line(b, [x, 0.7, 1.66], [x, 0.3, 1.72], 0.08, suit);
-    b.box(0.16, 0.13, 0.24, [x, 0.28, 1.8], 0x201d21);
-  }
-  b.cyl(0.53, 0.44, 0.39, [0, 1.19, 1.31], jacket, { seg: 6 });
-  b.cyl(0.52, 0.06, 0.4, [0, 1.08, 1.31], suit, { seg: 6 });
-  if (lite) b.cyl(0.22, 0.27, 0.24, [0, 1.55, 1.31], 0x99573a, { seg: 6 });
-  else {
-    b.sphere(0.22, 0.29, 0.25, [0, 1.55, 1.31], 0x99573a);
-    b.sphere(0.24, 0.17, 0.26, [0, 1.64, 1.29], suit);
-    for (const x of [-0.13, 0.13]) line(b, [x, 1.44, 1.38], [x, 1.32, 1.49], 0.035, 0xb4a38c);
-  }
-  line(b, [0.21, 1.33, 1.34], [0.29, 0.83, 1.44], 0.07, suit);
-  line(b, [-0.2, 1.32, 1.34], [-0.48, 1.58, 1.47], 0.075, suit);
-  line(b, [-0.48, 1.58, 1.47], [-0.56, 1.96, 1.52], 0.06, suit);
-  b.rod(0.05, 0.12, [-0.56, 1.96, 1.52], 0x99573a);
-  b.rod(0.022, 0.48, [-0.56, 2.16, 1.52], 0xa62a12);
-  return b.finish().paint;
-}
+/** Where a survivor kneels with the hand flare on the raft's tube, in its entrance (js/people3d.js flarePose), and so where it burns. */
+const BEARER = [0, 0.51, 1.22], TIP = FLARE.tip.map((v, i) => v + BEARER[i]);
 
 function signalPool(THREE, camera, glowTexture, paint, lite) {
   const group = new THREE.Group(), map = smokeTexture(THREE);
   const n = lite ? 16 : 28;
   const smoke = billboards(THREE, camera, map, n, false), glow = billboards(THREE, camera, glowTexture, 3, true);
-  const people = new THREE.InstancedMesh(bearer(THREE, lite), paint, FLOTSAM_GUIDE.max);
   const b = createPartBuilder(THREE);
   b.rod(0.09, 0.25, [0, 0.04, 0], 0xff5110);
   b.rod(0.08, 0.03, [0, 0.18, 0], 0x393339);
   const cans = new THREE.InstancedMesh(b.finish().paint, paint, FLOTSAM_GUIDE.max);
-  people.frustumCulled = cans.frustumCulled = false;
-  group.add(people, cans, smoke.mesh, glow.mesh);
+  cans.frustumCulled = false;
+  group.add(cans, smoke.mesh, glow.mesh);
   const matrix = new THREE.Matrix4(), source = new THREE.Vector3(), puff = new THREE.Vector3();
   function clear() {
-    people.count = cans.count = 0;
-    people.visible = cans.visible = false;
+    cans.count = 0;
+    cans.visible = false;
     smoke.clear(); glow.clear();
   }
   function place(mesh) {
@@ -237,8 +192,7 @@ function signalPool(THREE, camera, glowTexture, paint, lite) {
   }
   function raise(body, pos, angular, strength) {
     matrix.makeRotationFromQuaternion(body.quaternion).setPosition(source.copy(body.position).add(pos));
-    place(people);
-    source.set(-0.56, 2.4, 1.52).applyMatrix4(matrix);
+    source.fromArray(TIP).applyMatrix4(matrix);
     const size = Math.max(1.75, angular * 0.085);
     glow.add(source, size, size, 0, 0xff0902, strength);
     source.y += 0.045;
@@ -289,22 +243,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
   const red = new THREE.MeshBasicMaterial({ color: 0xff1206, toneMapped: false });
   const bulb = new THREE.SphereGeometry(0.075, 8, 6);
   const sea = { h: 0, dhdx: 0, dhdz: 0 };
-  // Match the snapped PlaneGeometry in colreg/scene.js. The patch fits in the cell beneath
-  // the survivor and its eight neighbours. Move the UVs, not the patch, as the dye spreads.
-  const cell = 2400 / (lite ? 64 : 128);
-  function placeDye(dye, x, z, r, elapsed, chop, eye) {
-    const { position, uv } = dye.geometry.attributes;
-    const x0 = (Math.floor(x / cell) - 1) * cell, z0 = (Math.floor(z / cell) - 1) * cell;
-    dye.position.set(x0 + 1.5 * cell - x, 0.025, z0 + 1.5 * cell - z);
-    for (let i = 0; i < position.count; i++) {
-      const px = x0 + (i % 4) * cell, pz = z0 + Math.floor(i / 4) * cell;
-      sampleSea(px, pz, elapsed, chop, lite, eye.x, eye.z, true, sea);
-      position.setY(i, sea.h);
-      uv.setXY(i, 0.5 + (px - x) / (1.56 * r), 0.5 - (pz - z) / (2 * r));
-    }
-    position.needsUpdate = uv.needsUpdate = true;
-  }
-  let dyeMap = null, pool = null;
+  let people = null, pool = null, flareCase = null;
   // The nearest lamp and red signal cast local light. Prefer the hand flare to a rocket high above it.
   const lamp = new THREE.PointLight(0xfff6e0, 0, 0.14), signal = new THREE.PointLight(0xff1808, 0, 35);
   let nearest, nearestSignal, count = 0;
@@ -317,6 +256,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       paint.color.setRGB(5, 3.5, 2.6);
       tape.color.setRGB(4.8, 3.5, 2.6);
     }
+    people?.work();
     nearest = nearestSignal = Infinity;
     lamp.intensity = signal.intensity = 0;
     pool?.clear();
@@ -334,7 +274,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       return sprite;
     };
     const boat = row.kind === 'boat';
-    const survivor = row.kind === 'piw' ? createPerson(THREE, track, paint, tape, white, glow, lite) : null;
+    const survivor = row.kind === 'piw' ? createPerson(THREE, people ??= createPeople(THREE, { lite }), track, white, glow) : null;
     const cd = survivor ? SAR_SCENARIOS.piw.lightCd : SAR_SCENARIOS.raft.lightCd;
     const range = boat ? Infinity : nominalRange(cd) * NM;
     const body = survivor?.person ?? new THREE.Group();
@@ -360,20 +300,8 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
 
     const drop = session.time, seed = session.seed ^ row.id;
     const solo = session.options?.net ? null : {};
-    let dye, flame, core;
+    let flame, core, bearer = null;
     const trail = [];
-    if (!boat) {
-      dyeMap ??= dyeTexture(THREE);
-      const material = track(new THREE.MeshBasicMaterial({ map: dyeMap, transparent: true, depthWrite: false,
-        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, toneMapped: false }));
-      const grid = track(new THREE.PlaneGeometry(3 * cell, 3 * cell, 3, 3));
-      grid.rotateX(-Math.PI / 2);
-      grid.attributes.position.setUsage(THREE.DynamicDrawUsage);
-      grid.attributes.uv.setUsage(THREE.DynamicDrawUsage);
-      dye = new THREE.Mesh(grid, material);
-      dye.renderOrder = 2;
-      group.add(dye);
-    }
     if (!boat && !survivor) {
       pool ??= signalPool(THREE, camera, glowTexture, paint, lite);
       if (!pool.group.parent) root.add(pool.group);
@@ -397,7 +325,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
       const heading = o.heading ?? 0;
       group.position.set(x, 0, z);
       sampleSea(x, z, elapsed, chop, lite, eye.x, eye.z, true, sea);
-      if (survivor) survivor.ride(0, 0, heading, elapsed, chop, sea);
+      if (survivor) survivor.ride(0, 0, heading, elapsed, chop, sea, eye);
       else {
         body.position.y = sea.h;
         body.rotation.set(-sea.dhdz, -heading * RAD, sea.dhdx, 'ZXY');
@@ -418,9 +346,6 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
         lamp.position.copy(lights[0].halo.position).applyQuaternion(body.quaternion).add(body.position).add(group.position);
       }
       const age = t - (o.sar ? s.sarDrill.alert?.t ?? Infinity : drop);
-      dye.material.opacity = night ? 0 : dyeOpacity(age);
-      dye.visible = dye.material.opacity > 0 && d < s.vis.fogFar;
-      if (dye.visible) placeDye(dye, x, z, lite ? 10 : dyeRadius(age), elapsed, chop, eye);
       if (survivor) return;
 
       // A station takes the host's starts even when its own ship is outside the approach radius.
@@ -438,7 +363,20 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
         pool.float(cx, sea.h, cz);
         pool.plume(smoke, wind, speed, false);
       }
+      if (bearer) bearer.group.visible = false;
       if (lit && hand >= 0 && fog > 0) {
+        if (!bearer) {
+          people ??= createPeople(THREE, { lite });
+          bearer = people.figure('signaller');
+          bearer.group.position.fromArray(BEARER);
+          const [a, b] = [FLARE.hand, FLARE.tip], stick = new THREE.Mesh(track(new THREE.CylinderGeometry(0.017, 0.021, 0.42, 8)), flareCase ??= new THREE.MeshStandardMaterial({ color: 0xa62a12, roughness: 0.6 }));
+          stick.position.set((a[0] + b[0]) / 2, b[1] - 0.21, (a[2] + b[2]) / 2);
+          bearer.group.add(stick);
+          body.add(bearer.group);
+        }
+        bearer.group.visible = true;
+        flarePose(bearer.pose, elapsed);
+        bearer.apply(d);
         const intensity = fog * (0.93 + 0.07 * Math.sin(hand * 21)) * clamp01(60 - hand);
         const tip = pool.raise(body, group.position, angular, intensity);
         pool.plume(hand, wind, speed, true);
@@ -446,8 +384,8 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
           nearestSignal = d;
           signal.position.copy(tip);
           // A short red spill on the canopy, not the full 15,000 cd on unshadowed cloth.
-          signal.distance = 4;
-          signal.intensity = 5 * intensity;
+          signal.distance = 5;
+          signal.intensity = 8 * intensity;
         }
       }
       const since = t - (starts.rocketAt ?? Infinity);
@@ -480,6 +418,7 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
     }
     group.userData.sar = { update, dispose() {
       for (const resource of owned) resource.dispose();
+      bearer?.dispose(); survivor?.dispose();
       if (!--count) {
         root.remove(lamp, signal);
         pool?.group.removeFromParent();
@@ -490,6 +429,6 @@ export function createSarVisual(THREE, root, { camera, glowTexture, lite }) {
   return { build, begin, dispose() {
     root.remove(lamp, signal);
     pool?.dispose();
-    paint.dispose(); tape.dispose(); white.dispose(); red.dispose(); bulb.dispose(); dyeMap?.dispose();
+    paint.dispose(); tape.dispose(); white.dispose(); red.dispose(); bulb.dispose(); people?.dispose(); flareCase?.dispose();
   } };
 }
