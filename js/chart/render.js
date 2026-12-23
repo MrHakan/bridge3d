@@ -288,8 +288,8 @@ export function createChartRenderer(canvas) {
     dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     // A hidden chart (drawn for the 3D console's display) keeps its last size, or takes a landscape one.
     if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
-      if (w > 1 && h > 1) return;
-      w = HIDDEN_W; h = HIDDEN_H;
+      // (Its pixels still go by the screen's ratio, which a zoom or another display changes while it is hidden.)
+      if (!(w > 1 && h > 1)) { w = HIDDEN_W; h = HIDDEN_H; }
     } else {
       w = canvas.clientWidth || canvas.width || 1;
       h = canvas.clientHeight || canvas.height || 1;
