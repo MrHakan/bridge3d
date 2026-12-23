@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three/three.module.min.js';
-import { lifejacketFlash } from '../js/mob3d.js';
+import { lifejacketFlash, buildBowWaveGeometry, sampleDrawnSea, sampleSea } from '../js/mob3d.js';
 import { approach, handAge, smokeAge } from '../js/sar-pyro.js';
 import { createSarVisual, dyeRadius, dyeOpacity, rocketHeight } from '../js/sar3d.js';
 
@@ -211,4 +211,22 @@ test('at dusk the night\'s signals are used from sunset, while there is light in
   assert.ok(seen > 30, `a red signal for ${seen} s`);
   g.userData.sar.dispose();
   sar.dispose();
+});
+
+test('the rescue boat\'s bow wave has no hard edge: clear at its outer edge and at both ends', () => {
+  const g = buildBowWaveGeometry(THREE), c = g.attributes.color, uv = g.attributes.uv, n = c.count / 2;
+  for (const base of [0, n]) for (const i of [base, base + 1, base + n - 2, base + n - 1]) assert.equal(c.getW(i), 0);
+  for (let i = 1; i < c.count; i += 2) assert.equal(uv.getX(i), 1);
+  assert.ok(Math.max(...Array.from({ length: c.count }, (_, i) => c.getW(i))) > 0.9);
+});
+
+test('what lies on the water goes by the sea as drawn: the waves at the grid\'s points, flat between them', () => {
+  const a = {}, b = {}, h = (f, x, z, o) => { f(x, z, 12, 1.4, false, 0, 0, true, o); return o.h; };
+  const cell = 2400 / 128;
+  for (const [i, j] of [[0, 0], [3, -2], [-5, 7]]) assert.ok(Math.abs(h(sampleDrawnSea, i * cell, j * cell, a) - h(sampleSea, i * cell, j * cell, b)) < 1e-9);
+  // Along the cell's diagonal, half way: the mean of its ends.
+  const mid = (h(sampleSea, 3 * cell, 4 * cell, a) + h(sampleSea, 4 * cell, 3 * cell, b)) / 2;
+  assert.ok(Math.abs(h(sampleDrawnSea, 3.5 * cell, 3.5 * cell, a) - mid) < 1e-9);
+  // And no step from one triangle, or one cell, to the next.
+  for (let x = 0; x < 60; x += 0.25) assert.ok(Math.abs(h(sampleDrawnSea, x, 21, a) - h(sampleDrawnSea, x + 0.01, 21, b)) < 0.01);
 });

@@ -74,7 +74,13 @@ test('the camera at the ladder goes up with the pilot, and an officer meets him 
   Object.assign(p, { state: 'aboard', climb: 1, aboardAt: 10 });
   draw(11);
   const z = v.man.position.z;
-  assert.ok(Math.abs(v.man.position.x - v.officer.position.x) > 0.8, 'face to face, apart');
+  assert.ok(Math.abs(v.man.position.z - v.officer.position.z) > 0.8, 'face to face, apart');
+  assert.ok(Math.abs(v.officer.position.x) > spec.B / 2 - 1, 'the officer by the rail, clear of the cargo over the side deck');
+  // The ladder's steps lie along her side: none into it, a spreader no further off it than the others.
+  const box = new THREE.Box3();
+  v.ladder.children.find((o) => o.isInstancedMesh).computeBoundingBox();
+  box.copy(v.ladder.children.find((o) => o.isInstancedMesh).boundingBox);
+  assert.ok(box.max.x - box.min.x < 0.2 && Math.abs(box.max.z - box.min.z - LADDER3D.spreaderM) < 0.01, JSON.stringify(box));
   draw(30);
   assert.ok(v.man.position.z < z - 10 && v.officer.position.z < z - 10, 'both aft');
   p.state = 'bridge';

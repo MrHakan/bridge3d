@@ -114,7 +114,7 @@ export function createPilotVisual(THREE, scene = null) {
   const suit = new THREE.MeshStandardMaterial({ color: 0x1f2a36, roughness: 0.9 });
   const vest = new THREE.MeshStandardMaterial({ color: 0xf07a12, roughness: 0.7 });
   const helmet = new THREE.MeshStandardMaterial({ color: 0xe8d21c, roughness: 0.5 });
-  const stepGeo = new THREE.BoxGeometry(1, 0.03, 0.115);
+  const stepGeo = new THREE.BoxGeometry(0.115, 0.03, 1);
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
   const ladder = new THREE.Group();
@@ -240,7 +240,7 @@ export function createPilotVisual(THREE, scene = null) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     l.steps.forEach((y, i) => {
       const wide = i > 0 && i % L.spreaderEvery === 0;
-      m4.compose(p.set(x, y, l.z), q, s.set(wide ? L.spreaderM : L.widthM + 0.1, 1, 1));
+      m4.compose(p.set(x, y, l.z), q, s.set(1, 1, wide ? L.spreaderM : L.widthM + 0.1));
       steps.setMatrixAt(i, m4);
     });
     steps.instanceMatrix.needsUpdate = true;
@@ -310,7 +310,7 @@ export function createPilotVisual(THREE, scene = null) {
         put(pilotMan, h, at.x, at.y, at.z, slant ? 0 : inboard);
       } else if (st === 'aboard') {
         pilotMan.pose(walked > 0 ? 'walk' : 'greet', walked / 0.7);
-        put(pilotMan, h, lay.x - sgn * 0.7, lay.top, lay.deckZ - walked, walked > 0 ? Math.PI : inboard);
+        put(pilotMan, h, lay.x - sgn * 0.7, lay.top, lay.deckZ - walked, walked > 0 || met > 1 ? Math.PI : inboard);
       } else if (st === 'coming' && boatVisual?.holder && pilot.boat?.shown) {
         pilotMan.pose('stand');
         put(pilotMan, boatVisual.holder, 0, 1.4, (boatVisual.ship?.spec?.L ?? 17) * 0.28, 0);
@@ -324,7 +324,10 @@ export function createPilotVisual(THREE, scene = null) {
       officer.group.visible = buoy.visible = st === 'coming' || st === 'alongside' || st === 'aboard';
       if (officer.group.visible) {
         officer.pose(walked > 0 ? 'walk' : st === 'aboard' ? 'greet' : 'stand', walked / 0.7 + 0.3);
-        put(officer, h, lay.x - sgn * 1.75, lay.top, lay.deckZ - walked, walked > 0 ? Math.PI : -inboard);
+        // By the ladder's after side, a step in from the rail: further inboard the cargo and its lashing bridges
+        // overhang her side deck. He turns to the pilot, then leads him aft.
+        const face = st === 'aboard' ? 0 : -inboard;
+        put(officer, h, lay.x - sgn * 0.75, lay.top, lay.deckZ - 1.25 - walked, walked > 0 ? Math.PI : face);
         if (buoy.parent !== h) h.add(buoy);
         buoy.position.set(lay.x, lay.top + 0.65, lay.deckZ + 1.3);
         buoy.rotation.y = Math.PI / 2;

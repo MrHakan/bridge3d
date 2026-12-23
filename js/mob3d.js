@@ -133,25 +133,45 @@ export function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
   out.dhdz = dhdz;
 }
 
-/** Tapered stern wake ribbon geometry updated in world space so it rides over the waves. */
-const WAKE_SEGS = 16;
+/** The sea's grid (js/colreg/scene.js, SEA_SIZE over SEA_SEGMENTS): its cell (m), full and Lite FX. */
+const SEA_CELL = { full: 2400 / 128, lite: 2400 / 64 };
+const _corner = { h: 0, dhdx: 0, dhdz: 0 };
+
+/**
+ * sampleSea, with the height of the sea as it is drawn: flat between the points of its grid, up to a few dm off the
+ * waves' own height there. What lies on the water goes by this, or a crest comes up through it.
+ */
+export function sampleDrawnSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
+  const cell = lite ? SEA_CELL.lite : SEA_CELL.full;
+  const i = Math.floor(x / cell), j = Math.floor(z / cell), fx = x / cell - i, fz = z / cell - j;
+  const at = (a, b) => { sampleSea((i + a) * cell, (j + b) * cell, elapsed, chop, lite, camX, camZ, hasCam, _corner); return _corner.h; };
+  // (PlaneGeometry splits a cell from its far left to its near right corner.)
+  const left = at(0, 1), right = at(1, 0);
+  const third = fx + fz < 1 ? at(0, 0) : at(1, 1);
+  sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out);
+  out.h = fx + fz < 1 ? third + (right - third) * fx + (left - third) * fz : third + (left - third) * (1 - fx) + (right - third) * (1 - fz);
+}
+
+/**
+ * Tapered stern wake ribbon geometry updated in world space so it rides over the waves: points enough along and
+ * across it that no crest comes up through it.
+ */
+const WAKE_SEGS = 24, WAKE_ACROSS = 6;
 function buildWakeGeometry(THREE) {
-  const pos = new Float32Array((WAKE_SEGS + 1) * 2 * 3);
-  const uv = new Float32Array((WAKE_SEGS + 1) * 2 * 2);
-  const fade = new Float32Array((WAKE_SEGS + 1) * 2);
+  const row = WAKE_ACROSS + 1, n = (WAKE_SEGS + 1) * row;
+  const pos = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
+  const fade = new Float32Array(n);
   const idx = [];
   for (let i = 0; i <= WAKE_SEGS; i++) {
     const t = i / WAKE_SEGS;
     // Fade alpha cleanly to 0 at transom edge and tail end (never darkens RGB).
     const a = smooth(0.0, 0.06, t) * Math.pow(1 - t, 1.45);
-    const v = t * 3.6;
-    uv[i * 4] = 0; uv[i * 4 + 1] = v;
-    uv[i * 4 + 2] = 1; uv[i * 4 + 3] = v;
-    fade[i * 2] = a;
-    fade[i * 2 + 1] = a;
-    if (i < WAKE_SEGS) {
-      const a0 = i * 2, b0 = a0 + 1, c0 = a0 + 2, d0 = a0 + 3;
-      idx.push(a0, c0, b0, b0, c0, d0);
+    for (let k = 0; k <= WAKE_ACROSS; k++) {
+      const at = i * row + k;
+      uv[at * 2] = k / WAKE_ACROSS; uv[at * 2 + 1] = t * 3.6;
+      fade[at] = a;
+      if (i < WAKE_SEGS && k < WAKE_ACROSS) idx.push(at, at + row, at + 1, at + 1, at + row, at + row + 1);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -164,32 +184,36 @@ function buildWakeGeometry(THREE) {
   return geo;
 }
 
-/** Curved bow-wave foam sheets flaring outward from both bow shoulders + stem cushion. */
-function buildBowWaveGeometry(THREE) {
-  const segs = 10;
-  const pos = [];
-  const uv = [];
-  const idx = [];
+/**
+ * Curved bow-wave foam sheets flaring outward from both bow shoulders + stem cushion. They thin out to nothing at
+ * their outer and after edges (the foam's own edge across, the colour's alpha along).
+ */
+export function buildBowWaveGeometry(THREE) {
+  const segs = 14;
+  const pos = [], uv = [], color = [], idx = [];
   for (const side of [-1, 1]) {
     const base = pos.length / 3;
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       const z = 3.55 - t * 6.4;
       const innerX = side * (0.04 + Math.pow(t, 0.58) * 1.18);
-      const outerX = side * (0.28 + Math.pow(t, 0.68) * 3.10);
+      const outerX = side * (0.28 + Math.pow(t, 0.68) * 2.5);
       const lift = Math.sin(t * Math.PI) * 0.30;
+      const a = smooth(0, 0.12, t) * (1 - smooth(0.35, 1, t));
       pos.push(innerX, 0.10 + lift * 0.75, z, outerX, 0.05, z - 0.25 * t);
-      uv.push(0.18, t * 1.8, 0.92, t * 1.8);
+      uv.push(0.35, t * 1.8, 1, t * 1.8);
+      color.push(1, 1, 1, a, 1, 1, 1, a);
       if (i < segs) {
-        const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;
-        if (side > 0) idx.push(a, c, b, b, c, d);
-        else idx.push(a, b, c, b, d, c);
+        const a0 = base + i * 2, b = a0 + 1, c = a0 + 2, d = a0 + 3;
+        if (side > 0) idx.push(a0, c, b, b, c, d);
+        else idx.push(a0, b, c, b, d, c);
       }
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(color, 4));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
@@ -332,7 +356,7 @@ export function createMobVisual(THREE, parent) {
   };
   wakeMat.customProgramCacheKey = () => 'mob-wake-v1';
   const bowWaveMat = track(new THREE.MeshBasicMaterial({
-    map: bowWaveTex, color: 0xffffff, transparent: true, opacity: 0.92, depthWrite: false, fog: true, side: THREE.DoubleSide
+    map: bowWaveTex, color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.92, depthWrite: false, fog: true, side: THREE.DoubleSide
   }));
 
   const makeGlowSprite = (color, renderOrder = 10) => {
@@ -860,7 +884,7 @@ export function createMobVisual(THREE, parent) {
       if (showPerson) {
         const px = -(p.e + offsetE);
         const pz = p.n + offsetN;
-        sampleSea(px, pz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
+        sampleDrawnSea(px, pz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         survivor.ride(px, pz, p.heading, elapsed, chop, _sea);
         updateGlow(personGlow, personBulb, lifejacketFlash(elapsed), nightMix, cam, fogFar, 0.78, 4.0);
       } else {
@@ -874,7 +898,7 @@ export function createMobVisual(THREE, parent) {
       if (showBuoy) {
         const bx = -(lb.e + offsetE);
         const bz = lb.n + offsetN;
-        sampleSea(bx, bz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
+        sampleDrawnSea(bx, bz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const bBob = Math.sin(elapsed * 1.85 + 1.7) * 0.05 * (0.4 + chop * 0.5);
         buoy.position.set(bx, _sea.h + bBob, bz);
         buoy.rotation.set(clamp(-_sea.dhdz * 0.85, -0.5, 0.5), 0.35 + Math.sin(elapsed * 0.22) * 0.12, clamp(_sea.dhdx * 0.85, -0.5, 0.5), 'YXZ');
@@ -1005,7 +1029,7 @@ export function createMobVisual(THREE, parent) {
         // Boat hangs vertically beneath the midpoint of the two sheaves.
         boatX = (_sheaveFwd.x + _sheaveAft.x) * 0.5;
         boatZ = (_sheaveFwd.z + _sheaveAft.z) * 0.5;
-        sampleSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
+        sampleDrawnSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const waterY = _sea.h + 0.12;
 
         let frac = 0;
@@ -1053,7 +1077,7 @@ export function createMobVisual(THREE, parent) {
         fallFwd.visible = false;
         fallAft.visible = false;
         davitLight.intensity = 0;
-        sampleSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
+        sampleDrawnSea(boatX, boatZ, elapsed, chop, lite, camX, camZ, hasCam, _sea);
         const speedMs = b?.speed ?? 0;
         const speedFrac = clamp(speedMs / (6 * KN_MS), 0, 1);
         const boatBob = Math.sin(elapsed * 1.7 + 3.1) * 0.06 * (0.4 + chop * 0.5);
@@ -1104,17 +1128,13 @@ export function createMobVisual(THREE, parent) {
           const cx = boatX - fwdX * aft;
           const cz = boatZ - fwdZ * aft;
           const hw = (1.15 + Math.pow(u, 0.82) * 4.8) * widthMul;
-          const lx = cx - rightX * hw;
-          const lz = cz - rightZ * hw;
-          const rx = cx + rightX * hw;
-          const rz = cz + rightZ * hw;
-          sampleSea(lx, lz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
-          const ly = _sea.h + 0.16;
-          sampleSea(rx, rz, elapsed, chop, lite, camX, camZ, hasCam, _sea);
-          const ry = _sea.h + 0.16;
-          const base = i * 6;
-          arr[base] = lx; arr[base + 1] = ly; arr[base + 2] = lz;
-          arr[base + 3] = rx; arr[base + 4] = ry; arr[base + 5] = rz;
+          for (let k = 0; k <= WAKE_ACROSS; k++) {
+            const across = (k / WAKE_ACROSS * 2 - 1) * hw;
+            const x = cx + rightX * across, z = cz + rightZ * across;
+            sampleDrawnSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, _sea);
+            const base = (i * (WAKE_ACROSS + 1) + k) * 3;
+            arr[base] = x; arr[base + 1] = _sea.h + 0.16; arr[base + 2] = z;
+          }
         }
         wakePosAttr.needsUpdate = true;
 
