@@ -5,7 +5,7 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { CABIN_DEPTH, cabinDepth, cabinDepthShader } from '../js/cabin-light.js';
 import { paintSheet, SHEET } from '../js/cabin-fittings.js';
 import { buildWheelhouse } from '../js/wheelhouse3d.js';
-import { bridgeGauges } from '../js/bridge-gauges.js';
+import { bridgeGauges, VHF_FACE } from '../js/bridge-gauges.js';
 import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
 import { OWN_SHIPS } from '../js/fleet.js';
 
@@ -123,5 +123,33 @@ test('the repeaters paint what they are fed, and with nothing fed yet', () => {
     assert.match(paint({ ...feed, steerMode: 'auto', setHeading: 42 }), /AUTO 042°/);
     assert.match(paint({ ...feed, steerMode: 'nfu', tiller: -1 }), /NFU ◀/);
     gauges.dispose?.();
+  } finally { globalThis.document = was; }
+});
+
+test('the console\'s VHF and poster: the channel, what is on the air, the handset lifted while she talks, her own trials once', () => {
+  const was = globalThis.document, words = [];
+  const { c, document } = canvasShim();
+  c.fillText = (s, x, y) => { assert.ok(Number.isFinite(x) && Number.isFinite(y), s); words.push(s); };
+  globalThis.document = document;
+  try {
+    const spec = makeShipSpec('container', mulberry32(3), {}), ship = { heading: 5, spec };
+    const gauges = bridgeGauges(THREE, false), face = gauges.centre.getObjectByName('centre-face').geometry.attributes.position;
+    const front = () => { let z = -Infinity; for (let i = 0; i < face.count; i++) if (face.getX(i) < VHF_FACE.x0 + VHF_FACE.hook) z = Math.max(z, face.getZ(i)); return z; };
+    const set = { channel: 12, power: 25, turned: 5, lifted: false, tx: false, rx: null, position: "41°04'N 028°57'E", utc: '1204', unread: 0 };
+    const paint = (vhf) => { words.length = 0; gauges.touch(); gauges.update(0, ship, 0, () => ({ hdg: 5, telegraph: 3, engine: 0.5, fog: { programme: 'off', marks: '', next: 0, sectors: [], heard: null }, hull: null, vhf })); return words.join(' | '); };
+    const hung = front(), first = paint(set);
+    for (const w of ['VHF', '12', '25 W', 'STANDBY', "41°04'N 028°57'E", '1204 UTC', 'WHEELHOUSE POSTER', 'CRASH STOP']) assert.ok(first.includes(w), `${w} in ${first}`);
+    assert.equal(front(), hung);
+    const talking = paint({ ...set, lifted: true, tx: true });
+    assert.match(talking, /TRANSMIT/);
+    assert.ok(!talking.includes('WHEELHOUSE POSTER'), 'the poster is painted once');
+    assert.ok(front() > hung + 0.05, 'off the hook');
+    assert.match(paint({ ...set, rx: 'Sea Cat' }), /RECEIVE \| SEA CAT/);
+    assert.ok(Math.abs(front() - hung) < 1e-6, 'back on it');
+    // What a click uses, each a face of four corners; the handset and the set share an edge.
+    assert.deepEqual(Object.keys(gauges.corners), ['telegraph', 'handset', 'vhf', 'poster']);
+    for (const [k, q] of Object.entries(gauges.corners)) assert.ok(q.length === 4 && q.flat().every(Number.isFinite), k);
+    assert.equal(gauges.corners.handset[1][0], gauges.corners.vhf[0][0]);
+    gauges.dispose();
   } finally { globalThis.document = was; }
 });

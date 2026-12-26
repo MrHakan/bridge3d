@@ -4,7 +4,7 @@ import { createPartBuilder } from './colreg/ship-models.js';
 import { consoleDisplays, DISPLAY } from './console-displays.js';
 import { bridgeGauges } from './bridge-gauges.js';
 import { cabinUniforms, cabinLit, cabinDepth, roundedBox, KIND } from './cabin-light.js';
-import { fitOut, paintSheet, SHEET, SHARP } from './cabin-fittings.js';
+import { fitOut, paintSheet, SHEET, SHARP, SIDE_PANELS } from './cabin-fittings.js';
 
 const SIDES = [-1, 1];
 const GASKET = 0x141b20, EDGE = 0x889399, LINER = 0x68747a, TRIM = 0x37444c;
@@ -169,13 +169,14 @@ function consoleDesk(b, screens, w, drop, lite) {
     plate(s * FACE_X, FACE_W + 0.03, FACE_H + 0.022, 0.013, 0.007, GASKET);
     // A glare hood seated on the top of each casing, standing out over the face.
     plate(s * FACE_X, FACE_W + 0.098, 0.019, 0.113, -0.0365, PANEL, DISPLAY.top + 0.0395);
-    plate(s * 2, 0.83, 0.45, 0.18, 0.104, TRIM);
-    plate(s * 2, 0.775, 0.406, 0.02, 0.01, GASKET);
-    plate(s * 2, 0.73, 0.37, 0.01, -0.006, PANEL);
+    const side = s > 0 ? SIDE_PANELS.nav : SIDE_PANELS.alarm;
+    plate(side, 0.83, 0.45, 0.18, 0.104, TRIM);
+    plate(side, 0.775, 0.406, 0.02, 0.01, GASKET);
+    plate(side, 0.73, 0.37, 0.01, -0.006, PANEL);
     if (lite) continue;
     // Knobs over the lettered panel (js/cabin-fittings.js).
     for (let i = 0; i < 6; i++) {
-      const x = s * (1.7 + i * 0.12);
+      const x = side + s * (i * 0.12 - 0.3);
       b.cyl(0.05, 0.04, 0.05, [x, y + 0.152, z + 0.106], GASKET, { rot: [0.8, Math.PI, 0] });
       b.box(0.012, 0.03, 0.021, [x, y + 0.170, z + 0.088], i === 0 ? 0xc0463a : EDGE, { rot: [tilt, Math.PI, 0] });
     }
@@ -383,15 +384,6 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   const w = yacht ? 1.38 : pilot ? 1.54 : trawler ? 2.45 : Math.min(4.3, spec.B * 0.29);
   const aft = yacht ? 1.95 : pilot ? 2.25 : trawler ? 2.55 : type === 'tug' ? 2.72 : 3.68;
   const instruments = consoleDisplays(THREE, lite);
-  // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js): the centre unit in the
-  // console's frame, between its displays; the overhead one hung ahead of her eye, square on to it.
-  // (The motor yacht's under her low hardtop, on short hangers.)
-  const gauges = bridgeGauges(THREE, lite, yacht ? { rod: 0.36 } : {});
-  instruments.mesh.add(gauges.centre);
-  const hang = yacht ? [0.43, 1.3, 0.62] : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
-  gauges.overhead.position.set(0, hang[0], hang[1]);
-  gauges.overhead.rotation.set(Math.atan2(hang[0], hang[1]), Math.PI, 0, 'YXZ');
-  gauges.overhead.scale.setScalar(hang[2]);
   // The forward windows' pane (metres in the cabin; +z ahead): where rain and wipers show (js/weather3d.js).
   let glass, fit = null;
   if (yacht) {
@@ -406,6 +398,17 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     consoleDesk(b, instruments.mesh, w, drop, lite);
     if (!lite) fit = fitOut(b, { w, aft, desk: -0.67 - drop });
   }
+  // The overhead repeaters and the console's gyro, telegraph, VHF and poster (js/bridge-gauges.js): the centre unit
+  // in the console's frame, between and beside its displays, the poster on its front under the rail (or the wheel);
+  // the overhead one hung ahead of her eye, square on to it. (The motor yacht's under her low hardtop, on short hangers.)
+  instruments.mesh.updateMatrix();
+  const foot = yacht ? [-1.09, 1.34] : pilot ? [-0.96, 1.128] : trawler ? [-0.95, 1.306] : [-1.0, 1.205];
+  const gauges = bridgeGauges(THREE, lite, { desk: instruments.mesh.matrix, foot, ...(yacht ? { rod: 0.36 } : {}) });
+  instruments.mesh.add(gauges.centre);
+  const hang = yacht ? [0.43, 1.3, 0.62] : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
+  gauges.overhead.position.set(0, hang[0], hang[1]);
+  gauges.overhead.rotation.set(Math.atan2(hang[0], hang[1]), Math.PI, 0, 'YXZ');
+  gauges.overhead.scale.setScalar(hang[2]);
   const { paint } = b.finish();
   // Lite FX bakes a diffuse skylight into the paint, with its falloff under the sill and the deckhead; Full FX
   // has the light in the shader (js/cabin-light.js).

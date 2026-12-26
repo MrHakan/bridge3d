@@ -15,7 +15,6 @@ import { buildAids } from './aids3d.js';
 import { nearGlow } from './near-glow.js';
 import { buildWheelhouse } from './wheelhouse3d.js';
 import { DISPLAY } from './console-displays.js';
-import { CENTRE_FACES } from './bridge-gauges.js';
 import { buildOwnShip, NEAR_DECKS } from './ownship3d.js';
 import { createBerthVisual } from './berth3d.js';
 import { createModels, shipMesh, buildShore } from './models3d.js';
@@ -69,13 +68,11 @@ const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
 const LEAN_RISE_M = 0.45;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
 const DISPLAYS = Object.freeze(['ecdis', 'radar']);
-/** What on the console a click uses (the displays, and the telegraph's handle), and each one's face in its frame. */
-const AIMABLE = Object.freeze(['ecdis', 'radar', 'telegraph']);
-const FACES = Object.freeze({
-  ecdis: Object.freeze({ x0: -DISPLAY.outer, x1: -DISPLAY.inner, y0: DISPLAY.bottom, y1: DISPLAY.top }),
-  radar: Object.freeze({ x0: DISPLAY.inner, x1: DISPLAY.outer, y0: DISPLAY.bottom, y1: DISPLAY.top }),
-  telegraph: CENTRE_FACES.telegraph
-});
+/** What on the console a click uses: the displays, the telegraph's handle, the VHF's handset and the set, the poster. */
+const AIMABLE = Object.freeze(['ecdis', 'radar', 'telegraph', 'handset', 'vhf', 'poster']);
+/** The displays' corners in the console's frame, round from the foot to port; the rest are js/bridge-gauges.js `corners`. */
+const DISPLAY_CORNERS = Object.freeze(Object.fromEntries([['ecdis', -DISPLAY.outer, -DISPLAY.inner], ['radar', DISPLAY.inner, DISPLAY.outer]]
+  .map(([k, x0, x1]) => [k, [[x0, DISPLAY.bottom, 0], [x1, DISPLAY.bottom, 0], [x1, DISPLAY.top, 0], [x0, DISPLAY.top, 0]]])));
 
 /**
  * @param {{host: HTMLElement, entries: object[], lite?: boolean}} opts
@@ -1021,7 +1018,8 @@ export async function createView3d({ host, entries, lite = false, models: models
   }
 
   /** Each display's outline on the window (CSS px, the host's box), for the FPS view's aim (js/main.js). */
-  const rects = { ecdis: { x: 0, y: 0, w: 0, h: 0, on: false }, radar: { x: 0, y: 0, w: 0, h: 0, on: false }, telegraph: { x: 0, y: 0, w: 0, h: 0, on: false } };
+  // (`q`: its corners there, x and y in turn.)
+  const rects = Object.fromEntries(AIMABLE.map((k) => [k, { x: 0, y: 0, w: 0, h: 0, on: false, q: new Float64Array(8) }]));
   /**
    * Where the console display `which` is on the window: its bounding box in CSS px of the host, `on`
    * false when it is not on screen (behind her, the wheelhouse hidden). The same object every call.
@@ -1033,12 +1031,13 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (!session || !visible || !ownVisual?.cabin?.group.visible || mobCinematic?.active || binocularLook(look)) return r;
     const m = ownVisual.cabin.instruments.mesh;
     m.updateWorldMatrix(true, false);
-    const F = FACES[which], w = host.clientWidth, h = host.clientHeight;
+    const F = DISPLAY_CORNERS[which] ?? ownVisual.cabin.gauges.corners[which], w = host.clientWidth, h = host.clientHeight;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (let i = 0; i < 4; i++) {
-      const p = m.localToWorld(faceAt[i].set(i & 1 ? F.x1 : F.x0, i & 2 ? F.y1 : F.y0, 0)).project(camera);
+      const p = m.localToWorld(faceAt[i].fromArray(F[i])).project(camera);
       if (p.z > 1 || p.z < -1) return r;
       const px = (p.x + 1) / 2 * w, py = (1 - p.y) / 2 * h;
+      r.q[i * 2] = px; r.q[i * 2 + 1] = py;
       if (px < x0) x0 = px;
       if (px > x1) x1 = px;
       if (py < y0) y0 = py;
@@ -1049,11 +1048,22 @@ export async function createView3d({ host, entries, lite = false, models: models
     return r;
   }
 
-  /** What on the console is at (x, y) on the window (CSS px of the host): 'ecdis', 'radar', 'telegraph', or null. */
+  /** Whether (x, y) is within the four corners `q`: a face seen aslant fills much less than its box. */
+  function onFace(q, x, y) {
+    let side = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = i * 2, b = (i + 1) % 4 * 2, s = Math.sign((q[b] - q[a]) * (y - q[a + 1]) - (q[b + 1] - q[a + 1]) * (x - q[a]));
+      if (s && side && s !== side) return false;
+      side ||= s;
+    }
+    return true;
+  }
+
+  /** What on the console is at (x, y) on the window (CSS px of the host), by its name in AIMABLE, or null. */
   function displayAt(x, y) {
     for (const which of AIMABLE) {
       const r = displayRect(which);
-      if (r.on && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return which;
+      if (r.on && onFace(r.q, x, y)) return which;
     }
     return null;
   }
