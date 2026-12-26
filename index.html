@@ -461,9 +461,12 @@
         <div class="condition-btns">
           <button type="button" id="btn-condition" class="condition-btn">Ship's condition</button>
           <button type="button" id="btn-poster" class="condition-btn" title="Her manoeuvring characteristics, as posted in the wheelhouse">Wheelhouse poster</button>
+          <button type="button" id="btn-alarm-log" class="condition-btn" aria-controls="alarms-panel" title="Every alarm of the run: when it came, was acknowledged and cleared">Alarm log</button>
         </div>
       </div>
     </section>
+    <!-- The alarm log in full: the FPS view's alarm monitor clicked, or the conning panel's button (js/alarm-panel.js). -->
+    <section id="alarms-panel" class="panel alarms-panel" aria-label="Alarm log" hidden></section>
     <!-- GMDSS station (6): the rack of radio units; js/gmdss/satc-panel.js draws the Inmarsat-C terminal,
          js/gmdss/navtex-panel.js the NAVTEX receiver, js/gmdss/dsc-panel.js the VHF DSC set. -->
     <section id="gmdss-panel" class="panel gmdss" aria-label="GMDSS station" hidden>

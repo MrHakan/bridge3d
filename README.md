@@ -71,8 +71,12 @@ the sound reception system's eight sectors, and the speed log (over the ground a
 above the engine's order and output; on a wing to starboard the inclinometer (her roll, the largest to
 either side in the last minute, the roll and encounter periods) and the draught gauge with heel, squat
 and h/T. With all of it on the bridge, the conning panel is folded away in **FPS** where there is a
-mouse and a wide window: only the passage, the alerts and the status line stay in a corner. **0**
-(**Panel** on a touch screen) brings it back, and the choice is kept (`&conning=shown` or `folded` for one visit). On the
+mouse and a wide window, and nothing of it stays in a corner: a new status line shows low in the view for a few
+seconds, and the alerts are on the console's alarm monitor (over the view only where that is not to be seen: through
+the binoculars or out on a bridge wing). **0** (**Panel** on a touch screen) brings the panel back, and the choice is
+kept (`&conning=shown` or `folded` for one visit). Outboard of the radar the **alarm monitor** has the machinery's state
+(main engine, order, output, power, steering, position) over the last sixteen alarms; one not acknowledged flashes. Click
+it for every alarm of the run (see *Alerts*). On the
 console between the two displays are the gyro repeater (the heading, the autopilot's set course
 marked) and the engine telegraph: aim at it and click the top half for one order ahead, the bottom
 half for astern, or hold to go on through the detents, rung when you let go. Next to the ECDIS, to
@@ -281,6 +285,12 @@ from route an alarm, approach to a critical point a warning).
 
 The sound patterns follow the IEC TC80 bridge alert management guide for
 mariners (Table 2).
+
+Every alert of the run goes into the **alarm log**, the newest on top: when it was raised, acknowledged
+and cleared (UTC), its system, priority and state. In **FPS** the console's alarm monitor has the last
+sixteen and a click on it opens the whole log; elsewhere **Alarm log** on the conning panel does. It can
+show only the alarms on now or those not acknowledged, and acknowledges them there (a dangerous or lost
+target only at the radar or the ECDIS, where it is shown).
 
 An alert whose condition clears before it is acknowledged stays listed, dimmed,
 until acknowledged. The UKC alarm watches the least clearance at the bow, the

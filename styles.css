@@ -289,8 +289,10 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 #conning { grid-area: conning; }
 #instructor-panel { grid-area: instructor; }
 
-/* Folded away in the FPS view, where the bridge's own instruments show its readings (js/bridge-gauges.js): only the
-   passage, the alerts and the status line stay, over a corner of the window. */
+/* Folded away in the FPS view, where the bridge's own instruments show its readings (js/bridge-gauges.js): no panel lies
+   over the window. What must be answered there keeps a box of its own in the corner while it is asked (the pilot ladder,
+   a time warp, the bridge team's line), and the alerts while the console's alarm monitor is not there to look at (the
+   binoculars, a bridge wing). A new status line shows for a few seconds, low in the view (js/main.js `status`). */
 #stations[data-layout="window"][data-conning="folded"] #conning {
   position: absolute;
   right: 12px;
@@ -299,18 +301,46 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   display: block;
   width: min(300px, calc(100% - 24px));
   padding: 0;
-  background: rgb(7 11 18 / 78%);
-  border-color: rgb(120 162 212 / 24%);
+  overflow: visible;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  pointer-events: none;
 }
-[data-fx="lite"] #stations[data-layout="window"][data-conning="folded"] #conning { background: #111214; }
 #stations[data-layout="window"][data-conning="folded"] #conning > :not(.alerts-block),
-#stations[data-layout="window"][data-conning="folded"] #conning :is(.condition-btns, .pop-btn),
+#stations[data-layout="window"][data-conning="folded"] #conning :is(.passage-row, #sound-note, .condition-btns, .pop-btn),
 #stations[data-layout="window"][data-conning="folded"][data-focus] #conning { display: none; }
-#stations[data-layout="window"][data-conning="folded"] .alerts-block { background: none; border: 0; }
-#stations[data-layout="window"][data-conning="folded"] .status:empty { display: none; }
+#stations[data-layout="window"][data-conning="folded"] .alerts-block { padding: 0; background: none; border: 0; }
+#stations[data-layout="window"][data-conning="folded"] #c-alerts { max-height: 40vh; }
+#stations[data-layout="window"][data-conning="folded"] :is(#c-alerts li, #fx-offer, .bridge-team, .warp-ask, .ladder) { pointer-events: auto; background-color: rgb(7 11 18 / 82%); }
+#stations[data-layout="window"][data-conning="folded"] :is(#fx-offer, .bridge-team, .warp-ask, .ladder) { margin-top: 5px; padding: 6px 8px; border: 1px solid rgb(120 162 212 / 24%); border-radius: 3px; }
+/* (Still read out: hidden from the eye only.) */
+#stations[data-layout="window"][data-conning="folded"][data-monitored="true"] #c-alerts { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+#stations[data-layout="window"][data-conning="folded"] #status {
+  position: fixed;
+  left: 50%;
+  bottom: 34px;
+  width: max-content;
+  max-width: min(720px, calc(100% - 48px));
+  margin: 0;
+  padding: 5px 12px;
+  transform: translateX(-50%);
+  background: rgb(7 11 18 / 74%);
+  border-radius: 4px;
+  color: #eef3f8;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+#stations[data-layout="window"][data-conning="folded"] #status[data-fresh="true"] { opacity: 1; }
+#stations[data-layout="window"][data-conning="folded"] #status[data-kind="warning"] { color: #ffc46b; }
+#stations[data-layout="window"][data-conning="folded"] #status[data-kind="error"] { color: #ff8a7a; }
 @media (max-width: 1360px) {
-  /* Over the look bar, not beside it. */
+  /* Over a touch screen's look bar, not beside it. */
   #stations[data-layout="window"][data-conning="folded"] #conning { bottom: 52px; }
+  #stations[data-layout="window"][data-conning="folded"] #status { bottom: 74px; }
 }
 #stations:not([data-layout="window"]) #btn-conning { display: none; }
 
@@ -9445,7 +9475,8 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 .fps-focus[hidden] { display: none; }
 #stations[data-layout="window"][data-focus] > #ecdis-panel,
 #stations[data-layout="window"][data-focus] > #radar-panel,
-#stations[data-layout="window"][data-focus] > #gmdss-panel {
+#stations[data-layout="window"][data-focus] > #gmdss-panel,
+#stations[data-layout="window"][data-focus] > #alarms-panel {
   position: absolute;
   z-index: 6;
   border-color: var(--accent);
@@ -9457,6 +9488,52 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 @media (pointer: fine) {
   #stations[data-layout="window"] .look-bar { display: none; }
 }
+
+/* The alarm log in full (js/alarm-panel.js): over the FPS view as a console used there, over the other stations by itself. */
+.alarms-panel {
+  position: fixed;
+  inset: 52px 4% 4%;
+  z-index: 22;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px 12px;
+  font-size: 12px;
+}
+#stations[data-focus="alarms"] > #alarms-panel { inset: auto; }
+.alog-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.alog-head h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.alog-count { flex: 1; margin: 0 0 0 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.alog-head button { padding: 4px 12px; font-size: 11.5px; }
+.alog-machinery { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 4px; margin: 0; }
+.alog-machinery:empty { display: none; }
+.alog-machinery > div { padding: 4px 8px 5px; background: var(--well); border: 1px solid var(--line); border-radius: 2px; }
+.alog-machinery dt { font-size: 10px; color: var(--muted); }
+.alog-machinery dd { margin: 0; font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.alog-machinery [data-tone="ok"] dd { color: var(--ahead-hi); }
+.alog-machinery [data-tone="bad"] { border-color: var(--alarm); }
+.alog-machinery [data-tone="bad"] dd { color: var(--alarm); }
+html[data-daylight="night"] .alog-machinery [data-tone="ok"] dd { color: #57a077; }
+.alog-views { display: flex; gap: 4px; }
+.alog-views button { padding: 3px 12px; font-size: 11.5px; }
+.alog-scroll { overflow: auto; background: var(--well); border: 1px solid var(--line); }
+.alog-table { width: 100%; border-collapse: collapse; line-height: 1.35; }
+.alog-table th { position: sticky; top: 0; z-index: 1; padding: 5px 10px; background: var(--panel-2); color: var(--muted); font-size: 10.5px; font-weight: 600; text-align: left; white-space: nowrap; }
+.alog-table td { padding: 4px 10px; border-top: 1px solid var(--line); color: var(--muted); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.alog-table tr:first-child td { border-top: 0; }
+.alog-table .alog-text { width: 100%; min-width: 240px; font-family: var(--sans); font-size: 12px; white-space: normal; }
+.alog-table .alog-level { color: var(--al-fg); text-transform: capitalize; }
+/* `.al-*`'s own tones (above): what is on in its priority's colour, what waits for an acknowledgement on its ground. */
+.alog-table tr { font-weight: 400; }
+.alog-table tr::before { content: none; }
+.alog-table tr.is-on td { color: var(--al-fg); }
+.alog-table tr.is-on .alog-text { color: var(--text); }
+.alog-table tr.is-unack td { background: var(--al-bg); font-weight: 600; }
+.alog-table td button { padding: 1px 12px; font-size: 11px; }
+.alog-there { color: var(--muted); font-family: var(--sans); font-weight: 400; }
+.alog-none { margin: 0; padding: 14px; color: var(--muted); }
+.alog-none:empty { display: none; }
+@media (max-width: 900px) { .alarms-panel { inset: 48px 6px 6px; padding: 8px; } }
 
 /* The steering gear test (js/steer-test.js): the pumps, the steering gear room, the runs timed, the report. */
 .steer-gear { margin-top: 4px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 3px; }

@@ -85,6 +85,8 @@ const APP_SHELL = [
   './js/route.js',
   './js/rebase.js',
   './js/bam.js',
+  './js/alarm-log.js',
+  './js/alarm-panel.js',
   './js/sound-out.js',
   './js/targets.js',
   './js/keel.js',

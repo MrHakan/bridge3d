@@ -68,8 +68,8 @@ const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
 const LEAN_RISE_M = 0.45;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
 const DISPLAYS = Object.freeze(['ecdis', 'radar']);
-/** What on the console a click uses: the displays, the telegraph's handle, the VHF's handset and the set, the poster. */
-const AIMABLE = Object.freeze(['ecdis', 'radar', 'telegraph', 'handset', 'vhf', 'poster']);
+/** What on the console a click uses: the displays, the telegraph's handle, the VHF's handset and the set, the poster, the alarm monitor. */
+const AIMABLE = Object.freeze(['ecdis', 'radar', 'telegraph', 'handset', 'vhf', 'poster', 'alarms']);
 /** The displays' corners in the console's frame, round from the foot to port; the rest are js/bridge-gauges.js `corners`. */
 const DISPLAY_CORNERS = Object.freeze(Object.fromEntries([['ecdis', -DISPLAY.outer, -DISPLAY.inner], ['radar', DISPLAY.inner, DISPLAY.outer]]
   .map(([k, x0, x1]) => [k, [[x0, DISPLAY.bottom, 0], [x1, DISPLAY.bottom, 0], [x1, DISPLAY.top, 0], [x0, DISPLAY.top, 0]]])));

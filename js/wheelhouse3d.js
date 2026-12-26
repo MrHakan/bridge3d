@@ -2,7 +2,7 @@
    The panes are openings, not tinted quads over the lookout's view. */
 import { createPartBuilder } from './colreg/ship-models.js';
 import { consoleDisplays, DISPLAY } from './console-displays.js';
-import { bridgeGauges } from './bridge-gauges.js';
+import { bridgeGauges, ALARM_MONITOR_SMALL } from './bridge-gauges.js';
 import { cabinUniforms, cabinLit, cabinDepth, roundedBox, KIND } from './cabin-light.js';
 import { fitOut, paintSheet, SHEET, SHARP, SIDE_PANELS } from './cabin-fittings.js';
 
@@ -171,6 +171,8 @@ function consoleDesk(b, screens, w, drop, lite) {
     plate(s * FACE_X, FACE_W + 0.098, 0.019, 0.113, -0.0365, PANEL, DISPLAY.top + 0.0395);
     const side = s > 0 ? SIDE_PANELS.nav : SIDE_PANELS.alarm;
     plate(side, 0.83, 0.45, 0.18, 0.104, TRIM);
+    // To starboard it carries the alarm monitor (js/bridge-gauges.js).
+    if (s < 0) continue;
     plate(side, 0.775, 0.406, 0.02, 0.01, GASKET);
     plate(side, 0.73, 0.37, 0.01, -0.006, PANEL);
     if (lite) continue;
@@ -347,7 +349,7 @@ function yachtHelm(b, screens, w, aft, lite) {
     const px = s * FACE_X * sc;
     b.box((FACE_W + 0.08) * sc, (FACE_H + 0.06) * sc, 0.14 * sc, [px, cy + 0.08 * sc * Math.sin(tilt), cz + 0.08 * sc * Math.cos(tilt)], DARK_TRIM, { rot: [tilt, Math.PI, 0] });
   }
-  // The wheel ahead of the helmsman between the displays; the throttles outboard of the radar.
+  // The wheel ahead of the helmsman between the displays; the throttles outboard of the alarm monitor, clear of its face from the wheel.
   const wx = 0, wy = -0.76, wz = 1.24;
   const rim = new b.THREE.TorusGeometry(0.18, 0.017, 6, 20);
   b.add(rim, { at: [wx, wy, wz], rot: [0.46, 0, 0], color: CHROME });
@@ -360,7 +362,7 @@ function yachtHelm(b, screens, w, aft, lite) {
         CHROME, { rot: [0.46, 0, -a] });
     }
   }
-  const tx = -1.06;
+  const tx = -1.2;
   b.box(0.14, 0.06, 0.18, [tx, -0.70, 1.32], DARK_TRIM);
   for (const dx of [-0.032, 0.032]) {
     b.cyl(0.014, 0.16, 0.014, [tx + dx, -0.62, 1.29], CHROME, { rot: [-0.28, 0, 0] });
@@ -398,12 +400,12 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     consoleDesk(b, instruments.mesh, w, drop, lite);
     if (!lite) fit = fitOut(b, { w, aft, desk: -0.67 - drop });
   }
-  // The overhead repeaters and the console's gyro, telegraph, VHF and poster (js/bridge-gauges.js): the centre unit
+  // The overhead repeaters and the console's gyro, telegraph, VHF, poster and alarm monitor (js/bridge-gauges.js): the centre unit
   // in the console's frame, between and beside its displays, the poster on its front under the rail (or the wheel);
   // the overhead one hung ahead of her eye, square on to it. (The motor yacht's under her low hardtop, on short hangers.)
   instruments.mesh.updateMatrix();
   const foot = yacht ? [-1.09, 1.34] : pilot ? [-0.96, 1.128] : trawler ? [-0.95, 1.306] : [-1.0, 1.205];
-  const gauges = bridgeGauges(THREE, lite, { desk: instruments.mesh.matrix, foot, ...(yacht ? { rod: 0.36 } : {}) });
+  const gauges = bridgeGauges(THREE, lite, { desk: instruments.mesh.matrix, foot, ...(yacht ? { rod: 0.36 } : {}), ...(yacht || pilot || trawler ? { monitor: ALARM_MONITOR_SMALL } : {}) });
   instruments.mesh.add(gauges.centre);
   const hang = yacht ? [0.43, 1.3, 0.62] : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
   gauges.overhead.position.set(0, hang[0], hang[1]);

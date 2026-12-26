@@ -45,6 +45,8 @@ import { vdrRecord, bellBook, utcText } from './vdr.js';
 import { blindRecord, canBlind, BlindError } from './blind.js';
 import { createBlindViewer, readFileJson } from './blind-viewer.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve, depthClass } from './keel.js';
+import { logCounts } from './alarm-log.js';
+import { createAlarmPanel } from './alarm-panel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
 import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalFor, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
@@ -1117,6 +1119,7 @@ function setLayout(name) {
     if (app.layout && allowed.includes(app.layout)) return;
     name = allowed[0];
   }
+  if (fps.focus !== 'alarms') $('#alarms-panel').hidden = true;
   app.layout = name;
   $('#instructor-panel').hidden = name !== 'instructor';
   $('#gmdss-panel').hidden = name !== 'gmdss';
@@ -1190,6 +1193,17 @@ function bindConning() {
   helm.min = String(-RUDDER_MAX);
   helm.max = String(RUDDER_MAX);
   helm.addEventListener('input', () => { const v = Number(helm.value); if (crewGate('helm', v)) app.session?.setHelm(v); });
+  app.alarmPanel = createAlarmPanel($('#alarms-panel'), {
+    feed: () => { const s = app.session; return s ? { alarms: alarmFeed(s), machinery: machineryFeed(s, s.sensors()), engine: s.own.engine, steerMode: s.steering.mode } : null; },
+    onAck: (id) => acknowledge(id),
+    onSilence: () => { app.bam.silence(app.bamClock); readoutClock = 0; },
+    onClose: () => showAlarms(false),
+    // A category A alert is acknowledged where its information is shown (`acknowledge`).
+    elsewhere: (id) => { const a = app.bam.list(app.bamClock).find((x) => x.id === id); return a?.category === 'A' && !shownFor(a) ? (a.source === 'ecdis' ? 'ECDIS' : 'radar or ECDIS') : ''; }
+  });
+  $('#btn-alarm-log').addEventListener('click', () => showAlarms($('#alarms-panel').hidden));
+  // (In the FPS view Esc is the console's: `unfocusConsole`.)
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !fps.focus && !$('#alarms-panel').hidden && !document.querySelector('dialog[open]')) { ev.preventDefault(); showAlarms(false); } });
   $('#c-alerts').addEventListener('click', (ev) => {
     const li = ev.target.closest('[data-alert]');
     if (li) acknowledge(li.dataset.alert);
@@ -1885,7 +1899,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'anchorHeaveUp': anchorOrder('heaveUp'); break;
       case 'ack': acknowledge(); break;
       case 'silence': app.bam.silence(app.bamClock); break;
-      case 'sound': setSound(!soundOn()); paintSound(); break;
+      case 'sound': setSound(!soundOn()); paintSound(); status(soundOn() ? 'Sound on.' : 'Sound off: R turns it on again.'); break;
       case 'talk': if (!ptt(true)) return false; break;
       case 'lamp': if (!lampKey(true)) return false; break;
       case 'cancelTrack': cancelTrack(all); break;
@@ -2014,11 +2028,11 @@ const handset = { up: false, held: false };
 /** The FPS view's state: the display aimed at (the cross when locked, else the pointer), the one in use. */
 // `back`: the look before a display was used, and whether the mouse was locked to it (Esc and Back return there).
 const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false, back: null };
-const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar', vhf: 'VHF' });
+const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar', vhf: 'VHF', alarms: 'Alarm log' });
 /** The panel used in full for a console's display: the VHF's is the GMDSS rack's set, by itself (styles.css). */
 const focusPanel = (which) => $(`#${which === 'vhf' ? 'gmdss' : which}-panel`);
 const AIM_NAMES = Object.freeze({ ecdis: 'ECDIS · click to use', radar: 'Radar · click to use', telegraph: 'Telegraph · click the top half: ahead, the bottom: astern',
-  handset: 'VHF handset · hold to talk', vhf: 'VHF · click to use, wheel: channel', poster: 'Wheelhouse poster · click to read' });
+  handset: 'VHF handset · hold to talk', vhf: 'VHF · click to use, wheel: channel', poster: 'Wheelhouse poster · click to read', alarms: 'Alarm monitor · click for every alarm' });
 /** The telegraph's knock at each detent (js/telegraph-lever.js), the conning panel's handle's and the 3D one's. */
 const tgKnock = createKnock();
 /** The 3D telegraph's handle in the FPS view: one detent a click, more while held (each HOLD_MS); set when let go. */
@@ -2074,6 +2088,7 @@ function focusConsole(which, locked = false) {
   app.view3d?.closeUp?.(which);
   $('#stations').dataset.focus = which;
   if (which === 'vhf') { focusPanel(which).hidden = false; app.dscPanel?.paint(true); }
+  if (which === 'alarms') { focusPanel(which).hidden = false; app.alarmPanel.paint(); }
   placeFocus();
   $('#fps-focus-name').textContent = CONSOLE_NAMES[which];
   $('#fps-focus').hidden = false;
@@ -2089,6 +2104,7 @@ function unfocusConsole({ relock = false } = {}) {
   if (!fps.focus) return;
   const p = focusPanel(fps.focus);
   if (fps.focus === 'vhf') p.hidden = app.layout !== 'gmdss';
+  if (fps.focus === 'alarms') p.hidden = true;
   for (const k of ['left', 'top', 'width', 'height']) p.style.removeProperty(k);
   fps.focus = null;
   delete $('#stations').dataset.focus;
@@ -2143,6 +2159,29 @@ function turnChannel(dir) {
   const n = DSC_CHANNELS.length;
   d.setChannel(DSC_CHANNELS[(DSC_CHANNELS.indexOf(d.channel) + dir + n) % n]);
   app.view3d?.touchGauges?.();
+}
+/**
+ * The alarm log in full (js/alarm-panel.js), open or closed: in the FPS view as the console's alarm monitor used
+ * there, over any other station as a panel by itself.
+ */
+function showAlarms(on) {
+  const panel = $('#alarms-panel');
+  if (on && fpsOn()) { focusConsole('alarms', fpsLocked()); return; }
+  if (!on && fps.focus === 'alarms') { unfocusConsole({ relock: true }); return; }
+  panel.hidden = !on || !app.session;
+  app.alarmPanel.paint();
+}
+/** What the console's alarm monitor and the full log list: the run's journal (js/bam.js). */
+const alarmFeed = (s) => ({ journal: app.bam.journal, rev: app.bam.rev, utc0: s.utc0 });
+/** Her most important alert now, for the radar's strip on the console: `lit` in the flashes of one not acknowledged. */
+function topAlert() {
+  const list = app.lastAlerts ?? [], a = list[0];
+  return a ? { level: a.level, text: a.text, lit: a.flashing && (performance.now() / 500 | 0) % 2 === 0, waiting: logCounts(app.bam.journal).waiting } : null;
+}
+/** Her machinery's state for the alarm monitor. A spoofed fix is not told: the receiver does not know. */
+function machineryFeed(s, sen) {
+  const F = s.faults;
+  return { order: telegraphEntry(sen.telegraph).label, power: F?.power ?? 'main', steering: F?.jam ? 'jam' : F?.steering ? 'failed' : null, gnss: F?.gnss === 'lost' ? 'lost' : 'ok', dr: !!F?.dr };
 }
 /** The console's VHF (js/bridge-gauges.js): its channel and power, what is on the air, and the handset in her hand. */
 function vhfFeed(s) {
@@ -2508,7 +2547,7 @@ function consoleFeed() {
     // The inclinometer reads her own roll, whatever Steady bridge leaves of it in the view.
     roll: h.m.incline * 180 / Math.PI, rollPeriod: h.tr, encounterPeriod: h.te,
     draftFwd: sen.draftFwd, draftAft: sen.draftAft, heel: sen.heel, squat: sen.squat, depthRatio: ratio, depthClass: ratio > 0 ? depthClass(ratio) : '',
-    fog: fogFeed(s), vhf: vhfFeed(s), hull: s.hull,
+    fog: fogFeed(s), vhf: vhfFeed(s), hull: s.hull, alarms: alarmFeed(s), alert: topAlert(), machinery: machineryFeed(s, sen),
     range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
     route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
@@ -3414,7 +3453,7 @@ function shownFor(a) {
   // On a screen: in the page's layout while the page is shown, or in its own window while that
   // is shown; the radar's targets only while it transmits.
   const page = !document.hidden;
-  const on = (name) => (app.panes?.isOut(name) ? app.panes.isOutShown(name) : page && (app.layout === 'bridge' || app.layout === name));
+  const on = (name) => (app.panes?.isOut(name) ? app.panes.isOutShown(name) : page && (app.layout === 'bridge' || app.layout === name || fps.focus === name));
   const ecdis = on('ecdis'), es = app.ecdis.state;
   const radar = on('radar') && !app.radar.state.standby;
   // Targets on the ECDIS only while it shows them (AIS layer on, not CHART ONLY).
@@ -3438,7 +3477,7 @@ function acknowledge(id = null, { at = 'key' } = {}) {
     if (a) status(`Category A alert: acknowledge it at the ${a.source === 'ecdis' ? 'ECDIS' : 'radar or ECDIS'}, where it is shown`);
     return;
   }
-  const done = app.bam.acknowledge(pick.id, app.bamClock);
+  const done = app.bam.acknowledge(pick.id, app.bamClock, app.session?.time);
   readoutClock = 0;
   const s = app.session;
   if (done === 'egc-distress') s?.satc?.ack();
@@ -3687,7 +3726,7 @@ function frame() {
   readoutClock -= dt;
   // The frame the run ends on is read at once: its alerts are the record's last.
   if (s.result && !s.recordClosed && !s.familiarise) readoutClock = 0;
-  const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock) : null;
+  const list = readoutClock <= 0 ? app.bam.update(conditions(s, targets), app.bamClock, s.time) : null;
   if (list) {
     app.sound.update(list);
     if (!s.familiarise && !s.recordClosed) {
@@ -5508,6 +5547,10 @@ function updateConning(s, list) {
     const html = list.slice(0, 5).map((a) => `<li class="al-${a.level}${a.flashing ? ' is-unack' : ''}${a.active ? '' : ' is-rectified'}" data-alert="${esc(a.id)}">${esc(a.text)}</li>`).join('');
     // Rewritten only on change, so unacknowledged alerts keep a steady flash.
     if (app.alertHtml !== html) { box.innerHTML = html; app.alertHtml = html; }
+    // On the bridge itself the console's alarm monitor has them: off the view's corner while it is there to look at.
+    const host = $('#stations'), monitored = String(!!app.view3d?.consoleShown);
+    if (host.dataset.monitored !== monitored) host.dataset.monitored = monitored;
+    app.alarmPanel.paint();
   }
   const p = s.scenario.progress?.(s.own);
   if (p !== undefined) $('#progress').value = p;
@@ -6068,10 +6111,14 @@ function watchFx(gap) {
   $('#fx-offer').hidden = false;
 }
 
+/** The status line. `data-fresh`: a new one, which the FPS view shows for as long as it takes to read (styles.css). */
 function status(text, kind = 'info') {
   const el = $('#status');
   el.textContent = text;
   el.dataset.kind = kind;
+  el.dataset.fresh = 'true';
+  clearTimeout(app.statusTimer);
+  app.statusTimer = setTimeout(() => { el.dataset.fresh = 'false'; }, Math.min(10000, 3500 + 45 * text.length));
 }
 
 /* ── Service worker ───────────────────────────────────────────────────── */
