@@ -1454,11 +1454,12 @@ try {
     await page.fill('#radar-panel [name="piBearing"]', '90');
     await page.click('#radar-panel [data-radar="piset"]');
     // A click on a point 1 NM south and 0.4 NM east of her, found and clicked in one go (the PPI's size
-    // can still be settling after the set row came up).
+    // can still be settling after the set row came up). A MouseEvent drops the fraction of a pixel, and one is
+    // some 75 m on this PPI: the click goes to the nearest whole one, at most half a pixel off.
     const set = await page.evaluate(() => {
       const own = bridge3d.session.own, canvas = document.querySelector('#radar-canvas');
       const [x, y] = bridge3d.radar.screenOf(own.e + 0.4 * 1852, own.n - 1852, own), rect = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent('click', { clientX: Math.round(rect.left + x), clientY: Math.round(rect.top + y), bubbles: true }));
       return { pi: bridge3d.radar.state.pi, ebl: bridge3d.radar.state.ebl.bearing };
     });
     // On 090° a point 1 NM south of her is 1 NM to starboard (to a pixel's worth).
@@ -1483,7 +1484,7 @@ try {
       const click = (rel, nm) => {
         const b = (own.heading + rel) * Math.PI / 180;
         const [x, y] = bridge3d.radar.screenOf(own.e + Math.sin(b) * nm * 1852, own.n + Math.cos(b) * nm * 1852, own);
-        canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('click', { clientX: Math.round(rect.left + x), clientY: Math.round(rect.top + y), bubbles: true }));
       };
       click(-30, 0.5); click(30, 1.2);
       return { z: bridge3d.session.tt.zones[1], set: bridge3d.radar.state.az.set, ebl: bridge3d.radar.state.ebl.bearing };
@@ -1509,7 +1510,8 @@ try {
     assert.deepEqual(await page.evaluate(() => [bridge3d.radar.state.trails, bridge3d.radar.state.trailMode]), [0, 'T']);
     // The data column: the radar's settings, own ship's sensors and position, the cursor.
     const rout = (k) => page.textContent(`#radar-panel [data-rout="${k}"]`);
-    await page.waitForFunction(() => document.querySelector('#radar-panel [data-rout="range"]').textContent === '6 NM', null, { timeout: T(5000) });
+    // It is painted a few times a second: wait for what the last click changed.
+    await page.waitForFunction(() => ['range', 'trails'].map((k) => document.querySelector(`#radar-panel [data-rout="${k}"]`).textContent).join() === '6 NM,OFF', null, { timeout: T(5000) });
     assert.deepEqual([await rout('pulse'), await rout('mode'), await rout('trails'), await rout('tx')], ['MP', 'N UP RM', 'OFF', 'TX']);
     assert.match(await rout('hdg'), /^\d{3}\.\d°$/);
     assert.match(await rout('lat'), /^\d{2}°\d{2}\.\d{3}'[NS]$/);
