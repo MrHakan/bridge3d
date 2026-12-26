@@ -561,6 +561,8 @@ try {
     // Orders go by the keys, and the instruments are fed what the panel would show.
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('f');
+    // (The programme is set once the key rests.)
+    await page.waitForFunction(() => bridge3d.session.fog.programme === 'way', null, { timeout: T(5000) });
     const fed = await page.evaluate(() => { const f = bridge3d.consoleFeed(), s = bridge3d.session.sensors(); return { helm: f.helm, fog: f.fog.programme, next: Number.isFinite(f.fog.next), sog: Math.abs(f.sog - s.sog) < 0.2, order: f.engineOrder === s.engineOrder, roll: Number.isFinite(f.roll) && Math.abs(f.roll) < 40, draught: f.draftAft === s.draftAft }; });
     assert.deepEqual(fed, { helm: 5, fog: 'way', next: true, sog: true, order: true, roll: true, draught: true });
     await page.keyboard.press('0');
