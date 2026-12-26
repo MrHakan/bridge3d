@@ -50,6 +50,7 @@ export const ACTIONS = Object.freeze([
   { id: 'layoutEcdis', group: 'Simulation', label: 'ECDIS layout', keys: ['2'] },
   { id: 'layoutRadar', group: 'Simulation', label: 'Radar layout', keys: ['3'] },
   { id: 'layoutWindow', group: 'Simulation', label: 'Window layout', keys: ['4'] },
+  { id: 'conningPanel', group: 'Simulation', label: 'FPS view: the conning panel under it, shown or folded away', keys: ['0'] },
   { id: 'layoutInstructor', group: 'Simulation', label: 'Instructor station (the host of a multiplayer exercise)', keys: ['5'] },
   { id: 'layoutGmdss', group: 'Simulation', label: 'GMDSS station: Inmarsat-C, NAVTEX and VHF DSC', keys: ['6'] },
   { id: 'help', group: 'Simulation', label: 'Keys and controls', keys: ['F1', '?'] },

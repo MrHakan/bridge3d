@@ -65,7 +65,14 @@ click on it steps up to the console and opens that display's own panel over
 the view, every control working; Esc or *Back* steps back to where you were looking, the mouse locked
 again if it was. Overhead hang the repeaters: rate of turn (full scale 30°/min on ships of 150 m and
 more, 60 down to 50 m, 120 below), rudder angle with the helm order marked, the echo sounder (depth,
-under-keel clearance and its trace) and the wind as she feels it, an arrow round a ship. On the
+under-keel clearance and its trace) and the wind as she feels it, an arrow round a ship. On a wing to
+port are the fog signal controller (the programme, the time to the next signal, the whistle's lamp) with
+the sound reception system's eight sectors, and the speed log (over the ground and through the water)
+above the engine's order and output; on a wing to starboard the inclinometer (her roll, the largest to
+either side in the last minute, the roll and encounter periods) and the draught gauge with heel, squat
+and h/T. With all of it on the bridge, the conning panel is folded away in **FPS** where there is a
+mouse and a wide window: only the passage, the alerts and the status line stay in a corner. **0** or
+**Panel** brings it back, and the choice is kept (`&conning=shown` or `folded` for one visit). On the
 console between the two displays are the gyro repeater (the heading, the autopilot's set course
 marked) and the engine telegraph: aim at it and click the top half for one order ahead, the bottom
 half for astern, or hold to go on through the detents, rung when you let go. In the bridge layout the

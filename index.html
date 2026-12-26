@@ -62,7 +62,7 @@
 <body>
   <div id="boot" role="status" aria-live="polite">
     <div class="boot-box">
-      <div class="boot-head"><span>Bridge simulator</span><span>v0.95.0</span></div>
+      <div class="boot-head"><span>Bridge simulator</span><span>v0.96.0</span></div>
       <div class="boot-body">
         <p class="boot-name">Bridge 3D</p>
         <div class="boot-bar" id="boot-bar" data-busy="1" aria-hidden="true"></div>
@@ -85,7 +85,7 @@
     }
   </script>
   <header class="appbar">
-    <h1 class="brand">Bridge 3D <span class="version">v0.95.0</span></h1>
+    <h1 class="brand">Bridge 3D <span class="version">v0.96.0</span></h1>
     <div class="voyage">
       <span id="area-name">—</span>
       <span class="dot" aria-hidden="true">·</span>
@@ -168,6 +168,7 @@
         <button type="button" data-look="ecdis" title="Close up on the console's ECDIS">ECDIS</button>
         <button type="button" data-look="radar" title="Close up on the console's radar">Radar</button>
         <button type="button" data-look="poster" title="Wheelhouse poster: her manoeuvring characteristics">Poster</button>
+        <button type="button" id="btn-conning" aria-controls="conning" aria-pressed="true" title="The conning panel under the view (0): the bridge's own instruments show its readings">Panel</button>
         <output id="look-brg" class="look-brg" title="True bearing of the view's centre; T takes it as a bearing">BRG —</output>
       </div>
       <div id="bearing-mark" class="bearing-mark" aria-hidden="true"></div>

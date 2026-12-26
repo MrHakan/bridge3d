@@ -5,6 +5,7 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { CABIN_DEPTH, cabinDepth, cabinDepthShader } from '../js/cabin-light.js';
 import { paintSheet, SHEET } from '../js/cabin-fittings.js';
 import { buildWheelhouse } from '../js/wheelhouse3d.js';
+import { bridgeGauges } from '../js/bridge-gauges.js';
 import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
 import { OWN_SHIPS } from '../js/fleet.js';
 
@@ -73,5 +74,54 @@ test('a merchant wheelhouse: its fittings within it, two draw calls more in Full
       full.dispose();
       lite.dispose();
     }
+  } finally { globalThis.document = was; }
+});
+
+test('the overhead repeaters: two draw calls in every wheelhouse, every face towards the eye, hung within the cabin and over the sightline', () => {
+  const was = globalThis.document;
+  globalThis.document = canvasShim().document;
+  try {
+    for (const id of ['container', 'coaster', 'tug', 'pilot', 'trawler', 'motorboat']) for (const lite of [false, true]) {
+      const spec = makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id]?.L, B: OWN_SHIPS[id]?.B });
+      const house = buildWheelhouse(THREE, spec, [0, 20, 0], lite), face = house.group.getObjectByName('overhead-face');
+      assert.ok(face, id);
+      const meshes = [];
+      face.parent.traverse((o) => { if (o.isMesh) meshes.push(o); });
+      assert.equal(meshes.length, 2, `${id}: its cases and its faces`);
+      face.parent.updateWorldMatrix(true, true);
+      house.group.updateWorldMatrix(true, true);
+      const eye = house.group.getWorldPosition(new THREE.Vector3()), P = face.geometry.attributes.position, tri = new THREE.Triangle(), n = new THREE.Vector3(), mid = new THREE.Vector3();
+      assert.equal(P.count, 18, 'the middle and a wing either side');
+      for (let i = 0; i < P.count; i += 3) {
+        for (const [j, k] of ['a', 'b', 'c'].entries()) {
+          tri[k].fromBufferAttribute(P, i + j).applyMatrix4(face.matrixWorld);
+          assert.ok(Math.abs(tri[k].x - eye.x) < house.glass.halfW, `${id}: within her sides`);
+          assert.ok(tri[k].y > eye.y + 0.1, `${id}: over the sightline`);
+        }
+        tri.getNormal(n);
+        assert.ok(n.dot(tri.getMidpoint(mid).sub(eye)) < 0, `${id}: face ${i / 6 | 0} looks at the eye`);
+      }
+      house.dispose();
+    }
+  } finally { globalThis.document = was; }
+});
+
+test('the repeaters paint what they are fed, and with nothing fed yet', () => {
+  const was = globalThis.document, words = [];
+  const { c, document } = canvasShim();
+  c.fillText = (s, x, y) => { assert.ok(Number.isFinite(x) && Number.isFinite(y), s); words.push(s); };
+  globalThis.document = document;
+  try {
+    const gauges = bridgeGauges(THREE, false), ship = { heading: 5 };
+    const paint = (feed) => { words.length = 0; gauges.touch(); gauges.update(0, ship, 0, feed && (() => feed)); return words.join(' | '); };
+    assert.match(paint(null), /NOTHING/);
+    const feed = { hdg: 5, rot: 3, rotFs: 30, rudder: 8, rudderMax: 35, helm: 10, tiller: 0, steerMode: 'hand', setHeading: 5, depth: 31, ukc: 20, windFrom: 90, windKn: 10, cog: 5, sog: 11.9, stw: 13, telegraph: 3, pending: null,
+      engine: 0.5, engineOrder: 0.62, roll: -2.44, rollPeriod: 15.2, encounterPeriod: Infinity, draftFwd: 9.9, draftAft: 10.1, heel: 0.1, squat: 0.4, depthRatio: 3.14, depthClass: 'deep', time: 1,
+      fog: { programme: 'way', marks: '▬', next: 92.3, sounding: true, sectors: [true, false, false, false, false, false, false, false], heard: { side: 'Fwd of stbd beam', marks: '▬', age: 8 } } };
+    const shown = paint(feed);
+    for (const s of ['ORDER 10 S', '11.9', '13.0', 'ORD 62%', 'OUT 50%', '2.4° P', 'ROLL 15.2s', 'ENC ∞s', '10.1', '9.9', '0.40', '3.14 DEEP', 'NEXT 93s', 'FWD OF', 'STBD BEAM', '8s AGO']) assert.ok(shown.includes(s), `${s} in ${shown}`);
+    assert.match(paint({ ...feed, steerMode: 'auto', setHeading: 42 }), /AUTO 042°/);
+    assert.match(paint({ ...feed, steerMode: 'nfu', tiller: -1 }), /NFU ◀/);
+    gauges.dispose?.();
   } finally { globalThis.document = was; }
 });

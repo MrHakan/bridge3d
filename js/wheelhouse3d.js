@@ -385,15 +385,13 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   const instruments = consoleDisplays(THREE, lite);
   // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js): the centre unit in the
   // console's frame, between its displays; the overhead one hung ahead of her eye, square on to it.
-  const gauges = bridgeGauges(THREE, lite);
+  // (The motor yacht's under her low hardtop, on short hangers.)
+  const gauges = bridgeGauges(THREE, lite, yacht ? { rod: 0.36 } : {});
   instruments.mesh.add(gauges.centre);
-  const hang = yacht ? null : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
-  if (hang) {
-    const [y, z, s] = hang;
-    gauges.overhead.position.set(0, y, z);
-    gauges.overhead.rotation.set(Math.atan2(y, z), Math.PI, 0, 'YXZ');
-    gauges.overhead.scale.setScalar(s);
-  }
+  const hang = yacht ? [0.43, 1.3, 0.62] : pilot ? [0.44, 1.42, 0.82] : trawler ? [0.48, 1.62, 0.92] : [0.5, 1.74, 1];
+  gauges.overhead.position.set(0, hang[0], hang[1]);
+  gauges.overhead.rotation.set(Math.atan2(hang[0], hang[1]), Math.PI, 0, 'YXZ');
+  gauges.overhead.scale.setScalar(hang[2]);
   // The forward windows' pane (metres in the cabin; +z ahead): where rain and wipers show (js/weather3d.js).
   let glass, fit = null;
   if (yacht) {
@@ -447,8 +445,7 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
   // The repeaters' casings in the cabin's light, each where it hangs.
   const cases = [];
   if (!lite) {
-    if (hang) group.add(gauges.overhead);
-    group.add(instruments.mesh);
+    group.add(gauges.overhead, instruments.mesh);
     const home = group.position.clone();
     group.position.set(0, 0, 0);
     group.updateMatrixWorld(true);
@@ -474,7 +471,7 @@ export function buildWheelhouse(THREE, spec, eye, lite, chart = null) {
     glow.name = 'cabin-lamps';
     group.add(mesh, glow);
   }
-  if (hang) group.add(gauges.overhead);
+  group.add(gauges.overhead);
   const props = [], toCabin = new THREE.Matrix4();
   return {
     group,
