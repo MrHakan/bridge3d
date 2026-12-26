@@ -7,6 +7,7 @@
    permanent warning beneath. The chart engine is chart/render.js.
    ========================================================================== */
 
+import { dragSurface, wheelSteps, wheelTurn } from './drag.js';
 import { createChartRenderer, rangesFor, scaleForRange, scaleRatio, COMPILATION_SCALE } from './chart/render.js';
 import { chart1Catalogue } from './chart/chart1.js';
 import { cycloneMarks } from './chart/cyclone.js';
@@ -952,8 +953,9 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     syncForm();
   });
 
-  /* Chart interaction: drag to pan, wheel to change range, click to pick. */
+  /* Chart interaction: drag to pan, wheel or two fingers to change range, click to pick (js/drag.js). */
   let drag = null;
+  const steps = wheelSteps();
   /** Index of the waypoint under (x, y) on the canvas, or -1. */
   function waypointAt(x, y) {
     const wps = st.plan.route?.waypoints ?? [];
@@ -965,35 +967,38 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     });
     return best;
   }
-  canvas.addEventListener('pointerdown', (ev) => {
-    canvas.focus();
-    const r = canvas.getBoundingClientRect();
-    const wp = st.plan.editing ? waypointAt(ev.clientX - r.left, ev.clientY - r.top) : -1;
-    if (wp >= 0) { st.plan.selected = wp; paintPlan(); }
-    drag = { x: ev.clientX, y: ev.clientY, ce: st.view.ce, cn: st.view.cn, moved: false, wp };
-    canvas.setPointerCapture(ev.pointerId);
-  });
   canvas.addEventListener('pointermove', (ev) => {
     const r = canvas.getBoundingClientRect();
     st.cursor = [ev.clientX - r.left, ev.clientY - r.top];
-    if (!drag) return;
-    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    drag.moved = true;
-    if (drag.wp >= 0) {
-      const [e, n] = renderer.toWorld(st.view, ...st.cursor);
-      editWaypoints((wps) => { wps[drag.wp].e = e; wps[drag.wp].n = n; });
-      return;
-    }
-    st.follow = false;
-    const c = Math.cos(st.view.rot * Math.PI / 180), s = Math.sin(st.view.rot * Math.PI / 180);
-    const X = -dx * st.view.scale, Y = dy * st.view.scale;
-    st.view.ce = drag.ce + X * c + Y * s;
-    st.view.cn = drag.cn - X * s + Y * c;
-    syncForm();
   });
-  canvas.addEventListener('pointerup', (ev) => {
-    if (drag && !drag.moved && st.sar.picking && session) {
+  dragSurface(canvas, {
+    start(x, y, again) {
+      if (!again) canvas.focus();
+      const r = canvas.getBoundingClientRect();
+      const wp = !again && st.plan.editing ? waypointAt(x - r.left, y - r.top) : -1;
+      if (wp >= 0) { st.plan.selected = wp; paintPlan(); }
+      drag = { ce: st.view.ce, cn: st.view.cn, wp };
+    },
+    move(dx, dy, x, y) {
+      if (drag.wp >= 0) {
+        const r = canvas.getBoundingClientRect();
+        const [e, n] = renderer.toWorld(st.view, x - r.left, y - r.top);
+        editWaypoints((wps) => { wps[drag.wp].e = e; wps[drag.wp].n = n; });
+        return;
+      }
+      st.follow = false;
+      const c = Math.cos(st.view.rot * Math.PI / 180), s = Math.sin(st.view.rot * Math.PI / 180);
+      const X = -dx * st.view.scale, Y = dy * st.view.scale;
+      st.view.ce = drag.ce + X * c + Y * s;
+      st.view.cn = drag.cn - X * s + Y * c;
+      syncForm();
+    },
+    pinch(dir) { if (dir > 0) actions.zoomOut(); else actions.zoomIn(); syncForm(); },
+    end({ click, x, y }) { if (click) chartClick({ clientX: x, clientY: y }); drag = null; }
+  });
+  /** A click on the chart: what is armed (SAR, an object tool, the plan, a fix) takes it, else a target or the pick report. */
+  function chartClick(ev) {
+    if (drag && st.sar.picking && session) {
       // The last known position, clicked on the chart.
       const r = canvas.getBoundingClientRect();
       const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
@@ -1003,7 +1008,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       drag = null;
       return;
     }
-    if (drag && !drag.moved && st.objects.tool) {
+    if (drag && st.objects.tool) {
       const r = canvas.getBoundingClientRect();
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
       const [e, n] = renderer.toWorld(st.view, x, y);
@@ -1011,7 +1016,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       drag = null;
       return;
     }
-    if (drag && !drag.moved && st.plan.editing && (st.plan.route || session?.own)) {
+    if (drag && st.plan.editing && (st.plan.route || session?.own)) {
       // A click on open chart inserts a waypoint after the selected one.
       if (drag.wp < 0 && !st.plan.route) {
         // No plan yet (an area with no lane to plan along): the first click starts one from own ship.
@@ -1033,7 +1038,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
         st.plan.selected = at;
         paintPlan();
       }
-    } else if (drag && !drag.moved && st.fixArmed && session?.faults) {
+    } else if (drag && st.fixArmed && session?.faults) {
       // A plotted fix: she is there; dead reckoning goes on from it.
       const r = canvas.getBoundingClientRect();
       const [e, n] = renderer.toWorld(st.view, ev.clientX - r.left, ev.clientY - r.top);
@@ -1042,7 +1047,7 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       st.fixArmed = false;
       paintSource();
       onFix?.(e, n);
-    } else if (drag && !drag.moved) {
+    } else if (drag) {
       const r = canvas.getBoundingClientRect();
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
       // A click on a target selects it for the target data; anywhere else gives the pick report.
@@ -1052,15 +1057,16 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       showPick(items);
       onPick?.(items);
     }
-    drag = null;
-  });
+  }
   canvas.addEventListener('pointerleave', () => { st.cursor = null; });
   canvas.addEventListener('wheel', (ev) => {
     ev.preventDefault();
-    const dir = Math.sign(ev.deltaY);
+    const dir = Math.sign(wheelTurn(ev));
+    if (!dir) return;
     if (ev.shiftKey) { st.vrm.on = true; st.vrm.range = Math.max(20, st.vrm.range * (dir > 0 ? 1.06 : 1 / 1.06)); syncForm(); return; }
     if (ev.altKey) { st.ebl.on = true; st.ebl.bearing = norm360(st.ebl.bearing + dir); syncForm(); return; }
-    if (dir > 0) actions.zoomOut(); else if (dir < 0) actions.zoomIn();
+    const step = steps(ev);
+    if (step > 0) actions.zoomOut(); else if (step < 0) actions.zoomIn();
   }, { passive: false });
   canvas.addEventListener('keydown', (ev) => {
     if (st.objects.tool && (ev.key === 'Enter' || ev.key === 'Escape')) {

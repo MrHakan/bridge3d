@@ -9,7 +9,8 @@
    · on the console, between the ECDIS and the radar: the gyro repeater and the engine
      telegraph, the order she has rung (or the one she is pulling it to) and what the
      engine gives; outboard of the ECDIS the VHF set, its handset off the hook while she
-     talks; under the console's rail the wheelhouse poster, with her own trials' figures.
+     talks; under the console's rail the wheelhouse poster, with her own trials' figures; outboard of
+     the radar the alarm monitor, her machinery's state over the last sixteen alarms.
 
    What they show is what SOLAS V/19 has a ship carry (rudder, propulsion, rate of turn, speed and
    distance, echo sounder, heading, sound reception) and the inclinometer of MSC.363(92): the
@@ -23,6 +24,7 @@ import { TELEGRAPH, RUDDER_MAX } from './colreg/sim-core.js';
 import { PALETTE } from './console-displays.js';
 import { PROGRAMMES, PROGRAMME_ORDER } from './fog.js';
 import { posterOf } from './poster.js';
+import { LOG_ROWS, STATE_TEXT, alarmSystem, clip, isOn, isWaiting, logCounts, machineryTiles, utcClock } from './alarm-log.js';
 
 /** Where the centre unit's two faces are, in the console's frame (as js/console-displays.js DISPLAY; -x to port). */
 export const CENTRE_FACES = Object.freeze({
@@ -34,10 +36,16 @@ export const CENTRE_FACES = Object.freeze({
  * On a merchant's console the navigation lights' panel is next outboard (js/cabin-fittings.js).
  */
 export const VHF_FACE = Object.freeze({ x0: -1.93, x1: -1.51, y0: -0.17, y1: 0.11, z: 0.03, hook: 0.13 });
+/**
+ * The alarm monitor, outboard of the radar in the same frame: its near edge, size and turn towards her (rad). A small
+ * craft's console has room for a narrow one.
+ */
+export const ALARM_MONITOR = Object.freeze({ x: 1.62, y: -0.025, z: 0.06, w: 0.74, h: 0.38, toe: 0.36 });
+export const ALARM_MONITOR_SMALL = Object.freeze({ x: 1.53, y: -0.01, z: 0.05, w: 0.36, h: 0.34, toe: 0.4 });
 /** The wheelhouse poster's board (m, times the console's scale), its foot out towards her (rad from upright). */
 export const POSTER_BOARD = Object.freeze({ w: 0.56, h: 0.35, lean: 0.5 });
 /** Where they are on the centre unit's canvas (px: x, y, width, height), beside the gyro and the telegraph. */
-const VHF_AT = [0, 256, 384, 256], POSTER_AT = [512, 0, 512, 320], HANDSET_AT = [400, 272];
+const MID_H = 1024, VHF_AT = [0, 256, 384, 256], POSTER_AT = [512, 0, 512, 320], HANDSET_AT = [400, 272], ALARMS_AT = [0, 512, 1024, 512];
 /** The overhead unit's face (m): four 0.34 m repeaters side by side, and two on a wing either side, toed in to her (rad). */
 export const OVERHEAD = Object.freeze({ w: 1.36, h: 0.34, wing: 0.68, gap: 0.035, toe: 0.49 });
 
@@ -122,9 +130,9 @@ export function createSoundings() {
  * @param {boolean} lite half the textures and half the repaint rate
  * @param {{rod?: number, desk?: object, foot?: number[]}} o rod: how long the overhead unit's hangers are (m, before
  *   its scale); desk: the console's matrix in the cabin; foot: where the poster's top edge is on the console's front
- *   there, [y, z]
+ *   there, [y, z]; monitor: the alarm monitor's place (ALARM_MONITOR)
  */
-export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(), foot = [-1, 1.2] } = {}) {
+export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(), foot = [-1, 1.2], monitor = ALARM_MONITOR } = {}) {
   const base = lite ? 0.5 : 1;
   function surface(w, h) {
     const canvas = document.createElement('canvas');
@@ -138,8 +146,9 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
     return { canvas, c, map, material: new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false }) };
   }
   // Overhead, 256 px each: ROT, RUDDER, DEPTH, WIND; under them on the canvas the wings' FOG SIGNAL and SPEED
-  // (port), ROLL and DRAUGHT (starboard). Centre: GYRO and TELEGRAPH, under them the VHF, beside them the poster.
-  const top = surface(1024, 512), mid = surface(1024, 512);
+  // (port), ROLL and DRAUGHT (starboard). Centre: GYRO and TELEGRAPH, under them the VHF, beside them the poster; the alarm
+  // monitor on the lower half.
+  const top = surface(1024, 512), mid = surface(1024, MID_H);
   const casing = new THREE.MeshBasicMaterial({ color: 0x424f56, toneMapped: false, fog: false });
   const CASE = new THREE.Color(0x424f56), NIGHT = new THREE.Color(0x242838), DAY = new THREE.Color(0xf7fcff), tint = new THREE.Color();
   const geometries = [];
@@ -194,6 +203,14 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
   // One mesh for the cases, one for the faces: the VHF and the poster cost no draw call of their own.
   part(T.x1 - G.x0 + 0.06, G.y1 - G.y0 + 0.05, 0.16, (G.x0 + T.x1) / 2, (G.y0 + G.y1) / 2, -0.092);
   part(V.x1 - V.x0 + 0.024, V.y1 - V.y0 + 0.08, 0.16, (V.x0 + V.x1) / 2, (V.y0 + V.y1) / 2 - 0.028, V.z - 0.082);
+  // The alarm monitor on its foot, turned to her.
+  const M = monitor, mx = Math.cos(M.toe), mz = Math.sin(M.toe), alarmsAt = [ALARMS_AT[0], ALARMS_AT[1], Math.min(ALARMS_AT[2], Math.round(ALARMS_AT[3] * M.w / M.h)), ALARMS_AT[3]];
+  {
+    const x = M.x + M.w / 2 * mx, z = M.z + M.w / 2 * mz;
+    part(M.w + 0.04, M.h + 0.04, 0.05, x + 0.027 * mz, M.y, z - 0.027 * mx, -M.toe);
+    // Its foot ends short of the turned back of it.
+    part(M.w * 0.3, M.h * 0.5, z - 0.06, x, M.y, z / 2 - 0.06);
+  }
   /** A face's corners in the console's frame, from its foot to port round to its top to port. */
   const corners = ({ x0, x1, y0, y1 }, z = 0) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
   // The poster: from the cabin's frame, where the console's front is, into the console's.
@@ -210,12 +227,13 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
     telegraph: corners(T),
     handset: corners({ ...V, x1: V.x0 + V.hook }, V.z),
     vhf: corners({ ...V, x0: V.x0 + V.hook }, V.z),
-    poster: corners(reach).map((p) => new THREE.Vector3(...p).applyMatrix4(board).toArray())
+    poster: corners(reach).map((p) => new THREE.Vector3(...p).applyMatrix4(board).toArray()),
+    alarms: [[0, -1], [1, -1], [1, 1], [0, 1]].map(([e, u]) => [M.x + e * M.w * mx, M.y + u * M.h / 2, M.z + e * M.w * mz])
   });
   const cpos = [], cuv = [], cidx = [];
   /** A face showing `[x, y, w, h]` of the canvas. */
   const show = ([bl, br, tr, tl], [x, y, w, h]) => {
-    const k = cpos.length / 3, u0 = x / 1024, u1 = (x + w) / 1024, v0 = 1 - (y + h) / 512, v1 = 1 - y / 512;
+    const k = cpos.length / 3, u0 = x / 1024, u1 = (x + w) / 1024, v0 = 1 - (y + h) / MID_H, v1 = 1 - y / MID_H;
     cpos.push(...tl, ...bl, ...tr, ...br);
     cuv.push(u0, v1, u0, v0, u1, v1, u1, v0);
     cidx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
@@ -224,6 +242,7 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
   show(used.telegraph, [256, 0, 256, 256]);
   show(corners(V, V.z), VHF_AT);
   show(used.poster, POSTER_AT);
+  show(used.alarms, alarmsAt);
   // The handset, solid: its sides are flat patches of the same canvas (its front, its top, its flanks).
   const lifted = { from: cpos.length / 3, on: false };
   const block = (x, y, z, w, h, d) => {
@@ -541,7 +560,7 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
     soundings.add(f?.time ?? time, depth);
     peaks.add(f?.time ?? time, f?.roll ?? 0);
     if (turn === 0 || all) paintOverhead(P, f, ship, hdg, depth);
-    if (turn === 1 || all) paintCentre(P, f, ship, hdg);
+    if (turn === 1 || all) paintCentre(P, f, ship, hdg, time);
     if (turn === 2 || all) paintWings(P, f);
     all = false;
   }
@@ -659,18 +678,58 @@ export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(
     });
   }
 
-  function paintCentre(P, f, ship, hdg) {
+  let logged = '';
+  /** The alarm monitor: her machinery's state, then the last LOG_ROWS alarms, the newest on top; one not acknowledged flashes. */
+  function alarms(P, f, time) {
+    const night = P === PALETTE.night, a = f?.alarms ?? null, tiles = machineryTiles(f);
+    const n = logCounts(a?.journal ?? []), lit = n.waiting > 0 && Math.floor(time * 2) % 2 === 0, clock = a ? utcClock(a.utc0, f.time) : '';
+    const key = `${night}|${a?.rev}|${lit}|${clock}|${tiles}`;
+    if (key === logged) return;
+    logged = key;
+    const tones = night ? { alarm: '#a5382d', warning: '#94611f', caution: '#7d6d26', ok: '#2f7048' } : { alarm: '#ff5a48', warning: '#ffa23a', caution: P.caution, ok: '#3fd07a' };
+    within(alarmsAt, (w, h) => {
+      const wide = w > 800, ch = 10.84;
+      c.fillStyle = P.glass; c.fillRect(0, 0, w, h);
+      c.fillStyle = P.head; c.fillRect(0, 0, w, 36);
+      text(12, 26, wide ? 'ALARM MONITOR' : 'ALARMS', 21, P.label);
+      text(w - 12, 26, wide && clock ? `${clock} UTC` : clock.slice(0, 5), 19, P.unit, 'right', 'normal');
+      text(wide ? 330 : 128, 26, `ON ${n.on}`, 21, n.on ? P.value : P.unit);
+      text(wide ? 450 : 216, 26, `UNACK ${n.waiting}`, 21, n.waiting ? tones.alarm : P.unit);
+      const shown = wide ? tiles : tiles.filter(([t]) => t === 'MAIN ENGINE' || t === 'POWER' || t === 'STEERING'), tw = w / (shown.length || 1);
+      shown.forEach(([title, value, tone], i) => {
+        c.fillStyle = P.box; c.fillRect(i * tw + 2, 40, tw - 4, 46);
+        c.fillStyle = tone === 'bad' ? tones.alarm : tone === 'ok' ? tones.ok : P.unit; c.fillRect(i * tw + 2, 40, 6, 46);
+        text(i * tw + 16, 56, title, 14, P.label, 'left', 'normal');
+        text(i * tw + 16, 78, clip(value, Math.floor((tw - 22) / 11)), 18, tone === 'bad' ? tones.alarm : P.value);
+      });
+      const rows = a?.journal.slice(0, LOG_ROWS) ?? [], tx = wide ? 226 : 78, ends = wide ? 9 : 1;
+      rows.forEach((e, i) => {
+        const y = 92 + i * 26, tone = tones[e.level], flash = lit && isWaiting(e);
+        c.fillStyle = flash ? tone : i % 2 ? P.chassis : P.glass; c.fillRect(0, y, w, 26);
+        c.fillStyle = isOn(e) || isWaiting(e) ? tone : P.line; c.fillRect(0, y + 1, 8, 24);
+        const ink = flash ? P.glass : isOn(e) ? tone : P.unit, say = (x, str, align) => text(x, y + 19, str, 18, ink, align, isWaiting(e) ? 'bold' : 'normal');
+        say(16, wide ? utcClock(a.utc0, e.raised) : utcClock(a.utc0, e.raised).slice(0, 5));
+        if (wide) say(118, alarmSystem(e.id));
+        say(tx, clip(e.text, Math.floor((w - tx - 18 - ends * ch) / ch)));
+        say(w - 10, wide ? STATE_TEXT[e.state] : STATE_TEXT[e.state][0], 'right');
+      });
+      if (!rows.length) text(w / 2, 310, a ? 'NO ALARMS' : 'NO DATA', 24, P.unit, 'center', 'normal');
+    });
+  }
+
+  function paintCentre(P, f, ship, hdg, time) {
     c = mid.c;
     gyro(P, 0, hdg, f?.steerMode ?? 'hand', f?.setHeading);
     telegraph(P, 256, f?.telegraph ?? ship.telegraph ?? 0, f?.pending ?? null, f?.engine ?? 0);
     vhf(P, f?.vhf ?? null);
     poster(P, ship.spec ?? null, f);
+    alarms(P, f, time);
     mid.map.needsUpdate = true;
   }
 
   return {
     overhead, centre, update,
-    /** The corners of what a click uses here (the console's frame): telegraph, handset, vhf, poster. */
+    /** The corners of what a click uses here (the console's frame): telegraph, handset, vhf, poster, alarms. */
     corners: used,
     /** The casings' paint: tinted with the light here (Lite), or put in the cabin's own by js/wheelhouse3d.js. */
     casing,

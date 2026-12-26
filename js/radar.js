@@ -28,6 +28,14 @@ export const PRESENTATIONS = Object.freeze(['H UP', 'N UP', 'C UP']);
 // picture does not show steps at the rim of a full-screen PPI.
 export const BINS = 2048;
 export const CELLS = 512;
+/**
+ * Off-centred, own ship stands at most this share of the PPI's radius from its centre (IMO MSC.192(79):
+ * at least 50 %, not more than 75 %); let go within `OFF_SNAP` of the centre she goes back to it.
+ */
+export const OFF_MAX = 2 / 3;
+const OFF_SNAP = 0.05;
+/** Range cells of the longest ray an off-centred picture needs, at the range scale's own cell size. */
+const LONG_CELLS = Math.ceil(CELLS * (1 + OFF_MAX)) + 2;
 const RPM = 24;
 const BEAM_DEG = 1.2;
 /**
@@ -50,7 +58,7 @@ export const TRAIL_GUIDE = Object.freeze({ minutes: Object.freeze([0, 1, 3, 6]),
 /** The trails' grid, at most this many cells a side (a high pixel ratio's PPI shares cells). */
 const TRAIL_CELLS = 1024;
 const TRAIL_OFFSET = 2 ** 24;
-const SHADOW = new Float32Array(CELLS);   // per ray: highest land elevation angle before each cell
+const SHADOW = new Float32Array(LONG_CELLS);   // per ray: highest land elevation angle before each cell
 /**
  * Rain clutter, the exercise's training model (not a propagation model): in heavy rain a cell next to the
  * ship shows a speckle with chance up to `clutter`, falling off over `reachM`; the rain control (FTC) at
@@ -103,7 +111,7 @@ const HULL_X = Float64Array.of(1, 0, -1, -1, 0), HULL_Y = Float64Array.of(0, 1, 
  * long in range, beam-on wide and short; the near edge is the brightest and the tail fades.
  * `d` is the ray's bearing minus the target's (rad), `w` the beam's half width at her range (m).
  */
-function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength, rng) {
+function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength, rng, cells) {
   const L = t.size, B = t.beam ?? L * 0.16;
   const a = (t.heading - brgT) * RAD;   // her heading against the line of sight
   const ca = Math.cos(a), sa = Math.sin(a);
@@ -139,7 +147,7 @@ function paintHull(out, t, r, brgT, d, w, cell, pulseM, strength, rng) {
   const off = Math.max(0, latMin - xr, xr - latMax) / w;
   const s = strength * (1 - 0.55 * off * off);
   const c0 = Math.max(0, Math.floor((r + near) / cell));
-  const c1 = Math.min(CELLS - 1, Math.max(c0, Math.floor((r + far + pulseM) / cell)));
+  const c1 = Math.min(cells - 1, Math.max(c0, Math.floor((r + far + pulseM) / cell)));
   // The near edge paints solid; behind it the hull's own structure breaks the echo up, a little
   // differently every scan.
   for (let c = c0; c <= c1; c++) {
@@ -171,7 +179,10 @@ export function echoRay(out, brg, rangeM, env) {
   // the echoes behind it (X-band); the strengths are the exercise's training model.
   const rain = env.rain ?? 0, ftc = env.ftc ?? 0, squalls = env.squalls ?? NONE;
   const se = Math.sin(brg * RAD), cn = Math.cos(brg * RAD);
-  const cell = rangeM / CELLS;
+  // An off-centred picture reaches past the range scale on her far side, and less far on the near one:
+  // `env.cells` cells of the scale's own size (CELLS when she is at the centre).
+  const cells = env.cells ?? CELLS;
+  const cell = rangeM / CELLS, reachM = cells === CELLS ? rangeM : cell * cells;
   // Elevation angles (rad, small-angle) seen from the antenna over the curved
   // earth. The sea itself blocks up to its horizon; land blocks what lies behind it.
   const seaHorizon = Math.sqrt(2 * EARTH_K * Math.max(0.1, antenna));
@@ -179,7 +190,7 @@ export function echoRay(out, brg, rangeM, env) {
   let maxLand = -Infinity;
   const noiseLevel = Math.max(0, gain - 0.55) * 0.9;
   let prevG = -1, runStart = -9, litBefore = false;
-  for (let c = 0; c < CELLS; c++) {
+  for (let c = 0; c < cells; c++) {
     const r = (c + 0.5) * cell;
     const e = own.e + se * r, n = own.n + cn * r;
     const g = heightAt(e + WARP_M * (2 * vnoise(e / 90 + 41.5, n / 90) - 1), n + WARP_M * (2 * vnoise(e / 90, n / 90 - 77.5) - 1));
@@ -243,11 +254,11 @@ export function echoRay(out, brg, rangeM, env) {
     const top = b.top ?? 30;
     for (let i = 2; i < b.length; i += 2) {
       const t = segmentHit(own.e, own.n, se, cn, b[i - 2], b[i - 1], b[i], b[i + 1]);
-      if (t > 0 && t < rangeM) {
+      if (t > 0 && t < reachM) {
         const c = Math.floor(t / cell);
         if (!visibleTop(top, t, c)) continue;
         out[c] = Math.max(out[c], 0.95 * rainFade(t, rain));
-        if (c + 1 < CELLS) out[c + 1] = Math.max(out[c + 1], 0.7 * rainFade(t, rain));
+        if (c + 1 < cells) out[c + 1] = Math.max(out[c + 1], 0.7 * rainFade(t, rain));
       }
     }
   }
@@ -265,7 +276,7 @@ export function echoRay(out, brg, rangeM, env) {
     const t = k < nt ? targets[k] : buoys[k - nt];
     const de = t.e - own.e, dn = t.n - own.n;
     const r = Math.hypot(de, dn);
-    if (r < 20 || r > rangeM) continue;
+    if (r < 20 || r > reachM) continue;
     if (r > horizonOwn + Math.sqrt(2 * EARTH_K) * Math.sqrt(t.height)) continue;
     const brgT = Math.atan2(de, dn);
     let d = brg * RAD - brgT;
@@ -274,20 +285,20 @@ export function echoRay(out, brg, rangeM, env) {
     const halfAngle = Math.atan2((hull ? t.size + (t.beam ?? 0) : t.size) / 2, r) + beam;
     if (Math.abs(d) > halfAngle) continue;
     // Below the horizon or in the shadow of land in front?
-    const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
+    const c0 = Math.min(cells - 1, Math.floor(r / cell));
     if (!visibleTop(t.height, r, c0)) continue;
     // FTC also takes a little off the echoes it is meant to keep; every scan the echo varies a little.
     const fade = rainFade(r, rain) * (1 - RAIN_GUIDE.ftcTargetCut * ftc);
     if (hull) {
       const strength = Math.min(1, t.rcs) * fade * (0.8 + 0.2 * rng());
       if (strength * (0.4 + gain) < 0.12) continue;
-      paintHull(out, t, r, brgT / RAD, d, r * Math.tan(beam), cell, pulseM, strength, rng);
+      paintHull(out, t, r, brgT / RAD, d, r * Math.tan(beam), cell, pulseM, strength, rng, cells);
       continue;
     }
     const strength = Math.min(1, t.rcs * (1 - 0.4 * (Math.abs(d) / halfAngle))) * fade;
     if (strength * (0.4 + gain) < 0.12) continue;
     const span = Math.max(1, Math.ceil((t.size * 0.5 + pulseM) / cell));
-    for (let c = c0; c < Math.min(CELLS, c0 + span); c++) out[c] = Math.max(out[c], strength);
+    for (let c = c0; c < Math.min(cells, c0 + span); c++) out[c] = Math.max(out[c], strength);
   }
   // A radar SART (search and rescue transponder) answers the X-band pulse: a line of 12 dots outward from
   // it on its bearing; within about a mile its replies come in the side lobes too, as arcs, and close to
@@ -298,8 +309,8 @@ export function echoRay(out, brg, rangeM, env) {
     const dot = Math.max(1, Math.ceil(SART_GUIDE.dotM / cell));
     for (const t of sarts) {
       const de = t.e - own.e, dn = t.n - own.n, r = Math.hypot(de, dn);
-      if (r > reach || r > rangeM) continue;
-      const c0 = Math.min(CELLS - 1, Math.floor(r / cell));
+      if (r > reach || r > reachM) continue;
+      const c0 = Math.min(cells - 1, Math.floor(r / cell));
       if (!visibleTop(SART_GUIDE.heightM, Math.max(r, 1), c0)) continue;
       let d = brg * RAD - Math.atan2(de, dn);
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -308,13 +319,13 @@ export function echoRay(out, brg, rangeM, env) {
       if (Math.abs(d) > spread) continue;
       for (let k = 0; k < SART_GUIDE.dots; k++) {
         const c = Math.floor((r + SART_GUIDE.firstM + k * SART_GUIDE.gapM) / cell);
-        if (c >= CELLS) break;
-        for (let j = c; j < Math.min(CELLS, c + dot); j++) out[j] = Math.max(out[j], 0.95);
+        if (c >= cells) break;
+        for (let j = c; j < Math.min(cells, c + dot); j++) out[j] = Math.max(out[j], 0.95);
       }
     }
   }
   // Gain scales everything; below the threshold an echo is not painted.
-  for (let c = 0; c < CELLS; c++) {
+  for (let c = 0; c < cells; c++) {
     const v = out[c] * (0.35 + gain);
     out[c] = v < 0.16 ? 0 : Math.min(1, v);
   }
@@ -389,21 +400,27 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   const overlayCanvas = document.createElement('canvas');
   const octx = overlayCanvas.getContext('2d');
   let ovImg = null, ov32 = null;
-  let pixBin = null, pixCell = null, pixFrac = null, buckets = null;
+  // The picture's polar map (polarMap), own ship where the picture has her; and one with her at the centre,
+  // for the ECDIS overlay. The same map while she is centred.
+  let map = null, centred = null;
+  /** The picture is being dragged: it slides as it is, and is mapped afresh when let go. */
+  let held = false;
   let trailCells = null, trailPx = [], trailSize = 0, trailBits = 0;
   /** The radar's own clock (s), for the trails; and what the trails were drawn for. */
   let clock = 0, trailKey = '';
   /** Where the ground's trail grid is against the session's frame (m): moved when the frame moves (js/rebase.js). */
   let groundE = 0, groundN = 0;
   const sectorLists = Array.from({ length: SECTORS }, () => []);
-  const ray = new Float32Array(CELLS);
+  const ray = new Float32Array(LONG_CELLS);
   let sweep = 0;                // antenna angle relative to the display's up (deg)
   let lastPresent = null;
   let palette = null;
   let isLite = !!lite;
 
   const initial = () => ({
-    range: 4, presentation: 'H UP', gain: 0.6, sea: 0.4, rain: 0, offCentre: false,
+    range: 4, presentation: 'H UP', gain: 0.6, sea: 0.4, rain: 0,
+    // Where own ship stands on the PPI: right of and below its centre, in parts of its radius (setOffCentre).
+    offCentre: { x: 0, y: 0 },
     ebl: { on: true, bearing: 45 }, vrm: { on: true, range: NM }, cursor: null,
     // Target vectors true or relative; ACQ armed: the next click on the PPI acquires.
     vector: 'T', acq: false,
@@ -608,7 +625,16 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ctx.strokeRect(x, y, w, h);
   }
 
-  function drawBezel(cx, cy, R, up, dpr, useCorners, standby) {
+  // Where the ray from own ship (`lx`, `ly` off the PPI's centre) on a screen bearing of sine `s` and cosine
+  // `c` meets the PPI's edge, as a unit vector from the PPI's centre: the bearing scale is as seen from her.
+  let rimX = 0, rimY = 0;
+  function rim(s, c, R, lx, ly) {
+    if (!lx && !ly) { rimX = s; rimY = -c; return; }
+    const b = lx * s - ly * c, t = Math.sqrt(b * b + R * R - lx * lx - ly * ly) - b;
+    rimX = (lx + t * s) / R; rimY = (ly - t * c) / R;
+  }
+
+  function drawBezel(cx, cy, R, up, dpr, useCorners, standby, lx = 0, ly = 0) {
     const P = palette;
     const bezelW = (R >= 120 * dpr ? 8.5 : 7) * dpr;
     // Recessed bearing bezel band outside the PPI.
@@ -623,59 +649,47 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ctx.strokeStyle = standby ? P.bezelOuter : P.ringOuter; ctx.lineWidth = 1.2 * dpr;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
     // 1°, 5°, 10° and 30° ticks batched into four paths (zero per-frame allocations).
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-up * RAD);
-    const t1 = R + bezelW * 0.30;
-    const t5 = R + bezelW * 0.55;
-    const t10 = R + bezelW * 0.80;
-    const t30 = R + bezelW * 0.96;
+    const us = Math.sin(up * RAD), uc = Math.cos(up * RAD);
+    const tick = (b, to) => {
+      rim(DEG_SIN[b] * uc - DEG_COS[b] * us, DEG_COS[b] * uc + DEG_SIN[b] * us, R, lx, ly);
+      ctx.moveTo(cx + rimX * R, cy + rimY * R);
+      ctx.lineTo(cx + rimX * to, cy + rimY * to);
+    };
     if (R >= 72 * dpr) {
       ctx.strokeStyle = P.tick1; ctx.lineWidth = 0.65 * dpr;
       ctx.beginPath();
-      for (let b = 0; b < 360; b++) {
-        if (b % 5 === 0) continue;
-        const s = DEG_SIN[b], c = -DEG_COS[b];
-        ctx.moveTo(s * R, c * R);
-        ctx.lineTo(s * t1, c * t1);
-      }
+      for (let b = 0; b < 360; b++) if (b % 5 !== 0) tick(b, R + bezelW * 0.30);
       ctx.stroke();
     }
     ctx.strokeStyle = P.tickMinor; ctx.lineWidth = 0.85 * dpr;
     ctx.beginPath();
-    for (let b = 5; b < 360; b += 10) {
-      const s = DEG_SIN[b], c = -DEG_COS[b];
-      ctx.moveTo(s * R, c * R);
-      ctx.lineTo(s * t5, c * t5);
-    }
+    for (let b = 5; b < 360; b += 10) tick(b, R + bezelW * 0.55);
     ctx.stroke();
     ctx.strokeStyle = standby ? P.tickMinor : P.tickMajor; ctx.lineWidth = 1.1 * dpr;
     ctx.beginPath();
-    for (let b = 10; b < 360; b += 10) {
-      if (b % 30 === 0) continue;
-      const s = DEG_SIN[b], c = -DEG_COS[b];
-      ctx.moveTo(s * R, c * R);
-      ctx.lineTo(s * t10, c * t10);
-    }
+    for (let b = 10; b < 360; b += 10) if (b % 30 !== 0) tick(b, R + bezelW * 0.80);
     ctx.stroke();
     ctx.strokeStyle = standby ? P.tickMajor : P.tick30; ctx.lineWidth = 1.45 * dpr;
     ctx.beginPath();
-    for (let b = 0; b < 360; b += 30) {
-      const s = DEG_SIN[b], c = -DEG_COS[b];
-      ctx.moveTo(s * R, c * R);
-      ctx.lineTo(s * t30, c * t30);
-    }
+    for (let b = 0; b < 360; b += 30) tick(b, R + bezelW * 0.96);
     ctx.stroke();
-    ctx.restore();
     // 30° bearing labels outside the bezel.
     const maxVertLabelR = (useCorners || state.dataColumn ? cy : cy - (STRIP_H + STRIP_PAD) * dpr) - 6.5 * dpr;
     const maxHorizLabelR = cx - 10 * dpr;
     const labelR = R + bezelW + Math.max(7 * dpr, Math.min(8.5 * dpr, Math.min(maxVertLabelR, maxHorizLabelR) - (R + bezelW)));
     ctx.fillStyle = standby ? P.textDim : P.text;
     ctx.font = fonts.bearing; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Off-centred, the bearings crowd on her near side: a label that would touch the last one, or the first, is left out.
+    const apart = 25 * dpr;
+    let x0 = 0, y0 = 0, xl = Infinity, yl = Infinity;
     for (let i = 0; i < 12; i++) {
       const a = (i * 30 - up) * RAD;
-      ctx.fillText(BEARING_LABELS[i], cx + Math.sin(a) * labelR, cy - Math.cos(a) * labelR);
+      rim(Math.sin(a), Math.cos(a), R, lx, ly);
+      const x = cx + rimX * labelR, y = cy + rimY * labelR;
+      if (i > 0 && (Math.hypot(x - xl, y - yl) < apart || Math.hypot(x - x0, y - y0) < apart)) continue;
+      if (i === 0) { x0 = x; y0 = y; }
+      xl = x; yl = y;
+      ctx.fillText(BEARING_LABELS[i], x, y);
     }
     return bezelW;
   }
@@ -695,7 +709,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ? Math.min(w - SCALE_PAD_X * 2, h - SCALE_PAD_Y * 2)
       : Math.min(w - SCALE_PAD_X * 2, h - STRIP_RESERVE * 2);
     const s = Math.max(64, Math.floor(avail * dpr / 2) * 2);
-    if (s === size) return;
+    if (s === size) { if (!held) remap(); return; }
     size = s;
     image.width = image.height = size;
     img = ictx.createImageData(size, size);
@@ -703,9 +717,6 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     overlayCanvas.width = overlayCanvas.height = size;
     ovImg = octx.createImageData(size, size);
     ov32 = new Uint32Array(ovImg.data.buffer);
-    pixBin = new Int16Array(size * size).fill(-1);
-    pixCell = new Int16Array(size * size);
-    pixFrac = new Uint8Array(size * size);   // 0…255 of the way to the next cell
     // Echo trails, on a grid of the ground (or of own ship) that wraps, a power of two a side, of a
     // pixel or a little more and at most TRAIL_CELLS whatever the pixel ratio: when each cell was last
     // hit (0.1 s), and which wrap of the grid it was (1…16384, 0 none), so a cell 128 grids away is not
@@ -715,29 +726,68 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // And when it was last above the trail level, not yet a trail (scan-to-scan correlation). Three
     // words a cell, side by side: hit, seen, and the two tags (hit's high, seen's low).
     trailCells = new Uint32Array(trailSize * trailSize * 3);
-    const counts = new Int32Array(BINS);
-    const half = size / 2;
+    centred = null;
+    map = polarMap(offPx(state.offCentre.x), offPx(state.offCentre.y));
+    clearImage();
+    onReady?.();
+  }
+
+  /** A share of the PPI's radius in whole pixels of its picture. */
+  const offPx = (v) => Math.round(v * size / 2);
+
+  /**
+   * Which ray and range cell each pixel of the PPI shows, own ship `ox`, `oy` px right of and below its
+   * centre: `bin` (the bearing up from the display's top, −1 off the PPI), `cell` and `frac` (0…255 of the
+   * way to the next cell), the pixels of each bearing (`buckets`) and the cells its ray needs (`cells`).
+   */
+  function polarMap(ox, oy) {
+    const bin = new Int16Array(size * size).fill(-1), cell = new Int16Array(size * size), frac = new Uint8Array(size * size);
+    const counts = new Int32Array(BINS), cells = new Int16Array(BINS);
+    const half = size / 2, off = ox !== 0 || oy !== 0, last = (off ? LONG_CELLS : CELLS) - 1;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const dx = x + 0.5 - half, dy = half - (y + 0.5);
+        const px = x + 0.5 - half, py = half - (y + 0.5);
+        if (Math.hypot(px, py) / half >= 1) continue;
+        const dx = px - ox, dy = py + oy;
         const r = Math.hypot(dx, dy) / half;
-        if (r >= 1) continue;
         const a = (Math.atan2(dx, dy) / RAD + 360) % 360;
         const k = y * size + x;
         const b = Math.floor((a / 360) * BINS) % BINS;
-        pixBin[k] = b;
+        bin[k] = b;
         // Range position against the cell centres, so a pixel blends its two nearest cells (no range steps).
         const pos = Math.max(0, r * CELLS - 0.5);
-        pixCell[k] = Math.min(CELLS - 1, Math.floor(pos));
-        pixFrac[k] = pixCell[k] < CELLS - 1 ? Math.round((pos - Math.floor(pos)) * 255) : 0;
+        const c = Math.min(last, Math.floor(pos));
+        cell[k] = c;
+        frac[k] = c < last ? Math.round((pos - Math.floor(pos)) * 255) : 0;
+        if (c + 2 > cells[b]) cells[b] = Math.min(last + 1, c + 2);
         counts[b]++;
       }
     }
-    buckets = Array.from({ length: BINS }, (_, b) => new Int32Array(counts[b]));
+    if (!off) cells.fill(CELLS);
+    const buckets = Array.from({ length: BINS }, (_, b) => new Int32Array(counts[b]));
     const fill = new Int32Array(BINS);
-    for (let k = 0; k < pixBin.length; k++) if (pixBin[k] >= 0) buckets[pixBin[k]][fill[pixBin[k]]++] = k;
-    clearImage();
-    onReady?.();
+    for (let k = 0; k < bin.length; k++) if (bin[k] >= 0) buckets[bin[k]][fill[bin[k]]++] = k;
+    return { ox, oy, bin, cell, frac, buckets, cells };
+  }
+
+  /**
+   * Own ship has been moved on the PPI: the picture goes with her, and the part it now shows that it did
+   * not is black until the antenna has been round. The trails keep: they lie on the ground, or on her.
+   */
+  function remap() {
+    const ox = offPx(state.offCentre.x), oy = offPx(state.offCentre.y);
+    if (!map || (ox === map.ox && oy === map.oy)) return;
+    const dx = ox - map.ox, dy = oy - map.oy, was = data32.slice();
+    if (!map.ox && !map.oy) centred = map;
+    map = !ox && !oy && centred ? centred : polarMap(ox, oy);
+    for (let y = 0, k = 0; y < size; y++) {
+      const from = y - dy, row = from >= 0 && from < size;
+      for (let x = 0; x < size; x++, k++) {
+        const sx = x - dx;
+        // Off the PPI a picture's pixel is 0 (clear): what comes from there is black glass.
+        data32[k] = map.bin[k] < 0 ? 0 : (row && sx >= 0 && sx < size && was[from * size + sx]) || bgPx;
+      }
+    }
   }
 
   const pack = ([r, g, b], a = 255) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
@@ -766,7 +816,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
 
   function clearImage() {
     if (!data32) return;
-    for (let k = 0; k < data32.length; k++) data32[k] = pixBin[k] >= 0 ? bgPx : 0;
+    for (let k = 0; k < data32.length; k++) data32[k] = map.bin[k] >= 0 ? bgPx : 0;
     ov32?.fill(0);
     clearTrails();
   }
@@ -784,14 +834,14 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     return own.heading;
   }
 
-  // The ray's strength at pixel k, between its two nearest range cells.
-  const sampleRay = (k) => {
-    const c = pixCell[k], f = pixFrac[k], v0 = ray[c];
+  // The ray's strength at pixel k of a polar map, between its two nearest range cells.
+  const sampleRay = (m, k) => {
+    const c = m.cell[k], f = m.frac[k], v0 = ray[c];
     return f > 0 ? v0 + (ray[c + 1] - v0) * f * (1 / 255) : v0;
   };
 
   // The trails' frame for this update: north up, on the ground (true) or on own ship (relative).
-  const tf = { c: 1, s: 0, ox: 0, oy: 0, half: 0, k: 1, now: 0, life: 0, perLife: 0, scanMin: 0, scanMax: 0 };
+  const tf = { c: 1, s: 0, ox: 0, oy: 0, x0: 0, y0: 0, k: 1, now: 0, life: 0, perLife: 0, scanMin: 0, scanMax: 0 };
   function trailFrame(own, rangeM, up, dt) {
     const key = `${state.trailMode}${state.range}${size}`;
     // A new mode or scale starts the trails again.
@@ -803,7 +853,8 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // Offset so that the grid's coordinates stay positive (a cell is a metre at the least: 2^24 m).
     tf.ox = (state.trailMode === 'T' ? (own.e + groundE) / mpc : 0) + TRAIL_OFFSET;
     tf.oy = (state.trailMode === 'T' ? -(own.n + groundN) / mpc : 0) + TRAIL_OFFSET;
-    tf.half = size / 2;
+    // Own ship's pixel.
+    tf.x0 = size / 2 + map.ox; tf.y0 = size / 2 + map.oy;
     tf.life = state.trails * 600;
     tf.perLife = TRAIL_GUIDE.levels / tf.life;
     // One antenna turn (0.1 s), and the window in which a cell's last echo counts as the sweep before
@@ -816,7 +867,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   /** The pixel k with echo level q (0…32): the echo, or the trail where it was. */
   function trail(k, q) {
     const x = k % size, y = (k - x) / size;
-    const dx = x + 0.5 - tf.half, dy = y + 0.5 - tf.half;
+    const dx = x + 0.5 - tf.x0, dy = y + 0.5 - tf.y0;
     const bits = trailBits, mask = trailSize - 1;
     const gx = (dx * tf.c - dy * tf.s + tf.ox) | 0, gy = (dx * tf.s + dy * tf.c + tf.oy) | 0;
     const g = (((gy & mask) << bits) | (gx & mask)) * 3;
@@ -858,7 +909,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     const from = sweep, to = sweep + turn;
     const sea = env.seaState ?? 0.5;
     const e = { ...env, sea, gain: state.gain, stc: state.sea, rain: env.rain ?? 0, ftc: state.rain };
-    e.sectors = sectorise(sectorLists, env.own, env.targets ?? [], env.buoys ?? [], rangeM);
+    e.sectors = sectorise(sectorLists, env.own, env.targets ?? [], env.buoys ?? [], rangeM * (1 + Math.hypot(map.ox, map.oy) / (size / 2)));
     clock += dt;
     const trails = state.trails > 0 && trailCells !== null;
     // Trails off: the next ones start afresh.
@@ -866,27 +917,30 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     else trailFrame(env.own, rangeM, up, dt);
     for (let a = from; a < to; a += 360 / BINS) {
       const b = Math.floor(((a % 360) / 360) * BINS) % BINS;
+      // The overlay's picture has her at the centre: its ray reaches the range scale all round.
+      e.cells = wantOverlay ? Math.max(CELLS, map.cells[b]) : map.cells[b];
       echoRay(ray, up + (b + 0.5) * (360 / BINS), rangeM, e);
-      const list = buckets[b];
+      const list = map.buckets[b];
       if (trails) {
         // When the antenna crossed this bearing (0.1 s), not the frame's end.
         tf.now = Math.max(0, Math.round((clock - (to - a) / (RPM * 6)) * 10));
         for (let i = 0; i < list.length; i++) {
           const k = list[i];
-          const q = Math.round(sampleRay(k) * 32);
+          const q = Math.round(sampleRay(map, k) * 32);
           data32[k] = trail(k, q);
         }
       } else {
         for (let i = 0; i < list.length; i++) {
           const k = list[i];
-          data32[k] = echoPx[Math.round(sampleRay(k) * 32)];
+          data32[k] = echoPx[Math.round(sampleRay(map, k) * 32)];
         }
       }
       if (wantOverlay) {
         // The same ray into the north-up overlay bin it falls in.
         const bo = Math.floor(((((up + (b + 0.5) * (360 / BINS)) % 360) + 360) % 360) / 360 * BINS) % BINS;
-        const lo = buckets[bo];
-        for (let i = 0; i < lo.length; i++) ov32[lo[i]] = overlayPx[Math.round(sampleRay(lo[i]) * 32)];
+        const om = map.ox || map.oy ? centred ??= polarMap(0, 0) : map;
+        const lo = om.buckets[bo];
+        for (let i = 0; i < lo.length; i++) ov32[lo[i]] = overlayPx[Math.round(sampleRay(om, lo[i]) * 32)];
       }
     }
     sweep = to % 360;
@@ -928,7 +982,19 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       return;
     }
     ictx.putImageData(img, 0, 0);
-    ctx.drawImage(image, cx - R, cy - R);
+    // Own ship's place on the glass; while the picture is dragged it slides with her as it was swept.
+    const lx = offPx(state.offCentre.x), ly = offPx(state.offCentre.y);
+    const sx = cx + lx, sy = cy + ly;
+    // How far from her the far edge of the PPI is (px): R at the centre.
+    const reach = R + Math.hypot(lx, ly);
+    if (lx === map.ox && ly === map.oy) ctx.drawImage(image, cx - R, cy - R);
+    else {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = `rgb(${P.bg.join(' ')})`; ctx.fillRect(cx - R, cy - R, size, size);
+      ctx.drawImage(image, cx - R + lx - map.ox, cy - R + ly - map.oy);
+      ctx.restore();
+    }
     const own = info.own;
     const up = upBearing(own);
     if (!lastPresent) lastPresent = { courseUp: own.heading };
@@ -944,19 +1010,19 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         const a0 = swRad - SWEEP_WEDGES[i][1] * RAD;
         ctx.fillStyle = sweepFills[i];
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, R, a0, a1);
+        ctx.moveTo(sx, sy);
+        ctx.arc(sx, sy, reach, a0, a1);
         ctx.closePath();
         ctx.fill();
       }
     }
     ctx.strokeStyle = P.sweepHead; ctx.lineWidth = 1 * dpr;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(swRad) * R, cy + Math.sin(swRad) * R); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(swRad) * reach, sy + Math.sin(swRad) * reach); ctx.stroke();
     // Thin, dim range rings.
     const ringM = RADAR_RANGES[state.range].rings * NM;
     ctx.strokeStyle = P.ring; ctx.lineWidth = 0.75 * dpr;
-    for (let r = ringM; r < rangeM - 1; r += ringM) {
-      ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, Math.PI * 2); ctx.stroke();
+    for (let r = ringM; r < reach / k - 1; r += ringM) {
+      ctx.beginPath(); ctx.arc(sx, sy, r * k, 0, Math.PI * 2); ctx.stroke();
     }
     // Fine heading line and dashed stern line.
     const hd = (own.heading - up) * RAD;
@@ -964,17 +1030,17 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     // (A shore radar, the VTS's, has no heading of her own: info.shore.)
     if (!state.hlOff && !info.shore) {
       ctx.strokeStyle = P.heading; ctx.lineWidth = 1 * dpr;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + hdSin * R, cy - hdCos * R); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + hdSin * reach, sy - hdCos * reach); ctx.stroke();
       ctx.strokeStyle = P.stern; ctx.setLineDash(dashes.stern); ctx.lineWidth = 0.8 * dpr;
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - hdSin * R, cy + hdCos * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - hdSin * reach, sy + hdCos * reach); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
     }
     // EBL / VRM.
     ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.1 * dpr;
-    if (state.vrm.on) { ctx.setLineDash(dashes.vrm); ctx.beginPath(); ctx.arc(cx, cy, state.vrm.range * k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash(EMPTY_DASH); }
+    if (state.vrm.on) { ctx.setLineDash(dashes.vrm); ctx.beginPath(); ctx.arc(sx, sy, state.vrm.range * k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash(EMPTY_DASH); }
     if (state.ebl.on) {
       const a = (state.ebl.bearing - up) * RAD;
       ctx.setLineDash(dashes.ebl);
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(a) * R, cy - Math.cos(a) * R); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.sin(a) * reach, sy - Math.cos(a) * reach); ctx.stroke(); ctx.setLineDash(EMPTY_DASH);
     }
     // Parallel index lines, carried with own ship: a fixed echo that runs along one says she is on track.
     if (state.pi.on) {
@@ -986,10 +1052,10 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
         // On the screen the line runs (s, −c); starboard of it is (c, s).
         const a = (l.bearing - up) * RAD, s = Math.sin(a), c = Math.cos(a);
         const dx = c * l.offset * k, dy = s * l.offset * k;
-        // Where it meets the edge of the PPI: |d + t·u| = R.
-        const b = dx * s - dy * c, disc = b * b - (dx * dx + dy * dy - R * R);
+        // Where it meets the edge of the PPI, from the PPI's centre: |d + t·u| = R.
+        const px = lx + dx, py = ly + dy, b = px * s - py * c, disc = b * b - (px * px + py * py - R * R);
         if (disc <= 0) continue;
-        const root = Math.sqrt(disc), t0 = -b - root, t1 = -b + root, ox = cx + dx, oy = cy + dy;
+        const root = Math.sqrt(disc), t0 = -b - root, t1 = -b + root, ox = sx + dx, oy = sy + dy;
         ctx.strokeStyle = P.pi; ctx.lineWidth = (i === state.pi.sel ? 1.7 : 1.1) * dpr;
         ctx.setLineDash(dashes.pi);
         ctx.beginPath(); ctx.moveTo(ox + s * t0, oy - c * t0); ctx.lineTo(ox + s * t1, oy - c * t1); ctx.stroke();
@@ -1013,23 +1079,23 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ctx.font = fonts.target; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (let i = 0; i < zones.length; i++) {
         const z = zones[i];
-        if (!z.on || z.inner * k > R) continue;
-        const span = arcOf(z), ro = Math.min(z.outer * k, R), ri = z.inner * k;
+        if (!z.on || z.inner * k > reach) continue;
+        const span = arcOf(z), ro = Math.min(z.outer * k, reach), ri = z.inner * k;
         ctx.lineWidth = (state.az.on && i === state.az.sel ? 1.6 : 1.1) * dpr;
         ctx.beginPath();
         if (span >= 360) {
-          ctx.arc(cx, cy, ro, 0, Math.PI * 2);
-          if (ri > 0) { ctx.moveTo(cx + ri, cy); ctx.arc(cx, cy, ri, 0, Math.PI * 2); }
+          ctx.arc(sx, sy, ro, 0, Math.PI * 2);
+          if (ri > 0) { ctx.moveTo(sx + ri, sy); ctx.arc(sx, sy, ri, 0, Math.PI * 2); }
         } else {
           const a0 = (own.heading + z.from - up - 90) * RAD, a1 = a0 + span * RAD;
-          ctx.arc(cx, cy, ro, a0, a1);
-          ctx.arc(cx, cy, ri, a1, a0, true);
+          ctx.arc(sx, sy, ro, a0, a1);
+          ctx.arc(sx, sy, ri, a1, a0, true);
           ctx.closePath();
         }
         ctx.stroke();
         // Its label just inside the outer edge, mid-arc (at her head for a ring).
         const am = (own.heading + z.from + (span >= 360 ? 0 : span / 2) - up) * RAD, rl = Math.max(ri, ro - 9 * dpr);
-        ctx.fillText(AZ_LABELS[i], cx + Math.sin(am) * rl, cy - Math.cos(am) * rl);
+        ctx.fillText(AZ_LABELS[i], sx + Math.sin(am) * rl, sy - Math.cos(am) * rl);
       }
       ctx.setLineDash(EMPTY_DASH);
     }
@@ -1039,7 +1105,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       const upC = Math.cos(up * RAD), upS = Math.sin(up * RAD);
       const toScreen = (e, n) => {
         const de = e - own.e, dn = n - own.n;
-        return [cx + (de * upC - dn * upS) * k, cy - (de * upS + dn * upC) * k];
+        return [sx + (de * upC - dn * upS) * k, sy - (de * upS + dn * upC) * k];
       };
       const cog0 = (info.sensors?.cog ?? own.heading) * RAD, sog0 = (info.sensors?.sog ?? 0) * 0.514444;
       // On a trial manoeuvre the vectors are relative to the trial motion (after the present motion
@@ -1057,12 +1123,12 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     }
     // Own ship simplified double-circle symbol and ground vector.
     ctx.strokeStyle = P.own; ctx.lineWidth = 1.15 * dpr;
-    ctx.beginPath(); ctx.arc(cx, cy, 4.5 * dpr, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy, 2.2 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(sx, sy, 4.5 * dpr, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(sx, sy, 2.2 * dpr, 0, Math.PI * 2); ctx.stroke();
     const sog = info.sensors?.sog ?? 0, cog = info.sensors?.cog ?? own.heading;
     const len = sog * 0.514444 * 60 * (info.vectorMin ?? 6) * k;
     const ca = (cog - up) * RAD;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.sin(ca) * len, cy - Math.cos(ca) * len); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.sin(ca) * len, sy - Math.cos(ca) * len); ctx.stroke();
     // Trial manoeuvre: own ship's trial vector, dashed (her present motion until a delayed
     // manoeuvre, then the trial's), and the word TRIAL across the top of the picture.
     const tr = info.trial;
@@ -1073,9 +1139,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       const e2 = e1 + tr.ve * (T - td), n2 = n1 + tr.vn * (T - td);
       ctx.strokeStyle = P.vrm; ctx.lineWidth = 1.6 * dpr;
       ctx.setLineDash(dashes.vrm);
-      ctx.beginPath(); ctx.moveTo(cx, cy);
-      if (td > 0) ctx.lineTo(cx + (e1 * uc - n1 * us) * k, cy - (e1 * us + n1 * uc) * k);
-      ctx.lineTo(cx + (e2 * uc - n2 * us) * k, cy - (e2 * us + n2 * uc) * k); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(sx, sy);
+      if (td > 0) ctx.lineTo(sx + (e1 * uc - n1 * us) * k, sy - (e1 * us + n1 * uc) * k);
+      ctx.lineTo(sx + (e2 * uc - n2 * us) * k, sy - (e2 * us + n2 * uc) * k); ctx.stroke();
       ctx.setLineDash(EMPTY_DASH);
       ctx.fillStyle = P.vrm; ctx.font = fonts.range; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.fillText('TRIAL', cx, cy - R + 14 * dpr);
@@ -1083,11 +1149,12 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     ctx.restore();
 
     // Bearing bezel: 1°, 5°, 10° and 30° ticks, 30° labels outside.
-    const bezelW = drawBezel(cx, cy, R, up, dpr, useCorners, false);
+    const bezelW = drawBezel(cx, cy, R, up, dpr, useCorners, false, lx, ly);
     // North marker on the bearing scale when not North-Up (H UP / C UP).
     if (state.presentation !== 'N UP') {
       const na = -up * RAD;
-      const nSin = Math.sin(na), nCos = Math.cos(na);
+      rim(Math.sin(na), Math.cos(na), R, lx, ly);
+      const nSin = rimX, nCos = -rimY;
       const tipR = R + 0.5 * dpr, baseR = R + bezelW, halfW = 4 * dpr;
       ctx.fillStyle = P.north;
       ctx.beginPath();
@@ -1098,12 +1165,14 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
       ctx.fill();
     }
     // Own-ship heading (lubber) marker on the bezel — always shown, even while HL OFF is held.
+    rim(hdSin, hdCos, R, lx, ly);
+    const hx = rimX, hy = -rimY;
     const hTipR = R - 2 * dpr, hBaseR = R + bezelW, hHalfW = 3.4 * dpr;
     ctx.fillStyle = P.heading;
     ctx.beginPath();
-    ctx.moveTo(cx + hdSin * hTipR, cy - hdCos * hTipR);
-    ctx.lineTo(cx + hdSin * hBaseR - hdCos * hHalfW, cy - hdCos * hBaseR - hdSin * hHalfW);
-    ctx.lineTo(cx + hdSin * hBaseR + hdCos * hHalfW, cy - hdCos * hBaseR + hdSin * hHalfW);
+    ctx.moveTo(cx + hx * hTipR, cy - hy * hTipR);
+    ctx.lineTo(cx + hx * hBaseR - hy * hHalfW, cy - hy * hBaseR - hx * hHalfW);
+    ctx.lineTo(cx + hx * hBaseR + hy * hHalfW, cy - hy * hBaseR + hx * hHalfW);
     ctx.closePath();
     ctx.fill();
 
@@ -1207,9 +1276,9 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     layout();
     const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
     const cx = canvas.width / 2 / dpr, cy = canvas.height / 2 / dpr, R = size / 2 / dpr;
-    const dx = x - cx, dy = cy - y;
+    if (Math.hypot(x - cx, y - cy) > R) return null;
+    const dx = x - cx - offPx(state.offCentre.x) / dpr, dy = cy + offPx(state.offCentre.y) / dpr - y;
     const r = Math.hypot(dx, dy);
-    if (r > R) return null;
     const rangeM = RADAR_RANGES[state.range].nm * NM;
     const up = upBearing(own);
     return { bearing: (Math.atan2(dx, dy) / RAD + up + 360) % 360, range: (r / R) * rangeM };
@@ -1219,7 +1288,7 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
   function screenOf(e, n, own) {
     layout();
     const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1);
-    const cx = canvas.width / 2 / dpr, cy = canvas.height / 2 / dpr, R = size / 2 / dpr;
+    const cx = (canvas.width / 2 + offPx(state.offCentre.x)) / dpr, cy = (canvas.height / 2 + offPx(state.offCentre.y)) / dpr, R = size / 2 / dpr;
     const k = R / (RADAR_RANGES[state.range].nm * NM);
     const up = upBearing(own) * RAD, de = e - own.e, dn = n - own.n;
     return [cx + (de * Math.cos(up) - dn * Math.sin(up)) * k, cy - (de * Math.sin(up) + dn * Math.cos(up)) * k];
@@ -1239,11 +1308,28 @@ export function createRadar(canvas, { onReady, lite = false } = {}) {
     state, update, draw, measure, screenOf, layout, overlay,
     /** Back to the settings a run starts with (the palette is the run's own). */
     // The palette and the layout's data column are the page's, not the exercise's: they survive a reset.
-    reset() { const p = state.palette, dc = state.dataColumn; Object.assign(state, initial(), { palette: p, dataColumn: dc }); clearImage(); },
+    reset() { held = false; const p = state.palette, dc = state.dataColumn; Object.assign(state, initial(), { palette: p, dataColumn: dc }); clearImage(); },
     setPalette(p) { state.palette = p; if (canvas.dataset) canvas.dataset.palette = p; setPalette(); clearImage(); },
     setRange(i) { state.range = Math.max(0, Math.min(RADAR_RANGES.length - 1, i)); clearImage(); },
     setPresentation(p, own) { state.presentation = p; if (p === 'C UP') lastPresent = { courseUp: own?.heading ?? 0 }; clearImage(); },
     clear: clearImage,
+    /** Own ship `x`, `y` of the PPI's radius right of and below its centre, at most OFF_MAX from it. */
+    setOffCentre(x, y) {
+      const d = Math.hypot(x, y), f = d > OFF_MAX ? OFF_MAX / d : 1;
+      state.offCentre = { x: x * f, y: y * f };
+    },
+    /** Off-centred for the longest view ahead of her: own ship as far down her heading line as she goes. */
+    lookAhead(own) {
+      const a = (own.heading - upBearing(own)) * RAD;
+      state.offCentre = { x: -Math.sin(a) * OFF_MAX, y: Math.cos(a) * OFF_MAX };
+    },
+    /** The picture is being dragged (setOffCentre at every move), or is let go: near the centre she goes back to it. */
+    hold(on) {
+      held = !!on;
+      if (!held && Math.hypot(state.offCentre.x, state.offCentre.y) < OFF_SNAP) state.offCentre = { x: 0, y: 0 };
+    },
+    /** The PPI's radius (CSS px). */
+    get radius() { return size / 2 / Math.min(2, (canvas.ownerDocument.defaultView ?? globalThis).devicePixelRatio || 1); },
     /**
      * The session's frame has moved (js/rebase.js) by `de`, `dn` (m) where own ship is: the true trails
      * stay on the ground under her (a few metres off at the edge of the picture, where the frames' scales differ).

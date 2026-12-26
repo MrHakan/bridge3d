@@ -3,6 +3,8 @@
    picture its station draws (js/ecdis.js, js/radar.js) with a status strip and
    a data column around it, the way a type-approved console lays them out. */
 
+import { clip } from './alarm-log.js';
+
 /** Metres in the console's frame (+y up the tilted face); the left display mirrors the right. */
 export const DISPLAY = Object.freeze({ inner: 0.44, outer: 1.44, top: 0.28, bottom: -0.28 });
 
@@ -105,6 +107,15 @@ export function consoleDisplays(THREE, lite) {
     text(ox + HALF - PAD - 14, PAD + 32, right, 24, P.unit, 'right');
   }
 
+  /** On a display's strip after its title: her most important alert now, flashing until it is acknowledged. */
+  function alertLine(P, a, x) {
+    const night = P === PALETTE.night, tone = (night ? { alarm: '#a5382d', warning: '#94611f' } : { alarm: '#ff5a48', warning: '#ffa23a' })[a.level] ?? P.caution, w = HALF - PAD - 6 - x;
+    if (a.lit) rect(x, PAD + 5, w, STRIP - 10, tone);
+    const more = a.waiting > 1 ? `+${a.waiting - 1}` : '';
+    text(x + 10, PAD + 32, clip(a.text, Math.floor((w - 24) / 14.5) - (more ? more.length + 1 : 0)), 24, a.lit ? P.glass : tone);
+    if (more) text(HALF - PAD - 14, PAD + 32, more, 24, a.lit ? P.glass : tone, 'right');
+  }
+
   // The station's picture cropped to fill the area (centred), or a blank glass. The stations draw in their
   // night palettes at night (main.js): the copy is dimmed more for the dark wheelhouse, the PPI's bright
   // echoes and vectors most.
@@ -154,7 +165,9 @@ export function consoleDisplays(THREE, lite) {
     rect(0, 0, HALF, TH, P.chassis);
     rect(0, 0, 3, TH, '#000000');
     const side = (HALF - PAD * 4 - BODY_H) / 2;
-    strip(P, 0, 'RADAR', 'X-BAND');
+    // She looks ahead over the radar: what the alarm monitor beside it (js/bridge-gauges.js) has most to say stands here.
+    strip(P, 0, 'RADAR', f?.alert ? '' : 'X-BAND');
+    if (f?.alert) alertLine(P, f.alert, 122);
     const lx = PAD, px = lx + side + PAD, rx = px + BODY_H + PAD;
     const sh3 = (BODY_H - 2 * 8) / 3;
     box(P, lx, BODY_Y, side, sh3, 'RANGE', f?.range ?? '—', 'NM', 44);

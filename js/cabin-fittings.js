@@ -13,7 +13,7 @@ import { KIND } from './cabin-light.js';
 /** The sheet's size (its canvas is SHARP times that, for lettering read close up), and where each thing is on it: x, y, width, height. */
 export const SHEET = Object.freeze({
   size: 1024,
-  nav: [0, 0, 420, 210], alarm: [420, 0, 420, 210],
+  nav: [0, 0, 420, 210],
   keys: [0, 210, 300, 120], thruster: [300, 210, 210, 150], socket: [510, 210, 120, 60],
   exit: [840, 210, 184, 74], fire: [630, 210, 100, 100], lifejacket: [730, 210, 100, 100],
   signals: [0, 360, 200, 270], muster: [200, 360, 200, 270], colreg: [400, 360, 200, 270], plan: [600, 360, 424, 270],
@@ -50,11 +50,6 @@ export function paintSheet(c, chart = null) {
     [['MAST FWD', G], ['MAST AFT', G], ['PORT', R], ['STBD', G], ['STERN', G]],
     [['ANCHOR FWD'], ['ANCHOR AFT'], ['NUC 1'], ['NUC 2'], ['TOWING']],
     [['DECK LTS'], ['SEARCH LT'], ['SUEZ'], ['DIM', A], ['LAMP TEST']]
-  ]));
-  at(SHEET.alarm, panel('BRIDGE ALARMS', [
-    [['BNWAS', G], ['STEER PUMP 1', G], ['STEER PUMP 2'], ['AUTO PILOT', A], ['OFF COURSE']],
-    [['GEN ALARM', R], ['FIRE', R], ['FW DOORS'], ['BILGE'], ['ENGINE CALL']],
-    [['WIPER 1'], ['WIPER 2'], ['WASH'], ['WINDOW HEAT', G], ['CLEAR VIEW']]
   ]));
   at(SHEET.keys, (w, h) => {
     box(0, 0, w, h, '#2b343a', '#4a5860');
@@ -197,7 +192,7 @@ const STEEL = 0xb0b9b8, CASE = 0x424f56, PANEL = 0x222c32, GASKET = 0x141b20, NA
 const TILT = -0.77, UP = [0, Math.cos(TILT), -Math.sin(TILT)], OUT = [0, -Math.sin(TILT), -Math.cos(TILT)];
 const STBD = [-1, 0, 0], PORT = [1, 0, 0], RISE = [0, 1, 0], AHEAD = [0, 0, 1], AFT = [0, 0, -1];
 
-/** The middles of the side consoles' panels (m, +x port): the navigation lights outboard of the VHF, the alarms by the radar. */
+/** The middles of the side consoles' panels (m, +x port): the navigation lights outboard of the VHF, the alarm monitor's mount by the radar. */
 export const SIDE_PANELS = Object.freeze({ nav: 2.42, alarm: -2 });
 
 /**
@@ -211,10 +206,9 @@ export function fitOut(b, { w, aft, desk }) {
   const onDesk = (x, up, out) => [x, desk + up * UP[1] + out * OUT[1], z0 + up * UP[2] + out * OUT[2]];
   const tube = (r, len, at, axis, colour) => b.cyl(r * 2, len, r * 2, at, colour, { rot: axis === 'x' ? [0, 0, Math.PI / 2] : axis === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, 0], seg: 6 });
 
-  // The side consoles: navigation lights to port, outboard of the VHF (js/bridge-gauges.js), alarms and window gear to starboard.
-  const { nav: NAV, alarm: ALARM } = SIDE_PANELS;
+  // The side console to port: the navigation lights, outboard of the VHF (js/bridge-gauges.js).
+  const NAV = SIDE_PANELS.nav;
   q.add(onDesk(NAV, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.nav);
-  q.add(onDesk(ALARM, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.alarm);
   // Keys and a trackball under each display, on the edge of the desk.
   for (const s of [1, -1]) {
     b.box(0.46, 0.022, 0.13, [s * 0.94, desk - 0.168, 1.185], PANEL);
@@ -234,7 +228,7 @@ export function fitOut(b, { w, aft, desk }) {
 
   // Farther out on the desk to starboard, where the bridge is broad enough: the bow thruster's joystick.
   if (w > 3.1) {
-    const x = -Math.min(2.85, w - 0.42);
+    const x = -Math.min(w > 4 ? 3.1 : 2.85, w - 0.42);
     b.box(0.44, 0.31, 0.16, onDesk(x, -0.05, -0.05), CASE, { rot: [TILT, Math.PI, 0] });
     q.add(onDesk(x, -0.05, 0.034), STBD, UP, 0.38, 0.271, S.thruster);
     b.cyl(0.075, 0.05, 0.075, onDesk(x, -0.085, 0.05), GASKET, { rot: [TILT + Math.PI / 2, 0, 0] });
@@ -316,7 +310,5 @@ export function fitOut(b, { w, aft, desk }) {
   const GREEN = 0x3fd07a, AMBER = 0xe09a2c, REDL = 0xe0463a, key = (i) => 0.2667 - i * 0.1333;
   [GREEN, GREEN, REDL, GREEN, GREEN].forEach((col, i) => lamp(NAV + key(i), 0.0655, col));
   lamp(NAV + key(3), -0.122, AMBER);
-  [GREEN, GREEN, null, AMBER, null].forEach((col, i) => col && lamp(ALARM + key(i), 0.0655, col));
-  lamp(ALARM + key(3), -0.122, GREEN);
   return { lit: q.geometry(), lamps: g.geometry() };
 }

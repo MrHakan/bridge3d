@@ -5,7 +5,8 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { CABIN_DEPTH, cabinDepth, cabinDepthShader } from '../js/cabin-light.js';
 import { paintSheet, SHEET } from '../js/cabin-fittings.js';
 import { buildWheelhouse } from '../js/wheelhouse3d.js';
-import { bridgeGauges, VHF_FACE } from '../js/bridge-gauges.js';
+import { ALARM_MONITOR_SMALL, bridgeGauges, VHF_FACE } from '../js/bridge-gauges.js';
+import { createAlertManager } from '../js/bam.js';
 import { makeShipSpec, mulberry32 } from '../js/colreg/sim-core.js';
 import { OWN_SHIPS } from '../js/fleet.js';
 
@@ -147,9 +148,48 @@ test('the console\'s VHF and poster: the channel, what is on the air, the handse
     assert.match(paint({ ...set, rx: 'Sea Cat' }), /RECEIVE \| SEA CAT/);
     assert.ok(Math.abs(front() - hung) < 1e-6, 'back on it');
     // What a click uses, each a face of four corners; the handset and the set share an edge.
-    assert.deepEqual(Object.keys(gauges.corners), ['telegraph', 'handset', 'vhf', 'poster']);
+    assert.deepEqual(Object.keys(gauges.corners), ['telegraph', 'handset', 'vhf', 'poster', 'alarms']);
     for (const [k, q] of Object.entries(gauges.corners)) assert.ok(q.length === 4 && q.flat().every(Number.isFinite), k);
     assert.equal(gauges.corners.handset[1][0], gauges.corners.vhf[0][0]);
     gauges.dispose();
+  } finally { globalThis.document = was; }
+});
+
+test('the console\'s alarm monitor: the last sixteen alarms, one not acknowledged flashing, painted only when it changes; within every wheelhouse', () => {
+  const was = globalThis.document, words = [];
+  const { c, document } = canvasShim();
+  c.fillText = (s, x, y) => { assert.ok(Number.isFinite(x) && Number.isFinite(y), s); words.push(s); };
+  globalThis.document = document;
+  try {
+    let bam;
+    const ship = { heading: 5, spec: makeShipSpec('container', mulberry32(3), {}) };
+    const fill = () => { bam = createAlertManager(); for (let i = 1; i <= 20; i++) { bam.update([{ id: `new-${i}`, level: 'warning', text: `Target ${i} is new` }], i); bam.acknowledge(null, i); } };
+    const feed = () => ({ hdg: 5, telegraph: 3, engine: 0.5, steerMode: 'hand', time: 30, fog: { programme: 'off', marks: '', next: 0, sectors: [], heard: null }, hull: null, alarms: { journal: bam.journal, rev: bam.rev, utc0: 34200 }, machinery: { order: 'Half ahead', power: 'main', steering: null, gnss: 'ok', dr: false } });
+    for (const monitor of [undefined, ALARM_MONITOR_SMALL]) {
+      fill();
+      const gauges = bridgeGauges(THREE, false, monitor && { monitor });
+      const paint = (t) => { words.length = 0; gauges.touch(); gauges.update(1, ship, t, feed); return [...words]; };
+      const shown = paint(0), rows = shown.filter((w) => /^Target \d+/.test(w));
+      assert.deepEqual(rows.map((w) => +w.match(/\d+/)[0]), Array.from({ length: 16 }, (_, i) => 20 - i), 'the newest on top');
+      for (const w of ['MAIN ENGINE', 'AHEAD', 'POWER', 'STEERING', 'ON 1', 'UNACK 0']) assert.ok(shown.includes(w), w);
+      assert.ok(!paint(0.25).some((w) => /^Target/.test(w)), 'nothing new: not painted again');
+      // One not acknowledged is painted twice a second, the ground on and off.
+      bam.update([{ id: 'blackout', level: 'alarm', text: 'Blackout' }], 31);
+      assert.ok(paint(1).includes('UNACK 1'));
+      assert.ok(paint(1.5).includes('Blackout') && !paint(1.7).includes('Blackout'));
+      bam.acknowledge(null, 32);
+      bam.update([], 33);
+      gauges.dispose();
+    }
+    // Its corners, and its case with them, stand inside the glass of every wheelhouse, over the desk and clear of the radar.
+    for (const id of ['container', 'coaster', 'tug', 'ferry', 'cruise', 'pilot', 'trawler', 'motorboat']) {
+      const house = buildWheelhouse(THREE, makeShipSpec(id, mulberry32(3), { L: OWN_SHIPS[id]?.L, B: OWN_SHIPS[id]?.B }), [0, 20, 0], true);
+      house.group.updateWorldMatrix(true, true);
+      const eye = house.group.getWorldPosition(new THREE.Vector3()), centre = house.group.getObjectByName('centre-face');
+      const q = house.gauges.corners.alarms.map((p) => new THREE.Vector3(...p));
+      assert.ok(q.every((p) => p.x > 1.5), `${id}: outboard of the radar`);
+      for (const p of q) { p.applyMatrix4(centre.matrixWorld); assert.ok(Math.abs(p.x - eye.x) < house.glass.halfW - 0.02 && p.z - eye.z < house.glass.z, `${id}: ${p.toArray().map((v) => v.toFixed(2))} in ${house.glass.halfW}`); }
+      house.dispose();
+    }
   } finally { globalThis.document = was; }
 });

@@ -77,7 +77,10 @@ export function paneGrid(layout, out, split, narrow) {
     note = out.has(layout);
     // On a phone the panel keeps a usable height (420 px, or 40 % of a short screen) and the page
     // scrolls to the conning under it, as in the bridge layout; a tablet fits both with no scroll.
-    rows.push([note ? 'note' : layout, narrow && !note ? 'minmax(min(420px, 40vh), 1fr)' : 'minmax(0, 1fr)']);
+    // The chart and the radar picture are worked by hand: they have more of the screen, short of all of
+    // it, so there is still page to take hold of beside them.
+    const tall = layout === 'ecdis' || layout === 'radar' ? 'min(560px, 64vh)' : 'min(420px, 40vh)';
+    rows.push([note ? 'note' : layout, narrow && !note ? `minmax(${tall}, 1fr)` : 'minmax(0, 1fr)']);
     if (narrow && conning) { rows.push(['conning', 'max-content']); conning = false; }
   }
   if (conning) rows.push([cols === 'minmax(0, 1fr)' ? 'conning' : 'conning conning', 'auto']);

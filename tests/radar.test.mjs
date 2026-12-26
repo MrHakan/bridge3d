@@ -1,7 +1,7 @@
 // Radar echo model: land and shadows, radar horizon, targets, bridges, gain and sea clutter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { echoRay, SART_GUIDE, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE, PI_LINES, piOffsetThrough } from '../js/radar.js';
+import { echoRay, OFF_MAX, SART_GUIDE, radarHorizon, shipEcho, pulseLengthM, sectorise, createRadar, SECTORS, CELLS, RADAR_RANGES, RAIN_GUIDE, TRAIL_GUIDE, PI_LINES, piOffsetThrough } from '../js/radar.js';
 import { radarPlots } from '../js/arpa.js';
 
 const NM = 1852;
@@ -506,4 +506,58 @@ test('a squall: rain echo all through it (thinned by the rain control), none out
   const ftc = echoRay(ray(), 0, rangeM, { ...env, ftc: 1 });
   const lit = (a) => a.filter((v) => v > 0).length;
   assert.ok(lit(ftc) < lit(out) / 3, `${lit(ftc)} of ${lit(out)}`);
+});
+
+test('off-centred: own ship is moved on the PPI, no further than two thirds out; ranges, bearings and the picture go with her', () => {
+  const { radar, image } = radarInNode();
+  const own = { e: 0, n: 0, heading: 0, spec: { L: 100 } };
+  radar.setRange(3);
+  radar.setPresentation('N UP');
+  const rangeM = RADAR_RANGES[3].nm * NM, size = image.width;
+  // A ship 1.4 range scales north of her: off a centred picture, on one with own ship well down it.
+  const env = { own, heightAt: () => -50, antenna: 25, bridges: [], buoys: [], seaState: 0, rng: () => 0.5, targets: [{ e: 0, n: 1.4 * rangeM, ...shipEcho({ L: 300, B: 45, D: 25, T: 10 }, 90) }] };
+  const turn = () => { for (let t = 0; t < 2.6; t += 0.1) radar.update(0.1, env); };
+  /** Lit pixels in a box round a point of the canvas (CSS px, the canvas 400 square). */
+  const lit = ([x, y]) => {
+    const pad = (400 - size) / 2, d = image.data;
+    let c = 0;
+    for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) {
+      const px = Math.round(x - pad) + i, py = Math.round(y - pad) + j;
+      if (px >= 0 && py >= 0 && px < size && py < size && d[(py * size + px) * 4 + 1] > 60) c++;
+    }
+    return c;
+  };
+  const at = () => radar.screenOf(0, 1.4 * rangeM, own);
+  turn();
+  assert.equal(radar.measure(...at(), own), null, 'off the PPI');
+  const [cx, cy] = radar.screenOf(0, 0, own);
+  radar.setOffCentre(0, 2);
+  assert.ok(Math.abs(radar.state.offCentre.y - OFF_MAX) < 1e-9 && OFF_MAX >= 0.5 && OFF_MAX <= 0.75, 'MSC.192(79): 50 to 75 % of the radius');
+  const [sx, sy] = radar.screenOf(0, 0, own);
+  assert.ok(sx === cx && Math.abs(sy - cy - OFF_MAX * radar.radius) <= 1, `${sy - cy} px down`);
+  turn();
+  const m = radar.measure(...at(), own);
+  assert.ok(Math.abs(m.range / (1.4 * rangeM) - 1) < 1e-6 && Math.min(m.bearing, 360 - m.bearing) < 1e-6, JSON.stringify(m));
+  assert.ok(lit(at()) > 5, `her echo is painted there (${lit(at())} px)`);
+  // Dragged a little further over, the picture goes with it before the antenna has been round again.
+  radar.hold(true);
+  radar.setOffCentre(0.2, 0.6);
+  radar.update(0, env);
+  radar.hold(false);
+  radar.update(0, env);
+  assert.ok(lit(at()) > 5, `the echo is carried along (${lit(at())} px)`);
+  // Let go near the centre: at it.
+  radar.setOffCentre(0.02, -0.03);
+  radar.hold(false);
+  assert.deepEqual(radar.state.offCentre, { x: 0, y: 0 });
+  assert.deepEqual(radar.screenOf(0, 0, own), [cx, cy]);
+  // OFF CENT: head up, her head has the length of the picture; a new run starts at the centre.
+  radar.setPresentation('H UP');
+  radar.lookAhead({ ...own, heading: 70 });
+  assert.ok(Math.abs(radar.state.offCentre.x) < 1e-9 && Math.abs(radar.state.offCentre.y - OFF_MAX) < 1e-9);
+  radar.setPresentation('N UP');
+  radar.lookAhead({ ...own, heading: 90 });
+  assert.ok(Math.abs(radar.state.offCentre.x + OFF_MAX) < 1e-9 && Math.abs(radar.state.offCentre.y) < 1e-9);
+  radar.reset();
+  assert.deepEqual(radar.state.offCentre, { x: 0, y: 0 });
 });

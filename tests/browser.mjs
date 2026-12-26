@@ -554,10 +554,19 @@ try {
     await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
     const seen = () => page.evaluate(() => {
       const shown = (s) => !!document.querySelector(s)?.getClientRects().length, host = document.querySelector('#stations'), view = document.querySelector('#window-panel');
-      return { readings: ['#c-helm', '#c-engine', '#c-fog', '#c-hdg', '#c-sog', '#c-roll'].map(shown), alerts: shown('#c-alerts') || shown('.passage-row'), full: view.getBoundingClientRect().bottom > host.getBoundingClientRect().bottom - 12, pressed: document.querySelector('#btn-conning').getAttribute('aria-pressed') };
+      return { readings: ['#c-helm', '#c-engine', '#c-fog', '#c-hdg', '#c-sog', '#c-roll'].map(shown), corner: ['.passage-row', '#sound-note', '.condition-btns'].some(shown), ground: getComputedStyle(document.querySelector('#conning')).backgroundColor, full: view.getBoundingClientRect().bottom > host.getBoundingClientRect().bottom - 12, pressed: document.querySelector('#btn-conning').getAttribute('aria-pressed') };
     });
     const none = Array(6).fill(false), all = Array(6).fill(true);
-    assert.deepEqual(await seen(), { readings: none, alerts: true, full: true, pressed: 'false' });
+    // Nothing in the corner either: no passage panel, no sound note (R says it on the status line).
+    await page.keyboard.press('r');
+    assert.deepEqual(await seen(), { readings: none, corner: false, ground: 'rgba(0, 0, 0, 0)', full: true, pressed: 'false' });
+    // A new status line shows low in the view, then goes.
+    const line = () => page.evaluate(() => { const el = document.querySelector('#status'), r = el.getBoundingClientRect(); return { text: el.textContent, fresh: el.dataset.fresh, centred: Math.abs(r.x + r.width / 2 - innerWidth / 2) < 2, seen: Number(getComputedStyle(el).opacity) }; });
+    assert.match((await line()).text, /^Sound off: R/);
+    assert.ok((await line()).centred);
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#status')).opacity) > 0.9, null, { timeout: T(4000), polling: 50 });
+    await page.waitForFunction(() => { const el = document.querySelector('#status'); return el.dataset.fresh === 'false' && Number(getComputedStyle(el).opacity) < 0.1; }, null, { timeout: T(15000), polling: 100 });
+    await page.keyboard.press('r');
     // Orders go by the keys, and the instruments are fed what the panel would show.
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('f');
@@ -566,7 +575,8 @@ try {
     const fed = await page.evaluate(() => { const f = bridge3d.consoleFeed(), s = bridge3d.session.sensors(); return { helm: f.helm, fog: f.fog.programme, next: Number.isFinite(f.fog.next), sog: Math.abs(f.sog - s.sog) < 0.2, order: f.engineOrder === s.engineOrder, roll: Number.isFinite(f.roll) && Math.abs(f.roll) < 40, draught: f.draftAft === s.draftAft }; });
     assert.deepEqual(fed, { helm: 5, fog: 'way', next: true, sog: true, order: true, roll: true, draught: true });
     await page.keyboard.press('0');
-    assert.deepEqual(await seen(), { readings: all, alerts: true, full: false, pressed: 'true' });
+    const back = await seen();
+    assert.deepEqual([back.readings, back.corner, back.full, back.pressed], [all, true, false, 'true']);
     assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.conning')), 'shown');
     // With a mouse there is no bar over the view: 0 folds it again.
     assert.equal(await page.isVisible('#look-bar'), false);
@@ -752,6 +762,54 @@ try {
     await page.waitForFunction(() => !document.querySelector('#poster').open && !bridge3d.session.paused, null, { timeout: T(5000) });
   });
 
+  await step('FPS view: the alarm monitor beside the radar; a click has every alarm of the run, acknowledged there', async () => {
+    await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite&conning=folded`);
+    await ready(page);
+    await page.evaluate(() => { HTMLElement.prototype.requestPointerLock = () => Promise.reject(new DOMException('Not in this test', 'NotSupportedError')); });
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
+    const entry = (id) => page.evaluate((k) => { const e = bridge3d.bam.journal.find((x) => x.id === k); return e && { state: e.state, acked: e.acked !== null, cleared: e.cleared !== null }; }, id);
+    const until = (id, state) => page.waitForFunction(([k, st]) => bridge3d.bam.journal.find((x) => x.id === k)?.state === st, [id, state], { timeout: T(8000), polling: 50 })
+      .catch(async (e) => { throw new Error(`${e.message}\n${id} ${state}: ${JSON.stringify(await page.evaluate(() => bridge3d.bam.journal))}`); });
+    // The GNSS lost and back before anyone acknowledged it, then a blackout: both on the monitor, neither over the view.
+    await page.evaluate(() => bridge3d.session.faults.inject('gnssLost'));
+    await until('gnss-lost', 'unack');
+    await page.evaluate(() => bridge3d.session.faults.clear('gnssLost'));
+    await until('gnss-lost', 'rectified');
+    await page.evaluate(() => bridge3d.session.faults.inject('blackout'));
+    await until('blackout', 'unack');
+    const fed = await page.evaluate(() => { const f = bridge3d.consoleFeed(); return { ids: f.alarms.journal.map((e) => e.id).filter((id) => /gnss-lost|blackout/.test(id)), power: f.machinery.power, alert: !!f.alert }; });
+    assert.deepEqual(fed, { ids: ['blackout', 'gnss-lost'], power: 'dead', alert: true });
+    assert.ok(await page.evaluate(() => document.querySelector('#stations').dataset.monitored === 'true' && document.querySelector('#c-alerts').getBoundingClientRect().width <= 1));
+    // Aimed at and clicked, it is the whole log over the view.
+    await page.evaluate(() => { bridge3d.view3d.setMotion(0); bridge3d.view3d.setLook({ yaw: 50, pitch: -20, fov: 44 }); });
+    const n = await page.evaluate(() => bridge3d.view3d.renders);
+    await page.waitForFunction((k) => bridge3d.view3d.renders > k + 2, n, { timeout: T(10000) });
+    const box = await page.locator('#view3d').boundingBox(), r = await page.evaluate(() => ({ ...bridge3d.view3d.displayRect('alarms') }));
+    assert.ok(r.on && r.w > 60 && r.h > 40, JSON.stringify(r));
+    await page.mouse.move(box.x + r.x + r.w / 2, box.y + r.y + r.h / 2);
+    await page.waitForFunction(() => !document.querySelector('#fps-aim').hidden && document.querySelector('#fps-aim-name').textContent.startsWith('Alarm monitor'), null, { timeout: T(5000) });
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'alarms', null, { timeout: T(5000) });
+    const rows = () => page.evaluate(() => [...document.querySelectorAll('#alarms-panel tbody tr')].map((tr) => tr.textContent));
+    assert.equal((await rows()).length, await page.evaluate(() => bridge3d.bam.journal.length));
+    assert.match((await page.textContent('#alarms-panel .alog-machinery')), /BLACKOUT/);
+    await page.click('#alarms-panel [data-ack="gnss-lost"]');
+    assert.deepEqual(await entry('gnss-lost'), { state: 'cleared', acked: true, cleared: true });
+    await page.click('#alarms-panel [data-ack="blackout"]');
+    assert.deepEqual(await entry('blackout'), { state: 'ack', acked: true, cleared: false });
+    await page.click('#alarms-panel [data-alog-view="on"]');
+    assert.ok((await rows()).some((t) => /Blackout/.test(t)) && !(await rows()).some((t) => /GNSS: position lost/.test(t)));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#stations').dataset.focus && document.querySelector('#alarms-panel').hidden, null, { timeout: T(5000) });
+    // The other stations have it from the conning panel's button.
+    await page.click('[data-layout-btn="bridge"]');
+    await page.click('#btn-alarm-log');
+    assert.equal(await page.isVisible('#alarms-panel'), true);
+    await page.click('#alarms-panel [data-alog="close"]');
+    assert.equal(await page.isVisible('#alarms-panel'), false);
+  });
+
   await step('FPS view on a touch screen: the look bar stays, with its views, displays and poster', async () => {
     // One 3D window at a time on a software renderer: the last step's page is let go first.
     await page.goto('about:blank');
@@ -766,6 +824,55 @@ try {
       assert.equal(await p.evaluate(() => bridge3d.view3d.look.pitch), -22);
       await p.tap('#look-bar [data-look="bino"]');
       await p.waitForSelector('#bino:not([hidden])', { timeout: T(5000) });
+    } finally { await ctx.close(); }
+  });
+
+  await step('a phone: a finger drags the chart and the radar picture, not the page; two step the range', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+      const middle = async (sel) => { const b = await p.locator(sel).boundingBox(); assert.ok(b.width > 250 && b.height > 250, `${sel}: ${b.width} × ${b.height}`); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const drag = async ([x, y]) => {
+        await touch('touchStart', [x, y]);
+        for (let j = 1; j <= 8; j++) await touch('touchMove', [x, y - 10 * j]);
+        await touch('touchEnd');
+      };
+      const spread = async ([x, y]) => {
+        await touch('touchStart', [x - 30, y], [x + 30, y]);
+        for (let j = 1; j <= 5; j++) await touch('touchMove', [x - 30 - 3 * j, y], [x + 30 + 3 * j, y]);
+        await touch('touchEnd');
+      };
+      const scrolled = () => p.evaluate(() => document.querySelector('#stations').scrollTop);
+      await open(p, `${srv.url}?area=istanbul&layout=ecdis&ship=container&seed=4&fx=lite`);
+      await ready(p);
+      assert.ok(await p.evaluate(() => { const s = document.querySelector('#stations'); return s.scrollHeight > s.clientHeight + 100; }), 'a page that could scroll');
+      const chart = () => p.evaluate(() => { const s = bridge3d.ecdis.state; return { cn: s.view.cn, scale: s.view.scale, follow: s.follow, range: s.rangeIndex }; });
+      const at = await middle('#ecdis-panel .ec-chart > canvas'), a = await chart();
+      await spread(at);
+      const b = await chart();
+      assert.deepEqual([b.range, b.follow], [a.range - 1, true], 'opened: one range in, own ship still followed');
+      await p.waitForFunction((was) => bridge3d.ecdis.state.view.scale < was, a.scale, { timeout: T(5000) });
+      const c = await chart();
+      await drag(at);
+      const d = await chart();
+      assert.equal(d.follow, false);
+      assert.ok(Math.abs((c.cn - d.cn) / c.scale - 80) < 12, `the chart went ${(c.cn - d.cn) / c.scale} px with the finger's 80`);
+      assert.equal(await scrolled(), 0);
+      await p.tap('[data-layout-btn="radar"]');
+      await p.waitForFunction(() => bridge3d.radar.radius > 100, null, { timeout: T(5000) });
+      const ppi = await middle('#radar-canvas'), r0 = await p.evaluate(() => ({ range: bridge3d.radar.state.range, ebl: bridge3d.radar.state.ebl.bearing }));
+      await drag(ppi);
+      const r1 = await p.evaluate(() => { const r = bridge3d.radar; return { y: r.state.offCentre.y * r.radius, range: r.state.range, ebl: r.state.ebl.bearing }; });
+      assert.ok(Math.abs(r1.y + 80) < 12, `own ship ${r1.y} px off the centre`);
+      assert.deepEqual([r1.range, r1.ebl], [r0.range, r0.ebl], 'a drag is no click');
+      await spread(ppi);
+      assert.equal(await p.evaluate(() => bridge3d.radar.state.range), r0.range - 1);
+      assert.equal(await scrolled(), 0);
+      const btn = p.locator('#radar-panel [data-radar="offcent"]');
+      assert.equal(await btn.getAttribute('aria-pressed'), 'true');
+      await btn.tap();
+      assert.deepEqual(await p.evaluate(() => bridge3d.radar.state.offCentre), { x: 0, y: 0 });
     } finally { await ctx.close(); }
   });
 
@@ -967,7 +1074,10 @@ try {
       return q('sbRange') === q('range') && q('sbScale') === q('ratio');
     }, null, { timeout: T(5000) });
     // Centred on own ship the chart moves under her (RM); panned off, she moves over it (TM).
-    const motion = (t) => page.waitForFunction((x) => document.querySelector('#ecdis-panel [data-out="sbMotion"]').textContent === x, t, { timeout: T(5000) });
+    const motion = (t) => page.waitForFunction((x) => document.querySelector('#ecdis-panel [data-out="sbMotion"]').textContent === x, t, { timeout: T(5000), polling: 100 }).catch(async (e) => {
+      // (Timed out once on CI with nothing to say why: what the chart's own state was then.)
+      throw new Error(`${e.message}\n${t}: ${JSON.stringify(await page.evaluate(() => ({ shown: document.querySelector('#ecdis-panel [data-out="sbMotion"]').textContent, follow: bridge3d.ecdis.state.follow, layout: bridge3d.layout, time: bridge3d.session?.time, paused: bridge3d.session?.paused, result: bridge3d.session?.result?.kind })))}`);
+    });
     await motion('N UP RM');
     await page.evaluate(() => { bridge3d.ecdis.state.follow = false; });
     await motion('N UP TM');
@@ -1344,11 +1454,12 @@ try {
     await page.fill('#radar-panel [name="piBearing"]', '90');
     await page.click('#radar-panel [data-radar="piset"]');
     // A click on a point 1 NM south and 0.4 NM east of her, found and clicked in one go (the PPI's size
-    // can still be settling after the set row came up).
+    // can still be settling after the set row came up). A MouseEvent drops the fraction of a pixel, and one is
+    // some 75 m on this PPI: the click goes to the nearest whole one, at most half a pixel off.
     const set = await page.evaluate(() => {
       const own = bridge3d.session.own, canvas = document.querySelector('#radar-canvas');
       const [x, y] = bridge3d.radar.screenOf(own.e + 0.4 * 1852, own.n - 1852, own), rect = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent('click', { clientX: Math.round(rect.left + x), clientY: Math.round(rect.top + y), bubbles: true }));
       return { pi: bridge3d.radar.state.pi, ebl: bridge3d.radar.state.ebl.bearing };
     });
     // On 090° a point 1 NM south of her is 1 NM to starboard (to a pixel's worth).
@@ -1373,7 +1484,7 @@ try {
       const click = (rel, nm) => {
         const b = (own.heading + rel) * Math.PI / 180;
         const [x, y] = bridge3d.radar.screenOf(own.e + Math.sin(b) * nm * 1852, own.n + Math.cos(b) * nm * 1852, own);
-        canvas.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + y, bubbles: true }));
+        canvas.dispatchEvent(new MouseEvent('click', { clientX: Math.round(rect.left + x), clientY: Math.round(rect.top + y), bubbles: true }));
       };
       click(-30, 0.5); click(30, 1.2);
       return { z: bridge3d.session.tt.zones[1], set: bridge3d.radar.state.az.set, ebl: bridge3d.radar.state.ebl.bearing };
@@ -1399,7 +1510,8 @@ try {
     assert.deepEqual(await page.evaluate(() => [bridge3d.radar.state.trails, bridge3d.radar.state.trailMode]), [0, 'T']);
     // The data column: the radar's settings, own ship's sensors and position, the cursor.
     const rout = (k) => page.textContent(`#radar-panel [data-rout="${k}"]`);
-    await page.waitForFunction(() => document.querySelector('#radar-panel [data-rout="range"]').textContent === '6 NM', null, { timeout: T(5000) });
+    // It is painted a few times a second: wait for what the last click changed.
+    await page.waitForFunction(() => ['range', 'trails'].map((k) => document.querySelector(`#radar-panel [data-rout="${k}"]`).textContent).join() === '6 NM,OFF', null, { timeout: T(5000) });
     assert.deepEqual([await rout('pulse'), await rout('mode'), await rout('trails'), await rout('tx')], ['MP', 'N UP RM', 'OFF', 'TX']);
     assert.match(await rout('hdg'), /^\d{3}\.\d°$/);
     assert.match(await rout('lat'), /^\d{2}°\d{2}\.\d{3}'[NS]$/);

@@ -13,7 +13,8 @@
    A rectified alert that was never acknowledged stays listed (steady, no
    sound) until acknowledged. One action acknowledges one alert (the most
    important unacknowledged one, or the one named); one action silences all.
-   The last 20 alerts are kept for the alert history.
+   The last 20 events are kept for the alert history, and every alert raised
+   in the journal (the alarm log: when it came, was acknowledged and cleared).
 
    Pure state: the caller feeds the current conditions with the time (s) and
    renders the list; sound is played by the caller from `audible`.
@@ -21,7 +22,7 @@
 import { audioContext, output } from './sound-out.js';
 
 export const PRIORITY = Object.freeze({ alarm: 3, warning: 2, caution: 1 });
-export const BAM_TIMING = Object.freeze({ silenceS: 30, warningRepeatS: 300, historySize: 20 });
+export const BAM_TIMING = Object.freeze({ silenceS: 30, warningRepeatS: 300, historySize: 20, journalSize: 1000 });
 
 /**
  * @typedef {{id:string, level:'alarm'|'warning'|'caution', text:string, category?:'A'|'B'|'C', source?:string}} Condition
@@ -31,6 +32,9 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
   /** id → alert */
   const alerts = new Map();
   const history = [];
+  /** The alarm log, newest first: one entry an alert, from its raising until it has cleared and been acknowledged. */
+  const journal = [];
+  let rev = 0, no = 0;
   let silencedUntil = -Infinity;
   let seq = 0;
 
@@ -39,12 +43,26 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
     if (history.length > timing.historySize) history.length = timing.historySize;
   }
 
+  /** A new entry in the journal; `at` is the run's time (s), which goes on faster than `t` under time warp. */
+  function enter(a, at) {
+    a.entry = { no: ++no, id: a.id, level: a.level, text: a.text, state: a.state, raised: at, acked: null, cleared: null };
+    journal.unshift(a.entry);
+    if (journal.length > (timing.journalSize ?? BAM_TIMING.journalSize)) journal.pop();
+    rev++;
+  }
+  /** The alert's entry follows it; it keeps the highest level it reached. */
+  function note(a, change = {}) {
+    Object.assign(a.entry, { state: a.state }, change);
+    rev++;
+  }
+
   /**
    * Feeds the active conditions at time t (s).
    * @param {Condition[]} conditions
    * @param {number} t
+   * @param {number} at the run's time (s), for the journal
    */
-  function update(conditions, t) {
+  function update(conditions, t, at = t) {
     const live = new Set();
     for (const c of conditions) {
       live.add(c.id);
@@ -53,15 +71,16 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
         a = { id: c.id, level: c.level, category: c.category ?? 'B', source: c.source ?? '', text: c.text, raised: t, announced: t, unackSince: t, state: c.level === 'caution' ? 'active' : 'unack', active: true, seq: seq++, silencedUntil: -Infinity };
         alerts.set(c.id, a);
         log(a, 'raised', t);
+        enter(a, at);
         continue;
       }
       a.text = c.text;
       // A condition that returns while its rectified alert still waits for acknowledgement is unacknowledged again.
-      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); } }
+      if (!a.active) { a.active = true; if (a.state === 'rectified') { a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); } note(a, { cleared: null }); }
       // Escalation in level re-announces, audibly even inside an earlier silence.
-      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); }
+      if (PRIORITY[c.level] > PRIORITY[a.level]) { a.level = c.level; a.state = 'unack'; a.announced = a.unackSince = t; a.silencedUntil = -Infinity; log(a, 'raised', t); note(a, { level: PRIORITY[a.level] > PRIORITY[a.entry.level] ? a.level : a.entry.level, text: a.text, acked: null }); }
       // A condition that eases takes the lower level; a caution needs no acknowledgement.
-      else if (PRIORITY[c.level] < PRIORITY[a.level]) { a.level = c.level; if (c.level === 'caution') a.state = 'active'; log(a, 'lowered', t); }
+      else if (PRIORITY[c.level] < PRIORITY[a.level]) { a.level = c.level; if (c.level === 'caution') a.state = 'active'; log(a, 'lowered', t); note(a); }
       // An unacknowledged warning is repeated after warningRepeatS.
       if (a.level === 'warning' && a.state === 'unack' && t - a.announced >= timing.warningRepeatS) { a.announced = t; log(a, 'repeated', t); }
     }
@@ -71,6 +90,7 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
       log(a, 'rectified', t);
       if (a.state === 'unack') a.state = 'rectified';
       else alerts.delete(a.id);
+      note(a, { cleared: at, ...(a.state === 'rectified' ? {} : { state: 'cleared' }) });
     }
     return list(t);
   }
@@ -94,15 +114,17 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
     return true;
   }
 
-  /** Acknowledges one alert: the named one, else the most important unacknowledged. */
-  function acknowledge(id = null, t = 0) {
+  /** Acknowledges one alert: the named one, else the most important unacknowledged (`at`: the run's time, for the journal). */
+  function acknowledge(id = null, t = 0, at = t) {
     const pending = list(t).filter((a) => a.state === 'unack' || a.state === 'rectified');
     const target = id ? pending.find((a) => a.id === id) : pending[0];
     if (!target) return null;
     const a = alerts.get(target.id);
     log(a, 'acknowledged', t);
-    if (a.state === 'rectified') alerts.delete(a.id);
+    const gone = a.state === 'rectified';
+    if (gone) alerts.delete(a.id);
     else a.state = 'ack';
+    note(a, { acked: at, ...(gone ? { state: 'cleared' } : {}) });
     return target.id;
   }
 
@@ -116,9 +138,9 @@ export function createAlertManager({ timing = BAM_TIMING } = {}) {
   }
 
   const audible = (t) => list(t).some((a) => a.audible);
-  const reset = () => { alerts.clear(); history.length = 0; silencedUntil = -Infinity; };
+  const reset = () => { alerts.clear(); history.length = journal.length = 0; no = 0; rev++; silencedUntil = -Infinity; };
 
-  return { update, list, acknowledge, silence, audible, history, reset, get silencedUntil() { return silencedUntil; } };
+  return { update, list, acknowledge, silence, audible, history, journal, reset, /** Changes with the journal. */ get rev() { return rev; }, get silencedUntil() { return silencedUntil; } };
 }
 
 /**

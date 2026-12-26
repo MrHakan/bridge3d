@@ -1,6 +1,6 @@
 /* Versioned, immutable offline snapshots. A new version is loaded and started as the site opens, behind
    its loading screen (js/loader.js); a page already in use keeps its version until the next open. */
-const APP_VERSION = '0.97.0';
+const APP_VERSION = '0.99.0';
 const THREE_VERSION = '0.185.1';
 // Caches are origin-wide; isolate each project path before deleting old versions.
 const CACHE_PREFIX = `bridge3d-${encodeURIComponent(new URL(self.registration.scope).pathname)}-`;
@@ -31,6 +31,7 @@ const APP_SHELL = [
   './js/sim.js',
   './js/ecdis.js',
   './js/radar.js',
+  './js/drag.js',
   './js/view3d.js',
   './js/berth3d.js',
   './js/wheelhouse3d.js',
@@ -85,6 +86,8 @@ const APP_SHELL = [
   './js/route.js',
   './js/rebase.js',
   './js/bam.js',
+  './js/alarm-log.js',
+  './js/alarm-panel.js',
   './js/sound-out.js',
   './js/targets.js',
   './js/keel.js',
