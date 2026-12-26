@@ -327,6 +327,17 @@ try {
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       const drawn = await inBudget(page, lite ? 'lite' : 'full');
+      // The sea of Full FX in place of colreg3d's water (js/sea3d.js), one or the other; its wave tiles drawn and not blank.
+      const sea = await page.evaluate(() => {
+        const v = bridge3d.view3d, r = v.scene.renderer, seas = [], px = new Uint16Array(4 * 64);
+        v.scene.scene.traverse((o) => { if (o.isMesh && o.material?.uniforms?.uDeep) seas.push([o.name, o.visible]); });
+        const mesh = v.scene.scene.getObjectByName('sea'), tile = mesh?.material.uniforms.uSlope1.value?.renderTarget;
+        if (tile) r.readRenderTargetPixels(tile, 0, 0, 8, 8, px, undefined, 1);
+        return { fine: v.fineSea, seas, waves: new Set(px).size, foam: v.scene.scene.getObjectByName('weather-whitecaps')?.visible };
+      });
+      assert.equal(sea.fine, !lite);
+      assert.deepEqual(sea.seas.filter(([, on]) => on).map(([name]) => name), lite ? ['', ''] : ['sea', 'sea-round'], JSON.stringify(sea.seas));
+      if (!lite) assert.ok(sea.waves > 40 && !sea.foam, `the wave tile has waves in it: ${JSON.stringify(sea)}`);
       const result = await page.evaluate(() => {
         const v = bridge3d.view3d, { THREE, scene, camera } = v.scene;
         const cabin = scene.getObjectByName('wheelhouse'), hull = scene.getObjectByName('ownship-near');

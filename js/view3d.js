@@ -32,7 +32,7 @@ import { makeGlowTexture, LIGHT_COLOURS } from './colreg/lights.js';
 import { mountLights, lightRangeNm, mulberry32, NM, KN } from './colreg/sim-core.js';
 import { visibilityAt, bearingOfLocal, angleDelta, norm360 } from './colreg/navigation.js';
 import { STEP } from './sim.js';
-import { createMobVisual, between } from './mob3d.js';
+import { createMobVisual, between, sampleDrawnSea } from './mob3d.js';
 import { BODIES } from './almanac.js';
 import { altAz } from './celestial.js';
 import { createSextantProp } from './sextant3d.js';
@@ -46,7 +46,9 @@ import { createHeliVisual } from './heli3d.js';
 import { ewmbLight, FLOTSAM_KINDS } from './flotsam.js';
 import { buildHsc } from './hsc3d.js';
 import { TOWER_RADIUS, metresPerDegree } from './chart/geo.js';
-import { SEA_WAVES, syncWaveVectors } from './sea-waves.js';
+import { SEA_WAVES, syncWaveVectors, rideWaves } from './sea-waves.js';
+import { SEA_DRAWN, longFade } from './sea-short.js';
+import { createSea3d } from './sea3d.js';
 
 const RAD = Math.PI / 180;
 const DEFAULT_FOV = 42;
@@ -120,6 +122,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (u.uOpacity && u.uSize && !starsMesh) starsMesh = child;
     if (u.uDeep && u.uShallow && !waterUniforms) waterUniforms = u;
   }
+  // The sea of Full FX in place of colreg3d's water (js/sea3d.js), drawn with the renderer's own `render`: the
+  // counting one (`renders`) is for the pictures.
+  const drawFrame = renderer.render.bind(renderer);
+  const sea3d = createSea3d({ THREE, scene, render: drawFrame, software: softwareRenderer(renderer) });
   // The sun where it is, in a run at dusk (js/daylight.js) and in the compass error and celestial navigation drills:
   // from the date, the run's UTC and her position, once a second, and the light with its altitude. Otherwise
   // colreg3d's fixed sun (by night its moon), and the light as it was set.
@@ -728,6 +734,10 @@ export async function createView3d({ host, entries, lite = false, models: models
     return agentList;
   }
 
+  // The traffic on the long waves (js/sea-waves.js `rideWaves`), at the water's time.
+  const ride = { heave: 0, pitch: 0, roll: 0 };
+  let rideDist = 0, seaClock = 0;
+  const rideFade = (len) => longFade(len, rideDist);
   // Her own bridge's sea motion (roll, pitch, heave and heel): 1, or less for those it upsets.
   let ownMotion = 1;
   function place(v, s, t, dt, alpha) {
@@ -754,9 +764,17 @@ export async function createView3d({ host, entries, lite = false, models: models
       return;
     }
     const rollT = 6 + L * 0.035;
-    const roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
-    const pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
-    v.holder.position.set(worldX(at.e), heave, worldZ(at.n));
+    let roll = Math.sin((t * Math.PI * 2) / rollT + v.phase * 1.3) * 0.05 * chop * size + heel;
+    let pitch = Math.sin((t * Math.PI * 2) / (4.5 + L * 0.02) + v.phase * 0.7) * 0.014 * chop * size;
+    const x = worldX(at.e), z = worldZ(at.n);
+    let y = heave;
+    if (SEA_DRAWN.fine) {
+      // The long waves are drawn out to where she is: she rides them, and less of a swing of her own.
+      rideDist = Math.hypot(x - camera.position.x, z - camera.position.z);
+      const h = at.heading * RAD, r = rideWaves(ride, x, z, -Math.sin(h), Math.cos(h), L, s.spec.B, seaClock, chop, rideFade);
+      y = heave * 0.4 + r.heave; pitch = pitch * 0.4 + r.pitch * 0.8; roll = roll * 0.6 + r.roll * 0.6;
+    }
+    v.holder.position.set(x, y, z);
     v.holder.rotation.set(pitch, -at.heading * RAD, roll, 'YXZ');
     v.roll = roll;
   }
@@ -1301,7 +1319,14 @@ export async function createView3d({ host, entries, lite = false, models: models
     freeFlotsam(g);
     flotsamVis.delete(id);
   };
-  const floatAt = { e: 0, n: 0, heading: 0 };
+  const floatAt = { e: 0, n: 0, heading: 0 }, floatSea = { h: 0, dhdx: 0, dhdz: 0 };
+  /** Something afloat at world (x, z), `h` m up on it: on the sea of Full FX as it is drawn (js/sea3d.js), else bobbing about its level. */
+  function floating(g, x, h, z, bob, elapsed, chop) {
+    if (SEA_DRAWN.fine) {
+      sampleDrawnSea(x, z, elapsed, chop, false, camera.position.x, camera.position.z, true, floatSea);
+      g.position.set(x, h + floatSea.h, z);
+    } else g.position.set(x, h + bob, z);
+  }
   function placeFlotsam(list, t, chop, elapsed, alpha = 1) {
     if (!list?.length && !flotsamVis.size) return;
     flotsamStamp++;
@@ -1335,7 +1360,7 @@ export async function createView3d({ host, entries, lite = false, models: models
         g.rotation.set(0, o.heading * RAD, 0);
         continue;
       }
-      g.position.set(worldX(o.e), h + Math.sin(t * 0.9 + k) * 0.25 * chop, worldZ(o.n));
+      floating(g, worldX(o.e), h, worldZ(o.n), Math.sin(t * 0.9 + k) * 0.25 * chop, elapsed, chop);
       g.rotation.set(0.05 * Math.sin(t * 0.7 + k) * chop, o.heading * RAD, 0.08 * Math.sin(t * 0.83 + 1 + k) * chop);
     }
     // Taken out of the sea: gone from the scene.
@@ -1386,6 +1411,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     const seaTime = Math.max(0, session.time - STEP + alpha * STEP);
     if (shownSea !== session.heavyweather.rev) syncSea();
     if (waterUniforms) waterUniforms.uTime.value = seaTime;
+    seaClock = seaTime;
     const simDt = Math.max(0, session.time - lastSimTime);
     lastSimTime = session.time;
     const dayMix = scene.dayMix ?? 0;
@@ -1463,7 +1489,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (hz) {
       container ??= buildContainer();
       const t = session.time + session.acc, chop = session.sea.chop;
-      container.position.set(worldX(hz.e), -1.0 + Math.sin(t * 0.9) * 0.25 * chop, worldZ(hz.n));
+      floating(container, worldX(hz.e), -1.0, worldZ(hz.n), Math.sin(t * 0.9) * 0.25 * chop, seaTime, chop);
       container.rotation.set(0.05 * Math.sin(t * 0.7) * chop, 0.6, 0.08 * Math.sin(t * 0.83 + 1) * chop);
     }
     flotsamNight = dayMix < 0.5;
@@ -1608,6 +1634,12 @@ export async function createView3d({ host, entries, lite = false, models: models
     weatherFrame.outside = !!mobCinematic?.active || !!watchedVisual() || !!ladderView();
     weatherFrame.ownVisual = ownVisual;
     weather.update(weatherFrame);
+    if (sea3d) {
+      const at = ownVisual.at, sp = session.own.spec;
+      sea3d.setWeather(session.sea.windKn, session.own.env?.windFrom ?? 0, weatherFrame.rain);
+      sea3d.setHull(worldX(at.e), worldZ(at.n), at.heading * RAD, sp.L, sp.B, sp.D - sp.T, camera.position.y);
+      sea3d.update(seaTime);
+    }
   });
 
   function finishTerrainFade() {
@@ -2321,7 +2353,6 @@ export async function createView3d({ host, entries, lite = false, models: models
 
   // colreg3d's scene owns the animation loop; while the window is hidden the
   // frame callbacks return early and the GPU draw is skipped.
-  const drawFrame = renderer.render.bind(renderer);
   let renders = 0;
   renderer.render = (sc, cam) => { if (!paused) { renders++; drawFrame(sc, cam); } };
 
@@ -2350,6 +2381,10 @@ export async function createView3d({ host, entries, lite = false, models: models
       return { loaded: models.size, built: models.built, hdSet: models.hdSet, hdLoaded: models.hdLoaded, hd, ships: fitted, shore: shore?.count ?? 0, props: ownVisual?.cabin?.props ?? 0, decks: models.decks };
     },
     get renders() { return renders; },
+    /** One step of the sea's tiles, for the probe (tests/frame-time.mjs). */
+    seaTiles() { if (sea3d?.on) sea3d.update((seaClock += 1e-3)); },
+    /** The sea of Full FX (js/sea3d.js) is what is drawn. */
+    get fineSea() { return !!sea3d?.on; },
     /** The traffic's manoeuvring lights showing now (Rule 34(b), js/signals3d.js). */
     get signalLightsLit() { return signalLights.lit; },
     get renderInfo() { return renderer.info.render; },
@@ -2493,6 +2528,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     dispose() {
       detachRebase();
       unFrame();
+      sea3d?.dispose();
       sextant.dispose();
       weather.dispose();
       clearShips();

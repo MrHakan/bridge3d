@@ -95,6 +95,26 @@ export function seaHeight(x, z, t, chop, lite = false, waves = SEA_WAVES) {
   return h;
 }
 
+/**
+ * How a hull rides the long waves as they are drawn, at world (x, z) with her bow towards (fx, fz): she takes the
+ * mean of each over her length and beam, so a long ship lies still in what a boat climbs. `fade(len)` is how much of
+ * a wave is drawn there. For the traffic in the window, which has no motion of its own in the simulation.
+ * @returns {object} `out` {heave (m), pitch, roll (rad, as js/seakeeping.js has them)}
+ */
+export function rideWaves(out, x, z, fx, fz, L, B, t, chop, fade, waves = SEA_WAVES) {
+  let h = 0, ahead = 0, port = 0;
+  for (let i = 0; i < waves.length; i++) {
+    const w = waves[i], a = w.dx * fx + w.dz * fz, p = w.dx * fz - w.dz * fx;
+    const amp = w.amp * chop * fade(w.len) * mean((w.k * L * a) / 2) * mean((w.k * B * p) / 2);
+    const phase = w.k * (w.dx * x + w.dz * z) + t * w.w, c = amp * w.k * Math.cos(phase);
+    h += amp * Math.sin(phase); ahead += c * a; port += c * p;
+  }
+  out.heave = h; out.pitch = -Math.atan(ahead); out.roll = Math.atan(port);
+  return out;
+}
+/** The mean of a sine over ± x of its phase about any point, as a share of its height there. */
+const mean = (x) => { const v = Math.abs(x); return v < 1e-3 ? 1 : v >= Math.PI ? 0 : Math.sin(v) / v; };
+
 /** The same in GLSL, on `uniform vec4 uSeaWaves[4]` (dir.xy, amp, len) kept equal to SEA_WAVES. */
 export const SEA_WAVES_GLSL = /* glsl */`
   uniform vec4 uSeaWaves[4];

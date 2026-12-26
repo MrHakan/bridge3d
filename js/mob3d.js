@@ -22,6 +22,7 @@ import { makeGlowTexture } from './colreg/lights.js';
 import { MOB_GUIDE, hookLeft } from './mob.js';
 import { createPeople, standPose, helmPose, kneelPose, sitPose, liePose, floatPose, mixPose, newPose } from './people3d.js';
 import { SEA_WAVES } from './sea-waves.js';
+import { SEA_DRAWN, longFade, shortSea } from './sea-short.js';
 
 /** Holding on the falls (the ship too fast to let go): the boat hangs this share of the way up. */
 const FALLS_HOLD = 0.12;
@@ -116,12 +117,14 @@ export function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
     const dist = Math.hypot(x - camX, z - camZ);
     fade = 1 - smooth(WAVE_FADE * 0.62, WAVE_FADE, dist);
   }
+  // The sea of Full FX (js/sea3d.js) lets each wave go at its own distance, and has short ones between them.
+  const fine = SEA_DRAWN.fine && !lite, far = fine && hasCam ? Math.hypot(x - camX, z - camZ) : 0;
   let h = 0, dhdx = 0, dhdz = 0;
-  if (fade > 0.001 && chop > 0.001) {
+  if ((fine || fade > 0.001) && chop > 0.001) {
     const count = lite ? 2 : 4;
     for (let i = 0; i < count; i++) {
       const wv = WAVES[i];
-      const amp = wv.amp * chop * fade;
+      const amp = wv.amp * chop * (fine ? longFade(wv.len, far) : fade);
       const phase = wv.k * (wv.dx * x + wv.dz * z) + elapsed * wv.w;
       h += amp * Math.sin(phase);
       const c = amp * wv.k * Math.cos(phase);
@@ -132,6 +135,7 @@ export function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
   out.h = h;
   out.dhdx = dhdx;
   out.dhdz = dhdz;
+  if (fine) shortSea(x, z, elapsed, far, out);
 }
 
 /** The sea's grid (js/colreg/scene.js, SEA_SIZE over SEA_SEGMENTS): its cell (m), full and Lite FX. */
@@ -143,6 +147,8 @@ const _corner = { h: 0, dhdx: 0, dhdz: 0 };
  * waves' own height there. What lies on the water goes by this, or a crest comes up through it.
  */
 export function sampleDrawnSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
+  // (The sea of Full FX has points enough near her: there it is drawn as it is.)
+  if (SEA_DRAWN.fine && !lite) { sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out); return; }
   const cell = lite ? SEA_CELL.lite : SEA_CELL.full;
   const i = Math.floor(x / cell), j = Math.floor(z / cell), fx = x / cell - i, fz = z / cell - j;
   const at = (a, b) => { sampleSea((i + a) * cell, (j + b) * cell, elapsed, chop, lite, camX, camZ, hasCam, _corner); return _corner.h; };

@@ -131,9 +131,22 @@ for (const c of cases) {
     window.__probe.record = false;
     renderer.render = render;
     for (let i = 0; i < 30 && pending.length; i++) { await new Promise((r) => requestAnimationFrame(r)); collect(); }
+    // The sea's wave tiles (js/sea3d.js) are drawn before the picture, not through the renderer's counted render.
+    const sea = [];
+    if (ext && v.fineSea) {
+      for (let i = 0; i < 60; i++) {
+        const query = gl.createQuery();
+        gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+        v.seaTiles();
+        gl.endQuery(ext.TIME_ELAPSED_EXT);
+        for (let k = 0; k < 30 && !gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE); k++) await new Promise((r) => requestAnimationFrame(r));
+        if (gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) && !gl.getParameter(ext.GPU_DISJOINT_EXT)) sea.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+        gl.deleteQuery(query);
+      }
+    }
     const size = renderer.getDrawingBufferSize(new v.scene.THREE.Vector2());
     return {
-      ...out, cpu: [...window.__probe.cpu],
+      ...out, sea, cpu: [...window.__probe.cpu],
       gpuName: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
       buffer: [size.x, size.y],
       textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries,
@@ -145,7 +158,7 @@ for (const c of cases) {
   results.push({
     name: c.name, layout: c.layout, daylight: c.daylight, fx: c.fx, lite: r.lite, buffer: r.buffer,
     frame: { ...stats(r.dt.slice(1)), over33: r.dt.slice(1).filter((d) => d > 33.4).length },
-    cpu: stats(r.cpu), render: stats(r.render), gpu: stats(r.gpu),
+    cpu: stats(r.cpu), render: stats(r.render), gpu: stats(r.gpu), sea: stats(r.sea),
     info: { calls: q(r.calls, 0.5), callsMax: Math.max(...r.calls), triangles: q(r.triangles, 0.5), trianglesMax: Math.max(...r.triangles),
       textures: r.textures, geometries: r.geometries, programs: r.programs },
     models: r.models ? { loaded: r.models.loaded, hdLoaded: r.models.hdLoaded, ships: r.models.ships } : null,
@@ -153,7 +166,7 @@ for (const c of cases) {
   });
   await context.close();
   const x = results.at(-1);
-  console.log(`${x.name.padEnd(18)} frame ${x.frame.median}/${x.frame.p95}/${x.frame.worst} ms  cpu ${x.cpu.median}/${x.cpu.p95}  render ${x.render.median}/${x.render.p95}  gpu ${x.gpu.median}/${x.gpu.p95}  calls ${x.info.calls}  tris ${x.info.triangles}${errors.length ? `  ERRORS ${errors.length}` : ''}`);
+  console.log(`${x.name.padEnd(18)} frame ${x.frame.median}/${x.frame.p95}/${x.frame.worst} ms  cpu ${x.cpu.median}/${x.cpu.p95}  render ${x.render.median}/${x.render.p95}  gpu ${x.gpu.median}/${x.gpu.p95}  sea tiles ${x.sea.median}/${x.sea.p95}  calls ${x.info.calls}  tris ${x.info.triangles}${errors.length ? `  ERRORS ${errors.length}` : ''}`);
 }
 const version = browser.version();
 await browser.close();
@@ -162,7 +175,7 @@ srv.close?.();
 const report = {
   date: new Date().toISOString(), machine: `${os.cpus()[0]?.model ?? os.arch()}, ${Math.round(os.totalmem() / 2 ** 30)} GB, ${os.platform()} ${os.release()}`,
   gpu: gpuName, browser: `Chromium ${version}`, settings: { gpu: GPU, seconds: SECONDS, warmup: WARMUP, dpr: DPR, viewport: [1366, 768], area: AREA },
-  note: 'frame: requestAnimationFrame interval (ms, capped at the refresh); cpu: every frame callback summed; render: renderer.render on the CPU; gpu: the 3D render on the GPU (timer query); median/p95/worst',
+  note: 'frame: requestAnimationFrame interval (ms, capped at the refresh); cpu: every frame callback summed; render: renderer.render on the CPU; gpu: the 3D render on the GPU (timer query); sea: the wave tiles of Full FX, on the GPU, on top of it; median/p95/worst',
   cases: results
 };
 const file = `${outDir}frame-time-${GPU}.json`;

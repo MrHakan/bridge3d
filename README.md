@@ -108,6 +108,15 @@ so the horizon stands clear of the sky; its ripples run downwind under patches o
 shoals show green-blue. Near a shore the land is laid at the chart grid's own fineness (50 to 200 m),
 farther inland coarser; Lite FX has the coarse land everywhere and one layer of ripples fewer.
 
+In full FX the sea is a sea of its own (`js/sea3d.js`, `js/sea-short.js`). Between the four long waves that move the
+ships run some 170 short ones from the same spectrum, down to 30 cm, with sharp crests and wide troughs. Where crests
+crowd they break and leave foam, which lingers and thins to a lace: next to none in 6 kn, a white horse here and there
+in 16 kn, a fifth of the sea in a storm, with rows of it down the wind (Monahan and O'Muircheartaigh's share for the
+wind). The slopes too fine to draw still count, as roughness (Cox and Munk's): they widen the sun's path and the lights'
+columns, and darken the far sea. The short waves are for the eye alone: no ship and no result feels them, and floats,
+rafts and people in the water are put on the surface as it is drawn. The traffic rides the long waves. Lite FX, and a
+GPU that cannot draw into float textures, keep the four waves on the coarse grid.
+
 With **Light** at Dusk the run begins a quarter of an hour before the true sunset of the day and the place
 (from the almanac; the run's clocks are at that hour UTC), and the sun goes down where it does there: the sky
 burns on its side, the shore lights come on, and in an hour and a half it is night and stays so. Lights are
@@ -2219,6 +2228,7 @@ after rebuilding an area, set it to the hash `npm test` reports.
 | `js/targets.js`, `js/ais.js`, `js/arpa.js` | CPA/TCPA, AIS transponders and receiver, radar plots, target tracking and AIS–TT association (no DOM) |
 | `js/target-symbols.js` | Target symbols and target data shared by the radar and the ECDIS |
 | `js/view3d.js`, `js/terrain3d.js` | 3D bridge window and textured coastal terrain material |
+| `js/sea3d.js`, `js/sea-short.js` | The sea of full FX in place of colreg3d's water: the grid, the wave tiles worked out on the GPU each frame, foam and light; and its short waves from the wind, with the same sum for what floats (no DOM) |
 | `js/land-cover.js`, `js/cover3d.js` | The towns and woods on the land: where they stand (no DOM), and how the 3D window draws them |
 | `js/net/*` | Multiplayer: wire formats, the host's world and seats, a station's mirror of the traffic and its clock, the host's and a station's sides of an exercise, the netplay link (no DOM); the instructor's overview, cards and debrief table (`overview.js`) |
 | `scripts/` | Chart build, Istanbul and Çanakkale data fetch, colreg3d and netplay sync |
