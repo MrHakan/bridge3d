@@ -18,6 +18,7 @@
 
 import { mulberry32, KN } from './colreg/sim-core.js';
 import { SEA_WAVES_GLSL, syncWaveVectors } from './sea-waves.js';
+import { SEA_DRAWN } from './sea-short.js';
 
 const RAD = Math.PI / 180;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -327,7 +328,8 @@ function createSkyAndWaterVeil(THREE, lite, fallbackSeabed) {
     update(info, camPos, fogColor) {
       const show = info.rain > 0.01;
       stormDome.visible = show;
-      waterVeil.visible = show && info.rain > 0.15;
+      // (The sea of Full FX dulls itself in rain: js/sea3d.js.)
+      waterVeil.visible = show && info.rain > 0.15 && !SEA_DRAWN.fine;
       if (!show) return;
       stormDome.position.copy(camPos);
       stormUniforms.uTime.value = info.elapsed;
@@ -811,7 +813,8 @@ function createWhitecapsLayer(THREE, lite, fallbackSeabed) {
     update(info, camPos) {
       // None when calm (0.35), few at moderate (1.0), many when rough (2.0).
       const density = smoothstep(0.45, 2.0, info.chop);
-      if (density <= 0.005) {
+      // (The sea of Full FX has its own foam: js/sea3d.js.)
+      if (density <= 0.005 || SEA_DRAWN.fine) {
         mesh.visible = false;
         return;
       }

@@ -27,6 +27,7 @@ import { LIGHT_COLOURS } from './colreg/lights.js';
 import { NM } from './colreg/sim-core.js';
 import { nearGlow } from './near-glow.js';
 import { SEA_WAVES } from './sea-waves.js';
+import { SEA_DRAWN, longFade, shortSea } from './sea-short.js';
 
 const RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -106,12 +107,14 @@ function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
     const dist = Math.hypot(x - camX, z - camZ);
     fade = 1 - smooth(WAVE_FADE * 0.62, WAVE_FADE, dist);
   }
+  // The sea of Full FX (js/sea3d.js) lets each wave go at its own distance, and has short ones between them.
+  const fine = SEA_DRAWN.fine && !lite, far = fine && hasCam ? Math.hypot(x - camX, z - camZ) : 0;
   let h = 0, dhdx = 0, dhdz = 0;
-  if (fade > 0.001 && chop > 0.001) {
+  if ((fine || fade > 0.001) && chop > 0.001) {
     const count = lite ? 2 : 4;
     for (let i = 0; i < count; i++) {
       const wv = WAVES[i];
-      const amp = wv.amp * chop * fade;
+      const amp = wv.amp * chop * (fine ? longFade(wv.len, far) : fade);
       const phase = wv.k * (wv.dx * x + wv.dz * z) + elapsed * wv.w;
       h += amp * Math.sin(phase);
       const c = amp * wv.k * Math.cos(phase);
@@ -122,6 +125,7 @@ function sampleSea(x, z, elapsed, chop, lite, camX, camZ, hasCam, out) {
   out.h = h;
   out.dhdx = dhdx;
   out.dhdz = dhdz;
+  if (fine) shortSea(x, z, elapsed, far, out);
 }
 
 /** Merges positioned non-indexed geometries with flat per-part vertex colours into one BufferGeometry. */
