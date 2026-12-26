@@ -1,7 +1,7 @@
 /* The wheelhouse poster dialog (#poster): her particulars, the telegraph's speeds, and her turning
    circles and stops (js/poster.js) as a poster in the wheelhouse shows them. */
 
-import { wheelhousePoster, cables, POSTER_GUIDE } from './poster.js';
+import { posterOf, cables, POSTER_GUIDE } from './poster.js';
 import { airDraught } from './sim.js';
 import { groundTackle } from './anchor.js';
 
@@ -14,13 +14,6 @@ const mmss = (s) => {
 };
 /** Metres, with cables and ship lengths. */
 const dist = (m, L) => (m === null ? '—' : `${Math.round(m)} m <span class="poster-unit">${f1(cables(m))} cbl · ${f1(m / L)} L</span>`);
-
-// The trials depend only on the ship and her hull model: one set per spec and model.
-const trials = new WeakMap();
-const posterOf = (spec, hull) => {
-  const key = hull?.trial ? 'mmg' : 'steering', set = trials.get(spec) ?? trials.set(spec, {}).get(spec);
-  return set[key] ??= wheelhousePoster(spec, hull?.trial ?? null);
-};
 
 /** An SVG plot of tracks ([lateral, ahead] m) on a square grid in cables, with her hull to scale at the start. */
 function plot(tracks, { L, B, w = 300, h = 300, label }) {

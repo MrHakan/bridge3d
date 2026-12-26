@@ -93,7 +93,7 @@ import { SATC_DRILLS } from './gmdss/satc.js';
 import { createSatcPanel } from './gmdss/satc-panel.js';
 import { NAVTEX_DRILLS } from './gmdss/navtex.js';
 import { createNavtexPanel } from './gmdss/navtex-panel.js';
-import { DSC_DRILLS } from './gmdss/dsc.js';
+import { DSC_DRILLS, DSC_CHANNELS, dscPos } from './gmdss/dsc.js';
 import { VTS_DRILLS, VTS_AREAS, vtsName } from './vts.js';
 import { BERTH_DRILLS, BERTH_AREAS } from './berthing.js';
 import { VTS_LEVELS, VTS_PHRASES, VTS_DEFAULT_LEVEL, vtsCall } from './net/vts-seat.js';
@@ -109,7 +109,7 @@ import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.96.0';
+export const APP_VERSION = '0.97.0';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -1980,9 +1980,9 @@ function bindKeys(win = window) {
     if (st && st.mode === 'nfu' && (a === 'port' || a === 'stbd')) st.tiller = 0;
   };
   win.addEventListener('keyup', letGo);
-  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; if (app.net?.talk?.keyed) ptt(false); lampKey(false); });
+  win.addEventListener('blur', () => { down.clear(); if (app.session) app.session.steering.tiller = 0; ptt(false); lampKey(false); });
   // The page hidden (another app, a phone's home screen) with the talk key down: her set listens again.
-  win.document.addEventListener('visibilitychange', () => { if (win.document.hidden && app.net?.talk?.keyed) ptt(false); });
+  win.document.addEventListener('visibilitychange', () => { if (win.document.hidden) ptt(false); });
 }
 
 /** A panel's own window takes the same keys as the page, and starts the sound like it. */
@@ -2009,11 +2009,16 @@ function look(change) { app.view3d?.setLook?.(change); }
 
 /** Degrees of look per pixel of mouse, as a share of the field over the window's height. */
 const FPS_LOOK = 0.6;
+/** The VHF's handset: off its hook while she talks (the key, the window's button or the handset itself, `held`). */
+const handset = { up: false, held: false };
 /** The FPS view's state: the display aimed at (the cross when locked, else the pointer), the one in use. */
 // `back`: the look before a display was used, and whether the mouse was locked to it (Esc and Back return there).
 const fps = { aim: null, focus: null, mx: -1, my: -1, ax: 0, ay: 0, aw: 0, ah: 0, cross: false, back: null };
-const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar' });
-const AIM_NAMES = Object.freeze({ ecdis: 'ECDIS · click to use', radar: 'Radar · click to use', telegraph: 'Telegraph · click the top half: ahead, the bottom: astern' });
+const CONSOLE_NAMES = Object.freeze({ ecdis: 'ECDIS', radar: 'Radar', vhf: 'VHF' });
+/** The panel used in full for a console's display: the VHF's is the GMDSS rack's set, by itself (styles.css). */
+const focusPanel = (which) => $(`#${which === 'vhf' ? 'gmdss' : which}-panel`);
+const AIM_NAMES = Object.freeze({ ecdis: 'ECDIS · click to use', radar: 'Radar · click to use', telegraph: 'Telegraph · click the top half: ahead, the bottom: astern',
+  handset: 'VHF handset · hold to talk', vhf: 'VHF · click to use, wheel: channel', poster: 'Wheelhouse poster · click to read' });
 /** The telegraph's knock at each detent (js/telegraph-lever.js), the conning panel's handle's and the 3D one's. */
 const tgKnock = createKnock();
 /** The 3D telegraph's handle in the FPS view: one detent a click, more while held (each HOLD_MS); set when let go. */
@@ -2049,7 +2054,7 @@ function paintFpsAim() {
 
 /** The focused display's panel over the window, inside its box (on a focus and a resize). */
 function placeFocus() {
-  const p = $(`#${fps.focus}-panel`), w = $('#window-panel');
+  const p = focusPanel(fps.focus), w = $('#window-panel');
   if (!p || !w) return;
   p.style.left = `${w.offsetLeft + Math.round(w.offsetWidth * 0.04)}px`;
   p.style.top = `${w.offsetTop + 40}px`;
@@ -2060,12 +2065,15 @@ function placeFocus() {
 /** A click on a console's display: she steps up to it, and its own panel is used in full over the view. */
 function focusConsole(which, locked = false) {
   if (!CONSOLE_NAMES[which] || fps.focus === which) return;
+  const allowed = which === 'vhf' ? crewLayouts(crewRole(), crewAboard()) : null;
+  if (allowed && !allowed.includes('gmdss')) { status(`The VHF set is not the ${CREW_TEXT[crewRole()].toLowerCase()}'s on this bridge.`, 'warning'); return; }
   if (fps.focus) unfocusConsole();
   const l = app.view3d?.look;
   fps.back = l ? { yaw: l.yaw, pitch: l.pitch, fov: l.fov, locked } : null;
   fps.focus = which;
   app.view3d?.closeUp?.(which);
   $('#stations').dataset.focus = which;
+  if (which === 'vhf') { focusPanel(which).hidden = false; app.dscPanel?.paint(true); }
   placeFocus();
   $('#fps-focus-name').textContent = CONSOLE_NAMES[which];
   $('#fps-focus').hidden = false;
@@ -2079,7 +2087,8 @@ function focusConsole(which, locked = false) {
  */
 function unfocusConsole({ relock = false } = {}) {
   if (!fps.focus) return;
-  const p = $(`#${fps.focus}-panel`);
+  const p = focusPanel(fps.focus);
+  if (fps.focus === 'vhf') p.hidden = app.layout !== 'gmdss';
   for (const k of ['left', 'top', 'width', 'height']) p.style.removeProperty(k);
   fps.focus = null;
   delete $('#stations').dataset.focus;
@@ -2121,6 +2130,28 @@ function releaseTelegraph() {
   if (s && !s.result && pull.order !== s.own.telegraph && crewGate('engine')) s.setTelegraph(pull.order);
   app.view3d?.touchGauges?.();
   readoutClock = 0;
+}
+/** The console's VHF turned to the next channel by the wheel over it (`dir`), a step each KNOB_STEP_MS at most (a trackpad sends many). */
+const knob = { at: -Infinity };
+const KNOB_STEP_MS = 90;
+function turnChannel(dir) {
+  const d = app.session?.dsc, now = performance.now();
+  if (!d || app.session.result || now - knob.at < KNOB_STEP_MS) return;
+  knob.at = now;
+  // Never mid-call: the channel she talks on is the one she keyed.
+  if (handset.up) return;
+  const n = DSC_CHANNELS.length;
+  d.setChannel(DSC_CHANNELS[(DSC_CHANNELS.indexOf(d.channel) + dir + n) % n]);
+  app.view3d?.touchGauges?.();
+}
+/** The console's VHF (js/bridge-gauges.js): its channel and power, what is on the air, and the handset in her hand. */
+function vhfFeed(s) {
+  const d = s.dsc, st = app.net?.talk?.state;
+  if (!d) return null;
+  return {
+    channel: d.channel, power: d.power, turned: DSC_CHANNELS.indexOf(d.channel), lifted: handset.up, tx: st ? !!st.tx : handset.up, rx: st?.rx?.from ?? null,
+    position: dscPos(d.nav.lat, d.nav.lon), utc: d.hhmm(), unread: d.rx.filter((m) => m.readAt === null).length
+  };
 }
 /** Binocular mode: a field this narrow (degrees, vertical) is the binoculars', from the button, B or the wheel. */
 const BINO_FOV = 9;
@@ -2309,6 +2340,16 @@ async function openPoster() {
   const { showPoster } = await import('./poster-view.js');
   if (app.session) showPoster(app.session);
 }
+/** The poster on the console's front, read: closed, the run goes on if it was going, the mouse on the look if it was (`locked`). */
+async function readPoster(locked) {
+  const s = app.session, going = !s.paused;
+  await openPoster();
+  $('#poster').addEventListener('close', () => {
+    if (app.session !== s) return;
+    if (going) pause(false);
+    if (locked && fpsOn()) lockPointer($('#view3d'));
+  }, { once: true });
+}
 
 /* ── 3D window ────────────────────────────────────────────────────────── */
 
@@ -2381,7 +2422,9 @@ async function init3d() {
         pullTelegraph(y < r.y + r.h / 2 ? 1 : -1);
         return;
       }
-      if (which) { if (locked) document.exitPointerLock?.(); focusConsole(which, locked); return; }
+      // The VHF's handset: on the air while it is held, the look free (js/main.js `ptt`).
+      if (which === 'handset') { handset.held = true; ptt(true); return; }
+      if (which) { if (locked) document.exitPointerLock?.(); if (which === 'poster') readPoster(locked); else focusConsole(which, locked); return; }
       // A mouse is locked to the look; a finger drags it as before.
       if (!fpsLocked() && ev.pointerType === 'mouse') lockPointer(host);
     }
@@ -2404,8 +2447,9 @@ async function init3d() {
   });
   for (const t of ['pointerup', 'pointercancel']) host.addEventListener(t, () => { drag = null; sx.held = false; });
   // The handle let go anywhere (a locked mouse's button comes up on the window's view, a finger's maybe elsewhere).
-  document.addEventListener('pointerup', releaseTelegraph);
-  document.addEventListener('pointercancel', releaseTelegraph);
+  const letGo = () => { releaseTelegraph(); if (handset.held) ptt(false); };
+  document.addEventListener('pointerup', letGo);
+  document.addEventListener('pointercancel', letGo);
   host.addEventListener('pointerleave', () => { fps.mx = -1; });
   $('#fps-back').addEventListener('click', () => unfocusConsole({ relock: true }));
   document.addEventListener('keydown', (ev) => {
@@ -2415,7 +2459,7 @@ async function init3d() {
   // With the sextant up the wheel turns its drum (Shift: a minute at a time), over the instrument too.
   const drum = (ev) => { ev.preventDefault(); const d = ev.deltaY || ev.deltaX; if (d) setSextant(app.session.celestial.reading + (d > 0 ? -1 : 1) * (ev.shiftKey ? 1 : 0.2)); };
   $('#sx-tool').addEventListener('wheel', drum, { passive: false });
-  host.addEventListener('wheel', (ev) => { if (sx.up) { drum(ev); return; } ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
+  host.addEventListener('wheel', (ev) => { if (sx.up) { drum(ev); return; } ev.preventDefault(); if (fpsOn() && fps.aim === 'vhf') { if (ev.deltaY) turnChannel(ev.deltaY > 0 ? 1 : -1); return; } look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
   $('#btn-conning').addEventListener('click', () => foldConning(!app.conningFolded, true));
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
@@ -2464,7 +2508,7 @@ function consoleFeed() {
     // The inclinometer reads her own roll, whatever Steady bridge leaves of it in the view.
     roll: h.m.incline * 180 / Math.PI, rollPeriod: h.tr, encounterPeriod: h.te,
     draftFwd: sen.draftFwd, draftAft: sen.draftAft, heel: sen.heel, squat: sen.squat, depthRatio: ratio, depthClass: ratio > 0 ? depthClass(ratio) : '',
-    fog: fogFeed(s),
+    fog: fogFeed(s), vhf: vhfFeed(s), hull: s.hull,
     range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
     route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
@@ -3682,7 +3726,7 @@ function frame() {
   if (readoutClock <= 0) { pindexTick(s); if (s.pindex?.on) paintPindex(s); }
   // The coastal navigation panel: the DR, the objects in sight, the lines taken (js/coastal.js).
   if (readoutClock <= 0 && s.coastal?.on) paintCoastal(s);
-  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
+  if (readoutClock <= 0) { readoutClock = 0.2; updateConning(s, list); paintMob(s); sarNews(s); app.paintHeli?.(); paintAnchors(s); paintTugs(s); if (app.sounderOpen) app.sounderPanel.paint(); if (app.layout === 'gmdss') { app.satcPanel.paint(); app.navtexPanel.paint(); app.dscPanel.paint(); } else if (fps.focus === 'vhf') app.dscPanel.paint(); paintGmdssPip(); if (app.net?.talk && !$('#vhf').hidden) paintAir(); if (showRadar) { paintRadarTarget(); paintRadarData(s, list ?? app.lastAlerts ?? []); } }
   if (app.layout === 'instructor' && net?.host) paintInstructor(false, now);
   // The view from her bridge goes with her ship (out of the exercise, or no longer on the overview).
   if (instructor.pov !== null && net?.host && (app.povClock = (app.povClock ?? 0) + dt) >= 1) {
@@ -5141,10 +5185,13 @@ function paintAir() {
 
 /** Press (`on`) or let go of the VHF's talk key: her set transmits on its RT channel. */
 function ptt(on) {
-  const net = app.net, s = net?.session;
-  if (!net?.talk) return false;
-  if (!on) { net.talk.release(); return true; }
-  if (!s?.dsc || s.result) return false;
+  const net = app.net, s = net?.session ?? app.session;
+  const up = on && !!s?.dsc && !s.result;
+  if (up !== handset.up) { handset.up = up; app.view3d?.touchGauges?.(); }
+  if (!on) { handset.held = false; if (!net?.talk) return false; net.talk.release(); return true; }
+  if (!up) return false;
+  // Alone, the set keys as it does with others about; nobody is there to hear her.
+  if (!net?.talk) { status(`VHF: transmitting on channel ${s.dsc.channel}. Nobody hears it in a run alone: voice is for a multiplayer exercise.`); return true; }
   net.talk.press({ ch: s.dsc.channel, pw: s.dsc.power }).then((ok) => { if (!ok && net.talk?.state.error) status(net.talk.state.error, 'warning'); });
   return true;
 }

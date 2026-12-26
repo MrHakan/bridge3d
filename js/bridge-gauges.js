@@ -8,7 +8,8 @@
      output; on a wing to starboard the inclinometer and the draught gauge;
    · on the console, between the ECDIS and the radar: the gyro repeater and the engine
      telegraph, the order she has rung (or the one she is pulling it to) and what the
-     engine gives.
+     engine gives; outboard of the ECDIS the VHF set, its handset off the hook while she
+     talks; under the console's rail the wheelhouse poster, with her own trials' figures.
 
    What they show is what SOLAS V/19 has a ship carry (rudder, propulsion, rate of turn, speed and
    distance, echo sounder, heading, sound reception) and the inclinometer of MSC.363(92): the
@@ -21,12 +22,22 @@
 import { TELEGRAPH, RUDDER_MAX } from './colreg/sim-core.js';
 import { PALETTE } from './console-displays.js';
 import { PROGRAMMES, PROGRAMME_ORDER } from './fog.js';
+import { posterOf } from './poster.js';
 
 /** Where the centre unit's two faces are, in the console's frame (as js/console-displays.js DISPLAY; -x to port). */
 export const CENTRE_FACES = Object.freeze({
   gyro: Object.freeze({ x0: -0.34, x1: -0.04, y0: -0.29, y1: 0.01 }),
   telegraph: Object.freeze({ x0: 0.04, x1: 0.34, y0: -0.29, y1: 0.01 })
 });
+/**
+ * The VHF set's face, outboard of the ECDIS, in the same frame: `hook` m of its port end is the handset's cradle.
+ * On a merchant's console the navigation lights' panel is next outboard (js/cabin-fittings.js).
+ */
+export const VHF_FACE = Object.freeze({ x0: -1.93, x1: -1.51, y0: -0.17, y1: 0.11, z: 0.03, hook: 0.13 });
+/** The wheelhouse poster's board (m, times the console's scale), its foot out towards her (rad from upright). */
+export const POSTER_BOARD = Object.freeze({ w: 0.56, h: 0.35, lean: 0.5 });
+/** Where they are on the centre unit's canvas (px: x, y, width, height), beside the gyro and the telegraph. */
+const VHF_AT = [0, 256, 384, 256], POSTER_AT = [512, 0, 512, 320], HANDSET_AT = [400, 272];
 /** The overhead unit's face (m): four 0.34 m repeaters side by side, and two on a wing either side, toed in to her (rad). */
 export const OVERHEAD = Object.freeze({ w: 1.36, h: 0.34, wing: 0.68, gap: 0.035, toe: 0.49 });
 
@@ -109,9 +120,11 @@ export function createSoundings() {
 /**
  * @param {object} THREE
  * @param {boolean} lite half the textures and half the repaint rate
- * @param {{rod?: number}} o rod: how long the overhead unit's hangers are (m, before its scale)
+ * @param {{rod?: number, desk?: object, foot?: number[]}} o rod: how long the overhead unit's hangers are (m, before
+ *   its scale); desk: the console's matrix in the cabin; foot: where the poster's top edge is on the console's front
+ *   there, [y, z]
  */
-export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
+export function bridgeGauges(THREE, lite, { rod = 0.6, desk = new THREE.Matrix4(), foot = [-1, 1.2] } = {}) {
   const base = lite ? 0.5 : 1;
   function surface(w, h) {
     const canvas = document.createElement('canvas');
@@ -125,8 +138,8 @@ export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
     return { canvas, c, map, material: new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false }) };
   }
   // Overhead, 256 px each: ROT, RUDDER, DEPTH, WIND; under them on the canvas the wings' FOG SIGNAL and SPEED
-  // (port), ROLL and DRAUGHT (starboard). Centre: GYRO and TELEGRAPH.
-  const top = surface(1024, 512), mid = surface(512, 256);
+  // (port), ROLL and DRAUGHT (starboard). Centre: GYRO and TELEGRAPH, under them the VHF, beside them the poster.
+  const top = surface(1024, 512), mid = surface(1024, 512);
   const casing = new THREE.MeshBasicMaterial({ color: 0x424f56, toneMapped: false, fog: false });
   const CASE = new THREE.Color(0x424f56), NIGHT = new THREE.Color(0x242838), DAY = new THREE.Color(0xf7fcff), tint = new THREE.Color();
   const geometries = [];
@@ -137,7 +150,16 @@ export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
   overhead.name = 'overhead-gauges';
   const { w: OW, h: OH, wing, gap, toe } = OVERHEAD;
   // Its cases and hangers are one mesh, its eight faces another: two draw calls however many repeaters.
-  const parts = [], put = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+  let parts = [];
+  const put = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+  /** The boxes put in `parts`, as one geometry. */
+  const merged = () => {
+    const g = geo(new THREE.BufferGeometry());
+    for (const name of ['position', 'normal']) g.setAttribute(name, new THREE.Float32BufferAttribute(parts.flatMap((p) => Array.from(p.attributes[name].array)), 3));
+    for (const p of parts) p.dispose();
+    parts = [];
+    return g;
+  };
   const part = (dx, dy, dz, x, y, z, turned = 0) => parts.push(new THREE.BoxGeometry(dx, dy, dz).toNonIndexed().applyMatrix4(put.makeRotationAxis(UP, turned).setPosition(x, y, z)));
   const hanger = (x, z) => part(0.03, rod, 0.03, x, OH / 2 + rod / 2, z);
   part(OW + 0.08, OH + 0.06, 0.14, 0, 0, -0.075);
@@ -158,9 +180,7 @@ export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
     part(wing + 0.05, OH + 0.06, 0.14, x, 0, z, -s * toe);
     hanger(x, z);
   }
-  const cases = geo(new THREE.BufferGeometry()), faces = geo(new THREE.BufferGeometry());
-  for (const name of ['position', 'normal']) cases.setAttribute(name, new THREE.Float32BufferAttribute(parts.flatMap((g) => Array.from(g.attributes[name].array)), 3));
-  for (const g of parts) g.dispose();
+  const cases = merged(), faces = geo(new THREE.BufferGeometry());
   faces.setAttribute('position', new THREE.Float32BufferAttribute(quads, 3));
   faces.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   const face = new THREE.Mesh(faces, top.material);
@@ -170,21 +190,69 @@ export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
   // The centre unit on the console's face (its frame: +z out of the face, towards her).
   const centre = new THREE.Group();
   centre.name = 'centre-gauges';
-  const { gyro: G, telegraph: T } = CENTRE_FACES;
-  const cw = T.x1 - G.x0, ch = G.y1 - G.y0;
-  const cbox = new THREE.Mesh(geo(new THREE.BoxGeometry(cw + 0.06, ch + 0.05, 0.16)), casing);
-  cbox.position.set((G.x0 + T.x1) / 2, (G.y0 + G.y1) / 2, -0.092);
-  const cface = new THREE.BufferGeometry();
-  // Two quads sharing the one texture: its left half the gyro's, its right the telegraph's.
-  cface.setAttribute('position', new THREE.Float32BufferAttribute([
-    G.x0, G.y1, 0, G.x0, G.y0, 0, G.x1, G.y1, 0, G.x1, G.y0, 0,
-    T.x0, T.y1, 0, T.x0, T.y0, 0, T.x1, T.y1, 0, T.x1, T.y0, 0
-  ], 3));
-  cface.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 0.5, 1, 0.5, 0, 0.5, 1, 0.5, 0, 1, 1, 1, 0], 2));
-  cface.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
-  const cmesh = new THREE.Mesh(geo(cface), mid.material);
+  const { gyro: G, telegraph: T } = CENTRE_FACES, V = VHF_FACE;
+  // One mesh for the cases, one for the faces: the VHF and the poster cost no draw call of their own.
+  part(T.x1 - G.x0 + 0.06, G.y1 - G.y0 + 0.05, 0.16, (G.x0 + T.x1) / 2, (G.y0 + G.y1) / 2, -0.092);
+  part(V.x1 - V.x0 + 0.024, V.y1 - V.y0 + 0.08, 0.16, (V.x0 + V.x1) / 2, (V.y0 + V.y1) / 2 - 0.028, V.z - 0.082);
+  /** A face's corners in the console's frame, from its foot to port round to its top to port. */
+  const corners = ({ x0, x1, y0, y1 }, z = 0) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
+  // The poster: from the cabin's frame, where the console's front is, into the console's.
+  const board = new THREE.Matrix4(), size = new THREE.Vector3().setFromMatrixScale(desk).x;
+  {
+    const { w, h, lean } = POSTER_BOARD, up = new THREE.Vector3(0, Math.cos(lean), Math.sin(lean)), right = new THREE.Vector3(-1, 0, 0);
+    board.makeBasis(right, up, right.clone().cross(up)).setPosition(0, foot[0] - up.y * size * h / 2, foot[1] - 0.02 - up.z * size * h / 2);
+    board.scale(new THREE.Vector3(size, size, size)).premultiply(desk.clone().invert());
+    parts.push(new THREE.BoxGeometry(w + 0.03, h + 0.03, 0.02).toNonIndexed().applyMatrix4(put.copy(board).multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.012))));
+  }
+  const reach = { x0: -POSTER_BOARD.w / 2, x1: POSTER_BOARD.w / 2, y0: -POSTER_BOARD.h / 2, y1: POSTER_BOARD.h / 2 };
+  /** What a click uses on them (js/view3d.js `displayAt`), each by its corners. */
+  const used = Object.freeze({
+    telegraph: corners(T),
+    handset: corners({ ...V, x1: V.x0 + V.hook }, V.z),
+    vhf: corners({ ...V, x0: V.x0 + V.hook }, V.z),
+    poster: corners(reach).map((p) => new THREE.Vector3(...p).applyMatrix4(board).toArray())
+  });
+  const cpos = [], cuv = [], cidx = [];
+  /** A face showing `[x, y, w, h]` of the canvas. */
+  const show = ([bl, br, tr, tl], [x, y, w, h]) => {
+    const k = cpos.length / 3, u0 = x / 1024, u1 = (x + w) / 1024, v0 = 1 - (y + h) / 512, v1 = 1 - y / 512;
+    cpos.push(...tl, ...bl, ...tr, ...br);
+    cuv.push(u0, v1, u0, v0, u1, v1, u1, v0);
+    cidx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+  };
+  show(corners(G), [0, 0, 256, 256]);
+  show(used.telegraph, [256, 0, 256, 256]);
+  show(corners(V, V.z), VHF_AT);
+  show(used.poster, POSTER_AT);
+  // The handset, solid: its sides are flat patches of the same canvas (its front, its top, its flanks).
+  const lifted = { from: cpos.length / 3, on: false };
+  const block = (x, y, z, w, h, d) => {
+    const X0 = x - w / 2, X1 = x + w / 2, Y0 = y - h / 2, Y1 = y + h / 2, Z0 = z - d / 2, Z1 = z + d / 2;
+    const patch = (i) => [HANDSET_AT[0] + i * 32 + 8, HANDSET_AT[1] + 8, 0, 0];
+    show([[X0, Y0, Z1], [X1, Y0, Z1], [X1, Y1, Z1], [X0, Y1, Z1]], patch(0));
+    show([[X0, Y1, Z1], [X1, Y1, Z1], [X1, Y1, Z0], [X0, Y1, Z0]], patch(1));
+    show([[X0, Y0, Z0], [X1, Y0, Z0], [X1, Y0, Z1], [X0, Y0, Z1]], patch(2));
+    show([[X1, Y0, Z1], [X1, Y0, Z0], [X1, Y1, Z0], [X1, Y1, Z1]], patch(2));
+    show([[X0, Y0, Z0], [X0, Y0, Z1], [X0, Y1, Z1], [X0, Y1, Z0]], patch(2));
+  };
+  const hx = V.x0 + V.hook / 2, hy = (V.y0 + V.y1) / 2;
+  block(hx, hy, V.z + 0.034, 0.042, 0.19, 0.03);
+  for (const e of [0.082, -0.082]) block(hx, hy + e, V.z + 0.032, 0.062, 0.054, 0.05);
+  const cface = geo(new THREE.BufferGeometry());
+  cface.setAttribute('position', new THREE.Float32BufferAttribute(cpos, 3));
+  cface.setAttribute('uv', new THREE.Float32BufferAttribute(cuv, 2));
+  cface.setIndex(cidx);
+  /** The handset off its hook (in her hand, towards her) or back on it. */
+  function lift(on) {
+    if (on === lifted.on) return;
+    lifted.on = on;
+    const p = cface.attributes.position, k = on ? 1 : -1;
+    for (let i = lifted.from; i < p.count; i++) p.setXYZ(i, p.getX(i), p.getY(i) + k * 0.03, p.getZ(i) + k * 0.07);
+    p.needsUpdate = true;
+  }
+  const cmesh = new THREE.Mesh(cface, mid.material);
   cmesh.name = 'centre-face';
-  centre.add(cbox, cmesh);
+  centre.add(new THREE.Mesh(merged(), casing), cmesh);
 
   const soundings = createSoundings(), peaks = createRollPeaks();
   let next = 0, c = top.c, all = true, turn = 0;
@@ -500,15 +568,110 @@ export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
     top.map.needsUpdate = true;
   }
 
+  /** Draws on the canvas's part `at`, from its own corner. */
+  const within = (at, draw) => { c.setTransform(base, 0, 0, base, at[0] * base, at[1] * base); draw(at[2], at[3]); c.setTransform(base, 0, 0, base, 0, 0); };
+
+  /** The VHF set: the handset's cradle, the channel, the power, what is on the air, her position and UTC, the keys. */
+  function vhf(P, v) {
+    const night = P === PALETTE.night, tx = !!v?.tx, rx = v?.rx ?? null;
+    lift(!!v?.lifted || tx);
+    ['#20272c', '#39434a', '#12171a'].forEach((day, i) => { c.fillStyle = night ? ['#0c0f11', '#14181b', '#060809'][i] : day; c.fillRect(HANDSET_AT[0] + i * 32, HANDSET_AT[1], 16, 16); });
+    within(VHF_AT, (w, h) => {
+      c.fillStyle = P.chassis; c.fillRect(0, 0, w, h);
+      c.strokeStyle = P.line; c.lineWidth = 3; c.strokeRect(2, 2, w - 4, h - 4);
+      // The cradle, and the cord down from it.
+      c.fillStyle = P.glass; c.fillRect(16, 22, 88, 206);
+      c.strokeStyle = P.line; c.lineWidth = 2; c.strokeRect(17, 23, 86, 204);
+      c.lineWidth = 5; c.beginPath(); c.moveTo(60, 200);
+      for (let i = 1; i <= 7; i++) c.lineTo(60 + (i % 2 ? 9 : -9), 200 + i * 7);
+      c.stroke();
+      text(122, 26, 'VHF', 18, P.label);
+      // Its lamps: transmitting red, a station heard green.
+      const lamp = (x, name, on, colour) => { c.fillStyle = on ? colour : P.glass; c.beginPath(); c.arc(x, 20, 7, 0, Math.PI * 2); c.fill(); text(x + 12, 26, name, 16, on ? P.value : P.unit, 'left', on ? 'bold' : 'normal'); };
+      lamp(252, 'TX', tx, '#ff4b3a');
+      lamp(318, 'RX', !!rx, '#3fd07a');
+      const ink = night ? '#b9702c' : '#2a1207';
+      c.fillStyle = night ? '#2c1507' : '#d28a3c'; c.fillRect(120, 38, 250, 114);
+      text(132, 104, String(v?.channel ?? 16), 68, ink);
+      text(224, 62, 'CH', 18, ink);
+      text(358, 66, `${v?.power ?? 25} W`, 24, ink, 'right');
+      text(358, 100, tx ? 'TRANSMIT' : rx ? 'RECEIVE' : 'STANDBY', 20, ink, 'right');
+      text(132, 126, rx ? rx.slice(0, 22).toUpperCase() : v?.position ?? 'NO POSITION', 16, ink);
+      text(132, 145, v?.utc ? `${v.utc} UTC` : '', 15, ink, 'left', 'normal');
+      if (v?.unread) text(358, 145, `${v.unread} DSC`, 15, ink, 'right');
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) {
+        const red = i === 3 && j === 2;
+        c.fillStyle = red ? (night ? '#5e1712' : '#c22a20') : P.head;
+        c.fillRect(120 + i * 44, 162 + j * 28, 38, 22);
+        if (!red) text(139 + i * 44, 178 + j * 28, ['1', '2', '3', 'HI', '4', '5', '6', 'DW', '7', '8', '9'][i + j * 4], 14, P.unit, 'center', 'normal');
+      }
+      // The channel knob.
+      c.fillStyle = P.glass; c.beginPath(); c.arc(332, 200, 34, 0, Math.PI * 2); c.fill();
+      c.fillStyle = P.head; c.beginPath(); c.arc(332, 200, 26, 0, Math.PI * 2); c.fill();
+      const a = (v?.turned ?? 0) * 30 * RAD - Math.PI / 2;
+      line(332 + Math.cos(a) * 10, 200 + Math.sin(a) * 10, 332 + Math.cos(a) * 24, 200 + Math.sin(a) * 24, P.value, 4);
+    });
+  }
+
+  let posted = null;
+  /** The wheelhouse poster (js/poster.js: the dialog's own figures), painted again only for another ship or light. */
+  function poster(P, spec, f) {
+    const night = P === PALETTE.night, ready = !!(spec && f), key = `${night}|${ready}|${!!f?.hull?.trial}`;
+    if (posted && posted.spec === spec && posted.key === key) return;
+    posted = { spec, key };
+    const p = ready ? posterOf(spec, f.hull) : null;
+    const [paper, ink, faint, bar, port, stbd] = night ? ['#1f2426', '#89939a', '#566066', '#13212f', '#6b302a', '#2b5f39'] : ['#eceee8', '#1d262b', '#6d777b', '#1c4f86', '#b8382c', '#23804a'];
+    within(POSTER_AT, (w, h) => {
+      c.fillStyle = paper; c.fillRect(0, 0, w, h);
+      c.fillStyle = bar; c.fillRect(0, 0, w, 36);
+      text(14, 25, 'WHEELHOUSE POSTER', 21, night ? '#9aa8b4' : '#ffffff');
+      if (!p) return;
+      text(w - 14, 25, `${spec.L.toFixed(0)} × ${spec.B.toFixed(1)} m`, 17, night ? '#9aa8b4' : '#ffffff', 'right', 'normal');
+      const heads = [[14, 'SPEED kn'], [176, 'TURNING, FULL'], [366, 'CRASH STOP']];
+      for (const [x, t] of heads) { text(x, 58, t, 15, ink); line(x, 65, x + (x === 14 ? 146 : x === 176 ? 174 : 132), 65, faint, 1); }
+      [...p.speeds].sort((a, b) => b.order - a.order).forEach((s, i) => {
+        const y = 88 + i * 27, t = TELEGRAPH.find((e) => e.order === s.order);
+        text(14, y, t.short, 16, s.order > 0 ? stbd : port);
+        text(158, y, Math.abs(s.kn).toFixed(1), 17, ink, 'right');
+      });
+      /** Her tracks ([lateral, ahead] m) in a box on the poster, all on one scale. */
+      const plot = (x, y, bw, bh, tracks) => {
+        const all = tracks.flatMap((t) => t.points), xs = all.map((q) => q[0]), ys = all.map((q) => q[1]);
+        const x0 = Math.min(0, ...xs), x1 = Math.max(0, ...xs), y0 = Math.min(0, ...ys), y1 = Math.max(0, ...ys);
+        const k = Math.min(bw / Math.max(x1 - x0, 1), bh / Math.max(y1 - y0, 1)) * 0.92;
+        const X = (v) => x + bw / 2 + (v - (x0 + x1) / 2) * k, Y = (v) => y + bh / 2 - (v - (y0 + y1) / 2) * k;
+        for (const t of tracks) {
+          c.strokeStyle = t.colour; c.lineWidth = 3; c.beginPath();
+          t.points.forEach(([e, n], i) => (i ? c.lineTo(X(e), Y(n)) : c.moveTo(X(e), Y(n))));
+          c.stroke();
+        }
+        c.fillStyle = ink; c.beginPath(); c.arc(X(0), Y(0), 4, 0, Math.PI * 2); c.fill();
+      };
+      const m = (v) => (v === null ? '—' : `${Math.round(v)} m`);
+      const [s, q] = p.turns, stop = p.crash[0];
+      plot(176, 72, 174, 158, [{ points: s.track, colour: stbd }, { points: q.track.map(([e, n]) => [-e, n]), colour: port }]);
+      text(176, 254, 'ADVANCE', 14, faint, 'left', 'normal'); text(350, 254, m(s.advance), 16, ink, 'right');
+      text(176, 276, 'TACT. DIA', 14, faint, 'left', 'normal'); text(350, 276, m(s.tactical), 16, ink, 'right');
+      plot(366, 72, 132, 158, [{ points: stop.track, colour: ink }]);
+      text(366, 254, 'REACH', 14, faint, 'left', 'normal'); text(498, 254, m(stop.headReach), 16, ink, 'right');
+      text(366, 276, 'TIME', 14, faint, 'left', 'normal'); text(498, 276, `${Math.floor(stop.time / 60)}:${String(Math.round(stop.time % 60)).padStart(2, '0')}`, 16, ink, 'right');
+      text(14, h - 12, 'Deep, calm water; no wind or current. Not for navigation.', 13, faint, 'left', 'normal');
+    });
+  }
+
   function paintCentre(P, f, ship, hdg) {
     c = mid.c;
     gyro(P, 0, hdg, f?.steerMode ?? 'hand', f?.setHeading);
     telegraph(P, 256, f?.telegraph ?? ship.telegraph ?? 0, f?.pending ?? null, f?.engine ?? 0);
+    vhf(P, f?.vhf ?? null);
+    poster(P, ship.spec ?? null, f);
     mid.map.needsUpdate = true;
   }
 
   return {
     overhead, centre, update,
+    /** The corners of what a click uses here (the console's frame): telegraph, handset, vhf, poster. */
+    corners: used,
     /** The casings' paint: tinted with the light here (Lite), or put in the cabin's own by js/wheelhouse3d.js. */
     casing,
     /** Repaint at the next update (a new feed, a pulled handle). */

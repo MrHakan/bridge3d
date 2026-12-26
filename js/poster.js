@@ -123,5 +123,13 @@ export function wheelhousePoster(spec, model = null) {
   };
 }
 
+// The trials depend only on the ship and her hull model: one set per spec and model.
+const trials = new WeakMap();
+/** Her poster on the hull model she runs on (js/sim.js `hull`), run once: the dialog's and the one in the 3D wheelhouse. */
+export function posterOf(spec, hull = null) {
+  const key = hull?.trial ? 'mmg' : 'steering', set = trials.get(spec) ?? trials.set(spec, {}).get(spec);
+  return set[key] ??= wheelhousePoster(spec, hull?.trial ?? null);
+}
+
 /** Metres as cables (tenths of a nautical mile) and ship lengths, the poster's units. */
 export const cables = (m) => m / (NM / 10);

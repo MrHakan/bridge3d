@@ -14,7 +14,6 @@ import { KIND } from './cabin-light.js';
 export const SHEET = Object.freeze({
   size: 1024,
   nav: [0, 0, 420, 210], alarm: [420, 0, 420, 210],
-  vhf: [840, 0, 184, 210],
   keys: [0, 210, 300, 120], thruster: [300, 210, 210, 150], socket: [510, 210, 120, 60],
   exit: [840, 210, 184, 74], fire: [630, 210, 100, 100], lifejacket: [730, 210, 100, 100],
   signals: [0, 360, 200, 270], muster: [200, 360, 200, 270], colreg: [400, 360, 200, 270], plan: [600, 360, 424, 270],
@@ -57,16 +56,6 @@ export function paintSheet(c, chart = null) {
     [['GEN ALARM', R], ['FIRE', R], ['FW DOORS'], ['BILGE'], ['ENGINE CALL']],
     [['WIPER 1'], ['WIPER 2'], ['WASH'], ['WINDOW HEAT', G], ['CLEAR VIEW']]
   ]));
-  at(SHEET.vhf, (w, h) => {
-    box(0, 0, w, h, '#22292e', '#4d5a62');
-    say('VHF DSC', 14, 20, 16, DIM, 'left');
-    box(14, 36, w - 28, 70, '#c0672a');
-    say('16', w / 2 - 20, 72, 54, '#2a1207', 'center', '700');
-    say('25 W', w - 24, 56, 14, '#2a1207', 'right');
-    say('DW 13', w - 24, 88, 14, '#2a1207', 'right');
-    for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) box(14 + i * 40, 118 + j * 28, 34, 22, KEY, '#5b6a72');
-    c.fillStyle = '#c22a20'; c.fillRect(14 + 3 * 40, 118 + 2 * 28, 34, 22);
-  });
   at(SHEET.keys, (w, h) => {
     box(0, 0, w, h, '#2b343a', '#4a5860');
     for (let j = 0; j < 4; j++) for (let i = 0; i < 9; i++) box(10 + i * 23, 12 + j * 25, 19, 20, KEY, '#5b6a72');
@@ -171,7 +160,7 @@ export function paintSheet(c, chart = null) {
   at(SHEET.glow, (w, h) => box(0, 0, w, h, '#ffffff'));
 }
 
-const PLASTIC = new Set(['nav', 'alarm', 'vhf', 'keys', 'thruster', 'socket', 'exit'].map((k) => SHEET[k]));
+const PLASTIC = new Set(['nav', 'alarm', 'keys', 'thruster', 'socket', 'exit'].map((k) => SHEET[k]));
 
 /** Quads on the sheet, gathered into one geometry. */
 function quads(THREE) {
@@ -208,6 +197,9 @@ const STEEL = 0xb0b9b8, CASE = 0x424f56, PANEL = 0x222c32, GASKET = 0x141b20, NA
 const TILT = -0.77, UP = [0, Math.cos(TILT), -Math.sin(TILT)], OUT = [0, -Math.sin(TILT), -Math.cos(TILT)];
 const STBD = [-1, 0, 0], PORT = [1, 0, 0], RISE = [0, 1, 0], AHEAD = [0, 0, 1], AFT = [0, 0, -1];
 
+/** The middles of the side consoles' panels (m, +x port): the navigation lights outboard of the VHF, the alarms by the radar. */
+export const SIDE_PANELS = Object.freeze({ nav: 2.42, alarm: -2 });
+
 /**
  * Fits out a merchant wheelhouse `w` m to each side and `aft` m deep, its solid parts into the part builder `b`.
  * `desk` is the height of the console's faces (m). Returns the lettered things' geometries, { lit, lamps }.
@@ -219,9 +211,10 @@ export function fitOut(b, { w, aft, desk }) {
   const onDesk = (x, up, out) => [x, desk + up * UP[1] + out * OUT[1], z0 + up * UP[2] + out * OUT[2]];
   const tube = (r, len, at, axis, colour) => b.cyl(r * 2, len, r * 2, at, colour, { rot: axis === 'x' ? [0, 0, Math.PI / 2] : axis === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, 0], seg: 6 });
 
-  // The side consoles: navigation lights to port, alarms and window gear to starboard.
-  q.add(onDesk(2, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.nav);
-  q.add(onDesk(-2, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.alarm);
+  // The side consoles: navigation lights to port, outboard of the VHF (js/bridge-gauges.js), alarms and window gear to starboard.
+  const { nav: NAV, alarm: ALARM } = SIDE_PANELS;
+  q.add(onDesk(NAV, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.nav);
+  q.add(onDesk(ALARM, -0.035, 0.02), STBD, UP, 0.7, 0.35, S.alarm);
   // Keys and a trackball under each display, on the edge of the desk.
   for (const s of [1, -1]) {
     b.box(0.46, 0.022, 0.13, [s * 0.94, desk - 0.168, 1.185], PANEL);
@@ -239,27 +232,17 @@ export function fitOut(b, { w, aft, desk }) {
   }
   b.box(w * 2 - 0.5, 0.09, 0.02, [0, -1.67, 1.21], GASKET);
 
-  // Farther out on the desk, where the bridge is broad enough: the VHF with its handset, the bow thruster's joystick.
+  // Farther out on the desk to starboard, where the bridge is broad enough: the bow thruster's joystick.
   if (w > 3.1) {
-    for (const [s, r] of [[1, S.vhf], [-1, S.thruster]]) {
-      const x = s * Math.min(2.85, w - 0.42);
-      b.box(0.44, 0.31, 0.16, onDesk(x, -0.05, -0.05), CASE, { rot: [TILT, Math.PI, 0] });
-      q.add(onDesk(x + (s > 0 ? 0.075 : 0), -0.05, 0.034), STBD, UP, s > 0 ? 0.23 : 0.38, s > 0 ? 0.262 : 0.271, r);
-      if (s > 0) {
-        // The handset in its cradle, and its cord.
-        const at = onDesk(x - 0.135, -0.03, 0.055);
-        b.box(0.05, 0.2, 0.035, at, GASKET, { rot: [TILT, Math.PI, 0] });
-        for (const e of [0.085, -0.085]) b.box(0.062, 0.05, 0.05, onDesk(x - 0.135, -0.03 + e, 0.066), GASKET, { rot: [TILT, Math.PI, 0] });
-        for (let i = 0; i < 9; i++) b.sphere(0.017, 0.017, 0.017, onDesk(x - 0.135 + 0.018 * Math.sin(i * 1.9), -0.145 - i * 0.013, 0.05), GASKET);
-      } else {
-        b.cyl(0.075, 0.05, 0.075, onDesk(x, -0.085, 0.05), GASKET, { rot: [TILT + Math.PI / 2, 0, 0] });
-        b.cyl(0.02, 0.11, 0.02, onDesk(x, -0.085, 0.11), STEEL, { rot: [TILT + Math.PI / 2, 0, 0], seg: 6 });
-        b.sphere(0.045, 0.045, 0.045, onDesk(x, -0.085, 0.17), GASKET);
-      }
-    }
+    const x = -Math.min(2.85, w - 0.42);
+    b.box(0.44, 0.31, 0.16, onDesk(x, -0.05, -0.05), CASE, { rot: [TILT, Math.PI, 0] });
+    q.add(onDesk(x, -0.05, 0.034), STBD, UP, 0.38, 0.271, S.thruster);
+    b.cyl(0.075, 0.05, 0.075, onDesk(x, -0.085, 0.05), GASKET, { rot: [TILT + Math.PI / 2, 0, 0] });
+    b.cyl(0.02, 0.11, 0.02, onDesk(x, -0.085, 0.11), STEEL, { rot: [TILT + Math.PI / 2, 0, 0], seg: 6 });
+    b.sphere(0.045, 0.045, 0.045, onDesk(x, -0.085, 0.17), GASKET);
   }
   // Left about: a mug, and the binoculars in their box by the forward pane.
-  const mug = [1.52, desk - 0.13, 1.2];
+  const mug = [-1.52, desk - 0.13, 1.2];
   b.taper(0.041, 0.037, 0.095, mug, WHITE);
   b.cyl(0.07, 0.004, 0.07, [mug[0], mug[1] + 0.0475, mug[2]], 0x2c1a10);
   b.box(0.012, 0.055, 0.03, [mug[0] - 0.052, mug[1], mug[2]], WHITE);
@@ -328,12 +311,12 @@ export function fitOut(b, { w, aft, desk }) {
   for (const a of [0.12, -0.12]) b.box(0.007, 0.007, 0.17, [tx + 0.44 + a * 0.35, top + 0.008, tz + 0.14], STEEL, { rot: [0, a, 0] });
   b.box(0.006, 0.006, 0.17, [tx - 0.06, top + 0.007, tz + 0.2], 0xd9a531, { rot: [0, 1.1, 0] });
 
-  // What shines by itself: the panels' lamps, the radio's face.
+  // What shines by itself: the panels' lamps.
   const lamp = (x, up, colour, dw = 0.034) => g.add(onDesk(x, up, 0.0225), STBD, UP, dw, 0.009, S.glow, colour);
   const GREEN = 0x3fd07a, AMBER = 0xe09a2c, REDL = 0xe0463a, key = (i) => 0.2667 - i * 0.1333;
-  [GREEN, GREEN, REDL, GREEN, GREEN].forEach((col, i) => lamp(2 + key(i), 0.0655, col));
-  lamp(2 + key(3), -0.122, AMBER);
-  [GREEN, GREEN, null, AMBER, null].forEach((col, i) => col && lamp(-2 + key(i), 0.0655, col));
-  lamp(-2 + key(3), -0.122, GREEN);
+  [GREEN, GREEN, REDL, GREEN, GREEN].forEach((col, i) => lamp(NAV + key(i), 0.0655, col));
+  lamp(NAV + key(3), -0.122, AMBER);
+  [GREEN, GREEN, null, AMBER, null].forEach((col, i) => col && lamp(ALARM + key(i), 0.0655, col));
+  lamp(ALARM + key(3), -0.122, GREEN);
   return { lit: q.geometry(), lamps: g.geometry() };
 }

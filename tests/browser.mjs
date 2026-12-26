@@ -416,7 +416,7 @@ try {
       });
       assert.deepEqual({ parent: wet.parent, visible: wet.visible, depthTest: wet.depthTest }, { parent: 'wheelhouse', visible: true, depthTest: true });
       assert.ok(wet.ahead > 1.5 && wet.ahead < 3 && wet.above > 0.4, JSON.stringify(wet));
-      await page.click('#look-bar [data-look="console"]');
+      await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
       assert.deepEqual(await page.evaluate(() => ({ yaw: bridge3d.view3d.look.yaw, pitch: bridge3d.view3d.look.pitch, fov: bridge3d.view3d.look.fov })),
         { yaw: 0, pitch: -22, fov: 48 });
       // With neither station on the page, the chart and the PPI are drawn for the console and copied in:
@@ -451,7 +451,7 @@ try {
       // A close-up on each display: she steps up to it and looks square on, in the wheelhouse (not the
       // binoculars), its texture twice the size.
       for (const which of ['ecdis', 'radar']) {
-        await page.click(`#look-bar [data-look="${which}"]`);
+        await page.evaluate((w) => bridge3d.view3d.closeUp(w), which);
         await page.waitForFunction((w) => bridge3d.view3d.consoleDetail === w, which, { timeout: T(10000) });
         const close = await page.evaluate(() => ({ ...bridge3d.view3d.look, shown: bridge3d.view3d.consoleShown, bino: bridge3d.view3d.binocular, overlay: !document.querySelector('#bino').hidden }));
         assert.ok(close.fov < 32 && close.pitch < -10 && close.shown && !close.bino && !close.overlay, JSON.stringify(close));
@@ -459,7 +459,7 @@ try {
         assert.equal(big.w[which === 'ecdis' ? 0 : 1], lite ? 1024 : 2048);
       }
       // The binoculars take the wheelhouse away: nothing more is drawn for it, and the view is out of the window.
-      await page.click('#look-bar [data-look="bino"]');
+      await page.keyboard.press('b');
       await page.waitForFunction(() => !bridge3d.view3d.consoleShown, null, { timeout: T(10000) });
       assert.ok(await page.evaluate(() => bridge3d.view3d.binocular && bridge3d.view3d.look.pitch > -10));
     }
@@ -548,7 +548,7 @@ try {
   });
 
   group = 3;
-  await step('FPS view: the conning panel folded away, its readings on the bridge\'s own instruments; 0 and Panel bring it back', async () => {
+  await step('FPS view: the conning panel folded away, its readings on the bridge\'s own instruments, no bar over the view; 0 brings it back', async () => {
     await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite&conning=folded`);
     await ready(page);
     await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
@@ -568,11 +568,14 @@ try {
     await page.keyboard.press('0');
     assert.deepEqual(await seen(), { readings: all, alerts: true, full: false, pressed: 'true' });
     assert.equal(await page.evaluate(() => localStorage.getItem('bridge3d.conning')), 'shown');
-    await page.click('#btn-conning');
+    // With a mouse there is no bar over the view: 0 folds it again.
+    assert.equal(await page.isVisible('#look-bar'), false);
+    await page.keyboard.press('0');
     assert.deepEqual((await seen()).readings, none);
-    // The other layouts keep it.
+    // The other layouts keep it, and the bar.
     await page.keyboard.press('1');
     assert.deepEqual((await seen()).readings, all);
+    assert.equal(await page.isVisible('#look-bar'), true);
     await page.evaluate(() => localStorage.setItem('bridge3d.conning', 'shown'));
   });
 
@@ -606,7 +609,7 @@ try {
       return still && cx > 0 && cy > 0 && cx < host.clientWidth && cy < host.clientHeight ? now : null;
     }, which, { timeout: T(10000), polling: 200 }).then((h) => h.jsonValue())
       .catch(async (e) => { throw new Error(`${e.message}\n${which} face ${JSON.stringify(await page.evaluate(() => globalThis.__faceWas))}`); });
-    await page.click('#look-bar [data-look="console"]');
+    await page.evaluate(() => bridge3d.view3d.setLook({ yaw: 0, pitch: -22, fov: 48 }));
     // The radar's face on the window, and the pointer over it: a frame and its name.
     const face = await settledFace('radar');
     const box = await page.locator('#view3d').boundingBox();
@@ -645,7 +648,7 @@ try {
     const back = await page.evaluate(() => ({ ...bridge3d.view3d.look }));
     assert.ok(Math.abs(back.yaw) < 0.01 && Math.abs(back.pitch + 22) < 0.01 && back.fov === 48, `the look before the radar: ${JSON.stringify(back)}`);
     // The repeaters overhead and the gyro and telegraph on the console, painted (Lite: half size).
-    assert.deepEqual(await page.evaluate(() => ['overhead-face', 'centre-face'].map((n) => { const o = bridge3d.view3d.scene.scene.getObjectByName(n); return o ? [o.visible, o.material.map.image.width] : null; })), [[true, 512], [true, 256]]);
+    assert.deepEqual(await page.evaluate(() => ['overhead-face', 'centre-face'].map((n) => { const o = bridge3d.view3d.scene.scene.getObjectByName(n); return o ? [o.visible, o.material.map.image.width] : null; })), [[true, 512], [true, 512]]);
     // The telegraph: a click on its top half rings one order ahead, held on its bottom half it goes astern a
     // detent at a time, rung when let go.
     await page.evaluate(() => {
@@ -684,6 +687,86 @@ try {
     await page.click('[data-layout-btn="bridge"]');
     assert.equal(await page.evaluate(() => document.querySelector('#stations').dataset.focus ?? null), null);
     assert.equal(await page.evaluate(() => document.querySelector('#ecdis-panel').style.width), '');
+  });
+
+  await step('FPS view: the VHF by the ECDIS (its handset held to talk, the wheel its channel, the set in full) and the wheelhouse poster on the console\'s front', async () => {
+    await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
+    await ready(page);
+    await page.evaluate(() => { HTMLElement.prototype.requestPointerLock = () => Promise.reject(new DOMException('Not in this test', 'NotSupportedError')); });
+    await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
+    const box = await page.locator('#view3d').boundingBox();
+    /** Looks there and puts the pointer in the middle of a face, once the bridge names it there. */
+    const aim = async (which, look, name) => {
+      await page.evaluate((l) => { bridge3d.view3d.setMotion(0); bridge3d.view3d.setLook(l); }, look);
+      const n = await page.evaluate(() => bridge3d.view3d.renders);
+      await page.waitForFunction((k) => bridge3d.view3d.renders > k + 2, n, { timeout: T(10000) });
+      const r = await page.evaluate((w) => ({ ...bridge3d.view3d.displayRect(w) }), which);
+      assert.ok(r.on && r.w > 20 && r.h > 20, `${which}: ${JSON.stringify(r)}`);
+      await page.mouse.move(box.x + r.x + r.w / 2, box.y + r.y + r.h / 2);
+      await page.waitForFunction((t) => !document.querySelector('#fps-aim').hidden && document.querySelector('#fps-aim-name').textContent.startsWith(t), name, { timeout: T(5000) });
+    };
+    const set = () => page.evaluate(() => { const v = bridge3d.consoleFeed().vhf; return { lifted: v.lifted, tx: v.tx, channel: v.channel }; });
+    const side = { yaw: -48, pitch: -24, fov: 40 };
+    await aim('handset', side, 'VHF handset');
+    assert.deepEqual(await set(), { lifted: false, tx: false, channel: 16 });
+    await page.mouse.down();
+    assert.deepEqual(await set(), { lifted: true, tx: true, channel: 16 });
+    await page.mouse.up();
+    assert.deepEqual(await set(), { lifted: false, tx: false, channel: 16 });
+    // The talk key takes the same handset, and the page left with it down hangs it up.
+    await page.keyboard.down('v');
+    assert.equal((await set()).lifted, true);
+    await page.evaluate(() => dispatchEvent(new Event('blur')));
+    assert.equal((await set()).lifted, false);
+    await page.keyboard.up('v');
+    // The wheel over the set is its channel knob, not the zoom; a click has the set in full.
+    await aim('vhf', side, 'VHF ·');
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction(() => bridge3d.session.dsc.channel === 6, null, { timeout: T(5000) });
+    assert.equal(await page.evaluate(() => bridge3d.view3d.look.fov), 40);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'vhf', null, { timeout: T(5000) });
+    assert.deepEqual(await Promise.all(['#dsc', '#satc', '#navtex', '#window-panel'].map((q) => page.isVisible(q))), [true, false, false, true]);
+    await page.click('#dsc [data-dsc="ch:12"]');
+    assert.equal((await set()).channel, 12);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#stations').dataset.focus, null, { timeout: T(5000) });
+    assert.equal(await page.isVisible('#gmdss-panel'), false);
+    // From the set in full to the station itself: the whole rack.
+    await aim('vhf', side, 'VHF ·');
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('#stations').dataset.focus === 'vhf', null, { timeout: T(5000) });
+    await page.click('[data-layout-btn="gmdss"]');
+    assert.deepEqual(await Promise.all(['#dsc', '#satc', '#navtex'].map((q) => page.isVisible(q))), [true, true, true]);
+    await page.click('[data-layout-btn="window"]');
+    // The poster: a click opens it with the run held, and the run goes on once it is closed.
+    await aim('poster', { yaw: 0, pitch: -42, fov: 48 }, 'Wheelhouse poster');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), false);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForSelector('#poster[open]');
+    assert.equal(await page.evaluate(() => bridge3d.session.paused), true);
+    await page.click('#poster button[type="submit"]');
+    await page.waitForFunction(() => !document.querySelector('#poster').open && !bridge3d.session.paused, null, { timeout: T(5000) });
+  });
+
+  await step('FPS view on a touch screen: the look bar stays, with its views, displays and poster', async () => {
+    // One 3D window at a time on a software renderer: the last step's page is let go first.
+    await page.goto('about:blank');
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
+    try {
+      const p = await ctx.newPage();
+      await open(p, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&fx=lite`);
+      await ready(p);
+      await p.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      assert.equal(await p.isVisible('#look-bar'), true);
+      await p.tap('#look-bar [data-look="console"]');
+      assert.equal(await p.evaluate(() => bridge3d.view3d.look.pitch), -22);
+      await p.tap('#look-bar [data-look="bino"]');
+      await p.waitForSelector('#bino:not([hidden])', { timeout: T(5000) });
+    } finally { await ctx.close(); }
   });
 
   group = 1;
@@ -5564,14 +5647,14 @@ try {
   });
 
   group = 3;
-  await step('binoculars: the button and B open the binocular field with its bearing, and close it again', async () => {
+  await step('binoculars: B opens the binocular field with its bearing, and closes it again', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=4&daylight=day`);
     await ready(page);
     await page.click('#c-hdg');
     await page.keyboard.press('4');
     await page.waitForFunction(() => bridge3d.view3d && !bridge3d.view3d.failed, null, { timeout: T(20000) });
     assert.equal(await page.isHidden('#bino'), true);
-    await page.click('#look-bar [data-look="bino"]');
+    await page.keyboard.press('b');
     await page.waitForSelector('#bino:not([hidden])', { timeout: T(5000) });
     const on = await page.evaluate(() => ({
       fov: bridge3d.view3d.look.fov,
@@ -5589,7 +5672,7 @@ try {
     assert.deepEqual([on.box.width, on.box.height], [on.view.width, on.view.height]);
     // Outside the two fields the window is black; the centre shows the view.
     await shot(page, 'binoculars.png');
-    await page.click('#look-bar [data-look="bino"]');
+    await page.keyboard.press('b');
     // Down (the look first, then the field): if not, what it saw.
     await page.waitForFunction(() => !bridge3d.view3d.binocular && document.querySelector('#bino').hidden, null, { timeout: T(5000) })
       .catch(async (e) => {

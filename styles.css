@@ -9444,10 +9444,18 @@ html[data-daylight="night"] .choice[aria-checked="true"] .choice-icon { color: #
 }
 .fps-focus[hidden] { display: none; }
 #stations[data-layout="window"][data-focus] > #ecdis-panel,
-#stations[data-layout="window"][data-focus] > #radar-panel {
+#stations[data-layout="window"][data-focus] > #radar-panel,
+#stations[data-layout="window"][data-focus] > #gmdss-panel {
   position: absolute;
   z-index: 6;
   border-color: var(--accent);
+}
+/* The console's VHF in full: the rack's set by itself. */
+#stations[data-focus="vhf"] .gmdss-rack { grid-template-columns: minmax(0, 720px); justify-content: center; }
+#stations[data-focus="vhf"] :is(#satc, #navtex) { display: none; }
+/* With a mouse she looks round and clicks what is on the bridge itself: no bar over the view. A finger has the bar. */
+@media (pointer: fine) {
+  #stations[data-layout="window"] .look-bar { display: none; }
 }
 
 /* The steering gear test (js/steer-test.js): the pumps, the steering gear room, the runs timed, the report. */
