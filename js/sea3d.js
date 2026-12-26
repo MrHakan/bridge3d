@@ -336,7 +336,8 @@ const SEA_MAIN = /* glsl */`
     float crest = total > 0.001 ? clamp(0.5 + 0.5 * h / total, 0.0, 1.0) : 0.5;
 
     // The short ones: each tile's slope, and what its own average over the pixel has lost of it.
-    vec4 g0 = texture2D(uSlope0, vBase / uTile.x), g1 = texture2D(uSlope1, vBase / uTile.y), g2 = texture2D(uSlope2, vBase / uTile.z);
+    // (Read a little sharp, for the relief of the middle distance.)
+    vec4 g0 = texture2D(uSlope0, vBase / uTile.x, -0.5), g1 = texture2D(uSlope1, vBase / uTile.y, -0.4), g2 = texture2D(uSlope2, vBase / uTile.z);
     float blow = 0.7 + 0.6 * gust;                      // the wind's patches show in the small waves
     float calm = mix(0.45, 1.0, vCalm);
     float wakeNear = 1.0 - smoothstep(700.0, 2600.0, vDist);
@@ -364,7 +365,7 @@ const SEA_MAIN = /* glsl */`
     float sigma = sqrt(clamp(lost * 0.5, 0.0004, 0.12)); // one way
 
     // Schlick's fresnel over the unseen slopes (Bruneton, Neyret & Holzschuch 2010): a rough sea mirrors less at the horizon.
-    float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
+    float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0 * exp(-2.0 * sigma)) / (1.0 + 26.0 * pow(sigma, 1.5));
 
     float sunlit = 1.0 - uDayMix * cloudShade(vWorld - cameraPosition, L);
 
@@ -378,7 +379,7 @@ const SEA_MAIN = /* glsl */`
     vec3 deep = mix(body, green, shoal * mix(0.25, 0.7, uDayMix));
     deep *= 0.62 + 0.38 * sunlit;
     float top = clamp(vLift / max(0.12, 2.2 * uHeight0), -1.0, 1.0);
-    deep *= 1.0 + (crest - 0.5) * 0.4 * min(sea, 1.6) + top * 0.30;
+    deep *= max(0.3, 0.92 + (crest - 0.5) * 0.55 * min(sea, 1.6) + top * 0.36);
     float against = max(dot(-V.xz, normalize(L.xz + 1e-4)), 0.0);
     float thin = clamp(0.35 * smoothstep(0.5, 1.0, crest) * min(sea, 1.5) + 0.8 * max(top, 0.0), 0.0, 1.0);
     float stands = clamp(1.6 * length(g0.rg + g1.rg), 0.0, 1.0);
@@ -386,7 +387,7 @@ const SEA_MAIN = /* glsl */`
 
     // The sky the wavelets face, unseen ones too: towards the horizon their near faces, so a higher part of it.
     vec3 R = reflect(-V, N);
-    R.y = abs(R.y) + 1.5 * sigma * (1.0 - 0.6 * nv);
+    R.y = abs(R.y) + 1.2 * sigma * (1.0 - 0.6 * nv);
     R = normalize(R);
     float dusk;
     vec3 sky = skyGradient(R, L, uZenith, uHorizon, uDayMix, dusk);
@@ -406,7 +407,7 @@ const SEA_MAIN = /* glsl */`
     float m = 2.0 * sigma * sigma;
     float lh = 1.0 - max(dot(V, H), 0.0), lh2 = lh * lh;
     float glint = facing(max(dot(N, H), 0.0), m) * (0.02 + 0.98 * lh2 * lh2 * lh) / (4.0 * max(nv, 0.12));
-    col += uSunColor * min(glint * uSpecular * mix(1.0, 2.6, uDayMix), 2.0) * (0.15 + 0.85 * sunlit);
+    col += uSunColor * min(glint * uSpecular * mix(1.0, 1.35, uDayMix) * (1.0 - 0.5 * dusk), 1.4) * (0.15 + 0.85 * sunlit);
 
     // The lights laid on the water, each a wavering column towards the eye, broader the rougher the sea.
     vec3 glow = vec3(0.0);
@@ -458,7 +459,8 @@ const SEA_MAIN = /* glsl */`
     foam = max(foam, wakeWhite * (0.72 + 0.5 * laceA));
     // Under and about it the water is full of air, green.
     col = mix(col, mix(green, foamCol, 0.22), 0.24 * smoothstep(0.05, 0.9, left) * uDayMix);
-    col = mix(col, foamCol, clamp(foam, 0.0, 1.0));
+    // (By night a white horse is a paler patch, never a glimmer that a lookout would take for a light.)
+    col = mix(col, foamCol, clamp(foam, 0.0, 1.0) * mix(0.45, 1.0, uDayMix));
 
     // Rain dulls the sea from a little way off.
     if (uRain > 0.12) {

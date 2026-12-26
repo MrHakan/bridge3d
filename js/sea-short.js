@@ -136,7 +136,7 @@ export function createShortSea(guide = SHORT_GUIDE) {
         // Its crests' crowding is spread about 1 by the slopes' own deviation: they break where it falls below what
         // the wind's share of whitecaps leaves. What breaks lasts longer than the breaking, so less breaks at once.
         const spread = band.choppy * Math.sqrt(band.slope);
-        band.foamAt = 1 - spread * tailAt(0.36 * whitecapShare(windKn) ** 0.85);
+        band.foamAt = 1 - spread * tailAt(Math.min(0.1, 0.5 * whitecapShare(windKn) ** 0.8));
         band.foamWidth = Math.max(0.02, spread * 0.55);
       }
       sea.rest = Math.max(0.004, meanSquareSlope(windKn) - sea.slope);

@@ -2271,6 +2271,11 @@ short of the fog is drawn (`js/cull3d.js`, `js/aids3d.js`). The same start in th
 software renderer with its smaller model set: 302 draw calls before and 77 now; in fog 294 and 35. Off Singapore
 by day, 1.38 million triangles before and 162,000 now; off Dover 952,000 and 177,000.
 
+The sea of Full FX is new since 0.100.0 and has not been timed on a GPU yet. It draws about as many triangles as the
+water before it and more work a pixel: on the software renderer at 1366×768 in the Istanbul Strait by day a picture took
+0.78 s against 0.55 s, and its wave tiles 0.05 s. `tests/frame-time.mjs` gives the tiles' GPU time beside the picture's
+(`sea tiles`).
+
 At night, Full's p95 is 8.5 ms of GPU time. That is under a 120 Hz frame and
 half of the Full target. The same run with `--gpu=swiftshader --dpr=1` is only
 a reference: Full takes 0.85 to 1.1 s a frame and Lite 67 to 83 ms in the
