@@ -103,6 +103,7 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
   let inert = false;
   let opened = 0;
   let layout = host.dataset.layout || 'bridge';
+  let folded = false;
   let split = { ...SPLIT_DEFAULT };
   try {
     const s = JSON.parse(view.localStorage.getItem(STORE) ?? 'null');
@@ -213,7 +214,8 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
   function apply() {
     const out = new Set(wins.keys());
     const narrow = narrowQuery.matches;
-    const g = paneGrid(layout, out, split, narrow);
+    // Folded away in the FPS view, the conning has no row: what is left of it floats over the window (styles.css).
+    const g = paneGrid(layout, folded && layout === 'window' ? new Set([...out, 'conning']) : out, split, narrow);
     host.style.gridTemplateAreas = g.areas;
     host.style.gridTemplateRows = g.rows;
     host.style.gridTemplateColumns = g.cols;
@@ -457,6 +459,8 @@ export function createPanes(host, { bindWindow = () => {}, onBlocked = () => {},
       for (const p of wins.values()) p.panel.inert = v;
     },
     setLayout(name) { layout = name; apply(); },
+    /** The conning folded away in the FPS view (js/main.js foldConning). */
+    setFolded(on) { folded = on; apply(); },
     setSplit,
     popOut,
     openWindow,

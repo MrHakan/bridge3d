@@ -46,7 +46,7 @@ import { blindRecord, canBlind, BlindError } from './blind.js';
 import { createBlindViewer, readFileJson } from './blind-viewer.js';
 import { KEEL_GUIDE, LOADINGS, squatCurve, depthClass } from './keel.js';
 import { MODES, briefing, noteAlerts, noteAck, lateAlarms, pendingAlarms, assess, createCoach, spokenAlert } from './exercise.js';
-import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalLength } from './fog.js';
+import { createFogSound, PROGRAMMES, PROGRAMME_ORDER, FOG_GUIDE, sideWords, patternMarks, programmeWords, signalFor, signalLength } from './fog.js';
 import { drawReplay } from './replay.js';
 import { createPanes } from './panes.js';
 import { createScreens } from './screens.js';
@@ -272,6 +272,17 @@ function steadyPref() {
   let kept = null;
   try { kept = localStorage.getItem(STEADY_STORE); } catch { /* storage off */ }
   return kept ? kept === 'less' : !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+const CONNING_STORE = 'bridge3d.conning';
+/**
+ * The conning panel folded away under the FPS view, where the bridge's own instruments show its readings: the
+ * mariner's choice in this browser, or else folded where there are keys to steer by (a mouse, a wide window).
+ */
+function foldPref() {
+  let kept = null;
+  try { kept = localStorage.getItem(CONNING_STORE); } catch { /* storage off */ }
+  return kept ? kept === 'folded' : innerWidth > 1100 && !!globalThis.matchMedia?.('(pointer: fine)').matches;
 }
 
 /** The area a new visitor finds chosen: a strait with everything near, not the Mediterranean's 1,900 miles. */
@@ -535,6 +546,8 @@ async function startSession(opts, { brief = false, net = null, area: given = nul
   const daylight = session.options.daylight, lit = lightsLit(daylight);
   app.sounderPanel.setSounder(session.sounder, daylight);
   $('#steer-gear').hidden = !session.steerTest?.drill;
+  // The steering gear test is done at the conning panel's own keys.
+  if (session.steerTest?.drill) foldConning(false);
   startHandover(session);
   startCompass(session);
   app.heavyPanel ??= createHeavyPanel();
@@ -693,7 +706,8 @@ function measureFrame() {
   const root = document.documentElement.style, stations = $('#stations'), conning = $('#conning');
   const measure = new ResizeObserver(() => {
     root.setProperty('--bar-foot', `${stations.offsetTop}px`);
-    if (conning.offsetHeight) root.setProperty('--conn-h', `${conning.offsetHeight}px`);
+    // Folded away in the FPS view, it takes no room from the notes.
+    if (conning.offsetHeight) root.setProperty('--conn-h', `${stations.dataset.conning === 'folded' && app.layout === 'window' ? 0 : conning.offsetHeight}px`);
   });
   for (const el of [$('.appbar'), $('#screens-note'), conning]) measure.observe(el);
 }
@@ -1117,6 +1131,17 @@ function setLayout(name) {
   if (instructor.pov !== null && name !== 'bridge' && name !== 'window') watchShip(null);
   app.radar?.clear();
   if (name === 'instructor') { app.overview?.reset(); fillWeather(); paintInstructor(true); }
+}
+
+/** Folds the conning panel away under the FPS view, or brings it back; `keep`: her choice, for the next visit too. */
+function foldConning(on, keep = false) {
+  app.conningFolded = on;
+  $('#stations').dataset.conning = on ? 'folded' : 'shown';
+  $('#btn-conning').setAttribute('aria-pressed', String(!on));
+  app.panes?.setFolded(on);
+  if (!keep) return;
+  try { localStorage.setItem(CONNING_STORE, on ? 'folded' : 'shown'); } catch { /* storage off: for this visit */ }
+  status(on ? 'Conning panel folded away: the instruments overhead and on the console show its readings.' : 'Conning panel shown.');
 }
 
 /* ── Conning ──────────────────────────────────────────────────────────── */
@@ -1720,6 +1745,7 @@ function keyHints() {
     ['[data-layout-btn="radar"]', () => `Radar full screen (${keysIn('layoutRadar')})`],
     ['[data-layout-btn="window"]', () => `Bridge view: mouse look, click a console to use it (${keysIn('layoutWindow')})`],
     ['[data-layout-btn="instructor"]', () => `Instructor station: every ship, the weather, a man overboard, the debriefs (${keysIn('layoutInstructor')})`],
+    ['#btn-conning', () => `The conning panel under the view (${keysIn('conningPanel')}): the bridge's own instruments show its readings`],
     ['#btn-warp', () => `Time warp (${keysIn('warpDown')} and ${keysIn('warpUp')})`],
     ['[data-look="-90"]', () => `Look to port (${keysIn('lookPort')} turns left)`],
     ['[data-look="90"]', () => `Look to starboard (${keysIn('lookStbd')} turns right)`],
@@ -1875,6 +1901,7 @@ function order(action, { fine = false, all = false } = {}) {
       case 'layoutEcdis': setLayout('ecdis'); break;
       case 'layoutRadar': setLayout('radar'); break;
       case 'layoutWindow': setLayout('window'); break;
+      case 'conningPanel': if (app.layout !== 'window') return false; foldConning(!app.conningFolded, true); break;
       case 'layoutInstructor': setLayout('instructor'); break;
       case 'layoutGmdss': if (app.layout === 'gmdss') nextGmdssUnit(); else setLayout('gmdss'); break;
       case 'help': showHelp(); break;
@@ -2324,7 +2351,7 @@ async function init3d() {
   });
   app.view3d = await createView3d({ host, entries: app.entries, lite: app.lite, models: app.modelSet });
   app.view3d.setMotion?.(app.steady ? STEADY_MOTION : 1);
-  app.view3d.setConsoleFeed(consoleFeed);
+  app.view3d.setConsoleFeed(app.consoleFeed = consoleFeed);
   // The models are most of the site's weight: they come once somebody is choosing a run, not with the start page.
   if (document.documentElement.dataset.used) app.view3d.preload?.();
   else for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => app.view3d.preload?.(), { capture: true, once: true, passive: true });
@@ -2389,6 +2416,7 @@ async function init3d() {
   const drum = (ev) => { ev.preventDefault(); const d = ev.deltaY || ev.deltaX; if (d) setSextant(app.session.celestial.reading + (d > 0 ? -1 : 1) * (ev.shiftKey ? 1 : 0.2)); };
   $('#sx-tool').addEventListener('wheel', drum, { passive: false });
   host.addEventListener('wheel', (ev) => { if (sx.up) { drum(ev); return; } ev.preventDefault(); look({ fov: app.view3d.look.fov * (ev.deltaY > 0 ? 1.1 : 1 / 1.1) }); }, { passive: false });
+  $('#btn-conning').addEventListener('click', () => foldConning(!app.conningFolded, true));
   $('#look-bar').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-look]');
     if (!b) return;
@@ -2404,6 +2432,16 @@ async function init3d() {
   });
 }
 
+/** The overhead fog signal controller's lamps and the sound reception's, as the conning panel's (updateSoundRx). */
+function fogFeed(s) {
+  const f = s.fog, p = f.programmes[f.programme], signal = p.anchored ? signalFor('anchored', false, s.own.spec.L) : p.signal;
+  const last = f.heard[f.heard.length - 1], heard = !!last && s.time - last.t <= FOG_GUIDE.rxTextS;
+  return {
+    programme: f.programme, marks: signal ? patternMarks(signal.pattern) : '', next: f.programmeNext - s.time, sounding: whistling(s), sectors: heardSectors(s),
+    heard: heard ? { side: sideWords(last.rel, true), marks: patternMarks(last.pattern), age: Math.max(0, Math.round(s.time - last.t)) } : null
+  };
+}
+
 /**
  * What the 3D console's displays show (js/console-displays.js): the ECDIS chart and the radar PPI as their
  * stations last drew them, and the readouts beside them.
@@ -2415,14 +2453,18 @@ function consoleFeed() {
   let tracks = 0;
   for (const t of app.shownTargets ?? []) if (t.kind === 'tt' || t.tt != null) tracks++;
   // The route monitor's last reading (js/route.js), as the station's route box shows it.
-  const i = app.ecdis.state.plan.info;
+  const i = app.ecdis.state.plan.info, h = s.heavyweather, ratio = sen.depth / s.keel?.mean;
   return {
     time: s.time, paused: s.paused, ecdis: app.ecdisCanvas ??= $('#ecdis-panel canvas'), radar: app.radarCanvas ??= $('#radar-canvas'),
     hdg: sen.hdg, cog: sen.cog, sog: sen.sog, stw: sen.stw, depth: sen.depth,
     // The overhead repeaters and the console's gyro and telegraph (js/bridge-gauges.js).
     rot: sen.rot, rotFs: rotScale(s.own.spec?.L), rudder: sen.rudder, helm: sen.helm, rudderMax: RUDDER_MAX, ukc: sen.ukc,
     windFrom: sen.windFrom, windKn: sen.windKn, steerMode: sen.steerMode, setHeading: sen.setHeading,
-    telegraph: sen.telegraph, engine: sen.engine, pending: app.tgPending ?? null,
+    telegraph: sen.telegraph, engine: sen.engine, pending: app.tgPending ?? null, engineOrder: sen.engineOrder, tiller: s.steering.tiller,
+    // The inclinometer reads her own roll, whatever Steady bridge leaves of it in the view.
+    roll: h.m.incline * 180 / Math.PI, rollPeriod: h.tr, encounterPeriod: h.te,
+    draftFwd: sen.draftFwd, draftAft: sen.draftAft, heel: sen.heel, squat: sen.squat, depthRatio: ratio, depthClass: ratio > 0 ? depthClass(ratio) : '',
+    fog: fogFeed(s),
     range: String(range.nm), rings: String(range.rings), mode: r.standby ? 'STBY' : r.presentation, tracks,
     route: i ? { no: i.wp, of: i.wpCount, name: i.wpName, dist: i.dist, ttg: i.wpTtg, xtd: i.xtd, limit: i.xtdLimit, cts: i.course, next: i.nextCourse, end: i.finished } : null
   };
@@ -5243,12 +5285,19 @@ function playFog(s) {
   for (let i = f.sounds.length - n; i < f.sounds.length; i++) app.fogSound.play(f.sounds[i], Math.max(0, (f.sounds[i].at - s.time) / warp));
 }
 
+/** The sound reception's sectors a signal was heard from lately. The same array every call. */
+function heardSectors(s) {
+  const h = s.fog.heard, lit = app.rxLit ??= new Array(FOG_GUIDE.receptionSectors).fill(false);
+  lit.fill(false);
+  for (let i = h.length - 1; i >= 0 && s.time - h[i].t <= FOG_GUIDE.rxShowS; i--) lit[h[i].sector] = true;
+  return lit;
+}
+/** Own whistle (or bell) sounding now. */
+const whistling = (s) => s.fog.sounds.some((x) => x.own && s.time >= x.at && s.time <= x.at + signalSpan(x.pattern));
+
 /** The sound reception system: the sectors heard lately, and the latest signal in words. */
 function updateSoundRx(s) {
-  const f = s.fog, h = f.heard, now = s.time;
-  const lit = app.rxLit ??= new Array(FOG_GUIDE.receptionSectors).fill(false);
-  lit.fill(false);
-  for (let i = h.length - 1; i >= 0 && now - h[i].t <= FOG_GUIDE.rxShowS; i--) lit[h[i].sector] = true;
+  const f = s.fog, h = f.heard, now = s.time, lit = heardSectors(s);
   for (const el of $$('#sound-rx [data-sector]')) el.toggleAttribute('data-on', lit[Number(el.dataset.sector)]);
   // Direction first, then the signal as marks: it fits three lines. Its age is a separate figure.
   const last = h[h.length - 1];
@@ -5271,8 +5320,7 @@ function updateSoundRx(s) {
   const ageEl = readout('sound-rx-age');
   if (ageEl && ageEl.textContent !== age) ageEl.textContent = age;
   // Own whistle sounding now: the WHISTLE button lit (a light as well as the sound).
-  let sounding = false;
-  for (const x of s.fog.sounds) if (x.own && now >= x.at && now <= x.at + signalSpan(x.pattern)) { sounding = true; break; }
+  const sounding = whistling(s);
   const wb = readout('btn-whistle');
   if (wb && wb.hasAttribute('data-sounding') !== sounding) wb.toggleAttribute('data-sounding', sounding);
 }
@@ -6105,6 +6153,9 @@ for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => {
     onOpen: () => { if (app.layout === 'ecdis' || app.layout === 'radar') setLayout('bridge'); },
   });
   app.screens.sync();
+  // ?conning=shown or folded: for this visit, whatever was chosen before.
+  const conning = params.get('conning');
+  foldConning(conning ? conning === 'folded' : foldPref());
   setLayout(params.get('layout') ?? 'bridge');
   requestAnimationFrame(loop);
   if (params.get('no3d') !== '1') init3d().catch((err) => { console.error('[3d]', err); $('#window-note').hidden = false; });

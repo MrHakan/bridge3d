@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apparentWind, rotScale, createSoundings, CENTRE_FACES } from '../js/bridge-gauges.js';
+import { apparentWind, rotScale, rollScale, createSoundings, createRollPeaks, CENTRE_FACES } from '../js/bridge-gauges.js';
 import { DISPLAY } from '../js/console-displays.js';
 
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
@@ -57,4 +57,23 @@ test('gauges: the echo sounder\'s trace goes by the run\'s time: still while pau
   // The run started again, or rewound.
   s.add(0, 12);
   assert.deepEqual(kept(), [12]);
+});
+
+test('gauges: the inclinometer keeps the largest roll to each side for a minute of the run, afresh on a new one', () => {
+  assert.deepEqual([rollScale(0), rollScale(9), rollScale(9.1), rollScale(18), rollScale(31)], [10, 10, 20, 20, 40]);
+  const p = createRollPeaks(), marks = () => [p.port, p.stbd];
+  p.add(0, 0);
+  assert.deepEqual(marks(), [0, 0]);
+  p.add(5, 6); p.add(12, -4); p.add(20, 3);
+  assert.deepEqual(marks(), [4, 6], 'to starboard is positive');
+  // Paused: the run's time stands, and so do the marks.
+  for (let i = 0; i < 500; i++) p.add(20, 3);
+  assert.deepEqual(marks(), [4, 6]);
+  p.add(66, 2);
+  assert.deepEqual(marks(), [4, 2], 'the starboard one is over a minute old');
+  p.add(80, 1);
+  assert.deepEqual(marks(), [0, 2]);
+  // The run started again, or rewound.
+  p.add(1, -7);
+  assert.deepEqual(marks(), [7, 0]);
 });

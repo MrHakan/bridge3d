@@ -289,6 +289,31 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
 #conning { grid-area: conning; }
 #instructor-panel { grid-area: instructor; }
 
+/* Folded away in the FPS view, where the bridge's own instruments show its readings (js/bridge-gauges.js): only the
+   passage, the alerts and the status line stay, over a corner of the window. */
+#stations[data-layout="window"][data-conning="folded"] #conning {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: block;
+  width: min(300px, calc(100% - 24px));
+  padding: 0;
+  background: rgb(7 11 18 / 78%);
+  border-color: rgb(120 162 212 / 24%);
+}
+[data-fx="lite"] #stations[data-layout="window"][data-conning="folded"] #conning { background: #111214; }
+#stations[data-layout="window"][data-conning="folded"] #conning > :not(.alerts-block),
+#stations[data-layout="window"][data-conning="folded"] #conning :is(.condition-btns, .pop-btn),
+#stations[data-layout="window"][data-conning="folded"][data-focus] #conning { display: none; }
+#stations[data-layout="window"][data-conning="folded"] .alerts-block { background: none; border: 0; }
+#stations[data-layout="window"][data-conning="folded"] .status:empty { display: none; }
+@media (max-width: 1360px) {
+  /* Over the look bar, not beside it. */
+  #stations[data-layout="window"][data-conning="folded"] #conning { bottom: 52px; }
+}
+#stations:not([data-layout="window"]) #btn-conning { display: none; }
+
 /* 3D window */
 .view3d { position: absolute; inset: 0; cursor: grab; touch-action: none; }
 .view3d:active { cursor: grabbing; }
@@ -301,6 +326,7 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  width: max-content;
   max-width: calc(100% - 16px);
   gap: 2px;
   padding: 3px;
@@ -336,6 +362,7 @@ button.primary:hover { background: linear-gradient(180deg, #2877aa, #1b5a82); }
   padding-left: 11px;
   color: #9dd4f8;
 }
+.look-bar button[aria-pressed="true"]:not([data-look]) { color: var(--accent); }
 .look-bar button[data-look="poster"] {
   border-left: 1px solid rgb(120 162 212 / 22%);
   margin-left: 2px;
@@ -3785,6 +3812,8 @@ body:has(#stations[data-layout="ecdis"]) .coach { top: calc(var(--bar-foot, 39px
     transform: none;
     width: min(396px, 23vw);
   }
+  /* The FPS view's overhead instruments are at its top: over the look bar instead. */
+  body:has(#stations[data-layout="window"]) .coach { top: auto; bottom: calc(var(--conn-h, 230px) + 56px); }
   body:has(#stations[data-layout="gmdss"]) .coach {
     top: calc((100vh + var(--bar-foot, 39px) - var(--conn-h, 230px)) / 2);
     transform: translate(-50%, -50%);

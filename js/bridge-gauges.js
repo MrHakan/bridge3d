@@ -2,25 +2,33 @@
    (js/console-displays.js):
 
    · overhead, hung from the deckhead ahead of the conning position: the rate-of-turn
-     indicator, the rudder angle indicator, the echo sounder and the wind (a ship in its
-     middle, the wind's arrow round her);
+     indicator, the rudder angle indicator (the helm order marked), the echo sounder and the
+     wind (a ship in its middle, the wind's arrow round her); on a wing to port the fog signal
+     controller with the sound reception system, and the speed log over the engine's order and
+     output; on a wing to starboard the inclinometer and the draught gauge;
    · on the console, between the ECDIS and the radar: the gyro repeater and the engine
      telegraph, the order she has rung (or the one she is pulling it to) and what the
      engine gives.
 
-   Each is a canvas painted at most every 0.15 s (0.3 s in Lite), from the same feed as the
-   displays. Pure helpers (apparent wind, the ROT dial's scale) are exported for the checks. */
+   What they show is what SOLAS V/19 has a ship carry (rudder, propulsion, rate of turn, speed and
+   distance, echo sounder, heading, sound reception) and the inclinometer of MSC.363(92): the
+   angle, the largest to either side and the roll period.
+
+   Two canvases, each part painted at most every 0.225 s (0.45 s in Lite), from the same feed as
+   the displays. Pure helpers (apparent wind, the dials' scales, the roll's peaks) are exported for
+   the checks. */
 
 import { TELEGRAPH, RUDDER_MAX } from './colreg/sim-core.js';
 import { PALETTE } from './console-displays.js';
+import { PROGRAMMES, PROGRAMME_ORDER } from './fog.js';
 
 /** Where the centre unit's two faces are, in the console's frame (as js/console-displays.js DISPLAY; -x to port). */
 export const CENTRE_FACES = Object.freeze({
   gyro: Object.freeze({ x0: -0.34, x1: -0.04, y0: -0.29, y1: 0.01 }),
   telegraph: Object.freeze({ x0: 0.04, x1: 0.34, y0: -0.29, y1: 0.01 })
 });
-/** The overhead unit's face (m): four 0.34 m repeaters side by side. */
-export const OVERHEAD = Object.freeze({ w: 1.36, h: 0.34 });
+/** The overhead unit's face (m): four 0.34 m repeaters side by side, and two on a wing either side, toed in to her (rad). */
+export const OVERHEAD = Object.freeze({ w: 1.36, h: 0.34, wing: 0.68, gap: 0.035, toe: 0.49 });
 
 const RAD = Math.PI / 180;
 const norm360 = (v) => ((v % 360) + 360) % 360;
@@ -51,6 +59,29 @@ export function rotScale(L) {
   return !(L > 0) || L >= 150 ? 30 : L >= 50 ? 60 : 120;
 }
 
+/** The inclinometer's full scale (°) for the largest roll it has to show. */
+export const rollScale = (peak) => (peak <= 9 ? 10 : peak <= 18 ? 20 : 40);
+
+/** The inclinometer's marks stay this long (s of the run's time) at the largest roll to either side. */
+const PEAK_S = 60;
+
+/** The largest roll (°) to port and to starboard over the last PEAK_S of the run; afresh when it starts again or is rewound. */
+export function createRollPeaks() {
+  const side = () => ({ v: 0, at: -Infinity });
+  let port = side(), stbd = side(), last = -Infinity;
+  const hold = (m, v, run) => { if (v >= m.v || run - m.at > PEAK_S) { m.v = v; m.at = run; } };
+  return {
+    get port() { return port.v; },
+    get stbd() { return stbd.v; },
+    add(run, roll) {
+      if (run < last) { port = side(); stbd = side(); }
+      last = run;
+      hold(port, Math.max(0, -roll), run);
+      hold(stbd, Math.max(0, roll), run);
+    }
+  };
+}
+
 /** Echo sounder trace: one sounding every SOUND_S of the run's time, SOUNDINGS of them. */
 const SOUND_S = 2, SOUNDINGS = 64;
 
@@ -78,8 +109,9 @@ export function createSoundings() {
 /**
  * @param {object} THREE
  * @param {boolean} lite half the textures and half the repaint rate
+ * @param {{rod?: number}} o rod: how long the overhead unit's hangers are (m, before its scale)
  */
-export function bridgeGauges(THREE, lite) {
+export function bridgeGauges(THREE, lite, { rod = 0.6 } = {}) {
   const base = lite ? 0.5 : 1;
   function surface(w, h) {
     const canvas = document.createElement('canvas');
@@ -92,8 +124,9 @@ export function bridgeGauges(THREE, lite) {
     map.anisotropy = 4;
     return { canvas, c, map, material: new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false }) };
   }
-  // Overhead: ROT, RUDDER, DEPTH, WIND at 256 px each. Centre: GYRO and TELEGRAPH.
-  const top = surface(1024, 256), mid = surface(512, 256);
+  // Overhead, 256 px each: ROT, RUDDER, DEPTH, WIND; under them on the canvas the wings' FOG SIGNAL and SPEED
+  // (port), ROLL and DRAUGHT (starboard). Centre: GYRO and TELEGRAPH.
+  const top = surface(1024, 512), mid = surface(512, 256);
   const casing = new THREE.MeshBasicMaterial({ color: 0x424f56, toneMapped: false, fog: false });
   const CASE = new THREE.Color(0x424f56), NIGHT = new THREE.Color(0x242838), DAY = new THREE.Color(0xf7fcff), tint = new THREE.Color();
   const geometries = [];
@@ -102,16 +135,37 @@ export function bridgeGauges(THREE, lite) {
   // The overhead unit: a case hung on two rods, its face square on to the eye (wheelhouse3d sets where).
   const overhead = new THREE.Group();
   overhead.name = 'overhead-gauges';
-  const box = new THREE.Mesh(geo(new THREE.BoxGeometry(OVERHEAD.w + 0.08, OVERHEAD.h + 0.06, 0.14)), casing);
-  box.position.z = -0.075;
-  const face = new THREE.Mesh(geo(new THREE.PlaneGeometry(OVERHEAD.w, OVERHEAD.h)), top.material);
-  face.name = 'overhead-face';
-  overhead.add(box, face);
-  for (const x of [-0.55, 0.55]) {
-    const rod = new THREE.Mesh(geo(new THREE.BoxGeometry(0.03, 0.6, 0.03)), casing);
-    rod.position.set(x, OVERHEAD.h / 2 + 0.3, -0.075);
-    overhead.add(rod);
+  const { w: OW, h: OH, wing, gap, toe } = OVERHEAD;
+  // Its cases and hangers are one mesh, its eight faces another: two draw calls however many repeaters.
+  const parts = [], put = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0);
+  const part = (dx, dy, dz, x, y, z, turned = 0) => parts.push(new THREE.BoxGeometry(dx, dy, dz).toNonIndexed().applyMatrix4(put.makeRotationAxis(UP, turned).setPosition(x, y, z)));
+  const hanger = (x, z) => part(0.03, rod, 0.03, x, OH / 2 + rod / 2, z);
+  part(OW + 0.08, OH + 0.06, 0.14, 0, 0, -0.075);
+  for (const x of [-0.55, 0.55]) hanger(x, -0.075);
+  const quads = [], uvs = [];
+  /** A face from (x0, z0) to (x1, z1), port to starboard, showing the canvas from (u0, v0) to (u1, v1). */
+  const quad = (x0, z0, x1, z1, u0, u1, v0, v1) => {
+    const y = OH / 2;
+    quads.push(x0, y, z0, x0, -y, z0, x1, y, z1, x1, y, z1, x0, -y, z0, x1, -y, z1);
+    uvs.push(u0, v1, u0, v0, u1, v1, u1, v1, u0, v0, u1, v0);
+  };
+  quad(-OW / 2, 0, OW / 2, 0, 0, 1, 0.5, 1);
+  const hinge = OW / 2 + gap, along = Math.cos(toe), out = Math.sin(toe);
+  for (const s of [-1, 1]) {
+    const end = [s * (hinge + wing * along), wing * out], near = [s * hinge, 0];
+    quad(...(s < 0 ? [...end, ...near] : [...near, ...end]), s < 0 ? 0 : 0.5, s < 0 ? 0.5 : 1, 0, 0.5);
+    const x = s * (hinge + wing / 2 * along + 0.075 * out), z = wing / 2 * out - 0.075 * along;
+    part(wing + 0.05, OH + 0.06, 0.14, x, 0, z, -s * toe);
+    hanger(x, z);
   }
+  const cases = geo(new THREE.BufferGeometry()), faces = geo(new THREE.BufferGeometry());
+  for (const name of ['position', 'normal']) cases.setAttribute(name, new THREE.Float32BufferAttribute(parts.flatMap((g) => Array.from(g.attributes[name].array)), 3));
+  for (const g of parts) g.dispose();
+  faces.setAttribute('position', new THREE.Float32BufferAttribute(quads, 3));
+  faces.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  const face = new THREE.Mesh(faces, top.material);
+  face.name = 'overhead-face';
+  overhead.add(new THREE.Mesh(cases, casing), face);
 
   // The centre unit on the console's face (its frame: +z out of the face, towards her).
   const centre = new THREE.Group();
@@ -132,8 +186,8 @@ export function bridgeGauges(THREE, lite) {
   cmesh.name = 'centre-face';
   centre.add(cbox, cmesh);
 
-  const soundings = createSoundings();
-  let next = 0, c = top.c, both = true, turn = mid;
+  const soundings = createSoundings(), peaks = createRollPeaks();
+  let next = 0, c = top.c, all = true, turn = 0;
 
   const text = (x, y, str, size, colour, align = 'left', weight = 'bold') => {
     c.font = `${weight} ${size}px ui-monospace, Menlo, Consolas, monospace`;
@@ -290,9 +344,120 @@ export function bridgeGauges(THREE, lite) {
     text(bx + 20, y0 - 4, 'ENG', 14, P.unit, 'center', 'normal');
   }
 
+  const pct = (v) => `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * 100)}%`;
+  const fig = (v, n = 1) => (Number.isFinite(v) ? v.toFixed(n) : '—');
+  /** Degrees to a side: 2.4° S, upright without one. */
+  const heeled = (v) => (Number.isFinite(v) ? `${Math.abs(v).toFixed(1)}°${v < -0.05 ? ' P' : v > 0.05 ? ' S' : ''}` : '—');
+
+  /** The speed log's figures, over the engine: the order rung, and a bar from stop with what is ordered marked on what she gives. */
+  function speed(P, ox, f) {
+    bezel(P, ox, 'SPEED');
+    text(ox + 240, 32, 'kn', 16, P.unit, 'right', 'normal');
+    text(ox + 16, 78, 'SOG', 18, P.label, 'left', 'normal');
+    text(ox + 236, 86, fig(f?.sog), 50, P.value, 'right');
+    text(ox + 16, 120, 'STW', 18, P.label, 'left', 'normal');
+    text(ox + 236, 122, fig(f?.stw), 30, P.value, 'right');
+    line(ox + 14, 136, ox + 242, 136, P.line);
+    const pending = f?.pending ?? null, rung = TELEGRAPH.find((t) => t.order === (pending ?? f?.telegraph ?? 0));
+    text(ox + 16, 160, 'ENG', 18, P.label, 'left', 'normal');
+    text(ox + 240, 160, `${(rung?.label ?? '—').toUpperCase()}${pending === null ? '' : '?'}`, 17, pending === null ? P.value : P.caution, 'right');
+    const x0 = ox + 16, x1 = ox + 240, cx = ox + 128, half = 108, y = 178, h = 26;
+    const [astern, ahead] = sideColours(P), given = clamp(f?.engine ?? 0, -1, 1), order = clamp(f?.engineOrder ?? 0, -1, 1);
+    c.fillStyle = P.glass; c.fillRect(x0, y, x1 - x0, h);
+    c.fillStyle = given < 0 ? astern : ahead;
+    c.fillRect(Math.min(cx, cx + given * half), y + 4, Math.abs(given) * half, h - 8);
+    line(cx, y - 2, cx, y + h + 2, P.label, 2);
+    const mx = cx + order * half;
+    c.fillStyle = P.caution; c.beginPath(); c.moveTo(mx, y + 6); c.lineTo(mx - 8, y - 9); c.lineTo(mx + 8, y - 9); c.fill();
+    text(ox + 16, 236, `ORD ${pct(order)}`, 20, P.caution);
+    text(ox + 240, 236, `OUT ${pct(given)}`, 20, P.value, 'right');
+  }
+
+  /** The inclinometer: a pendulum over its arc, the largest roll to either side marked, the roll and encounter periods. */
+  function inclinometer(P, ox, f) {
+    bezel(P, ox, 'ROLL');
+    const roll = f?.roll ?? 0, fs = rollScale(Math.max(peaks.port, peaks.stbd));
+    const cx = ox + 128, cy = 40, r = 126, sweep = 48 * RAD;
+    const at = (v, k) => { const a = clamp(v / fs, -1.06, 1.06) * sweep; return [cx + Math.sin(a) * k, cy + Math.cos(a) * k]; };
+    const [port, stbd] = sideColours(P);
+    c.lineWidth = 8;
+    c.strokeStyle = port; c.beginPath(); c.arc(cx, cy, r, Math.PI / 2 + 0.015, Math.PI / 2 + sweep); c.stroke();
+    c.strokeStyle = stbd; c.beginPath(); c.arc(cx, cy, r, Math.PI / 2 - sweep, Math.PI / 2 - 0.015); c.stroke();
+    for (let k = -4; k <= 4; k++) line(...at(k / 4 * fs, r - (k % 2 ? 14 : 20)), ...at(k / 4 * fs, r - 6), P.unit, k % 2 ? 2 : 3);
+    for (const k of [-1, -0.5, 0.5, 1]) { const [x, y] = at(k * fs, r - 34); text(x, y + 6, String(Math.abs(k) * fs), 16, P.unit, 'center', 'normal'); }
+    for (const v of [-peaks.port, peaks.stbd]) if (Math.abs(v) >= 0.05) line(...at(v, r - 8), ...at(v, r + 12), P.caution, 4);
+    line(cx, cy, ...at(roll, r - 10), P.value, 4);
+    c.fillStyle = P.value; c.beginPath(); c.arc(...at(roll, r - 22), 9, 0, Math.PI * 2); c.fill();
+    text(ox + 240, 32, `${fig(peaks.port, 0)}P ${fig(peaks.stbd, 0)}S`, 16, P.caution, 'right', 'normal');
+    text(cx, 212, heeled(roll), 34, P.value, 'center');
+    // A period with no end: she never meets the crests, or has none of her own.
+    const period = (v) => (f && !Number.isFinite(v) ? '∞' : fig(v));
+    text(ox + 14, 241, `ROLL ${period(f?.rollPeriod)}s`, 16, P.unit, 'left', 'normal');
+    text(ox + 242, 241, `ENC ${period(f?.encounterPeriod)}s`, 16, P.unit, 'right', 'normal');
+  }
+
+  /** The draught gauge: her side with the marks aft and forward, and how she sits: heel, squat, the depth over her draught. */
+  function draught(P, ox, f) {
+    bezel(P, ox, 'DRAUGHT');
+    text(ox + 240, 32, 'm', 16, P.unit, 'right', 'normal');
+    c.fillStyle = P.head; c.strokeStyle = P.label; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(ox + 28, 88); c.lineTo(ox + 228, 88); c.lineTo(ox + 214, 124); c.lineTo(ox + 44, 124); c.lineTo(ox + 28, 108); c.closePath(); c.fill(); c.stroke();
+    c.fillRect(ox + 44, 64, 26, 24); c.strokeRect(ox + 44, 64, 26, 24);
+    line(ox + 14, 104, ox + 242, 104, P.unit, 2);
+    text(ox + 16, 158, fig(f?.draftAft), 32, P.value);
+    text(ox + 240, 158, fig(f?.draftFwd), 32, P.value, 'right');
+    text(ox + 98, 157, 'A', 17, P.label, 'left', 'normal');
+    text(ox + 158, 157, 'F', 17, P.label, 'right', 'normal');
+    line(ox + 14, 170, ox + 242, 170, P.line);
+    const row = (y, name, v, colour = P.value) => { text(ox + 16, y, name, 18, P.label, 'left', 'normal'); text(ox + 240, y, v, 18, colour, 'right'); };
+    row(191, 'HEEL', heeled(f?.heel));
+    row(215, 'SQUAT', fig(f?.squat, 2));
+    const ratio = f?.depthRatio;
+    row(239, 'h/T', ratio > 0 && Number.isFinite(ratio) ? `${ratio.toFixed(2)} ${(f.depthClass ?? '').toUpperCase()}` : '—', ratio < 1.5 ? P.caution : P.value);
+  }
+
+  /** The fog signal controller (the programme lit, its signal and the time to the next, the whistle's lamp) over the sound reception's eight sectors. */
+  function fogSignal(P, ox, fog) {
+    bezel(P, ox, 'FOG SIGNAL');
+    c.fillStyle = fog?.sounding ? P.caution : P.glass; c.strokeStyle = P.unit; c.lineWidth = 2;
+    c.beginPath(); c.arc(ox + 226, 26, 9, 0, Math.PI * 2); c.fill(); c.stroke();
+    PROGRAMME_ORDER.forEach((id, i) => {
+      const x = ox + 14 + i * 57, on = id === (fog?.programme ?? 'off');
+      c.fillStyle = on ? (id === 'off' ? P.line : P.caution) : P.head; c.fillRect(x, 44, 54, 30);
+      text(x + 27, 65, PROGRAMMES[id].short, 17, on && id !== 'off' ? P.glass : on ? P.value : P.unit, 'center');
+    });
+    const wait = fog?.next;
+    text(ox + 16, 100, fog?.marks || 'NO PROGRAMME', 17, fog?.marks ? P.value : P.unit, 'left', 'normal');
+    if (fog?.marks && Number.isFinite(wait)) text(ox + 240, 100, `NEXT ${Math.max(0, Math.ceil(wait))}s`, 17, P.label, 'right', 'normal');
+    line(ox + 14, 112, ox + 242, 112, P.line);
+    // Eight sectors round her, bow up: the one a signal came from is lit (js/fog.js sectorOf).
+    const cx = ox + 70, cy = 182, r = 47;
+    for (let k = 0; k < 8; k++) {
+      const a = k * 45 * RAD - Math.PI / 2, on = !!fog?.sectors?.[k];
+      c.fillStyle = on ? P.caution : P.glass; c.strokeStyle = on ? P.caution : P.unit; c.lineWidth = 2;
+      c.beginPath(); c.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 9, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+    c.fillStyle = P.head; c.strokeStyle = P.label;
+    c.beginPath(); c.moveTo(cx, cy - 24); c.lineTo(cx + 9, cy - 8); c.lineTo(cx + 9, cy + 22); c.lineTo(cx - 9, cy + 22); c.lineTo(cx - 9, cy - 8); c.closePath(); c.fill(); c.stroke();
+    text(ox + 136, 140, 'SOUND RX', 17, P.label, 'left', 'normal');
+    const heard = fog?.heard;
+    if (!heard) { text(ox + 136, 172, 'NOTHING', 17, P.unit, 'left', 'normal'); text(ox + 136, 194, 'HEARD', 17, P.unit, 'left', 'normal'); return; }
+    // "Fwd of / stbd beam": two short lines beside the dial.
+    const words = heard.side.toUpperCase().split(' '), cut = words.length > 2 ? words.length - 2 : 1;
+    text(ox + 136, 166, words.slice(0, cut).join(' '), 17, P.value);
+    text(ox + 136, 187, words.slice(cut).join(' '), 17, P.value);
+    text(ox + 136, 212, heard.marks, 17, P.caution, 'left', 'normal');
+    text(ox + 136, 238, `${heard.age}s AGO`, 16, P.unit, 'left', 'normal');
+  }
+
+  /** What the helm is given, beside the rudder's own angle: the order, or who has the wheel. */
+  const helmWords = (f) => (!f ? 'deg' : f.steerMode === 'auto' ? `AUTO ${pad3(f.setHeading)}°`
+    : f.steerMode === 'nfu' ? `NFU${f.tiller < 0 ? ' ◀' : f.tiller > 0 ? ' ▶' : ''}`
+      : `ORDER ${Math.abs(f.helm ?? 0).toFixed(0)}${f.helm > 0 ? ' S' : f.helm < 0 ? ' P' : ''}`);
+
   /**
-   * Repaint when due (each unit every 0.15 s; 0.3 s in Lite), in turn, so that no frame uploads both, and once
-   * a second while the run is paused; tint the cases with the light (`day` 0–1) every frame. `feed()` gives
+   * Repaint when due (each part every 0.225 s; 0.45 s in Lite), in turn, so that no frame uploads both canvases, and
+   * every second and a half while the run is paused; tint the cases with the light (`day` 0–1) every frame. `feed()` gives
    * the readouts (js/main.js consoleFeed); without one, own ship's (`ship`) are used.
    */
   function update(day, ship, time, feed) {
@@ -300,24 +465,38 @@ export function bridgeGauges(THREE, lite) {
     if (time < next && next - time <= 1) return;
     const f = feed?.() ?? null;
     next = time + (f?.paused ? 0.5 : lite ? 0.15 : 0.075);
-    turn = turn === top ? mid : top;
+    turn = (turn + 1) % 3;
     const P = day <= 0.45 ? PALETTE.night : PALETTE.day;
     const hdg = f?.hdg ?? ship.heading ?? 0;
     const depth = f?.depth ?? null;
     // By the run's time, not the window's: that goes on while the run is paused.
     soundings.add(f?.time ?? time, depth);
-    if (turn === top || both) paintOverhead(P, f, ship, hdg, depth);
-    if (turn === mid || both) paintCentre(P, f, ship, hdg);
-    both = false;
+    peaks.add(f?.time ?? time, f?.roll ?? 0);
+    if (turn === 0 || all) paintOverhead(P, f, ship, hdg, depth);
+    if (turn === 1 || all) paintCentre(P, f, ship, hdg);
+    if (turn === 2 || all) paintWings(P, f);
+    all = false;
   }
 
   function paintOverhead(P, f, ship, hdg, depth) {
     c = top.c;
     zeroDial(P, 0, 'ROT', f?.rot ?? (ship.rot ?? 0) * 60, f?.rotFs ?? 30, '°/min');
-    zeroDial(P, 256, 'RUDDER', f?.rudder ?? ship.rudder ?? 0, f?.rudderMax ?? RUDDER_MAX, 'deg', f ? f.helm ?? null : null);
+    zeroDial(P, 256, 'RUDDER', f?.rudder ?? ship.rudder ?? 0, f?.rudderMax ?? RUDDER_MAX, helmWords(f), f?.steerMode === 'nfu' ? null : f?.helm ?? null);
     sounder(P, 512, depth, f?.ukc ?? null);
     const w = apparentWind({ windFrom: f?.windFrom ?? 0, windKn: f?.windKn ?? 0, cog: f?.cog ?? hdg, sog: f?.sog ?? 0, hdg });
     wind(P, 768, w.rel, w.kn, f?.windFrom ?? 0, f?.windKn ?? 0);
+    top.map.needsUpdate = true;
+  }
+
+  /** The wings, on the canvas's lower half. */
+  function paintWings(P, f) {
+    c = top.c;
+    c.setTransform(base, 0, 0, base, 0, 256 * base);
+    fogSignal(P, 0, f?.fog ?? null);
+    speed(P, 256, f);
+    inclinometer(P, 512, f);
+    draught(P, 768, f);
+    c.setTransform(base, 0, 0, base, 0, 0);
     top.map.needsUpdate = true;
   }
 
@@ -333,7 +512,7 @@ export function bridgeGauges(THREE, lite) {
     /** The casings' paint: tinted with the light here (Lite), or put in the cabin's own by js/wheelhouse3d.js. */
     casing,
     /** Repaint at the next update (a new feed, a pulled handle). */
-    touch() { next = 0; both = true; },
+    touch() { next = 0; all = true; },
     dispose() {
       for (const g of geometries) g.dispose();
       for (const s of [top, mid]) { s.material.dispose(); s.map.dispose(); }
