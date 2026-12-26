@@ -31,6 +31,7 @@ const APP_SHELL = [
   './js/sim.js',
   './js/ecdis.js',
   './js/radar.js',
+  './js/drag.js',
   './js/view3d.js',
   './js/berth3d.js',
   './js/wheelhouse3d.js',

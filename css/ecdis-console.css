@@ -1863,3 +1863,10 @@ body.popout #ecdis-panel[data-palette="night"] .ec-status .pop-btn:hover {
 #stations[data-layout="bridge"] #ecdis-panel .ec-filter [role="group"] button {
   padding: 4px 2px;
 }
+
+/* A phone: the chart has the panel's width, the data boxes in a strip under it (styles.css). */
+@media (max-width: 680px) {
+  #stations[data-layout] #ecdis-panel .ec-body {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+}

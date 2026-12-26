@@ -47,7 +47,8 @@ html[data-daylight="night"] {
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+/* A stroke past the end of a panel does not pull the page, nor swipe back out of it. */
+html, body { height: 100%; margin: 0; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -3221,7 +3222,7 @@ html[data-daylight="night"] #stations[data-popout="conning"] .pop-float:focus-vi
   .simctl { flex-wrap: wrap; min-width: 0; }
   .ec-status { flex-wrap: wrap; }
   .ec-body { grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .ec-body > .ec-side { grid-column: 1 / -1; max-height: 220px; border-left: 0; border-top: 1px solid var(--ec-border); }
+  .ec-body > .ec-side { grid-column: 1 / -1; max-height: 150px; border-left: 0; border-top: 1px solid var(--ec-border); }
   dialog { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
   .voyage { border-left: 0; padding-left: 0; }
   .conning { grid-template-columns: 1fr; }
@@ -9605,7 +9606,9 @@ body:has(#stations[data-layout="gmdss"]) #emergency { display: none; }
 .hw-read dt { color: var(--text); }
 .hw-read dd { margin: 0; padding-right: 8px; text-align: right; white-space: nowrap; font: 600 13px/1.55 var(--mono); color: var(--on); }
 #heavyweather canvas { width: 100%; display: block; }
-#hw-polar { background: var(--well); cursor: crosshair; }
+#hw-polar { background: var(--well); cursor: crosshair; touch-action: none; }
+/* Held to work: a finger that rolls on one does not scroll the page and let it go. */
+#btn-lamp, [data-radar="hl"] { touch-action: none; }
 #hw-heel, #hw-course { color: var(--on); font: 600 12px var(--mono); }
 #hw-key { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
 #hw-key span { padding-top: 3px; border-top: 3px solid var(--warning); }

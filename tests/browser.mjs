@@ -827,6 +827,55 @@ try {
     } finally { await ctx.close(); }
   });
 
+  await step('a phone: a finger drags the chart and the radar picture, not the page; two step the range', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+      const middle = async (sel) => { const b = await p.locator(sel).boundingBox(); assert.ok(b.width > 250 && b.height > 250, `${sel}: ${b.width} × ${b.height}`); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const drag = async ([x, y]) => {
+        await touch('touchStart', [x, y]);
+        for (let j = 1; j <= 8; j++) await touch('touchMove', [x, y - 10 * j]);
+        await touch('touchEnd');
+      };
+      const spread = async ([x, y]) => {
+        await touch('touchStart', [x - 30, y], [x + 30, y]);
+        for (let j = 1; j <= 5; j++) await touch('touchMove', [x - 30 - 3 * j, y], [x + 30 + 3 * j, y]);
+        await touch('touchEnd');
+      };
+      const scrolled = () => p.evaluate(() => document.querySelector('#stations').scrollTop);
+      await open(p, `${srv.url}?area=istanbul&layout=ecdis&ship=container&seed=4&fx=lite`);
+      await ready(p);
+      assert.ok(await p.evaluate(() => { const s = document.querySelector('#stations'); return s.scrollHeight > s.clientHeight + 100; }), 'a page that could scroll');
+      const chart = () => p.evaluate(() => { const s = bridge3d.ecdis.state; return { cn: s.view.cn, scale: s.view.scale, follow: s.follow, range: s.rangeIndex }; });
+      const at = await middle('#ecdis-panel .ec-chart > canvas'), a = await chart();
+      await spread(at);
+      const b = await chart();
+      assert.deepEqual([b.range, b.follow], [a.range - 1, true], 'opened: one range in, own ship still followed');
+      await p.waitForFunction((was) => bridge3d.ecdis.state.view.scale < was, a.scale, { timeout: T(5000) });
+      const c = await chart();
+      await drag(at);
+      const d = await chart();
+      assert.equal(d.follow, false);
+      assert.ok(Math.abs((c.cn - d.cn) / c.scale - 80) < 12, `the chart went ${(c.cn - d.cn) / c.scale} px with the finger's 80`);
+      assert.equal(await scrolled(), 0);
+      await p.tap('[data-layout-btn="radar"]');
+      await p.waitForFunction(() => bridge3d.radar.radius > 100, null, { timeout: T(5000) });
+      const ppi = await middle('#radar-canvas'), r0 = await p.evaluate(() => ({ range: bridge3d.radar.state.range, ebl: bridge3d.radar.state.ebl.bearing }));
+      await drag(ppi);
+      const r1 = await p.evaluate(() => { const r = bridge3d.radar; return { y: r.state.offCentre.y * r.radius, range: r.state.range, ebl: r.state.ebl.bearing }; });
+      assert.ok(Math.abs(r1.y + 80) < 12, `own ship ${r1.y} px off the centre`);
+      assert.deepEqual([r1.range, r1.ebl], [r0.range, r0.ebl], 'a drag is no click');
+      await spread(ppi);
+      assert.equal(await p.evaluate(() => bridge3d.radar.state.range), r0.range - 1);
+      assert.equal(await scrolled(), 0);
+      const btn = p.locator('#radar-panel [data-radar="offcent"]');
+      assert.equal(await btn.getAttribute('aria-pressed'), 'true');
+      await btn.tap();
+      assert.deepEqual(await p.evaluate(() => bridge3d.radar.state.offCentre), { x: 0, y: 0 });
+    } finally { await ctx.close(); }
+  });
+
   group = 1;
   await step('3D window: the frame budget off Singapore and Dover, and in fog', async () => {
     for (const [name, query] of [['singapore', 'area=singapore&daylight=day'], ['dover', 'area=dover&daylight=day'], ['fog', 'area=istanbul&daylight=night&visibility=fog']]) {

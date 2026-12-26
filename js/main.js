@@ -29,6 +29,7 @@ import { createTelegraphLever, createKnock, LEVER_GUIDE } from './telegraph-leve
 import { rotScale } from './bridge-gauges.js';
 import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE, FLOTSAM_GROUPS } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
+import { dragSurface, wheelSteps, wheelTurn } from './drag.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
 import { createTargetFilter, FILTER_GUIDE, storedSettings } from './target-filter.js';
@@ -1728,7 +1729,7 @@ function takeBearing() {
 // Mouse and on-screen controls listed in the keys sheet beside the orders on keys.
 const MOUSE_HELP = Object.freeze({
   Lookout: [['Drag · wheel', 'Look round · zoom, in the window']],
-  Radar: [['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'], ['ACQ, then click', 'Acquire an echo']],
+  Radar: [['Drag', 'Own ship off the centre (OFF CENT: back)'], ['Wheel · Shift+wheel · Alt+wheel', 'Range · VRM · EBL'], ['ACQ, then click', 'Acquire an echo']],
   Simulation: [
     ['Drag a divider', 'Resize the bridge layout\'s panes (arrows on a focused divider; double-click resets)'],
     ['POP OUT', 'Open the ECDIS, radar or conning in its own window, for a second screen (DOCK or closing it brings it back)']
@@ -2073,7 +2074,9 @@ function placeFocus() {
   p.style.left = `${w.offsetLeft + Math.round(w.offsetWidth * 0.04)}px`;
   p.style.top = `${w.offsetTop + 40}px`;
   p.style.width = `${Math.round(w.offsetWidth * 0.92)}px`;
-  p.style.height = `${Math.max(120, w.offsetHeight - 48)}px`;
+  // On a phone the view is a strip: the chart and the radar picture reach down over the conning, to be worked by hand.
+  const tall = innerWidth <= 680 && (fps.focus === 'ecdis' || fps.focus === 'radar') ? Math.min(560, innerHeight * 0.64) : 120;
+  p.style.height = `${Math.round(Math.max(tall, w.offsetHeight - 48))}px`;
 }
 
 /** A click on a console's display: she steps up to it, and its own panel is used in full over the view. */
@@ -2573,6 +2576,8 @@ function bindRadar() {
       case 'in': r.setRange(s.range - 1); break;
       case 'out': r.setRange(s.range + 1); break;
       case 'pres': r.setPresentation(PRESENTATIONS[(PRESENTATIONS.indexOf(s.presentation) + 1) % PRESENTATIONS.length], app.session?.own); break;
+      // Off-centred for the view ahead; a drag of the picture does it by hand. Again: back to the centre.
+      case 'offcent': if (s.offCentre.x || s.offCentre.y) r.setOffCentre(0, 0); else if (app.session) r.lookAhead(app.session.own); break;
       case 'ebl': s.ebl.on = !s.ebl.on; break;
       case 'ack': acknowledge(null, { at: 'radar' }); break;
       case 'vrm': s.vrm.on = !s.vrm.on; break;
@@ -2649,12 +2654,28 @@ function bindRadar() {
     input.value = String(Math.round(r.state[name] * 100));
     input.addEventListener('input', () => { r.state[name] = Number(input.value) / 100; });
   }
+  // The picture is dragged by a finger or the mouse (own ship off the PPI's centre), its range stepped by two
+  // fingers. In standby there is none to drag.
+  let from = null;
+  dragSurface(canvas, {
+    start() { from = r.state.standby ? null : { ...r.state.offCentre }; },
+    move(dx, dy) {
+      if (!from) return;
+      r.hold(true);
+      r.setOffCentre(from.x + dx / r.radius, from.y + dy / r.radius);
+      syncRadarButtons();
+    },
+    pinch(dir) { if (from) { r.setRange(r.state.range + dir); syncRadarButtons(); } },
+    end() { from = null; r.hold(false); syncRadarButtons(); }
+  });
+  const steps = wheelSteps();
   canvas.addEventListener('wheel', (ev) => {
     ev.preventDefault();
-    const s = r.state, dir = Math.sign(ev.deltaY);
+    const s = r.state, dir = Math.sign(wheelTurn(ev));
+    if (!dir) return;
     if (ev.shiftKey) { s.vrm.on = true; s.vrm.range = Math.max(20, s.vrm.range * (dir > 0 ? 1.05 : 1 / 1.05)); }
     else if (ev.altKey) { s.ebl.on = true; s.ebl.bearing = norm360(s.ebl.bearing + dir * 0.5); }
-    else r.setRange(s.range + dir);
+    else { const step = steps(ev); if (step) r.setRange(s.range + step); }
     syncRadarButtons();
   }, { passive: false });
   canvas.addEventListener('pointermove', (ev) => {
@@ -3130,6 +3151,7 @@ function syncRadarButtons() {
   const s = app.radar.state;
   const panel = $('#radar-panel');
   panel.querySelector('[data-radar="pres"]').textContent = s.presentation;
+  panel.querySelector('[data-radar="offcent"]').setAttribute('aria-pressed', String(!!(s.offCentre.x || s.offCentre.y)));
   panel.querySelector('[data-radar="ebl"]').setAttribute('aria-pressed', String(s.ebl.on));
   panel.querySelector('[data-radar="vrm"]').setAttribute('aria-pressed', String(s.vrm.on));
   panel.querySelector('[data-radar="stby"]').textContent = s.standby ? 'TX' : 'STBY';
