@@ -178,7 +178,10 @@ async function tool(page, id) {
   await page.click(id);
 }
 
-async function open(page, url) {
+// Lite FX unless the URL says otherwise: on the software renderer a picture in Full takes four times as long (0.9 s
+// against 0.2 s here, more on CI), and the steps that are about it ask for it with fx=full. `fx: null` leaves it unsaid.
+async function open(page, url, { fx = 'lite' } = {}) {
+  if (fx && !/[?&]fx=/.test(url)) url += `${url.includes('?') ? '&' : '?'}fx=${fx}`;
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
 }
@@ -218,7 +221,8 @@ try {
   });
 
   await step('setup dialog starts an Istanbul Strait session', async () => {
-    await open(page, srv.url);
+    // A new visitor's own FX (Full), for this step and the two that go on on its page.
+    await open(page, srv.url, { fx: null });
     await page.waitForSelector('#setup[open]');
     // The areas are frames on the start chart: Istanbul's over the Bosphorus, north-east of Çanakkale's.
     await page.waitForSelector('#area-chart.on-chart');
@@ -323,7 +327,7 @@ try {
   await step('3D window: wheelhouse, own deck, light sightlines and Lite FX', async () => {
     const counts = [];
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night&fx=${lite ? 'lite' : 'full'}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       const drawn = await inBudget(page, lite ? 'lite' : 'full');
@@ -413,7 +417,7 @@ try {
 
   await step('3D window: the console shows the ECDIS to port and the radar to starboard', async () => {
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&precip=rain${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&precip=rain&fx=${lite ? 'lite' : 'full'}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
       // The rain and the wipers are on the forward windows, not over the screen: on the wheelhouse, depth-tested,
@@ -487,7 +491,7 @@ try {
       await ready(page);
       assert.deepEqual(await page.evaluate(() => [bridge3d.fxWatch, bridge3d.lite]), [null, false]);
       // No choice made: 15 s of frames at 20 a second (fed here; CI's software renderer may get there by itself).
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4`, { fx: null });
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       assert.equal(await page.evaluate(() => bridge3d.lite), false);
@@ -839,6 +843,7 @@ try {
   });
 
   await step('a phone: a finger drags the chart and the radar picture, not the page; two step the range', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     try {
       const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
@@ -890,7 +895,7 @@ try {
   group = 1;
   await step('3D window: the frame budget off Singapore and Dover, and in fog', async () => {
     for (const [name, query] of [['singapore', 'area=singapore&daylight=day'], ['dover', 'area=dover&daylight=day'], ['fog', 'area=istanbul&daylight=night&visibility=fog']]) {
-      await open(page, `${srv.url}?${query}&layout=window&ship=container&seed=4`);
+      await open(page, `${srv.url}?${query}&layout=window&ship=container&seed=4&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       await inBudget(page, name);
@@ -940,7 +945,7 @@ try {
       await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
 
       asked.length = 0;
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&models=hd&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
       const got = await page.evaluate(() => {
@@ -3247,7 +3252,7 @@ try {
     first.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     first.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
     try {
-      await open(first, `${srv.url}?area=istanbul&seed=2`);
+      await open(first, `${srv.url}?area=istanbul&seed=2&fx=full`);
       await ready(first);
       // Polled from here: each check is async (the registration, the caches).
       const until = async (fn, ms, what) => {
@@ -4362,7 +4367,7 @@ try {
     // The 3D window: the navigational stars where they are, the sextant up on one and its image in the glass;
     // by day the sun's disc; the sextant on the chart table.
     for (const mode of ['stars', 'sun']) {
-      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}`);
+      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
       await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
@@ -5498,7 +5503,7 @@ try {
       // The window: 32 minutes down the canal in her convoy on the autopilot (some 8.5 km at 16 km/h), so the
       // ship ahead and the bridge are ahead of her; then held.
       for (const light of ['day', 'night']) {
-        await open(page, `${srv.url}?area=suez&seed=3&layout=window&daylight=${light}&passage=bridge`);
+        await open(page, `${srv.url}?area=suez&seed=3&layout=window&daylight=${light}&passage=bridge&fx=${light === 'day' ? 'full' : 'lite'}`);
         await ready(page);
         await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
         await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
