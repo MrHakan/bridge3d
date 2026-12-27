@@ -10,6 +10,14 @@ export const SLOP = Object.freeze({ mouse: 4, pen: 6, touch: 8 });
 export const PINCH_STEP = 1.35;
 
 /**
+ * A quick drag on `el` is no fling. Until a fling has run out (about a quarter of a second) Chromium drops the
+ * click of the next tap, wherever on the page it lands: a chart dragged, then RADAR tapped, stayed the chart.
+ */
+export function noFling(el) {
+  el.addEventListener('touchmove', (ev) => { if (ev.cancelable) ev.preventDefault(); }, { passive: false });
+}
+
+/**
  * @param {HTMLElement} el
  * @param {object} h
  * @param {(x:number, y:number, again:boolean) => void} h.start pressed at a point (client px); `again`: the
@@ -33,6 +41,7 @@ export function dragSurface(el, { start, move, end, pinch }) {
     start(x0, y0, again);
   };
 
+  noFling(el);
   el.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
     // A first finger down: whatever was held before was lost without a word.

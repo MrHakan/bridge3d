@@ -860,13 +860,6 @@ try {
         await touch('touchEnd');
       };
       const scrolled = () => p.evaluate(() => document.querySelector('#stations').scrollTop);
-      // What the page got of every touch, for the failure below.
-      await p.addInitScript(() => {
-        globalThis.touchLog = [];
-        for (const type of ['touchstart', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'click']) {
-          addEventListener(type, (ev) => touchLog.push(`${Math.round(performance.now())} ${type} ${ev.target.closest?.('[data-layout-btn]')?.dataset.layoutBtn ?? (ev.target.id || ev.target.tagName)}`), true);
-        }
-      });
       await open(p, `${srv.url}?area=istanbul&layout=ecdis&ship=container&seed=4&fx=lite`);
       await ready(p);
       assert.ok(await p.evaluate(() => { const s = document.querySelector('#stations'); return s.scrollHeight > s.clientHeight + 100; }), 'a page that could scroll');
@@ -882,24 +875,11 @@ try {
       assert.equal(d.follow, false);
       assert.ok(Math.abs((c.cn - d.cn) / c.scale - 80) < 12, `the chart went ${(c.cn - d.cn) / c.scale} px with the finger's 80`);
       assert.equal(await scrolled(), 0);
-      // On CI the radar did not come in three runs of five (#218, #221), never on a Mac: the failure says how far the tap got.
-      const seen = () => p.evaluate(() => {
-        const box = (sel) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); };
-        const b = document.querySelector('[data-layout-btn="radar"]'), r = b.getBoundingClientRect(), over = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return { now: Math.round(performance.now()), layout: bridge3d.layout, radius: bridge3d.radar.radius, frames: bridge3d.frames, paused: bridge3d.session?.paused, visible: document.visibilityState, dpr: devicePixelRatio,
-          button: box('[data-layout-btn="radar"]'), over: over === b ? 'radar' : over?.id || over?.tagName, canvas: box('#radar-canvas'), panel: box('#radar-panel'), stations: box('#stations'), dialog: document.querySelector('dialog[open]')?.id };
-      });
-      const before = await seen();
-      await p.evaluate(() => { touchLog.push('tap'); });
+      // Right after the drag: a fling left over from it takes the click of this tap (js/drag.js noFling).
       await p.tap('[data-layout-btn="radar"]');
-      try { await p.waitForFunction(() => bridge3d.radar.radius > 100, null, { timeout: T(5000) }); }
-      catch (err) {
-        const after = await seen(), log = await p.evaluate(() => touchLog.slice(-24));
-        await shot(p, 'phone-radar.png');
-        await p.tap('[data-layout-btn="radar"]');
-        await p.waitForTimeout(T(1000));
-        err.message += `\nbefore ${JSON.stringify(before)}\nafter ${JSON.stringify(after)}\ntouches ${JSON.stringify(log)}\ntapped again ${JSON.stringify(await seen())}`;
-        throw err;
+      await p.waitForFunction(() => bridge3d.radar.radius > 100, null, { timeout: T(5000) });
+      for (const sel of ['#ecdis-panel .ec-chart > canvas', '#radar-canvas', '#view3d']) {
+        assert.equal(await p.evaluate((q) => document.querySelector(q).dispatchEvent(new TouchEvent('touchmove', { bubbles: true, cancelable: true })), sel), false, `${sel}: a drag that flings`);
       }
       const ppi = await middle('#radar-canvas'), r0 = await p.evaluate(() => ({ range: bridge3d.radar.state.range, ebl: bridge3d.radar.state.ebl.bearing }));
       await drag(ppi);
