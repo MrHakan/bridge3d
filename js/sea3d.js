@@ -330,7 +330,7 @@ const SEA_MAIN = /* glsl */`
       float seen = 1.0 - smoothstep(0.7, 2.6, k * (abs(dot(dir, px)) + abs(dot(dir, pz))));
       slope += a * k * cos(phase) * seen * dir;
       lost += 0.5 * a * a * k * k * (1.0 - seen);
-      h += a * sin(phase);
+      h += a * sin(phase) * seen;                       // (or the foam on the crests is grain along the horizon)
       total += a;
     }
     float crest = total > 0.001 ? clamp(0.5 + 0.5 * h / total, 0.0, 1.0) : 0.5;

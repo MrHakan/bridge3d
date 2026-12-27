@@ -196,6 +196,13 @@ test('colreg3d\'s water shader still has what the new sea takes from it', () => 
   assert.match(SEA_GLSL.tile, new RegExp(`uWave\\[${Math.max(...SHORT_GUIDE.bands.map((b) => b.count))}\\]`));
 });
 
+test('a long wave shorter than a pixel is out of the height too, not only out of the slope', () => {
+  // The foam goes by the height: unfaded, it was noise from pixel to pixel along the horizon.
+  const loop = SEA_GLSL.main.slice(SEA_GLSL.main.indexOf('float seen ='), SEA_GLSL.main.indexOf('float crest ='));
+  assert.match(loop, /slope \+= [^;]*\* seen \* dir;/);
+  assert.match(loop, /\bh \+= [^;]*\* seen;/);
+});
+
 test('the traffic rides the long waves: a boat climbs them, a ship lies across them', () => {
   const waves = spectrumWaves(seaSpectrum({ windKn: 28, windFrom: 0 }), 1).map(waveVector), out = {}, all = () => 1;
   let boat = 0, ship = 0;

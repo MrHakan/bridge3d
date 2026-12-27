@@ -4272,6 +4272,39 @@ try {
   });
   group = 4;
 
+  await step('a small craft in a storm: her eye stays in her wheelhouse, and the sea out of it', async () => {
+    for (const fx of ['full', 'lite']) {
+      await open(page, `${srv.url}?area=ocean&ship=motorboat&sea=high&seed=16&layout=window&daylight=day&voice=off&fx=${fx}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      // Pressed 8 m down, she is on the sea as it is drawn all the time: through its troughs, under its mean level, and its crests.
+      const r = await page.evaluate(async (ms) => {
+        const { sampleDrawnSea } = await import('./js/mob3d.js');
+        const { scene } = bridge3d.view3d, { THREE, camera } = scene, h = bridge3d.session.heavyweather;
+        const cabin = scene.scene.getObjectByName('wheelhouse'), at = new THREE.Vector3(), sea = {};
+        const water = scene.scene.children.find((o) => o.material?.uniforms?.uDeep && o.material.uniforms.uWaves).material.uniforms;
+        const out = { looks: 0, off: 0, least: Infinity, low: Infinity, high: -Infinity };
+        bridge3d.session.paused = true;
+        for (const end = performance.now() + ms; performance.now() < end && !(out.low < 1 && out.high > 3);) {
+          for (let i = 0; i < 3; i++) bridge3d.session.step();
+          h.prev.heave = h.m.heave = -8;
+          const n = bridge3d.view3d.renders;
+          while (bridge3d.view3d.renders === n) await new Promise(requestAnimationFrame);
+          cabin.getWorldPosition(at);
+          sampleDrawnSea(at.x, at.z, water.uTime.value, bridge3d.session.sea.chop, scene.lite, at.x, at.z, true, sea);
+          out.looks++;
+          out.off = Math.max(out.off, camera.position.distanceTo(at));
+          out.least = Math.min(out.least, at.y - sea.h);
+          out.low = Math.min(out.low, at.y); out.high = Math.max(out.high, at.y);
+        }
+        return out;
+      }, T(20000));
+      assert.ok(r.low < 1 && r.high > 3, `${fx}: down in a trough and up on a crest: ${JSON.stringify(r)}`);
+      assert.ok(r.off < 0.02, `${fx}: the eye with the wheelhouse: ${JSON.stringify(r)}`);
+      assert.ok(r.least > 1.8, `${fx}: the sea under her floor: ${JSON.stringify(r)}`);
+    }
+  });
+
   await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
     await ready(page);
