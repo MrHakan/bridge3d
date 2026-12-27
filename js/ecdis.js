@@ -1144,6 +1144,8 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
       sar: st.chartOnly || !st.sar.lkp ? null : st.sar
     });
     if (chart1 && !out.chart1.hidden) paintChart1(session.time);
+    // With every picture: where frames are slow the text pass comes only every third one (dt counts 0.1 s at the most).
+    paintMotion();
     textClock -= dt;
     if (textClock > 0) return;
     textClock = 0.25;
@@ -1168,7 +1170,6 @@ export function createEcdis(root, { onPick, onAck, onSilence, onSelectTarget, on
     out.ratio.textContent = ratioTxt;
     if (out.sbRange.textContent !== rangeTxt) out.sbRange.textContent = rangeTxt;
     if (out.sbScale.textContent !== ratioTxt) out.sbScale.textContent = ratioTxt;
-    paintMotion();
     put(out.safety, `${st.settings.safetyContour}${unit(' m')}`);
     // With SCAMIN off every object shows at every scale, which the chart says while it lasts.
     const over = scaleRatio(st.view.scale) < COMPILATION_SCALE / 2, all = st.settings.scamin === false;
