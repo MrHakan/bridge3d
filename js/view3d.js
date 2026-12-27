@@ -68,6 +68,8 @@ const CLOSE_FOV = 32;
 const LEAN_FOV = 28, LEAN_MIN_M = 1.25;
 /** The most a close-up raises her eye (m): under every wheelhouse's deckhead (0.78 m above it on the yacht). */
 const LEAN_RISE_M = 0.45;
+/** The least height (m) of her own eye over the sea as drawn below it: her wheelhouse's floor, 1.75 m under it at the most, stays dry. */
+const EYE_OVER_SEA = 1.9;
 const FACE_X = (DISPLAY.inner + DISPLAY.outer) / 2, FACE_Y = (DISPLAY.top + DISPLAY.bottom) / 2;
 const DISPLAYS = Object.freeze(['ecdis', 'radar']);
 /** What on the console a click uses: the displays, the telegraph's handle, the VHF's handset and the set, the poster, the alarm monitor. */
@@ -759,6 +761,12 @@ export async function createView3d({ host, entries, lite = false, models: models
       const r = (p.incline + alpha * (m.incline - p.incline)) * k;
       v.holder.position.set(worldX(at.e), (p.heave + alpha * (m.heave - p.heave)) * k, worldZ(at.n));
       v.holder.rotation.set((p.pitch + alpha * (m.pitch - p.pitch)) * k, -at.heading * RAD, r, 'YXZ');
+      // A small craft's wheelhouse is near the water: she rides up on the sea as it is drawn, never with it over her floor.
+      if (v.built.mounts.eye) {
+        v.holder.localToWorld(tmp.fromArray(v.built.mounts.eye));
+        sampleDrawnSea(tmp.x, tmp.z, seaClock, chop, !!scene.lite, camera.position.x, camera.position.z, true, floatSea);
+        v.holder.position.y += Math.max(0, floatSea.h + EYE_OVER_SEA - tmp.y);
+      }
       v.roll = r;
       v.wash?.update(h.wash, t, scene.dayMix);
       return;
@@ -1137,7 +1145,10 @@ export async function createView3d({ host, entries, lite = false, models: models
   const ladderEye = { on: false, side: 1, x: 0, y: 0, z: 0 };
   const ladderView = () => (ladderEye.on && !watchedVisual() && ownVisual && pilotVisual?.focus(ladderEye)) || null;
 
+  /** How high her own eye is (m), when the view is from her wheelhouse. */
+  let eyeY = Infinity;
   function updateCamera() {
+    eyeY = Infinity;
     if (mobCinematic?.active) {
       mobCinematic.applyCamera(camera, ownVisual, session);
       return;
@@ -1159,6 +1170,7 @@ export async function createView3d({ host, entries, lite = false, models: models
     if (wing && !away) tmp.x = -wing * (v.ship.spec.B / 2 + 0.22);
     v.holder.localToWorld(tmp);
     camera.position.copy(tmp);
+    eyeY = away ? Infinity : tmp.y;
     camera.rotation.order = 'YXZ';
     // Look out along the deck (+z), then take the bridge's complete attitude. Adding
     // Euler angles in world axes made the deck swing instead of the horizon.
@@ -2354,7 +2366,14 @@ export async function createView3d({ host, entries, lite = false, models: models
   // colreg3d's scene owns the animation loop; while the window is hidden the
   // frame callbacks return early and the GPU draw is skipped.
   let renders = 0;
-  renderer.render = (sc, cam) => { if (!paused) { renders++; drawFrame(sc, cam); } };
+  renderer.render = (sc, cam) => {
+    if (paused) return;
+    // colreg3d holds the eye 1.5 m over the sea's level, but a small craft's goes under that in a trough, and her
+    // wheelhouse with it.
+    if (cam === camera && camera.position.y === 1.5 && eyeY < 1.5) camera.position.y = eyeY;
+    renders++;
+    drawFrame(sc, cam);
+  };
 
   function setRunning(on) {
     paused = !(on && visible);

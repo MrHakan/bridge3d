@@ -38,6 +38,16 @@ test('a press that hardly moves is a click; one that goes further is a drag from
   assert.equal(b.send('click', 101, 100), false, 'and only that one');
 });
 
+test("the browser makes no fling of a drag, or it drops the click of the next tap", () => {
+  const s = surface();
+  let prevented = 0;
+  const preventDefault = () => { prevented++; };
+  s.send('touchmove', 0, 0, 1, { cancelable: true, preventDefault });
+  assert.equal(prevented, 1);
+  s.send('touchmove', 0, 0, 1, { cancelable: false, preventDefault });
+  assert.equal(prevented, 1, 'one that can not be is left');
+});
+
 test('a gesture the browser takes away, and another button, are no click', () => {
   const s = surface();
   s.send('pointerdown', 10, 10, 1, { button: 2 });

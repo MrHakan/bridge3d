@@ -29,7 +29,7 @@ import { createTelegraphLever, createKnock, LEVER_GUIDE } from './telegraph-leve
 import { rotScale } from './bridge-gauges.js';
 import { flotsamEchoes, FLOTSAM_KINDS, FLOTSAM_GUIDE, FLOTSAM_GROUPS } from './flotsam.js';
 import { lookAhead, buildRoute, ROUTE_GUIDE } from './route.js';
-import { dragSurface, wheelSteps, wheelTurn } from './drag.js';
+import { dragSurface, noFling, wheelSteps, wheelTurn } from './drag.js';
 import { createRadar, RADAR_RANGES, PRESENTATIONS, TRAIL_GUIDE, shipEcho, PI_LINES, piOffsetThrough } from './radar.js';
 import { radarReadouts, cursorReadout } from './radar-readouts.js';
 import { createTargetFilter, FILTER_GUIDE, storedSettings } from './target-filter.js';
@@ -112,7 +112,7 @@ import { createFxWatch } from './fx-watch.js';
 import { soundOn, setSound } from './sound-out.js';
 import { lightsLit } from './daylight.js';
 
-export const APP_VERSION = '0.100.0';
+export const APP_VERSION = '0.100.1';
 const NM = 1852;
 const KN = NM / 3600;
 const LAYOUTS = Object.freeze(['bridge', 'ecdis', 'radar', 'window', 'instructor', 'gmdss']);
@@ -2444,6 +2444,7 @@ async function init3d() {
   // Drag to look round, wheel to zoom. In the FPS view the mouse looks round (pointer lock), and a click
   // on a console's display uses it.
   let drag = null;
+  noFling(host);
   host.addEventListener('pointerdown', (ev) => {
     // The sextant up: a drag rocks it. On the chart table: a click takes it up.
     if (sx.up) {

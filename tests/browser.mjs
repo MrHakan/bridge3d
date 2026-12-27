@@ -178,7 +178,10 @@ async function tool(page, id) {
   await page.click(id);
 }
 
-async function open(page, url) {
+// Lite FX unless the URL says otherwise: on the software renderer a picture in Full takes four times as long (0.9 s
+// against 0.2 s here, more on CI), and the steps that are about it ask for it with fx=full. `fx: null` leaves it unsaid.
+async function open(page, url, { fx = 'lite' } = {}) {
+  if (fx && !/[?&]fx=/.test(url)) url += `${url.includes('?') ? '&' : '?'}fx=${fx}`;
   await page.goto('about:blank');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
 }
@@ -218,7 +221,8 @@ try {
   });
 
   await step('setup dialog starts an Istanbul Strait session', async () => {
-    await open(page, srv.url);
+    // A new visitor's own FX (Full), for this step and the two that go on on its page.
+    await open(page, srv.url, { fx: null });
     await page.waitForSelector('#setup[open]');
     // The areas are frames on the start chart: Istanbul's over the Bosphorus, north-east of Çanakkale's.
     await page.waitForSelector('#area-chart.on-chart');
@@ -323,7 +327,7 @@ try {
   await step('3D window: wheelhouse, own deck, light sightlines and Lite FX', async () => {
     const counts = [];
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&daylight=night&fx=${lite ? 'lite' : 'full'}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       const drawn = await inBudget(page, lite ? 'lite' : 'full');
@@ -413,7 +417,7 @@ try {
 
   await step('3D window: the console shows the ECDIS to port and the radar to starboard', async () => {
     for (const lite of [false, true]) {
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&precip=rain${lite ? '&fx=lite' : ''}`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4&precip=rain&fx=${lite ? 'lite' : 'full'}`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2 && bridge3d.view3d.consoleShown, null, { timeout: T(20000) });
       // The rain and the wipers are on the forward windows, not over the screen: on the wheelhouse, depth-tested,
@@ -487,7 +491,7 @@ try {
       await ready(page);
       assert.deepEqual(await page.evaluate(() => [bridge3d.fxWatch, bridge3d.lite]), [null, false]);
       // No choice made: 15 s of frames at 20 a second (fed here; CI's software renderer may get there by itself).
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=container&seed=4`, { fx: null });
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       assert.equal(await page.evaluate(() => bridge3d.lite), false);
@@ -839,6 +843,7 @@ try {
   });
 
   await step('a phone: a finger drags the chart and the radar picture, not the page; two step the range', async () => {
+    await letGo(page);
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     try {
       const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
@@ -870,8 +875,12 @@ try {
       assert.equal(d.follow, false);
       assert.ok(Math.abs((c.cn - d.cn) / c.scale - 80) < 12, `the chart went ${(c.cn - d.cn) / c.scale} px with the finger's 80`);
       assert.equal(await scrolled(), 0);
+      // Right after the drag: a fling left over from it takes the click of this tap (js/drag.js noFling).
       await p.tap('[data-layout-btn="radar"]');
       await p.waitForFunction(() => bridge3d.radar.radius > 100, null, { timeout: T(5000) });
+      for (const sel of ['#ecdis-panel .ec-chart > canvas', '#radar-canvas', '#view3d']) {
+        assert.equal(await p.evaluate((q) => document.querySelector(q).dispatchEvent(new TouchEvent('touchmove', { bubbles: true, cancelable: true })), sel), false, `${sel}: a drag that flings`);
+      }
       const ppi = await middle('#radar-canvas'), r0 = await p.evaluate(() => ({ range: bridge3d.radar.state.range, ebl: bridge3d.radar.state.ebl.bearing }));
       await drag(ppi);
       const r1 = await p.evaluate(() => { const r = bridge3d.radar; return { y: r.state.offCentre.y * r.radius, range: r.state.range, ebl: r.state.ebl.bearing }; });
@@ -890,7 +899,7 @@ try {
   group = 1;
   await step('3D window: the frame budget off Singapore and Dover, and in fog', async () => {
     for (const [name, query] of [['singapore', 'area=singapore&daylight=day'], ['dover', 'area=dover&daylight=day'], ['fog', 'area=istanbul&daylight=night&visibility=fog']]) {
-      await open(page, `${srv.url}?${query}&layout=window&ship=container&seed=4`);
+      await open(page, `${srv.url}?${query}&layout=window&ship=container&seed=4&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
       await inBudget(page, name);
@@ -940,7 +949,7 @@ try {
       await page.waitForFunction(() => bridge3d.view3d.models.hd.length === 0, null, { timeout: T(10000) });
 
       asked.length = 0;
-      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&models=hd`);
+      await open(page, `${srv.url}?area=istanbul&layout=window&ship=coaster&seed=4&daylight=day&models=hd&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.models?.props > 0 && bridge3d.view3d.models.shore > 0, null, { timeout: T(60000) });
       const got = await page.evaluate(() => {
@@ -3247,7 +3256,7 @@ try {
     first.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     first.on('console', (m) => { if (m.type() === 'error') errs.push(`console: ${m.text()}`); });
     try {
-      await open(first, `${srv.url}?area=istanbul&seed=2`);
+      await open(first, `${srv.url}?area=istanbul&seed=2&fx=full`);
       await ready(first);
       // Polled from here: each check is async (the registration, the caches).
       const until = async (fn, ms, what) => {
@@ -4272,6 +4281,39 @@ try {
   });
   group = 4;
 
+  await step('a small craft in a storm: her eye stays in her wheelhouse, and the sea out of it', async () => {
+    for (const fx of ['full', 'lite']) {
+      await open(page, `${srv.url}?area=ocean&ship=motorboat&sea=high&seed=16&layout=window&daylight=day&voice=off&fx=${fx}`);
+      await ready(page);
+      await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(20000) });
+      // Pressed 8 m down, she is on the sea as it is drawn all the time: through its troughs, under its mean level, and its crests.
+      const r = await page.evaluate(async (ms) => {
+        const { sampleDrawnSea } = await import('./js/mob3d.js');
+        const { scene } = bridge3d.view3d, { THREE, camera } = scene, h = bridge3d.session.heavyweather;
+        const cabin = scene.scene.getObjectByName('wheelhouse'), at = new THREE.Vector3(), sea = {};
+        const water = scene.scene.children.find((o) => o.material?.uniforms?.uDeep && o.material.uniforms.uWaves).material.uniforms;
+        const out = { looks: 0, off: 0, least: Infinity, low: Infinity, high: -Infinity };
+        bridge3d.session.paused = true;
+        for (const end = performance.now() + ms; performance.now() < end && !(out.low < 1 && out.high > 3);) {
+          for (let i = 0; i < 3; i++) bridge3d.session.step();
+          h.prev.heave = h.m.heave = -8;
+          const n = bridge3d.view3d.renders;
+          while (bridge3d.view3d.renders === n) await new Promise(requestAnimationFrame);
+          cabin.getWorldPosition(at);
+          sampleDrawnSea(at.x, at.z, water.uTime.value, bridge3d.session.sea.chop, scene.lite, at.x, at.z, true, sea);
+          out.looks++;
+          out.off = Math.max(out.off, camera.position.distanceTo(at));
+          out.least = Math.min(out.least, at.y - sea.h);
+          out.low = Math.min(out.low, at.y); out.high = Math.max(out.high, at.y);
+        }
+        return out;
+      }, T(20000));
+      assert.ok(r.low < 1 && r.high > 3, `${fx}: down in a trough and up on a crest: ${JSON.stringify(r)}`);
+      assert.ok(r.off < 0.02, `${fx}: the eye with the wheelhouse: ${JSON.stringify(r)}`);
+      assert.ok(r.least > 1.8, `${fx}: the sea under her floor: ${JSON.stringify(r)}`);
+    }
+  });
+
   await step('celestial navigation: the index error, three stars at twilight, the fix plotted on the ECDIS; the sextant in the 3D window', async () => {
     await open(page, `${srv.url}?area=istanbul&seed=7&no3d=1&celestial=stars`);
     await ready(page);
@@ -4329,7 +4371,7 @@ try {
     // The 3D window: the navigational stars where they are, the sextant up on one and its image in the glass;
     // by day the sun's disc; the sextant on the chart table.
     for (const mode of ['stars', 'sun']) {
-      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}`);
+      await open(page, `${srv.url}?area=med&voyage=free-malta&seed=7&layout=window&celestial=${mode}&fx=full`);
       await ready(page);
       await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
       await page.evaluate(() => { const s = bridge3d.session; s.setTelegraph(0); s.own.speed = 0; s.traffic.ships.length = 0; });
@@ -5465,7 +5507,7 @@ try {
       // The window: 32 minutes down the canal in her convoy on the autopilot (some 8.5 km at 16 km/h), so the
       // ship ahead and the bridge are ahead of her; then held.
       for (const light of ['day', 'night']) {
-        await open(page, `${srv.url}?area=suez&seed=3&layout=window&daylight=${light}&passage=bridge`);
+        await open(page, `${srv.url}?area=suez&seed=3&layout=window&daylight=${light}&passage=bridge&fx=${light === 'day' ? 'full' : 'lite'}`);
         await ready(page);
         await page.waitForFunction(() => bridge3d.view3d?.renders > 2, null, { timeout: T(30000) });
         await page.evaluate(() => { if (!document.querySelector('#coach').hidden) document.querySelector('#coach-ok').click(); });
